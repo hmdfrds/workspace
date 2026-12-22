@@ -12,7 +12,7 @@ So the test for Tavern is simple: **look at the screen for a moment and know wha
 
 ## The first screen
 
-It updates by itself when an AI finishes, and after a pull. Agreed on 2026-12-23 00:04 ("yes that would be good"), it shows four things (#24, #34):
+It updates by itself when an AI finishes. Agreed on 2026-12-23 00:04 ("yes that would be good"), it then shows four things (#34). *Proposed:* the same four after a pull (#24).
 
 1. One sentence on what changed.
 2. The parts that were touched.
@@ -26,6 +26,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 | Wish | In Firda's words | Issues |
 |---|---|---|
 | See what changed, short first, open it for more | "like summary of stuff. if i want to read more i can expand" | #23, #24, #29 |
+| Compare branches and commits | "changes between branch, between commit" | #23 |
 | See the codebase as a picture | "understanding the module, basically a way to see codebase through visualization" | #25 |
 | MUST READ, only when there is something | "if there's nothing MUST READ, then no need to add" | #26 |
 | Separate repos and one big repo both work | "ui is separate git, backend is separate git. but ofc we don't want to limit it like that" | #22, #27 |
@@ -34,12 +35,13 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 | Ask an AI what and why, and watch it point | "the ai can play around the visualization and highlight it in realtime" | #33, #35 |
 | Maybe: mark up the picture, and let AIs make their own | "maybe we can annotate in the visualization or something. idk if that good or not. i think its good" | #36, #37 |
 | Any AI can work with it | "any ai should allow to integrate anything i can do" | #19, #32 |
-| A daily foot note | "it will automatically create a new foot note for every new day" | #38, #42 |
-| A quest board | "this is like jira, but just simple. fun to look at, easy to work with" | #39, #40 |
+| A daily foot note | "it will automatically create a new foot note for every new day" | #38 |
+| Foot notes become quests | "i will ask ai to read it and maybe add to task if there's any" | #42 |
+| A quest board | "this is like jira, but just simple. fun to look at, easy to work with" | #39 |
+| Our own Markdown style, with pictures | "like our own custom generated markdown style. can add picture and stuff" | #40 |
 | One set of tags for everything | "tagging is across all workspace. centralize" | #41 |
 | A cozy look | "i like the anime, fantasy, solo levelling, omniscient reader, farming life in another world, cozy, chill, stardey valley vibe, Frieren" [...] "those cute, cozy, chill, relax style" | #3, #6, #7 |
 | A formal theme for work, more themes later | "we have like formal theme so i can show it to colleuge and in future we can also make more theme" | #43 |
-| Movement on the screen | "i think so. we can turn it on" (Windows animations are off on Firda's PC, and Tavern may still move) | #3, #6 |
 | Tried out on real projects, and on a fake one | "can we test on any opensource and moving codebase?" and "what if we do fake project" | #14, #15 |
 | Bitbucket, Jira, Jenkins, later | "maybe that's for future" | #47, #48, #49 |
 | Plugins, later | "maybe in future we can have like plugin ecosystem" | #50 |
@@ -65,6 +67,10 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 - **After a pull, plain facts come by themselves, and the AI explains when asked.** "when i pull something, i would like to ask ai what is the changes" (#24, #33)
 - **Easy to change.** "dynamic, can adapt easily to the future changes" (#10)
 
+## Not clear yet
+
+- **May Tavern move?** Windows animations are off on Firda's PC. Asked "Did you turn off Windows animations on purpose? They're off on this PC, so should our app stay still too?", Firda said: "i think so. we can turn it on". That can be read both ways, so it is a question in #6. Until then, every design must also work standing still.
+
 ## Where it runs
 
 - Windows work laptop (Lenovo E14, 32 GB), with everything else inside WSL: the repos, Claude Code and opencode.
@@ -75,7 +81,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 | Choice | Why | What could still change it |
 |---|---|---|
-| Rust | "let's use rust to build this" | Nothing known |
+| Rust | "let's use rust to build this" | "if you already research and study, and you find better tools, you can use that". Nothing better found so far. |
 | gpui-fast draws the screen | *Proposed*, and Firda agreed: "whatever the winner. we take those. ofc you can go with gpui-fast if you eant". It is a fork of the toolkit Zed is built on, not the one Zed itself uses. It was the only one of five toolkits to pass every test on 2026-11-09, but those tests were made for another app and ran on a strong graphics card. | #11, #12. The code stays compatible with plain GPUI, and Rune is the *proposed* backup. |
 | A window on Windows, a helper inside WSL | *Proposed.* Reading the DSpace UI's TypeScript files took 70 ms inside WSL and over 23 seconds from Windows, and Windows did not notice a file changed inside WSL (measured 2026-12-23). | #10, #13 |
 | Tavern keeps its own data | "no obsidian. this app should store it's own stuff" | How it is stored: #10, #17, #18 |

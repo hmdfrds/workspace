@@ -10,8 +10,8 @@ Live progress is on the [milestones page](https://github.com/hmdfrds/tavern/mile
 | **v0.2 The story** | AIs explain and point at the picture. Maybe marks and drawings on it, if Firda likes what the designs show. | Needs the picture from v0.1. |
 | **v0.3 Foot notes and quests** | The daily page, the board, and tags. | Easier once the shared parts have been proven by v0.1. |
 | **v0.4 Themes** | A formal theme next to the cozy one. | Cozy is there from v0.1. The formal one is for showing colleagues. |
-| **v0.5 Your work stack** | Angular to Spring links, Helm and Kubernetes. | Builds on the code picture. |
-| **v0.6 Start an AI from Tavern** | Hand over a quest and watch. | Needs quests and the "what did it do" screen. |
+| **v0.5 Your work stack** | *Proposed:* Angular to Spring links, Helm and Kubernetes. | Builds on the code picture. |
+| **v0.6 Start an AI from Tavern** | *Proposed:* hand over a quest and watch. | Needs quests and the "what did it do" screen. |
 | **v0.7 Work tools** | Bitbucket, Jira, Jenkins. | Asked for as "maybe that's for future". |
 | **v1.0 Open doors** | Plugins, and open source if wanted. | Needs a settled Tavern. |
 
