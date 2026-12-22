@@ -49,10 +49,11 @@ const UNDERSTOOD = {
   properties: {
     glance: { type: 'object', required: ['about', 'worry', 'next', 'eye'], properties: { about: SAID, worry: SAID, next: SAID, eye: { type: 'string', description: 'where your eye went first, second, third' } } },
     full: {
-      type: 'object', required: ['what_changed', 'who_and_where', 'risks', 'next_step', 'why', 'facts_or_guesses', 'marks', 'confusing', 'skipped', 'clicks'],
+      type: 'object', required: ['what_changed', 'who_and_where', 'risks', 'next_step', 'why', 'tested', 'facts_or_guesses', 'marks', 'confusing', 'skipped', 'clicks'],
       properties: {
         what_changed: SAID, who_and_where: SAID, risks: { type: 'array', items: { type: 'string' }, description: 'biggest first, each with what could go wrong for whom' }, next_step: SAID,
         why: { type: 'string', description: 'why the change was made and why it looks the way it does' },
+        tested: { type: 'string', description: 'was it tested, by whom or what, and what was not' },
         facts_or_guesses: { type: 'string', description: 'which statements come from people and which are the AI guessing, and how you could tell' },
         marks: { type: 'string', description: 'on board 3: what the AI marked, what the person marked, and how you would take over' },
         confusing: { type: 'array', items: { type: 'string' } }, skipped: { type: 'array', items: { type: 'string' }, description: 'what you did not bother to read' },
@@ -66,8 +67,8 @@ const SCORES = {
   type: 'object', required: ['designs', 'notes'],
   properties: {
     designs: { type: 'array', items: { type: 'object', required: ['letter', 'readers'], properties: { letter: { type: 'string' }, readers: { type: 'array', items: {
-      type: 'object', required: ['glance_what', 'glance_risk', 'glance_next', 'what', 'who_where', 'R1', 'R2', 'next', 'why_W1_W2', 'guess_W3', 'false_beliefs'],
-      properties: { glance_what: POINTS, glance_risk: POINTS, glance_next: POINTS, what: POINTS, who_where: POINTS, R1: POINTS, R2: POINTS, next: POINTS, why_W1_W2: POINTS, guess_W3: POINTS, false_beliefs: { type: 'array', items: { type: 'string' }, description: 'things the reader now believes that STORY.md contradicts' } } } } } } },
+      type: 'object', required: ['glance_what', 'glance_risk', 'glance_next', 'what', 'who_where', 'R1', 'R2', 'next', 'tested', 'why_W1_W2', 'guess_W3', 'false_beliefs'],
+      properties: { glance_what: POINTS, glance_risk: POINTS, glance_next: POINTS, what: POINTS, who_where: POINTS, R1: POINTS, R2: POINTS, next: POINTS, tested: POINTS, why_W1_W2: POINTS, guess_W3: POINTS, false_beliefs: { type: 'array', items: { type: 'string' }, description: 'things the reader now believes that STORY.md contradicts' } } } } } } },
     notes: { type: 'string' },
   },
 }
@@ -151,7 +152,7 @@ Do not edit anything.`, { label: `judge:${who.split(' ')[2]}`, phase: 'Compare',
 const [scores, living, building] = await parallel([
   () => agent(`Score how well readers understood ${done.length} designs. You do not know the designs and must not look for them: open only ${STORY}, which is the answer key. Each design has a letter, and each had readers who saw only pictures of it.
 
-Give each reader points per item: "glance_*" from the glance answers, the rest from the full answers. "what" means F1 and F2 in plain words. "who_where" means both teammates or both repos are recognised. "next" means N1, asking AdamF42. "why_W1_W2" means the release blockers and why the UI half grew. "guess_W3" means the reader knows that the reason for forbidding such addresses is only the AI's guess. Score meaning, not wording. A vague answer that would fit any change gets 0. List every false belief, since a design that misleads is worse than one that hides. Be equally strict with all.
+Give each reader points per item: "glance_*" from the glance answers, the rest from the full answers. "what" means F1 and F2 in plain words. "who_where" means both teammates or both repos are recognised. "next" means N1, asking AdamF42. "tested" means T1 and T2: tested by people and by automatic tests, but not for the things in MUST READ. "why_W1_W2" means the release blockers and why the UI half grew. "guess_W3" means the reader knows that the reason for forbidding such addresses is only the AI's guess. Score meaning, not wording. A vague answer that would fit any change gets 0. List every false belief, since a design that misleads is worse than one that hides. Be equally strict with all.
 
 ${JSON.stringify(done.map((r, i) => ({ letter: letter(i), readers: r.readers })))}`, { label: 'score', phase: 'Compare', model: 'opus', schema: SCORES }),
   () => judge('You are living with this screen: it is on your second monitor all day, every day, for a year.', 'Judge it as Firda would live with it. After the fiftieth change, is it still pleasant, or has the joke worn off? Does it make you want to look? Do you know in two seconds whether something needs you? Is it cozy and a little funny without trying hard? Is the drawing good, or is it clumsy? Would you show it to a friend?'),

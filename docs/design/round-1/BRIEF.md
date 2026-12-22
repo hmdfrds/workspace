@@ -22,7 +22,7 @@ The change in [`docs/design/example/STORY.md`](../example/STORY.md): two teammat
 
 Three boards, 1920×1080, full screen on a second monitor that is always on:
 
-1. **You just pulled. You look up.** No AI has been asked anything. Only plain facts, and MUST READ (R1 and R2). This is the board that has to work in one glance. **At most 120 words on the whole screen**, buttons and labels included.
+1. **You just pulled. You look up.** No AI has been asked anything. It shows the four things Firda agreed to: one sentence on what changed, the parts touched, MUST READ (R1 and R2), and **whether it was tested** (T1 and T2 in the story). Only plain facts. This is the board that has to work in one glance. **At most 120 words on the whole screen**, buttons and labels included.
 2. **You opened the biggest concern (R1).** Now there is room: what it means for a real person, before and after, who to ask, and a way to the code. Still not a wall: at most 220 words.
 3. **You asked "why?" and the AI is showing you.** Freeze the moment in the middle: the AI is talking, pointing at the picture and marking it, and one visual it made itself is on screen. W1, W2 and W3 are the content. Show how Firda takes over, and how a mark made by Firda looks different from one made by the AI. At most 220 words.
 
