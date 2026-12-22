@@ -11,13 +11,13 @@ DSpace is a website where universities keep papers, theses and data. Each of tho
 
 ## In one sentence
 
-A bad web address no longer leaves you guessing: with odd letters the item opens anyway, and when two items share an address, the page says so and shows what to fix.
+A bad web address no longer leaves you guessing: with odd letters the item opens anyway, and when two items share an address, they still do not open, but the page says why and shows what to fix.
 
 ## What changed
 
 | | Fact | Proof |
 |---|---|---|
-| F1 | **Two items share an address:** the page used to say only "Error fetching item". Now it says the address is taken twice, lists the items it finds, and gives logged-in people a link to fix them. **The items still do not open until someone fixes one.** | UI `custom-url-conflict-error.component.html:1-27`, `en.json5:1984`, `:1988` "the item cannot be displayed" |
+| F1 | **Two items share an address:** the page used to say only "Error fetching item". Now it says the address is taken twice, lists the items it finds, and gives logged-in people a link to fix them. **The items still do not open until someone fixes one.** (The item's "full" page still shows only the old message.) | UI `custom-url-conflict-error.component.html:1-27`, `en.json5:1984`, `:1988` "the item cannot be displayed" |
 | F2 | **An address with letters outside a to z** (é, Arabic, Cyrillic, Chinese): the page used to load forever. Now it opens under the item's long ID, with a warning. | UI `item-page.resolver.ts:85-105`. The old behaviour: "infinite loading state", [dspace-angular#5337](https://github.com/DSpace/dspace-angular/issues/5337) |
 | F3 | **Saving an edit that has mistakes** now shows which part is wrong. It used to just refuse. | UI `dspace-rest.service.ts:162` keeps the server's error list, `submission-objects.effects.ts:181` reads it |
 | F4 | **Backend:** the rule for allowed letters moved to one shared place. The rule itself is the same. | Backend `CustomUrlUtils.java:31`, same pattern as the line removed from `CustomUrlValidator.java` |
@@ -27,31 +27,31 @@ The two halves belong together: UI and backend, merged 7 seconds apart on 20 Apr
 
 ## Was it tested?
 
-- **T1. Yes.** Two people tried it by hand: tdonohue both halves, nwoodward the UI. There are 25 new automatic tests (13 UI, 12 backend), and every check was green.
-- **T2. But not the two things in MUST READ.** No test touches either of them: `item-page.component.spec.ts` never mentions the new check, and none of the backend's test titles has a sign like `/` or `&` inside a word.
+- **T1. Yes.** tdonohue tried all of it by hand. nwoodward tried the first version of the UI, before the parts for odd letters and saving were added. There are 25 new automatic tests (13 UI, 12 backend), and every check was green.
+- **T2. But not the two things in MUST READ.** No test touches either of them: `item-page.component.spec.ts` never reaches the new check (its older error 500 test is about something else), and none of the backend's test titles has a sign like `/` or `&` inside a word.
 
 ## Why
 
 **They wrote this:**
 
 - **W1. Both bugs were release blockers.** For shared addresses: it "must be resolved prior to 10.0" ([#5078](https://github.com/DSpace/dspace-angular/issues/5078)). For odd letters: "it breaks ability to access the item (for non-Admin users)" ([tdonohue, 31 March](https://github.com/DSpace/dspace-angular/issues/5337#issuecomment-4164098641)).
-- **W2. The team chose the smaller fix on 9 April.** The bug report wanted addresses in other scripts to work. The team decided to allow Latin letters only, "for now" ([tdonohue, 9 April](https://github.com/DSpace/dspace-angular/issues/5337#issuecomment-4216058928)).
+- **W2. The team chose to forbid odd letters on 9 April.** The bug report wanted such addresses to work. The team decided to allow Latin letters only, "for now" ([tdonohue, 9 April](https://github.com/DSpace/dspace-angular/issues/5337#issuecomment-4216058928)).
 - **W3. The UI half grew because of the backend half.** On 15 April tdonohue tested the backend and found "you don't get a nice error message", and that in the Administer screen "there is no validation" ([review](https://github.com/DSpace/DSpace/pull/12281#pullrequestreview-4117071561)). On 17 April FrancescoMolinaro added both fixes to the UI change. That is why one UI change does three things.
 
 **The AI's guess, and it must be labelled as one:**
 
-- **W4. The glued words in R2 look like an accident.** The comment above the code still promises a hyphen, and nobody wrote about it. Only AdamF42 knows.
+- **W4. The glued words in R2 were probably not meant.** For it: the description of the code still promises a hyphen (`CustomUrlServiceImpl.java:215`). Against it: the comment right above the new step lists exactly what it keeps, and signs are not on the list (`:238-239`). Only AdamF42 knows.
 
 ## What to be careful about
 
-First the two that nobody has raised, because they need someone to act. Then the ones the team knows about.
+First the two that need a person to decide something. The rest is good to know.
 
 | | Concern | Proof | Said by |
 |---|---|---|---|
 | R1 | **The page can blame the wrong thing.** If the server crashes for any other reason while opening a readable address, visitors also read "Duplicate custom URL detected". Someone will then hunt for a duplicate that does not exist. | UI `item-page.component.ts:179` checks only for "error 500, and the address is not an ID". The backend answers a real duplicate with that same plain 500: `CustomUrlServiceImpl.java:159` throws `IllegalStateException` | **Nobody mentioned it** |
 | R2 | **New addresses can glue words together.** "Input/Output models" became `input-output-models` before and becomes `inputoutput-models` now. "Research&Development" becomes `researchdevelopment`. Signs like `/` and `&` are now deleted before the step that turned them into a hyphen. Items that already have an address keep it. **Only matters where a site has switched on automatic addresses. They are off by default.** | Backend `CustomUrlServiceImpl.java:215`, `:240`, `:244`; `CustomUrlConsumer.java:163-167`; `dspace/config/dspace.cfg:1081-1093`. Old and new rules replayed by [`address-rules.mjs`](address-rules.mjs), not run inside DSpace | **Nobody mentioned it** |
 | R3 | **Bad addresses can still be made.** The Administer screen still accepts odd letters and duplicates. The team chose to explain the problem instead of blocking it. | [tdonohue, 9 April](https://github.com/DSpace/dspace-angular/issues/5078#issuecomment-4216088464): "validation cannot be easily added" | Known and accepted |
-| R4 | **The list of clashing items can be off.** The page searches in a looser way than the backend does, so it may list `smith-john-1` next to `smith-john`, and miss a private item. | UI `custom-url-conflict-error.component.ts:84`, backend `CustomUrlServiceImpl.java:146`. Read from the code, not run | Nobody mentioned it |
+| R4 | **The list of clashing items can be off.** The page searches in a looser way than the backend does, so it may list `smith-john-1` next to `smith-john`, and miss a private item. | UI `custom-url-conflict-error.component.ts:84`, backend `CustomUrlServiceImpl.java:146`. Read from the code and the search settings (`dspace/solr/search/conf/schema.xml:68`, `:348`), not run | Nobody mentioned it |
 | R5 | **The same rule now lives in two repos.** Change the allowed letters in one, and the other must follow. | UI `dso-route.utils.ts:23`, backend `CustomUrlUtils.java:31` | FrancescoMolinaro wanted to avoid it: "we don't duplicate the logic also on the front" ([16 April](https://github.com/DSpace/dspace-angular/pull/5475#issuecomment-4260839166)) |
 | R6 | **A small change deep in the core.** Every failed request in the whole app now keeps the server's full reply in a field meant for a list of errors. Today's reader of that field copes. The next one may not. | UI `dspace-rest.service.ts:162`, `parseSectionErrors.ts:16` | Nobody mentioned it |
 
@@ -59,7 +59,7 @@ Small things, never shown first: the save message always blames "mandatory field
 
 ## MUST READ
 
-R1 and R2, nothing else. Nobody has raised them, no test covers them, and each one needs a person to decide something. R3 to R6 are there when you open more.
+R1 and R2, nothing else, because each one needs a person to decide something. Nobody has raised them and no test covers them. R3 to R6 are there when you open more.
 
 ## What to do next
 
