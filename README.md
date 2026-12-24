@@ -67,6 +67,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Changed since your message**: when the AI and its helpers have finished, the chat shows below the answer what is different in
   the projects since you wrote, committed or not: the files and lines of each project, and "Must read" when there is something. A
   click opens it like a commit. Git is asked for it, not the AI, so what you or another program changed meanwhile is in it too.
+- **Was it tested**: the same place says how many tests passed or failed after your message, with the command, and in red when files
+  changed after that. It is read from what the commands of the AI and its helpers printed (Maven, Karma, Jest, Vitest), so an AI
+  that only says "all tests pass" changes nothing there. Tests that ran in another program are not seen.
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
   off tests stands above the list in Changes, and says why at the top when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such part.
