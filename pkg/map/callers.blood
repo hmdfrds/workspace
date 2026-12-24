@@ -1,0 +1,116 @@
+/// Who still asks for an address that a commit took away. "Must read" says that an endpoint was changed or removed; this names
+/// the files that break with it, also in another project (issue #80).
+///
+/// An address is gone when the touched files answered it before the commit and not after it, and no project on the map answers
+/// it now. Who asks for it is decided as for the lines on the map (answers.blood): in doubt nothing is said, and another
+/// project counts only when it asks this server for two different addresses.
+///
+/// Not seen: an endpoint that is gone while another method of the same address stays (`DELETE /users/{id}` beside `GET`); an
+/// address that is made of a constant in a file that the commit did not touch; and all that calls.blood does not see. So
+/// silence proves nothing. Tests: callers_tests.blood.
+namespace map
+
+/// What one project answers and asks for now. The addresses name their files by the place in `names`.
+priv struct Source { project: repo.Project, names: Vec<str>, offers: Vec<Address>, asks: Vec<Address> }
+
+/// Empty when nobody does, or when git has no answer. Slow, so it runs in a worker: 1 to 3 s for most commits of ThingsBoard, and
+/// 11 s for the one that took 40 addresses away. Held against 75 of its commits that took an address away: 36 files were named, each
+/// one was mended by that commit or a later one, and one was missed, whose own address is wrong (`/clear&tenantId=`) (2026-12-25).
+pub fn callers(job: repo.Callers, env: Vec<str>) -> Vec<repo.Caller> needs { std.sys.Process } {
+    try { find_callers(job, env)? } catch { repo.Error { .. } => [] }
+}
+
+priv fn find_callers(job: repo.Callers, env: Vec<str>) -> Vec<repo.Caller> needs { std.sys.Process } fails { repo.Error } {
+    let touched: Vec<str> = [f.clone() for f in job.files if f.ends_with(".java")]
+    // A merge counts against the line it was merged into, like everywhere in Changes.
+    let (names, after) = offers_at(env, job.path, job.sha, touched)?
+    let gone = gone_of(offers_at(env, job.path, "${job.sha}^1", touched)?.1, after)
+    if gone.len() == 0 { return [] }
+    // Of a branch that is not checked out, the touched files on the disk are those from before it.
+    let here = try { git.run(env, job.path, ["merge-base", "--is-ancestor", job.sha.clone(), "HEAD"], 0)?; true } catch { repo.Error { .. } => false }
+    let words = [known_word(a) for a in gone]
+    words.sort()
+    words.dedup()
+    let sources: Vec<Source> = []
+    for p in job.projects {
+        let own = p.path == job.path
+        // Another project that cannot be read does not hide the rest.
+        let found = try { if own || is_named_in(env, p.path, words)? { git.grep(env, p.path, false, ADDRESSES, [".ts", ".tsx", ".java"])? } else { "" } } catch { repo.Error { .. } => "" }
+        let files = files_in(found)
+        let (offers, asks) = calls_in(files, found)
+        if own && !here {
+            offers = [a.clone() for a in offers if !touched.contains(files.names[a.file])]
+            for a in after { offers.push(a.clone()) }
+            asks = []
+        }
+        sources.push(Source { project: p.clone(), names: files.names.clone(), offers, asks })
+    }
+    still_asked(sources, job.path, gone)
+}
+
+/// `server`: the path of the project that answered `gone`.
+priv fn still_asked(sources: Vec<Source>, server: str, gone: Vec<Address>) -> Vec<repo.Caller> {
+    let now = Offers {}
+    for s in sources { now.add(s.offers) }
+    let was = Offers {}
+    let lost = std.Map.new<str, bool>()
+    let all: Vec<Address> = []
+    for s in sources { if s.project.path == server { for a in s.offers { all.push(a.clone()) } } }
+    for a in gone { all.push(a.clone()); lost.insert(front_of(a, a.words.len()), true) }
+    was.add(all)
+    let callers: Vec<repo.Caller> = []
+    for s in sources {
+        let asked = std.Map.new<str, bool>()
+        let some: Vec<repo.Caller> = []
+        for ask in s.asks {
+            let best = [front_of(was.all[k].1, was.all[k].1.words.len()) for k in was.best(ask)]
+            for a in best { asked.insert(a.clone(), true) }
+            if best.len() == 0 || best.any(|a| !lost.contains(a)) || now.best(ask).len() > 0 { continue }
+            let file = s.names[ask.file].clone()
+            let at = some.find_index(|c| c.file == file) ?? some.len()
+            if at == some.len() { some.push(repo.Caller { project: s.project.name.clone(), file }) }
+            for a in best { if !some[at].addresses.contains("/${a}") { some[at].addresses.push("/${a}") } }
+        }
+        if s.project.path != server && asked.len() < LINKED { continue }
+        for c in some { callers.push(c.clone()) }
+    }
+    callers
+}
+
+/// What was answered before and is not any more. An address without a known word is asked for by everything and nothing.
+priv fn gone_of(before: Vec<Address>, after: Vec<Address>) -> Vec<Address> {
+    [a.clone() for a in before if known_word(a) != "" && !after.any(|b| b.words == a.words)]
+}
+
+/// The last word that is known. Whoever asks for the address has it in the text (`Offers.best`).
+priv fn known_word(a: Address) -> str {
+    let n = a.words.len()
+    while n > 0 && a.words[n - 1] == "*" { n -= 1 }
+    if n == 0 { "" } else { a.words[n - 1].clone() }
+}
+
+/// What these files answered in a commit.
+priv fn offers_at(env: Vec<str>, path: str, sha: str, touched: Vec<str>) -> (Vec<str>, Vec<Address>) needs { std.sys.Process } fails { repo.Error } {
+    if touched.len() == 0 { return ([], []) }
+    let found = git.grep_at(env, path, sha, ADDRESSES, touched)?
+    let files = files_in(found)
+    let (offers, _) = calls_in(files, found)
+    (files.names.clone(), offers)
+}
+
+/// The files that git has found something in, with numbers.
+priv fn files_in(found: str) -> Files {
+    let files = Files {}
+    let at = 0u64
+    while at < found.len { files.add(git.piece(found, mut at)); at = std.text.find_byte_in(found, at, found.len, '\n') + 1 }
+    files
+}
+
+/// Whether one of the words stands in the project at all. Takes git a tenth of the time of reading its addresses.
+priv fn is_named_in(env: Vec<str>, path: str, words: Vec<str>) -> bool needs { std.sys.Process } fails { repo.Error } {
+    // For git they are patterns: a dot stands for any letter.
+    let patterns: Vec<str> = [std.text.join([if is_letter(w.byte(ix)) { w[ix..ix + 1].clone() } else { "." } for ix in 0..w.len], "") for w in words]
+    git.grep(env, path, true, patterns, [".ts", ".tsx", ".java"])? != ""
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' }

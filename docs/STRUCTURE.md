@@ -33,7 +33,8 @@ another area, or the world outside. The exceptions: `map` shows what `changes` f
 of a file with `git`, in its own `do_job`; and `helm` gets the charts of a commit from `git`.
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
-data. An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode`, `git` or `helm` does it. Another AI
+data. An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode`, `git` or `helm` does it; who
+still asks for an endpoint that is gone is found by `map`, which knows what an address is. Another AI
 server or another version control would be another package beside these, and no area but `map` would notice.
 
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a

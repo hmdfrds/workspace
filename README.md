@@ -64,6 +64,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
   off tests stands above the list in Changes, and says why at the top when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such part.
+  When a Spring endpoint is gone, it names the files that still ask for it, also in another project, and a click leads there.
+  An endpoint of which only one method is gone (`DELETE` beside `GET`) is not seen, so silence proves nothing.
 - **From a UI to its server**: the map joins an Angular file to the Spring controller that answers it, also when they are two
   projects. An open file names what it uses and what uses it; a click leads there. It is read from the text, so a missing line
   proves nothing: addresses from generated interfaces (OpenAPI), or that the server hands out while it runs, are not seen. And
