@@ -1,0 +1,63 @@
+/// From a folder named in Settings to its changes, the AI and the map: real files, a real git, and the workers.
+namespace workspace
+
+/// Does the work that waits, on the disk and behind the window, until nothing waits any more.
+fn settle(mut d: desk.Desk<State, Msg>, around: Around) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.WindowHost } {
+    let jobs = std.sync.Channel.new<Job>(0)
+    let told = std.sync.Channel.new<Msg>(0)
+    let sink = told.sink()
+    scope {
+        let worker = fork { work_behind(jobs, around, sink) }
+        let open = 0u64
+        loop {
+            while d.s.work(0) {}
+            d.s.hand_out() { move job => { let _ = jobs.try_send(move job); open += 1 } }
+            if open == 0 { break }
+            open -= 1
+            try { d.send(told.recv()?) } catch { std.sync.ChannelClosed { .. } => {} }
+        }
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move worker)
+    }
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move told)
+}
+
+test "a folder named in Settings shows its changes, and a change can be asked about" {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let around = Around { env: repo.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let git = trial.at(dir.path(), around.env)?
+        git.start("library")?
+        // A minute ago: the first visit shows the last days only.
+        let sha = git.commit("library", "Let people stay signed in", "", "Ana", std.sys.Clock.wall().ns / 1_000_000_000 - 60)?
+        let s = State.of("${dir.path()}/Workspace", std.time.civil_from_days(20_000))
+        s.chat.talk.link = .Ready
+        s.chat.talk.door = .Some(talk.Door { url: "", password: "" })
+        s.chat.talk.chat = "ses_1"
+        let d = desk.of(move s)
+        // Nothing is known yet: Changes leads to Settings.
+        press_menu(mut d, "changes")
+        settle(mut d, around)
+        d.send(.Changes(.Settings))
+        assert d.s.place == Place.Settings
+        d.type("${dir.path()}/library")
+        d.key(.Enter)
+        settle(mut d, around)
+        assert d.s.settings.folders.len() == 1 && d.s.settings.refused == ""
+        // The name of the project stands in Settings, without a look at its changes.
+        assert d.s.changes.found.len() == 1 && d.s.changes.stories.len() == 0
+        press_menu(mut d, "changes")
+        settle(mut d, around)
+        assert d.s.changes.rows.len() == 1
+        // Up to here it was seen: that is on the disk.
+        assert d.s.settings.shown.at > 0
+        d.send(.Changes(.Show { sha: sha.clone() }))
+        settle(mut d, around)
+        assert d.s.changes.opened.len() == 1 && d.s.changes.opened[0].ready
+        d.send(.Changes(.Explain))
+        assert d.s.wants[d.s.wants.len() - 1] is .Say { text } && text.contains(sha[0..12])
+    }
+}
