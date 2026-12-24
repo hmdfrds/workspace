@@ -1,40 +1,50 @@
-/// Slow work runs behind the window, so that drawing and typing never wait for it. The window gives a `Job` away
-/// (`State.jobs`), a worker does it, and what comes out goes back to the window as an ordinary message.
-/// Tests: behind_tests.blood.
+/// Slow work runs behind the window, so that drawing and typing never wait for it. The window gives a `Job` away, a
+/// worker does it, and what comes out goes back to the window as an ordinary message. Tests: behind_tests.blood.
 namespace workspace
 
 /// One piece of slow work. Everything it needs travels with it.
 pub enum Job {
-    /// Answers with the message itself. Only the tests use it.
-    Echo { text: str }
-    /// Stays with opencode until the window closes, and so keeps one worker for itself.
-    Follow { out: Outside, folder: str, chat: str }
-    Talk { door: Door, chat: str, what: Ask }
     /// Shows a web page in the browser.
     Browse { url: str }
-    /// Reads all pages for Search, see search.blood.
-    Search { folder: str, round: u64 }
-    /// Reads all pages of the wiki.
-    Wiki { folder: str, turn: u64 }
-    Git(GitJob)
-    Map(MapJob)
+    /// Reads all pages for Search.
+    Find { folder: str, now: std.time.Date, round: u64 }
+    Wiki(wiki.Job)
+    Repo(repo.Job)
+    Map(map.Job)
+    Talk(talk.Job)
+}
+
+/// What a worker knows about this computer: what git is started with, and where opencode is.
+pub struct Around { env: Vec<str>, out: opencode.Outside }
+
+/// One worker: takes work until the window closes.
+pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        do_job(move job, around, tell)
+    }
 }
 
 /// Does one piece of work and tells the window. A failure is told too, in words for the person at the screen.
-priv fn do_job(job: Job, env: Vec<str>, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    match job {
-        .Echo { text } => { let _ = tell.try_send(.Draft { title: text.clone() }) }
-        .Follow { out, folder, chat } => follow(out, folder, chat, tell)
-        .Talk { door, chat, what } => do_ask(door, chat, what, tell)
+priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    match move job {
         .Browse { url } => if !browse(url) { let _ = tell.try_send(.Note { text: "The browser did not open ${url}" }) }
-        .Search { folder, round } => {
-            let (docs, odd, bad) = search_read(folder)
-            let _ = tell.try_send(.Search(.Files { round, docs, odd, bad }))
-        }
-        .Wiki { folder, turn } => { let _ = tell.try_send(.Wiki(.Found { turn, files: read_wiki(folder) })) }
-        .Git(g) => do_git(g, env, tell)
-        .Map(m) => do_map(m, env, tell)
+        .Find { folder, now, round } => { let _ = tell.try_send(.Search(find_all(folder, now, round))) }
+        .Wiki(j) => { let _ = tell.try_send(.Wiki(wiki.do_job(j))) }
+        .Repo(j) => repo.do_job(j, around.env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) }) { move answer => let _ = tell.try_send(git_told(move answer)) }
+        .Map(j) => map.do_job(j, around.env) { move msg => let _ = tell.try_send(.Map(move msg)) }
+        .Talk(j) => opencode.do_job(j, around.out) { move told => let _ = tell.try_send(.Chat(.Told(move told))) }
     }
+}
+
+/// Settings asks what a typed folder holds; all other questions for git are of Changes.
+priv fn git_told(move answer: repo.Answer) -> Msg {
+    match move answer { .Checked(found) => .Settings(.Checked(move found)), other => .Changes(.Told(move other)) }
+}
+
+/// Seconds as the day and hour where the person is.
+priv fn local_time(at: i64) -> Option<std.time.DateTime> needs { std.sys.Clock } {
+    try { .Some(std.time.local(std.time.Timestamp { ns: at * 1_000_000_000 })?) } catch { std.sys.IoError { .. } => .None }
 }
 
 /// The way each system has for it. No shell reads the address. (`ui.desktop.open_url` cannot be linked on Windows with
@@ -45,12 +55,4 @@ priv fn browse(url: str) -> bool needs { std.sys.Process } {
     if windows { command.args.push("url.dll,FileProtocolHandler") }
     command.args.push(url.clone())
     try { std.sys.Process.run_status(command)?.status is std.sys.Exit.Code { code: 0 } } catch { std.sys.IoError { .. } => false }
-}
-
-/// One worker: takes work until the window closes. `env` is what git is started with (`git_env`).
-pub fn work_behind(jobs: std.sync.Channel<Job>, env: Vec<str>, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    loop {
-        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-        do_job(job, env, tell)
-    }
 }
