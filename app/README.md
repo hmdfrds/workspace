@@ -16,6 +16,13 @@ and nesting in `Workspace/Wiki/SUMMARY.md` (a nested list of links, as mdBook re
 `Workspace/Wiki/Deleted`. Another folder can be named in `WORKSPACE_FOLDER`. Other programs may change these files while
 it runs: it reads them again every 20 seconds, and when both changed the same file, it keeps both versions.
 
+Ctrl+K searches all of it. A link in a page opens with a click, unless the caret is in it.
+
+The chat on the right is one conversation that never changes, run by [opencode](https://opencode.ai) 2.6.4 with the
+subscriptions it has. Nothing is started before the click on "Connect opencode". Then the program writes `chat.json` (which
+conversation), `AGENTS.md` and `.opencode/agents/lead.md` (what the AI is told) into the folder, if they are not there.
+Change the last two and the AI follows. The AI may write tasks and wiki pages, and asks before it writes on a day's page.
+
 `workspace.exe map` (or `today`, `tasks`, `changes`, `inside`, `wiki`, `search`,
 `settings`) draws that place with made-up content. That look is a draft and not agreed on.
 
