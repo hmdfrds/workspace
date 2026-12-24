@@ -1,0 +1,381 @@
+/// Changes: what happened in all projects together, as git tells it (`repo`), the newest first. One entry is one thing
+/// that happened; an opened one shows its files by folder, and a file its changed lines. Here is what it knows and how it
+/// answers; rows.blood puts the answers of all projects into one list, list.blood, menu.blood and entry.blood draw.
+/// Tests: changes_tests.blood, and seen_tests.blood for what counts as seen.
+namespace changes
+
+/// What is wanted of it now.
+@derive(Copy, Eq)
+pub enum Wanted {
+    /// This area is on the screen.
+    Here
+    /// Nothing. What was asked for still comes in, but counts as seen by nobody.
+    Nothing
+    /// Only what happened: the map shows it, and asks for the files itself.
+    Stories
+    /// Only which projects there are, for Settings.
+    Projects
+}
+
+@derive(Copy, Eq)
+pub enum Menu { None, Time, Person, Branch, Old, New }
+
+/// One entry on the screen: what belongs together, as places in `State.stories`. `key` is the issue they all name.
+pub struct Row { sha: str, parts: Vec<(u64, u64)>, at: i64, key: str = "" }
+
+/// One commit or merge of the opened entry.
+pub struct Part {
+    entry: repo.Entry
+    name: str
+    path: str
+    ready: bool = false
+    commits: Vec<repo.Commit> = []
+    /// Its commits are listed.
+    all: bool = false
+    files: Vec<repo.File> = []
+    wrong: str = ""
+}
+
+pub struct State {
+    /// Where this area stands in the window. Comes from the program; the map stands in the same place (`frame`).
+    home: ui.Id = ui.Id.none()
+    /// `due`: Settings has not been told the projects yet.
+    wanted: Wanted = Wanted.Nothing
+    due: bool = false
+    /// The settings, taken in with `State.know`: the folders with projects, why their list cannot be read, and what went
+    /// wrong when they were saved.
+    folders: Vec<str> = []
+    unread: str = ""
+    said: look.Notice = look.Notice {}
+    /// `looked`: the end of the visit before this one. `shown`: what was on the screen last.
+    looked: repo.Seen = repo.Seen {}
+    shown: repo.Seen = repo.Seen {}
+    ask: repo.Ask = repo.Ask {}
+    person: str = ""
+    /// The number of the question on the screen. An answer to an older one is dropped.
+    turn: u64 = 0
+    asked: i64 = 0
+    /// Answers that are still missing.
+    waiting: u64 = 0
+    now: Option<repo.Moment> = .None
+    last: Option<repo.Moment> = .None
+    found: Vec<repo.Found> = []
+    stories: Vec<repo.Story> = []
+    works: Vec<repo.Work> = []
+    rows: Vec<Row> = []
+    /// By commit. A commit never changes, so this is never asked twice.
+    sizes: std.Map<str, repo.Size> = std.Map.new<str, repo.Size>()
+    sizing: bool = false
+    /// The chosen row, by its commit, and how far the list is scrolled.
+    at: str = ""
+    top: f32 = 0.0
+    menu: Menu = Menu.None
+    typed: str = ""
+    mark: u64 = 0
+    older: str = ""
+    people: Vec<str> = []
+    /// The opened entry, the chosen line in it, and the file whose lines are shown.
+    opened: Vec<Part> = []
+    spot: Line = Line.Note
+    down: f32 = 0.0
+    file: Option<(u64, u64)> = .None
+    reading: bool = false
+    lines: Vec<repo.Line> = []
+    note: str = ""
+    /// Questions for git that are waiting for `repo.do_job`.
+    jobs: Vec<repo.Job> = []
+}
+
+pub enum Msg {
+    /// From outside: this area comes on the screen, or another place does and wants no more than this of it.
+    Here
+    Elsewhere(Wanted)
+    /// It is drawn now, so that it can take the keys.
+    Drawn
+    /// From outside: what git answered.
+    Git(repo.Answer)
+    Menu(Menu)
+    Typed(str)
+    Mark(u64)
+    Choose(str)
+    NoCompare
+    Move { at: str, top: f32 }
+    Show { sha: str }
+    Spot { at: Line, top: f32 }
+    Commits { part: u64 }
+    File { part: u64, file: u64 }
+    /// From the opened entry to the list.
+    Back
+    /// The buttons that lead out of here.
+    Settings
+    Explain
+    Map
+}
+
+/// One commit in the project at `path`.
+pub struct Only { path: str, sha: str }
+
+/// What only the program can do.
+pub enum Out {
+    /// The projects are named in Settings.
+    Settings
+    /// Up to where the changes were seen. Belongs into the settings.
+    Seen { looked: repo.Seen, shown: repo.Seen }
+    /// A question for the AI.
+    Ask { text: str }
+    /// The opened entry alone, on the map.
+    Map { only: Vec<Only>, title: str }
+    /// For whoever shows the stories (`Wanted.Stories`): the projects are known, or one more story is.
+    Found
+    Story
+    /// `rows` has only the entries of another person now.
+    Person
+}
+
+/// After so many seconds away from Changes, what was on the screen counts as seen.
+priv const VISIT: i64 = 30 * 60
+
+/// Takes in the settings, whenever they were read or written. While somebody looks, the file is behind (`State.seen`), so
+/// what was seen counts only when it is newer than what is known here.
+pub fn State.know(mut s: State, folders: Vec<str>, unread: str, said: look.Notice, looked: repo.Seen, shown: repo.Seen) {
+    s.folders = folders.clone()
+    s.unread = unread.clone()
+    s.said = said.clone()
+    if shown.at > s.shown.at { s.looked = looked.clone(); s.shown = shown.clone() }
+}
+
+/// Reads the projects again, when somebody wants them. `now` in seconds. Called when a place is opened, and every 20
+/// seconds. Settings wants the names once when it is opened and once for every other list, not every 20 seconds.
+pub fn State.refresh(mut s: State, now: i64) {
+    let wanted = match s.wanted { .Here | .Stories => true, .Projects => s.due, .Nothing => false }
+    s.due = false
+    if wanted { s.look(now) }
+}
+
+/// When the program ends without a word, `shown` is older than the truth: then something is shown twice, never left out.
+priv fn State.look(mut s: State, now: i64) {
+    if s.waiting > 0 && now - s.asked < 120 { return }
+    if s.shown.at != 0 && now - s.shown.at > VISIT { s.looked = s.shown.clone() }
+    s.turn += 1
+    s.asked = now
+    s.waiting = 1
+    s.jobs.push(.Find { turn: s.turn, folders: s.folders.clone(), last: s.looked.at })
+}
+
+/// The list of projects is another one: answers that git still owes are dropped, and the next `refresh` does not wait.
+pub fn State.forget(mut s: State) {
+    s.due = true
+    s.turn += 1
+    s.waiting = 0
+}
+
+/// Another question: what is on the screen does not answer it, so it goes away at once.
+priv fn State.ask_again(mut s: State) {
+    s.stories = []
+    s.rows = []
+    s.top = 0.0
+    s.at = ""
+    s.waiting = 0
+    s.look(s.asked)
+}
+
+/// Answers. Nothing here waits: what git has to be asked is put into `jobs`.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move msg {
+        .Here => { s.wanted = .Here; s.menu = .None; cmds.after(std.time.millis(20), .Drawn) }
+        .Elsewhere(wanted) => { s.wanted = wanted; s.due = wanted == Wanted.Projects; s.menu = .None }
+        .Drawn => s.take_keys(mut cmds)
+        .Git(answer) => return s.take_in(move answer)
+        .Menu(menu) => {
+            s.menu = if s.menu == menu { .None } else { menu }
+            s.typed = ""
+            s.mark = 0
+            if menu == Menu.Person { s.jobs.push(.People { paths: [x.path.clone() for x in s.stories] }) }
+            // The line to type in can take the keys once it is on the screen.
+            if s.menu != Menu.None { cmds.after(std.time.millis(20), .Typed("")) }
+            s.take_keys(mut cmds)
+        }
+        .Typed(text) => { s.typed = text; s.mark = 0; cmds.focus(s.field_id()) }
+        .Mark(ix) => s.mark = ix
+        .Choose(value) => return s.choose(value, mut cmds)
+        .NoCompare => { s.ask.old = ""; s.ask.new = ""; s.ask_again(); s.take_keys(mut cmds) }
+        .Move { at, top } => { s.at = at; s.top = top }
+        .Show { sha } => {
+            let .Some(row) = s.rows.find_index(|r| r.sha == sha) else { return .None }
+            s.at = sha
+            s.open(row)
+            for ix in 0..s.opened.len() {
+                let p = s.opened[ix]
+                if !p.ready { s.jobs.push(.Files { path: p.path.clone(), sha: p.entry.sha.clone(), merged: p.entry.side != "" }) }
+            }
+            s.take_keys(mut cmds)
+        }
+        .Spot { at, top } => { s.spot = at; s.down = top }
+        .Commits { part } => { if part < s.opened.len() { s.opened[part].all = !s.opened[part].all }; s.spot = .Commits { part }; s.take_keys(mut cmds) }
+        .File { part, file } => {
+            if part >= s.opened.len() || file >= s.opened[part].files.len() { return .None }
+            s.spot = .File { part, file }
+            s.lines = []
+            s.note = ""
+            s.take_keys(mut cmds)
+            if s.file is .Some(x) && x == (part, file) { s.file = .None; s.reading = false; return .None }
+            s.file = .Some((part, file))
+            s.reading = true
+            let p = s.opened[part]
+            s.jobs.push(.Lines { path: p.path.clone(), sha: p.entry.sha.clone(), file: p.files[file].path.clone(), old: p.files[file].old.clone() })
+        }
+        .Back => { s.opened = []; s.take_keys(mut cmds) }
+        .Settings => return .Some(.Settings)
+        .Explain => return .Some(.Ask { text: s.question() })
+        .Map => return .Some(.Map { only: [Only { path: p.path.clone(), sha: p.entry.sha.clone() } for p in s.opened if !p.entry.cut], title: s.newest().title.clone() })
+    }
+    .None
+}
+
+/// Gives the keys to the list or the opened entry. On the map they belong to the map, which takes them itself.
+priv fn State.take_keys(s: State, mut cmds: ui.Cmds<Msg>) { if s.wanted != Wanted.Stories { cmds.focus(s.list_id()) } }
+
+/// What git answered. An answer to an older question changes nothing.
+priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
+    match move answer {
+        .Found { turn, now, last, found } => {
+            if turn != s.turn { return .None }
+            s.now = now
+            s.last = last
+            s.found = found
+            s.waiting = 0
+            if s.wanted == Wanted.Projects { return .None }
+            s.read()
+            if s.wanted == Wanted.Stories { return .Some(.Found) }
+        }
+        .Story { turn, story } => {
+            if turn != s.turn { return .None }
+            s.waiting -= 1
+            match s.stories.find_index(|x| x.store == story.store) {
+                .Some(ix) => s.stories[ix] = story
+                .None => s.stories.push(story)
+            }
+            let found = s.found
+            s.stories.sort_by(|a, b| order(found, a.path).cmp(order(found, b.path)))
+            s.weave()
+            if s.wanted == Wanted.Stories { return .Some(.Story) }
+            s.measure()
+            if s.waiting == 0 { return s.seen() }
+        }
+        .Work { turn, work } => {
+            if turn != s.turn { return .None }
+            match s.works.find_index(|x| x.path == work.path) {
+                .Some(ix) => s.works[ix] = work
+                .None => s.works.push(work)
+            }
+            let found = s.found
+            s.works.sort_by(|a, b| order(found, a.path).cmp(order(found, b.path)))
+        }
+        .Sizes { shas, sizes } => {
+            for ix in 0..shas.len() { s.sizes.insert(shas[ix].clone(), sizes[ix]) }
+            s.sizing = false
+            s.measure()
+        }
+        .Files { sha, commits, files, wrong } => {
+            let .Some(p) = s.opened.find_index(|x| x.entry.sha == sha) else { return .None }
+            files.sort_by(|a, b| folder_of(a.path).cmp(folder_of(b.path)))
+            s.opened[p].all = commits.len() <= 5
+            s.opened[p].commits = commits
+            s.opened[p].files = files
+            s.opened[p].wrong = wrong
+            s.opened[p].ready = true
+        }
+        .Lines { sha, file, lines, note } => {
+            let .Some(at) = s.file else { return .None }
+            if at.0 >= s.opened.len() { return .None }
+            let part = s.opened[at.0]
+            if part.entry.sha != sha || part.files[at.1].path != file { return .None }
+            s.lines = lines
+            s.note = note
+            s.reading = false
+        }
+        .People(names) => s.people = names
+        // The answer for a folder that was typed in Settings.
+        .Checked(_) => {}
+    }
+    .None
+}
+
+/// Projects stand in the order of the settings, whichever answer comes first.
+pub fn order(found: Vec<repo.Found>, path: str) -> u64 {
+    let n = 0u64
+    for f in found { for p in f.projects { if p.path == path { return n }; n += 1 } }
+    n
+}
+
+/// The history of every repository first, then what is not finished in every folder.
+priv fn State.read(mut s: State) {
+    let all: Vec<repo.Project> = []
+    for f in s.found { for p in f.projects { all.push(p.clone()) } }
+    s.stories.retain(|x| all.any(|p| p.store == x.store))
+    s.works.retain(|x| all.any(|p| p.path == x.path))
+    s.weave()
+    for p in all {
+        if !p.first { continue }
+        let heads: Vec<str> = []
+        for q in all { if q.store == p.store && q.head != "" { heads.push(q.head.clone()) } }
+        s.jobs.push(.Story { turn: s.turn, project: p.clone(), heads, ask: s.ask.clone(), seen: s.looked.tips.lookup(p.store) ?? "" })
+        s.waiting += 1
+    }
+    if s.wanted == Wanted.Stories { return }
+    for p in all { s.jobs.push(.Work { turn: s.turn, project: p.clone() }) }
+}
+
+/// All answers are in. They count as seen when they are on the screen, in the view that leaves nothing out. A project that
+/// could not be read keeps the mark it had.
+priv fn State.seen(mut s: State) -> Option<Out> {
+    if s.wanted != Wanted.Here || s.ask.since != repo.Since.Looked || s.ask.branch != "" || s.ask.new != "" || s.person != "" { return .None }
+    let tips = s.shown.tips.clone()
+    let news = s.shown.at == 0 || s.shown.at == s.looked.at
+    for x in s.stories {
+        if x.wrong != "" || x.tips == "" || (tips.lookup(x.store) ?? "") == x.tips { continue }
+        tips.insert(x.store.clone(), x.tips.clone())
+        news = true
+    }
+    s.shown = repo.Seen { at: s.asked, tips }
+    if news { .Some(.Seen { looked: s.looked.clone(), shown: s.shown.clone() }) } else { .None }
+}
+
+priv fn State.choose(mut s: State, value: str, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let menu = s.menu
+    s.menu = .None
+    s.typed = ""
+    s.take_keys(mut cmds)
+    match menu {
+        .None => {}
+        .Time => {
+            s.ask.since = if value == "yesterday" { .Yesterday } else if value == "week" { .Week } else if value == "all" { .All } else { .Looked }
+            s.ask.old = ""
+            s.ask.new = ""
+            s.ask_again()
+        }
+        .Person => { s.person = value.clone(); s.top = 0.0; s.weave(); return .Some(.Person) }
+        .Branch => { s.ask.branch = value.clone(); s.ask.old = ""; s.ask.new = ""; s.ask_again() }
+        .Old => { s.older = value.clone(); s.menu = .New; s.mark = 0; cmds.after(std.time.millis(20), .Typed("")) }
+        .New => { s.ask.old = s.older.clone(); s.ask.new = value.clone(); s.ask_again() }
+    }
+    .None
+}
+
+priv fn State.open(mut s: State, row: u64) {
+    let parts: Vec<Part> = []
+    for p in s.rows[row].parts {
+        let story = s.stories[p.0]
+        let entry = story.entries[p.1].clone()
+        parts.push(Part { ready: entry.cut, entry, name: story.name.clone(), path: story.path.clone() })
+    }
+    s.opened = parts
+    s.spot = .Note
+    s.down = 0.0
+    s.file = .None
+    s.lines = []
+    s.note = ""
+    s.reading = false
+}
+
+pub fn State.list_id(s: State) -> ui.Id { s.home.child("changes").child("main").child("list") }
