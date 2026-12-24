@@ -1,0 +1,104 @@
+/// Which box lies in which, where it stands, and what git says about one file.
+namespace workspace
+
+fn map_tree(boxes: Vec<MapBox>, ix: u64) -> str {
+    let b = boxes[ix]
+    let inside = [map_tree(boxes, k) for k in b.first..b.first + b.count]
+    let name = if b.kind == MapKind.Loose { "*" } else { b.name.clone() }
+    if inside.len() == 0 { name } else { "${name}(${std.text.join(inside, " ")})" }
+}
+
+test "folders that only lead to others give their place away, and files beside folders stand together" {
+    let files: Vec<str> = ["api/pom.xml", "api/src/main/java/org/x/a/A.java", "api/src/main/java/org/x/b/B.java", "api/src/main/java/org/x/c/C.java", "api/src/test/T.java", "readme.md"]
+    let boxes = map_boxes("shop", files, [])
+    // The bigger folder first, then by name.
+    assert map_tree(boxes, 0) == "shop(api(src/main/java/org/x(a(A.java) b(B.java) c(C.java)) src/test(T.java) *(pom.xml)) *(readme.md))"
+    assert boxes[0].files == 6
+    let test_folder = boxes.find_index(|b| b.name == "src/test") ?? 0
+    assert boxes[test_folder].path == "api/src/test"
+}
+
+test "named parts take their files, the nearest name wins, and what nobody named is shown as such" {
+    let parts = map_parts_of("{\"parts\": [{\"name\": \"Server\", \"about\": \"Asks it\", \"paths\": [\"src/core/\"]}, {\"name\": \"Login\", \"paths\": [\"./src/login\", \"src/core/auth\"], \"uses\": [\"Server\"]}, {\"about\": \"no name\"}]}")?
+    assert parts.len() == 2 && parts[1].uses[0] == "Server"
+    let boxes = map_boxes("shop", ["src/core/auth/a.ts", "src/core/b.ts", "src/login/c.ts", "src/other/d.ts"], parts)
+    assert map_tree(boxes, 0) == "shop(Server(b.ts) Login(core/auth(a.ts) login(c.ts)) In no part yet(d.ts))"
+    assert boxes[1].about == "Asks it" && boxes[2].files == 2
+    assert map_tree(map_boxes("empty", [], []), 0) == "empty"
+}
+
+test "every box lies inside the one around it and covers no other" {
+    let files: Vec<str> = []
+    for a in 0..12u64 { for b in 0..a * a + 1 { files.push("f${a}/g${b % 5}/x${b}.ts") }; files.push("f${a}/own.ts") }
+    files.push("top.ts")
+    let boxes = map_boxes("p", files, [])
+    map_place(mut boxes, MapArea { x: 100.0, y: 50.0, w: 500.0, h: 900.0 })
+    let slip = 0.000_001f64
+    for ix in 0..boxes.len() {
+        let a = boxes[ix].area
+        assert a.w > 0.0 && a.h > 0.0
+        for k in boxes[ix].first..boxes[ix].first + boxes[ix].count {
+            let b = boxes[k].area
+            assert b.x >= a.x - slip && b.y >= a.y - slip && b.x + b.w <= a.x + a.w + slip && b.y + b.h <= a.y + a.h + slip
+            for j in k + 1..boxes[ix].first + boxes[ix].count {
+                let c = boxes[j].area
+                assert b.x + b.w <= c.x + slip || c.x + c.w <= b.x + slip || b.y + b.h <= c.y + slip || c.y + c.h <= b.y + slip
+            }
+        }
+    }
+}
+
+test "a new file moves nothing on the map" {
+    let files: Vec<str> = []
+    for a in 0..9u64 { for b in 0..a * 3 + 2 { files.push("f${a}/x${b}.ts") } }
+    let before = map_boxes("p", files, [])
+    map_place(mut before, map_frame(0, 1))
+    files.insert(0, "f0/new.ts")?
+    let after = map_boxes("p", files, [])
+    map_place(mut after, map_frame(0, 1))
+    for k in 1..before[0].count + 1 { assert before[k].name == after[k].name && before[k].area == after[k].area }
+}
+
+test "git is asked for the files, for what is not committed, and for one file with its changes" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = git_try(dir.path())?
+        t.start("shop")?
+        t.write("shop/src/old name.ts", "one\ntwo\nthree\nfour\nfive\n")?
+        let first = t.commit("shop", "one\ntwo", "src/a.ts")?
+        let second = t.commit("shop", "one\n2", "src/a.ts")?
+        let _ = t.run("shop", ["mv", "src/old name.ts", "src/new name.ts"])
+        t.write("shop/src/b/c.ts", "new\n")?
+        t.write("shop/src/a.ts", "one\n2\nthree\n")?
+        t.write("home/Map/shop.json", "{\"parts\": [")?
+        let p = git_find_projects("${t.folder}/shop").projects[0]
+        let g = map_read(t.env, p, "${t.folder}/home", map_frame(0, 1))
+        assert g.wrong == "" && g.note.contains("not valid JSON")
+        assert map_tree(g.boxes, 0) == "shop(b(c.ts) *(a.ts new name.ts))" || map_tree(g.boxes, 0) == "shop(src(b(c.ts) *(a.ts new name.ts)))"
+        g.work.sort_by(|a, b| a.path.cmp(b.path))
+        assert g.work.len() == 3
+        assert g.work[0].what == GitHappened.Changed && g.work[1].what == GitHappened.New && g.work[1].path == "src/b/c.ts"
+        assert g.work[2].what == GitHappened.Moved && g.work[2].old == "src/old name.ts" && g.work[2].path == "src/new name.ts"
+
+        // Since the second commit, with what is on the disk.
+        let (lines, _) = map_read_lines(t.env, p, "src/a.ts", "", second, "", false)
+        assert std.text.join(["${map_sign(l.kind)}${l.text}" for l in lines], " ") == " one -two +2 +three"
+        // The first commit has nothing before it: the file as it is.
+        let (whole, _) = map_read_lines(t.env, p, "src/a.ts", "", first, "", false)
+        assert whole.len() == 3 && whole.all(|l| l.kind == GitLineKind.Same)
+        let (fresh, _) = map_read_lines(t.env, p, "src/b/c.ts", "", "", "", true)
+        assert fresh.len() == 1 && fresh[0].kind == GitLineKind.Added
+        let (none, why) = map_read_lines(t.env, p, "src/gone.ts", "", "", "", true)
+        assert none.len() == 0 && why.contains("not on the disk")
+        // A branch that is not checked out is shown as it is there.
+        let _ = t.run("shop", ["stash", "-q", "-u"])
+        let _ = t.run("shop", ["checkout", "-q", "-b", "side"])
+        let third = t.commit("shop", "one\nside", "src/a.ts")?
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let (there, _) = map_read_lines(t.env, p, "src/a.ts", "", third, third, false)
+        assert std.text.join(["${map_sign(l.kind)}${l.text}" for l in there], " ") == " one -2 +side"
+    }
+}
+
+fn map_sign(kind: GitLineKind) -> str { match kind { .Added => "+", .Removed => "-", _ => " " } }

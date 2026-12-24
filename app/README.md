@@ -26,7 +26,7 @@ Change the last two and the AI follows. The AI may write tasks and wiki pages, a
 Changes shows what happened in the git projects that are named in Settings. It runs the installed `git` and only reads;
 it never fetches. The projects, and up to where the changes were seen, are kept in `Workspace/settings.json`.
 
-`workspace.exe map` (or `today`, `tasks`, `changes`, `inside`, `wiki`, `search`,
-`settings`) draws that place with made-up content. That look is a draft and not agreed on.
-
-A picture without opening a window: `workspace.exe map --headless-render map.png --frames 3`.
+Map shows the same projects from above: every box is a folder or a named part, and what changed is coloured. The wheel
+goes closer, dragging moves, a click goes into a box or opens a file, Escape goes back. The names of the parts are in
+`Workspace/Map/<project>.json`, which the AI writes when it is asked to. Places that the AI links to in its answer carry
+the numbers 1, 2, 3 on the map.
