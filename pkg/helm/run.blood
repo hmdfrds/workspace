@@ -3,11 +3,11 @@
 namespace helm
 
 /// What `helm template` writes for the chart in the folder `chart`, with the files of `values` in that folder besides its own. `until`:
-/// when it has to be done, on the clock of `std.sys.Clock.now`. `words`: values that may not stand in a complaint.
+/// when it has to be done, on the clock of `std.sys.Clock.now`. `known`: what a complaint may hold.
 ///
 /// The release has the name of the chart, because most charts then write it once and not twice (`helm create`, `fullname` in _helpers.tpl).
 /// Without `--dry-run=client`: that is what it does anyhow, and Helm before 3.13 stops at the word (tried with 3.12.3).
-priv fn rendered(env: Vec<str>, chart: str, name: str, values: str, until: u64, words: Vec<str>) -> str needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+priv fn rendered(env: Vec<str>, chart: str, name: str, values: str, until: u64, known: Known) -> str needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
     let place = wsl.place_of(chart)
     let here = match place { .Some(p) => p.path.clone(), .None => chart.clone() }
     let args: Vec<str> = ["template", name.clone(), here.clone(), "--include-crds", "--skip-tests"]
@@ -30,7 +30,7 @@ priv fn rendered(env: Vec<str>, chart: str, name: str, values: str, until: u64, 
     let out = try { std.sys.run_bytes(cmd, 0)? } catch { std.sys.IoError { kind, .. } => fail repo.Error { why: if kind is .NotFound { NONE } else if kind is .TimedOut { LATE } else { "Helm could not be started: ${kind}" } } }
     if out.status is .Code(0) { return std.text.from_utf8_lossy(out.stdout) }
     if out.status is .Code(127) { fail repo.Error { why: NONE } }
-    fail repo.Error { why: complaint(std.text.from_utf8_lossy(out.stderr), words) }
+    fail repo.Error { why: complaint(std.text.from_utf8_lossy(out.stderr), known) }
 }
 
 /// Helm can stand in a folder that only the shell of the person knows (`~/.local/bin`, Homebrew). That shell takes a second to
@@ -43,7 +43,8 @@ priv const OFF: [str; 5] = ["HELM_NO_PLUGINS=1", "KUBECONFIG=/no/cluster", "HTTP
 /// A Linux knows small and large letters apart, and the shell of the person can name what goes past a proxy.
 priv const OFF_LINUX: [str; 1] = ["no_proxy="]
 
-/// The environment that Helm gets: that of git, without the settings that the person has for Helm and for clusters.
+/// The environment that Helm gets: that of git, without the settings that the person has for Helm and for clusters. In a Linux the
+/// settings of the person's shell stay beside `OFF`, a namespace for example: they are the same before and after a commit.
 priv fn shut(own: Vec<str>) -> Vec<str> {
     let env = own.clone()
     env.retain(|e| { let key = e[0..e.find("=") ?? e.len].upper(); !key.starts_with("HELM_") && !OFF.any(|o| o.starts_with("${key}=")) })
@@ -60,7 +61,7 @@ priv const LATE: str = "Helm was stopped after a minute, so not everything is he
 priv const FOR_ALL: [str; 4] = [LIBRARY, NEEDS, NONE, LATE]
 
 /// Helm writes "Error: " after its warnings, and sometimes the reasons in the lines below it.
-priv fn complaint(text: str, words: Vec<str>) -> str {
+priv fn complaint(text: str, known: Known) -> str {
     let why = ""
     for line in text.lines() {
         if why == "" { if line.starts_with("Error: ") { why = line[7..line.len].trim().clone() }; continue }
@@ -70,17 +71,25 @@ priv fn complaint(text: str, words: Vec<str>) -> str {
     if why == "" { return "Helm stopped without saying why" }
     if why.contains("missing in charts/ directory") { return NEEDS }
     if why.contains("library charts are not installable") { return LIBRARY }
-    "Helm says: ${without(why, words)}"
+    "Helm says: ${without(why, known)}"
 }
 
-/// Words of Helm itself, which are also values in many charts (`level: error`).
-priv const OWN_WORDS: [str; 28] = ["error", "execution", "executing", "template", "templates", "parse", "line", "function", "defined", "calling", "include", "values", "value", "chart", "string", "number", "integer", "boolean", "object", "array", "null", "yaml", "json", "expected", "given", "invalid", "type", "required"]
+/// What a chart holds, as far as it matters for a complaint. `values`: the words of its files of values, and each value as a whole.
+/// `own`: the words of its templates.
+struct Known { values: Vec<str> = [], own: std.Map<str, bool> = std.Map.new<str, bool>() }
 
-/// The text without the values that it quotes, because one can be a password: `unknown anchor 'hunter2' referenced`. `words` are those
-/// of the values. Helm cuts long ones off, so the beginning of one counts. The name of the file stays.
-priv fn without(text: str, words: Vec<str>) -> str {
+/// Words of Helm itself, which are also values in many charts (`level: error`), or stand in quotes.
+priv const OWN_WORDS: [str; 29] = ["gotpl", "error", "execution", "executing", "template", "templates", "parse", "line", "function", "defined", "calling", "include", "values", "value", "chart", "string", "number", "integer", "boolean", "object", "array", "null", "yaml", "json", "expected", "given", "invalid", "type", "required"]
+
+/// The text without values, because one can be a password: `unknown anchor 'hunter2' referenced`. In quotes only words of the templates
+/// stay: the value can come from anywhere, a file or a chart inside. Elsewhere, in what `fail` says for example, the words of the
+/// files of values go. Helm cuts long ones off, so the beginning of one counts. The name of the file stays.
+priv fn without(text: str, known: Known) -> str {
+    let left = quoted(text, known)
+    // `ab1-cd2` has no word that is long enough to be told from others.
+    for v in known.values { if v.len >= 4 && words_of(v).len() > 1 { left = left.replace(v, "…") } }
     let all: Vec<str> = []
-    for piece in text.split(" ") {
+    for piece in left.split(" ") {
         if piece.contains("/templates/") || piece.starts_with("templates/") { all.push(piece.clone()); continue }
         let now = ""
         let word = ""
@@ -90,7 +99,7 @@ priv fn without(text: str, words: Vec<str>) -> str {
             let from = at
             while from > 0 && is_inside(bytes[from - 1]) { from -= 1 }
             word = piece[from..at].clone()
-            now.push(if word.len >= 4 && !OWN_WORDS.any(|w| w == word.lower()) && words.any(|w| w.starts_with(word)) { "…" } else { word })
+            now.push(if word.len >= 4 && !OWN_WORDS.any(|w| w == word.lower()) && known.values.any(|w| w.starts_with(word)) { "…" } else { word })
             if at < piece.len { now.push(piece[at..at + 1]) }
         }
         all.push(now)
@@ -98,15 +107,44 @@ priv fn without(text: str, words: Vec<str>) -> str {
     std.text.join(all, " ")
 }
 
+/// The text, with `…` for whatever stands in quotes and is not made of words of the templates.
+priv fn quoted(text: str, known: Known) -> str {
+    let bytes: [u8] = text
+    let now = ""
+    let from = 0u64
+    let at = 0u64
+    while at < text.len {
+        let mark = bytes[at]
+        // Not in `can't`.
+        let begins = (mark == '\'' || mark == '"' || mark == '`') && (at == 0 || !is_inside(bytes[at - 1]))
+        let end = at + 1
+        while begins && end < text.len && !(bytes[end] == mark && (end + 1 == text.len || !is_inside(bytes[end + 1]))) { end += 1 }
+        if !begins || end >= text.len { at += 1; continue }
+        now.push(text[from..at + 1])
+        now.push(if is_own(text[at + 1..end], known) { text[at + 1..end].clone() } else { "…" })
+        from = end
+        at = end + 1
+    }
+    now.push(text[from..text.len])
+    now
+}
+
+/// Whether nothing stands in it but the name of a template, or words of the templates that are no values.
+priv fn is_own(text: str, known: Known) -> bool {
+    text.contains("templates/") || runs_of(text).all(|w| OWN_WORDS.any(|o| o == w.lower()) || (known.own.contains(w) && !known.values.any(|v| v == w)))
+}
+
 /// The words in a text, as `without` cuts them.
-priv fn words_in(text: str, mut all: Vec<str>) {
+fn runs_of(text: str) -> Vec<str> {
+    let all: Vec<str> = []
     let bytes: [u8] = text
     let from = 0u64
     for at in 0..text.len + 1 {
         if at < text.len && is_inside(bytes[at]) { continue }
-        if at - from >= 4 { all.push(text[from..at].clone()) }
+        if at > from { all.push(text[from..at].clone()) }
         from = at + 1
     }
+    all
 }
 
 /// Letters and digits. Whatever is no ASCII counts as a letter.
