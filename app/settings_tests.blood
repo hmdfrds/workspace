@@ -1,0 +1,90 @@
+/// The file `settings.json`, and the place where projects are added and removed.
+namespace workspace
+
+test "a change keeps everything in the file that this program does not know" {
+    let raw = "{\"theme\": {\"dark\": true, \"n\": 1.50}, \"projects\": [\"C:/a\", {\"path\": \"C:/b\", \"later\": 1}], \"looked\": {\"at\": \"2026-12-01T00:00:00Z\"}, \"x\": [null]}"
+    let next = settings_edited(raw, .Add { folder: "C:/größe \"q\" \\ x" })?
+    for part in ["\"theme\"", "\"dark\": true", "1.50", "\"C:/a\"", "\"later\": 1", "\"C:/größe \\\"q\\\" \\\\ x\"", "2026-12-01T00:00:00Z", "null"] { assert next.contains(part) }
+    let less = settings_edited(next, .Remove { folder: "C:/a" })?
+    assert !less.contains("\"C:/a\"") && less.contains("größe") && less.contains("\"later\": 1") && less.contains("1.50")
+    let tips = std.Map.new<str, str>()
+    tips.insert("C:/a/.git", "12 34")
+    let seen = SettingsSeen { at: 1_764_547_200, tips }
+    let last = settings_edited(less, .Seen { looked: seen.clone(), shown: seen })?
+    assert last.contains("1.50") && last.contains("größe") && last.contains("\"C:/a/.git\": \"12 34\"") && last.contains("2025-12-01T00:00:00Z")
+    assert settings_edited("", .Add { folder: "C:/a" })?.contains("\"C:/a\"")
+    assert (try { let _ = settings_edited("[1]", .Add { folder: "C:/a" })?; false } catch { std.json.Bad { .. } => true })
+}
+
+test "a file that cannot be read is said, and is not written over" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let day = std.time.civil_from_days(20_000)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.write(path, std.bytes.of_str("{\"projects\": [\"C:/a\"]}"))?
+        let s = State { day, today: day, folder: dir.path().clone() }
+        s.look_settings()
+        assert s.settings.folders == ["C:/a"] && s.settings.wrong == ""
+        for bad in ["{\"projects\": [", "[]", "\u{0}"] {
+            std.sys.Fs.write(path, std.bytes.of_str(bad))?
+            s.keep_settings(.Add { folder: "C:/b" })
+            assert s.settings.wrong.contains("settings.json") && std.sys.Fs.read_text(path)? == bad
+            // What was known is still there.
+            assert s.settings.folders == ["C:/a"]
+        }
+        // Somebody corrects it, and adds one at the same time.
+        std.sys.Fs.write(path, std.bytes.of_str("\u{feff}{\"projects\": [\"C:/c\"], \"mine\": 1}\r\n"))?
+        s.keep_settings(.Add { folder: "C:/b" })
+        assert s.settings.wrong == "" && s.settings.folders == ["C:/c", "C:/b"]
+        assert std.sys.Fs.read_text(path)?.contains("\"mine\": 1")
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}
+
+fn settings_desk() -> Desk {
+    let d = desk("")
+    d.give(.Activate { id: ui.key("root").child("places").child("settings") })
+    d.s.wants = []
+    d
+}
+
+test "a project is typed, looked at by git, and put into the list" {
+    let d = settings_desk()
+    d.type("\"C:\\work\\shop\\\"")
+    d.key(.Enter)
+    match d.s.jobs[0] { .Git(.Check { folder }) => assert folder == "C:/work/shop", _ => assert false }
+    ui.dispatch_with(mut d.scene, mut d.s, .Settings(.Checked(GitFound { folder: "C:/work/shop", projects: [] })), draw, on)
+    assert d.s.settings.typed == "" && d.s.settings.refused == ""
+    match d.s.wants[0] { .KeepSettings(.Add { folder }) => assert folder == "C:/work/shop", _ => assert false }
+    assert d.s.wants[1] is .Changes
+    // An answer about the list before comes too late.
+    d.s.changes_look(1_000)
+    let late = d.s.changes.turn
+    ui.dispatch_with(mut d.scene, mut d.s, .Settings(.Remove { folder: "C:/work/shop" }), draw, on)
+    ui.dispatch_with(mut d.scene, mut d.s, .Changes(.Story { turn: late, story: changes_story("ui", 1) }), draw, on)
+    assert d.s.changes.stories.len() == 0
+}
+
+test "a wrong folder is refused with the reason, and so is one that is there already" {
+    let d = settings_desk()
+    d.type("C:/nowhere")
+    d.key(.Enter)
+    ui.dispatch_with(mut d.scene, mut d.s, .Settings(.Checked(GitFound { folder: "C:/nowhere", wrong: "There is no such folder" })), draw, on)
+    d.show()
+    assert d.s.settings.refused == "There is no such folder" && d.s.wants.len() == 0 && d.s.settings.typed == "C:/nowhere"
+    let page = ui.key("root").child("middle").child("around").child("page")
+    assert d.scene.rect_of(page.child("refused")) is .Some(_)
+    d.type("x")
+    assert d.s.settings.refused == ""
+    // The answer about the text before belongs to nothing any more.
+    ui.dispatch_with(mut d.scene, mut d.s, .Settings(.Checked(GitFound { folder: "C:/nowhere" })), draw, on)
+    assert d.s.wants.len() == 0
+
+    d.s.settings.folders = ["C:/Work"]
+    d.s.settings.typed = "c:/work/"
+    d.give(.Activate { id: page.child("new").child("add") })
+    assert d.s.settings.refused == "c:/work is already in the list"
+    d.give(.Activate { id: page.child("folders").child("C:/Work").child("remove") })
+    match d.s.wants[0] { .KeepSettings(.Remove { folder }) => assert folder == "C:/Work", _ => assert false }
+}

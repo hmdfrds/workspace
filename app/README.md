@@ -23,6 +23,9 @@ subscriptions it has. Nothing is started before the click on "Connect opencode".
 conversation), `AGENTS.md` and `.opencode/agents/lead.md` (what the AI is told) into the folder, if they are not there.
 Change the last two and the AI follows. The AI may write tasks and wiki pages, and asks before it writes on a day's page.
 
+Changes shows what happened in the git projects that are named in Settings. It runs the installed `git` and only reads;
+it never fetches. The projects, and up to where the changes were seen, are kept in `Workspace/settings.json`.
+
 `workspace.exe map` (or `today`, `tasks`, `changes`, `inside`, `wiki`, `search`,
 `settings`) draws that place with made-up content. That look is a draft and not agreed on.
 

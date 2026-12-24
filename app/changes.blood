@@ -1,15 +1,956 @@
-/// Changes: what is different now in the projects, from git.
-/// Not built yet. The three functions below are where the window calls this place.
+/// Changes: what happened in all projects together, as git tells it (git.blood), the newest first. One entry is one
+/// thing that happened. An opened entry shows its files by folder, and a file its changed lines.
+/// Tests: changes_tests.blood.
 namespace workspace
 
-pub struct ChangesState {
+@derive(Copy, Eq)
+pub enum ChangesMenu { None, Time, Person, Branch, Old, New }
+
+/// One entry on the screen: what belongs together, as places in `ChangesState.stories`.
+/// `key` is the issue they all name.
+pub struct ChangesRow { sha: str, parts: Vec<(u64, u64)>, at: i64, key: str = "" }
+
+/// One commit or merge of the opened entry.
+pub struct ChangesPart {
+    entry: GitEntry
+    name: str
+    path: str
     ready: bool = false
+    commits: Vec<GitCommit> = []
+    /// Its commits are listed.
+    all: bool = false
+    files: Vec<GitFile> = []
+    wrong: str = ""
 }
 
-pub enum ChangesMsg { Nothing }
+pub struct ChangesState {
+    ask: GitAsk = GitAsk {}
+    person: str = ""
+    /// The number of the question on the screen. An answer to an older one is dropped.
+    turn: u64 = 0
+    asked: i64 = 0
+    /// Answers that are still missing.
+    waiting: u64 = 0
+    now: Option<GitMoment> = .None
+    last: Option<GitMoment> = .None
+    found: Vec<GitFound> = []
+    stories: Vec<GitStory> = []
+    works: Vec<GitWork> = []
+    rows: Vec<ChangesRow> = []
+    /// By commit. A commit never changes, so this is never asked twice.
+    sizes: std.Map<str, GitSize> = std.Map.new<str, GitSize>()
+    sizing: bool = false
+    /// The chosen row, by its commit, and how far the list is scrolled.
+    at: str = ""
+    top: f32 = 0.0
+    menu: ChangesMenu = ChangesMenu.None
+    typed: str = ""
+    mark: u64 = 0
+    older: str = ""
+    people: Vec<str> = []
+    /// The opened entry, the chosen line in it, and the file whose lines are shown.
+    opened: Vec<ChangesPart> = []
+    spot: ChangesLine = ChangesLine.Note
+    down: f32 = 0.0
+    file: Option<(u64, u64)> = .None
+    reading: bool = false
+    lines: Vec<GitLine> = []
+    note: str = ""
+}
 
-/// Draws the middle of the window.
-pub fn changes_place(mut v: ui.View<Msg>, _s: State) { not_built(mut v) }
+pub enum ChangesMsg {
+    // What git answered.
+    Found { turn: u64, now: Option<GitMoment>, last: Option<GitMoment>, found: Vec<GitFound> }
+    Story { turn: u64, story: GitStory }
+    Work { turn: u64, work: GitWork }
+    Sizes { shas: Vec<str>, sizes: Vec<GitSize> }
+    Files { sha: str, commits: Vec<GitCommit>, files: Vec<GitFile>, wrong: str }
+    Lines { sha: str, file: str, lines: Vec<GitLine>, note: str }
+    People(Vec<str>)
+    // What somebody did.
+    Focus
+    Menu(ChangesMenu)
+    Typed(str)
+    Mark(u64)
+    Choose(str)
+    NoCompare
+    Move { at: str, top: f32 }
+    Show { sha: str }
+    Spot { at: ChangesLine, top: f32 }
+    Commits { part: u64 }
+    File { part: u64, file: u64 }
+}
 
-/// Answers. No disk, no clipboard, no waiting: ask for those in `State.wants` or `State.jobs`.
-pub fn State.changes_on(mut _s: State, move _msg: ChangesMsg, mut _cmds: ui.Cmds<Msg>) {}
+/// After so many seconds away from Changes, what was on the screen counts as seen.
+const CHANGES_VISIT: i64 = 30 * 60
+const CHANGES_ROW: f32 = 72.0
+const CHANGES_LINE: f32 = 20.0
+const CHANGES_CHOICES: u64 = 12
+
+// ---- Asking and answering
+
+/// Reads everything again. `now` in seconds. Called when somebody comes here, and every 20 seconds while they stay.
+/// When the program ends without a word, `shown` is older than the truth: then something is shown twice, never left out.
+pub fn State.changes_look(mut s: State, now: i64) {
+    if s.changes.waiting > 0 && now - s.changes.asked < 120 { return }
+    if s.settings.shown.at != 0 && now - s.settings.shown.at > CHANGES_VISIT { s.settings.looked = s.settings.shown.clone() }
+    s.changes.turn += 1
+    s.changes.asked = now
+    s.changes.waiting = 1
+    s.jobs.push(.Git(.Find { turn: s.changes.turn, folders: s.settings.folders.clone(), last: s.settings.looked.at }))
+}
+
+/// Another question: what is on the screen does not answer it, so it goes away at once.
+priv fn State.changes_ask(mut s: State) {
+    s.changes.stories = []
+    s.changes.rows = []
+    s.changes.top = 0.0
+    s.changes.at = ""
+    s.changes.waiting = 0
+    s.changes_look(s.changes.asked)
+}
+
+pub fn State.changes_on(mut s: State, move msg: ChangesMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Found { turn, now, last, found } => {
+            if turn != s.changes.turn { return }
+            s.changes.now = now
+            s.changes.last = last
+            s.changes.found = found
+            s.changes.waiting = 0
+            if s.place != Place.Settings { s.changes_read() }
+        }
+        .Story { turn, story } => {
+            if turn != s.changes.turn { return }
+            s.changes.waiting -= 1
+            match s.changes.stories.find_index(|x| x.store == story.store) {
+                .Some(ix) => s.changes.stories[ix] = story
+                .None => s.changes.stories.push(story)
+            }
+            let found = s.changes.found
+            s.changes.stories.sort_by(|a, b| changes_order(found, a.path).cmp(changes_order(found, b.path)))
+            s.changes.weave()
+            s.changes_measure()
+            if s.changes.waiting == 0 { s.changes_shown() }
+        }
+        .Work { turn, work } => {
+            if turn != s.changes.turn { return }
+            match s.changes.works.find_index(|x| x.path == work.path) {
+                .Some(ix) => s.changes.works[ix] = work
+                .None => s.changes.works.push(work)
+            }
+            let found = s.changes.found
+            s.changes.works.sort_by(|a, b| changes_order(found, a.path).cmp(changes_order(found, b.path)))
+        }
+        .Sizes { shas, sizes } => {
+            for ix in 0..shas.len() { s.changes.sizes.insert(shas[ix].clone(), sizes[ix]) }
+            s.changes.sizing = false
+            s.changes_measure()
+        }
+        .Files { sha, commits, files, wrong } => {
+            let .Some(p) = s.changes.opened.find_index(|x| x.entry.sha == sha) else { return }
+            files.sort_by(|a, b| changes_folder(a.path).cmp(changes_folder(b.path)))
+            s.changes.opened[p].all = commits.len() <= 5
+            s.changes.opened[p].commits = commits
+            s.changes.opened[p].files = files
+            s.changes.opened[p].wrong = wrong
+            s.changes.opened[p].ready = true
+        }
+        .Lines { sha, file, lines, note } => {
+            let .Some(at) = s.changes.file else { return }
+            if at.0 >= s.changes.opened.len() { return }
+            let part = s.changes.opened[at.0]
+            if part.entry.sha != sha || part.files[at.1].path != file { return }
+            s.changes.lines = lines
+            s.changes.note = note
+            s.changes.reading = false
+        }
+        .People(names) => s.changes.people = names
+        .Focus => { s.changes.menu = .None; cmds.focus(if s.place == Place.Settings { ui.key("root").child("middle").child("around").child("page").child("new").child("path") } else { changes_id() }) }
+        .Menu(menu) => {
+            s.changes.menu = if s.changes.menu == menu { .None } else { menu }
+            s.changes.typed = ""
+            s.changes.mark = 0
+            if menu == ChangesMenu.Person { s.jobs.push(.Git(.People { paths: [x.path.clone() for x in s.changes.stories] })) }
+            // The line to type in can take the keys once it is on the screen.
+            if s.changes.menu != ChangesMenu.None { cmds.after(std.time.millis(20), .Changes(.Typed(""))) }
+            cmds.focus(changes_id())
+        }
+        .Typed(text) => { s.changes.typed = text; s.changes.mark = 0; cmds.focus(changes_field()) }
+        .Mark(ix) => s.changes.mark = ix
+        .Choose(value) => s.changes_choose(value, mut cmds)
+        .NoCompare => { s.changes.ask.old = ""; s.changes.ask.new = ""; s.changes_ask(); cmds.focus(changes_id()) }
+        .Move { at, top } => { s.changes.at = at; s.changes.top = top }
+        .Show { sha } => {
+            let .Some(row) = s.changes.rows.find_index(|r| r.sha == sha) else { return }
+            s.changes.at = sha
+            s.changes.open(row)
+            for ix in 0..s.changes.opened.len() {
+                let p = s.changes.opened[ix]
+                if !p.ready { s.jobs.push(.Git(.Files { path: p.path.clone(), sha: p.entry.sha.clone(), merged: p.entry.side != "" })) }
+            }
+            cmds.focus(changes_id())
+        }
+        .Spot { at, top } => { s.changes.spot = at; s.changes.down = top }
+        .Commits { part } => { if part < s.changes.opened.len() { s.changes.opened[part].all = !s.changes.opened[part].all }; s.changes.spot = .Commits { part }; cmds.focus(changes_id()) }
+        .File { part, file } => {
+            if part >= s.changes.opened.len() || file >= s.changes.opened[part].files.len() { return }
+            s.changes.spot = .File { part, file }
+            s.changes.lines = []
+            s.changes.note = ""
+            cmds.focus(changes_id())
+            if s.changes.file is .Some(x) && x == (part, file) { s.changes.file = .None; s.changes.reading = false; return }
+            s.changes.file = .Some((part, file))
+            s.changes.reading = true
+            let p = s.changes.opened[part]
+            s.jobs.push(.Git(.Lines { path: p.path.clone(), sha: p.entry.sha.clone(), file: p.files[file].path.clone(), old: p.files[file].old.clone() }))
+        }
+    }
+}
+
+/// Projects stand in the order of the settings, whichever answer comes first.
+priv fn changes_order(found: Vec<GitFound>, path: str) -> u64 {
+    let n = 0u64
+    for f in found { for p in f.projects { if p.path == path { return n }; n += 1 } }
+    n
+}
+
+/// The history of every repository first, then what is not finished in every folder.
+priv fn State.changes_read(mut s: State) {
+    let all: Vec<Project> = []
+    for f in s.changes.found { for p in f.projects { all.push(p.clone()) } }
+    s.changes.stories.retain(|x| all.any(|p| p.store == x.store))
+    s.changes.works.retain(|x| all.any(|p| p.path == x.path))
+    s.changes.weave()
+    for p in all {
+        if !p.first { continue }
+        let heads: Vec<str> = []
+        for q in all { if q.store == p.store && q.head != "" { heads.push(q.head.clone()) } }
+        s.jobs.push(.Git(.Story { turn: s.changes.turn, project: p.clone(), heads, ask: s.changes.ask.clone(), seen: s.settings.looked.tips.lookup(p.store) ?? "" }))
+        s.changes.waiting += 1
+    }
+    for p in all { s.jobs.push(.Git(.Work { turn: s.changes.turn, project: p.clone() })) }
+}
+
+/// All answers are in. They count as seen when they are on the screen, in the view that leaves nothing out. A project that could
+/// not be read keeps the mark it had.
+priv fn State.changes_shown(mut s: State) {
+    let ask = s.changes.ask
+    if s.place != Place.Changes || ask.since != GitSince.Looked || ask.branch != "" || ask.new != "" || s.changes.person != "" { return }
+    let tips = s.settings.shown.tips.clone()
+    let news = s.settings.shown.at == 0 || s.settings.shown.at == s.settings.looked.at
+    for x in s.changes.stories {
+        if x.wrong != "" || x.tips == "" || (tips.lookup(x.store) ?? "") == x.tips { continue }
+        tips.insert(x.store.clone(), x.tips.clone())
+        news = true
+    }
+    s.settings.shown = SettingsSeen { at: s.changes.asked, tips }
+    if news { s.wants.push(.KeepSettings(.Seen { looked: s.settings.looked.clone(), shown: s.settings.shown.clone() })) }
+}
+
+priv fn State.changes_choose(mut s: State, value: str, mut cmds: ui.Cmds<Msg>) {
+    let menu = s.changes.menu
+    s.changes.menu = .None
+    s.changes.typed = ""
+    cmds.focus(changes_id())
+    match menu {
+        .None => {}
+        .Time => {
+            s.changes.ask.since = if value == "yesterday" { .Yesterday } else if value == "week" { .Week } else if value == "all" { .All } else { .Looked }
+            s.changes.ask.old = ""
+            s.changes.ask.new = ""
+            s.changes_ask()
+        }
+        .Person => { s.changes.person = value.clone(); s.changes.top = 0.0; s.changes.weave() }
+        .Branch => { s.changes.ask.branch = value.clone(); s.changes.ask.old = ""; s.changes.ask.new = ""; s.changes_ask() }
+        .Old => { s.changes.older = value.clone(); s.changes.menu = .New; s.changes.mark = 0; cmds.after(std.time.millis(20), .Changes(.Typed(""))) }
+        .New => { s.changes.ask.old = s.changes.older.clone(); s.changes.ask.new = value.clone(); s.changes_ask() }
+    }
+}
+
+/// Asks for the sizes of the next hundred entries, from the first one on the screen down. One question at a time, so
+/// that opening an entry finds a free worker.
+priv fn State.changes_measure(mut s: State) {
+    if s.changes.sizing { return }
+    let c = s.changes
+    let n = c.rows.len()
+    let from = std.num.min((c.top / CHANGES_ROW).to_u64(), n)
+    let path = ""
+    let shas: Vec<str> = []
+    for step in 0..n {
+        for part in c.rows[(from + step) % n].parts {
+            let story = c.stories[part.0]
+            let e = story.entries[part.1]
+            if e.cut || c.sizes.contains(e.sha) || (path != "" && path != story.path) { continue }
+            path = story.path.clone()
+            shas.push(e.sha.clone())
+        }
+        if shas.len() >= 100 { break }
+    }
+    if shas.len() == 0 { return }
+    s.changes.sizing = true
+    s.jobs.push(.Git(.Sizes { path, shas }))
+}
+
+/// Puts the answers of all projects into one list. Entries of different projects stand together when they name the same
+/// issue. Somebody who has scrolled down keeps the same entries before their eyes.
+pub fn ChangesState.weave(mut c: ChangesState) {
+    let seen = std.num.min((c.top / CHANGES_ROW).to_u64(), c.rows.len())
+    let anchor = if c.top > 0.0 && seen < c.rows.len() { c.rows[seen].sha.clone() } else { "" }
+
+    let first = std.Map.new<str, u64>()
+    let shared = std.Map.new<str, bool>()
+    for x in 0..c.stories.len() {
+        for e in c.stories[x].entries { for key in e.keys {
+            match first.lookup(key) { .Some(y) => if y != x { shared.insert(key.clone(), true) }, .None => first.insert(key.clone(), x) }
+        } }
+    }
+    let rows: Vec<ChangesRow> = []
+    let home = std.Map.new<str, u64>()
+    for x in 0..c.stories.len() {
+        for y in 0..c.stories[x].entries.len() {
+            let e = c.stories[x].entries[y]
+            let key = ""
+            for k in e.keys { if shared.contains(k) { key = k.clone(); break } }
+            if key != "" && home.lookup(key) is .Some(r) {
+                rows[r].parts.push((x, y))
+                rows[r].at = std.num.max(rows[r].at, e.at)
+                continue
+            }
+            if key != "" { home.insert(key.clone(), rows.len()) }
+            rows.push(ChangesRow { sha: e.sha.clone(), parts: [(x, y)], at: e.at, key })
+        }
+    }
+    if c.person != "" {
+        let person = c.person.clone()
+        let stories = c.stories
+        rows.retain(|r| r.parts.any(|p| stories[p.0].entries[p.1].who.contains(person)))
+    }
+    rows.sort_by(|a, b| b.at.cmp(a.at))
+    c.rows = rows
+    if anchor != "" && c.rows.find_index(|r| r.sha == anchor) is .Some(ix) { c.top += (ix.to_f32() - seen.to_f32()) * CHANGES_ROW }
+}
+
+priv fn ChangesState.open(mut c: ChangesState, row: u64) {
+    let parts: Vec<ChangesPart> = []
+    for p in c.rows[row].parts {
+        let story = c.stories[p.0]
+        let entry = story.entries[p.1].clone()
+        parts.push(ChangesPart { ready: entry.cut, entry, name: story.name.clone(), path: story.path.clone() })
+    }
+    c.opened = parts
+    c.spot = .Note
+    c.down = 0.0
+    c.file = .None
+    c.lines = []
+    c.note = ""
+    c.reading = false
+}
+
+// ---- Words
+
+priv fn changes_folder(path: str) -> str { std.path.parent(path) ?? "" }
+
+/// "14:20" today, "yesterday 14:20", "Monday 14:20" in the last week, then "3 Dec" and "3 Dec 2025".
+pub fn changes_when(at: Option<GitMoment>, now: Option<GitMoment>) -> str {
+    let .Some(m) = at else { return "" }
+    let time = "${if m.hour < 10 { "0" } else { "" }}${m.hour}:${if m.minute < 10 { "0" } else { "" }}${m.minute}"
+    let today = (now ?? m).day
+    let days = std.time.days_from_civil(today) - std.time.days_from_civil(m.day)
+    let number = std.time.format_date(m.day)[8..10]
+    let day = "${if number[0..1] == "0" { number[1..2] } else { number }} ${std.time.month_short(m.day.month)}"
+    if days == 0 { time } else if days == 1 { "yesterday ${time}" } else if days > 1 && days < 7 { "${std.time.weekday_long(std.time.weekday(m.day))} ${time}" }
+    else if m.day.year == today.year { day } else { "${day} ${m.day.year}" }
+}
+
+priv fn changes_names(names: Vec<str>) -> str {
+    if names.len() > 3 { return "${names[0]}, ${names[1]} and ${names.len() - 2} more" }
+    std.text.join(names, ", ")
+}
+
+/// What is not finished in a project, in one line; empty when everything is.
+pub fn changes_work(w: GitWork) -> str {
+    if w.wrong != "" { return w.wrong.clone() }
+    let all: Vec<str> = []
+    if w.conflicts > 0 { all.push("${git_count(w.conflicts, "file")} in conflict") }
+    if w.files > 0 || w.folders > 0 {
+        let new = if w.folders > 0 { git_count(w.folders, "new folder") } else { "" }
+        all.push("${if w.files == 0 { new } else if new == "" { git_count(w.files, "file") } else { "${git_count(w.files, "file")} and ${new}" }} not committed")
+    }
+    if w.unpushed > 0 { all.push("${if w.unpushed >= 1000 { "1,000 or more commits" } else { git_count(w.unpushed, "commit") }} not pushed") }
+    if w.behind.len() == 1 { all.push("${w.behind[0].0} is ${git_count(w.behind[0].1, "commit")} behind") }
+    if w.behind.len() > 1 { all.push("${w.behind.len()} branches are behind: ${changes_names([x.0.clone() for x in w.behind])}") }
+    if w.note != "" { all.push(w.note.clone()) }
+    std.text.join(all, ", ")
+}
+
+priv fn changes_since(c: ChangesState) -> str {
+    if c.ask.new != "" { return "in ${c.ask.new} and not in ${c.ask.old}" }
+    let time = match c.ask.since {
+        .Looked => if c.last is .Some(m) && m.day.year > 1970 { "since you last looked, ${changes_when(c.last, c.now)}" } else { "in the last 7 days" }
+        .Yesterday => "since yesterday"
+        .Week => "in the last 7 days"
+        .All => "in all"
+    }
+    "${if c.person != "" { "by ${c.person} " } else { "" }}${if c.ask.branch != "" { "on ${c.ask.branch} " } else { "" }}${time}"
+}
+
+/// The lines above the list: what went wrong, what is not finished, what to know. A name, a text and a colour.
+priv fn changes_head(s: State) -> Vec<(str, str, ui.Color)> {
+    let c = s.changes
+    let all: Vec<(str, str, ui.Color)> = []
+    if s.settings.wrong != "" { all.push(("", s.settings.wrong.clone(), red())) }
+    if s.trouble != "" { all.push(("", s.trouble.clone(), red())) }
+    if s.note != "" { all.push(("", s.note.clone(), yellow())) }
+    for f in c.found { if f.wrong != "" { all.push((std.path.file_name(f.folder) ?? f.folder.clone(), f.wrong.clone(), red())) } }
+    for x in c.stories {
+        if x.wrong != "" { all.push((x.name.clone(), x.wrong.clone(), red())) }
+        if x.note != "" { all.push(("", x.note.clone(), yellow())) }
+    }
+    for w in c.works {
+        // The same trouble is said once, by the history.
+        if w.wrong != "" && c.stories.any(|x| x.path == w.path && x.wrong != "") { continue }
+        let text = changes_work(w)
+        if text != "" { all.push((w.name.clone(), text, if w.wrong != "" || w.conflicts > 0 { red() } else { soft() })) }
+    }
+    if all.len() > 8 { let more = all.len() - 7; all.truncate(7); all.push(("", "and ${more} more", quiet())) }
+    all
+}
+
+/// What the end of the list has to say.
+priv fn changes_end(c: ChangesState) -> str {
+    let all: Vec<str> = []
+    let skipped = 0u64
+    for x in c.stories {
+        skipped += x.skipped
+        if x.more { all.push("Only the newest ${git_thousands(GIT_MOST)} commits of ${x.name} are read.") }
+        if x.entries.any(|e| e.cut) { all.push("${x.name} is a shallow clone: its history ends here.") }
+    }
+    if skipped > 0 && c.person == "" { all.push(if skipped == 1 { "1 merge that only brought a branch up to date is left out." } else { "${git_thousands(skipped)} merges that only brought a branch up to date are left out." }) }
+    std.text.join(all, " ")
+}
+
+// ---- Drawing
+
+priv fn changes_id() -> ui.Id { ui.key("root").child("middle").child("changes").child("main").child("list") }
+priv fn changes_field() -> ui.Id { ui.key("root").child("middle").child("changes").child("over").child("frame").child("line").child("panel").child("field") }
+
+pub fn changes_place(mut v: ui.View<Msg>, s: State) {
+    let c = s.changes
+    v.stack("changes", ui.Box { h: .Fill }) { mut v =>
+        v.col("main", ui.Box { h: .Fill }) { mut v =>
+            if c.opened.len() > 0 { changes_opened(mut v, c, s.talk.link == Link.Ready) } else { changes_all(mut v, s) }
+        }
+        if c.menu != ChangesMenu.None { changes_panel(mut v, c) }
+    }
+}
+
+priv fn changes_all(mut v: ui.View<Msg>, s: State) {
+    let c = s.changes
+    v.row("bar", ui.Box { h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        say(mut v, "t", "Changes", MEDIUM, ui.FACE_SEMIBOLD, ink())
+        v.space()
+        let time = match c.ask.since { .Looked => "Since you last looked", .Yesterday => "Since yesterday", .Week => "Last 7 days", .All => "Everything" }
+        if c.ask.new == "" {
+            changes_button(mut v, "time", time, .Time)
+            changes_button(mut v, "person", if c.person == "" { "Everybody" } else { c.person }, .Person)
+            changes_button(mut v, "branch", if c.ask.branch == "" { "All branches" } else { c.ask.branch }, .Branch)
+            changes_button(mut v, "compare", "Compare", .Old)
+        } else {
+            changes_button(mut v, "person", if c.person == "" { "Everybody" } else { c.person }, .Person)
+            changes_button(mut v, "compare", "${c.ask.old} to ${c.ask.new}", .Old)
+            button(mut v, "stop", "×", false, .Changes(.NoCompare))
+        }
+    }
+    let head = changes_head(s)
+    for ix in 0..head.len() {
+        v.row_at("head", ix, ui.Box { h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+            if head[ix].0 != "" { say(mut v, "n", head[ix].0, SMALL, ui.FACE_MEDIUM, ink()) }
+            say(mut v, "t", head[ix].1, SMALL, ui.FACE_REGULAR, head[ix].2)
+        }
+    }
+    let n = c.rows.len()
+    let busy = c.waiting > 0 || (c.turn == 0 && s.settings.folders.len() > 0)
+    v.row("count", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        if n > 0 { say(mut v, "t", "${git_count(n, "change")} ${changes_since(c)}", SMALL, ui.FACE_REGULAR, quiet()) }
+    }
+    let tall = std.num.max(v.height() - 80.0 - head.len().to_f32() * 24.0, CHANGES_ROW)
+    let end = changes_end(c)
+    let high = n.to_f32() * CHANGES_ROW + (if end != "" { 48.0 } else { 0.0 })
+    let top = std.num.clamp(c.top, 0.0, std.num.max(high - tall, 0.0))
+    v.col("list", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        if n == 0 { changes_none(mut v, s, busy) } else {
+            let from = (top / CHANGES_ROW).to_u64()
+            // After the last entry comes the line that says where the list ends.
+            let count = if end != "" { n + 1 } else { n }
+            let to = std.num.min(((top + tall) / CHANGES_ROW).to_u64() + 1, count)
+            v.list("rows", ui.Box { h: .Fill }, ui.ListAt { first: from, end: to, anchor: from, top: from.to_f32() * CHANGES_ROW - top, sticky: .None, count }) { mut v =>
+                for ix in from..std.num.min(to, n) {
+                    v.col_at("row", ix, ui.Box { h: .Fixed(CHANGES_ROW) }) { mut v =>
+                        changes_card(mut v, c, c.rows[ix])
+                    }
+                }
+                if to > n { v.row("end", ui.Box { h: .Fixed(48.0), align: .Center }) { mut v => say(mut v, "t", end, SMALL, ui.FACE_REGULAR, quiet()) } }
+            }
+        }
+    }
+    v.on_input() { move e => changes_list_key(c, top, tall, high, e) }
+}
+
+priv fn changes_none(mut v: ui.View<Msg>, s: State, busy: bool) {
+    let c = s.changes
+    v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+        if s.settings.folders.len() == 0 && s.settings.wrong == "" {
+            say(mut v, "t", "No project yet", TEXT, ui.FACE_REGULAR, quiet())
+            button(mut v, "go", "Add a project in Settings", true, .Go(.Settings))
+        } else if busy { say(mut v, "t", "Reading the projects …", TEXT, ui.FACE_REGULAR, quiet()) }
+        else if s.settings.wrong != "" || c.stories.len() == 0 || c.stories.any(|x| x.wrong != "") && !c.stories.any(|x| x.wrong == "") {
+            say(mut v, "t", "No project could be read", TEXT, ui.FACE_REGULAR, quiet())
+            button(mut v, "go", "Open Settings", false, .Go(.Settings))
+        } else {
+            say(mut v, "t", "Nothing ${changes_since(c)}", TEXT, ui.FACE_REGULAR, quiet())
+            if c.ask.new == "" { button(mut v, "time", "Choose another time", false, .Changes(.Menu(.Time))) }
+            let end = changes_end(c)
+            if end != "" { say(mut v, "end", end, SMALL, ui.FACE_REGULAR, quiet()) }
+        }
+    }
+}
+
+priv fn changes_button(mut v: ui.View<Msg>, key: str, text: str, menu: ChangesMenu) {
+    let style = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(active()) })
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 6.0, style }) { mut v =>
+        v.on_click(.Changes(.Menu(menu)))
+        say(mut v, "t", text, SMALL, ui.FACE_REGULAR, soft())
+        icon(mut v, "i", "chevron.down", 10.0, quiet())
+    }
+}
+
+priv fn changes_card(mut v: ui.View<Msg>, c: ChangesState, r: ChangesRow) {
+    let here = c.at == r.sha
+    let style = v.style(ui.Style { bg: .Some(side()), hover_bg: .Some(active()), radius: 8.0, border_w: 1.0, border: .Some(if here { accent() } else { side() }), pad: ui.Insets.xy(16.0, 10.0) })
+    let newest = r.parts[0]
+    for p in r.parts { if c.stories[p.0].entries[p.1].at > c.stories[newest.0].entries[newest.1].at { newest = p } }
+    let main = c.stories[newest.0].entries[newest.1]
+    let who: Vec<str> = []
+    let projects: Vec<str> = []
+    let branch = ""
+    let open = false
+    let size = GitSize {}
+    let known = true
+    for p in r.parts {
+        let e = c.stories[p.0].entries[p.1]
+        for name in e.who { if !who.contains(name) { who.push(name.clone()) } }
+        if !projects.contains(c.stories[p.0].name) { projects.push(c.stories[p.0].name.clone()) }
+        if branch == "" || (e.open && !open) { branch = e.branch.clone(); open = e.open }
+        match c.sizes.get_view(e.sha) {
+            .Some(x) => { if !x.known { known = false }; size.files += x.files; size.plus += x.plus; size.minus += x.minus; size.tests += x.tests; size.made += x.made; size.locks += x.locks }
+            .None => known = false
+        }
+    }
+    v.col("card", ui.Box { h: .Fixed(64.0), gap: 6.0, justify: .Center, style }) { mut v =>
+        v.on_click(.Changes(.Show { sha: r.sha.clone() }))
+        v.row("a", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            v.text_box("t", main.title, .Fill, .Fixed(20.0), v.style(ui.Style { font: ui.Font.sized(TEXT, ui.FACE_REGULAR), color: .Some(ink()) }))
+            if r.key != "" { tag(mut v, r.key) }
+            icon(mut v, "i", "chevron.right", 12.0, quiet())
+        }
+        v.row("b", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            changes_facts(mut v, changes_names(who), projects, branch, open, changes_when(main.when, c.now))
+            v.space()
+            if known { changes_size(mut v, size) }
+        }
+    }
+}
+
+priv fn changes_facts(mut v: ui.View<Msg>, who: str, projects: Vec<str>, branch: str, open: bool, when: str) {
+    say(mut v, "p", std.text.join(projects, " and "), SMALL, ui.FACE_MEDIUM, ink())
+    say(mut v, "w", who, SMALL, ui.FACE_REGULAR, soft())
+    say(mut v, "d", when, SMALL, ui.FACE_REGULAR, soft())
+    if branch != "" { say(mut v, "br", if open { "not merged, on ${branch}" } else { "on ${branch}" }, SMALL, ui.FACE_REGULAR, if open { yellow() } else { quiet() }) }
+}
+
+/// "3 files +40 −12", then what was kept apart from it.
+priv fn changes_size(mut v: ui.View<Msg>, x: GitSize) {
+    if x.files > 0 {
+        say(mut v, "f", git_count(x.files, "file"), SMALL, ui.FACE_REGULAR, soft())
+        changes_lines(mut v, x.plus, x.minus)
+    }
+    let apart: Vec<str> = []
+    if x.tests > 0 { apart.push(git_count(x.tests, "test")) }
+    if x.made > 0 { apart.push("${git_count(x.made, "file")} generated") }
+    if x.locks > 0 { apart.push(git_count(x.locks, "lock file")) }
+    if apart.len() > 0 { say(mut v, "o", "${if x.files > 0 { "and " } else { "" }}${std.text.join(apart, ", ")}", SMALL, ui.FACE_REGULAR, quiet()) }
+    if x.files == 0 && apart.len() == 0 { say(mut v, "o", "no files", SMALL, ui.FACE_REGULAR, quiet()) }
+}
+
+priv fn changes_lines(mut v: ui.View<Msg>, plus: u64, minus: u64) {
+    if plus > 0 { say(mut v, "p", "+${git_thousands(plus)}", SMALL, ui.FACE_REGULAR, green()) }
+    if minus > 0 { say(mut v, "m", "−${git_thousands(minus)}", SMALL, ui.FACE_REGULAR, red()) }
+}
+
+/// Up and down choose, Enter opens, Escape is for the window.
+priv fn changes_list_key(c: ChangesState, top: f32, tall: f32, high: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let n = c.rows.len()
+    let at = c.rows.find_index(|r| r.sha == c.at)
+    match e.kind {
+        .Wheel { dx: _, dy, precise: _ } => .Send(.Changes(.Move { at: c.at.clone(), top: std.num.clamp(top + dy, 0.0, std.num.max(high - tall, 0.0)) }))
+        .Key { key, repeat: _ } => {
+            if n == 0 { return .Pass }
+            let page = std.num.max((tall / CHANGES_ROW).to_u64(), 2) - 1
+            let to = match key {
+                .Down => if at is .Some(ix) { std.num.min(ix + 1, n - 1) } else { 0 }
+                .Up => if at is .Some(ix) && ix > 0 { ix - 1 } else { 0 }
+                .PageDown => std.num.min((at ?? 0) + page, n - 1)
+                .PageUp => std.num.max(at ?? 0, page) - page
+                .Home => 0
+                .End => n - 1
+                .Enter => return if at is .Some(ix) { .Send(.Changes(.Show { sha: c.rows[ix].sha.clone() })) } else { .Pass }
+                _ => return .Pass
+            }
+            let y = to.to_f32() * CHANGES_ROW
+            // The last one also brings the end of the list into sight.
+            let goal = if to == n - 1 { high - tall } else if y < top { y } else if y + CHANGES_ROW > top + tall { y + CHANGES_ROW - tall } else { top }
+            .Send(.Changes(.Move { at: c.rows[to].sha.clone(), top: std.num.max(goal, 0.0) }))
+        }
+        _ => .Pass
+    }
+}
+
+// ---- Choosing
+
+/// What can be chosen: the value, its name, and a word about it.
+pub fn changes_choices(c: ChangesState) -> Vec<(str, str, str)> {
+    let all: Vec<(str, str, str)> = []
+    let known = std.Map.new<str, bool>()
+    match c.menu {
+        .None => {}
+        .Time => return [("looked", "Since you last looked", ""), ("yesterday", "Since yesterday", ""), ("week", "Last 7 days", ""), ("all", "Everything", "")]
+        .Person => {
+            all.push(("", "Everybody", ""))
+            for name in c.people { if !known.contains(name) { known.insert(name.clone(), true); all.push((name.clone(), name.clone(), "")) } }
+            for x in c.stories { for e in x.entries { for name in e.who { if !known.contains(name) { known.insert(name.clone(), true); all.push((name.clone(), name.clone(), "")) } } } }
+        }
+        _ => {
+            if c.menu == ChangesMenu.Branch { all.push(("", "All branches", "")) }
+            let refs: Vec<(i64, str, str)> = []
+            for x in c.stories { for r in x.refs {
+                if r.kind == GitRefKind.Tag && c.menu == ChangesMenu.Branch { continue }
+                // Where the branch of the remote stands elsewhere than the one here, both can be compared.
+                let ahead = r.kind == GitRefKind.Remote && c.menu != ChangesMenu.Branch && x.refs.any(|q| q.kind == GitRefKind.Local && q.name == r.name && q.sha != r.sha)
+                let name = if ahead { r.far.clone() } else { r.name.clone() }
+                if !known.contains(name) { known.insert(name.clone(), true); refs.push((r.at, name, if r.kind == GitRefKind.Tag { "tag" } else { "branch" })) }
+            } }
+            refs.sort_by(|a, b| b.0.cmp(a.0))
+            for r in refs { all.push((r.1.clone(), r.1.clone(), if c.menu == ChangesMenu.Branch { "" } else { r.2.clone() })) }
+        }
+    }
+    let want = c.typed.trim().lower()
+    if want == "" { return all }
+    all.retain(|x| x.1.lower().contains(want))
+    if (c.menu == ChangesMenu.Old || c.menu == ChangesMenu.New) && git_is_sha(want) { all.push((want.clone(), want.clone(), "commit")) }
+    all
+}
+
+priv fn changes_panel(mut v: ui.View<Msg>, c: ChangesState) {
+    let all = changes_choices(c)
+    let mark = std.num.min(c.mark, std.num.max(all.len(), 1) - 1)
+    v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Changes(.Menu(.None)))
+        v.key(.Down, ui.Mods {}, .Changes(.Mark(std.num.min(mark + 1, std.num.max(all.len(), 1) - 1))))
+        v.key(.Up, ui.Mods {}, .Changes(.Mark(std.num.max(mark, 1) - 1)))
+        if mark < all.len() { v.key(.Enter, ui.Mods {}, .Changes(.Choose(all[mark].0.clone()))) }
+        v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.Changes(.Menu(.None)))
+        v.decorative()
+        v.col("frame", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 44.0, right: 24.0, bottom: 24.0 } }) { mut v =>
+            v.row("line", ui.Box {}) { mut v =>
+                v.space()
+                let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(raised()), radius: 8.0, border_w: 1.0, border: .Some(line()), pad: ui.Insets.all(8.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4 })
+                v.col("panel", ui.Box { w: .Fixed(320.0), gap: 2.0, style }) { mut v =>
+                    let title = match c.menu { .Old => "The older version", .New => "The newer version, after ${c.older}", _ => "" }
+                    if title != "" { v.row("title", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v => say(mut v, "t", title, TINY, ui.FACE_MEDIUM, quiet()) } }
+                    if c.menu != ChangesMenu.Time {
+                        // The words that say what to type have the colour of the field, so an empty one is quiet.
+                        let field = v.style(ui.Style { bg: .Some(page()), radius: 4.0, border_w: 1.0, border: .Some(line()), font: ui.Font.sized(SMALL, ui.FACE_REGULAR), color: .Some(if c.typed == "" { quiet() } else { ink() }) })
+                        v.field("field", if title != "" { "Name, tag or commit" } else { "Name" }, c.typed, ui.FieldSpec { h: .Fixed(32.0), style: field }, |move next| .Changes(.Typed(move next)))
+                    }
+                    let from = std.num.max(mark + 1, CHANGES_CHOICES) - CHANGES_CHOICES
+                    let to = std.num.min(from + CHANGES_CHOICES, all.len())
+                    for ix in from..to {
+                        let row = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 6.0), bg: .Some(if ix == mark { active() } else { raised() }), hover_bg: .Some(active()) })
+                        v.row_at("choice", ix, ui.Box { align: .Center, gap: 8.0, style: row }) { mut v =>
+                            v.on_click(.Changes(.Choose(all[ix].0.clone())))
+                            say(mut v, "t", all[ix].1, SMALL, ui.FACE_REGULAR, ink())
+                            v.space()
+                            if all[ix].2 != "" { say(mut v, "k", all[ix].2, TINY, ui.FACE_REGULAR, quiet()) }
+                        }
+                    }
+                    if all.len() == 0 { v.row("none", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v => say(mut v, "t", "Nothing has this name", SMALL, ui.FACE_REGULAR, quiet()) } }
+                    if to < all.len() { v.row("rest", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v => say(mut v, "t", "${git_thousands(all.len() - to)} more: type a part of the name", TINY, ui.FACE_REGULAR, quiet()) } }
+                }
+            }
+        }
+    }
+}
+
+// ---- An opened entry
+
+/// One line of the opened entry. The numbers are places in `ChangesState.opened` and in what it holds.
+@derive(Copy, Eq)
+pub enum ChangesLine {
+    Part { part: u64 }
+    Commits { part: u64 }
+    Commit { part: u64, commit: u64 }
+    Group { part: u64, group: GitGroup }
+    Folder { part: u64, file: u64 }
+    File { part: u64, file: u64 }
+    /// The `row`th piece of a changed line that is too long for one row.
+    Code { line: u64, row: u64 }
+    Say { part: u64 }
+    Note
+}
+
+@derive(Copy)
+pub struct ChangesSpot { line: ChangesLine, y: f32, h: f32 }
+
+/// Everything in the opened entry from top to bottom, with its height. `wide`: letters that fit beside the line numbers.
+/// Made anew for every picture: changes_tests.blood says how long that takes.
+pub fn ChangesState.layout(c: ChangesState, wide: u64) -> Vec<ChangesSpot> {
+    let all: Vec<ChangesSpot> = []
+    let y: f32 = 0.0
+    for p in 0..c.opened.len() {
+        let part = c.opened[p]
+        if c.opened.len() > 1 { changes_put(mut all, mut y, .Part { part: p }, 52.0) }
+        if part.commits.len() > 0 {
+            changes_put(mut all, mut y, .Commits { part: p }, 32.0)
+            if part.all { for ix in 0..part.commits.len() { changes_put(mut all, mut y, .Commit { part: p, commit: ix }, 28.0) } }
+        }
+        if part.files.len() == 0 { changes_put(mut all, mut y, .Say { part: p }, 32.0); continue }
+        for group in [GitGroup.Real, GitGroup.Test, GitGroup.Made, GitGroup.Lock] {
+            let folder = "\n"
+            for ix in 0..part.files.len() {
+                if part.files[ix].group != group { continue }
+                if folder == "\n" && group != GitGroup.Real { changes_put(mut all, mut y, .Group { part: p, group }, 48.0) }
+                let here = changes_folder(part.files[ix].path)
+                if here != folder { folder = here; changes_put(mut all, mut y, .Folder { part: p, file: ix }, 32.0) }
+                changes_put(mut all, mut y, .File { part: p, file: ix }, 32.0)
+                if c.file is .Some(x) && x == (p, ix) {
+                    if c.reading || c.note != "" { changes_put(mut all, mut y, .Note, 28.0) }
+                    for l in 0..c.lines.len() { for row in 0..(std.num.max(c.lines[l].wide, 1) + wide - 1) / wide { changes_put(mut all, mut y, .Code { line: l, row }, CHANGES_LINE) } }
+                    y += 8.0
+                }
+            }
+        }
+    }
+    all
+}
+
+priv fn changes_put(mut all: Vec<ChangesSpot>, mut y: f32, line: ChangesLine, h: f32) { all.push(ChangesSpot { line, y, h }); y += h }
+
+/// The last line that starts at `y` or above it.
+priv fn changes_line_at(all: Vec<ChangesSpot>, y: f32) -> u64 {
+    let low = 0u64
+    let high = all.len()
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if all[mid].y <= y { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// What the AI is asked about the opened entry. It sees no more than this: the rest is in its instructions (assistant.blood).
+pub fn ChangesState.question(c: ChangesState) -> str {
+    let parts = ["- ${p.entry.title}: commit ${p.entry.sha[0..std.num.min(p.entry.sha.len, 12)]} in ${p.path}" for p in c.opened]
+    "Explain this change:\n${std.text.join(parts, "\n")}"
+}
+
+/// `ai`: the chat is connected, so it can be asked.
+priv fn changes_opened(mut v: ui.View<Msg>, c: ChangesState, ai: bool) {
+    let newest = 0u64
+    for ix in 1..c.opened.len() { if c.opened[ix].entry.at > c.opened[newest].entry.at { newest = ix } }
+    let main = c.opened[newest].entry
+    let who: Vec<str> = []
+    let projects: Vec<str> = []
+    for p in c.opened { for name in p.entry.who { if !who.contains(name) { who.push(name.clone()) } }; if !projects.contains(p.name) { projects.push(p.name.clone()) } }
+    v.row("bar", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        let back = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(active()) })
+        v.row("back", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: back }) { mut v =>
+            v.on_click(.Leave)
+            icon(mut v, "i", "chevron.left", 12.0, soft())
+            say(mut v, "t", "Changes", SMALL, ui.FACE_REGULAR, soft())
+        }
+        v.space()
+        if ai { button(mut v, "explain", "Explain", false, .Talk(.Ask { text: c.question() })) }
+    }
+    v.col("head", ui.Box { h: .Fixed(72.0), gap: 6.0, pad: ui.Insets.xy(24.0, 4.0) }) { mut v =>
+        v.text_box("t", main.title, .Fill, .Fixed(26.0), v.style(ui.Style { font: ui.Font.sized(LARGE, ui.FACE_SEMIBOLD), color: .Some(ink()) }))
+        let by = if main.side != "" && !who.contains(main.by) && main.by != "GitHub" { ", merged by ${main.by}" } else { "" }
+        v.row("b", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            changes_facts(mut v, "${changes_names(who)}${by}", projects, main.branch, main.open, changes_when(main.when, c.now))
+            say(mut v, "sha", main.sha[0..std.num.min(main.sha.len, 8)], SMALL, ui.FACE_REGULAR, quiet())
+        }
+    }
+    let mono = ui.Font.sized(SMALL, ui.FACE_MONO)
+    let letter = std.num.max(v.measure_text("0000000000", mono) / 10.0, 1.0)
+    let wide = std.num.max((v.width() - LEFT - RIGHT - 48.0 - 120.0) / letter, 20.0).to_u64()
+    let all = c.layout(wide)
+    let tall = std.num.max(v.height() - 120.0, 48.0)
+    let high = if all.len() == 0 { 0.0 } else { all[all.len() - 1].y + all[all.len() - 1].h + 24.0 }
+    let top = std.num.clamp(c.down, 0.0, std.num.max(high - tall, 0.0))
+    v.col("list", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        if all.len() > 0 {
+            let from = changes_line_at(all, top)
+            let to = changes_line_at(all, top + tall) + 1
+            v.list("rows", ui.Box { h: .Fill }, ui.ListAt { first: from, end: to, anchor: from, top: all[from].y - top, sticky: .None, count: all.len() }) { mut v =>
+                for ix in from..to { changes_line(mut v, c, all, ix, wide) }
+            }
+        }
+    }
+    v.on_input() { move e => changes_entry_key(c, all, top, tall, high, e) }
+}
+
+priv fn changes_line(mut v: ui.View<Msg>, c: ChangesState, all: Vec<ChangesSpot>, ix: u64, wide: u64) {
+    let spot = all[ix]
+    // The gap below an open file belongs to its last line.
+    let h = if ix + 1 < all.len() { all[ix + 1].y - spot.y } else { spot.h }
+    let here = spot.line == c.spot
+    let base = ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(active()), border_w: 1.0, border: .Some(if here { accent() } else { page() }) }
+    match spot.line {
+        .Part { part } => {
+            let p = c.opened[part]
+            v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .End, gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                say(mut v, "n", p.name, MEDIUM, ui.FACE_SEMIBOLD, ink())
+                say(mut v, "t", p.entry.title, SMALL, ui.FACE_REGULAR, soft())
+                v.space()
+                if p.entry.open { say(mut v, "o", "not merged", SMALL, ui.FACE_REGULAR, yellow()) }
+                say(mut v, "w", "${changes_names(p.entry.who)}, ${changes_when(p.entry.when, c.now)}", SMALL, ui.FACE_REGULAR, quiet())
+            }
+        }
+        .Commits { part } => {
+            let p = c.opened[part]
+            v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center, gap: 8.0, style: v.style(base) }) { mut v =>
+                v.on_click(.Changes(.Commits { part }))
+                icon(mut v, "i", if p.all { "chevron.down" } else { "chevron.right" }, 10.0, quiet())
+                say(mut v, "t", git_count(p.commits.len(), "commit"), SMALL, ui.FACE_MEDIUM, soft())
+            }
+        }
+        .Commit { part, commit } => {
+            let x = c.opened[part].commits[commit]
+            v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center, gap: 8.0, pad: ui.Insets { left: 26.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                say(mut v, "t", git_title_of(x), SMALL, ui.FACE_REGULAR, ink())
+                v.space()
+                say(mut v, "w", x.who, SMALL, ui.FACE_REGULAR, quiet())
+            }
+        }
+        .Group { part: _, group } => v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .End, gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+            say(mut v, "t", git_group_name(group), MEDIUM, ui.FACE_SEMIBOLD, ink())
+            say(mut v, "w", git_group_why(group), TINY, ui.FACE_REGULAR, quiet())
+        }
+        .Folder { part, file } => v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .End, gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+            icon(mut v, "i", "folder", 12.0, quiet())
+            let folder = changes_folder(c.opened[part].files[file].path)
+            say(mut v, "t", if folder == "" { "at the top of the project" } else { folder }, TINY, ui.FACE_REGULAR, quiet())
+        }
+        .File { part, file } => {
+            let f = c.opened[part].files[file]
+            let open = c.file is .Some(x) && x == (part, file)
+            v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center, gap: 8.0, style: v.style(base) }) { mut v =>
+                v.on_click(.Changes(.File { part, file }))
+                icon(mut v, "i", if open { "chevron.down" } else { "chevron.right" }, 10.0, quiet())
+                say(mut v, "t", std.path.file_name(f.path) ?? f.path.clone(), SMALL, ui.FACE_REGULAR, ink())
+                match f.what {
+                    .New => say(mut v, "k", "new", TINY, ui.FACE_REGULAR, green())
+                    .Deleted => say(mut v, "k", "deleted", TINY, ui.FACE_REGULAR, red())
+                    .Moved => say(mut v, "k", "moved, was ${f.old}", TINY, ui.FACE_REGULAR, yellow())
+                    .Changed => {}
+                }
+                v.space()
+                if f.binary { say(mut v, "b", "not text", SMALL, ui.FACE_REGULAR, quiet()) } else { changes_lines(mut v, f.plus, f.minus) }
+            }
+        }
+        .Say { part } => {
+            let p = c.opened[part]
+            let (text, color) = if p.wrong != "" { (p.wrong.clone(), red()) }
+                else if p.entry.cut { ("The clone ends at this commit, so git cannot say what it changed", quiet()) }
+                else if !p.ready { ("Reading …", quiet()) } else { ("No file is different", quiet()) }
+            v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center }) { mut v => say(mut v, "t", text, SMALL, ui.FACE_REGULAR, color) }
+        }
+        .Note => v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center, pad: ui.Insets.xy(26.0, 0.0) }) { mut v =>
+            say(mut v, "t", if c.reading { "Reading …" } else { c.note }, SMALL, ui.FACE_REGULAR, quiet())
+        }
+        .Code { line, row } => changes_code(mut v, c.lines[line], ix, row, wide)
+    }
+}
+
+priv fn changes_code(mut v: ui.View<Msg>, l: GitLine, ix: u64, row: u64, wide: u64) {
+    let tint = match l.kind { .Added => green().with_alpha(0.08), .Removed => red().with_alpha(0.08), .Gap => side(), .Same => page() }
+    v.row_at("row", ix, ui.Box { h: .Fixed(CHANGES_LINE), align: .Center, style: v.style(ui.Style { bg: .Some(tint) }) }) { mut v =>
+        let number = v.style(ui.Style { font: ui.Font.sized(TINY, ui.FACE_MONO), color: .Some(quiet()), text_align: .Some(.Right) })
+        v.text_box("o", if row == 0 && l.old > 0 { "${l.old}" } else { "" }, .Fixed(44.0), .Fixed(16.0), number)
+        v.text_box("n", if row == 0 && l.new > 0 { "${l.new}" } else { "" }, .Fixed(44.0), .Fixed(16.0), number)
+        v.spacer("g", .Fixed(12.0), .Fixed(1.0))
+        let sign = if row > 0 { "" } else if l.kind == GitLineKind.Added { "+" } else if l.kind == GitLineKind.Removed { "−" } else { "" }
+        v.row("s", ui.Box { w: .Fixed(16.0) }) { mut v => say(mut v, "t", sign, SMALL, ui.FACE_MONO, if l.kind == GitLineKind.Added { green() } else { red() }) }
+        let (from, to) = changes_cut(l, row, wide)
+        say(mut v, "t", l.text[from..to], SMALL, ui.FACE_MONO, if l.kind == GitLineKind.Gap { quiet() } else { ink() })
+    }
+}
+
+/// The bytes of the `row`th piece of a line that is broken after every `wide` letters.
+pub fn changes_cut(l: GitLine, row: u64, wide: u64) -> (u64, u64) {
+    // Nearly every line is plain letters, one byte each.
+    if l.wide == l.text.len { return (std.num.min(row * wide, l.text.len), std.num.min((row + 1) * wide, l.text.len)) }
+    let last = (row + 1) * wide >= l.wide
+    let (from, at, x) = (0u64, 0u64, 0u64)
+    let to = l.text.len
+    while at < l.text.len {
+        if x < row * wide + 1 { from = at }
+        if !last && x >= (row + 1) * wide { to = at; break }
+        let c = std.text.decode_char(l.text, at)
+        x += l.text[at..at + c.len].str_width()
+        at += c.len
+    }
+    (from, to)
+}
+
+priv fn changes_can_choose(line: ChangesLine) -> bool { line is .File { .. } || line is .Commits { .. } }
+
+priv fn changes_scroll(c: ChangesState, to: f32, most: f32) -> ui.Reply<Msg> { .Send(.Changes(.Spot { at: c.spot, top: std.num.clamp(to, 0.0, most) })) }
+
+/// Down goes to the next file. While that one is below the window, it scrolls instead, so nothing is jumped over.
+priv fn changes_entry_key(c: ChangesState, all: Vec<ChangesSpot>, top: f32, tall: f32, high: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let most = std.num.max(high - tall, 0.0)
+    match e.kind {
+        .Wheel { dx: _, dy, precise: _ } => changes_scroll(c, top + dy, most)
+        .Key { key, repeat: _ } => match key {
+            .PageDown | .Space => changes_scroll(c, top + tall - 40.0, most)
+            .PageUp => changes_scroll(c, top - tall + 40.0, most)
+            .Home => changes_scroll(c, 0.0, most)
+            .End => changes_scroll(c, most, most)
+            .Down | .Up => {
+                let down = key is .Down
+                // One past the place, so that "before the first" is a number too.
+                let next = if all.find_index(|x| x.line == c.spot) is .Some(ix) { ix + 1 } else { 0 }
+                loop {
+                    if down && next >= all.len() || !down && next <= 1 { return changes_scroll(c, if down { top + 60.0 } else { 0.0 }, most) }
+                    next = if down { next + 1 } else { next - 1 }
+                    if changes_can_choose(all[next - 1].line) { break }
+                }
+                let to = next - 1
+                let x = all[to]
+                if down && x.y + x.h > top + tall + 60.0 { return changes_scroll(c, top + 60.0, most) }
+                if !down && x.y < top - 60.0 { return changes_scroll(c, top - 60.0, most) }
+                let goal = if x.y < top { x.y } else if x.y + x.h > top + tall { x.y + x.h - tall } else { top }
+                .Send(.Changes(.Spot { at: x.line, top: std.num.clamp(goal, 0.0, most) }))
+            }
+            .Enter => match c.spot {
+                .File { part, file } => .Send(.Changes(.File { part, file }))
+                .Commits { part } => .Send(.Changes(.Commits { part }))
+                _ => .Pass
+            }
+            .Left | .Backspace => .Send(.Leave)
+            _ => .Pass
+        }
+        _ => .Pass
+    }
+}
