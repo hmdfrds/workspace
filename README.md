@@ -44,6 +44,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
 | `Today/Pictures`, `Tasks/Pictures`, `Wiki/Pictures` | the pictures on the pages: `![](Pictures/name.png)` in a line of its own |
 | `Map/<project>.json` | the named parts of a project, written by the AI when it is asked to |
+| `Map/Notes.md` | notes and arrows on the map, a line each, by the person or by the AI |
 | `settings.json` | the folders of your projects, and up to where you saw their changes |
 | `chat.json`, `AGENTS.md`, `.opencode/agents/lead.md` | the conversation, and what the AI is told. Change the last two and the AI follows |
 

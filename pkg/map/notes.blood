@@ -1,0 +1,222 @@
+/// Notes and arrows on the map, written by the person or by an AI (issue #36). They lie in one Markdown file, `Map/Notes.md`,
+/// a line each, and name their places as links to the map do:
+///
+///     - library-ui/src/app/login: Rewrite this before the release
+///     - library-ui/src/app/login -> library-backend/Sessions: sends the token (AI)
+///
+/// The file may change at any time. So one that was read before is never written: `work` reads it again and changes the one
+/// line that is meant. cards.blood draws them. Tests: notes_tests.blood.
+namespace map
+
+/// `raw` is the whole line, by which it is found again. `to` is empty for a note, and names the other end of an arrow.
+@derive(Eq)
+pub struct Note { raw: str, from: str, to: str = "", text: str = "", ai: bool = false }
+
+/// What the next click on the map means. Esc leads back to `Hand` from everywhere, and dragging moves the map with every one.
+@derive(Eq)
+pub enum Tool {
+    /// Closer, and into a file.
+    Hand
+    Note
+    From
+    To { from: str }
+    /// Words are written, for a new line (`was` is empty) or instead of an old one. A click ends that.
+    Write { from: str, to: str, was: str, text: str, ai: bool }
+}
+
+/// A line of the file becomes another one. Without `was` it is new, without `line` the old one goes.
+pub struct Edit { was: str = "", line: str = "" }
+
+priv const BY_AI: str = "(AI)"
+
+fn State.notes_path(s: State) -> str { "${s.folder}/Map/Notes.md" }
+
+/// All notes of a page. Other lines mean nothing here, and stay.
+pub fn notes_of(page: str) -> Vec<Note> {
+    let all: Vec<Note> = []
+    for line in page.lines() { if note_in(line) is .Some(x) { all.push(x.clone()) } }
+    all
+}
+
+priv fn note_in(raw: str) -> Option<Note> {
+    let line = raw.trim()
+    if !line.starts_with("- ") { return .None }
+    let at = std.text.find(line, ": ") ?? (if line.ends_with(":") { line.len - 1 } else { return .None })
+    let places = line[2..at]
+    let mid = std.text.find(places, " -> ") ?? places.len
+    let from = places[0..mid].trim().clone()
+    let to = if mid < places.len { places[mid + 4..places.len].trim().clone() } else { "" }
+    let text = line[at + 1..line.len].trim().clone()
+    let ai = text.ends_with(BY_AI)
+    if ai { text = text[0..text.len - BY_AI.len].trim().clone() }
+    if from == "" || (to == "" && text == "") { return .None }
+    .Some(Note { raw: raw.clone(), from, to, text, ai })
+}
+
+priv fn line_of(from: str, to: str, text: str, ai: bool) -> str {
+    let words = std.text.join([w.clone() for w in text.replace("\n", " ").split(" ") if w != ""], " ")
+    if to == "" && words == "" { return "" }
+    "- ${from}${if to != "" { " -> ${to}" } else { "" }}: ${words}${if ai { " ${BY_AI}" } else { "" }}".trim().clone()
+}
+
+/// The page after an edit. An old line that is gone meanwhile is written again rather than lost.
+priv fn edited(page: str, e: Edit) -> str {
+    let rows = [x.clone() for x in page.lines()]
+    match rows.find_index(|x| e.was != "" && x == e.was) {
+        .Some(ix) => if e.line == "" { let _ = rows.try_remove(ix) } else { rows[ix] = e.line.clone() }
+        .None => if e.line != "" {
+            if rows.len() == 0 { rows.push("# Notes on the map"); rows.push("") }
+            rows.push(e.line.clone())
+        }
+    }
+    if rows.len() == 0 { "" } else { "${std.text.join(rows, "\n")}\n" }
+}
+
+fn State.edit(mut s: State, e: Edit) {
+    s.take_page(edited(s.page, e))
+    s.edits.push(e.clone())
+}
+
+fn State.take_page(mut s: State, page: str) {
+    if page == s.page { return }
+    s.page = page.clone()
+    s.notes = notes_of(page)
+    s.seek()
+}
+
+/// Reads the notes as they are on the disk now. What could not be saved before is tried again.
+pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
+    if s.edits.len() > 0 { s.stuck = false; return }
+    try { s.take_page(on_disk(s.notes_path())?) } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Writes what was changed. True when something on the screen may be different.
+pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.edits.len() == 0 || s.stuck { return false }
+    let path = s.notes_path()
+    try {
+        let there = on_disk(path)?
+        let page = there.clone()
+        for e in s.edits { page = edited(page, e) }
+        std.sys.Fs.make_dir_all("${s.folder}/Map/Deleted")?
+        // Nothing is ever erased.
+        let gone = [e.was.clone() for e in s.edits if e.line == "" && there.contains(e.was)]
+        if gone.len() > 0 {
+            let bin = "${s.folder}/Map/Deleted/Notes.md"
+            let old = on_disk(bin)?
+            let _ = files.save(bin, old, "${old}${std.text.join(gone, "\n")}\n")?
+        }
+        s.saved = look.Notice { note: files.aside_note(files.save(path, there, page)?) }
+        s.edits = []
+        s.take_page(page)
+    } catch { std.sys.IoError { .. } => { s.stuck = true; s.saved = look.Notice { trouble: "The notes on the map could not be saved: ${path}" } } }
+    true
+}
+
+priv fn on_disk(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(path)? { files.held(path)? ?? "" } else { "" } }
+
+/// Takes a tool into the hand, or the words of an old note. What was being written is kept first.
+fn State.take(mut s: State, move tool: Tool, mut cmds: ui.Cmds<Msg>) {
+    s.put()
+    s.tool = tool
+    if s.tool is .Write { .. } { cmds.after(std.time.millis(20), .Writing) } else { cmds.focus(s.ground_id()) }
+}
+
+/// A click on the map, when something is in the hand. False when the hand is empty, and the click means what it always does.
+fn State.mark_here(mut s: State, spot: Option<Spot>, mut cmds: ui.Cmds<Msg>) -> bool {
+    match s.tool.clone() {
+        .Hand => return false
+        .Write { .. } => s.take(.Hand, mut cmds)
+        .Note => if spot is .Some(x) { s.take(.Write { from: s.address(x), to: "", was: "", text: "", ai: false }, mut cmds) }
+        .From => if spot is .Some(x) { s.tool = .To { from: s.address(x) } }
+        .To { from } => if spot is .Some(x) {
+            let to = s.address(x)
+            if to != from { s.take(.Write { from, to, was: "", text: "", ai: false }, mut cmds) }
+        }
+    }
+    true
+}
+
+/// Keeps the words that are being written. Without any, an old note goes; an arrow may stand without words.
+pub fn State.put(mut s: State) {
+    let .Write { from, to, was, text, ai } = s.tool.clone() else { return }
+    s.tool = .Hand
+    let line = line_of(from, to, text, ai)
+    if line != was.trim() { s.edit(Edit { was, line }) }
+}
+
+/// Takes the note away that is being written.
+fn State.drop_note(mut s: State) {
+    let .Write { was, .. } = s.tool.clone() else { return }
+    s.tool = .Hand
+    if was != "" { s.edit(Edit { was }) }
+}
+
+/// The name of a place, as links to the map write it.
+fn State.address(s: State, spot: Spot) -> str {
+    let g = s.grounds[spot.ground]
+    let b = g.boxes[spot.box]
+    if spot.box == 0 { g.project.name.clone() } else { "${g.project.name}/${if b.path != "" { b.path } else { b.name }}" }
+}
+
+/// Asks git where files went that a note is on and that are gone. Until it is known, the note stands on the folder.
+fn State.seek(mut s: State) {
+    for n in s.notes.clone() { for address in [n.from.clone(), n.to.clone()] {
+        let .Some((ix, rest)) = s.within(address) else { continue }
+        let g = s.grounds[ix]
+        if rest == "" || g.wrong != "" || holds_path(g, rest) || s.asked.contains("gone ${address}") { continue }
+        // Moved here, and not committed yet.
+        if g.work.find_index(|f| f.old == rest) is .Some(k) { s.follow(g.project.name, rest, g.work[k].path); continue }
+        s.asked.insert("gone ${address}", true)
+        s.jobs.push(.Gone { project: g.project.clone(), path: rest })
+    } }
+}
+
+/// A file, a folder or a part with this name is there.
+priv fn holds_path(g: Ground, path: str) -> bool {
+    let below = "${path}/"
+    let low = path.lower()
+    g.at.contains(path) || g.boxes.any(|b| b.path.starts_with(below) || (b.kind == Kind.Part && b.name.lower() == low))
+}
+
+/// What was below `old` in a project is below `new` now: the notes go with it.
+fn State.follow(mut s: State, project: str, old: str, new: str) {
+    let (was, now) = ("${project}/${old}", "${project}/${new}")
+    for n in s.notes.clone() {
+        if n.from != was && n.to != was { continue }
+        s.edit(Edit { was: n.raw.clone(), line: line_of(if n.from == was { now } else { n.from }, if n.to == was { now } else { n.to }, n.text, n.ai) })
+    }
+}
+
+/// Where a file or folder that is gone lies now, or empty. git finds the commit that took it away, and in there the new
+/// name (git-diff(1), "--find-renames"). It can have been moved more than once.
+priv fn moved_to(env: Vec<str>, folder: str, path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let at = path.clone()
+    for _ in 0..10 {
+        let commit = git.run(env, folder, ["log", "-1", "--format=%H", "--diff-filter=D", "--", at.clone()], 0)?.0.trim().clone()
+        if commit == "" { return "" }
+        at = new_name(git.run(env, folder, ["show", "-M", "--diff-filter=R", "--name-status", "-z", "--format=", commit], 0)?.0, at)
+        if at == "" || (std.sys.Fs.exists("${folder}/${at}") ?? false) { return at }
+    }
+    ""
+}
+
+/// `listed`: "R100", the old name and the new one, each with a zero byte behind it. A folder went where most of its files went.
+priv fn new_name(listed: str, old: str) -> str {
+    let below = "${old}/"
+    let goals = std.Map.new<str, u64>()
+    let at = 0u64
+    while at < listed.len {
+        let _ = git.piece(listed, mut at)
+        let from = git.piece(listed, mut at)
+        let to = git.piece(listed, mut at)
+        if from == old { return to }
+        if !from.starts_with(below) { continue }
+        let rest = from[old.len..from.len]
+        if to.ends_with(rest) { let goal = to[0..to.len - rest.len].clone(); goals.insert(goal.clone(), (goals.lookup(goal) ?? 0) + 1) }
+    }
+    let best = ""
+    let most = 0u64
+    for goal in goals.keys() { let n = goals.lookup(goal) ?? 0; if n > most { most = n; best = goal.clone() } }
+    best
+}
