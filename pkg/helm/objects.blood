@@ -4,8 +4,8 @@ namespace helm
 
 /// One object. `leaves` are its values, each with the way to it: `spec`, `replicas` and `3`; `lists` the names of what stands in
 /// each list, in order. `text` is masked (mask.blood), `twin` is what Helm wrote for it the other time. `odd`: it is no YAML that
-/// can be read here, so only its text can be compared. `hidden`: why its lines may not be shown.
-struct Object { name: str, kind: str, key: str, api: str, text: str, twin: str, hidden: str = "", leaves: Vec<Leaf> = [], lists: Vec<List> = [], odd: bool = false }
+/// can be read here, so only its text can be compared. `hidden`: why its lines may not be shown. `source`: the file in the chart.
+struct Object { source: str, name: str, kind: str, key: str, api: str, text: str, twin: str, hidden: str = "", leaves: Vec<Leaf> = [], lists: Vec<List> = [], odd: bool = false }
 
 struct Leaf { way: Vec<str>, value: str }
 
@@ -50,25 +50,58 @@ priv fn object_of(piece: str, other: str) -> Option<Object> {
     let (source, own) = parted(piece)
     let (_, twin) = parted(other)
     let text = masked(own, twin)
+    let known = read_yaml(text)
+    if known.is_secret() { text = masked(opened(own), opened(twin)); known = read_yaml(text) }
     if !text.lines().any(|l| l.trim() != "" && !l.trim().starts_with("#")) { return .None }
-    let leaves: Vec<Leaf> = []
-    let lists: Vec<List> = []
-    let odd = try {
-        let doc = yaml.Doc.parse(text)?
-        if doc.root_id() is .Some(root) { walk(doc, root, [], mut leaves, mut lists) }
-        // A single word is YAML, but no object.
-        leaves.any(|l| l.way.len() == 0)
-    } catch { yaml.Error { .. } => true }
-    if odd { leaves = []; lists = [] }
-    let kind = said_at(leaves, ["kind"])
-    let name = said_at(leaves, ["metadata", "name"])
-    // A secret can stand in a `List` too. What cannot be read may be one, when the word is in it.
-    let hidden = if leaves.any(|l| l.way.len() > 0 && l.way[l.way.len() - 1] == "kind" && l.value == "Secret") { SECRET } else if odd && own.contains("Secret") { UNREAD } else { "" }
+    let kind = said_at(known.leaves, ["kind"])
+    let name = said_at(known.leaves, ["metadata", "name"])
+    // What cannot be read may be a secret, when the word is in it.
+    let hidden = if known.is_secret() { SECRET } else if known.odd && own.contains("Secret") { UNREAD } else { "" }
     .Some(Object {
         name: if kind == "" { source.clone() } else if name == "" { kind.clone() } else { "${kind} ${name}" }
-        key: "${kind}/${said_at(leaves, ["metadata", "namespace"])}/${name}/${if kind == "" || name == "" { source.clone() } else { "" }}"
-        api: said_at(leaves, ["apiVersion"]), kind, text, twin, hidden, leaves, lists, odd
+        key: "${kind}/${said_at(known.leaves, ["metadata", "namespace"])}/${name}/${if kind == "" || name == "" { source.clone() } else { "" }}"
+        api: said_at(known.leaves, ["apiVersion"]), source, kind, text, twin, hidden, leaves: known.leaves.clone(), lists: known.lists.clone(), odd: known.odd
     })
+}
+
+/// What the YAML of an object holds; nothing when it is `odd`.
+priv struct Read { leaves: Vec<Leaf> = [], lists: Vec<List> = [], odd: bool = false }
+
+priv fn read_yaml(text: str) -> Read {
+    let r = Read {}
+    try {
+        let doc = yaml.Doc.parse(text)?
+        if doc.root_id() is .Some(root) { walk(doc, root, [], mut r.leaves, mut r.lists) }
+    } catch { yaml.Error { .. } => return Read { odd: true } }
+    // A single word is YAML, but no object.
+    if r.leaves.any(|l| l.way.len() == 0) { Read { odd: true } } else { r }
+}
+
+/// Itself, or an object in a `List`. Many others only name one: a Gateway its certificate, with `kind: Secret`.
+priv fn Read.is_secret(r: Read) -> bool {
+    r.leaves.any(|l| l.value == "Secret" && l.way[l.way.len() - 1] == "kind" && (l.way.len() == 1 || (l.way.len() == 3 && l.way[0] == "items")))
+}
+
+/// A secret with the values below `data` as they are before they are encoded: a random password in an encoded file would else hide what
+/// is different beside it. Nothing of it is shown (`hidden`).
+priv fn opened(text: str) -> str {
+    let all: Vec<str> = []
+    // How far `data:` is indented, while its values follow.
+    let data: Option<u64> = .None
+    for line in text.split("\n") {
+        let deep = line.len - line.trim_start().len
+        if line.trim() == "data:" { data = .Some(deep); all.push(line.clone()); continue }
+        if data is .Some(d) && line.trim() != "" && deep <= d { data = .None }
+        let at = line.find(": ") ?? 0
+        let plain = if data is .Some(_) && at > 0 { decoded(line[at + 2..line.len].trim().replace("\"", "")) } else { "" }
+        all.push(if plain == "" { line.clone() } else { "${line[0..at]}: ${std.json.encode(plain)}" })
+    }
+    std.text.join(all, "\n")
+}
+
+/// Empty when it is no text.
+priv fn decoded(value: str) -> str {
+    try { std.text.from_utf8_slice(std.enc.base64_decode_vec(std.bytes.of_str(value), std.enc.Base64.Standard)?)? } catch { std.Malformed { .. } => "" }
 }
 
 /// The value at the end of a way, empty when there is none.
