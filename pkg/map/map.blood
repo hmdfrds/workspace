@@ -2,8 +2,9 @@
 /// there is room for it, so that every distance has about the same number of names on the screen. What changed is asked
 /// by Changes (the same question, the same menus) and is coloured here. Here is what the map knows and how it answers.
 /// ground.blood reads a project, boxes.blood says which box lies in which, place.blood where it stands; view.blood says
-/// what of it is on the screen, marks.blood what changed in it, find.blood leads to it by its name; draw.blood,
-/// paint.blood, keys.blood and file.blood are the screen. Tests: map_tests.blood.
+/// what of it is on the screen, marks.blood what changed in it, find.blood leads to it by its name; uses.blood reads which
+/// file uses which, lines.blood shows it; draw.blood, paint.blood, keys.blood and file.blood are the screen.
+/// Tests: map_tests.blood.
 namespace map
 
 /// A box: which project, and its place in `Ground.boxes`.
@@ -35,6 +36,10 @@ pub struct State {
     grab: Option<(f32, f32)> = .None
     moved: bool = false
     over: Option<Spot> = .None
+    /// The box whose lines are shown, and they. `rest` counts the boxes the mouse came over: only where it stays, lines come.
+    joined: Option<Spot> = .None
+    lines: Vec<Line> = []
+    rest: u64 = 0
     /// The box that the last flight went to.
     target: Option<Spot> = .None
     /// The box that the keys have chosen.
@@ -54,6 +59,7 @@ pub enum Msg {
     Drawn
     /// From outside: what `do_job` has read.
     Ground { turn: u64, ground: Ground }
+    Uses { store: str, uses: Uses }
     Touched { files: Vec<(str, Vec<repo.File>)> }
     Lines { path: str, file: str, lines: Vec<repo.Line>, note: str }
     /// From outside: a link of the AI, below `Map/`, and a change of Changes that is shown alone.
@@ -65,6 +71,7 @@ pub enum Msg {
     Let { spot: Option<Spot> }
     Look(View)
     Over(Option<Spot>)
+    Rest { count: u64 }
     Go(Spot)
     All
     Choose(Spot)
@@ -91,6 +98,8 @@ pub enum Out {
 }
 
 priv const STEPS: u64 = 16
+/// How long the mouse has to stay on a box before its lines come. On the way across the map none of them flicker up.
+priv const REST: i64 = 150
 /// Commits of one project whose files are read. More are left out, and the map says so.
 priv const COMMITS: u64 = 1_000
 
@@ -127,12 +136,19 @@ priv fn State.ask(mut s: State, path: str, move shas: Vec<str>) {
 /// Answers. `c` is what Changes knows. Nothing here waits: what has to be read is put into `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move msg {
-        .Here => cmds.after(std.time.millis(20), .Drawn)
+        .Here => {
+            cmds.after(std.time.millis(20), .Drawn)
+            // Imports can have changed without a new file.
+            for g in s.grounds { s.jobs.push(.Uses { project: g.project.clone() }) }
+        }
         .Drawn => cmds.focus(s.ground_id())
         .Ground { turn, ground } => {
             if turn != c.turn { return .None }
             let project = ground.project.store.clone()
-            match s.grounds.find_index(|g| g.project.store == project) {
+            let known = s.grounds.find_index(|g| g.project.store == project)
+            let same = known is .Some(ix) && s.grounds[ix].raw == ground.raw && s.grounds[ix].work.len() == ground.work.len()
+            if !same && ground.wrong == "" { s.jobs.push(.Uses { project: ground.project.clone() }) }
+            match known {
                 .Some(ix) => if s.grounds[ix].raw == ground.raw && ground.wrong == "" {
                     s.grounds[ix].work = ground.work
                     s.grounds[ix].note = ground.note
@@ -145,10 +161,18 @@ pub fn State.on(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui.Cmds
                 s.over = .None
                 s.chosen = .None
                 s.target = .None
+                s.join(.None)
                 s.grounds.sort_by(|a, b| changes.order(found, a.project.path).cmp(changes.order(found, b.project.path)))
             }
             s.mark(c)
             if s.later != "" && s.grounds.len() >= expected(c) { let address = s.later.clone(); s.later = ""; s.lead(address, c, mut cmds) }
+        }
+        .Uses { store, uses } => {
+            let .Some(ix) = s.grounds.find_index(|g| g.project.store == store) else { return .None }
+            s.grounds[ix].uses = placed(s.grounds[ix], uses)
+            // New files took the lines of the chosen box away; here they come back.
+            let now = if s.joined is .Some(_) { s.joined } else { s.chosen }
+            s.join(now)
         }
         .Touched { files } => { for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }; s.mark(c) }
         .Lines { path, file, lines, note } => {
@@ -174,10 +198,16 @@ pub fn State.on(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui.Cmds
             if click && spot is .Some(x) { s.go(x, c, mut cmds) }
         }
         .Look(view) => { s.flight += 1; s.view = view }
-        .Over(spot) => s.over = spot
+        .Over(spot) => {
+            s.over = spot
+            s.rest += 1
+            s.join(s.chosen)
+            if spot is .Some(_) { cmds.after(std.time.millis(REST), .Rest { count: s.rest }) }
+        }
+        .Rest { count } => if count == s.rest && s.over is .Some(_) { s.join(s.over) }
         .Go(spot) => { cmds.focus(s.ground_id()); s.go(spot, c, mut cmds) }
         .All => { cmds.focus(s.ground_id()); s.file = .None; s.fly(whole(), mut cmds) }
-        .Choose(spot) => s.chosen = .Some(spot)
+        .Choose(spot) => { s.chosen = .Some(spot); s.join(s.chosen) }
         .Step { flight } => {
             if flight != s.flight { return .None }
             s.step += 1
@@ -214,6 +244,7 @@ priv fn in_order(found: Vec<repo.Found>, grounds: Vec<Ground>) -> bool {
 priv fn State.replace(mut s: State, n: u64, move ground: Ground) {
     s.over = .None
     s.target = .None
+    s.join(.None)
     let old = s.grounds[n]
     if s.chosen is .Some(x) && x.ground == n { s.chosen = if ground.at.lookup(old.boxes[x.box].path) is .Some(ix) { .Some(Spot { ground: n, box: ix }) } else { .None } }
     if s.file is .Some(f) && f.spot.ground == n { s.file = if ground.at.lookup(f.path) is .Some(ix) { .Some(Opened { spot: Spot { ground: n, box: ix }, ..f.clone() }) } else { .None } }
@@ -260,6 +291,7 @@ priv fn State.back(mut s: State, c: changes.State, mut cmds: ui.Cmds<Msg>) {
 
 priv fn State.fly(mut s: State, goal: View, mut cmds: ui.Cmds<Msg>) {
     s.over = .None
+    s.join(s.chosen)
     s.start = s.view
     s.goal = goal
     s.step = 0
