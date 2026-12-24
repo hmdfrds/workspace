@@ -64,6 +64,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Not committed yet**: what you or an AI wrote and nobody has committed stands first in Changes and opens like a commit, with
   everything that belongs to one. Git makes a commit of it in a temporary folder of the program, and the project stays as it is.
   Files of more than 5 MB are left out, and it says so.
+- **Changed since your message**: when the AI and its helpers have finished, the chat shows below the answer what is different in
+  the projects since you wrote, committed or not: the files and lines of each project, and "Must read" when there is something. A
+  click opens it like a commit. Git is asked for it, not the AI, so what you or another program changed meanwhile is in it too.
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
   off tests stands above the list in Changes, and says why at the top when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such part.
