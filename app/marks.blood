@@ -1,0 +1,150 @@
+/// What stands inside a line of Markdown: **bold**, `code`, [links](a.md), web addresses and #tags (issue #40). Its
+/// signs are left out on the screen, and come back while the caret or the selection touches the words they belong to,
+/// as in Obsidian's "Live Preview" (https://help.obsidian.md/edit-and-read): so the caret never stands in something
+/// that cannot be seen. Tests: marks_tests.blood.
+namespace workspace
+
+@derive(Copy, Eq, Show)
+pub enum Look { Plain, Code, Link, Tag, Sign }
+
+/// A piece of the text that looks the same from `from` to `to`.
+@derive(Copy)
+pub struct Span {
+    from: u64
+    to: u64
+    look: Look = Look.Plain
+    bold: bool = false
+    hidden: bool = false
+    /// A click follows it: a link or a tag that is not being written at the moment. `link` is its place in `Marks.links`.
+    live: bool = false
+    link: u64 = 0
+}
+
+/// The pieces of a whole text, in order and without gaps inside a line.
+pub struct Marks {
+    spans: Vec<Span> = []
+    links: Vec<str> = []
+    /// What the caret and the selection cover. Nothing, when the text is only read.
+    first: u64 = 1
+    last: u64 = 0
+}
+
+priv fn Marks.touched(m: Marks, from: u64, to: u64) -> bool { m.first <= m.last && m.first <= to && m.last >= from }
+
+pub fn Marks.add(mut m: Marks, from: u64, to: u64, look: Look, bold: bool, hidden: bool = false, live: bool = false, link: u64 = 0) {
+    if from < to { m.spans.push(Span { from, to, look, bold, hidden, live, link }) }
+}
+
+/// Cuts `from..to`, which lies in one line, into pieces.
+pub fn Marks.cut(mut m: Marks, text: str, from: u64, to: u64, bold: bool = false) {
+    let b: [u8] = text
+    let plain = from   // where the words begin that are not in a piece yet
+    let at = from
+    while at < to {
+        let c = b[at]
+        let fresh = at == from || b[at - 1] == ' ' || b[at - 1] == '('
+        if c == '\\' { at += 2; continue }
+        if c == '`' && at + 1 < to && b[at + 1] != '`' {
+            if sign_at(b, at + 1, to, 1, c) is .Some(end) {
+                let hidden = !m.touched(at, end + 1)
+                m.add(plain, at, .Plain, bold)
+                m.add(at, at + 1, .Sign, false, hidden)
+                m.add(at + 1, end, .Code, false)
+                m.add(end, end + 1, .Sign, false, hidden)
+                at = end + 1
+                plain = at
+                continue
+            }
+        }
+        if c == '*' && !bold && at + 2 < to && b[at + 1] == c && b[at + 2] != ' ' && b[at + 2] != c {
+            if sign_at(b, at + 2, to, 2, c) is .Some(end) {
+                let hidden = !m.touched(at, end + 2)
+                m.add(plain, at, .Plain, bold)
+                m.add(at, at + 2, .Sign, false, hidden)
+                m.cut(text, at + 2, end, true)
+                m.add(end, end + 2, .Sign, false, hidden)
+                at = end + 2
+                plain = at
+                continue
+            }
+        }
+        if c == '[' && wiki_link(text[from..to], at - from) is .Some(l) && l.0 != "" && l.1 != "" {
+            let end = from + l.2 + 1
+            let words = at + 1 + l.0.len
+            let hidden = !m.touched(at, end)
+            m.add(plain, at, .Plain, bold)
+            m.add(at, at + 1, .Sign, false, hidden)
+            m.add(at + 1, words, .Link, bold, false, hidden, m.links.len())
+            m.add(words, end, .Sign, false, hidden)
+            m.links.push(l.1.clone())
+            at = end
+            plain = at
+            continue
+        }
+        if c == 'h' && fresh && (text[at..to].starts_with("https://") || text[at..to].starts_with("http://")) {
+            let end = at
+            while end < to && b[end] != ' ' && b[end] != ')' && b[end] != '>' { end += 1 }
+            while b[end - 1] == '.' || b[end - 1] == ',' { end -= 1 }
+            m.add(plain, at, .Plain, bold)
+            m.add(at, end, .Link, bold, false, !m.touched(at, end), m.links.len())
+            m.links.push(text[at..end].clone())
+            at = end
+            plain = at
+            continue
+        }
+        if c == '#' && fresh {
+            let end = at + 1
+            while end < to && b[end] != ' ' { end += 1 }
+            let name = clean_tag(text[at..end])
+            if name != "" {
+                m.add(plain, at, .Plain, bold)
+                m.add(at, at + name.len, .Tag, bold, false, !m.touched(at, at + name.len))
+                at += name.len
+                plain = at
+                continue
+            }
+        }
+        at += 1
+    }
+    m.add(plain, to, .Plain, bold)
+}
+
+/// The next place with `n` times the byte `c`, as the end of something: not after a space.
+priv fn sign_at(b: [u8], from: u64, to: u64, n: u64, c: u8) -> Option<u64> {
+    let at = from
+    while at + n <= to {
+        if b[at] == c && b[at + n - 1] == c && at > from && b[at - 1] != ' ' { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+// --- where a click leads ---
+
+/// Opens what a link means. `base` is the folder that the text lies in, below the folder of the workspace.
+pub fn State.lead_to(mut s: State, base: str, address: str, mut cmds: ui.Cmds<Msg>) {
+    if address.starts_with("https://") || address.starts_with("http://") { s.jobs.push(.Browse { url: address.clone() }); return }
+    let path = wiki_target(base, address[0..std.text.find(address, "#") ?? address.len])
+    let name = path[std.num.min((std.text.find(path, "/") ?? 0) + 1, path.len)..path.len].clone()
+    if path.starts_with("Wiki/") && path.ends_with(".md") { cmds.send(.Wiki(.Open { path: name })); return }
+    if path.starts_with("Tasks/") && s.task_at(name) is .Some(_) { cmds.send(.Show { file: name }); return }
+    if path.starts_with("Today/") && name.ends_with(".md") {
+        let day = try { std.time.parse_date(name[0..name.len - 3])? } catch { std.Malformed { .. } => { s.note = "There is no page ${address}."; return } }
+        s.leave()
+        s.place = .Today
+        if day != s.day { s.wants.push(.Open(day)) }
+        cmds.focus(writing_id())
+        return
+    }
+    s.note = "There is no page ${address} in this workspace."
+}
+
+/// The folder of the page that is open, below the folder of the workspace.
+pub fn State.base(s: State) -> str {
+    match s.place {
+        .Today => "Today"
+        .Tasks => "Tasks"
+        .Wiki => "Wiki/${s.wiki.open[0..std.text.rfind(s.wiki.open, "/") ?? 0]}"
+        _ => ""
+    }
+}

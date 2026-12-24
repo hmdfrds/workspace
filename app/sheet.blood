@@ -1,12 +1,13 @@
 /// Where every letter of a page stands: lines broken to the width of the page, and the way back from a point to a
-/// letter. The whole page is broken anew for every picture: 0.1 ms for 100 lines, 0.6 ms for 1,000 and 6.7 ms for
-/// 10,000 lines (2026-12-24, 20 letters each, release build), below the 16 ms of one picture.
-/// Measures letters through `ui.View.measure_text` and draws nothing. Tests: writing_tests.blood.
+/// letter. The whole page is broken anew for every picture: 0.1 ms for 100 lines, 0.9 ms for 1,000 and 8.2 ms for
+/// 10,000 lines (2026-12-24, release build, each with bold, code, a link and a tag), below the 16 ms of one picture.
+/// Measures letters through `ui.View.measure_text` and draws the words of a row. Tests: writing_tests.blood, marks_tests.blood.
 namespace workspace
 
-/// One row on the screen: the bytes `from..to` of the page. A long line of text is several rows.
+/// One row on the screen: the bytes `from..to` of the page, beginning in the piece `span` of `Sheet.marks`. A long line of
+/// text is several rows.
 @derive(Copy)
-pub struct Row { from: u64, to: u64, line: u64, kind: Kind, first: bool, y: f32, h: f32 }
+pub struct Row { from: u64, to: u64, line: u64, kind: Kind, first: bool, y: f32, h: f32, span: u64 }
 
 /// How one kind of line looks: letters, height of a row, free space above it, and how far the text is moved in.
 @derive(Copy)
@@ -20,18 +21,24 @@ pub fn face_of(kind: Kind) -> Face {
         .Bullet => Face { size: TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 24.0 }
         .Open | .Done => Face { size: TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 28.0 }
         .Plain => Face { size: TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 0.0 }
+        .Code => Face { size: CODE, weight: ui.FACE_MONO, row: 22.0, above: 0.0, inset: 12.0 }
     }
+}
+
+/// The letters of one piece: --code-size is 0.875em, --bold-weight 600.
+pub fn font_of(kind: Kind, s: Span) -> ui.Font {
+    let f = face_of(kind)
+    if s.look == Look.Code { ui.Font.sized(f.size * 0.875, ui.FACE_MONO) } else { ui.Font.sized(f.size, if s.bold && f.weight == ui.FACE_REGULAR { ui.FACE_SEMIBOLD } else { f.weight }) }
 }
 
 /// Widths of single letters in one face. Whole words are not measured: the toolkit remembers 1,024 texts
 /// (pkg/ui/text/measure_cache.blood:7), and a long page has more words than that but not more letters.
-pub struct Ruler { size: f32, weight: u8, plain: Vec<f32>, rare: std.Map<u32, f32> }
+pub struct Ruler { font: ui.Font, plain: Vec<f32>, rare: std.Map<u32, f32> }
 
-fn Ruler.new(kind: Kind) -> Ruler {
-    let f = face_of(kind)
+fn Ruler.new(font: ui.Font) -> Ruler {
     let plain: Vec<f32> = Vec.with_capacity(128)
     for _ in 0..128 { plain.push(-1.0) }
-    Ruler { size: f.size, weight: f.weight, plain: move plain, rare: std.Map.new<u32, f32>() }
+    Ruler { font, plain: move plain, rare: std.Map.new<u32, f32>() }
 }
 
 fn Ruler.learn(mut r: Ruler, mut v: ui.View<Msg>, c: u32) -> f32 {
@@ -39,7 +46,7 @@ fn Ruler.learn(mut r: Ruler, mut v: ui.View<Msg>, c: u32) -> f32 {
     if known >= 0.0 { return known }
     let letter = ""
     letter.push_char(std.text.Char(c))
-    let w = v.measure_text(letter, ui.Font.sized(r.size, r.weight))
+    let w = v.measure_text(letter, r.font)
     if c < 128 { r.plain[c.to_u64()] = w } else { r.rare.insert(c, w) }
     w
 }
@@ -50,25 +57,46 @@ fn Ruler.width(r: Ruler, c: u32) -> f32 {
 }
 
 /// `tight`: for reading in the narrow chat, with short gaps and none above the first row.
-pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, high: f32, tight: bool = false }
+pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, marks: Marks = Marks {}, high: f32, tight: bool = false }
 
 const EMPTY_ROW: f32 = 8.0   // an empty line of a tight sheet
 
-/// The letters of a row. The space at which a line was broken is left out: the toolkit would cut the row for it.
-pub fn shown(text: str, r: Row) -> str { text[r.from..r.to].trim_end().clone() }
-
-priv fn ruler_ix(kind: Kind) -> u64 {
-    match kind { .Title => 0, .Section => 1, .Small => 2, _ => 3 }
+/// The pieces of a row that can be seen.
+pub fn Sheet.pieces(s: Sheet, row: u64) -> Vec<Span> {
+    let r = s.rows[row]
+    let pieces: Vec<Span> = []
+    let ix = r.span
+    while ix < s.marks.spans.len() && s.marks.spans[ix].from < r.to {
+        let p = s.marks.spans[ix]
+        if !p.hidden && p.to > r.from { pieces.push(Span { from: std.num.max(p.from, r.from), to: std.num.min(p.to, r.to), ..p }) }
+        ix += 1
+    }
+    pieces
 }
 
-pub fn Sheet.of(mut v: ui.View<Msg>, text: str, width: f32, tight: bool) -> Sheet {
-    let s = Sheet { rows: [], rulers: [], high: 0.0, tight }
-    for kind in [Kind.Title, Kind.Section, Kind.Small, Kind.Plain] { s.rulers.push(Ruler.new(kind)) }
+const RULED: [Kind; 5] = [Kind.Title, Kind.Section, Kind.Small, Kind.Plain, Kind.Code]
+
+/// Each kind of line has three rulers: for its own letters, for bold ones and for code.
+priv fn ruler_ix(kind: Kind, s: Span) -> u64 {
+    let line: u64 = match kind { .Title => 0, .Section => 1, .Small => 2, .Code => 4, _ => 3 }
+    line * 3 + (if s.look == Look.Code { 2 } else if s.bold { 1 } else { 0 })
+}
+
+/// `first..last` is what the caret and the selection cover, if somebody writes here: see marks.blood.
+pub fn Sheet.of(mut v: ui.View<Msg>, text: str, width: f32, tight: bool, first: u64 = 1, last: u64 = 0) -> Sheet {
+    let s = Sheet { rows: [], rulers: [], marks: Marks { first, last }, high: 0.0, tight }
+    for kind in RULED {
+        for p in [Span { from: 0, to: 0 }, Span { from: 0, to: 0, bold: true }, Span { from: 0, to: 0, look: .Code }] { s.rulers.push(Ruler.new(font_of(kind, p))) }
+    }
+    let code = false     // between two lines of ```
     let from = 0u64
     loop {
         let to = end_of(text, from)
-        let (kind, mark) = kind_of(text[from..to])
-        s.wrap(mut v, text, from, from + mark, to, kind, width - face_of(kind).inset)
+        let fence = text[from..to].starts_with("```")
+        let (kind, mark) = if code || fence { (Kind.Code, 0u64) } else { kind_of(text[from..to]) }
+        let span = s.marks.spans.len()
+        if fence { code = !code; s.marks.add(from, to, .Sign, false, false) } else if code { s.marks.add(from, to, .Plain, false) } else { s.marks.cut(text, from + mark, to) }
+        if !(fence && tight) { s.wrap(mut v, text, from, from + mark, to, kind, width - face_of(kind).inset, span) }
         if to >= text.len { break }
         from = to + 1
     }
@@ -82,21 +110,25 @@ priv fn end_of(text: [u8], from: u64) -> u64 {
 }
 
 /// Breaks one line of text into rows, after a space where there is one.
-priv fn Sheet.wrap(mut s: Sheet, mut v: ui.View<Msg>, text: str, line: u64, start: u64, to: u64, kind: Kind, room: f32) {
-    let ix = ruler_ix(kind)
+priv fn Sheet.wrap(mut s: Sheet, mut v: ui.View<Msg>, text: str, line: u64, start: u64, to: u64, kind: Kind, room: f32, span: u64) {
     let from = start
     let gap = start      // behind the last space of this row
     let x: f32 = 0.0
     let x_gap: f32 = 0.0
     let at = start
+    let ix = span          // the piece that `at` is in, and the one that the row begins in
+    let ix_row = span
     while at < to {
         let c = std.text.decode_char(text, at)
         let code = c.c
-        let w = s.rulers[ix].learn(mut v, code)
+        while s.marks.spans[ix].to <= at { ix += 1 }
+        let p = s.marks.spans[ix]
+        let w = if p.hidden { 0.0 } else { s.rulers[ruler_ix(kind, p)].learn(mut v, code) }
         if x + w > room && code != 32 && at > from {
             let cut = if gap > from { gap } else { at }
             x = if gap > from { x - x_gap } else { 0.0 }
-            s.add(from, cut, line, kind, from == start)
+            s.add(from, cut, line, kind, from == start, ix_row)
+            while s.marks.spans[ix_row].to <= cut { ix_row += 1 }
             from = cut
             gap = cut
         }
@@ -104,14 +136,14 @@ priv fn Sheet.wrap(mut s: Sheet, mut v: ui.View<Msg>, text: str, line: u64, star
         at += c.len
         if code == 32 { gap = at; x_gap = x }
     }
-    s.add(from, to, line, kind, from == start)
+    s.add(from, to, line, kind, from == start, ix_row)
 }
 
-priv fn Sheet.add(mut s: Sheet, from: u64, to: u64, line: u64, kind: Kind, first: bool) {
+priv fn Sheet.add(mut s: Sheet, from: u64, to: u64, line: u64, kind: Kind, first: bool, span: u64) {
     let f = face_of(kind)
     let above = if !first { 0.0 } else if !s.tight { f.above } else if s.rows.len() == 0 { 0.0 } else { f.above / 2.0 }
     let h = if s.tight && from == to && kind == Kind.Plain { EMPTY_ROW } else { f.row + above }
-    s.rows.push(Row { from, to, line, kind, first, y: s.high, h })
+    s.rows.push(Row { from, to, line, kind, first, y: s.high, h, span })
     s.high += h
 }
 
@@ -130,12 +162,21 @@ pub fn Sheet.row_of(s: Sheet, caret: u64) -> u64 {
 pub fn Sheet.x_of(s: Sheet, text: str, row: u64, caret: u64) -> f32 {
     let r = s.rows[row]
     let x: f32 = 0.0
-    let at = r.from
-    while at < std.num.min(caret, r.to) {
-        let c = std.text.decode_char(text, at)
-        x += s.rulers[ruler_ix(r.kind)].width(c.c)
-        at += c.len
+    for p in s.pieces(row) {
+        let at = p.from
+        while at < std.num.min(caret, p.to) {
+            let c = std.text.decode_char(text, at)
+            x += s.rulers[ruler_ix(r.kind, p)].width(c.c)
+            at += c.len
+        }
     }
+    x
+}
+
+/// The same as it is drawn: whole pieces are measured, for letters stand closer beside some others.
+pub fn Sheet.drawn_x(s: Sheet, mut v: ui.View<Msg>, text: str, row: u64, caret: u64) -> f32 {
+    let x: f32 = 0.0
+    for p in s.pieces(row) { if caret > p.from { x += v.measure_text(text[p.from..std.num.min(caret, p.to)], font_of(s.rows[row].kind, p)) } }
     x
 }
 
@@ -143,13 +184,17 @@ pub fn Sheet.x_of(s: Sheet, text: str, row: u64, caret: u64) -> f32 {
 pub fn Sheet.place(s: Sheet, text: str, row: u64, x: f32) -> u64 {
     let r = s.rows[row]
     let left: f32 = 0.0
-    let at = r.from
-    while at < r.to {
-        let c = std.text.decode_char(text, at)
-        let w = s.rulers[ruler_ix(r.kind)].width(c.c)
-        if x < left + w / 2.0 { break }
-        left += w
-        at += c.len
+    let at = r.to
+    for p in s.pieces(row) {
+        if at < r.to { break }
+        let here = p.from
+        while here < p.to {
+            let c = std.text.decode_char(text, here)
+            let w = s.rulers[ruler_ix(r.kind, p)].width(c.c)
+            if x < left + w / 2.0 { at = here; break }
+            left += w
+            here += c.len
+        }
     }
     // The end of a broken row belongs to the next one: stay before its last space.
     let broken = row + 1 < s.rows.len() && s.rows[row + 1].line == r.line
@@ -161,4 +206,21 @@ pub fn Sheet.row_at(s: Sheet, y: f32) -> u64 {
     let ix = 0u64
     while ix + 1 < s.rows.len() && s.rows[ix + 1].y <= y { ix += 1 }
     ix
+}
+
+/// Draws the words of a row, piece by piece. The space at which a line was broken is left out: the toolkit would cut the
+/// row for it.
+pub fn row_words(mut v: ui.View<Msg>, s: Sheet, text: str, row: u64, color: ui.Color, chat: bool) {
+    let r = s.rows[row]
+    let pieces = s.pieces(row)
+    for ix in 0..pieces.len() {
+        let p = pieces[ix]
+        let words = if ix + 1 == pieces.len() { text[p.from..p.to].trim_end().clone() } else { text[p.from..p.to].clone() }
+        let shade = match p.look { .Link => accent(), .Tag => accent(), .Sign => quiet(), _ => color }
+        let bg: Option<ui.Color> = if p.look == Look.Code { .Some(line()) } else { .None }
+        v.row_at("p", ix, ui.Box { w: .Hug, style: v.style(ui.Style { bg, radius: 4.0 }) }) { mut v =>
+            if p.live { v.on_click(if p.look == Look.Tag { .Search(.For { query: words.clone() }) } else { .Link { chat, address: s.marks.links[p.link].clone() } }) }
+            v.text("t", words, v.style(ui.Style { font: font_of(r.kind, p), color: .Some(shade) }))
+        }
+    }
 }
