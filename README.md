@@ -6,7 +6,7 @@ in all projects, a map of the code, and one conversation with the AI. Written in
 ```
 app/        the program: the window, the menu, the way from one area to another
 pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat and settings,
-            what they stand on (editor, look, markdown, talk, repo, files), and the world outside (git, opencode,
+            what they stand on (editor, look, markdown, talk, repo, files, wsl), and the world outside (git, opencode,
             pictures, desktop)
 docs/       why it is built this way: STRUCTURE (how the parts fit), PROCESS (how work is done), VISION, ROADMAP
 ```
@@ -41,5 +41,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
 - **Projects** are only read, with the installed `git`. It never fetches.
+- **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
+  uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
   on "Connect opencode". The AI may write tasks, wiki pages and the map, and asks before it writes on the page of a day.
