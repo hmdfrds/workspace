@@ -1,0 +1,159 @@
+/// Which endpoint answers which address. A wrong line on the map is worse than a missing one, so where the text leaves a doubt
+/// there is none. These rules decide:
+///
+/// - `{id}` takes a word that is only known when the program runs, and of the known ones what looks like a value: with a digit in
+///   it, or a name like `DEVICE`. `/tenant/assets` is not `/tenant/{tenantId}`.
+/// - What stands behind an unknown front needs two words in common with an endpoint, behind the name of the server one.
+/// - Of several endpoints the one with most in common answers: `/user/me` is not `/user/{id}` when there is a `/user/me`.
+/// - Another project is asked only for what the own one does not answer, and only when it answers two different endpoints.
+///   Of several projects that fit alike, the one answers that answers most of the rest too.
+///
+/// So a line can still be wrong: when two servers were made from one template and only the other one is on the map; when the
+/// name of the server holds more than the server; and when two controllers have one address and differ in the method, or in
+/// what follows `?`, because then both get a line. And these are left out: a server that answers a UI at a single endpoint, and
+/// two copies of one server.
+///
+/// The UI of ThingsBoard 4.4.2.1 has 116 lines to its server, from 1,109 matches; 1,107 of them are the same word for word. With six
+/// other projects on the map it has the same lines and none to those, which takes 1 ms; 40 projects with 24,000 addresses take
+/// 0.2 s (2026-12-25). Tests: answers_tests.blood, calls_tests.blood.
+namespace map
+
+/// Endpoints, to be found by the words of an address. `all`: of which project each is; `fronts`: for each project what most of
+/// its endpoints begin with.
+struct Offers { all: Vec<(u64, Address)> = [], fronts: Vec<Vec<str>> = [], by: std.Map<(u64, str), Vec<u64>> = std.Map.new<(u64, str), Vec<u64>>() }
+
+/// The endpoints of one more project. The first one has the number 0.
+priv fn Offers.add(mut o: Offers, offers: Vec<Address>) {
+    let project = o.fronts.len()
+    o.fronts.push(fronts_of(offers))
+    for offer in offers {
+        // By the last word that is known, and how many follow it. So only a few have to be compared with an address.
+        let n = offer.words.len()
+        while n > 0 && offer.words[n - 1] == "*" { n -= 1 }
+        if n == 0 { continue }
+        let key = (offer.words.len() - n, offer.words[n - 1].clone())
+        let list = o.by.remove(key) ?? []
+        list.push(o.all.len())
+        o.by.insert(key, list)
+        o.all.push((project, offer.clone()))
+    }
+}
+
+/// The endpoints that have most in common with an address.
+priv fn Offers.best(o: Offers, ask: Address) -> Vec<u64> {
+    let most = 0u64
+    let who: Vec<u64> = []
+    for ix in 0..ask.words.len() {
+        if ask.words[ix] == "*" { continue }
+        let .Some(some) = o.by.get_view((ask.words.len() - 1 - ix, ask.words[ix].clone())) else { continue }
+        for k in some[..] {
+            let fits = fit(ask, o.all[k].1, o.fronts[o.all[k].0])
+            if fits == 0 || fits < most { continue }
+            if fits > most { most = fits; who = [] }
+            who.push(k)
+        }
+    }
+    who
+}
+
+/// Within one project: who asks and who answers, by their files and each pair once; and the addresses that nobody answers.
+fn answered(asks: Vec<Address>, offers: Vec<Address>) -> (Vec<(u64, u64)>, Vec<Address>) {
+    let o = Offers {}
+    o.add(offers)
+    let pairs: Vec<(u64, u64)> = []
+    let left: Vec<Address> = []
+    for ask in asks {
+        let best = o.best(ask)
+        if best.len() == 0 { left.push(ask.clone()) }
+        for k in best { pairs.push((ask.file, o.all[k].1.file)) }
+    }
+    pairs.sort_by(|a, b| a.0.cmp(b.0).then(a.1.cmp(b.1)))
+    pairs.dedup()
+    (pairs, left)
+}
+
+/// One endpoint in common can be chance: many servers have an `/api/account`.
+priv const LINKED: u64 = 2
+
+/// Between projects: the file that asks, and the file of another project that answers. All servers are looked at together, because
+/// two of them can have the same address.
+fn calls_between(grounds: Vec<Ground>) -> Vec<(Spot, Spot)> {
+    let o = Offers {}
+    for g in grounds { o.add(g.offers) }
+    let calls: Vec<(Spot, Spot)> = []
+    for own in 0..grounds.len() {
+        let asks = grounds[own].asks
+        let found = [o.best(ask) for ask in asks]
+        // How many different endpoints of each project are asked for.
+        let many: Vec<u64> = [0 for _ in grounds]
+        let counted = std.Map.new<u64, bool>()
+        for best in found { for k in best { if !counted.contains(k) { counted.insert(k, true); many[o.all[k].0] += 1 } } }
+        for ix in 0..asks.len() {
+            let top = 0u64
+            for k in found[ix] { top = std.num.max(top, many[o.all[k].0]) }
+            // What the own project answers asks nobody else; and of two that answer as much, nobody knows which one it is.
+            let who = [k for k in found[ix] if many[o.all[k].0] == top]
+            if top < LINKED || found[ix].any(|k| o.all[k].0 == own) || who.any(|k| o.all[k].0 != o.all[who[0]].0) { continue }
+            for k in who { calls.push((Spot { ground: own, box: asks[ix].file }, Spot { ground: o.all[k].0, box: o.all[k].1.file })) }
+        }
+    }
+    calls.sort_by(|a, b| a.0.ground.cmp(b.0.ground).then(a.0.box.cmp(b.0.box)).then(a.1.ground.cmp(b.1.ground)).then(a.1.box.cmp(b.1.box)))
+    calls.dedup()
+    calls
+}
+
+/// What most endpoints of a server begin with, like `shop/v1`. Only this may be missing in a text that stands behind something
+/// else: `${path}/preview` is not every address that ends with `preview`. In three files, because `orders` begins all addresses of
+/// a server that has only orders.
+priv fn fronts_of(offers: Vec<Address>) -> Vec<str> {
+    let all: Vec<str> = []
+    for n in 1..4u64 {
+        let files = std.Map.new<str, Vec<u64>>()
+        for o in offers { if o.words.len() > n {
+            let front = front_of(o, n)
+            let list = files.remove(front) ?? []
+            list.push(o.file)
+            files.insert(front, list)
+        } }
+        for front in files.keys() {
+            let list = files.lookup(front) ?? []
+            let many = list.len()
+            list.sort()
+            list.dedup()
+            if many * 2 >= offers.len() && list.len() > 2 && !front.contains("*") { all.push(front.clone()) }
+        }
+    }
+    all
+}
+
+/// The first `n` words of an address.
+priv fn front_of(a: Address, n: u64) -> str { std.text.join([w.clone() for w in a.words[0..n]], "/") }
+
+/// `api`, `rest/v2`: what begins the addresses of a server and says nothing of what they are about.
+priv fn is_plain(words: [str]) -> bool { !words.any(|w| w != "api" && w != "rest" && !(w.len > 1 && w.byte(0) == 'v' && w.byte(1) >= '0' && w.byte(1) <= '9')) }
+
+/// A known word that `{id}` can stand for: `42`, `b6f1`, or a name for a kind of thing, `DEVICE`.
+priv fn is_value(w: str) -> bool {
+    let small = false
+    for ix in 0..w.len { let c = w.byte(ix); if c >= '0' && c <= '9' { return true }; if c >= 'a' && c <= 'z' { small = true } }
+    !small && w.lower() != w
+}
+
+/// How well an address fits an endpoint, 0 for not at all: first how many words are the same, then whether nothing is
+/// missing in front, then in how many places both take anything.
+priv fn fit(ask: Address, offer: Address, fronts: Vec<str>) -> u64 {
+    let (a, o) = (ask.words.len(), offer.words.len())
+    let n = std.num.min(a, o)
+    let same = 0u64
+    let open = 0u64
+    for ix in 0..n {
+        let word = ask.words[a - n + ix]
+        let there = offer.words[o - n + ix]
+        if word != there { if there != "*" || !is_value(word) { return 0 } } else if word == "*" { open += 1 } else { same += 1 }
+    }
+    if same < (if ask.front == Front.Unknown { 2 } else { 1 }) { return 0 }
+    if o > a && (ask.front == Front.Known || !(is_plain(offer.words[0..o - a]) || fronts.contains(front_of(offer, o - a)))) { return 0 }
+    // The server may lie behind an address that it does not know itself, `/shop/api/user/1`.
+    if a > o && (same < 2 || a - o > 3 || ask.words[0..a - o].any(|w| w == "*")) { return 0 }
+    same * 10_000 + (if a == o { 1_000 } else { 0 }) + open
+}
