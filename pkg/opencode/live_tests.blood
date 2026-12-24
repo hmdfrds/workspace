@@ -1,0 +1,97 @@
+/// The chat against a real opencode. It runs only with `WORKSPACE_LIVE=1`, and only where the AI of opencode is the
+/// stand-in from the pull request of #65: it repeats what it hears, and `CALL tool {...}` makes it use a tool. opencode is
+/// the server of `WORKSPACE_OPENCODE_URL`, or the shared one of a home made for the test (`XDG_STATE_HOME`), which the
+/// program then starts itself.
+namespace opencode
+
+/// Puts what comes from opencode into the conversation, until `done` or until 20 seconds are over.
+priv fn until(mut s: talk.State, told: std.sync.Channel<talk.Told>, done: |talk.State| -> bool) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
+    let end = std.sys.Clock.now() + 20_000_000_000
+    while std.sys.Clock.now() < end {
+        while told.try_recv() is .Ok(one) { s.hear(move one) }
+        if done(s) { return true }
+        try { std.tasks.sleep(std.time.millis(20))? } catch { std.tasks.Cancelled { .. } => return false }
+    }
+    false
+}
+
+/// Asks for one thing, as the program does it.
+priv fn does(s: talk.State, move what: talk.Ask, out: Outside, tell: std.sync.Sink<talk.Told>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    if s.ask(move what) is .Some(job) { do_job(job, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+}
+
+priv fn says(s: talk.State, words: str) -> bool {
+    for said in s.said { if !said.open { for bit in said.bits { if bit is .Words { text } && text.contains(words) { return true } } } }
+    false
+}
+
+/// What decides here whether a tool may write: the same rights as in the program (app/assistant.blood).
+const LEAD: str = "---
+description: Answers in a test
+mode: primary
+permissions:
+  - action: edit
+    resource: \"*\"
+    effect: deny
+  - action: edit
+    resource: \"Tasks/*\"
+    effect: allow
+  - action: edit
+    resource: \"Today/*\"
+    effect: ask
+---
+
+You answer in a test.
+"
+
+const EXPECTED: str = "ready, answer, task, file, asks The AI wants to write Today/x.md, refused, not written, same again"
+
+test "live: say, answer, tool, question, restart" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { return }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, "A folder for a test.", LEAD)?
+        let s = talk.State { chat: chat.clone() }
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let passed: Vec<str> = []
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone() }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            if until(mut s, told, |s| s.link == talk.Link.Ready) { passed.push("ready") }
+            if s.link == talk.Link.Ready {
+                does(s, .Say { id: new_id("msg"), text: "Good morning" }, out, tell)
+                if until(mut s, told, |s| says(s, "Stand-in reply to: Good morning") && !s.busy) { passed.push("answer") }
+                does(s, .Say { id: new_id("msg"), text: "CALL write {\"path\":\"Tasks/a.md\",\"content\":\"# From the AI\"}" }, out, tell)
+                if until(mut s, told, |s| says(s, "Tool said") && !s.busy) { passed.push("task") }
+                if std.sys.Fs.exists("${folder}/Tasks/a.md") ?? false { passed.push("file") }
+                does(s, .Say { id: new_id("msg"), text: "CALL write {\"path\":\"Today/x.md\",\"content\":\"no\"}" }, out, tell)
+                if until(mut s, told, |s| s.questions.len() == 1) {
+                    passed.push("asks ${s.questions[0].wish()}")
+                    does(s, .Reply { session: s.questions[0].session.clone(), question: s.questions[0].id.clone(), yes: false }, out, tell)
+                }
+                if until(mut s, told, |s| !s.busy && s.questions.len() == 0 && says(s, "Stopped.")) { passed.push("refused") }
+                if !(std.sys.Fs.exists("${folder}/Today/x.md") ?? true) { passed.push("not written") }
+            }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        // A second window, or the same one after a restart, shows the same conversation.
+        let again = talk.State { chat: chat.clone() }
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone() }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            let same = until(mut again, told, |a| a.link == talk.Link.Ready)
+            if same && again.said.len() == s.said.len() { passed.push("same again") }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        let all = std.text.join(passed, ", ")
+        if all != EXPECTED { std.sys.Stdio.eprintln("${all}; ${s.why}") }
+        assert all == EXPECTED
+    }
+}

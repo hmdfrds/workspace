@@ -1,37 +1,7 @@
-/// The one conversation with the AI, in the words of this program: who said what, what the AI and its helpers do, and
-/// what they ask. Read from the answers of opencode 2.6.4 (`packages/schema/src/session-message.ts`) field by field: a
-/// new version adds fields often, and what is unknown is left out instead of breaking the chat.
-/// Tests: talk_tests.blood.
-namespace workspace
-
-/// Who said it. A helper is named by its piece of work. `Note` is a line of the program between two answers.
-@derive(Eq)
-pub enum Who { Me, Ai, Helper { name: str }, Note }
-
-@derive(Copy, Eq)
-pub enum StepState { Running, Done, Failed }
-
-/// A piece of an answer: words, or something the AI did.
-@derive(Eq)
-pub enum Bit {
-    Words { text: str }
-    Step { tool: str, about: str, state: StepState }
-}
-
-pub struct Said {
-    id: str
-    who: Who
-    bits: Vec<Bit> = []
-    /// Still being written.
-    open: bool = false
-    trouble: str = ""
-}
-
-/// A helper that is at work.
-pub struct Helper { id: str, title: str, since: i64 }
-
-/// Something the AI may only do with a yes.
-pub struct Question { id: str, session: str, action: str, about: str }
+/// Reads the answers of opencode 2.6.4 (`packages/schema/src/session-message.ts`) into `talk`, field by field: a new
+/// version adds fields often, and what is unknown is left out instead of breaking the chat.
+/// Tests: read_tests.blood.
+namespace opencode
 
 priv fn word(n: std.json.DocNode, key: str) -> str { match n.get(key) { .Some(v) => v.as_str() ?? "", .None => "" } }
 priv fn word_in(n: std.json.DocNode, part: str, key: str) -> str { match n.get(part) { .Some(v) => word(v, key), .None => "" } }
@@ -51,8 +21,8 @@ priv fn short(text: str) -> str {
 }
 
 /// Nothing for entries that are only bookkeeping, such as a switch of the model.
-pub fn read_said(n: std.json.DocNode) -> Option<Said> {
-    let said = Said { id: word(n, "id"), who: .Note }
+priv fn read_said(n: std.json.DocNode) -> Option<talk.Said> {
+    let said = talk.Said { id: word(n, "id"), who: .Note }
     let kind = word(n, "type")
     if said.id == "" { return .None }
     if kind == "user" {
@@ -82,12 +52,12 @@ pub fn read_said(n: std.json.DocNode) -> Option<Said> {
     .Some(said)
 }
 
-priv fn read_bit(n: std.json.DocNode) -> Option<Bit> {
+priv fn read_bit(n: std.json.DocNode) -> Option<talk.Bit> {
     let kind = word(n, "type")
     if kind == "text" { return if word(n, "text").trim() == "" { .None } else { .Some(.Words { text: word(n, "text") }) } }
     if kind != "tool" { return .None }
     let status = word_in(n, "state", "status")
-    let state = if status == "completed" { StepState.Done } else if status == "error" { StepState.Failed } else { StepState.Running }
+    let state = if status == "completed" { talk.StepState.Done } else if status == "error" { talk.StepState.Failed } else { talk.StepState.Running }
     .Some(.Step { tool: word(n, "name"), about: about(n), state })
 }
 
@@ -118,7 +88,7 @@ priv fn report(text: str) -> str {
 }
 
 /// A list of anything under "data". What is no JSON holds nothing.
-pub fn read_all<T>(text: str, read: |std.json.DocNode| -> Option<T>) -> Vec<T> {
+priv fn read_all<T>(text: str, read: |std.json.DocNode| -> Option<T>) -> Vec<T> {
     let found: Vec<T> = []
     let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return found }
     if doc.root().get("data") is .Some(data) {
@@ -128,56 +98,19 @@ pub fn read_all<T>(text: str, read: |std.json.DocNode| -> Option<T>) -> Vec<T> {
     found
 }
 
-pub fn read_question(n: std.json.DocNode) -> Option<Question> {
+priv fn read_question(n: std.json.DocNode) -> Option<talk.Question> {
     let parts: Vec<str> = []
     if n.get("resources") is .Some(list) {
         let all = list.elems()
         while all.next(list) is .Some(x) { parts.push(x.as_str() ?? "") }
     }
-    let q = Question { id: word(n, "id"), session: word(n, "sessionID"), action: word(n, "action"), about: std.text.join(parts, ", ") }
+    let q = talk.Question { id: word(n, "id"), session: word(n, "sessionID"), action: word(n, "action"), about: std.text.join(parts, ", ") }
     if q.id == "" || q.session == "" { .None } else { .Some(q) }
 }
 
 /// A session under the main one is a helper.
-pub fn read_helper(n: std.json.DocNode) -> Option<Helper> {
+priv fn read_helper(n: std.json.DocNode) -> Option<talk.Helper> {
     let since = match n.get("time") { .Some(t) => match t.get("created") { .Some(c) => c.as_i64() ?? 0, .None => 0 }, .None => 0 }
-    let h = Helper { id: word(n, "id"), title: word(n, "title"), since }
+    let h = talk.Helper { id: word(n, "id"), title: word(n, "title"), since }
     if h.id == "" { .None } else { .Some(h) }
-}
-
-/// Puts a newer version of something said at its place, or at the end when it is new. The order is the one in which
-/// opencode tells it, not the time in the ids: the clocks of Windows and WSL can differ.
-pub fn put_said(mut all: Vec<Said>, move said: Said) {
-    for ix in 0..all.len() { if all[ix].id == said.id { all[ix] = move said; return } }
-    all.push(move said)
-}
-
-/// The next words of an answer that is being written.
-pub fn more_said(mut all: Vec<Said>, id: str, text: str) {
-    let known = false
-    for said in all { if said.id == id { known = true } }
-    if !known { put_said(mut all, Said { id: id.clone(), who: .Ai, open: true }) }
-    for ix in 0..all.len() {
-        if all[ix].id != id { continue }
-        let last = all[ix].bits.len()
-        if last > 0 && all[ix].bits[last - 1] is .Words { text: before } { all[ix].bits[last - 1] = .Words { text: "${before}${text}" } }
-        else { all[ix].bits.push(.Words { text: text.clone() }) }
-    }
-}
-
-/// An id for something said now, in the form of opencode's own (`msg_`, 12 signs of time, 14 of chance), which it
-/// asks for. `ms` is the time in milliseconds.
-pub fn new_id(kind: str, ms: i64, chance: u64) -> str {
-    let signs = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-    let time = (ms.to_u64() * 4096 + 1) % 281_474_976_710_656
-    let id = ""
-    for _ in 0..12 { let d = time % 16; id = "${"0123456789abcdef"[d..d + 1]}${id}"; time = time / 16 }
-    let rest = chance
-    for _ in 0..14 {
-        // One step of Knuth's 64 bit generator (TAOCP 3.3.4, MMIX): the upper bits are the good ones.
-        rest = rest.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
-        let d = (rest / 4_294_967_296) % 62
-        id.push(signs[d..d + 1])
-    }
-    "${kind}_${id}"
 }

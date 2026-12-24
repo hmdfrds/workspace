@@ -13,7 +13,8 @@ pkg/
   settings/     the projects, and settings.json             /
   editor/       the area a page is written in               \
   look/         colours, letter sizes, buttons, notices      |  what the areas stand on
-  markdown/     the text of a page, its links and tags      /
+  markdown/     the text of a page, its links and tags      |
+  talk/         the conversation with the AI, as data       /
   files/        saving without losing what others wrote     \
   repo/         what git knows about a project               |  the world outside
   opencode/     the server that runs the AI                 /
