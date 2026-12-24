@@ -78,7 +78,7 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
 6. **Files by concept**, about 100 to 500 lines. The file named like the package holds `State`, `Msg` and `on` and is the
    one to read first. No `utils`, no `common`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.
-   `look` has none of its own: it is drawn in the tests of every area.
+   `look` has tests for its colours; the rest of it is drawn in the tests of every area.
 
 Where this comes from: Blood's own guide (`docs/guide/packages.md`, `docs/guide/style.md`, `docs/blood-style.md`, tag
 v0.0.21). Decided in issue #68.

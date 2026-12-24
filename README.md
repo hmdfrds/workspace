@@ -58,6 +58,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 
   Names: `page`, `raised`, `side`, `active`, `line`, `quiet`, `soft`, `ink`, `accent`, `red`, `green`, `cyan`, `pink`, `yellow`.
   What is missing is as in its `base`, `dark` or `light`. Words that would be hard to read get a stronger shade by themselves.
+  The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
   A theme changes colours and never a word.
 - **Projects** are only read, with the installed `git`. It never fetches.
 - **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
