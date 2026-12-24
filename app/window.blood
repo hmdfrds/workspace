@@ -16,6 +16,23 @@ pub enum Msg {
     /// Nothing was changed since change number `Keep.0`: a good moment to save.
     Keep(u64)
     Minute
+    /// Tasks. `file` names one.
+    Add
+    Draft { title: str }
+    Create
+    Line { title: str }
+    Show { file: str }
+    Open { file: str }
+    Leave
+    Stage { file: str, stage: Stage }
+    Pull { file: str, over: Stage }
+    /// Gives the keys back to a card that moved. A card takes them only after it was drawn at its new place
+    /// (tried with ui 0.0.21: asked for in the same moment, the keys go nowhere).
+    Hold { file: str }
+    Delete { file: str }
+    Return
+    Tag(str)
+    KeepTask { file: str, change: u64 }
     /// To the day before or after.
     Turn(i64)
 }
@@ -24,14 +41,33 @@ pub struct State {
     place: Place = Place.Today
     /// Draws made-up content; clicks change nothing.
     sample: bool = false
+    /// Draws the real files, and answers to nothing.
+    still: bool = false
     writing: Writing = Writing {}
     /// The day on the screen, and the day it is.
     day: std.time.Date
     today: std.time.Date
     folder: str = ""
-    /// The change that is on the disk, and why the last try to save failed.
+    /// The change that is on the disk, and what the file held then.
     kept: u64 = 0
+    known: str = ""
+    /// Why the last try to save or read failed, and something to know that is no failure.
     trouble: str = ""
+    note: str = ""
+    tasks: Vec<Task> = []
+    /// The task that is open, as `Task.file`, and its page. Empty: the board is on the screen.
+    opened: str = ""
+    sheet: Writing = Writing {}
+    /// The line for a new task is open, with what is typed so far.
+    adding: bool = false
+    draft: str = ""
+    /// Only tasks with this tag are shown.
+    tag: str = ""
+    /// The card that is being pulled, and the column it is over.
+    pulled: str = ""
+    over: Stage = Stage.Todo
+    /// The task that was deleted last and can come back.
+    dropped: str = ""
     /// Work outside the window that is waiting. Drawing and answering never touch the disk or the clipboard themselves.
     wants: Vec<Want> = []
 }
@@ -40,6 +76,10 @@ pub enum Want {
     Keep
     Open(std.time.Date)
     Clock
+    NewTask { title: str }
+    KeepTask { file: str }
+    Drop { file: str }
+    Return { file: str }
     Copy { text: str }
     Paste
 }
@@ -83,6 +123,10 @@ priv fn places(mut v: ui.View<Msg>, s: State) {
             entry(mut v, "backend", "folder", "library-backend", "", false, .Nothing)
             heading(mut v, "h2", "Tags")
             for name in ["#login", "#loans", "#release"] { entry(mut v, name, "", name, "", false, .Nothing) }
+        } else {
+            let tags = all_tags(s.tasks)
+            if tags.len() > 0 { heading(mut v, "h2", "Tags") }
+            for name in tags { entry(mut v, name, "", name, "", s.tag == name && at == Place.Tasks, .Tag(name.clone())) }
         }
         v.space()
         entry(mut v, "settings", "gearshape", "Settings", "", at == Place.Settings, .Go(.Settings))
@@ -93,6 +137,15 @@ priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
     v.row(key, ui.Box { pad: ui.Insets { left: 8.0, top: 20.0, right: 8.0, bottom: 4.0 } }) { mut v =>
         say(mut v, "t", text, TINY, ui.FACE_MEDIUM, quiet())
     }
+}
+
+/// The tags of all tasks, by the alphabet. More than twenty do not fit beside the places.
+priv fn all_tags(tasks: Vec<Task>) -> Vec<str> {
+    let all: Vec<str> = []
+    for t in tasks { for name in t.tags() { if !all.contains(name) { all.push(name.clone()) } } }
+    all.sort()
+    all.truncate(20)
+    all
 }
 
 /// `count` is a red number: so many things have to be looked at.
@@ -110,6 +163,9 @@ priv fn entry(mut v: ui.View<Msg>, key: str, symbol: str, text: str, count: str,
 
 /// The real program. What is not built says so.
 priv fn real(mut v: ui.View<Msg>, s: State) {
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Add)
+    v.key(.Escape, ui.Mods {}, .Leave)
+    if s.place == Place.Tasks { board(mut v, s); return }
     if s.place != Place.Today {
         v.col("later", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             say(mut v, "t", "Not built yet", TEXT, ui.FACE_REGULAR, quiet())
@@ -126,12 +182,14 @@ priv fn real(mut v: ui.View<Msg>, s: State) {
             say(mut v, "t", std.time.weekday_long(std.time.weekday(s.day)), 26.0, ui.FACE_BOLD, ink())
         }
     }
-    if s.trouble != "" {
-        v.row("trouble", ui.Box { h: .Fixed(32.0), justify: .Center }) { mut v =>
-            v.row("t", ui.Box { w: .Fixed(WIDE) }) { mut v => say(mut v, "t", s.trouble, SMALL, ui.FACE_REGULAR, red()) }
-        }
-    }
-    writing(mut v, s.writing, std.num.max(v.height() - 120.0 - (if s.trouble != "" { 32.0 } else { 0.0 }), 48.0))
+    let line = s.trouble != "" || s.note != ""
+    if line { v.row("trouble", ui.Box { h: .Fixed(32.0), justify: .Center }) { mut v => v.row("t", ui.Box { w: .Fixed(WIDE) }) { mut v => trouble(mut v, s) } } }
+    writing(mut v, s.writing, std.num.max(v.height() - 120.0 - (if line { 32.0 } else { 0.0 }), 48.0), true, s.tasks)
+}
+
+/// What went wrong with a file, or what to know about it.
+pub fn trouble(mut v: ui.View<Msg>, s: State) {
+    if s.trouble != "" { say(mut v, "t", s.trouble, SMALL, ui.FACE_REGULAR, red()) } else { say(mut v, "t", s.note, SMALL, ui.FACE_REGULAR, yellow()) }
 }
 
 priv fn turn(mut v: ui.View<Msg>, key: str, symbol: str, can: bool, by: i64) {
@@ -149,26 +207,88 @@ priv fn quiet_chat(mut v: ui.View<Msg>) {
 }
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if s.sample { return move cmds }
+    if s.sample || s.still { return move cmds }
     match move msg {
-        .Go(place) => { s.place = place; if place == Place.Today { cmds.focus(writing_id()) } }
+        .Go(place) => { s.leave(); s.place = place; s.wants.push(.Clock); if place == Place.Today { cmds.focus(writing_id()) } }
         .Start => { cmds.focus(writing_id()); cmds.after(std.time.seconds(20), .Minute) }
         .Page { top, stroke } => {
-            let before = s.writing.page.changes
-            let chosen = s.writing.page.selected()
-            if (stroke is .Copy || stroke is .Cut) && chosen != "" { s.wants.push(.Copy { text: move chosen }) }
+            let page = if s.opened == "" { s.writing.page.selected() } else { s.sheet.page.selected() }
+            if (stroke is .Copy || stroke is .Cut) && page != "" { s.wants.push(.Copy { text: move page }) }
             if stroke is .Paste { s.wants.push(.Paste) }
-            s.writing.stroke(stroke, top)
-            let now = s.writing.page.changes
-            // Saved as soon as nobody typed for a third of a second.
-            if now != before { cmds.after(std.time.millis(300), .Keep(now)) }
+            s.stroke(stroke, top, mut cmds)
         }
         .Keep(change) => if change == s.writing.page.changes { s.wants.push(.Keep) }
         .Minute => { s.wants.push(.Clock); cmds.after(std.time.seconds(20), .Minute) }
         .Turn(by) => { if by != 0 { s.wants.push(.Open(std.time.add_days(s.day, by))) }; cmds.focus(writing_id()) }
         .Nothing => {}
+        .Add => { s.leave(); s.place = .Tasks; s.adding = true; cmds.focus(title_id()) }
+        .Draft { title } => s.draft = title
+        .Create => {
+            if s.draft.trim() != "" { s.wants.push(.NewTask { title: s.draft.clone() }) }
+            s.draft = ""
+        }
+        .Line { title } => s.wants.push(.NewTask { title })
+        .Show { file } => { s.place = .Tasks; cmds.send(.Open { file }) }
+        .Open { file } => if s.task_at(file) is .Some(ix) {
+            let text = s.tasks[ix].text.clone()
+            s.sheet = Writing { page: Page { caret: text.len, anchor: text.len, text } }
+            s.opened = file
+            s.adding = false
+            cmds.focus(writing_id())
+        }
+        .Leave => { s.leave(); if s.place == Place.Today { cmds.focus(writing_id()) } }
+        .Stage { file, stage } => {
+            s.pulled = ""
+            if s.task_at(file) is .Some(ix) && s.tasks[ix].stage != stage {
+                s.tasks[ix].stage = stage
+                s.tasks[ix].unsaved = true
+                if s.opened == "" { cmds.after(std.time.millis(20), .Hold { file: file.clone() }) }
+                s.wants.push(.KeepTask { file })
+            }
+        }
+        .Hold { file } => if s.task_at(file) is .Some(ix) { cmds.focus(cards_id(s.tasks[ix].stage).child(file)) }
+        .Pull { file, over } => { s.pulled = file; s.over = over }
+        .Delete { file } => { s.leave(); s.wants.push(.Drop { file }) }
+        .Return => { if s.dropped != "" { s.wants.push(.Return { file: s.dropped.clone() }) } }
+        .Tag(name) => { s.leave(); s.place = .Tasks; s.tag = name }
+        .KeepTask { file, change } => if s.opened != file || change >= s.sheet.page.changes { s.wants.push(.KeepTask { file }) }
     }
     move cmds
 }
+
+/// Changes the page on the screen, and asks to save it as soon as nobody typed for a third of a second.
+pub fn State.stroke(mut s: State, stroke: Stroke, top: f32, mut cmds: ui.Cmds<Msg>) {
+    let pause = std.time.millis(300)
+    if s.task_at(s.opened) is .Some(ix) {
+        let before = s.sheet.page.changes
+        s.sheet.stroke(stroke, top)
+        let now = s.sheet.page.changes
+        if now != before {
+            s.tasks[ix].text = s.sheet.page.text.clone()
+            s.tasks[ix].unsaved = true
+            cmds.after(pause, .KeepTask { file: s.opened.clone(), change: now })
+        }
+        return
+    }
+    let before = s.writing.page.changes
+    s.writing.stroke(stroke, top)
+    let now = s.writing.page.changes
+    if now != before { cmds.after(pause, .Keep(now)) }
+}
+
+/// Back to the board. What was typed is already in the list of tasks; its file follows by itself.
+priv fn State.leave(mut s: State) {
+    s.opened = ""
+    s.adding = false
+    s.pulled = ""
+}
+
+pub fn State.task_at(s: State, file: str) -> Option<u64> {
+    for ix in 0..s.tasks.len() { if s.tasks[ix].file == file { return .Some(ix) } }
+    .None
+}
+
+priv fn cards_id(stage: Stage) -> ui.Id { ui.key("root").child("middle").child("board").child(stage_name(stage)).child("cards") }
+priv fn title_id() -> ui.Id { cards_id(.Todo).child("title") }
 
 priv fn writing_id() -> ui.Id { ui.key("root").child("middle").child("writing") }
