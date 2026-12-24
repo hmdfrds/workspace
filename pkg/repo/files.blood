@@ -1,0 +1,92 @@
+/// Which files a commit changed, how many lines, and what kind of file each is. Tests: files_tests.blood.
+namespace repo
+
+/// The files of commits, in the order git gives them. A merge counts against the line it was merged into.
+pub fn read_files(env: Vec<str>, path: str, shas: Vec<str>) -> Vec<(str, Vec<File>)> needs { std.sys.Process } fails { Error } {
+    let text = feed(env, path, [
+        "log", "-z", "--no-walk=unsorted", "--format=tformat:%x01%H", "--raw", "--numstat", "--abbrev=4", "--diff-merges=first-parent"
+        "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--ignore-missing", "--stdin"
+    ], "${std.text.join(shas, "\n")}\n")?
+    let all: Vec<(str, Vec<File>)> = []
+    let at = 0u64
+    let nth = 0u64
+    while at < text.len {
+        let p = piece(text, mut at)
+        if p.starts_with("\u{1}") { all.push((p[1..p.len].clone(), [])); nth = 0; continue }
+        let word = if p.starts_with("\n") { p[1..p.len].clone() } else { p }
+        if word == "" || all.len() == 0 { continue }
+        let last = all.len() - 1
+        if word.starts_with(":") {
+            // ":100644 100644 a1b2 c3d4 R087", the old name, the new name.
+            let letter = word[(std.text.rfind(word, " ") ?? 0) + 1..word.len][0..1].clone()
+            let old = if letter == "R" || letter == "C" { piece(text, mut at) } else { "" }
+            let name = piece(text, mut at)
+            all[last].1.push(File {
+                group: Group.of(name), path: name, old
+                what: if letter == "A" || letter == "C" { .New } else if letter == "D" { .Deleted } else if letter == "R" { .Moved } else { .Changed }
+            })
+            continue
+        }
+        // "12\t3\tname", or for a moved file "12\t3\t", the old name, the new name.
+        let parts = word.split("\t")
+        if parts.len() < 3 { continue }
+        if parts[2] == "" { let _ = piece(text, mut at); let _ = piece(text, mut at) }
+        if nth < all[last].1.len() {
+            all[last].1[nth].binary = parts[0] == "-"
+            all[last].1[nth].plus = to_number(parts[0])
+            all[last].1[nth].minus = to_number(parts[1])
+        }
+        nth += 1
+    }
+    all
+}
+
+/// Every sha gets an answer; one that git cannot measure is not `known`.
+priv fn read_sizes(env: Vec<str>, path: str, shas: Vec<str>) -> Vec<Size> needs { std.sys.Process } {
+    let all = try { read_files(env, path, shas)? } catch { Error { .. } => [] }
+    let by = std.Map.new<str, u64>()
+    for ix in 0..all.len() { by.insert(all[ix].0.clone(), ix) }
+    let sizes: Vec<Size> = []
+    for sha in shas { sizes.push(match by.lookup(sha) { .Some(ix) => Size.of(all[ix].1), .None => Size { known: false } }) }
+    sizes
+}
+
+pub fn Size.of(files: Vec<File>) -> Size {
+    let s = Size {}
+    for f in files {
+        match f.group {
+            .Real => { s.files += 1; s.plus += f.plus; s.minus += f.minus }
+            .Test => s.tests += 1
+            .Made => s.made += 1
+            .Lock => s.locks += 1
+        }
+    }
+    s
+}
+
+/// The rules as they stand on the screen: `Group.why`.
+pub fn Group.of(path: str) -> Group {
+    let low = path.lower()
+    let parts = low.split("/")
+    let name = parts[parts.len() - 1].clone()
+    if name.ends_with(".lock") || name.ends_with(".lockb") || name.ends_with("-lock.json") || name.ends_with("-lock.yaml") || one_of(["go.sum", "npm-shrinkwrap.json", "gradle.lockfile", "packages.lock.json"], name) { return .Lock }
+    for ix in 0..parts.len() - 1 { if one_of(["dist", "generated", "node_modules", "__snapshots__"], parts[ix]) { return .Made } }
+    if name.contains(".min.") || name.contains(".generated.") || name.ends_with(".map") || name.ends_with(".snap") { return .Made }
+    for ix in 0..parts.len() - 1 { if one_of(["test", "tests", "__tests__", "spec", "e2e", "cypress"], parts[ix]) { return .Test } }
+    let stem = name[0..std.text.rfind(name, ".") ?? name.len]
+    let real = path[path.len - name.len..path.len]
+    let cased = real[0..std.text.rfind(real, ".") ?? real.len]
+    if name.contains(".spec.") || name.contains(".test.") || stem.starts_with("test_") || stem.ends_with("_test") || stem.ends_with("_tests") || cased.ends_with("Test") || cased.ends_with("Tests") || cased.ends_with("IT") { return .Test }
+    .Real
+}
+
+pub fn Group.name(g: Group) -> str { match g { .Real => "Files", .Test => "Tests", .Made => "Generated files", .Lock => "Lock files" } }
+
+pub fn Group.why(g: Group) -> str {
+    match g {
+        .Real => ""
+        .Test => "in a folder for tests, or named like a test"
+        .Made => "in dist, generated or node_modules, or named .min, .map, .snap or .generated"
+        .Lock => "the exact versions of other people's packages"
+    }
+}

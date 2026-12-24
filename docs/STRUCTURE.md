@@ -18,6 +18,7 @@ pkg/
   repo/         what git knows about a project               |  the world outside
   opencode/     the server that runs the AI                 /
   desk/         works an area with keys and mouse, for tests only
+  trial/        small git repositories, for tests only
 docs/           what is built and why
 ```
 
