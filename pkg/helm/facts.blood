@@ -1,29 +1,49 @@
-/// The differences between two objects in a few words each. Tests: compare_tests.blood.
+/// The differences between two objects in a few words each. Tests: facts_tests.blood, compare_tests.blood.
 namespace helm
 
-/// Every difference, and those that say something: not the version of the chart, and not the sum of a file that a chart writes
-/// beside its containers to start them again (Helm, "Chart Development Tips and Tricks"). `lots` are the values drawn by lot.
-fn facts_of(a: Vec<Leaf>, b: Vec<Leaf>, lots: Vec<Leaf>, secret: bool) -> (Vec<str>, Vec<str>) {
-    let all: Vec<str> = []
-    let loud: Vec<str> = []
-    let many = containers_in(a) > 1 || containers_in(b) > 1
-    let old = by_way(a)
-    for l in b {
+/// How much a difference says. `Quiet`: only the version of the chart, in a label. `Restart`: something in the head of the pods that
+/// says nothing by itself, but Kubernetes starts all of them again for it.
+@derive(Copy, Eq)
+priv enum Weight { Loud, Quiet, Restart }
+
+/// Whether anything is different, and what of it says something. `secret`: only where, and never a value.
+fn facts_of(a: Object, b: Object, secret: bool) -> (bool, Vec<str>) {
+    let some: Vec<Fact> = []
+    let c = Words { many: containers_in(a.leaves) > 1 || containers_in(b.leaves) > 1, secret, kind: b.kind.clone(), anew: b.kind == "CronJob" || said_at(b.leaves, ["metadata", "annotations", "helm.sh/hook"]) != "" }
+    let old = by_way(a.leaves)
+    for l in b.leaves {
         let .Some(v) = old.lookup(key_of(l.way, l.way.len())) else { continue }
-        if v == l.value || lots.any(|x| x.way == l.way) { continue }
-        let name = label(l.way, many)
-        let fact = if secret || is_long(v) || is_long(l.value) { "${name} changed" } else { "${name} ${v} → ${l.value}" }
-        all.push(fact.clone())
-        // The same words for two places would say nothing more: a CustomResourceDefinition has hundreds of `description`.
-        if !is_quiet(l.way) && !loud.contains(fact) { loud.push(fact) }
+        if alike(v, l.value) { continue }
+        let name = c.label(l.way)
+        some.push(Fact { way: l.way.clone(), text: if secret || is_long(v) || is_long(l.value) { "${name} changed" } else { "${name} ${v} → ${tag_of(v, l.value)}" } })
     }
-    branches(b, heads_of(a), "+", many, secret, mut all, mut loud)
-    branches(a, heads_of(b), "−", many, secret, mut all, mut loud)
-    (all, loud)
+    for l in b.lists { for x in a.lists { if x.way == l.way && is_moved(x.names, l.names) { some.push(Fact { way: l.way.clone(), text: "${c.label(l.way)} in another order" }) } } }
+    c.branches(b.leaves, heads_of(a.leaves), "+", mut some)
+    c.branches(a.leaves, heads_of(b.leaves), "−", mut some)
+    let loud: Vec<str> = []
+    let restart: Vec<str> = []
+    let pods = false
+    for f in some {
+        match c.weight(f.way) {
+            // The same words for two places would say nothing more: a CustomResourceDefinition has hundreds of `description`.
+            .Loud => { if !loud.contains(f.text) { loud.push(f.text.clone()) }; if is_rolling(c.kind) && in_pods(f.way) { pods = true } }
+            .Restart => { let name = bare(f.way[f.way.len() - 1]); if !restart.contains(name) { restart.push(name) } }
+            .Quiet => {}
+        }
+    }
+    // With another image they start again anyhow.
+    if restart.len() > 0 && !pods { loud.push("pods restart: ${std.text.join(restart, ", ")} changed") }
+    (some.len() > 0, loud)
 }
 
+priv struct Fact { way: Vec<str>, text: str }
+
+/// How the values of one object are named, and what they weigh. `many`: it has several containers, so theirs stands before what is in
+/// them. `anew`: its pods are other ones each time anyhow, of a CronJob, and of a Job that Helm deletes and makes again (a hook).
+priv struct Words { many: bool, secret: bool, kind: str, anew: bool }
+
 /// What stands in `leaves` and not among the `heads` of the other side. Of a whole branch only the top is named.
-priv fn branches(leaves: Vec<Leaf>, heads: std.Map<str, bool>, sign: str, many: bool, secret: bool, mut all: Vec<str>, mut loud: Vec<str>) {
+priv fn Words.branches(c: Words, leaves: Vec<Leaf>, heads: std.Map<str, bool>, sign: str, mut some: Vec<Fact>) {
     let said = std.Map.new<str, bool>()
     for l in leaves {
         if heads.contains(key_of(l.way, l.way.len())) { continue }
@@ -33,13 +53,16 @@ priv fn branches(leaves: Vec<Leaf>, heads: std.Map<str, bool>, sign: str, many: 
         if said.contains(top) { continue }
         said.insert(top, true)
         let own: Vec<str> = [w.clone() for w in l.way[0..n]]
-        // A text in a list is its own name.
-        let value = if n < l.way.len() || secret || is_long(l.value) || own[n - 1] == "[${l.value}]" { "" } else { " ${l.value}" }
-        let fact = "${sign} ${label(own, many)}${value}"
-        all.push(fact.clone())
-        if !is_quiet(own) && !loud.contains(fact) { loud.push(fact) }
+        let last = own[n - 1]
+        // A text in a list is its own name, and a script is too long for one.
+        let text = if last.starts_with("[") && is_long(bare(last)) { "${c.label([w.clone() for w in l.way[0..n - 1]])} changed" }
+            else { "${sign} ${c.label(own)}${if n < l.way.len() || c.secret || is_long(l.value) || last.starts_with("[") { "" } else { " ${l.value}" }}" }
+        some.push(Fact { way: own, text })
     }
 }
+
+/// Whether what stands in both lists stands in another order.
+priv fn is_moved(a: Vec<str>, b: Vec<str>) -> bool { [n.clone() for n in a if b.contains(n)] != [n.clone() for n in b if a.contains(n)] }
 
 fn by_way(leaves: Vec<Leaf>) -> std.Map<str, str> {
     let all = std.Map.new<str, str>()
@@ -56,13 +79,33 @@ priv fn heads_of(leaves: Vec<Leaf>) -> std.Map<str, bool> {
 
 fn key_of(way: Vec<str>, n: u64) -> str { std.text.join([w.clone() for w in way[0..n]], "\u{1}") }
 
+/// Of the new image only its tag, when the rest is as before: `image shop:1 → 2`.
+priv fn tag_of(old: str, new: str) -> str {
+    let at = new.rfind(":") ?? return new.clone()
+    if at > 0 && at + 1 < new.len && old.len > at + 1 && old[0..at + 1] == new[0..at + 1] && !old[at + 1..old.len].contains(":") && !new[at + 1..new.len].contains("/") && !new.contains(" ") { new[at + 1..new.len].clone() } else { new.clone() }
+}
+
 priv fn is_long(v: str) -> bool { v.len > 60 || v.contains("\n") }
 
-/// `chart` is the older name of the label `helm.sh/chart` (Helm 2, "Labels and Annotations").
-priv fn is_quiet(way: Vec<str>) -> bool {
+/// The version of the chart says nothing in the labels of an object. In those of its pods it starts them again, and in what
+/// selects them it cannot be changed at all, so there it is said like everything else. A chart writes the sum of a file beside its
+/// pods to start them again when the file changes (Helm, "Chart Development Tips and Tricks"). The pods of a Job that stays cannot be
+/// changed either.
+priv fn Words.weight(c: Words, way: Vec<str>) -> Weight {
     let last = way[way.len() - 1]
-    last == "helm.sh/chart" || (last == "chart" && way.len() > 1 && way[way.len() - 2] == "labels") || last == "app.kubernetes.io/version" || last.starts_with("checksum/")
+    // `chart` is the older name of `helm.sh/chart` (Helm 2, "Labels and Annotations").
+    let version = way.len() > 1 && way[way.len() - 2] == "labels" && ["helm.sh/chart", "chart", "app.kubernetes.io/version"].any(|w| w == last)
+    let head = way.len() > 2 && way[way.len() - 3] == "metadata"
+    if !head || !(version || last.starts_with("checksum/")) { return .Loud }
+    if way.len() == 3 { return if version { Weight.Quiet } else { .Loud } }
+    if !in_pods(way) { return .Loud }
+    if is_rolling(c.kind) { .Restart } else if c.anew { .Quiet } else { .Loud }
 }
+
+/// Whether Kubernetes replaces the pods of this kind when anything in their template is another one.
+priv fn is_rolling(kind: str) -> bool { kind == "Deployment" || kind == "StatefulSet" || kind == "DaemonSet" }
+
+priv fn in_pods(way: Vec<str>) -> bool { way.len() > 2 && way[0] == "spec" && (way[1] == "template" || (way.len() > 4 && way[1] == "jobTemplate" && way[3] == "template")) }
 
 priv fn containers_in(leaves: Vec<Leaf>) -> u64 {
     let n = 0u64
@@ -75,17 +118,34 @@ priv const BARE: [str; 14] = ["name", "value", "key", "cpu", "memory", "port", "
 
 /// `replicas`, `limits.memory`, `LOG_LEVEL` for the value of that variable, `volumes tmp`. With several containers the name of
 /// the container stands first.
-priv fn label(way: Vec<str>, many: bool) -> str {
+priv fn Words.label(c: Words, way: Vec<str>) -> str {
     let n = way.len()
     let last = way[n - 1].clone()
-    let own = if n > 1 && last == "value" && way[n - 2].starts_with("[") { bare(way[n - 2]) }
-        else if n > 1 && last.starts_with("[") { "${bare(way[n - 2])} ${bare(last)}" }
-        else if n > 1 && BARE.any(|w| w == last) { "${bare(way[n - 2])}.${last}" }
+    let list = above(way, n - 1)
+    let name = bare(last)
+    // A text in a list of a secret is a value, and so is a key that could not be one: `{password:x}` is a key for YAML.
+    if c.secret && (last.starts_with("[") || !is_key(last)) { return if list == "" { "a value" } else { list } }
+    let own = if last.starts_with("[") { if name == "" { list } else { "${list} ${name}" } }
+        else if last == "value" && n > 1 && way[n - 2].starts_with("[") && bare(way[n - 2]) != "" { bare(way[n - 2]) }
+        else if list != "" && (list == "matchLabels" || list == "selector" || BARE.any(|w| w == last)) { "${list}.${last}" }
         else { last }
-    if !many { return own }
+    if !c.many { return own }
     for ix in 0..n - 1 { if way[ix] == "containers" && ix + 2 < n { return "${bare(way[ix + 1])}: ${own}" } }
     own
 }
 
-/// Without the brackets of a place in a list.
-priv fn bare(w: str) -> str { if w.starts_with("[") && w.ends_with("]") { w[1..w.len - 1].clone() } else { w.clone() } }
+/// The name before the `n`th word of a way. What stands in a list and has none is called like the list.
+priv fn above(way: Vec<str>, n: u64) -> str {
+    for ix in 0..n { let name = bare(way[n - 1 - ix]); if name != "" { return name } }
+    ""
+}
+
+/// Letters that Kubernetes takes in the keys of a secret, and `/` for labels.
+priv fn is_key(w: str) -> bool {
+    let bytes: [u8] = w
+    for b in bytes { if !((b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '-' || b == '_' || b == '.' || b == '/') { return false } }
+    true
+}
+
+/// Without the brackets of a place in a list, and the number behind it.
+priv fn bare(w: str) -> str { if w.starts_with("[") { w[1..w.rfind("]") ?? w.len].clone() } else { w.clone() } }

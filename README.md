@@ -65,7 +65,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   off tests stands above the list in Changes, and says why at the top when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such part.
   When a Spring endpoint is gone, it names the files that still ask for it, also in another project, and a click leads there.
-  An endpoint of which only one method is gone (`DELETE` beside `GET`) is not seen, so silence proves nothing.
+  Silence proves nothing: an endpoint of which only one method is gone (`DELETE` beside `GET`), or a commit that only changes a
+  constant an address is made of, is not seen. And a named file can still be right, when a gateway answers it.
 - **From a UI to its server**: the map joins an Angular file to the Spring controller that answers it, also when they are two
   projects. An open file names what it uses and what uses it; a click leads there. It is read from the text, so a missing line
   proves nothing: addresses from generated interfaces (OpenAPI), or that the server hands out while it runs, are not seen. And
@@ -73,7 +74,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Helm charts**: an opened change that touches a chart shows above its files what is different in the result, `replicas 2 → 3`
   in the `Deployment`, for the chart's `values.yaml` and every other file of values in its folder. The installed
   [Helm](https://helm.sh) 3 or 4 renders the chart before and after; no cluster is asked and nothing is fetched. The values of
-  a `Secret` are never shown. Files of values outside of the chart's folder are not seen.
+  a `Secret` are never shown, and what is another one each time (passwords by lot, the clock) is `(random)` and no difference.
+  Files of values outside of the chart's folder are not seen.
 - **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
