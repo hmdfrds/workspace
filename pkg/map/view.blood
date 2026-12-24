@@ -1,0 +1,131 @@
+/// Which part of the map is on the screen, and what of it can be told apart there. Tests: map_tests.blood.
+namespace map
+
+/// The closest view: 0.024 of the map is as wide as the screen then, and a file can be a thousandth wide (`Area`).
+priv const NEAREST: f64 = 50_000.0
+
+/// The point of the map in the middle of the screen, and how close it is: at 1 the whole map fits.
+@derive(Copy, Eq)
+pub struct View { x: f64, y: f64, zoom: f64 }
+
+priv fn whole() -> View { View { x: WIDE / 2.0, y: TALL / 2.0, zoom: 1.0 } }
+
+@derive(Copy)
+pub struct Glass { view: View, w: f64, h: f64 }
+
+pub fn Glass.unit(g: Glass) -> f64 { std.num.min(g.w / WIDE, g.h / TALL) * g.view.zoom }
+
+pub fn Glass.rect(g: Glass, a: Area) -> ui.Rect {
+    let u = g.unit()
+    ui.Rect.new(((a.x - g.view.x) * u + g.w / 2.0).to_f32(), ((a.y - g.view.y) * u + g.h / 2.0).to_f32(), (a.w * u).to_f32(), (a.h * u).to_f32())
+}
+
+priv fn Glass.point(g: Glass, x: f32, y: f32) -> (f64, f64) {
+    let u = g.unit()
+    ((x.to_f64() - g.w / 2.0) / u + g.view.x, (y.to_f64() - g.h / 2.0) / u + g.view.y)
+}
+
+/// Closer or further, and the point under the mouse stays where it is.
+pub fn Glass.closer(g: Glass, x: f32, y: f32, by: f64) -> View {
+    let (px, py) = g.point(x, y)
+    let zoom = std.num.clamp(g.view.zoom * by, 0.5, NEAREST)
+    let k = g.view.zoom / zoom
+    inside(View { x: px + (g.view.x - px) * k, y: py + (g.view.y - py) * k, zoom })
+}
+
+/// The middle of the screen never leaves the map, so nobody gets lost beside it.
+priv fn inside(v: View) -> View { View { x: std.num.clamp(v.x, 0.0, WIDE), y: std.num.clamp(v.y, 0.0, TALL), zoom: v.zoom } }
+
+/// Close enough that the box fills the screen, with a little room around it.
+priv fn view_of(a: Area) -> View {
+    View { x: a.x + a.w / 2.0, y: a.y + a.h / 2.0, zoom: std.num.clamp(std.num.min(WIDE / a.w, TALL / a.h) * 0.96, 1.0, NEAREST) }
+}
+
+/// The view after the part `t` of a flight. It gets closer at an even speed, and one point of the map stands still on
+/// the way: otherwise the eye loses its place.
+priv fn between(a: View, b: View, t: f64) -> View {
+    if t >= 1.0 { return b }
+    let e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    let zoom = a.zoom * std.f64.pow(b.zoom / a.zoom, e)
+    let (wide, from, to) = (1.0 / zoom, 1.0 / a.zoom, 1.0 / b.zoom)
+    let share = if (from - to).abs() < 0.000_001 * from { e } else { (from - wide) / (from - to) }
+    View { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share, zoom }
+}
+
+/// The side of a square of the same size, in points: it decides what a box can show.
+priv fn size_of(r: ui.Rect) -> f32 { (r.w * r.h).sqrt() }
+priv fn head_of(r: ui.Rect) -> f32 { size_of(r) * HEAD.to_f32() }
+
+/// There is room for the name above and for something to see below.
+pub fn Glass.opens(g: Glass, boxes: Vec<Plot>, ix: u64, r: ui.Rect) -> bool {
+    let b = boxes[ix]
+    if b.count == 0 { return false }
+    if b.kind != Kind.Loose && head_of(r) < 17.0 { return false }
+    if boxes[b.first].kind != Kind.File { return true }
+    let one = g.rect(boxes[b.first].area)
+    one.w >= 8.0 && one.h >= 3.0
+}
+
+/// A file has its name on it, and can be clicked.
+priv fn has_name(r: ui.Rect) -> bool { r.w >= 56.0 && r.h >= 15.0 }
+
+priv fn holds(a: Area, x: f64, y: f64) -> bool { x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h }
+
+/// What somebody means who points here: the smallest box whose name can be read.
+priv fn hit(m: State, g: Glass, x: f32, y: f32) -> Option<Spot> {
+    let (px, py) = g.point(x, y)
+    for n in 0..m.grounds.len() {
+        let boxes = m.grounds[n].boxes
+        if boxes.len() == 0 || !holds(boxes[0].area, px, py) { continue }
+        let at = 0u64
+        loop {
+            let b = boxes[at]
+            if !g.opens(boxes, at, g.rect(b.area)) { break }
+            let next = at
+            for ix in b.first..b.first + b.count { if holds(boxes[ix].area, px, py) { next = ix; break } }
+            if next == at || (boxes[next].kind == Kind.File && !has_name(g.rect(boxes[next].area))) { break }
+            at = next
+        }
+        if boxes[at].kind == Kind.Loose { at = boxes[at].up }
+        return .Some(Spot { ground: n, box: at })
+    }
+    .None
+}
+
+/// The box somebody is in: the smallest one around the middle that fills most of the screen. None when all is in sight.
+pub fn State.here(m: State, view: View) -> Option<Spot> {
+    if view.zoom < 1.05 { return .None }
+    if m.target is .Some(t) && view == view_of(m.grounds[t.ground].boxes[t.box].area) { return .Some(t) }
+    let seen = (WIDE / view.zoom) * (TALL / view.zoom)
+    for n in 0..m.grounds.len() {
+        let boxes = m.grounds[n].boxes
+        if boxes.len() == 0 || !holds(boxes[0].area, view.x, view.y) { continue }
+        let best: Option<Spot> = .None
+        let at = 0u64
+        loop {
+            let b = boxes[at]
+            if b.area.w * b.area.h < 0.25 * seen { break }
+            if b.kind != Kind.Loose { best = .Some(Spot { ground: n, box: at }) }
+            let next = at
+            for ix in b.first..b.first + b.count { if boxes[ix].kind != Kind.File && holds(boxes[ix].area, view.x, view.y) { next = ix; break } }
+            if next == at { break }
+            at = next
+        }
+        return best
+    }
+    .None
+}
+
+/// The boxes around a box, the project first and the box itself last.
+pub fn State.way(m: State, spot: Spot) -> Vec<u64> {
+    let boxes = m.grounds[spot.ground].boxes
+    let all: Vec<u64> = []
+    let at = spot.box
+    loop {
+        if boxes[at].kind != Kind.Loose { all.push(at) }
+        if at == 0 { break }
+        at = boxes[at].up
+    }
+    all.reverse()
+    all
+}

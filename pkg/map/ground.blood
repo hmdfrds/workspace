@@ -1,0 +1,119 @@
+/// Reads one project for the map: its files, what is not committed, and the names of its parts; and one file with what
+/// changed in it. Reads only. Tests: ground_tests.blood.
+namespace map
+
+/// One project on the map.
+pub struct Ground {
+    project: repo.Project
+    /// What the boxes were made from. The same again means the same boxes.
+    raw: str = ""
+    boxes: Vec<Plot> = []
+    /// By path, folders and files.
+    at: std.Map<str, u64> = std.Map.new<str, u64>()
+    parts: Vec<Part> = []
+    /// Files that are different and not committed.
+    work: Vec<repo.File> = []
+    note: str = ""
+    wrong: str = ""
+}
+
+pub enum Job {
+    Ground { turn: u64, project: repo.Project, home: str, area: Area }
+    /// The files that these commits changed.
+    Touched { path: str, shas: Vec<str> }
+    /// One file with its changes: from before the commit `first` to `last`.
+    Lines { project: repo.Project, file: str, old: str, first: str, last: str, fresh: bool }
+}
+
+priv const PLAIN: u64 = 4 * 1024 * 1024     // the largest file that is shown
+
+/// Reads what a job asks for. Slow, so it runs in a worker. `env` is what git is started with (`repo.env_of`).
+pub fn do_job(job: Job, env: Vec<str>) -> Msg needs { std.sys.Fs, std.sys.Process } {
+    match job {
+        .Ground { turn, project, home, area } => .Ground { turn, ground: read_ground(env, project, home, area) }
+        .Touched { path, shas } => .Touched { files: try { repo.read_files(env, path, shas)? } catch { repo.Error { .. } => [] } }
+        .Lines { project, file, old, first, last, fresh } => {
+            let (lines, note) = read_lines(env, project, file, old, first, last, fresh)
+            .Lines { path: project.path.clone(), file: file.clone(), lines: move lines, note }
+        }
+    }
+}
+
+priv fn read_ground(env: Vec<str>, project: repo.Project, home: str, area: Area) -> Ground needs { std.sys.Fs, std.sys.Process } {
+    let g = Ground { project: project.clone() }
+    try { fill_in(mut g, env, home, area)? } catch { repo.Error { why } => g.wrong = why }
+    g
+}
+
+priv fn fill_in(mut g: Ground, env: Vec<str>, home: str, area: Area) needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let (listed, _) = repo.run(env, g.project.path, ["ls-files", "-z"], 0)?
+    let files: Vec<str> = []
+    let at = 0u64
+    // A file in conflict is listed three times.
+    while at < listed.len { let name = repo.piece(listed, mut at); if files.len() == 0 || files[files.len() - 1] != name { files.push(name) } }
+    if g.project.own_filters() { g.note = "${g.project.name}: changes that are not committed are not shown, because its own git settings start a program for that" } else {
+        g.work = work_of(repo.run(env, g.project.path, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=dirty"], 0)?.0)
+        let known = std.Map.new<str, bool>()
+        if g.work.any(|f| f.what == repo.Happened.New) { for f in files { known.insert(f.clone(), true) } }
+        for f in g.work { if f.what == repo.Happened.New && !known.contains(f.path) { files.push(f.path.clone()) } }
+    }
+    let named = "${home}/Map/${g.project.name}.json"
+    let text = ""
+    try { if std.sys.Fs.exists(named)? { text = std.sys.Fs.read_text(named)? } } catch { _ => g.note = "The parts of ${g.project.name} could not be read: ${named}" }
+    if text != "" { try { g.parts = parts_of(text)? } catch { std.json.Bad { .. } => g.note = "The parts of ${g.project.name} are not valid JSON: ${named}" } }
+    g.raw = "${area.x} ${area.y} ${area.w} ${area.h}\n${text}\n${std.text.join(files, "\n")}"
+    g.boxes = boxes_of(g.project.name, files, g.parts)
+    place(mut g.boxes, area)
+    for ix in 0..g.boxes.len() { if g.boxes[ix].path != "" { g.at.insert(g.boxes[ix].path.clone(), ix) } }
+}
+
+/// What `git status --porcelain=v2 -z` says (git-status(1), "Porcelain Format Version 2").
+priv fn work_of(text: str) -> Vec<repo.File> {
+    let all: Vec<repo.File> = []
+    let at = 0u64
+    while at < text.len {
+        let line = repo.piece(text, mut at)
+        if line.starts_with("? ") { let path = line[2..line.len].clone(); all.push(repo.File { group: repo.Group.of(path), path, what: .New }); continue }
+        let moved = line.starts_with("2 ")
+        let words: u64 = if moved { 9 } else if line.starts_with("1 ") { 8 } else if line.starts_with("u ") { 10 } else { continue }
+        let from: u64 = 0
+        for _ in 0..words { from += (std.text.find(line[from..line.len], " ") ?? 0) + 1 }
+        let path = line[from..line.len].clone()
+        let old = if moved { repo.piece(text, mut at) } else { "" }
+        let how = line[2..4]
+        all.push(repo.File { group: repo.Group.of(path), path, old, what: if how.contains("D") { .Deleted } else if how.contains("A") { .New } else if moved { .Moved } else { .Changed } })
+    }
+    all
+}
+
+/// The whole file with what changed in it. Without commits it is compared with the last commit.
+priv fn read_lines(env: Vec<str>, project: repo.Project, file: str, old: str, first: str, last: str, fresh: bool) -> (Vec<repo.Line>, str) needs { std.sys.Fs, std.sys.Process } {
+    if fresh { return whole_file("${project.path}/${file}", .Added) }
+    // What is on the disk is newer than `last`, unless that lies on a branch that is not checked out.
+    let here = last == "" || (try { let _ = repo.run(env, project.path, ["merge-base", "--is-ancestor", last.clone(), "HEAD"], 0)?; true } catch { repo.Error { .. } => false })
+    let right = if !here { last.clone() } else if project.own_filters() { "HEAD" } else { "" }
+    let args: Vec<str> = ["diff", "-U1000000", "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", if first == "" { "HEAD" } else { "${first}^1" }]
+    if right != "" { args.push(right) }
+    args.push("--")
+    args.push(file.clone())
+    if old != "" { args.push(old.clone()) }
+    let text = try { repo.run(env, project.path, args, 0)?.0 } catch { repo.Error { .. } => "" }
+    if text != "" { return repo.lines_of(text) }
+    whole_file("${project.path}/${file}", .Same)
+}
+
+priv fn whole_file(path: str, kind: repo.LineKind) -> (Vec<repo.Line>, str) needs { std.sys.Fs } {
+    let none: Vec<repo.Line> = []
+    let bytes = try {
+        if std.sys.Fs.stat(path)?.len > PLAIN { return (none, "This file is larger than 4 MB and is not shown") }
+        std.sys.Fs.read(path)?
+    } catch { std.sys.IoError { .. } => return (none, "This file is not on the disk") }
+    for ix in 0..std.num.min(bytes.len(), 8_000) { if bytes[ix] == 0 { return (none, "This file is not text, so there are no lines to show") } }
+    let lines: Vec<repo.Line> = []
+    for line in std.text.from_utf8_lossy(bytes.view_of()).lines() {
+        let text = repo.tidy(line)
+        let n = lines.len() + 1
+        lines.push(repo.Line { kind, new: n, wide: text.str_width(), text })
+    }
+    (lines, if lines.len() == 0 { "This file is empty" } else { "" })
+}
