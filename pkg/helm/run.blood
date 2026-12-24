@@ -1,0 +1,113 @@
+/// Starts the installed Helm, so that it fetches nothing, asks no cluster and starts no plugin, and says in one sentence why it
+/// could not do something. Tests: run_tests.blood and helm_tests.blood.
+namespace helm
+
+/// What `helm template` writes for the chart in the folder `chart`, with the files of `values` in that folder besides its own. `until`:
+/// when it has to be done, on the clock of `std.sys.Clock.now`. `words`: values that may not stand in a complaint.
+///
+/// The release has the name of the chart, because most charts then write it once and not twice (`helm create`, `fullname` in _helpers.tpl).
+/// Without `--dry-run=client`: that is what it does anyhow, and Helm before 3.13 stops at the word (tried with 3.12.3).
+priv fn rendered(env: Vec<str>, chart: str, name: str, values: str, until: u64, words: Vec<str>) -> str needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let place = wsl.place_of(chart)
+    let here = match place { .Some(p) => p.path.clone(), .None => chart.clone() }
+    let args: Vec<str> = ["template", name.clone(), here.clone(), "--include-crds", "--skip-tests"]
+    if values != "" { args.push("-f"); args.push("${here}/${values}") }
+    let cmd = match place {
+        .Some(p) => {
+            let all: Vec<str> = ["-c", IN_LINUX, "sh"]
+            for s in OFF { all.push(s.clone()) }
+            for s in OFF_LINUX { all.push(s.clone()) }
+            all.push("helm")
+            for a in args { all.push(a.clone()) }
+            wsl.command(p.distro, "sh", all)
+        }
+        .None => { let x = std.sys.command("helm"); for a in args { std.sys.arg(mut x, a) }; x }
+    }
+    cmd.env = .Some(shut(env))
+    let now = std.sys.Clock.now()
+    if now >= until { fail repo.Error { why: LATE } }
+    std.sys.timeout(mut cmd, until - now)
+    let out = try { std.sys.run_bytes(cmd, 0)? } catch { std.sys.IoError { kind, .. } => fail repo.Error { why: if kind is .NotFound { NONE } else if kind is .TimedOut { LATE } else { "Helm could not be started: ${kind}" } } }
+    if out.status is .Code(0) { return std.text.from_utf8_lossy(out.stdout) }
+    if out.status is .Code(127) { fail repo.Error { why: NONE } }
+    fail repo.Error { why: complaint(std.text.from_utf8_lossy(out.stderr), words) }
+}
+
+/// Helm can stand in a folder that only the shell of the person knows (`~/.local/bin`, Homebrew). That shell takes a second to
+/// start for some, so it is asked only when it is needed.
+priv const IN_LINUX: str = "command -v helm >/dev/null && exec env \"$$@\"; exec \"$$SHELL\" -lic 'exec env \"$$@\"' env \"$$@\""
+
+/// No plugin is started and no cluster can be found. Helm fetches what `$$ref` names in values.schema.json (tried with 3.12.3), so
+/// everything outside goes to a port of this computer where nobody listens.
+priv const OFF: [str; 5] = ["HELM_NO_PLUGINS=1", "KUBECONFIG=/no/cluster", "HTTP_PROXY=http://127.0.0.1:9", "HTTPS_PROXY=http://127.0.0.1:9", "NO_PROXY="]
+/// A Linux knows small and large letters apart, and the shell of the person can name what goes past a proxy.
+priv const OFF_LINUX: [str; 1] = ["no_proxy="]
+
+/// The environment that Helm gets: that of git, without the settings that the person has for Helm and for clusters.
+priv fn shut(own: Vec<str>) -> Vec<str> {
+    let env = own.clone()
+    env.retain(|e| { let key = e[0..e.find("=") ?? e.len].upper(); !key.starts_with("HELM_") && !OFF.any(|o| o.starts_with("${key}=")) })
+    for s in OFF { env.push(s.clone()) }
+    env
+}
+
+/// A chart that only gives templates to others makes nothing by itself.
+priv const LIBRARY: str = "library"
+priv const NEEDS: str = "It stands on other charts that are not in its folder. After `helm dependency build` it can be shown"
+priv const NONE: str = "Helm is not installed, so only the templates can be shown"
+priv const LATE: str = "Helm was stopped after a minute, so not everything is here"
+/// The reasons that no other values can change.
+priv const FOR_ALL: [str; 4] = [LIBRARY, NEEDS, NONE, LATE]
+
+/// Helm writes "Error: " after its warnings, and sometimes the reasons in the lines below it.
+priv fn complaint(text: str, words: Vec<str>) -> str {
+    let why = ""
+    for line in text.lines() {
+        if why == "" { if line.starts_with("Error: ") { why = line[7..line.len].trim().clone() }; continue }
+        if line.trim() == "" || line.starts_with("Use --debug") { break }
+        why = "${why} ${line.trim()}"
+    }
+    if why == "" { return "Helm stopped without saying why" }
+    if why.contains("missing in charts/ directory") { return NEEDS }
+    if why.contains("library charts are not installable") { return LIBRARY }
+    "Helm says: ${without(why, words)}"
+}
+
+/// Words of Helm itself, which are also values in many charts (`level: error`).
+priv const OWN_WORDS: [str; 28] = ["error", "execution", "executing", "template", "templates", "parse", "line", "function", "defined", "calling", "include", "values", "value", "chart", "string", "number", "integer", "boolean", "object", "array", "null", "yaml", "json", "expected", "given", "invalid", "type", "required"]
+
+/// The text without the values that it quotes, because one can be a password: `unknown anchor 'hunter2' referenced`. `words` are those
+/// of the values. Helm cuts long ones off, so the beginning of one counts. The name of the file stays.
+priv fn without(text: str, words: Vec<str>) -> str {
+    let all: Vec<str> = []
+    for piece in text.split(" ") {
+        if piece.contains("/templates/") || piece.starts_with("templates/") { all.push(piece.clone()); continue }
+        let now = ""
+        let word = ""
+        for at in 0..piece.len + 1 {
+            let bytes: [u8] = piece
+            if at < piece.len && is_inside(bytes[at]) { continue }
+            let from = at
+            while from > 0 && is_inside(bytes[from - 1]) { from -= 1 }
+            word = piece[from..at].clone()
+            now.push(if word.len >= 4 && !OWN_WORDS.any(|w| w == word.lower()) && words.any(|w| w.starts_with(word)) { "…" } else { word })
+            if at < piece.len { now.push(piece[at..at + 1]) }
+        }
+        all.push(now)
+    }
+    std.text.join(all, " ")
+}
+
+/// The words in a text, as `without` cuts them.
+priv fn words_in(text: str, mut all: Vec<str>) {
+    let bytes: [u8] = text
+    let from = 0u64
+    for at in 0..text.len + 1 {
+        if at < text.len && is_inside(bytes[at]) { continue }
+        if at - from >= 4 { all.push(text[from..at].clone()) }
+        from = at + 1
+    }
+}
+
+/// Letters and digits. Whatever is no ASCII counts as a letter.
+priv fn is_inside(b: u8) -> bool { b >= 128 || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
