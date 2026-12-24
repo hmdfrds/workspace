@@ -64,6 +64,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
   off tests stands above the list in Changes, and says why at the top when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such part.
+- **From a UI to its server**: the map joins an Angular file to the Spring controller that answers it, also when they are two
+  projects. An open file names what it uses and what uses it; a click leads there. It is read from the text, so a missing line
+  proves nothing: addresses from generated interfaces (OpenAPI), or that the server hands out while it runs, are not seen.
 - **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
