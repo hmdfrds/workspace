@@ -16,6 +16,7 @@ Live progress is on the [milestones page](https://github.com/hmdfrds/tavern/mile
 | **Not committed** | What an AI has just written opens like a commit, before anybody commits it, and the chat shows what changed since your message and which tests ran after it (#34). | Built |
 | **Helm** | A change to a chart shows what differs in the rendered manifests (#45). | Built |
 | **Tags** | `#` in Search lists all tags, and one can get another name everywhere at once (#41). | Built |
+| **Check** | A second AI reads a change that the first one made, when it is asked to (#83). | Built |
 | **Work tools** | Jira, Bitbucket, Jenkins, and plugins. | Later |
 | **Hardening** | Security, builds by a server, long trials with many AIs. | Last, as Firda decided on 2026-12-24 |
 

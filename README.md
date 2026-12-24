@@ -47,7 +47,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Map/Notes.md` | notes and arrows on the map, a line each, by the person or by the AI |
 | `Themes/<name>.json` | a theme of your own, see below |
 | `settings.json` | the folders of your projects, up to where you saw their changes, and the theme |
-| `chat.json`, `AGENTS.md`, `.opencode/agents/lead.md` | the conversation, and what the AI is told. Change the last two and the AI follows |
+| `chat.json` | the conversation |
+| `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
 - **Tags**: a word like `#login` on a page, in a task, in the wiki or in a note on the map. A click on it shows everything that has
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
@@ -63,6 +64,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
   A theme changes colours and never a word.
 - **Projects** are only read, with the installed `git`. It never fetches.
+- **Check**: beside "Explain" on an opened change. A second AI that did not do the work reads it (`checker.md`) and says what is not
+  as it was asked, and what else is different. It only reads, and it can be wrong. With `model:` in that file it is another model.
 - **Not committed yet**: what you or an AI wrote and nobody has committed stands first in Changes and opens like a commit, with
   everything that belongs to one. Git makes a commit of it in a temporary folder of the program, and the project stays as it is.
   Files of more than 5 MB are left out, and it says so.
