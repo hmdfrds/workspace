@@ -1,0 +1,142 @@
+/// The change that is talked about, read with the git program. Nothing is written, not even git's own index.
+///
+/// Decision: tavern#64; git is the source of truth (tavern#56). Proof: `told_tests.blood`, on a real repository.
+namespace told
+
+/// Something that stops the program, in words for the person who started it.
+@derive(Eq, Show)
+pub struct Problem {
+    pub text: str
+}
+
+/// One change: a commit, or the work in a folder that is not in a commit yet.
+pub struct Subject {
+    priv root: str
+    /// The commit before the change. `None` for the first commit of a repository.
+    priv before: Option<str>
+    /// The commit with the change. `None` when it is still only in the folder.
+    priv now: Option<str>
+    pub patch: str
+    /// The message of the commit, which is the best known wish when nobody gives one.
+    pub message: str
+}
+
+/// Git's name for "nothing", the same in every repository: the empty tree.
+const NOTHING: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+/// The named commit; without a name the work that is not saved yet, or the newest commit when there is none.
+pub fn Subject.read(folder: str, commit: Option<str>) -> Subject needs { std.sys.Process } fails { Problem } {
+    let root = git(folder, ["rev-parse", "--show-toplevel"])?.trim()
+    if commit is .Some(name) { return committed(root, name)? }
+    let before = known(root, "HEAD")
+    let patch = unsaved(root, before ?? NOTHING)?
+    if patch.len() == 0 { return committed(root, "HEAD")? }
+    Subject { root, before, now: .None, patch, message: "" }
+}
+
+priv fn committed(root: str, name: str) -> Subject needs { std.sys.Process } fails { Problem } {
+    let now = git(root, ["rev-parse", "--verify", "--end-of-options", "$name^{commit}"])?.trim()
+    // The first parent: for a merge this is the main line, so the change is everything the merge brought in.
+    let before = known(root, "$now^1")
+    let patch = diff(root, [(before ?? NOTHING).clone(), now.clone()])?
+    let message = git(root, ["show", "-s", "--format=%B", now.clone()])?.trim()
+    Subject { root: root.clone(), before, now: .Some(now), patch, message }
+}
+
+/// Claude Code cuts what a command prints at 30 000 characters, and the question before it needs about 2 000 of them.
+const LONGEST_PATCH: u64 = 24_000
+
+/// The change as the second AI gets it: whole, or when it is long as a list of files with the command that shows each.
+pub fn Subject.shown(subject: Subject) -> str needs { std.sys.Process } fails { Problem } {
+    if subject.patch.len() <= LONGEST_PATCH { return subject.patch.clone() }
+    let between = (subject.before ?? NOTHING).clone()
+    let what: Vec<str> = ["--stat=200", "--summary", between.clone()]
+    if subject.now is .Some(id) {
+        what.push(id.clone())
+        between.push(" $id")
+    }
+    let files = diff(subject.root, what)?
+    let out = "It is too long to print. Look at every file in this list:\n    git -C \"${subject.root}\" diff $between -- <file>\n\n$files"
+    if subject.now is .None {
+        for file in untracked(subject.root)? { out.push(" new file, not in git yet: $file\n") }
+    }
+    out
+}
+
+/// The versions of the files that an answer names, each read once.
+pub fn Subject.versions(subject: Subject, answer: Answer) -> Vec<Version> needs { std.sys.Process, std.sys.Fs } {
+    let out: Vec<Version> = []
+    for sentence in answer.sentences {
+        for place in sentence.places {
+            if !out.any({ v => v.side == place.side && v.file == place.file }) {
+                let text = version(subject, place.side, place.file) ?? ""
+                out.push(Version { side: place.side, file: place.file.clone(), text })
+            }
+        }
+    }
+    out
+}
+
+/// `None` when the file is not in that version, or when its name leads out of the repository.
+priv fn version(subject: Subject, side: Side, file: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    if !inside(file) { return .None }
+    let commit = match side { .Before => subject.before.clone(), .Now => subject.now.clone() }
+    if commit is .Some(id) { return (try git(subject.root, ["show", "$id:$file"])).ok() }
+    if side == Side.Before { return .None }
+    let bytes = (try std.sys.Fs.read(std.path.join(subject.root, file))).ok()
+    if bytes is .Some(b) { .Some(std.text.from_utf8_lossy(b)) } else { .None }
+}
+
+/// The name comes from an AI. A name with `\` or `:` is refused too: on Windows both can lead to another folder.
+priv fn inside(file: str) -> bool {
+    if file.contains("\\") || file.contains(":") { return false }
+    for part in file.split("/") {
+        if part == "" || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+/// Everything in the folder that is not in a commit, new files included, which `git diff` leaves out.
+priv fn unsaved(root: str, before: str) -> str needs { std.sys.Process } fails { Problem } {
+    let patch = diff(root, [before.clone()])?
+    for file in untracked(root)? { patch.push(diff(root, ["--no-index", "--", "/dev/null", file.clone()])?) }
+    patch
+}
+
+priv fn untracked(root: str) -> Vec<str> needs { std.sys.Process } fails { Problem } {
+    // Git ends every name with \0, so the last part is empty.
+    git(root, ["ls-files", "--others", "--exclude-standard", "-z"])?.split("\0").filter { file => file != "" }
+}
+
+/// No colours, no outside programs and no moved files: the patch is read by `touched` and by an AI.
+priv fn diff(folder: str, what: Vec<str>) -> str needs { std.sys.Process } fails { Problem } {
+    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/"]
+    for word in what { args.push(word.clone()) }
+    // `git diff --no-index` says 1 for "they differ".
+    run(folder, args, if what[0] == "--no-index" { 1 } else { 0 })?
+}
+
+/// The full name of a commit, or `None` when there is none.
+priv fn known(folder: str, name: str) -> Option<str> needs { std.sys.Process } {
+    let id = (try git(folder, ["rev-parse", "--verify", "--quiet", name.clone()])).ok()
+    if id is .Some(text) { .Some(text.trim()) } else { .None }
+}
+
+priv fn git(folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Problem } {
+    run(folder, args, 0)?
+}
+
+/// `fine`: the highest exit code that is not a failure.
+priv fn run(folder: str, args: Vec<str>, fine: u8) -> str needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command("git")
+    // Without --no-optional-locks, looking could get in the way of an AI that commits in the same folder.
+    for word in ["--no-optional-locks", "-c", "core.quotepath=off", "-C", folder.clone()] { command.args.push(word.clone()) }
+    for word in args { command.args.push(word.clone()) }
+    let ran = try { std.sys.Process.run_status(command)? } catch {
+        std.sys.IoError { kind, .. } => fail Problem { text: "git could not be started: $kind" },
+    }
+    if ran.status is std.sys.Exit.Code { code } {
+        if code <= fine { return ran.stdout }
+    }
+    fail Problem { text: ran.stderr.trim() }
+}
