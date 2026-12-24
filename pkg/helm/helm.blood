@@ -67,10 +67,10 @@ priv fn value_of(before: Vec<str>, folder: str, path: str) -> str {
 /// moved is looked at where it is now.
 priv fn charts_in(before: Vec<str>, after: Vec<str>, files: Vec<repo.File>) -> Vec<str> {
     let all: Vec<str> = []
-    let names = after.clone()
-    for n in before { if !(!after.contains(n) && files.any(|f| f.old == n)) { names.push(n.clone()) } }
+    // Only then the slow questions: a project can have tens of thousands of files, and most have no chart.
+    let names = [n.clone() for n in after if is_chart(n)]
+    for n in before { if is_chart(n) && (names.contains(n) || !files.any(|f| f.old == n)) { names.push(n.clone()) } }
     for n in names {
-        if n != "Chart.yaml" && !n.ends_with("/Chart.yaml") { continue }
         let folder = std.path.parent(n) ?? ""
         if !all.contains(folder) { all.push(folder) }
     }
@@ -79,6 +79,8 @@ priv fn charts_in(before: Vec<str>, after: Vec<str>, files: Vec<repo.File>) -> V
     all.sort()
     all
 }
+
+priv fn is_chart(path: str) -> bool { path == "Chart.yaml" || path.ends_with("/Chart.yaml") }
 
 /// A folder as the name of a release: small letters, digits and `-`, 53 at most (Helm, `ValidateReleaseName`).
 fn release_of(folder: str) -> str {
@@ -103,9 +105,12 @@ priv fn values_in(folder: str, names: Vec<str>) -> Vec<str> {
 }
 
 /// `path` begins below the folder of the chart.
-priv fn is_values(path: str) -> bool {
+priv fn is_values(path: str) -> bool { holds_values(path) && !["templates/", "charts/", "crds/", "ci/"].any(|d| path.starts_with(d)) }
+
+/// Also of a chart inside.
+fn holds_values(path: str) -> bool {
     let name = (std.path.file_name(path) ?? "").lower()
-    name.contains("values") && (name.ends_with(".yaml") || name.ends_with(".yml")) && !["templates/", "charts/", "crds/", "ci/"].any(|d| path.starts_with(d))
+    name.contains("values") && (name.ends_with(".yaml") || name.ends_with(".yml"))
 }
 
 /// One chart in one commit: before it, and after it. `folder` is where it is now.
@@ -132,17 +137,16 @@ priv fn Case.results(c: Case, values: Vec<Values>) -> Vec<repo.Chart> needs { st
 priv fn Case.noted(c: Case, why: str) -> repo.Chart { repo.Chart { folder: c.folder.clone(), note: why.clone() } }
 
 priv fn Case.results_in(c: Case, dir: str, values: Vec<Values>) -> Vec<repo.Chart> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { repo.Error, std.sys.IoError } {
-    let old = if c.sides[0].there { put(c.env, c.path, c.sides[0], c.folder, "${dir}/old")? } else { Put {} }
-    let new = if c.sides[1].there { put(c.env, c.path, c.sides[1], c.folder, "${dir}/new")? } else { Put {} }
-    let words = old.words.clone()
-    for w in new.words { words.push(w.clone()) }
+    let known = Known {}
+    let old = if c.sides[0].there { put(c.env, c.path, c.sides[0], c.folder, "${dir}/old", mut known)? } else { Put {} }
+    let new = if c.sides[1].there { put(c.env, c.path, c.sides[1], c.folder, "${dir}/new", mut known)? } else { Put {} }
     let with: Vec<Values> = [Values {}]
     for v in values { if with.len() <= VALUES { with.push(Values { new: v.new.clone(), old: v.old.clone() }) } }
     let tries: Vec<Try> = []
     let late = false
     for v in with {
         // With other values it may work: many charts ask for a value that only the one for production has (`required`).
-        let one = c.tried(dir, v, words)
+        let one = c.tried(dir, v, known)
         if one.why == LATE { late = true; break }
         if FOR_ALL.any(|x| x == one.why) { fail repo.Error { why: one.why } }
         tries.push(one)
@@ -154,7 +158,7 @@ priv fn Case.results_in(c: Case, dir: str, values: Vec<Values>) -> Vec<repo.Char
     for t in tries {
         let one = c.noted(t.why)
         if t.why == "" && t.old != t.new {
-            let again = if both { c.tried(dir, t.values, words) } else { Try { values: Values {}, old: t.old.clone(), new: t.new.clone() } }
+            let again = if both { c.tried(dir, t.values, known) } else { Try { values: Values {}, old: t.old.clone(), new: t.new.clone() } }
             if again.why == LATE { late = true; break }
             if again.why != "" { one.note = again.why.clone() } else {
                 let (manifests, version) = compare(Twice { one: t.old.clone(), again: again.old.clone() }, Twice { one: t.new.clone(), again: again.new.clone() })
@@ -183,16 +187,16 @@ priv fn same_all(a: Vec<repo.Manifest>, b: Vec<repo.Manifest>) -> bool {
     true
 }
 
-priv fn Case.tried(c: Case, dir: str, v: Values, words: Vec<str>) -> Try needs { std.sys.Clock, std.sys.Process } {
+priv fn Case.tried(c: Case, dir: str, v: Values, known: Known) -> Try needs { std.sys.Clock, std.sys.Process } {
     let one = Try { values: Values { new: v.new.clone(), old: v.old.clone() } }
     if v.new != "" && v.old == "" { one.why = "This file of values is new, so there is nothing to compare with"; return one }
     if c.sides[0].there {
-        try { one.old = rendered(c.env, "${dir}/old", c.name, v.old, c.until, words)? } catch { repo.Error { why, .. } => {
+        try { one.old = rendered(c.env, "${dir}/old", c.name, v.old, c.until, known)? } catch { repo.Error { why, .. } => {
             one.why = if FOR_ALL.any(|x| x == why) { why } else { "It could not be made before this commit, so nothing can be compared. ${why}" }
             return one
         } }
     }
-    if c.sides[1].there { try { one.new = rendered(c.env, "${dir}/new", c.name, v.new, c.until, words)? } catch { repo.Error { why, .. } => one.why = why } }
+    if c.sides[1].there { try { one.new = rendered(c.env, "${dir}/new", c.name, v.new, c.until, known)? } catch { repo.Error { why, .. } => one.why = why } }
     one
 }
 

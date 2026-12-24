@@ -8,15 +8,16 @@ priv const LARGE: u64 = 5 * 1024 * 1024
 /// A chart that this one stands on, with the version that it asks for.
 struct Need { name: str, version: str }
 
-/// What was put there. `needs`: what it stands on. `here`: those of them that the commit does not have, taken as they lie in the
-/// project now. `words`: the words of its values.
-struct Put { needs: Vec<Need> = [], here: Vec<str> = [], words: Vec<str> = [] }
+/// What was put there. `needs`: what it stands on, as it asks for it, and `locked` as it was resolved. `here`: those of them that the
+/// commit does not have, taken as they lie in the project now.
+struct Put { needs: Vec<Need> = [], locked: Vec<Need> = [], here: Vec<str> = [] }
 
 /// Writes the chart at `side.folder` into `to`. What it stands on is often not in git (`helm dependency build` puts it there):
-/// archives that lie in the folder `now` of the project are taken along, but none in place of one that the commit has.
-priv fn put(env: Vec<str>, path: str, side: Side, now: str, to: str) -> Put needs { std.sys.Fs, std.sys.Process } fails { repo.Error, std.sys.IoError } {
+/// archives that lie in the folder `now` of the project are taken along, but none in place of one that the commit has, and none that
+/// this side does not ask for: Helm would use it all the same. `known` gets the words of the chart.
+priv fn put(env: Vec<str>, path: str, side: Side, now: str, to: str, mut known: Known) -> Put needs { std.sys.Fs, std.sys.Process } fails { repo.Error, std.sys.IoError } {
     let p = Put {}
-    let known: Vec<str> = []
+    let own: Vec<str> = []
     let made: Vec<str> = []
     for f in git.files_at(env, path, side.sha, side.folder, LARGE)? {
         if f.link { fail repo.Error { why: "${f.path} is a link, and links are not followed here" } }
@@ -24,19 +25,24 @@ priv fn put(env: Vec<str>, path: str, side: Side, now: str, to: str) -> Put need
         let folder = std.path.parent("${to}/${f.path}") ?? to
         if !made.contains(folder) { std.sys.Fs.make_dir_all(folder)?; made.push(folder.clone()) }
         std.sys.Fs.write("${to}/${f.path}", f.bytes)?
-        if f.path.starts_with("charts/") { let own = f.path[7..f.path.find_from("/", 7) ?? f.path.len].clone(); known.push(if own.ends_with(".tgz") { chart_of(own) } else { own }) }
-        // The second name of each is the one of Helm 2. What was resolved counts more than what was asked for.
-        if ["Chart.yaml", "requirements.yaml", "Chart.lock", "requirements.lock"].any(|n| n == f.path) { for n in needs_in(std.text.from_utf8_lossy(f.bytes)) { p.needs.retain(|x| x.name != n.name); p.needs.push(n.clone()) } }
-        if is_values(f.path) { values_words(std.text.from_utf8_lossy(f.bytes), mut p.words) }
+        if f.path.starts_with("charts/") { let name = f.path[7..f.path.find_from("/", 7) ?? f.path.len].clone(); own.push(if name.ends_with(".tgz") { chart_of(name) } else { name }) }
+        // The second name of each is the one of Helm 2.
+        if f.path == "Chart.yaml" || f.path == "requirements.yaml" { for n in needs_in(std.text.from_utf8_lossy(f.bytes)) { p.needs.push(n.clone()) } }
+        if f.path == "Chart.lock" || f.path == "requirements.lock" { for n in needs_in(std.text.from_utf8_lossy(f.bytes)) { p.locked.push(n.clone()) } }
+        if is_source(f.path) { for w in runs_of(std.text.from_utf8_lossy(f.bytes)) { known.own.insert(w.clone(), true) } }
+        else if holds_values(f.path) { values_words(std.text.from_utf8_lossy(f.bytes), mut known.values) }
     }
     for e in std.sys.Fs.list("${path}/${under(now, "charts")}") ?? [] {
-        if !e.name.ends_with(".tgz") || known.contains(chart_of(e.name)) { continue }
+        if !e.name.ends_with(".tgz") || own.contains(chart_of(e.name)) || !p.needs.any(|n| n.name == chart_of(e.name)) { continue }
         std.sys.Fs.make_dir_all("${to}/charts")?
         std.sys.Fs.write("${to}/charts/${e.name}", std.sys.Fs.read("${path}/${under(now, "charts")}/${e.name}")?)?
         p.here.push(chart_of(e.name))
     }
     p
 }
+
+/// What the author of a chart wrote for Helm and holds no values: also of a chart inside of it.
+priv fn is_source(path: str) -> bool { path.starts_with("templates/") || path.contains("/templates/") || ["Chart.yaml", "values.schema.json"].any(|n| path == n || path.ends_with("/${n}")) }
 
 /// Whether a file of a commit stays inside of the folder that it is written to, on Windows too.
 priv fn is_plain(path: str) -> bool { !path.contains("\\") && !path.contains(":") && !path.split("/").any(|w| w == "" || w == "." || w == "..") }
@@ -71,23 +77,33 @@ priv fn needs_in(text: str) -> Vec<Need> {
 priv fn unseen(old: Put, new: Put) -> str {
     let all: Vec<str> = []
     for n in new.needs {
-        let was = old.needs.find_index(|x| x.name == n.name)
         if !new.here.contains(n.name) && !old.here.contains(n.name) { continue }
-        match was {
-            .Some(ix) => if old.needs[ix].version != n.version { all.push("${n.name} ${old.needs[ix].version} → ${n.version}") }
-            .None => {}
-        }
+        // What was asked for can be a range that stays, or it changes and nobody has resolved it yet.
+        let step = step_of(old.locked, new.locked, n.name)
+        if step == "" { step = step_of(old.needs, new.needs, n.name) }
+        if step != "" { all.push("${n.name} ${step}") }
     }
     if all.len() == 0 { "" } else { "It stands on ${std.text.join(all, ", ")}, which is not in git, so what that changes is not seen here" }
 }
 
-/// The words of all values in a file, for `without`.
+/// "1.0.0 → 1.1.0", or nothing when it is the same or stands on one side only.
+priv fn step_of(old: Vec<Need>, new: Vec<Need>, name: str) -> str {
+    let (a, b) = (version_in(old, name), version_in(new, name))
+    if a == "" || b == "" || a == b { "" } else { "${a} → ${b}" }
+}
+
+priv fn version_in(all: Vec<Need>, name: str) -> str { for n in all { if n.name == name { return n.version.clone() } }; "" }
+
+/// The words of all values in a file, and each value as a whole, for `without`.
 priv fn values_words(text: str, mut all: Vec<str>) {
     try {
         let doc = yaml.Doc.parse(text)?
         let leaves: Vec<Leaf> = []
         let lists: Vec<List> = []
         if doc.root_id() is .Some(root) { walk(doc, root, [], mut leaves, mut lists) }
-        for l in leaves { words_in(l.value, mut all) }
+        for l in leaves { words_in(l.value, mut all); all.push(l.value.clone()) }
     } catch { yaml.Error { .. } => words_in(text, mut all) }
 }
+
+/// Shorter ones stand in every sentence.
+priv fn words_in(text: str, mut all: Vec<str>) { for w in runs_of(text) { if w.len >= 4 { all.push(w.clone()) } } }
