@@ -1,0 +1,112 @@
+/// Holds the parts of the program in their order (docs/STRUCTURE.md). The compiler refuses a right that a package does not
+/// name, but Blood 0.0.21 lets a package use any other one of the workspace, also in a circle and without a `Dep` (tried in
+/// issue #68). So this reads the sources: who uses whom, whether `package.blood` says so, and whether it goes downwards.
+namespace workspace
+
+/// Which row a package stands in, from the top. It may use only packages of lower rows.
+fn row_of(name: str) -> u64 {
+    let rows: Vec<Vec<str>> = [
+        ["workspace"]
+        ["today", "tasks", "wiki", "search", "changes", "map", "chat", "settings", "opencode"]
+        ["editor"]
+        ["look", "markdown", "talk", "files", "repo"]
+        ["desk", "trial"]
+    ]
+    for ix in 0..rows.len() { if rows[ix].contains(name) { return ix } }
+    99
+}
+
+/// The one exception: the map shows what Changes found.
+fn allowed(from: str, to: str) -> bool { row_of(from) < row_of(to) || (from == "map" && to == "changes") }
+
+struct Part { name: str, deps: Vec<str> = [], test_deps: Vec<str> = [], offers: Vec<str> = [], text: str = "", tests: str = "" }
+
+fn is_word(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+/// The word that begins at `at`.
+fn word_at(text: str, at: u64) -> str {
+    let b = std.bytes.of_str(text)
+    let end = at
+    while end < b.len() && is_word(b[end]) { end += 1 }
+    text[at..end].clone()
+}
+
+/// Everywhere that `what` stands.
+fn places(text: str, what: str) -> Vec<u64> {
+    let all: Vec<u64> = []
+    let from = 0u64
+    loop {
+        let at = try { std.text.find_from(text, what, from)? } catch { std.NotFound { .. } => break }
+        all.push(at)
+        from = at + what.len
+    }
+    all
+}
+
+/// The names after every `before` in a text.
+fn after(text: str, before: str) -> Vec<str> { [word_at(text, at + before.len) for at in places(text, before)] }
+
+fn read_part(dir: str) -> Part needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let part = Part { name: "" }
+    for e in std.sys.Fs.list(dir)? {
+        if !e.name.ends_with(".blood") || e.name == ".blood" { continue }
+        let raw = std.sys.Fs.read_text("${dir}/${e.name}")?
+        // Without comments, where any name may stand.
+        let text = ""
+        for line in raw.split("\n") { if !line.trim().starts_with("//") { text.push(line); text.push("\n") } }
+        if e.name == "package.blood" {
+            let split = std.text.find_from(text, "test_deps:", 0) ?? text.len
+            part.name = after(text, "name: \"")[0].clone()
+            part.deps = after(text[0..split].clone(), "Dep { name: \"")
+            part.test_deps = after(text[split..text.len].clone(), "Dep { name: \"")
+        } else if e.name.ends_with("_tests.blood") { part.tests.push(text) } else {
+            part.text.push(text)
+            for kind in ["fn", "struct", "enum", "const"] { for name in after(text, "\npub ${kind} ") { part.offers.push(name.clone()) } }
+        }
+    }
+    part
+}
+
+/// Whether a text uses the package `to`: its name, a dot, and something that it offers. A variable may have the same name.
+fn uses(text: str, to: Part) -> bool {
+    let b = std.bytes.of_str(text)
+    let name = "${to.name}."
+    places(text, name).any(|at| (at == 0 || (!is_word(b[at - 1]) && b[at - 1] != '.')) && to.offers.contains(word_at(text, at + name.len)))
+}
+
+/// What is wrong with the order, one line each.
+fn faults(parts: Vec<Part>) -> Vec<str> {
+    let all: Vec<str> = []
+    for p in parts {
+        if row_of(p.name) == 99 { all.push("${p.name} has no row in borders_tests.blood and docs/STRUCTURE.md") }
+        for to in parts {
+            if to.name == p.name { continue }
+            let named = p.deps.contains(to.name)
+            if named && !allowed(p.name, to.name) { all.push("${p.name} must not stand on ${to.name}") }
+            if uses(p.text, to) && !named { all.push("${p.name} uses ${to.name} without naming it") }
+            if named && !uses(p.text, to) { all.push("${p.name} names ${to.name} and does not use it") }
+            if uses(p.tests, to) && !named && !p.test_deps.contains(to.name) { all.push("the tests of ${p.name} use ${to.name} without naming it") }
+        }
+    }
+    all
+}
+
+test "every part uses only what stands below it, and says so" {
+    provide { std.sys.Host } {
+        let parts: Vec<Part> = [read_part("app")?]
+        for e in std.sys.Fs.list("pkg")? { parts.push(read_part("pkg/${e.name}")?) }
+        assert parts.len() > 10
+        assert std.text.join(faults(parts), "\n") == ""
+    }
+}
+
+test "a wrong use is noticed" {
+    let look = Part { name: "look", offers: ["say"] }
+    let chat = Part { name: "chat", deps: ["look"], text: "look.say(1)", offers: ["draw"] }
+    assert faults([look.clone(), chat.clone()]).len() == 0
+    // Upwards, and nobody said so.
+    assert faults([Part { text: " chat.draw(1)", ..look.clone() }, chat.clone()]) == ["look uses chat without naming it"]
+    assert faults([Part { text: " chat.draw(1)", deps: ["chat"], ..look.clone() }, chat.clone()]) == ["look must not stand on chat"]
+    // A variable with the name of a package is none.
+    assert faults([Part { text: " chat.len() s.chat.draw(1)", ..look.clone() }, chat.clone()]).len() == 0
+}

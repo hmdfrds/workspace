@@ -47,8 +47,10 @@ messages through `ui.View.scope` and `ui.Cmds.scope`.
 1. **One reason to change.** What changes together stands together: the drawing, the answers, the files and the tests of
    the wiki are in `pkg/wiki`. What another system decides (git, opencode, the disk) has a package of its own.
 2. **A new area is a new folder** and one line in each of these places of `app/`: `Msg`, `State`, `draw`, `on`, and the work loop.
-3. **Rights are named.** `caps` in `package.blood` says what a package may touch: `[]`, `[.Fs]`, `[.Fs, .Process]`,
-   `[.Net]`. The compiler refuses anything else, in the package itself and in whoever uses it.
+3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
+   signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
+   which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.
+   It does not refuse a `needs` in a package with `caps: []`; there the review has to look.
 4. **No prefixes.** The package gives the name: `wiki.State`, `wiki.Page`, not `WikiState`, `wiki_page`. What works on a
    type is a method of it.
 5. **Small outside.** `priv` for everything that no other file needs.
