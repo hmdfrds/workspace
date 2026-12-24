@@ -1,52 +1,81 @@
 /// Running the installed git program, so that it only reads. Nothing here writes to a repository, uses the network, or
-/// starts a program that a repository names. Tests: git_tests.blood ("nothing of a repository is started").
+/// starts a program that a repository names. Tests: git_tests.blood ("nothing of a repository is started"), draft_tests.blood.
 namespace git
 
-/// Every switch closes a door: a repository can name programs for watching files (fsmonitor), signatures, paging and
-/// showing differences; a clone can be told to fetch what it left out; and names can be read as patterns.
-/// A project inside a Linux is read by the git in there (package `wsl` has the measurement).
-priv fn command(env: Vec<str>, path: str, args: [str]) -> std.sys.Command {
+/// Every switch closes a door: a repository can name programs for watching files (fsmonitor), signatures, paging, showing
+/// differences, and for whenever an index is written (`post-index-change`, githooks(5)); a clone can be told to fetch what it left out; and names can be read as patterns.
+/// A project inside a Linux is read by the git in there (package `wsl` has the measurement). `own`: more of the environment, for this
+/// one time, with paths as this git sees them.
+priv fn command(env: Vec<str>, path: str, args: [str], own: Vec<str>) -> std.sys.Command {
     let place = wsl.place_of(path)
-    let cmd = match place { .Some(p) => wsl.command(p.distro, "env", [OWN[0], OWN[1], "git"]), .None => std.sys.command("git") }
+    let all = [e.clone() for e in env if !own.any(|x| e.starts_with(x[0..(x.find("=") ?? 0) + 1]))]
+    let cmd = match place {
+        .Some(p) => {
+            // Of all this only what git needs reaches the Linux.
+            let some: Vec<str> = [OWN[0].clone(), OWN[1].clone()]
+            let cache = cache_of(all)
+            if cache != "" { some.push("${BORROWED}${near(path, cache)}") }
+            for x in own { some.push(x.clone()) }
+            some.push("git")
+            wsl.command(p.distro, "env", some)
+        }
+        .None => { for x in own { all.push(x.clone()) }; std.sys.command("git") }
+    }
     let here = match place { .Some(p) => p.path.clone(), .None => path.clone() }
     // Names of files are no patterns; only `grep` below has some of its own.
     if args.len == 0 || args[0] != "grep" { std.sys.arg(mut cmd, "--literal-pathspecs") }
-    for a in ["--no-pager", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true", "-C", here] { std.sys.arg(mut cmd, a) }
+    for a in ["--no-pager", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true", "-c", "core.safecrlf=false", "-c", "core.hooksPath=/dev/null", "-C", here] { std.sys.arg(mut cmd, a) }
     for a in args { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, 60_000_000_000)
-    cmd.env = .Some(env.clone())
+    cmd.env = .Some(all)
     cmd
+}
+
+/// Where git finds more objects than the project has: what is not committed (draft.blood).
+priv const BORROWED: str = "GIT_ALTERNATE_OBJECT_DIRECTORIES="
+
+/// The folder for the objects of work that is not committed, as `env_of` was told; empty when there is none.
+priv fn cache_of(env: Vec<str>) -> str {
+    for e in env { if e.starts_with(BORROWED) { return e[BORROWED.len..e.len].clone() } }
+    ""
+}
+
+/// A folder of this computer as the git of the project at `project` sees it.
+priv fn near(project: str, folder: str) -> str {
+    match wsl.place_of(folder) { .Some(p) => p.path.clone(), .None => if wsl.place_of(project) is .None { folder.clone() } else { wsl.drive(folder) } }
 }
 
 /// In English, and nothing is fetched.
 priv const OWN: [str; 2] = ["LC_ALL=C", "GIT_NO_LAZY_FETCH=1"]
 
 /// The environment git runs in, made from the program's own (`std.sys.Env.vars_bytes`): in English, and without what
-/// leads to another repository, which is set when the program was started from a hook.
-pub fn env_of(own: Vec<std.sys.EnvEntryBytes>) -> Vec<str> {
+/// leads to another repository, which is set when the program was started from a hook. `cache`: a folder that is there, for the
+/// objects of work that is not committed.
+pub fn env_of(own: Vec<std.sys.EnvEntryBytes>, cache: str = "") -> Vec<str> {
     // The last one: wsl.exe says what is wrong in UTF-8.
     let env: Vec<str> = [OWN[0].clone(), OWN[1].clone(), "WSL_UTF8=1"]
-    let out: Vec<str> = ["LC_ALL", "GIT_NO_LAZY_FETCH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "WSL_UTF8"]
+    let out: Vec<str> = ["LC_ALL", "GIT_NO_LAZY_FETCH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "WSL_UTF8"]
     for e in own {
         let key = std.text.from_utf8_lossy(e.key.view_of())
         if out.contains(key) { continue }
         env.push("${key}=${std.text.from_utf8_lossy(e.value.view_of())}")
     }
+    if cache != "" { env.push("${BORROWED}${cache.replace("\\", "/")}") }
     env
 }
 
 /// What git answers in the folder `path`, and whether it was cut off at `limit` bytes; 0 is no limit.
 pub fn run(env: Vec<str>, path: str, args: [str], limit: u64) -> (str, bool) needs { std.sys.Process } fails { repo.Error } {
-    let out = try { std.sys.run_bytes(command(env, path, args), limit)? } catch { std.sys.IoError { kind, .. } => fail repo.Error { why: no_start(kind) } }
+    let out = try { std.sys.run_bytes(command(env, path, args, []), limit)? } catch { std.sys.IoError { kind, .. } => fail repo.Error { why: no_start(kind) } }
     // `git grep` stops with 1 when it finds nothing.
-    let nothing = args.len > 0 && args[0] == "grep" && out.status is .Code(1) && out.stderr.len() == 0
+    let nothing = args.len > 0 && args[0] == "grep" && out.status is .Code(1) && first_said(std.text.from_utf8_lossy(out.stderr)) == ""
     if !out.truncated && !nothing && !(out.status is .Code(0)) { fail repo.Error { why: complaint(path, std.text.from_utf8_lossy(out.stderr)) } }
     (std.text.from_utf8_lossy(out.stdout), out.truncated)
 }
 
 /// The same as bytes, for what is no text.
 pub fn run_raw(env: Vec<str>, path: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { repo.Error } {
-    let out = try { std.sys.run_bytes(command(env, path, args), 0)? } catch { std.sys.IoError { kind, .. } => fail repo.Error { why: no_start(kind) } }
+    let out = try { std.sys.run_bytes(command(env, path, args, []), 0)? } catch { std.sys.IoError { kind, .. } => fail repo.Error { why: no_start(kind) } }
     if !(out.status is .Code(0)) { fail repo.Error { why: complaint(path, std.text.from_utf8_lossy(out.stderr)) } }
     out.stdout
 }
@@ -85,12 +114,13 @@ pub fn grep_at(env: Vec<str>, path: str, sha: str, patterns: [str], files: Vec<s
     own
 }
 
-/// The commits to start from go in through the input: a command line on Windows ends at 32,767 letters.
-priv fn feed(env: Vec<str>, path: str, args: [str], commits: str) -> str needs { std.sys.Process } fails { repo.Error } {
+/// What git works on goes in through the input, the commits to start from for example: a command line on Windows ends at 32,767
+/// letters. `own` as in `command`.
+priv fn feed(env: Vec<str>, path: str, args: [str], input: str, own: Vec<str> = []) -> str needs { std.sys.Process } fails { repo.Error } {
     let out = try {
-        let child = std.sys.spawn_stdin(command(env, path, args))?
+        let child = std.sys.spawn_stdin(command(env, path, args, own))?
         // Git stops reading when it has something to complain about. What it says comes with `close`.
-        try { child.write_all(commits)? } catch { std.sys.IoError { .. } => {} }
+        try { child.write_all(input)? } catch { std.sys.IoError { .. } => {} }
         std.sys.PipeChild.close(move child)?
     } catch { std.sys.IoError { kind, .. } => {
         // Blood keeps 128 MB of what a program says (`std.sys.PipeChild.close`), and says it in this way.
@@ -115,8 +145,16 @@ priv fn complaint(path: str, text: str) -> str {
         if text.trim() == "" { return "${p.distro} could not be started" }
         if text.starts_with("env: ") { return "git is not installed in ${p.distro}" }
     }
-    for line in text.lines() { if line.trim() != "" { return "git says: ${line.trim().replace("fatal: ", "")}" } }
-    "git stopped without saying why"
+    let line = first_said(text)
+    if line == "" { "git stopped without saying why" } else { "git says: ${line.replace("fatal: ", "")}" }
+}
+
+/// The first line of what git complains about. Not one: a Linux that does not show the drives of Windows under /mnt has no
+/// `BORROWED` folder. Git 2.54 says so whenever it looks for an object, and goes on (draft_tests.blood, "that is not there").
+priv fn first_said(text: str) -> str {
+    // One when only the last folder is missing, the other when more of the path is.
+    for line in text.lines() { if line.trim() != "" && !line.starts_with("error: object directory ") && !line.starts_with("error: unable to normalize alternate object path") { return line.trim().clone() } }
+    ""
 }
 
 /// The next piece of an answer, up to a zero byte.
