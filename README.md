@@ -1,11 +1,42 @@
-# Tavern
+# Workspace
 
-A cozy, always-open desktop workspace for one developer and any number of AIs.
+One desktop program for the people who build software together with AIs: the page of the day, tasks, a wiki, what changed
+in all projects, a map of the code, and one conversation with the AI. Written in [Blood](https://github.com/anomalyco/blood) 0.0.21.
 
-It shows what changed in the code, so nobody has to read a wall of text to find out. It also keeps the quests (tasks) and the foot notes (daily notes) in one place.
+```
+app/        the program: the window, the menu, the way from one area to another
+pkg/        its parts, one folder each: today, tasks, wiki, search, changes, map, chat, settings,
+            and what they stand on: editor, look, markdown, files, repo, opencode
+docs/       why it is built this way: STRUCTURE (how the parts fit), PROCESS (how work is done), VISION, ROADMAP
+```
 
-Nothing to install yet. The look and feel is being designed first.
+**Working on it?** Read [docs/STRUCTURE.md](docs/STRUCTURE.md) first. It is one page.
 
-- [What Tavern is for](docs/VISION.md), in Firda's own words
-- [Roadmap](docs/ROADMAP.md), and the live progress on the [milestones page](https://github.com/hmdfrds/tavern/milestones)
-- [How the work is done](docs/PROCESS.md)
+## Build
+
+```sh
+blood pkg lock                             # once
+blood check && blood test
+blood build workspace.main -o workspace.exe
+```
+
+`app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
+
+## Your files
+
+Everything is a plain file in the folder `Workspace` of your home folder (or the one named in `WORKSPACE_FOLDER`), so any
+other program may read and change it. The program reads it again every 20 seconds; when both changed the same file, it
+keeps both versions. Nothing is ever erased: what is deleted lies in a folder `Deleted`.
+
+| File | What it is |
+|---|---|
+| `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
+| `Tasks/20261224-163012.md` | a task, named after the moment it was made |
+| `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
+| `Map/<project>.json` | the named parts of a project, written by the AI when it is asked to |
+| `settings.json` | the folders of your projects, and up to where you saw their changes |
+| `chat.json`, `AGENTS.md`, `.opencode/agents/lead.md` | the conversation, and what the AI is told. Change the last two and the AI follows |
+
+- **Projects** are only read, with the installed `git`. It never fetches.
+- **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
+  on "Connect opencode". The AI may write tasks, wiki pages and the map, and asks before it writes on the page of a day.
