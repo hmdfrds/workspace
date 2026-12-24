@@ -52,8 +52,8 @@ So drawing and answering never touch the disk, the network or the clipboard, and
 This is `ui.App` of Blood's own toolkit (`pkg/ui/step.blood`, 0.0.21) with one thing added: `Out`. An area has its own
 messages: the program wraps them with `ui.View.scope` when it draws, and with `pass` (`app/window.blood`) when it answers.
 
-An area tells its own failures in its own place (`look.Notice`). The program repeats them above every other area, so that
-nothing is lost without a word (`State.lines` in `app/window.blood`).
+An area says in its own place what went wrong and what to know (`said`, a `look.Notice`). The program repeats it above every
+other area until somebody read it (`State.lines` in `app/window.blood`). What could not be read is said only by its area.
 
 ## Rules
 
@@ -61,8 +61,9 @@ nothing is lost without a word (`State.lines` in `app/window.blood`).
    the wiki are in `pkg/wiki`. What another system decides (git, opencode, the disk) has a package of its own.
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
    (`app/menu.blood`), and in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `area`, `on`, `.Go` and
-   `back`. If it works on the disk, also a line in `State.work`; if it has slow work, one in `State.hand_out` and a `Job`.
-   The compiler names every arm that is missing.
+   `go_on`. The compiler names every arm that is missing. It does not name these: if the area works on the disk, a line in
+   `State.work`, `look` and `keep_all` of `app/work.blood` and one in `State.lines`; if it has slow work, one in
+   `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.
