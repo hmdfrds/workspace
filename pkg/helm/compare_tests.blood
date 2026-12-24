@@ -1,0 +1,110 @@
+/// What is different between two results, without Helm: the texts here are written as Helm writes them.
+namespace helm
+
+/// One Deployment as a chart makes it. `more` are lines at the end of its container.
+fn deployment(replicas: str, image: str, version: str = "1.0.0", more: str = "") -> str {
+    """
+    ---
+    # Source: shop/templates/deployment.yaml
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+      labels:
+        helm.sh/chart: shop-${version}
+        app.kubernetes.io/version: "${version}"
+    spec:
+      replicas: ${replicas}
+      template:
+        spec:
+          containers:
+            - name: web
+              image: ${image}
+              ports:
+                - name: http
+                  containerPort: 8080
+              env:
+                - name: LOG_LEVEL
+                  value: info
+    ${more}
+    """
+}
+
+fn secret(v: str) -> str { "---\n# Source: s.yaml\nkind: Secret\nmetadata:\n  name: db\ndata:\n  password: ${v}\n" }
+
+fn pod(name: str, pass: str, image: str) -> str { "---\n# Source: t.yaml\nkind: Pod\nmetadata:\n  name: test-${name}\nspec:\n  token: ${pass}\n  image: ${image}\n" }
+
+fn word(what: repo.Happened) -> str { match what { .New => "New", .Changed => "Changed", .Moved => "Moved", .Deleted => "Deleted" } }
+
+/// All of it in one text: "Changed Deployment shop: replicas 2 → 3; …", and whether more are quiet.
+fn told(old: str, new: str, again: str = "") -> str {
+    let (all, quiet) = compare(old, new, if again == "" { new } else { again })
+    let lines = ["${word(m.what)} ${m.name}: ${std.text.join([f.clone() for f in m.facts], "; ")} +${m.plus} -${m.minus}" for m in all]
+    if quiet { lines.push("quiet") }
+    std.text.join(lines, "\n")
+}
+
+test "a changed object says its values, and what only the version changes is only mentioned" {
+    assert told(deployment("2", "shop:1"), deployment("2", "shop:1")) == ""
+    assert told(deployment("2", "shop:1"), deployment("3", "shop:2")) == "Changed Deployment shop: replicas 2 → 3; image shop:1 → shop:2 +2 -2"
+    assert told(deployment("2", "shop:1"), deployment("2", "shop:1", "1.1.0")) == "quiet"
+    assert told(deployment("2", "shop:1").replace("helm.sh/chart", "chart"), deployment("2", "shop:1", "1.1.0").replace("helm.sh/chart", "chart")) == "quiet"
+    // With something real beside it, the version is not among the facts, and the lines show it.
+    assert told(deployment("2", "shop:1"), deployment("3", "shop:1", "1.1.0")) == "Changed Deployment shop: replicas 2 → 3 +3 -3"
+}
+
+test "another spelling of the same is no difference, and a number in quotes is one" {
+    let old = "---\n# Source: a.yaml\nkind: Service\nmetadata: {name: shop}\nspec:\n  port: 80\n  type: 'ClusterIP'\n"
+    let new = "---\n# Source: a.yaml\n# a remark\nkind: Service\nmetadata:\n    name: shop\n\nspec:\n    type: ClusterIP\n    port: 80\n"
+    assert told(old, new) == ""
+    assert told(old, new.replace("port: 80", "port: \"80\"")).starts_with("Changed Service shop: spec.port 80 → \"80\" ")
+}
+
+test "things in a list are known by their names, not by their places" {
+    let more = "        - name: proxy\n          image: envoy:1"
+    let (one, two) = (deployment("2", "shop:1"), deployment("2", "shop:1", "1.0.0", more))
+    assert told(one, two) == "Changed Deployment shop: + containers proxy +2 -0"
+    assert told(two, one) == "Changed Deployment shop: − containers proxy +0 -2"
+    // With two containers the name of the container is said.
+    assert told(two, deployment("2", "shop:2", "1.0.0", more)) == "Changed Deployment shop: web: image shop:1 → shop:2 +1 -1"
+    // A new variable before the others changes nothing about the others.
+    assert told(one, one.replace("            - name: LOG_LEVEL", "            - name: MODE\n              value: fast\n            - name: LOG_LEVEL")) == "Changed Deployment shop: + env MODE +2 -0"
+    assert told(one, one.replace("value: info", "value: debug")) == "Changed Deployment shop: LOG_LEVEL info → debug +1 -1"
+}
+
+test "the same words are said once" {
+    let old = "---\n# Source: a.yaml\nkind: X\nmetadata:\n  name: x\na:\n  description: one\nb:\n  description: one\n"
+    assert told(old, old.replace("one", "two")) == "Changed X x: description one → two +2 -2"
+}
+
+test "new and deleted objects, and one that got another name is both" {
+    let service = "---\n# Source: shop/templates/service.yaml\nkind: Service\nmetadata:\n  name: shop\n"
+    let base = deployment("2", "shop:1")
+    assert told(base, "${base}\n${service}") == "New Service shop:  +3 -0"
+    assert told("${base}\n${service}", base) == "Deleted Service shop:  +0 -3"
+    assert told(service, service.replace("name: shop", "name: store")) == "New Service store:  +3 -0\nDeleted Service shop:  +0 -3"
+    assert told("", service) == "New Service shop:  +3 -0"
+    // Only remarks, as a template writes that is switched off.
+    assert told("", "---\n# Source: shop/templates/ingress.yaml\n") == ""
+}
+
+test "a secret says which value is another one, and never the value" {
+    let (all, _) = compare(secret("b2xk"), secret("bmV3"), secret("bmV3"))
+    assert all.len() == 1
+    assert all[0].facts.len() == 1 && all[0].facts[0] == "password changed"
+    assert all[0].secret && all[0].lines.len() == 0
+    let (new, _) = compare("", secret("bmV3"), secret("bmV3"))
+    assert new.len() == 1 && new[0].facts.len() == 0 && new[0].lines.len() == 0
+}
+
+test "what a chart draws by lot is no change" {
+    assert told(pod("abcde", "secretone", "a:1"), pod("fghij", "secrettwo", "a:1"), pod("klmno", "secret333", "a:1")) == ""
+    assert told(pod("abcde", "secretone", "a:1"), pod("fghij", "secrettwo", "a:2"), pod("klmno", "secret333", "a:2")) == "Changed Pod test-fghij: image a:1 → a:2 +1 -1"
+    // A password that is really another one: twice the same is not by lot.
+    assert told(pod("same", "secretone", "a:1"), pod("same", "secrettwo", "a:1")) == "Changed Pod test-same: token secretone → secrettwo +1 -1"
+}
+
+test "what is no YAML is compared as text" {
+    assert told("---\n# Source: x\na: [1\n", "---\n# Source: x\na: [2\n") == "Changed x:  +1 -1"
+    assert told("---\n# Source: x\na: [1\n", "---\n# Source: x\na: [1\n") == ""
+}
