@@ -1,15 +1,455 @@
-/// Search: one field that finds notes, tasks, tags and wiki pages while somebody types.
-/// Not built yet. The three functions below are where the window calls this place.
+/// Search: one field that finds daily pages, tasks, tags and wiki pages while somebody types (issue #67).
+/// A plain scan over texts in memory, no index: see the timing test. The pages are read in the background each time
+/// Search is opened; what was read before stays until then. Tasks and the day on the screen are taken from memory, so
+/// that words typed a moment ago are found. Tests: search_tests.blood.
 namespace workspace
 
-pub struct SearchState {
-    ready: bool = false
+pub enum SearchKind {
+    Day(std.time.Date)
+    Task { file: str, stage: Stage }
+    Wiki { path: str }
 }
 
-pub enum SearchMsg { Nothing }
+/// One thing that can be found.
+pub struct SearchDoc {
+    kind: SearchKind
+    title: str
+    text: str
+    /// The title, and everything that is searched, in small letters: made once, not for every letter typed.
+    head: str
+    low: str
+    /// "20261224163012": the newer one is the greater.
+    when: str
+    /// Taken from memory, not from the disk.
+    mine: bool = false
+}
 
-/// Draws the middle of the window.
-pub fn search_place(mut v: ui.View<Msg>, _s: State) { not_built(mut v) }
+pub struct SearchState {
+    query: str = ""
+    docs: Vec<SearchDoc> = []
+    /// What matches, the best first, as places in `docs`.
+    hits: Vec<u64> = []
+    chosen: u64 = 0
+    /// The first result on the screen, and wheel travel that has not made a whole row yet.
+    first: u64 = 0
+    wheel: f32 = 0.0
+    /// The answer of older reading is thrown away.
+    round: u64 = 0
+    reading: bool = false
+    /// Files that are not in the search, and why.
+    odd: Vec<str> = []
+    bad: Vec<str> = []
+    from: Place = Place.Today
+    opened: str = ""
+}
+
+pub enum SearchMsg {
+    Typed { query: str }
+    /// The pages that were read for reading number `round`.
+    Files { round: u64, docs: Vec<SearchDoc>, odd: Vec<str>, bad: Vec<str> }
+    /// Up or down, with `fit` results on the screen.
+    Move { by: i64, fit: u64 }
+    Wheel { dy: f32, fit: u64 }
+    Enter
+    Pick { at: u64 }
+    Back
+    /// A wiki page was chosen. The wiki will open it.
+    Wiki { path: str }
+}
+
+const SEARCH_ROW: f32 = 52.0
+/// Height above and below the list: room on top, the field, the line that counts, one for a file left out.
+const SEARCH_AROUND: f32 = 136.0
+
+// --- reading ---
+
+fn search_doc(kind: SearchKind, title: str, name: str, text: str, when: str) -> SearchDoc {
+    let low = std.text.lower("${name}\n${text}")
+    SearchDoc { kind: kind.clone(), title: title.clone(), text: text.clone(), head: std.text.lower(title), low, when: when.clone() }
+}
+
+fn search_day(day: std.time.Date, text: str) -> SearchDoc {
+    let title = long_date(day)
+    let when = "${std.time.format_date(day).replace("-", "")}235959"
+    search_doc(.Day(day), title, title, text, when)
+}
+
+/// All daily pages and wiki pages of the folder, and the names of those that are not plain text or cannot be read.
+pub fn search_read(folder: str) -> (Vec<SearchDoc>, Vec<str>, Vec<str>) needs { std.sys.Fs } {
+    let docs: Vec<SearchDoc> = []
+    let odd: Vec<str> = []
+    let bad: Vec<str> = []
+    search_read_days(folder, mut docs, mut odd, mut bad)
+    search_read_wiki(folder, mut docs, mut odd, mut bad)
+    (docs, odd, bad)
+}
+
+priv fn search_read_days(folder: str, mut docs: Vec<SearchDoc>, mut odd: Vec<str>, mut bad: Vec<str>) needs { std.sys.Fs } {
+    let dir = "${folder}/Today"
+    try {
+        if !std.sys.Fs.exists(dir)? { return }
+        for entry in std.sys.Fs.list(dir)? {
+            if !entry.name.ends_with(".md") { continue }
+            // Only files named after a day can be opened in Today.
+            let day = try { std.time.parse_date(entry.name[0..entry.name.len - 3])? } catch { std.Malformed { .. } => continue }
+            try {
+                match held("${dir}/${entry.name}")? { .Some(text) => docs.push(search_day(day, text)), .None => odd.push("Today/${entry.name}") }
+            } catch { std.sys.IoError { .. } => bad.push("Today/${entry.name}") }
+        }
+    } catch { std.sys.IoError { .. } => bad.push("Today") }
+}
+
+priv fn search_read_wiki(folder: str, mut docs: Vec<SearchDoc>, mut odd: Vec<str>, mut bad: Vec<str>) needs { std.sys.Fs } {
+    let dir = "${folder}/Wiki"
+    try {
+        if !std.sys.Fs.exists(dir)? { return }
+        let report = std.fs_ops.walk_dir_report(dir)?
+        for skipped in report.skipped { bad.push(search_below(skipped, folder)) }
+        for entry in report.entries {
+            if entry.is_dir || !entry.path.ends_with(".md") { continue }
+            let inside = search_below(entry.path, dir)
+            if "/${inside}".contains("/Deleted/") { continue }
+            try {
+                match held(entry.path)? {
+                    .Some(text) => {
+                        let parts = inside.split("/")
+                        let last = parts[parts.len() - 1].clone()
+                        let name = last[0..last.len - 3].clone()
+                        let changed = std.time.utc(std.sys.Fs.stat(entry.path)?.modified)
+                        docs.push(search_doc(.Wiki { path: entry.path.clone() }, search_heading(text) ?? name, name, text, std.time.format_civil(changed, "%Y%m%d%H%M%S")))
+                    }
+                    .None => odd.push("Wiki/${inside}")
+                }
+            } catch { std.sys.IoError { .. } => bad.push("Wiki/${inside}") }
+        }
+    } catch { std.sys.IoError { .. } => bad.push("Wiki") }
+}
+
+/// The part of `path` below the folder `root`, with `/` between names.
+priv fn search_below(path: str, root: str) -> str { path[root.len + 1..path.len].clone().replace("\\", "/").clone() }
+
+priv fn search_heading(text: str) -> Option<str> {
+    for line in text.lines() {
+        let (kind, mark) = kind_of(line)
+        if (kind is .Title || kind is .Section || kind is .Small) && line[mark..line.len].trim() != "" { return .Some(line[mark..line.len].trim().clone()) }
+    }
+    .None
+}
+
+// --- answering ---
+
+/// Opens Search: an empty field, and the pages are read again.
+pub fn State.search_start(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.place != Place.Search { s.search.from = s.place; s.search.opened = s.opened.clone() }
+    s.opened = ""
+    s.adding = false
+    s.pulled = ""
+    s.place = .Search
+    s.search.query = ""
+    s.search.round += 1
+    s.search.reading = true
+    s.search_gather()
+    s.search_find()
+    s.jobs.push(.Search { folder: s.folder.clone(), round: s.search.round })
+    s.wants.push(.Clock)
+    cmds.focus(search_field_id())
+}
+
+/// Puts what is in memory beside what was read from the disk, the newest first.
+priv fn State.search_gather(mut s: State) {
+    s.search.docs.retain(|d| !d.mine)
+    // A day with nothing on it has no file and is not found by its date either.
+    if s.writing.page.text.trim() != "" {
+        let page = search_day(s.day, s.writing.page.text)
+        s.search.docs.push(SearchDoc { mine: true, ..page })
+    }
+    for t in s.tasks {
+        let title = t.title()
+        let doc = search_doc(.Task { file: t.file.clone(), stage: t.stage }, title, "", t.text, t.file.replace("-", ""))
+        s.search.docs.push(SearchDoc { mine: true, ..doc })
+    }
+    s.search.docs.sort_by(|a, b| b.when.cmp(a.when))
+}
+
+/// The words of a query, in small letters.
+fn search_words(query: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for part in std.text.lower(query).replace("\t", " ").split(" ") { if part != "" { words.push(part.clone()) } }
+    words
+}
+
+/// Is `word` in the text? A tag has to be a whole tag: "#log" is not found in "#login".
+priv fn search_has(text: str, word: str) -> bool {
+    if !text.contains(word) { return false }
+    if !word.starts_with("#") { return true }
+    let tags = tags_in(word)
+    // "#", "#12" and the like are no tags and are searched as they are.
+    if !(tags.len() == 1 && tags[0] == word) { return true }
+    tags_in(text).contains(word)
+}
+
+/// Finds what has all words. Those with all of them in the title come first, then those with one of them there, then the
+/// rest; inside each of the three, the newer first.
+pub fn State.search_find(mut s: State) {
+    let words = search_words(s.search.query)
+    let all: Vec<u64> = []
+    let some: Vec<u64> = []
+    let none: Vec<u64> = []
+    if words.len() > 0 {
+        for ix in 0..s.search.docs.len() {
+            // The page of the day on the screen is newer in memory than on the disk.
+            if !s.search.docs[ix].mine && s.search.docs[ix].kind is .Day(d) && d == s.day { continue }
+            let every = true
+            for w in words { if !search_has(s.search.docs[ix].low, w) { every = false; break } }
+            if !every { continue }
+            let in_title = 0u64
+            for w in words { if search_has(s.search.docs[ix].head, w) { in_title += 1 } }
+            if in_title == words.len() { all.push(ix) } else if in_title > 0 { some.push(ix) } else { none.push(ix) }
+        }
+    }
+    for ix in some { all.push(ix) }
+    for ix in none { all.push(ix) }
+    s.search.hits = all
+    s.search.chosen = 0
+    s.search.first = 0
+}
 
 /// Answers. No disk, no clipboard, no waiting: ask for those in `State.wants` or `State.jobs`.
-pub fn State.search_on(mut _s: State, move _msg: SearchMsg, mut _cmds: ui.Cmds<Msg>) {}
+pub fn State.search_on(mut s: State, move msg: SearchMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Typed { query } => { s.search.query = query; s.search_find() }
+        .Files { round, docs, odd, bad } => {
+            if round != s.search.round { return }
+            // Whoever already chose a result keeps it when more arrive.
+            let had = if s.search.chosen > 0 { search_name(s.search.docs[s.search.hits[s.search.chosen]]) } else { "" }
+            let (first, chosen) = (s.search.first, s.search.chosen)
+            s.search.docs = docs
+            s.search.odd = odd
+            s.search.bad = bad
+            s.search.reading = false
+            s.search_gather()
+            s.search_find()
+            for at in 0..s.search.hits.len() {
+                if had != "" && search_name(s.search.docs[s.search.hits[at]]) == had {
+                    s.search.chosen = at
+                    s.search.first = at - std.num.min(at, chosen - first)
+                }
+            }
+        }
+        .Move { by, fit } => {
+            let n = s.search.hits.len()
+            if n == 0 { return }
+            s.search.chosen = if by < 0 { s.search.chosen - std.num.min(s.search.chosen, 1) } else { std.num.min(s.search.chosen + 1, n - 1) }
+            if s.search.chosen < s.search.first { s.search.first = s.search.chosen }
+            if s.search.chosen >= s.search.first + fit { s.search.first = s.search.chosen + 1 - fit }
+        }
+        .Wheel { dy, fit } => {
+            s.search.wheel += dy
+            let most = s.search.hits.len() - std.num.min(s.search.hits.len(), fit)
+            while s.search.wheel >= SEARCH_ROW / 2.0 { s.search.first = std.num.min(s.search.first + 1, most); s.search.wheel -= SEARCH_ROW / 2.0 }
+            while s.search.wheel <= -SEARCH_ROW / 2.0 { s.search.first -= std.num.min(s.search.first, 1); s.search.wheel += SEARCH_ROW / 2.0 }
+            // Enter must open something that can be seen.
+            if s.search.hits.len() > 0 { s.search.chosen = std.num.clamp(s.search.chosen, s.search.first, std.num.min(s.search.first + fit, s.search.hits.len()) - 1) }
+        }
+        .Enter => if s.search.chosen < s.search.hits.len() { s.search_open(s.search.chosen, mut cmds) }
+        .Pick { at } => if at < s.search.hits.len() { s.search_open(at, mut cmds) }
+        .Back => {
+            s.place = s.search.from
+            if s.search.opened != "" { cmds.send(.Open { file: s.search.opened.clone() }) } else if s.place == Place.Today { cmds.focus(search_page_id()) }
+        }
+        .Wiki { .. } => {}
+    }
+}
+
+priv fn State.search_open(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) {
+    let ix = s.search.hits[at]
+    match s.search.docs[ix].kind {
+        .Day(day) => {
+            s.place = .Today
+            if day != s.day { s.wants.push(.Open(day)) }
+            cmds.focus(search_page_id())
+        }
+        .Task { file, .. } => { s.place = .Tasks; s.tag = ""; cmds.send(.Open { file: file.clone() }) }
+        .Wiki { path } => cmds.send(.Search(.Wiki { path: path.clone() }))
+    }
+}
+
+priv fn search_name(d: SearchDoc) -> str {
+    match d.kind { .Day(day) => std.time.format_date(day), .Task { file, .. } => file.clone(), .Wiki { path } => path.clone() }
+}
+
+// --- the line a result shows ---
+
+/// Cuts `line` into pieces; true marks a found word. Small letters can be longer or shorter in bytes than capital
+/// ones, so every byte of the lowered line remembers where its letter began.
+fn search_marks(line: str, words: Vec<str>) -> Vec<(str, bool)> {
+    let low = ""
+    let from: Vec<u64> = []
+    let at = 0u64
+    while at < line.len {
+        let next = at + 1
+        while next < line.len && !line.is_char_boundary(next) { next += 1 }
+        let letter = std.text.lower(line[at..next])
+        for _ in 0..letter.len { from.push(at) }
+        low.push(letter)
+        at = next
+    }
+    from.push(line.len)
+    let hot: Vec<bool> = []
+    for _ in 0..line.len { hot.push(false) }
+    for w in words {
+        let start = 0u64
+        while start + w.len <= low.len {
+            let found = try { std.text.find_fold_from(low, w, start)? } catch { std.NotFound { .. } => break }
+            for i in from[found]..from[found + w.len] { hot[i] = true }
+            start = found + w.len
+        }
+    }
+    let pieces: Vec<(str, bool)> = []
+    let begin = 0u64
+    for i in 1..line.len + 1 {
+        if i == line.len || hot[i] != hot[begin] { pieces.push((line[begin..i].clone(), hot[begin])); begin = i }
+    }
+    pieces
+}
+
+/// At most about `most` bytes of `line`, with the first found word in them.
+fn search_cut(line: str, words: Vec<str>, most: u64) -> Vec<(str, bool)> {
+    if line.len <= most { return search_marks(line, words) }
+    let found = 0u64
+    let pieces = search_marks(line, words)
+    for piece in pieces { if piece.1 { break }; found += piece.0.len }
+    if found >= line.len { found = 0 }
+    let from = found - std.num.min(found, most / 3)
+    // Begin at a word, when one begins before the found one.
+    while from > 0 && from < found && line[from - 1..from] != " " { from += 1 }
+    while !line.is_char_boundary(from) { from -= 1 }
+    let to = std.num.min(from + most, line.len)
+    while !line.is_char_boundary(to) { to -= 1 }
+    let cut = search_marks(line[from..to].clone(), words)
+    if from > 0 { try { cut.insert(0, ("… ", false))? } catch { std.NotFound { .. } => {} } }
+    if to < line.len { cut.push((" …", false)) }
+    cut
+}
+
+/// The line, not the title, with the most of the words; empty when only the title has them.
+fn search_line(d: SearchDoc, words: Vec<str>) -> str {
+    let best = ""
+    let most = 0u64
+    let title = !(d.kind is .Day(_))
+    for line in d.text.lines() {
+        let (_, mark) = kind_of(line)
+        let words_of = line[mark..line.len].trim()
+        if words_of == "" { continue }
+        if title && words_of == d.title { title = false; continue }
+        let low = std.text.lower(words_of)
+        let has = 0u64
+        for w in words { if low.contains(w) { has += 1 } }
+        if has > most { most = has; best = words_of.clone() }
+    }
+    best
+}
+
+// --- drawing ---
+
+fn search_field_id() -> ui.Id { ui.key("root").child("middle").child("search").child("page").child("field").child("query") }
+priv fn search_page_id() -> ui.Id { ui.key("root").child("middle").child("writing") }
+
+/// Draws the middle of the window.
+pub fn search_place(mut v: ui.View<Msg>, s: State) {
+    let tall = std.num.max(v.height() - SEARCH_AROUND, SEARCH_ROW)
+    let fit = (tall / SEARCH_ROW).to_u64()
+    v.row("search", ui.Box { justify: .Center, h: .Fill }) { mut v =>
+        v.col("page", ui.Box { w: .Fixed(WIDE), gap: 4.0, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
+            search_field(mut v, s, fit)
+            search_said(mut v, s, fit)
+            search_list(mut v, s, fit)
+        }
+    }
+}
+
+priv fn search_field(mut v: ui.View<Msg>, s: State, fit: u64) {
+    let around = v.style(ui.Style { bg: .Some(raised()), border_w: 1.0, border: .Some(accent()), radius: 8.0, pad: ui.Insets.xy(12.0, 6.0) })
+    v.row("field", ui.Box { align: .Center, gap: 8.0, style: around }) { mut v =>
+        icon(mut v, "i", "magnifyingglass", 16.0, quiet())
+        let style = v.style(ui.Style { bg: .Some(raised()), font: ui.Font.sized(TEXT, ui.FACE_REGULAR), color: .Some(ink()) })
+        v.field("query", "Search", s.search.query, ui.FieldSpec { h: .Fixed(32.0), style }, |move next| .Search(.Typed { query: move next }))
+        v.on_key(.Up, ui.Mods {}, .Search(.Move { by: -1, fit }))
+        v.on_key(.Down, ui.Mods {}, .Search(.Move { by: 1, fit }))
+        v.on_key(.Enter, ui.Mods {}, .Search(.Enter))
+        v.on_key(.Escape, ui.Mods {}, .Search(.Back))
+    }
+}
+
+/// What can be found, how much was found, and what was left out.
+priv fn search_said(mut v: ui.View<Msg>, s: State, fit: u64) {
+    let n = s.search.hits.len()
+    let said = if search_words(s.search.query).len() == 0 {
+        "Type to find daily pages, tasks, tags such as #login, and wiki pages."
+    } else if n == 0 {
+        if s.search.reading { "Nothing found yet. Still reading your pages." } else { "Nothing found." }
+    } else {
+        let many = if n <= fit { "${n} found" } else { "${n} found, showing ${s.search.first + 1} to ${std.num.min(s.search.first + fit, n)}" }
+        if s.search.reading { "${many}. Still reading your pages." } else { many }
+    }
+    v.row("said", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        say(mut v, "t", said, SMALL, ui.FACE_REGULAR, quiet())
+    }
+    let left = search_left_out("Not plain text, left out", s.search.odd)
+    let lost = search_left_out("Could not be read", s.search.bad)
+    for (key, line) in [("odd", left), ("bad", lost)] {
+        if line != "" { v.row(key, ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v => say(mut v, "t", line, SMALL, ui.FACE_REGULAR, yellow()) } }
+    }
+    if s.trouble != "" || s.note != "" { v.row("trouble", ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v => trouble(mut v, s) } }
+}
+
+priv fn search_left_out(why: str, names: Vec<str>) -> str {
+    if names.len() == 0 { return "" }
+    if names.len() == 1 { return "${why}: ${names[0]}" }
+    "${why}: ${names[0]} and ${names.len() - 1} more"
+}
+
+priv fn search_list(mut v: ui.View<Msg>, s: State, fit: u64) {
+    let words = search_words(s.search.query)
+    v.col("list", ui.Box { gap: 0.0 }) { mut v =>
+        for at in s.search.first..std.num.min(s.search.first + fit, s.search.hits.len()) {
+            search_row(mut v, s, at, words)
+        }
+    }
+    v.on_input() { move e => match e.kind {
+        .Wheel { dy, .. } => .Send(.Search(.Wheel { dy, fit }))
+        _ => .Pass
+    } }
+}
+
+priv fn search_row(mut v: ui.View<Msg>, s: State, at: u64, words: Vec<str>) {
+    let ix = s.search.hits[at]
+    let base = ui.Style { radius: 4.0, pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(active()), clip_children: true }
+    let style = v.style(if at == s.search.chosen { ui.Style { bg: .Some(active()), ..base } } else { base })
+    let (symbol, what) = match s.search.docs[ix].kind {
+        .Day(day) => ("calendar", if day == s.today { "Today" } else { "Daily page" })
+        .Task { stage, .. } => ("checkmark.circle", "Task, ${std.text.lower(stage_name(stage))}")
+        .Wiki { .. } => ("doc.text", "Wiki")
+    }
+    v.row_at("hit", at, ui.Box { h: .Fixed(SEARCH_ROW), align: .Center, gap: 12.0, style }) { mut v =>
+        v.on_click(.Search(.Pick { at }))
+        icon(mut v, "i", symbol, 16.0, quiet())
+        v.col("w", ui.Box { w: .Fixed(460.0), gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            search_pieces(mut v, "title", search_cut(s.search.docs[ix].title, words, 56), MEDIUM, ink())
+            let line = search_line(s.search.docs[ix], words)
+            if line != "" { search_pieces(mut v, "line", search_cut(line, words, 68), SMALL, soft()) }
+        }
+        v.space()
+        say(mut v, "p", what, TINY, ui.FACE_REGULAR, quiet())
+    }
+}
+
+priv fn search_pieces(mut v: ui.View<Msg>, key: str, pieces: Vec<(str, bool)>, size: f32, color: ui.Color) {
+    v.row(key, ui.Box {}) { mut v =>
+        for i in 0..pieces.len() {
+            let hot = pieces[i].1
+            let style = v.style(ui.Style { font: ui.Font.sized(size, if hot { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(if hot { accent() } else { color }) })
+            v.row_at("p", i, ui.Box { w: .Hug }) { mut v => v.text("t", pieces[i].0, style) }
+        }
+    }
+}
