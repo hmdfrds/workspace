@@ -1,0 +1,197 @@
+/// Talks to opencode 2.6.4, which runs the AI with the subscriptions the person has. opencode keeps one server for all
+/// its windows and writes its address into a file; its own desktop app finds it the same way
+/// (`packages/desktop/crates/opencode-kit/src/local_service.rs`). Using that server makes the chat here and in the
+/// terminal the same one. All its chat routes are marked experimental, so everything that knows them is in this file
+/// and in talk.blood.
+///
+///     Down ──connected──▶ Ready ──connection lost──▶ Down (tries again after 5 seconds)
+///
+/// opencode does not repeat events that were missed. So the stream of events is opened first and the messages are read
+/// second, after every gap; an event only says what has to be read again. Tests: talk_tests.blood for what is read;
+/// the connection is tried with the real opencode and a stand-in for the AI (docs in the pull request).
+namespace workspace
+
+/// Where the server is, and what opens it.
+pub struct Door { url: str, password: str }
+
+/// What the program was told about opencode by its surroundings.
+pub struct Outside {
+    /// A server that is not the shared one, for tests and for a server inside WSL.
+    url: str = ""
+    password: str = ""
+    /// The file with the address of the shared server, and the program that starts it.
+    file: str = ""
+    program: str = ""
+}
+
+priv struct NoAnswer { why: str }
+
+/// Something to do on the server for the person at the screen.
+pub enum Ask {
+    Say { id: str, text: str }
+    Stop
+    Reply { session: str, question: str, yes: bool }
+    /// Messages before this mark.
+    Older { mark: str }
+}
+
+const PAGE_OF_TALK: u64 = 100
+const SILENCE: u64 = 45_000   // opencode sends a sign of life every few seconds; after a sleeping laptop none comes
+
+/// `needs` of everything that talks to the server.
+priv fn request(door: Door, method: http.Method, path: str, body: str) -> http.ClientRequest fails { NoAnswer } {
+    let login = std.enc.base64_str(std.bytes.of_str("opencode:${door.password}"), std.enc.Base64.Standard)
+    try {
+        let r = http.ClientRequest.new(method, "${door.url}${path}").with_header("authorization", "Basic ${login}")?
+        if body == "" { move r } else { (move r).with_json_body(body) }
+    } catch { _ => fail NoAnswer { why: "The password of opencode cannot be used" } }
+}
+
+/// Asks the server. Its answer is the text of a JSON document. Large tool results make a page of messages large.
+priv fn ask(door: Door, method: http.Method, path: str, body: str) -> str needs { http.Client } fails { NoAnswer } {
+    let r = try { http.Client.execute(request(door, method, path, body)?.with_max_response_bytes(200_000_000))? } catch {
+        NoAnswer { why } => fail NoAnswer { why }
+        e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
+    }
+    let text = try { r.text()? } catch { _ => "" }
+    if !r.is_ok() { fail NoAnswer { why: "opencode answered ${r.status}: ${reason(text)}" } }
+    text
+}
+
+priv fn reason(text: str) -> str {
+    let said = try { let doc = std.json.Doc.parse(text)?; word(doc.root(), "message") } catch { std.json.Bad { .. } => "" }
+    if said != "" { said } else { short(text) }
+}
+
+/// The running server. Starts it when it is not there.
+priv fn find_door(out: Outside) -> Door needs { http.Client, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
+    if out.url != "" { return Door { url: out.url.clone(), password: out.password.clone() } }
+    if door_in(out.file) is .Some(door) {
+        let there = try { let _ = ask(door, .Get, "/api/session/active", "")?; true } catch { NoAnswer { .. } => false }
+        if there { return door }
+    }
+    if out.program == "" { fail NoAnswer { why: "opencode is not installed on this computer" } }
+    let command = std.sys.command(out.program)
+    command.args.push("service")
+    command.args.push("start")
+    let ran = try { std.sys.Process.run_status(command)? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started: ${out.program}" } }
+    if !(ran.status is std.sys.Exit.Code { code: 0 }) { fail NoAnswer { why: "opencode did not start: ${short(ran.stderr)}" } }
+    door_in(out.file) ?? fail NoAnswer { why: "opencode did not say where it is" }
+}
+
+priv fn door_in(file: str) -> Option<Door> needs { std.sys.Fs } {
+    try {
+        let doc = std.json.Doc.parse(std.sys.Fs.read_text(file)?)?
+        let url = word(doc.root(), "url")
+        if url == "" { .None } else { .Some(Door { url: url.replace("//localhost", "//127.0.0.1"), password: word(doc.root(), "password") }) }
+    } catch { _ => .None }
+}
+
+/// Keeps the window up to date until the window closes.
+pub fn follow(out: Outside, folder: str, chat: str, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    loop {
+        let why = try { stay(out, folder, chat, tell)?; "The connection to opencode ended" } catch { NoAnswer { why } => why }
+        if std.tasks.scope_cancelled() { return }
+        let _ = tell.try_send(.Talk(.Down { why }))
+        try { std.tasks.sleep(std.time.seconds(5))? } catch { std.tasks.Cancelled { .. } => return }
+    }
+}
+
+/// One connection, from the first look to its end.
+priv fn stay(out: Outside, folder: str, chat: str, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
+    let door = find_door(out)?
+    let place = std.json.encode(folder)
+    // Answers with the chat that is there already, if there is one.
+    let _ = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
+    let events = try { http.HttpStream.open(request(door, .Get, "/api/event", "")?.with_timeout(http.ClientTimeout { total_ms: 0, idle_ms: SILENCE }), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch {
+        NoAnswer { why } => fail NoAnswer { why }
+        e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
+    }
+    defer http.HttpStream.close(move events)
+    let (said, mark) = page_of(door, chat, "")?
+    let _ = tell.try_send(.Talk(.Ready { door: door.clone(), said, mark }))
+    let _ = tell.try_send(.Talk(look_at(door, chat)?))
+    let parser = http.SseParser.new()
+    loop {
+        let event = try { events.next_sse(mut parser)? } catch { e => fail NoAnswer { why: "The connection to opencode was lost (${e.describe()})" } }
+        match event {
+            .None => return
+            .Some(e) => try { heard(door, chat, std.json.Doc.parse(e.data)?, tell)? } catch {
+                NoAnswer { why } => fail NoAnswer { why }
+                std.json.Bad { .. } => {}
+            }
+        }
+    }
+}
+
+/// What an event means. Unknown ones mean nothing.
+priv fn heard(door: Door, chat: str, doc: std.json.Doc, tell: std.sync.Sink<Msg>) needs { http.Client } fails { NoAnswer } {
+    let kind = word(doc.root(), "type")
+    let session = word_in(doc.root(), "data", "sessionID")
+    let message = word_in(doc.root(), "data", "assistantMessageID")
+    let round = kind.starts_with("session.created") || kind.starts_with("permission.") || kind.starts_with("session.execution.")
+    if session == chat {
+        if kind == "session.text.delta" {
+            let _ = tell.try_send(.Talk(.More { id: message, text: word_in(doc.root(), "data", "delta") }))
+        } else if message != "" && !kind.ends_with(".delta") && !kind.ends_with(".progress") {
+            // Taken back between the event and now: then there is nothing to show.
+            let one = try { read_one(ask(door, .Get, "/api/session/${chat}/message/${message}", "")?) } catch { NoAnswer { .. } => .None }
+            if one is .Some(said) { let _ = tell.try_send(.Talk(.One { said })) }
+        } else if kind.starts_with("session.execution.") || kind == "session.inbox.delivered" || kind == "session.synthetic" || kind == "session.compaction.ended" {
+            // These do not say which message is new.
+            let (said, _) = page_of(door, chat, "?limit=10&order=desc")?
+            for one in said { let _ = tell.try_send(.Talk(.One { said: one.clone() })) }
+        } else if kind == "session.revert.committed" {
+            let (said, mark) = page_of(door, chat, "")?
+            let _ = tell.try_send(.Talk(.Ready { door: door.clone(), said, mark }))
+        }
+    }
+    if round { let _ = tell.try_send(.Talk(look_at(door, chat)?)) }
+}
+
+priv fn read_one(text: str) -> Option<Said> {
+    try { let doc = std.json.Doc.parse(text)?; match doc.root().get("data") { .Some(n) => read_said(n), .None => .None } } catch { std.json.Bad { .. } => .None }
+}
+
+/// A page of messages, the oldest first, and the mark of the page before it.
+priv fn page_of(door: Door, chat: str, what: str) -> (Vec<Said>, str) needs { http.Client } fails { NoAnswer } {
+    let text = ask(door, .Get, "/api/session/${chat}/message${if what == "" { "?limit=${PAGE_OF_TALK}&order=desc" } else { what }}", "")?
+    let said = read_all(text, read_said)
+    said.reverse()
+    (said, try { let doc = std.json.Doc.parse(text)?; word_in(doc.root(), "cursor", "next") } catch { std.json.Bad { .. } => "" })
+}
+
+priv fn works(active: str, id: str) -> bool {
+    try { let doc = std.json.Doc.parse(active)?; match doc.root().get("data") { .Some(all) => all.get(id) is .Some(_), .None => false } } catch { std.json.Bad { .. } => false }
+}
+
+/// Who works at the moment, and what they ask.
+priv fn look_at(door: Door, chat: str) -> TalkMsg needs { http.Client } fails { NoAnswer } {
+    let active = ask(door, .Get, "/api/session/active", "")?
+    let helpers: Vec<Helper> = []
+    let questions: Vec<Question> = []
+    if works(active, chat) { for q in read_all(ask(door, .Get, "/api/session/${chat}/permission", "")?, read_question) { questions.push(q.clone()) } }
+    for h in read_all(ask(door, .Get, "/api/session?parentID=${chat}&limit=30", "")?, read_helper) {
+        // Only a chat that runs can wait for an answer.
+        if !works(active, h.id) { continue }
+        for q in read_all(ask(door, .Get, "/api/session/${h.id}/permission", "")?, read_question) { questions.push(q.clone()) }
+        helpers.push(h.clone())
+    }
+    .Round { busy: works(active, chat), helpers, questions }
+}
+
+/// Does what the person asked for, and says when it did not work.
+pub fn do_ask(door: Door, chat: str, what: Ask, tell: std.sync.Sink<Msg>) needs { http.Client } {
+    try {
+        match what {
+            .Say { id, text } => { let _ = ask(door, .Post, "/api/session/${chat}/prompt", "{\"id\":\"${id}\",\"text\":${std.json.encode(text)}}")? }
+            .Stop => { let _ = ask(door, .Post, "/api/session/${chat}/interrupt", "{}")? }
+            // Never "always": what is allowed without asking is decided in a file that can be read.
+            .Reply { session, question, yes } => { let _ = ask(door, .Post, "/api/session/${session}/permission/${question}/reply", "{\"decision\":\"${if yes { "once" } else { "reject" }}\"}")? }
+            .Older { mark } => {
+                let (said, next) = page_of(door, chat, "?limit=${PAGE_OF_TALK}&cursor=${mark}")?
+                let _ = tell.try_send(.Talk(.Before { said, mark: next }))
+            }
+        }
+    } catch { NoAnswer { why } => { let _ = tell.try_send(.Talk(.Failed { what: what.clone(), why })) } }
+}

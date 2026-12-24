@@ -5,7 +5,7 @@
 namespace workspace
 
 /// Does the waiting work. True when something on the screen may have changed.
-priv fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+priv fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost } {
     let wants = std.mem.replace(mut s.wants, [])
     for want in wants {
         match want {
@@ -17,6 +17,16 @@ priv fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sy
                 let later = ui.Cmds.new<Msg>()
                 s.stroke(.Write { text: ui.engine.host_clipboard_read(window) ?? "" }, top, mut later)
                 if s.opened == "" { s.keep() } else { s.keep_task(s.opened.clone()) }
+            }
+            .PasteTalk => s.talk.draft.stroke(.Write { text: ui.engine.host_clipboard_read(window) ?? "" }, s.talk.draft.top)
+            .Connect => {
+                let id = new_id("ses", now_ms(), chance())
+                try { set_up_chat(s.folder, id)?; s.join_chat(chat_id(s.folder)) } catch { std.sys.IoError { path, .. } => { s.talk.link = .Off; s.trouble = "The chat could not be set up: ${path}" } }
+            }
+            .Say { text } => {
+                let id = new_id("msg", now_ms(), chance())
+                put_said(mut s.talk.said, Said { id: id.clone(), who: .Me, bits: [.Words { text: text.clone() }] })
+                s.talk_ask(.Say { id, text: text.clone() })
             }
             .NewTask { title } => {
                 let file = s.free_name(std.time.format_civil(std.time.local(std.sys.Clock.wall()) ?? std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S"))
@@ -33,6 +43,7 @@ priv fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sy
                 if s.trouble == "" { s.dropped = ""; s.look() }
             }
             .Clock => {
+                s.talk.now = now_ms()
                 let today = day_at(std.sys.Clock.wall()) ?? s.today
                 if today != s.today {
                     let there = s.day == s.today
@@ -45,6 +56,40 @@ priv fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sy
         }
     }
     wants.len() > 0
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Only makes two ids of the same millisecond differ.
+priv fn chance() -> u64 needs { std.sys.Random } {
+    let n = 0u64
+    for b in std.sys.Random.bytes(7) ?? [] { n = n * 256 + b.to_u64() }
+    n
+}
+
+/// Follows the conversation from now on. The folder is where the AI starts to look.
+priv fn State.join_chat(mut s: State, chat: str) {
+    if chat == "" { return }
+    s.talk.chat = chat.clone()
+    s.talk.link = .Joining
+    s.jobs.push(.Follow { out: s.outside.clone(), folder: if std.os.target() is .Windows { s.folder.replace("/", "\\") } else { s.folder.clone() }, chat: chat.clone() })
+}
+
+/// Where opencode writes the address of its server, and the program that starts it: on the PATH, or the one that its
+/// desktop app brings along on Windows.
+priv fn outside() -> Outside needs { std.sys.Env, std.sys.Fs } {
+    let state = std.sys.Env.var("XDG_STATE_HOME") ?? "${std.sys.home_dir() ?? "."}/.local/state"
+    let windows = std.os.target() is .Windows
+    let program = ""
+    for dir in (std.sys.Env.var("PATH") ?? "").split(if windows { ";" } else { ":" }) {
+        let there = "${dir}/${if windows { "opencode.exe" } else { "opencode" }}"
+        if program == "" && dir != "" && (std.sys.Fs.exists(there) ?? false) { program = there }
+    }
+    if program == "" && windows {
+        let app = "${std.sys.Env.var("LOCALAPPDATA") ?? ""}/Programs/ai.opencode.desktop/opencode-cli.exe"
+        if std.sys.Fs.exists(app) ?? false { program = app }
+    }
+    Outside { url: std.sys.Env.var("WORKSPACE_OPENCODE_URL") ?? "", password: std.sys.Env.var("WORKSPACE_OPENCODE_PASSWORD") ?? "", file: "${state}/opencode/service.json", program }
 }
 
 priv fn named(name: str) -> Place {
@@ -61,15 +106,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { std
     // For a picture of real files: the keys that `--headless-render` presses by itself change nothing.
     let still = std.sys.Env.var("WORKSPACE_PICTURE") ?? ""
     let today = day_at(std.sys.Clock.wall())?
-    provide { ui.WindowHost, std.tasks.PoolTasks } {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         let window = ui.Window.open(1440.0, 900.0, "Workspace", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
         if !window.is_open() { return 2 }
         defer window.close()
         let scene = ui.Scene.new<Msg>(1440.0, 900.0)
-        let s = State { place: named(if first != "" { first } else { still }), sample: first != "", still: still != "", day: today, today, folder }
+        let s = State { place: named(if first != "" { first } else { still }), sample: first != "", still: still != "", day: today, today, folder, outside: outside() }
         if !s.sample {
             s.open(today)
             s.look()
+            s.talk.now = now_ms()
+            if !s.still { s.join_chat(chat_id(s.folder)) }
         }
         let jobs = std.sync.Channel.new<Job>(0)
         let told = std.sync.Channel.new<Msg>(0)
@@ -78,10 +125,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { std
             // Two: one long answer of git must not hold up the others.
             let one = fork { work_behind(jobs, tell) }
             let two = fork { work_behind(jobs, tell) }
+            // And one that stays with opencode.
+            let three = fork { work_behind(jobs, tell) }
             run(mut window, mut scene, mut s, jobs, told)
             std.sync.Channel.close(jobs)
+            // Wakes the one that listens to opencode.
+            std.tasks.scope_token().cancel()
             std.tasks.Task.join_ok(move one)
             std.tasks.Task.join_ok(move two)
+            std.tasks.Task.join_ok(move three)
         }
         std.sync.Sink.release(move tell)
         std.sync.Channel.release(move jobs)
@@ -93,7 +145,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { std
 
 /// Draw, wait for keys and mouse, do the waiting work, and again. `ui.run` would do without the third step, and its
 /// answers may not touch the disk.
-priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost } {
     let events: Vec<ui.engine.HostEvent> = Vec.with_capacity(32)
     for _ in 0..32 { events.push(ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }) }
     let started = false
