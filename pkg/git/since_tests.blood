@@ -1,9 +1,10 @@
 namespace git
 
-/// "shop: ui.ts, log.txt" for each project that is different, with the files of its change.
-fn differ(t: trial.Trial, env: Vec<str>, marks: Vec<repo.Mark>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { repo.Error } {
+/// "shop: ui.ts, log.txt" for each project that is different, with the files of its change. All commits are from this second (`trial`).
+fn differ(t: trial.Trial, env: Vec<str>, marks: Vec<repo.Mark>, began: i64 = 1_700_000_000) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { repo.Error } {
     let all: Vec<str> = []
-    for c in since(env, [t.folder.clone()], marks, "Changed since 14:05", 1_700_000_100, |at| local(at)) {
+    for c in since(env, [t.folder.clone()], marks, began, "Changed since 14:05", 1_700_000_100, |at| local(at)) {
+        if c.wrong != "" { assert c.draft.entry.sha == ""; all.push("${c.name}: ${c.wrong[0..std.num.min(c.wrong.len, 48)]}"); continue }
         let files = [f.path.clone() for f in read_files(env, c.path, [c.draft.entry.sha.clone()])?[0].1]
         assert c.draft.entry.title == "Changed since 14:05" && c.draft.entry.draft && c.draft.entry.at == 1_700_000_100
         all.push("${c.name}: ${std.text.join(files, ", ")}")
@@ -34,15 +35,15 @@ test "what is different since a mark is one change, however it got there" {
         t.write("shop/open.txt", "open\n")?
         std.sys.Fs.remove("${t.folder}/shop/a.txt")?
         std.test.assert_eq_str("all of it", differ(t, env, before)?, "shop: Pay.java, a.txt, open.txt")
-        let all = since(env, [t.folder.clone()], before, "x", 0, |at| local(at))
+        let all = since(env, [t.folder.clone()], before, 0, "x", 0, |at| local(at))
         assert all[0].draft.entry.keys == ["ABC-12"] && all[0].draft.entry.branch == "feature/ABC-12-pay" && all[0].draft.size.files == 3
         // The newest of the files. One that is gone has no time.
         let open = std.sys.Fs.stat("${t.folder}/shop/open.txt")?.modified.ns / 1_000_000
         assert all[0].newest == open
         // The same again is the same commit, whenever it is asked for.
-        assert since(env, [t.folder.clone()], before, "x", 99, |at| local(at))[0].draft.entry.sha == all[0].draft.entry.sha
+        assert since(env, [t.folder.clone()], before, 0, "x", 99, |at| local(at))[0].draft.entry.sha == all[0].draft.entry.sha
         // Without the place for it nothing is claimed.
-        assert since(t.env, [t.folder.clone()], before, "x", 0, |at| local(at)).len() == 0
+        assert since(t.env, [t.folder.clone()], before, 0, "x", 0, |at| local(at)).len() == 0
     }
 }
 
@@ -64,5 +65,63 @@ test "a folder that is new since then counts from the commit it was made from" {
         let _ = t.commit("new", "first", "first.txt")?
         let _ = t.commit("new", "second", "second.txt")?
         std.test.assert_eq_str("worked in", differ(t, env, before)?, "new: first.txt, second.txt; shop-two: one.txt, two.txt")
+        // They are older than the message: somebody has only added their folder in Settings since.
+        std.test.assert_eq_str("added", differ(t, env, before, 1_700_000_001)?, "")
+    }
+}
+
+test "the same work in two folders is two changes" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        let env = with_cache(t)?
+        for name in ["one", "two"] { t.start(name)?; let _ = t.commit(name, "Start")? }
+        let before = marks(env, [t.folder.clone()])
+        assert before[0].sha == before[1].sha
+        for name in ["one", "two"] { t.write("${name}/a.txt", "a\n")? }
+        let all = since(env, [t.folder.clone()], before, 0, "x", 0, |at| local(at))
+        assert all.len() == 2 && all[0].draft.entry.sha != all[1].draft.entry.sha
+    }
+}
+
+test "a project that cannot be read at one of the two times is named with the reason" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        let env = with_cache(t)?
+        for name in ["shop", "ui"] { t.start(name)?; let _ = t.commit(name, "Start")? }
+        let well = marks(env, [t.folder.clone()])
+        t.write("ui/a.txt", "a\n")?
+        t.write("shop/.git/index", "no index")?
+        let broken = marks(env, [t.folder.clone()])
+        assert differ(t, env, well)?.starts_with("shop: git says: ") && differ(t, env, well)?.ends_with("; ui: a.txt")
+        // Neither then nor now: Changes says that in its list all the time.
+        std.test.assert_eq_str("both", differ(t, env, broken)?, "")
+        std.sys.Fs.remove("${t.folder}/shop/.git/index")?
+        let _ = t.run("shop", ["reset", "-q"])
+        std.test.assert_eq_str("then", differ(t, env, broken)?, "shop: What was here before could not be read: git says")
+    }
+}
+
+test "a file that one of the two looks leaves out is neither new nor gone" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        let env = with_cache(t)?
+        t.start("shop")?
+        t.write("shop/known.log", "x\n")?
+        let _ = t.commit("shop", "Start")?
+        for name in ["grows", "known", "shrinks"] { t.write("shop/${name}.log", "x".repeat(if name == "shrinks" { LARGE + 1 } else { LARGE }))? }
+        let before = marks(env, [t.folder.clone()])
+        assert before[0].left == ["shrinks.log"]
+        for name in ["grows", "known", "shrinks"] { t.write("shop/${name}.log", "x".repeat(if name == "shrinks" { LARGE } else { LARGE + 1 }))? }
+        std.test.assert_eq_str("only that", differ(t, env, before)?, "")
+        t.write("shop/a.txt", "a\n")?
+        std.test.assert_eq_str("and more", differ(t, env, before)?, "shop: a.txt")
+        for name in ["grows", "known"] { t.write("shop/${name}.log", "x".repeat(LARGE))? }
+        assert since(env, [t.folder.clone()], before, 0, "x", 0, |at| local(at))[0].draft.note == "Left out: 1 file that could not be compared"
     }
 }
