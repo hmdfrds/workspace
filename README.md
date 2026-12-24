@@ -6,7 +6,8 @@ in all projects, a map of the code, and one conversation with the AI. Written in
 ```
 app/        the program: the window, the menu, the way from one area to another
 pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat and settings,
-            what they stand on (editor, look, markdown, talk, repo, files), and git and opencode
+            what they stand on (editor, look, markdown, talk, repo, files), and the world outside (git, opencode,
+            pictures, desktop)
 docs/       why it is built this way: STRUCTURE (how the parts fit), PROCESS (how work is done), VISION, ROADMAP
 ```
 
@@ -33,10 +34,12 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
 | `Tasks/20261224-163012.md` | a task, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
+| `Today/Pictures`, `Tasks/Pictures`, `Wiki/Pictures` | the pictures on the pages: `![](Pictures/name.png)` in a line of its own |
 | `Map/<project>.json` | the named parts of a project, written by the AI when it is asked to |
 | `settings.json` | the folders of your projects, and up to where you saw their changes |
 | `chat.json`, `AGENTS.md`, `.opencode/agents/lead.md` | the conversation, and what the AI is told. Change the last two and the AI follows |
 
+- **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
 - **Projects** are only read, with the installed `git`. It never fetches.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
   on "Connect opencode". The AI may write tasks, wiki pages and the map, and asks before it writes on the page of a day.

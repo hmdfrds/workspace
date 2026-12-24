@@ -11,8 +11,10 @@ pkg/
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
   settings/     the projects, and settings.json             /
-  git/          asks the installed git about projects       \  the world outside: only the program uses them,
-  opencode/     the server that runs the AI                 /  and `map` reads files with `git`
+  git/          asks the installed git about projects       \
+  opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
+  pictures/     picture files, and their pixels              |  and `map` reads files with `git`
+  desktop/      the clipboard, and opening files            /
   editor/       the area a page is written in               \
   look/         colours, letter sizes, buttons, notices      |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
@@ -25,7 +27,7 @@ docs/           what is built and why
 ```
 
 Dependencies go downwards only, and `package.blood` names them. The program knows every area. No area knows the program,
-another area, `git` or `opencode`. The one exception is `map`: it shows what `changes` found, in the same frame, and reads
+another area, or the world outside. The one exception is `map`: it shows what `changes` found, in the same frame, and reads
 the lines of a file with `git`, in its own `do_job`.
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as

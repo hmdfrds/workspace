@@ -1,0 +1,121 @@
+/// Pictures from the clipboard and from the disk, on real files. The window is played: it holds no picture itself.
+namespace workspace
+
+/// Does all waiting work, also that of the workers, and draws what came of it.
+fn finish(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard } {
+    loop {
+        while d.s.work(0) {}
+        let jobs = std.mem.replace(mut d.s.jobs, [])
+        if jobs.len() == 0 { break }
+        for job in move jobs { match move job { .Picture(j) => d.send(.Picture(pictures.do_job(move j))), _ => {} } }
+    }
+    d.scene.invalidate()
+    d.show()
+}
+
+fn square(side: u32) -> Vec<u8> fails { image.Error } { image.png_encode(image.Image { w: side, h: side, pixels: Vec.filled((side * side * 4).to_u64(), 200u8) })? }
+
+fn state_of(d: desk.Desk<State, Msg>, path: str) -> str {
+    match d.s.album.shown.lookup(path) { .None => "not here", .Some(.Coming) => "coming", .Some(.Ready(p)) => "${p.w.to_i64()} x ${p.h.to_i64()}", .Some(.Wrong { why }) => why }
+}
+
+test "a pasted picture stands on the page at once, and its file lies beside the page" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.type("The new login")
+        d.s.paste_held([.Png(square(30)?), .Png(square(20)?)])
+        let text = d.s.today.page.page.text.clone()
+        let paths = markdown.pictures_in("Today", text)
+        assert paths.len() == 2 && paths[0].starts_with("Today/Pictures/2") && paths[1] == paths[0].replace(".png", "-2.png")
+        assert text.starts_with("The new login\n![](Pictures/2") && text.ends_with(".png)\n")
+        assert state_of(d, paths[0]) == "coming"
+        d.type("goes on")
+        finish(mut d)
+        assert state_of(d, paths[0]) == "30 x 30" && state_of(d, paths[1]) == "20 x 20"
+        assert std.sys.Fs.read("${dir.path()}/${paths[0]}")? == square(30)?
+        assert d.s.today.page.page.text == "${text}goes on"
+        // The page that is on the disk has the links too.
+        d.wait(400)
+        finish(mut d)
+        assert std.sys.Fs.read_text("${dir.path()}/Today/2024-10-04.md")? == "${text}goes on"
+    }
+}
+
+test "a page of the wiki finds its picture from its own folder, and a copied file keeps its name" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.Fs.write("${dir.path()}/my login.png", square(10)?)?
+        let d = on_disk(dir.path(), [])?
+        d.send(.Go(.Wiki))
+        d.send(.Wiki(.Found { turn: d.s.wiki.turn, files: wiki.Files { order: "- [a](ui/a.md)\n", pages: [wiki.Page.of("ui/a.md", .Some("# a\n"))] } }))
+        assert d.s.wiki.open == "ui/a.md"
+        for _ in 0..2 { d.s.paste_held([.File { path: "${dir.path()}/my login.png" }, .File { path: "${dir.path()}/notes.txt" }]) }
+        assert d.s.wiki.page.page.text.contains("![](../Pictures/my-login.png)\n![](../Pictures/my-login-2.png)\n")
+        assert d.s.note.contains("notes.txt")
+        finish(mut d)
+        assert state_of(d, "Wiki/Pictures/my-login.png") == "10 x 10" && state_of(d, "Wiki/Pictures/my-login-2.png") == "10 x 10"
+        // Opened from the page: the file itself, by the computer.
+        d.send(.Wiki(.Page(.Link { address: "../Pictures/my-login.png" })))
+        assert d.s.jobs[d.s.jobs.len() - 1] is .Open { what } && what == "${dir.path()}/Wiki/Pictures/my-login.png"
+    }
+}
+
+test "pictures come and go with their page, and a missing one is asked for again" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let day = today.day_at(std.sys.Clock.wall())?
+        let d = on_disk(dir.path(), [("Today/${std.time.format_date(day)}.md", "![](Pictures/a.png)\nwords"), ("Today/${std.time.format_date(std.time.add_days(day, -1))}.md", "the day before")])?
+        d.send(.Minute)
+        finish(mut d)
+        assert state_of(d, "Today/Pictures/a.png") == "not found"
+        std.sys.Fs.make_dir_all("${dir.path()}/Today/Pictures")?
+        std.sys.Fs.write("${dir.path()}/Today/Pictures/a.png", square(16)?)?
+        d.send(.Minute)
+        finish(mut d)
+        assert state_of(d, "Today/Pictures/a.png") == "16 x 16"
+        // Search has no page: whoever comes back finds the picture still there.
+        d.send(.Go(.Search))
+        finish(mut d)
+        assert state_of(d, "Today/Pictures/a.png") == "16 x 16"
+        d.send(.Go(.Today))
+        d.send(.Today(.Turn(-1)))
+        finish(mut d)
+        assert d.s.today.page.page.text == "the day before" && state_of(d, "Today/Pictures/a.png") == "not here"
+        // An answer that comes too late changes nothing.
+        d.send(.Picture(pictures.Told { path: "Today/Pictures/a.png", w: 1, h: 1, shown_w: 1, shown_h: 1, pixels: [0, 0, 0, 0] }))
+        finish(mut d)
+        assert state_of(d, "Today/Pictures/a.png") == "not here"
+    }
+}
+
+test "where there is no page, a picture is not taken" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.send(.Go(.Tasks))
+        d.s.paste_held([.Png(square(4)?)])
+        assert d.s.album.shown.len() == 0 && !std.sys.Fs.exists("${dir.path()}/Tasks/Pictures")?
+    }
+}
+
+/// The whole way from the key to the file. It asks the real clipboard, so like the live test of `desktop` it runs only when
+/// WORKSPACE_CLIPBOARD says that a PNG of 2 by 1 pixels lies there.
+test "live: Ctrl+V puts the picture of the clipboard on the page" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        if (std.sys.Env.var("WORKSPACE_CLIPBOARD") ?? "") != "png" { return }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.type("Look")
+        ctrl(mut d, 'v')
+        finish(mut d)
+        let paths = markdown.pictures_in("Today", d.s.today.page.page.text)
+        assert paths.len() == 1 && state_of(d, paths[0]) == "2 x 1"
+        assert image.decode(std.sys.Fs.read("${dir.path()}/${paths[0]}")?, image.Caps.default())?.w == 2
+    }
+}

@@ -1,0 +1,81 @@
+/// The pictures on the page that is on the screen: which ones it has, asking for them, and giving them to the window. The
+/// files are read and written by workers (package `pictures`), and the editor draws what is ready (`editor.Album`).
+///
+/// A picture goes from not here to `Coming`, and from there to `Ready` or `Wrong`; `Wrong` is asked again with every look.
+/// It leaves when its page does, for the window holds 256 at most (Blood 0.0.21, `win/d3d12_win.c`, MAX_IMAGES). So a file
+/// that another program replaced under the same name is seen when the page is opened again.
+/// Tests: pictures_tests.blood.
+namespace workspace
+
+/// The page that somebody can write on now.
+priv fn State.page_here(s: State) -> Option<view editor.State> {
+    match s.place {
+        .Today => .Some(s.today.page)
+        .Tasks => if s.tasks.opened != "" { .Some(s.tasks.page) } else { .None }
+        .Wiki => .Some(s.wiki.page)
+        .Changes | .Map | .Search | .Settings => .None
+    }
+}
+
+/// Twice as many pixels as points, for screens that are set to 200 %.
+priv fn State.picture(s: State, path: str, move from: pictures.From) -> Job {
+    .Picture(pictures.Job { folder: s.folder.clone(), path: path.clone(), from: move from, w: editor.WIDE * 2.0, h: editor.TALL * 2.0 })
+}
+
+/// Asks for what the page shows and is not here yet, and lets go of what it does not show any more.
+fn State.gather(mut s: State) {
+    let paths = match s.page_here() { .Some(p) => markdown.pictures_in(p.dir, p.page.text), .None => return }
+    for path in s.album.shown.keys() {
+        if paths.contains(path) { continue }
+        if s.album.shown.lookup(path) is .Some(.Ready(p)) { s.wants.push(.Free { image: p.image }) }
+        let _ = s.album.shown.remove(path)
+    }
+    for path in paths {
+        if s.album.shown.contains(path) { continue }
+        s.album.shown.insert(path.clone(), .Coming)
+        s.jobs.push(s.picture(path, .Disk))
+    }
+}
+
+/// What was wrong may be right by now.
+fn State.ask_again(mut s: State) {
+    for path in s.album.shown.keys() { if s.album.shown.lookup(path) is .Some(.Wrong { why: _ }) { s.jobs.push(s.picture(path, .Disk)) } }
+}
+
+/// The answer of a worker. Its page may be gone by now.
+fn State.hang(mut s: State, move told: pictures.Told, window: u64) needs { ui.WindowHost } {
+    let now = s.album.shown.lookup(told.path)
+    if now is .None || now is .Some(.Ready(_)) { return }
+    let next: editor.Shown = if told.wrong != "" { .Wrong { why: told.wrong.clone() } } else {
+        let image = ui.ImageId { raw: ui.WindowHost.image(window, 0, told.pixels, told.shown_w.to_u64(), told.shown_h.to_u64()).to_u32() }
+        if image.is_none() && window != 0 { .Wrong { why: "more pictures than one page can show" } } else { .Ready(editor.Picture { image, w: told.w.to_f32(), h: told.h.to_f32() }) }
+    }
+    s.album.shown.insert(told.path.clone(), move next)
+}
+
+/// Puts the pictures of the clipboard on the page, each in a line of its own. The link stands there at once, and a worker
+/// writes the file.
+fn State.paste_held(mut s: State, move all: Vec<desktop.Held>) needs { std.sys.Fs, std.sys.Clock } {
+    let dir = match s.page_here() { .Some(p) => p.dir.clone(), .None => return }
+    let now = std.sys.Clock.wall()
+    let time = std.time.format_civil(std.time.local(now) ?? std.time.utc(now), "%Y%m%d-%H%M%S")
+    let n = 0u64
+    for held in move all {
+        let from: pictures.From = match move held { .File { path } => .File { path }, .Png(bytes) => .Png(bytes), .Bitmap(bytes) => .Bitmap(bytes) }
+        if from is .File { path } && !markdown.is_picture(path) { s.note = "Only pictures can be put on a page. ${std.path.file_name(path) ?? path} is none."; continue }
+        let path = s.free_name("${dir.split("/")[0]}/Pictures/${pictures.name_of(from, time, n)}")
+        n += 1
+        s.album.shown.insert(path.clone(), .Coming)
+        s.jobs.push(s.picture(path, move from))
+        s.paste(false, "![](${markdown.way(dir, path)})")
+    }
+}
+
+/// `path`, or with a number behind the name: "a-2.png".
+priv fn State.free_name(s: State, path: str) -> str needs { std.sys.Fs } {
+    let dot = std.text.rfind(path, ".") ?? path.len
+    let free = path.clone()
+    let n = 2u64
+    while s.album.shown.contains(free) || (std.sys.Fs.exists("${s.folder}/${free}") ?? false) { free = "${path[0..dot]}-${n}${path[dot..path.len]}"; n += 1 }
+    free
+}
