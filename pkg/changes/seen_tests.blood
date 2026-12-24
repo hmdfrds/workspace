@@ -1,0 +1,105 @@
+/// What counts as seen, the whole way: real repositories, git, and the list. Only the settings file is played, by `Seen`.
+namespace changes
+
+/// What Settings keeps: the projects, and up to where the changes in them were seen.
+struct Kept { folders: Vec<str>, looked: repo.Seen = repo.Seen {}, shown: repo.Seen = repo.Seen {} }
+
+/// What the program and its workers do every 20 seconds, one after another. `now` is the time in seconds.
+fn turn(mut s: State, mut kept: Kept, env: Vec<str>, now: i64) needs { std.sys.Fs, std.sys.Process } {
+    s.know(kept.folders, "", look.Notice {}, kept.looked, kept.shown)
+    s.refresh(now)
+    let cmds = ui.Cmds.new<Msg>()
+    while s.jobs.len() > 0 {
+        let answers: Vec<repo.Answer> = []
+        for job in std.mem.replace(mut s.jobs, []) { answers.push(git.do_job(job, env, now, |at| .Some(std.time.utc(std.time.Timestamp { ns: at * 1_000_000_000 })))) }
+        for answer in answers {
+            if s.on(.Git(answer.clone()), mut cmds) is .Some(.Seen { looked, shown }) { kept.looked = looked; kept.shown = shown }
+        }
+    }
+}
+
+/// The program is started and somebody goes to Changes. Gives back the titles on the screen.
+fn visit(mut kept: Kept, env: Vec<str>, now: i64) -> (State, str) needs { std.sys.Fs, std.sys.Process } {
+    let s = State { wanted: .Here }
+    turn(mut s, mut kept, env, now)
+    let all = titles(s)
+    (s, all)
+}
+
+test "a commit from Monday that arrives on Wednesday is shown, until it was on the screen, also when the program is killed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
+        let monday: i64 = 1_700_000_000
+        let day: i64 = 86_400
+        let (tuesday, wednesday, thursday) = (monday + day, monday + 2 * day, monday + 3 * day)
+        t.start("theirs")?
+        let _ = t.commit("theirs", "Start", "", "Ana", monday - day * 30)?
+        let _ = t.run("", ["clone", "-q", "${t.folder}/theirs", "${t.folder}/ours"])
+        let kept = Kept { folders: ["${t.folder}/ours"] }
+
+        let (_, first) = visit(mut kept, t.env, tuesday)
+        assert first == ""
+        // Written on Monday, before the last look, and pulled on Wednesday.
+        let _ = t.commit("theirs", "From Monday", "", "Budi", monday)?
+        let _ = t.run("ours", ["pull", "-q"])
+        let (_, second) = visit(mut kept, t.env, wednesday)
+        assert second == "From Monday"
+        // That one is thrown away without a word, as when the program is killed. A short time later it is still there.
+        let (again, third) = visit(mut kept, t.env, wednesday + 60)
+        assert third == "From Monday"
+        // It stays while somebody looks, however long, and something new comes on top.
+        for minutes in [20i64, 40, 60] { turn(mut again, mut kept, t.env, wednesday + 60 * minutes) }
+        assert titles(again) == "From Monday"
+        let _ = t.commit("theirs", "From Tuesday", "", "Budi", tuesday)?
+        let _ = t.run("ours", ["pull", "-q"])
+        turn(mut again, mut kept, t.env, wednesday + 3660)
+        assert titles(again) == "From Tuesday | From Monday"
+        // The next day both were seen.
+        assert visit(mut kept, t.env, thursday).1 == ""
+    }
+}
+
+test "a project that could not be read, or was not looked at, keeps its mark" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
+        for name in ["ui", "backend"] { t.start(name)?; let _ = t.commit(name, "Start ${name}")? }
+        let kept = Kept { folders: ["${t.folder}/ui", "${t.folder}/backend"] }
+        let _ = visit(mut kept, t.env, 1_700_100_000)
+        let _ = t.commit("ui", "One")?
+        let _ = t.commit("backend", "Two")?
+        // One person only: that view does not count as having seen everything.
+        let s = State { wanted: .Here, person: "Budi" }
+        turn(mut s, mut kept, t.env, 1_700_200_000)
+        assert s.rows.len() == 0
+        // Somebody goes away before the answers are there.
+        let quick = State { wanted: .Here }
+        quick.know(kept.folders, "", look.Notice {}, kept.looked, kept.shown)
+        quick.refresh(1_700_200_000)
+        quick.wanted = .Nothing
+        turn(mut quick, mut kept, t.env, 1_700_200_000)
+        assert quick.rows.len() == 2
+        // Git cannot read the backend.
+        std.sys.Fs.rename("${t.folder}/backend/.git/objects", "${t.folder}/objects")?
+        let (broken, some) = visit(mut kept, t.env, 1_700_250_000)
+        assert some == "One" && broken.head()[0].0 == "backend" && broken.head()[0].1.starts_with("git says: ")
+        std.sys.Fs.rename("${t.folder}/objects", "${t.folder}/backend/.git/objects")?
+        // Its folder is away for a day.
+        std.sys.Fs.rename("${t.folder}/backend", "${t.folder}/away")?
+        let (gone, none) = visit(mut kept, t.env, 1_700_300_000)
+        assert none == "" && gone.head().len() == 1
+        std.sys.Fs.rename("${t.folder}/away", "${t.folder}/backend")?
+        assert visit(mut kept, t.env, 1_700_400_000).1 == "Two"
+    }
+}
+
+test "what was seen counts before the settings are written, and what is newer there counts too" {
+    let s = State { shown: repo.Seen { at: 200 }, looked: repo.Seen { at: 100 } }
+    for (at, looked, shown) in [(150i64, 100i64, 200i64), (200, 100, 200), (300, 299, 300)] {
+        s.know([], "", look.Notice {}, repo.Seen { at: at - 1 }, repo.Seen { at })
+        assert s.looked.at == looked && s.shown.at == shown
+    }
+}

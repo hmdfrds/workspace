@@ -1,0 +1,279 @@
+/// The map: all projects from above, and closer down to the lines of one file. A box shows what lies in it as soon as
+/// there is room for it, so that every distance has about the same number of names on the screen. What changed is asked
+/// by Changes (the same question, the same menus) and is coloured here. Here is what the map knows and how it answers.
+/// ground.blood reads a project, boxes.blood says which box lies in which, place.blood where it stands; view.blood says
+/// what of it is on the screen, marks.blood what changed in it, find.blood leads to it by its name; draw.blood,
+/// paint.blood, keys.blood and file.blood are the screen. Tests: map_tests.blood.
+namespace map
+
+/// A box: which project, and its place in `Ground.boxes`.
+@derive(Copy, Eq)
+pub struct Spot { ground: u64, box: u64 }
+
+/// The file that is open.
+pub struct Opened { spot: Spot, path: str, lines: Vec<repo.Line> = [], note: str = "", reading: bool = true, top: f32 = -1.0 }
+
+pub struct State {
+    /// The folder of the workspace, and where the map stands in the window: at the same place as Changes, because both
+    /// draw into `changes.frame`. Both come from the program.
+    folder: str = ""
+    home: ui.Id = ui.Id.none()
+    grounds: Vec<Ground> = []
+    marks: Vec<Vec<Mark>> = []
+    /// The files of a commit. A commit never changes, so none is asked for twice.
+    touched: std.Map<str, Vec<repo.File>> = std.Map.new<str, Vec<repo.File>>()
+    asked: std.Map<str, bool> = std.Map.new<str, bool>()
+    only: Vec<changes.Only> = []
+    title: str = ""
+    view: View = whole()
+    /// A flight goes from `start` to `goal` in `STEPS` steps. `flight` is its number: the steps of an older one do nothing.
+    start: View = whole()
+    goal: View = whole()
+    step: u64 = 0
+    flight: u64 = 0
+    /// Where the mouse holds the map, and whether it was moved since it was pressed.
+    grab: Option<(f32, f32)> = .None
+    moved: bool = false
+    over: Option<Spot> = .None
+    /// The box that the last flight went to.
+    target: Option<Spot> = .None
+    /// The box that the keys have chosen.
+    chosen: Option<Spot> = .None
+    file: Option<Opened> = .None
+    /// A link that was followed before the projects were read, and why the last one led nowhere.
+    later: str = ""
+    said: look.Notice = look.Notice {}
+    /// What has to be read, waiting for `do_job`.
+    jobs: Vec<Job> = []
+}
+
+pub enum Msg {
+    /// From outside: the map comes on the screen.
+    Here
+    /// It is drawn now, so that it can take the keys.
+    Drawn
+    /// From outside: what `do_job` has read.
+    Ground { turn: u64, ground: Ground }
+    Touched { files: Vec<(str, Vec<repo.File>)> }
+    Lines { path: str, file: str, lines: Vec<repo.Line>, note: str }
+    /// From outside: a link of the AI, below `Map/`, and a change of Changes that is shown alone.
+    Show { address: str }
+    Only { only: Vec<changes.Only>, title: str }
+    /// From the mouse and the keys.
+    Grab { x: f32, y: f32 }
+    Pull { view: View, x: f32, y: f32 }
+    Let { spot: Option<Spot> }
+    Look(View)
+    Over(Option<Spot>)
+    Go(Spot)
+    All
+    Choose(Spot)
+    Step { flight: u64 }
+    Scroll { top: f32 }
+    Back
+    /// From a button that leads nowhere now.
+    Nothing
+    /// From the menus, which belong to Changes.
+    Changes(changes.Msg)
+    /// The buttons that lead out of here.
+    Settings
+    Ask { text: str }
+}
+
+/// What only the program can do.
+pub enum Out {
+    /// Has to be given to Changes.
+    Changes(changes.Msg)
+    /// The projects are named in Settings.
+    Settings
+    /// A question for the AI.
+    Ask { text: str }
+}
+
+priv const STEPS: u64 = 16
+/// Commits of one project whose files are read. More are left out, and the map says so.
+priv const COMMITS: u64 = 1_000
+
+pub fn State.ground_id(s: State) -> ui.Id { s.home.child("changes").child("main").child("ground") }
+
+/// The projects are known (`changes.Out.Found`): read their ground.
+pub fn State.read(mut s: State, c: changes.State) {
+    let shown: Vec<repo.Project> = []
+    for f in c.found { for p in f.projects { if p.first { shown.push(p.clone()) } } }
+    // A project that was taken out of the settings goes, and the others keep their order.
+    s.grounds.retain(|g| shown.any(|p| p.store == g.project.store))
+    for ix in 0..shown.len() { s.jobs.push(.Ground { turn: c.turn, project: shown[ix].clone(), home: s.folder.clone(), area: frame_of(ix, shown.len()) }) }
+}
+
+/// Changes has one more story (`changes.Out.Story`): asks for the files of its commits, those that are not known yet.
+pub fn State.touch(mut s: State, c: changes.State) {
+    for x in c.stories {
+        let shas: Vec<str> = []
+        for e in x.entries {
+            if shas.len() >= COMMITS { break }
+            if !e.cut && !s.asked.contains(e.sha) { shas.push(e.sha.clone()) }
+        }
+        s.ask(x.path, move shas)
+    }
+    s.mark(c)
+}
+
+priv fn State.ask(mut s: State, path: str, move shas: Vec<str>) {
+    if shas.len() == 0 { return }
+    for sha in shas { s.asked.insert(sha.clone(), true) }
+    s.jobs.push(.Touched { path: path.clone(), shas })
+}
+
+/// Answers. `c` is what Changes knows. Nothing here waits: what has to be read is put into `jobs`.
+pub fn State.on(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move msg {
+        .Here => cmds.after(std.time.millis(20), .Drawn)
+        .Drawn => cmds.focus(s.ground_id())
+        .Ground { turn, ground } => {
+            if turn != c.turn { return .None }
+            let project = ground.project.store.clone()
+            match s.grounds.find_index(|g| g.project.store == project) {
+                .Some(ix) => if s.grounds[ix].raw == ground.raw && ground.wrong == "" {
+                    s.grounds[ix].work = ground.work
+                    s.grounds[ix].note = ground.note
+                    s.grounds[ix].wrong = ""
+                } else { s.replace(ix, move ground) }
+                .None => s.grounds.push(ground)
+            }
+            let found = c.found
+            if !in_order(found, s.grounds) {
+                s.over = .None
+                s.chosen = .None
+                s.target = .None
+                s.grounds.sort_by(|a, b| changes.order(found, a.project.path).cmp(changes.order(found, b.project.path)))
+            }
+            s.mark(c)
+            if s.later != "" && s.grounds.len() >= expected(c) { let address = s.later.clone(); s.later = ""; s.lead(address, c, mut cmds) }
+        }
+        .Touched { files } => { for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }; s.mark(c) }
+        .Lines { path, file, lines, note } => {
+            let .Some(f) = s.file else { return .None }
+            if f.path != file || s.grounds[f.spot.ground].project.path != path { return .None }
+            s.file = .Some(Opened { spot: f.spot, path: file, lines, note, reading: false })
+        }
+        .Show { address } => { s.said = look.Notice {}; if s.grounds.len() == 0 { s.later = address } else { s.lead(address, c, mut cmds) } }
+        .Only { only, title } => {
+            s.title = title
+            s.file = .None
+            s.view = whole()
+            for o in only { if !s.asked.contains(o.sha) { s.ask(o.path, [o.sha.clone()]) } }
+            s.only = only
+            s.mark(c)
+        }
+        .Grab { x, y } => { s.grab = .Some((x, y)); s.moved = false; s.flight += 1 }
+        .Pull { view, x, y } => { s.grab = .Some((x, y)); s.moved = true; s.view = view; s.over = .None }
+        .Let { spot } => {
+            let click = !s.moved && s.grab is .Some(_)
+            s.grab = .None
+            s.moved = false
+            if click && spot is .Some(x) { s.go(x, c, mut cmds) }
+        }
+        .Look(view) => { s.flight += 1; s.view = view }
+        .Over(spot) => s.over = spot
+        .Go(spot) => { cmds.focus(s.ground_id()); s.go(spot, c, mut cmds) }
+        .All => { cmds.focus(s.ground_id()); s.file = .None; s.fly(whole(), mut cmds) }
+        .Choose(spot) => s.chosen = .Some(spot)
+        .Step { flight } => {
+            if flight != s.flight { return .None }
+            s.step += 1
+            s.view = between(s.start, s.goal, s.step.to_f64() / STEPS.to_f64())
+            if s.step < STEPS { cmds.after(std.time.millis(16), .Step { flight }) }
+        }
+        .Scroll { top } => { if s.file is .Some(f) { s.file = .Some(Opened { top, ..f.clone() }) } }
+        .Back => s.back(c, mut cmds)
+        .Nothing => {}
+        .Changes(m) => {
+            // The menu had the keys. When it closes they would belong to nothing.
+            if m is .Menu(_) || m is .Choose(_) || m is .NoCompare { cmds.focus(s.ground_id()) }
+            return .Some(.Changes(m))
+        }
+        .Settings => return .Some(.Settings)
+        .Ask { text } => return .Some(.Ask { text })
+    }
+    .None
+}
+
+/// How many projects will stand on the map.
+priv fn expected(c: changes.State) -> u64 {
+    let n = 0u64
+    for f in c.found { for p in f.projects { if p.first { n += 1 } } }
+    n
+}
+
+priv fn in_order(found: Vec<repo.Found>, grounds: Vec<Ground>) -> bool {
+    for ix in 1..grounds.len() { if changes.order(found, grounds[ix].project.path) < changes.order(found, grounds[ix - 1].project.path) { return false } }
+    true
+}
+
+/// New boxes for a project. What was chosen or opened is found again by its path.
+priv fn State.replace(mut s: State, n: u64, move ground: Ground) {
+    s.over = .None
+    s.target = .None
+    let old = s.grounds[n]
+    if s.chosen is .Some(x) && x.ground == n { s.chosen = if ground.at.lookup(old.boxes[x.box].path) is .Some(ix) { .Some(Spot { ground: n, box: ix }) } else { .None } }
+    if s.file is .Some(f) && f.spot.ground == n { s.file = if ground.at.lookup(f.path) is .Some(ix) { .Some(Opened { spot: Spot { ground: n, box: ix }, ..f.clone() }) } else { .None } }
+    s.grounds[n] = ground
+}
+
+/// Closer to a box, or into a file.
+priv fn State.go(mut s: State, spot: Spot, c: changes.State, mut cmds: ui.Cmds<Msg>) {
+    let g = s.grounds[spot.ground]
+    let b = g.boxes[spot.box]
+    if b.kind != Kind.File { s.file = .None; s.chosen = .None; s.target = .Some(spot); s.fly(view_of(b.area), mut cmds); return }
+    s.chosen = .Some(spot)
+    let (first, last, old) = ("", "", "")
+    for sha in s.commits(c, g) {
+        let .Some(files) = s.touched.get_view(sha) else { continue }
+        let .Some(at) = files.find_index(|f| f.path == b.path || (old != "" && f.path == old)) else { continue }
+        if last == "" { last = sha.clone() }
+        first = sha.clone()
+        if files[at].old != "" { old = files[at].old.clone() }
+    }
+    let fresh = first == "" && s.counts_work(c) && g.work.any(|f| f.path == b.path && f.what == repo.Happened.New)
+    // With files that are not committed, the disk is newer than the last commit.
+    if s.counts_work(c) && g.work.any(|f| f.path == b.path) { last = "" }
+    s.file = .Some(Opened { spot, path: b.path.clone() })
+    s.jobs.push(.Lines { project: g.project.clone(), file: b.path.clone(), old, first, last, fresh })
+}
+
+/// One step back: out of the file, out of the box, back to all of it, and at last to all changes again.
+priv fn State.back(mut s: State, c: changes.State, mut cmds: ui.Cmds<Msg>) {
+    cmds.focus(s.ground_id())
+    if s.file is .Some(f) {
+        s.chosen = .Some(f.spot)
+        s.file = .None
+        return
+    }
+    if s.here(s.view) is .Some(spot) {
+        let way = s.way(spot)
+        if way.len() > 1 { s.go(Spot { ground: spot.ground, box: way[way.len() - 2] }, c, mut cmds); return }
+    }
+    if s.view != whole() { s.fly(whole(), mut cmds); return }
+    if s.only.len() > 0 { s.only = []; s.title = ""; s.mark(c); return }
+    s.chosen = .None
+}
+
+priv fn State.fly(mut s: State, goal: View, mut cmds: ui.Cmds<Msg>) {
+    s.over = .None
+    s.start = s.view
+    s.goal = goal
+    s.step = 0
+    s.flight += 1
+    cmds.after(std.time.millis(16), .Step { flight: s.flight })
+}
+
+/// To the place that a link names. A file is shown from the box around it, so that the way back leads there.
+priv fn State.lead(mut s: State, address: str, c: changes.State, mut cmds: ui.Cmds<Msg>) {
+    match s.find(address) {
+        .Some(spot) => {
+            if s.grounds[spot.ground].boxes[spot.box].kind == Kind.File { s.view = view_of(s.grounds[spot.ground].boxes[s.grounds[spot.ground].boxes[spot.box].up].area) }
+            s.go(spot, c, mut cmds)
+        }
+        .None => s.said.note = "There is no ${address} on the map."
+    }
+}

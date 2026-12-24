@@ -1,0 +1,151 @@
+/// What happened in one project: its branches and tags, and the commits that answer a question.
+/// Tests: git_tests.blood.
+namespace git
+
+/// The answer of one project. `heads`: commits that are checked out without a branch. `seen`: the commits its branches
+/// stood on when somebody looked last.
+pub fn story(p: repo.Project, env: Vec<str>, heads: Vec<str>, ask: repo.Ask, seen: str, now: i64, local: |i64| -> Option<std.time.DateTime>) -> repo.Story needs { std.sys.Process } {
+    let s = repo.Story { store: p.store.clone(), name: p.name.clone(), path: p.path.clone() }
+    try { fill_story(mut s, env, p, heads, ask, seen, now, local)? } catch { repo.Error { why } => s.wrong = why }
+    s
+}
+
+/// Everything after the first question names commits by their full sha: a pull in the meantime changes nothing in this
+/// answer, and shows in the next one.
+priv fn fill_story(mut s: repo.Story, env: Vec<str>, p: repo.Project, heads: Vec<str>, ask: repo.Ask, seen: str, now: i64, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Process } fails { repo.Error } {
+    let (refs, main) = read_refs(env, p.path)?
+    s.refs = refs
+    let mains = main_lines(s.refs, main)
+    let starts: Vec<(str, str)> = []
+    let from = ""
+    let compare = ask.new != ""
+    if compare {
+        let new = version(env, s.refs, p.path, ask.new)
+        let old = version(env, s.refs, p.path, ask.old)
+        if new == "" || old == "" { s.note = "${p.name} has no ${if new == "" { ask.new } else { ask.old }}"; return }
+        starts.push((ask.new.clone(), new.clone()))
+        from = "${new}\n^${old}\n"
+    } else {
+        for name in mains { for r in s.refs { if r.name == name && r.kind != repo.RefKind.Tag { starts.push((name.clone(), r.sha.clone())) } } }
+        for r in s.refs { if r.kind != repo.RefKind.Tag { starts.push((r.name.clone(), r.sha.clone())) } }
+        for sha in heads { if sha != "" { starts.push(("no branch", sha.clone())) } }
+        let tips: Vec<str> = []
+        for x in starts { if !tips.contains(x.1) { tips.push(x.1.clone()) } }
+        s.tips = std.text.join(tips, " ")
+        if ask.branch != "" {
+            if !starts.any(|x| x.0 == ask.branch) { return }
+            // The main lines are read too: they tell which commits of the branch are its own.
+            starts.retain(|x| x.0 == ask.branch || mains.contains(x.0))
+        }
+        for x in starts { from.push("${x.1}\n") }
+    }
+    if starts.len() == 0 { return }
+    let args: Vec<str> = ["--max-count=${repo.MOST + 1}"]
+    if !compare {
+        match ask.since {
+            .Looked => if seen == "" { args.push(since_time(now - 7 * 86_400)) } else { for sha in seen.split(" ") { from.push("^${sha}\n") } }
+            .Yesterday => {
+                let today = moment(now, local) ?? repo.Moment { day: std.time.civil_from_days(now / 86_400), hour: 0, minute: 0 }
+                args.push(since_time(now - now % 60 - today.hour.to_i64() * 3600 - today.minute.to_i64() * 60 - 86_400))
+            }
+            .Week => args.push(since_time(now - 7 * 86_400))
+            .All => {}
+        }
+    }
+    let commits = read_commits(env, p.path, args, from)?
+    if commits.len() > repo.MOST { s.more = true; commits.truncate(repo.MOST) }
+    let (entries, skipped) = repo.gather(move commits, starts, mains, ask.branch, p.shallow)
+    s.entries = entries
+    if compare { for ix in 0..s.entries.len() { s.entries[ix].branch = ""; s.entries[ix].open = false } }
+    s.skipped = skipped
+    who_brought(env, p.path, mut s.entries)?
+    for ix in 0..s.entries.len() { s.entries[ix].when = moment(s.entries[ix].at, local) }
+    if compare && s.entries.len() + skipped == 0 && starts[0].1 != version(env, s.refs, p.path, ask.old) {
+        let other = read_commits(env, p.path, ["--max-count=1000"], "${version(env, s.refs, p.path, ask.old)}\n^${starts[0].1}\n")?.len()
+        if other > 0 { s.note = "${p.name}: ${ask.new} has nothing new, but ${ask.old} has ${repo.count(other, "commit")} that ${ask.new} has not" }
+    }
+}
+
+/// `git help log`, "--since"; the form with @ is a number of seconds.
+priv fn since_time(at: i64) -> str { "--since=@${at} +0000" }
+
+/// The branches and tags, and the name of the branch the remote calls its main one.
+priv fn read_refs(env: Vec<str>, path: str) -> (Vec<repo.Ref>, str) needs { std.sys.Process } fails { repo.Error } {
+    let format = "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(creatordate:unix)%00"
+    let (text, _) = run(env, path, ["for-each-ref", "--sort=-creatordate", format, "refs/heads", "refs/remotes", "refs/tags"], 0)?
+    let refs: Vec<repo.Ref> = []
+    let main = ""
+    let at = 0u64
+    while at < text.len {
+        let full = piece(text, mut at).trim().clone()
+        if full == "" { break }
+        let sha = piece(text, mut at)
+        let inner = piece(text, mut at)
+        let leads = piece(text, mut at)
+        let made = repo.to_number(piece(text, mut at)).to_i64()
+        if leads != "" { if full.ends_with("/HEAD") { main = repo.after_remote(leads) }; continue }
+        let (name, kind) = if full.starts_with("refs/heads/") { (full[11..full.len].clone(), repo.RefKind.Local) }
+            else if full.starts_with("refs/tags/") { (full[10..full.len].clone(), repo.RefKind.Tag) }
+            else { (repo.after_remote(full), repo.RefKind.Remote) }
+        refs.push(repo.Ref { name, far: if kind == repo.RefKind.Remote { full[13..full.len].clone() } else { "" }, kind, sha: if inner != "" { inner } else { sha }, at: made })
+    }
+    (refs, main)
+}
+
+/// The branches that others are merged into, in the order they are told: work arrives on `develop` first where there is one.
+priv fn main_lines(refs: Vec<repo.Ref>, main: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for name in ["develop", "dev", main.clone(), "main", "master", "trunk"] {
+        if name != "" && !lines.contains(name) && refs.find_index(|r| r.kind != repo.RefKind.Tag && r.name == name) is .Some(_) { lines.push(name.clone()) }
+    }
+    lines
+}
+
+/// The commit a branch, tag or sha stands for; empty when this project has no such version.
+priv fn version(env: Vec<str>, refs: Vec<repo.Ref>, path: str, name: str) -> str needs { std.sys.Process } {
+    for kind in [repo.RefKind.Local, repo.RefKind.Remote, repo.RefKind.Tag] {
+        for r in refs { if r.kind == kind && (r.name == name || r.far == name) { return r.sha.clone() } }
+    }
+    if !repo.is_sha(name) { return "" }
+    try { run(env, path, ["rev-parse", "--verify", "--quiet", "${name}^{commit}"], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" }
+}
+
+priv fn read_commits(env: Vec<str>, path: str, more: Vec<str>, from: str) -> Vec<repo.Commit> needs { std.sys.Process } fails { repo.Error } {
+    let args: Vec<str> = ["log", "-z", "--encoding=UTF-8", "--format=tformat:%H%x00%P%x00%aN%x00%cN%x00%ce%x00%ct%x00%B"]
+    for a in more { args.push(a.clone()) }
+    // A commit from the last look may be gone after somebody rewrote a branch. The order matters to git 2.54.
+    args.push("--ignore-missing")
+    args.push("--stdin")
+    let text = feed(env, path, args, from)?
+    let all: Vec<repo.Commit> = []
+    let at = 0u64
+    while at < text.len {
+        let sha = piece(text, mut at)
+        let parents = piece(text, mut at)
+        let who = piece(text, mut at)
+        let by = piece(text, mut at)
+        let mail = piece(text, mut at)
+        let time = repo.to_number(piece(text, mut at)).to_i64()
+        all.push(repo.Commit { sha, parents: if parents == "" { [] } else { [x.clone() for x in parents.split(" ")] }, who, by, mail, at: time, text: piece(text, mut at) })
+    }
+    all
+}
+
+/// The commits a merge brought in, the newest first.
+priv fn read_side(env: Vec<str>, path: str, sha: str) -> Vec<repo.Commit> needs { std.sys.Process } fails { repo.Error } {
+    let all = read_commits(env, path, ["--max-count=1000"], "${sha}\n^${sha}^1\n")?
+    all.retain(|c| c.sha != sha)
+    all
+}
+
+/// Who wrote the last commit of a merge whose commits are older than what was asked for.
+priv fn who_brought(env: Vec<str>, path: str, mut entries: Vec<repo.Entry>) needs { std.sys.Process } fails { repo.Error } {
+    let from = ""
+    for e in entries { if e.side != "" && e.who.len() == 0 { from.push("${e.side}\n") } }
+    if from == "" { return }
+    let tips = std.Map.new<str, str>()
+    for c in read_commits(env, path, ["--no-walk=unsorted"], from)? { tips.insert(c.sha.clone(), c.who.clone()) }
+    for ix in 0..entries.len() {
+        if entries[ix].who.len() == 0 { entries[ix].who.push(tips.lookup(entries[ix].side) ?? entries[ix].by.clone()) }
+    }
+}
