@@ -5,8 +5,8 @@ in all projects, a map of the code, and one conversation with the AI. Written in
 
 ```
 app/        the program: the window, the menu, the way from one area to another
-pkg/        its parts, one folder each: today, tasks, wiki, search, changes, map, chat, settings,
-            and what they stand on: editor, look, markdown, files, repo, opencode
+pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat and settings,
+            what they stand on (editor, look, markdown, talk, repo, files), and git and opencode
 docs/       why it is built this way: STRUCTURE (how the parts fit), PROCESS (how work is done), VISION, ROADMAP
 ```
 
