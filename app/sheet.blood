@@ -1,0 +1,157 @@
+/// Where every letter of a page stands: lines broken to the width of the page, and the way back from a point to a
+/// letter. The whole page is broken anew for every picture: 0.1 ms for 100 lines, 0.6 ms for 1,000 and 6.7 ms for
+/// 10,000 lines (2026-12-24, 20 letters each, release build), below the 16 ms of one picture.
+/// Measures letters through `ui.View.measure_text` and draws nothing. Tests: writing_tests.blood.
+namespace workspace
+
+/// One row on the screen: the bytes `from..to` of the page. A long line of text is several rows.
+@derive(Copy)
+pub struct Row { from: u64, to: u64, line: u64, kind: Kind, first: bool, y: f32, h: f32 }
+
+/// How one kind of line looks: letters, height of a row, free space above it, and how far the text is moved in.
+@derive(Copy)
+pub struct Face { size: f32, weight: u8, row: f32, above: f32, inset: f32 }
+
+pub fn face_of(kind: Kind) -> Face {
+    match kind {
+        .Title => Face { size: 26.0, weight: ui.FACE_BOLD, row: 36.0, above: 16.0, inset: 0.0 }
+        .Section => Face { size: LARGE, weight: ui.FACE_SEMIBOLD, row: 28.0, above: 20.0, inset: 0.0 }
+        .Small => Face { size: TEXT, weight: ui.FACE_SEMIBOLD, row: 24.0, above: 16.0, inset: 0.0 }
+        .Bullet => Face { size: TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 24.0 }
+        .Open | .Done => Face { size: TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 28.0 }
+        .Plain => Face { size: TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 0.0 }
+    }
+}
+
+/// Widths of single letters in one face. Whole words are not measured: the toolkit remembers 1,024 texts
+/// (pkg/ui/text/measure_cache.blood:7), and a long page has more words than that but not more letters.
+pub struct Ruler { size: f32, weight: u8, plain: Vec<f32>, rare: std.Map<u32, f32> }
+
+fn Ruler.new(kind: Kind) -> Ruler {
+    let f = face_of(kind)
+    let plain: Vec<f32> = Vec.with_capacity(128)
+    for _ in 0..128 { plain.push(-1.0) }
+    Ruler { size: f.size, weight: f.weight, plain: move plain, rare: std.Map.new<u32, f32>() }
+}
+
+fn Ruler.learn(mut r: Ruler, mut v: ui.View<Msg>, c: u32) -> f32 {
+    let known = r.width(c)
+    if known >= 0.0 { return known }
+    let letter = ""
+    letter.push_char(std.text.Char(c))
+    let w = v.measure_text(letter, ui.Font.sized(r.size, r.weight))
+    if c < 128 { r.plain[c.to_u64()] = w } else { r.rare.insert(c, w) }
+    w
+}
+
+/// Below zero: not measured yet.
+fn Ruler.width(r: Ruler, c: u32) -> f32 {
+    if c < 128 { r.plain[c.to_u64()] } else { r.rare.get(c) ?? -1.0 }
+}
+
+pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, high: f32 }
+
+priv fn ruler_ix(kind: Kind) -> u64 {
+    match kind { .Title => 0, .Section => 1, .Small => 2, _ => 3 }
+}
+
+pub fn Sheet.of(mut v: ui.View<Msg>, text: str, width: f32) -> Sheet {
+    let s = Sheet { rows: [], rulers: [], high: 0.0 }
+    for kind in [Kind.Title, Kind.Section, Kind.Small, Kind.Plain] { s.rulers.push(Ruler.new(kind)) }
+    let from = 0u64
+    loop {
+        let to = end_of(text, from)
+        let (kind, mark) = kind_of(text[from..to])
+        s.wrap(mut v, text, from, from + mark, to, kind, width - face_of(kind).inset)
+        if to >= text.len { break }
+        from = to + 1
+    }
+    s
+}
+
+priv fn end_of(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len && text[at] != 10 { at += 1 }
+    at
+}
+
+/// Breaks one line of text into rows, after a space where there is one.
+priv fn Sheet.wrap(mut s: Sheet, mut v: ui.View<Msg>, text: str, line: u64, start: u64, to: u64, kind: Kind, room: f32) {
+    let ix = ruler_ix(kind)
+    let from = start
+    let gap = start      // behind the last space of this row
+    let x: f32 = 0.0
+    let x_gap: f32 = 0.0
+    let at = start
+    while at < to {
+        let c = std.text.decode_char(text, at)
+        let code = c.c
+        let w = s.rulers[ix].learn(mut v, code)
+        if x + w > room && code != 32 && at > from {
+            let cut = if gap > from { gap } else { at }
+            x = if gap > from { x - x_gap } else { 0.0 }
+            s.add(from, cut, line, kind, from == start)
+            from = cut
+            gap = cut
+        }
+        x += w
+        at += c.len
+        if code == 32 { gap = at; x_gap = x }
+    }
+    s.add(from, to, line, kind, from == start)
+}
+
+priv fn Sheet.add(mut s: Sheet, from: u64, to: u64, line: u64, kind: Kind, first: bool) {
+    let f = face_of(kind)
+    let h = if first { f.row + f.above } else { f.row }
+    s.rows.push(Row { from, to, line, kind, first, y: s.high, h })
+    s.high += h
+}
+
+/// The row the caret stands in. Between two rows of one line it is the lower one.
+pub fn Sheet.row_of(s: Sheet, caret: u64) -> u64 {
+    let low = 0u64
+    let high = s.rows.len()
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if s.rows[mid].from <= caret { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// How far right of the start of its text `caret` stands.
+pub fn Sheet.x_of(s: Sheet, text: str, row: u64, caret: u64) -> f32 {
+    let r = s.rows[row]
+    let x: f32 = 0.0
+    let at = r.from
+    while at < std.num.min(caret, r.to) {
+        let c = std.text.decode_char(text, at)
+        x += s.rulers[ruler_ix(r.kind)].width(c.c)
+        at += c.len
+    }
+    x
+}
+
+/// The place between two letters of a row that is nearest to `x`.
+pub fn Sheet.place(s: Sheet, text: str, row: u64, x: f32) -> u64 {
+    let r = s.rows[row]
+    let left: f32 = 0.0
+    let at = r.from
+    while at < r.to {
+        let c = std.text.decode_char(text, at)
+        let w = s.rulers[ruler_ix(r.kind)].width(c.c)
+        if x < left + w / 2.0 { break }
+        left += w
+        at += c.len
+    }
+    // The end of a broken row belongs to the next one: stay before its last space.
+    let broken = row + 1 < s.rows.len() && s.rows[row + 1].line == r.line
+    if broken && at >= r.to && r.to > r.from { ui.doc.boundary(text, r.to - 1, .Before) } else { ui.doc.boundary(text, at, .Before) }
+}
+
+/// The row at the height `y` of the page.
+pub fn Sheet.row_at(s: Sheet, y: f32) -> u64 {
+    let ix = 0u64
+    while ix + 1 < s.rows.len() && s.rows[ix + 1].y <= y { ix += 1 }
+    ix
+}
