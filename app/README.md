@@ -15,6 +15,9 @@ blood build      # makes workspace.exe
 programs may change these files while it runs: it reads them again every 20 seconds, and when both changed the same file,
 it keeps both versions.
 
+Changes shows what happened in the git projects that are named in Settings. It runs the installed `git` and only reads;
+it never fetches. The projects, and up to where the changes were seen, are kept in `Workspace/settings.json`.
+
 `workspace.exe map` (or `today`, `tasks`, `changes`, `inside`, `wiki`, `search`,
 `settings`) draws that place with made-up content. That look is a draft and not agreed on.
 

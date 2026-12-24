@@ -1,15 +1,213 @@
-/// Settings: which folders are projects. They are kept in `Workspace/settings.json`.
-/// Not built yet. The three functions below are where the window calls this place.
+/// Settings: which folders are projects, and up to where the changes in them were seen. Both are kept in
+/// `settings.json` in the folder of the program. Fields this program does not know stay in the file.
+/// Tests: settings_tests.blood.
 namespace workspace
 
+/// Up to where somebody saw the changes: the time, and for every repository the commits its branches stood on.
+/// The time alone is not enough: a commit from Monday can arrive on Wednesday.
+pub struct SettingsSeen { at: i64 = 0, tips: std.Map<str, str> = std.Map.new<str, str>() }
+
 pub struct SettingsState {
-    ready: bool = false
+    /// What the file held when it was last read, and why it cannot be used.
+    file: str = ""
+    wrong: str = ""
+    folders: Vec<str> = []
+    /// `looked`: the end of the visit before this one. `shown`: what was on the screen last.
+    looked: SettingsSeen = SettingsSeen {}
+    shown: SettingsSeen = SettingsSeen {}
+    typed: str = ""
+    /// Why the typed folder was not taken, and whether git is still being asked about it.
+    refused: str = ""
+    checking: bool = false
 }
 
-pub enum SettingsMsg { Nothing }
+pub enum SettingsMsg {
+    Typed(str)
+    Add
+    Checked(GitFound)
+    Remove { folder: str }
+}
 
-/// Draws the middle of the window.
-pub fn settings_place(mut v: ui.View<Msg>, _s: State) { not_built(mut v) }
+pub enum SettingsEdit {
+    Add { folder: str }
+    Remove { folder: str }
+    Seen { looked: SettingsSeen, shown: SettingsSeen }
+}
 
-/// Answers. No disk, no clipboard, no waiting: ask for those in `State.wants` or `State.jobs`.
-pub fn State.settings_on(mut _s: State, move _msg: SettingsMsg, mut _cmds: ui.Cmds<Msg>) {}
+pub fn settings_place(mut v: ui.View<Msg>, s: State) {
+    let t = s.settings
+    v.row("around", ui.Box { justify: .Center, h: .Fill }) { mut v =>
+        v.col("page", ui.Box { w: .Fixed(640.0), h: .Fill, gap: 12.0, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
+            say(mut v, "title", "Settings", 26.0, ui.FACE_BOLD, ink())
+            section(mut v, "h1", "Projects")
+            tell(mut v, "why", "A folder with a git repository, or a folder that holds several. They are only read, never changed.", SMALL, soft())
+            v.row("new", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let border = if t.refused != "" { red() } else { line() }
+                // The words that say what to type have the colour of the field, so an empty one is quiet.
+                let style = v.style(ui.Style { bg: .Some(side()), radius: 4.0, border_w: 1.0, border: .Some(border), font: ui.Font.sized(MEDIUM, ui.FACE_REGULAR), color: .Some(if t.typed == "" { quiet() } else { ink() }) })
+                v.field("path", "C:/work/library-ui, then Enter", t.typed, ui.FieldSpec { h: .Fixed(36.0), style }, |move next| .Settings(.Typed(move next)))
+                v.on_key(.Enter, ui.Mods {}, .Settings(.Add))
+                button(mut v, "add", if t.checking { "Looking …" } else { "Add" }, true, .Settings(.Add))
+            }
+            if t.refused != "" { tell(mut v, "refused", t.refused, SMALL, red()) }
+            if t.wrong != "" { tell(mut v, "wrong", t.wrong, SMALL, red()) }
+            if s.trouble != "" || s.note != "" { trouble(mut v, s) }
+            v.scroll("folders", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                for folder in t.folders { settings_folder(mut v, s, folder) }
+                if t.folders.len() == 0 && t.wrong == "" { say(mut v, "none", "No project yet", MEDIUM, ui.FACE_REGULAR, quiet()) }
+            }
+        }
+    }
+}
+
+priv fn settings_folder(mut v: ui.View<Msg>, s: State, folder: str) {
+    let style = v.style(ui.Style { bg: .Some(side()), radius: 8.0, pad: ui.Insets.all(12.0) })
+    v.row(folder, ui.Box { align: .Center, gap: 12.0, style }) { mut v =>
+        icon(mut v, "i", "folder", 16.0, quiet())
+        v.col("text", ui.Box { gap: 4.0 }) { mut v =>
+            tell(mut v, "path", folder, MEDIUM, ink())
+            for f in s.changes.found {
+                if f.folder != folder { continue }
+                if f.wrong != "" { tell(mut v, "state", f.wrong, SMALL, red()) }
+                // A single project says nothing new when it has the name of its folder.
+                else if f.projects.len() > 1 { tell(mut v, "state", "${git_count(f.projects.len(), "project")}: ${std.text.join([p.name.clone() for p in f.projects], ", ")}", SMALL, soft()) }
+            }
+        }
+        button(mut v, "remove", "Remove", false, .Settings(.Remove { folder: folder.clone() }))
+    }
+}
+
+pub fn State.settings_on(mut s: State, move msg: SettingsMsg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Typed(text) => { s.settings.typed = text; s.settings.refused = ""; s.settings.checking = false }
+        .Add => {
+            let folder = settings_clean(s.settings.typed)
+            if folder == "" { return }
+            if s.settings.folders.any(|f| f.lower() == folder.lower()) { s.settings.refused = "${folder} is already in the list"; return }
+            s.settings.checking = true
+            s.jobs.push(.Git(.Check { folder }))
+        }
+        .Checked(found) => {
+            // Something else was typed in the meantime: this answer belongs to nothing on the screen.
+            if !s.settings.checking || found.folder != settings_clean(s.settings.typed) { return }
+            s.settings.checking = false
+            if found.wrong != "" { s.settings.refused = found.wrong.clone(); return }
+            s.settings.typed = ""
+            s.settings_change(.Add { folder: found.folder.clone() })
+        }
+        .Remove { folder } => s.settings_change(.Remove { folder })
+    }
+}
+
+/// The projects are read again at once, also when git is still busy with the list before; those answers are dropped.
+priv fn State.settings_change(mut s: State, move edit: SettingsEdit) {
+    s.wants.push(.KeepSettings(move edit))
+    s.wants.push(.Changes)
+    s.changes.turn += 1
+    s.changes.waiting = 0
+}
+
+/// Explorer's "Copy as path" puts quotes around it, and both kinds of strokes mean the same.
+pub fn settings_clean(typed: str) -> str {
+    let path = typed.trim().replace("\"", "").replace("\\", "/")
+    while path.len > 1 && path.ends_with("/") && !path.ends_with(":/") { path = path[0..path.len - 1].clone() }
+    path
+}
+
+priv fn settings_path(folder: str) -> str { "${folder}/settings.json" }
+
+/// Takes in the file. When it cannot be used, what was known stays, and nothing is written over it.
+pub fn State.look_settings(mut s: State) needs { std.sys.Fs } {
+    let path = settings_path(s.folder)
+    let text = try { if std.sys.Fs.exists(path)? { held(path)? } else { Option.Some("") } } catch { std.sys.IoError { path, .. } => { s.settings.wrong = "settings.json could not be read: ${path}"; return } }
+    let .Some(raw) = text else { s.settings.wrong = "settings.json is not plain text, and is left as it is: ${path}"; return }
+    s.take_settings(raw)
+}
+
+priv fn State.take_settings(mut s: State, raw: str) {
+    if raw == s.settings.file && s.settings.wrong == "" { return }
+    s.settings.wrong = try { s.settings_from(raw)?; "" } catch { std.json.Bad { .. } => "settings.json is not valid JSON, and is left as it is until somebody corrects it: ${settings_path(s.folder)}" }
+}
+
+priv fn State.settings_from(mut s: State, raw: str) fails { std.json.Bad } {
+    let json = settings_json(raw)?
+    let doc = std.json.Doc.parse(json)?
+    s.settings.file = raw.clone()
+    s.settings.folders = []
+    if doc.root().get("projects") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(x) { if x.as_str() is .Some(folder) { s.settings.folders.push(folder) } }
+    }
+    // While somebody looks, the file is behind (`State.changes_shown`).
+    let shown = settings_seen(doc, "shown")
+    if shown.at > s.settings.shown.at { s.settings.shown = shown; s.settings.looked = settings_seen(doc, "looked") }
+}
+
+/// What stands in the file, when it is an object. An editor may put a mark in front of the text that JSON does not know.
+priv fn settings_json(raw: str) -> str fails { std.json.Bad } {
+    let text = raw.replace("\u{feff}", "")
+    if text.trim() == "" { text = "{}" }
+    if !std.json.Doc.parse(text)?.root().is_object() { fail std.json.Bad { at: 0, field: .None, expected: "an object", found: .Other } }
+    text
+}
+
+priv fn settings_seen(doc: std.json.Doc, name: str) -> SettingsSeen {
+    let seen = SettingsSeen {}
+    let .Some(node) = doc.root().get(name) else { return seen }
+    if node.get("at") is .Some(at) { seen.at = (std.time.parse_rfc3339(at.as_str() ?? "") ?? std.time.Timestamp { ns: 0 }).ns / 1_000_000_000 }
+    if node.get("tips") is .Some(tips) {
+        let it = tips.fields()
+        while it.next(tips) is .Some(f) { seen.tips.insert(f.key_str(), f.value.as_str() ?? "") }
+    }
+    seen
+}
+
+/// Makes one change in the file as it is now, so that what others wrote in it since stays.
+pub fn State.keep_settings(mut s: State, edit: SettingsEdit) needs { std.sys.Fs } {
+    s.look_settings()
+    if s.settings.wrong != "" { return }
+    let next = try { settings_edited(s.settings.file, edit)? } catch { std.json.Bad { .. } => { s.settings.wrong = "The settings could not be written"; return } }
+    let path = settings_path(s.folder)
+    s.trouble = try { std.sys.Fs.make_dir_all(s.folder)?; let aside = save(path, s.settings.file, next)?; s.told(aside); "" } catch { std.sys.IoError { path, .. } => "The settings could not be saved: ${path}" }
+    if s.trouble == "" { s.take_settings(next) }
+}
+
+pub fn settings_edited(raw: str, edit: SettingsEdit) -> str fails { std.json.Bad } {
+    let json = settings_json(raw)?
+    let doc = std.json.Doc.parse(json)?
+    let root = doc.root()
+    let parts: Vec<str> = []
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        let key = f.key_str()
+        let ours = match edit { .Seen { .. } => key == "looked" || key == "shown", _ => key == "projects" }
+        if !ours { parts.push("${std.json.encode(key)}: ${settings_as_written(f.value)}") }
+    }
+    match edit {
+        .Seen { looked, shown } => { parts.push("\"looked\": ${settings_seen_text(looked)}"); parts.push("\"shown\": ${settings_seen_text(shown)}") }
+        .Add { folder } => { let list = settings_list(doc, ""); list.push(std.json.encode(folder)); parts.push("\"projects\": [${std.text.join(list, ", ")}]") }
+        .Remove { folder } => parts.push("\"projects\": [${std.text.join(settings_list(doc, folder), ", ")}]")
+    }
+    "${std.json.format_pretty("{${std.text.join(parts, ", ")}}")?}\n"
+}
+
+/// The projects as they stand in the file, also those written in a way this program does not know.
+priv fn settings_list(doc: std.json.Doc, without: str) -> Vec<str> {
+    let all: Vec<str> = []
+    if doc.root().get("projects") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(x) { if !(x.as_str() is .Some(folder) && folder == without) { all.push(settings_as_written(x)) } }
+    }
+    all
+}
+
+/// With its numbers as somebody typed them.
+priv fn settings_as_written(x: std.json.DocNode) -> str { std.text.from_utf8_lossy(x.raw_bytes()) }
+
+priv fn settings_seen_text(seen: SettingsSeen) -> str {
+    let tips: Vec<str> = []
+    let stores = seen.tips.keys()
+    stores.sort()
+    for store in stores { tips.push("${std.json.encode(store)}: ${std.json.encode(seen.tips.lookup(store) ?? "")}") }
+    "{\"at\": \"${std.time.format_rfc3339(std.time.Timestamp { ns: seen.at * 1_000_000_000 })}\", \"tips\": {${std.text.join(tips, ", ")}}}"
+}
