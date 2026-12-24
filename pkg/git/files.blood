@@ -42,29 +42,49 @@ pub fn read_files(env: Vec<str>, path: str, shas: Vec<str>) -> Vec<(str, Vec<rep
     all
 }
 
-/// The changed lines with a word that may have to be read, for each commit that has one. Git leaves out every other file
-/// (`-G`), so this takes 0.1 s for 100 changes of DSpace. The names begin as `repo.edits_of` wants them, whatever the
-/// settings of git say.
-priv fn read_edits(env: Vec<str>, path: str, shas: Vec<str>) -> std.Map<str, Vec<repo.Edit>> needs { std.sys.Process } fails { repo.Error } {
+/// The changed lines with a word that may have to be read, for each commit that has one. Where the answer is too large,
+/// each half of the commits is asked for alone, so that one huge change does not hide the others.
+priv fn read_edits(env: Vec<str>, path: str, shas: Vec<str>, mut blind: Vec<repo.Blind>) -> std.Map<str, Vec<repo.Edit>> needs { std.sys.Process } {
+    let all = std.Map.new<str, Vec<repo.Edit>>()
+    let open: Vec<Vec<str>> = [shas.clone()]
+    while open.len() > 0 {
+        let some = open.pop() ?? []
+        try { edits_in(env, path, some, mut all)? } catch { repo.Error { why, big } => {
+            let half = some.len() / 2
+            if big && half > 0 {
+                open.push([some[ix].clone() for ix in half..some.len()])
+                open.push([some[ix].clone() for ix in 0..half])
+            } else { for sha in some { blind.push(repo.Blind { sha: sha.clone(), why: why.clone() }) } }
+        } }
+    }
+    all
+}
+
+/// Git leaves out every other file (`-G`), so this takes 0.1 s for 100 changes of DSpace. The names begin as
+/// `repo.edits_of` wants them, whatever the settings of git say.
+priv fn edits_in(env: Vec<str>, path: str, shas: Vec<str>, mut all: std.Map<str, Vec<repo.Edit>>) needs { std.sys.Process } fails { repo.Error } {
     let text = feed(env, path, [
         "log", "--no-walk=unsorted", "--format=tformat:%x01%H", "-p", "-U0", "--inter-hunk-context=0", "--diff-merges=first-parent", "-M"
         "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=all", "--ignore-missing"
         "-G${repo.must_words()}", "--stdin"
     ], "${std.text.join(shas, "\n")}\n")?
-    let all = std.Map.new<str, Vec<repo.Edit>>()
     // Every line of a file has a sign before it, so this can only be the head of a commit.
     for one in "\n${text}".split("\n\u{1}") {
         let end = std.text.find(one, "\n") ?? continue
         all.insert(one[0..end].clone(), repo.edits_of(one[end..one.len].clone()))
     }
-    all
 }
 
 /// What one commit is about: how big it is, and what of it has to be read. Every sha gets an answer; one that git cannot
-/// measure is not `known`. The text says why nobody looked for what has to be read.
-priv fn read_sizes(env: Vec<str>, path: str, shas: Vec<str>) -> (Vec<repo.Size>, Vec<Vec<repo.Must>>, str) needs { std.sys.Process } {
-    let all = try { read_files(env, path, shas)? } catch { repo.Error { .. } => [] }
-    let (edits, wrong) = try { (read_edits(env, path, shas)?, "") } catch { repo.Error { why } => (std.Map.new<str, Vec<repo.Edit>>(), why) }
+/// measure is not `known`, and one where nobody could look for what has to be read is in the last list.
+priv fn read_sizes(env: Vec<str>, path: str, shas: Vec<str>) -> (Vec<repo.Size>, Vec<Vec<repo.Must>>, Vec<repo.Blind>) needs { std.sys.Process } {
+    let blind: Vec<repo.Blind> = []
+    let all = try { read_files(env, path, shas)? } catch { repo.Error { why, .. } => {
+        for sha in shas { blind.push(repo.Blind { sha: sha.clone(), why: why.clone() }) }
+        []
+    } }
+    // Without the files there is nothing that the lines could belong to.
+    let edits = if blind.len() == 0 { read_edits(env, path, shas, mut blind) } else { std.Map.new<str, Vec<repo.Edit>>() }
     let by = std.Map.new<str, u64>()
     for ix in 0..all.len() { by.insert(all[ix].0.clone(), ix) }
     let sizes: Vec<repo.Size> = []
@@ -74,7 +94,7 @@ priv fn read_sizes(env: Vec<str>, path: str, shas: Vec<str>) -> (Vec<repo.Size>,
         sizes.push(match at { .Some(ix) => repo.Size.of(all[ix].1), .None => repo.Size { known: false } })
         musts.push(match at { .Some(ix) => repo.musts_of(all[ix].1, edits.lookup(sha) ?? []), .None => [] })
     }
-    (sizes, musts, wrong)
+    (sizes, musts, blind)
 }
 
 /// How much is read of the changed lines of one file.
