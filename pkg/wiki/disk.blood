@@ -1,0 +1,230 @@
+/// The wiki on the disk. A page is a Markdown file anywhere in `Wiki`. Order and nesting are in `Wiki/SUMMARY.md`
+/// (order.blood) and nowhere else: every change reads that file, changes it and writes it, so two quick changes, or one by another program in
+/// between, never undo each other. Deleted pages lie in `Wiki/Deleted`.
+///
+/// Title, link text, file name: the title of a page is its first heading. Its file is named after the first title and
+/// keeps that name, so no link breaks when a page is renamed or moved. The words in SUMMARY.md follow the title when it
+/// is changed here.
+/// Tests: disk_tests.blood.
+namespace wiki
+
+pub struct Page {
+    /// Below `Wiki`, with `/` between the folders.
+    path: str
+    text: str = ""
+    /// The first heading, empty without one, and the pages this one links to. Both follow from `text`.
+    title: str = ""
+    links: Vec<str> = []
+    /// The file could not be read as plain text. It is shown as that and never written.
+    odd: bool = false
+    /// What the file held when it was last read or written, and whether something here is not in it yet.
+    known: str = ""
+    unsaved: bool = false
+}
+
+/// Everything the worker read. `trouble` says what could not be read, `loose` that it was only the order.
+pub struct Files { order: str = "", pages: Vec<Page> = [], trouble: str = "", loose: bool = false }
+
+pub fn Page.of(path: str, raw: Option<str>) -> Page {
+    let p = Page { path: path.clone() }
+    match raw { .Some(text) => { p.write(text); p.known = text.clone() }, .None => p.odd = true }
+    p
+}
+
+pub fn Page.write(mut p: Page, text: str) {
+    p.text = text.clone()
+    p.title = markdown.title_of(text)
+    p.links = markdown.links_in(p.path, text)
+}
+
+/// A file name from a title: small letters and digits, with `-` for everything else.
+priv fn file_name(title: str) -> str {
+    let name = ""
+    let low = std.text.ascii_lower_str(title)
+    let at = 0u64
+    while at < low.len && name.len < 60 {
+        let c = std.text.decode_char(low, at)
+        if c.c >= 128 || std.text.is_ascii_alnum(c.c.to_u8()) { name.push_char(std.text.Char(c.c)) }
+        else if name != "" && !name.ends_with("-") { name.push("-") }
+        at += c.len
+    }
+    if name.ends_with("-") { name = name[0..name.len - 1].clone() }
+    // Windows keeps the names of its devices for itself, also with an ending: what is written to nul.md is gone.
+    if name == "" { return "page" }
+    for taken in ["summary", "con", "prn", "aux", "nul"] { if name == taken { return "page-${name}" } }
+    if name.len == 4 && (name.starts_with("com") || name.starts_with("lpt")) { "page-${name}" } else { name }
+}
+
+/// The first free path of the kind `login-2.md` in the folder `dir`.
+priv fn free_path(dir: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stem = path[0..path.len - 3]
+    let free = path.clone()
+    let n = 2u64
+    while std.sys.Fs.exists("${dir}/${free}")? { free = "${stem}-${n}.md"; n += 1 }
+    free
+}
+
+/// Reads all pages and their order. A page that cannot be read is told as odd and does not hold up the others.
+pub fn read(folder: str) -> Files needs { std.sys.Fs } {
+    let all = Files {}
+    let paths: Vec<str> = []
+    try { scan("${folder}/Wiki", "", mut paths)? } catch { std.sys.IoError { path, .. } => { all.trouble = "The wiki could not be read: ${path}"; return all } }
+    paths.sort()
+    for path in paths { all.pages.push(Page.of(path, try { files.held("${folder}/Wiki/${path}")? } catch { std.sys.IoError { .. } => .None })) }
+    try { all.order = read_order(folder)? } catch {
+        std.sys.IoError { path, .. } => { all.loose = true; all.trouble = "The order of the pages could not be read: ${path}" }
+        std.Malformed { .. } => { all.loose = true; all.trouble = ODD_ORDER }
+    }
+    all
+}
+
+const ODD_ORDER: str = "SUMMARY.md is not plain text, so the order of the pages can be neither shown nor changed."
+
+priv fn scan(root: str, below: str, mut paths: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "${root}/${below}"
+    if below == "" && !std.sys.Fs.exists(root)? { return }
+    for e in std.sys.Fs.list(dir)? {
+        if e.name.starts_with(".") { continue }
+        let path = "${below}${e.name}"
+        if e.kind is .Dir { if std.text.ascii_lower_str(path) != "deleted" { scan(root, "${path}/", mut paths)? } }
+        else if e.name.ends_with(".md") && std.text.ascii_lower_str(path) != "summary.md" { paths.push(path) }
+    }
+}
+
+priv fn read_order(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = "${folder}/Wiki/SUMMARY.md"
+    if !std.sys.Fs.exists(path)? { return "" }
+    std.sys.Fs.read_text(path)?.replace("\r\n", "\n")
+}
+
+/// What the wiki wants from the disk.
+pub enum Want {
+    Keep { path: str }
+    Move { id: str, step: Step }
+    New { under: str, title: str }
+    Drop { id: str }
+    Return
+}
+
+/// The page that was deleted last: its name in `Deleted`, and SUMMARY.md before and after.
+pub struct Dropped { path: str, bin: str, before: str, after: str }
+
+/// Does what was asked for in `State.wants`. True when there was something.
+pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
+    let wants = std.mem.replace(mut s.wants, [])
+    for want in wants { s.do_want(want) }
+    wants.len() > 0
+}
+
+priv fn State.do_want(mut s: State, want: Want) needs { std.sys.Fs } {
+    let dir = "${s.folder}/Wiki"
+    match want {
+        .Keep { path } => s.keep(path)
+        .Move { id, step } => {
+            let _ = s.reorder() { _, mut o => let _ = o.carry(id, step) }
+            s.reveal(s.open.clone())
+        }
+        .New { under, title } => {
+            // Enter pressed twice: the first one made the page.
+            if !s.adding { return }
+            let raw = "# ${title}\n\n"
+            let path = ""
+            try {
+                path = free_path(dir, "${file_name(title)}.md")?
+                std.sys.Fs.make_dir_all(dir)?
+                let _ = files.save("${dir}/${path}", "", raw)?
+            } catch { std.sys.IoError { path, .. } => { s.said.trouble = "This page could not be made: ${path}"; return } }
+            s.put(Page.of(path, .Some(raw)))
+            s.adding = false
+            s.draft = ""
+            let step = if under == "" { Step.End } else { Step.Into { id: under.clone() } }
+            let _ = s.reorder() { _, mut o => let _ = o.carry(path, step) }
+            s.show(path)
+            let end = s.page.page.text.len
+            s.page.page.put(end, end)
+        }
+        .Drop { id } => {
+            let .Some(ix) = s.order.at(id) else { return }
+            let path = s.order.lines[ix].path.clone()
+            let bin = ""
+            if s.page_at(path) is .Some(at) {
+                s.keep(path)
+                if s.pages[at].unsaved { return }
+                try {
+                    bin = free_path("${dir}/Deleted", path)?
+                    std.sys.Fs.make_dir_all(files.folder_of("${dir}/Deleted/${bin}"))?
+                    std.sys.Fs.rename("${dir}/${path}", "${dir}/Deleted/${bin}")?
+                } catch { std.sys.IoError { path, .. } => { s.said.trouble = "This page could not be deleted: ${path}"; return } }
+                let _ = s.pages.remove(at) ?? Page { path: "" }
+            }
+            let next = s.beside(id)
+            let (before, after) = s.reorder() { _, mut o => let _ = o.take(id) }
+            s.dropped = .Some(Dropped { path, bin, before, after })
+            s.show(next)
+        }
+        .Return => {
+            let .Some(d) = s.dropped.clone() else { return }
+            if d.bin != "" {
+                try {
+                    if std.sys.Fs.exists("${dir}/${d.path}")? { s.said.trouble = "There is another page ${d.path} now. The deleted one is Wiki/Deleted/${d.bin}"; return }
+                    std.sys.Fs.make_dir_all(files.folder_of("${dir}/${d.path}"))?
+                    std.sys.Fs.rename("${dir}/Deleted/${d.bin}", "${dir}/${d.path}")?
+                    s.put(Page.of(d.path, files.held("${dir}/${d.path}")?))
+                } catch { std.sys.IoError { path, .. } => { s.said.trouble = "This page could not come back: ${path}"; return } }
+            }
+            s.dropped = .None
+            let was = Order.whole(d.before, s.pages)
+            let (now, _) = s.reorder() { now, mut o => if now == d.after { o = was.clone() } }
+            if now != d.after { s.said.note = "SUMMARY.md was changed in the meantime, so the place of this page is not known any more." }
+            s.show(d.path)
+        }
+    }
+}
+
+/// Changes the order as it is on the disk at this moment, and writes it when that made a difference. Gives back what
+/// SUMMARY.md held before and holds now.
+priv fn State.reorder(mut s: State, change: (str, mut Order) -> ()) -> (str, str) needs { std.sys.Fs } {
+    s.turn += 1
+    // A new page is shown even when the order cannot be read.
+    s.order = Order.whole(s.order.text(), s.pages)
+    let path = "${s.folder}/Wiki/SUMMARY.md"
+    let was = try { read_order(s.folder)? } catch {
+        std.sys.IoError { path, .. } => { s.said.trouble = "The order of the pages could not be read: ${path}"; return ("", "") }
+        std.Malformed { .. } => { s.said.trouble = ODD_ORDER; return ("", "") }
+    }
+    let o = Order.whole(was, s.pages)
+    change(was, mut o)
+    let text = o.text()
+    s.said.trouble = try {
+        if text != was { std.sys.Fs.make_dir_all("${s.folder}/Wiki")?; s.save(path, was, text)? }
+        ""
+    } catch { std.sys.IoError { path, .. } => "The order of the pages could not be saved: ${path}" }
+    let now = if s.said.trouble == "" { text } else { was.clone() }
+    s.order = Order.whole(now, s.pages)
+    (was, now)
+}
+
+/// Saves one page, and its title in SUMMARY.md when that was changed here.
+priv fn State.keep(mut s: State, path: str) needs { std.sys.Fs } {
+    let .Some(ix) = s.page_at(path) else { return }
+    if !s.pages[ix].unsaved { return }
+    let p = s.pages[ix].clone()
+    let file = "${s.folder}/Wiki/${path}"
+    s.said.trouble = try { std.sys.Fs.make_dir_all(files.folder_of(file))?; s.save(file, p.known, p.text)?; "" } catch { std.sys.IoError { path, .. } => "This page could not be saved: ${path}" }
+    if s.said.trouble != "" { return }
+    s.turn += 1
+    s.pages[ix].unsaved = false
+    s.pages[ix].known = p.text.clone()
+    if p.title == "" || p.title == markdown.title_of(p.known) { return }
+    let _ = s.reorder() { _, mut o => for at in 0..o.lines.len() { if o.lines[at].page && o.lines[at].path == path { o.lines[at].words = words_of(p.title) } } }
+}
+
+pub fn State.keep_all(mut s: State) needs { std.sys.Fs } {
+    for path in [p.path.clone() for p in s.pages if p.unsaved] { s.keep(path) }
+}
+
+/// Writes a file, and tells when another program had changed it.
+priv fn State.save(mut s: State, path: str, known: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let aside = files.save(path, known, text)?
+    if aside != "" { s.said.note = files.aside_note(aside) }
+}

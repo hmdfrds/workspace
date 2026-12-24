@@ -1,0 +1,294 @@
+/// The wiki: pages as a tree in the order that somebody chose, and beside it the open page, written like the page of a
+/// day. Here is what it knows and how it answers; tree.blood and page.blood draw it, order.blood and disk.blood keep
+/// it. Tests: wiki_tests.blood.
+namespace wiki
+
+pub struct State {
+    /// The folder of the workspace, and where this area stands in the window.
+    folder: str = ""
+    home: ui.Id = ui.Id.none()
+    /// The wiki is on the screen.
+    here: bool = false
+    /// The files were read once.
+    ready: bool = false
+    /// By path.
+    pages: Vec<Page> = []
+    order: Order = Order {}
+    /// Why the wiki could not be read, and what else happened.
+    unread: str = ""
+    said: look.Notice = look.Notice {}
+    /// The open page, as `Line.id`, and its text.
+    open: str = ""
+    page: editor.State = editor.State {}
+    /// Asked for from outside, before its file was read.
+    wanted: str = ""
+    /// Branches that are closed.
+    closed: Vec<str> = []
+    top: f32 = 0.0
+    /// The row of the open page has to be in sight: true after everything but scrolling and pulling.
+    follow: bool = true
+    /// The keys work on the tree.
+    keys: bool = false
+    /// The line for a new page is open, under this page (empty: at the end), with what is typed so far.
+    adding: bool = false
+    under: str = ""
+    draft: str = ""
+    /// The mouse button went down at this height of the tree and is still down; below zero: it is not. `over` is where
+    /// the open page would go, once the mouse was moved.
+    held: f32 = -1.0
+    over: Option<Step> = .None
+    dropped: Option<Dropped> = .None
+    /// Goes up with everything read and written. An answer of the worker that is older than the last change here is
+    /// thrown away; `asked` is the last question.
+    turn: u64 = 0
+    asked: u64 = 0
+    /// Work on the disk that is waiting for `State.work`, and slow work that is waiting for `do_job`.
+    wants: Vec<Want> = []
+    jobs: Vec<Job> = []
+}
+
+pub enum Msg {
+    /// From outside: the wiki comes on the screen or leaves it, or shows the page with this path below `Wiki`, like
+    /// "library-ui/login.md".
+    Here(bool)
+    Open { path: str }
+    Found { turn: u64, files: Files }
+    /// Something in the tree, while it was scrolled to `top`.
+    Tree { top: f32, act: Act }
+    /// Something on the open page.
+    Page(editor.Msg)
+    /// Gives the keys to the page.
+    Write
+    Keep { path: str, change: u64 }
+    Add { under: str }
+    Draft { title: str }
+    Create
+    Leave
+    Delete
+    Return
+}
+
+pub enum Act {
+    Scroll
+    Keys(bool)
+    Show { id: str }
+    Hold { id: str, y: f32 }
+    Over { step: Step }
+    Drop
+    Stop
+    Fold { id: str, closed: bool }
+    Move { step: Step }
+}
+
+/// Reads all pages behind the window.
+pub enum Job { Read { folder: str, turn: u64 } }
+
+pub fn do_job(job: Job) -> Msg needs { std.sys.Fs } { match job { .Read { folder, turn } => .Found { turn, files: read(folder) } } }
+
+pub fn State.page_at(s: State, path: str) -> Option<u64> {
+    let low = 0u64
+    let high = s.pages.len()
+    while low < high {
+        let mid = (low + high) / 2
+        match s.pages[mid].path.cmp(path) { .Less => low = mid + 1, .Equal => return .Some(mid), .Greater => high = mid }
+    }
+    .None
+}
+
+/// The page that is open and can be written on.
+pub fn State.written(s: State) -> Option<u64> {
+    let .Some(at) = s.order.at(s.open) else { return .None }
+    let .Some(ix) = s.page_at(s.order.lines[at].path) else { return .None }
+    if s.pages[ix].odd { .None } else { .Some(ix) }
+}
+
+pub fn State.put(mut s: State, move p: Page) {
+    s.pages.push(move p)
+    s.pages.sort_by(|a, b| a.path.cmp(b.path))
+}
+
+/// The lines that are drawn: every page that is not in a closed branch. `lines.len()` stands for the new page.
+pub fn State.rows(s: State) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    let place = if !s.adding { s.order.lines.len() + 1 } else if s.order.at(s.under) is .Some(ix) { s.order.end(ix) } else { s.order.lines.len() }
+    let hidden = false
+    let depth = 0u64
+    for ix in 0..s.order.lines.len() {
+        if ix == place { rows.push(s.order.lines.len()) }
+        let l = s.order.lines[ix]
+        if !l.page || hidden && l.depth > depth { continue }
+        rows.push(ix)
+        hidden = s.closed.contains(l.id)
+        depth = l.depth
+    }
+    if place == s.order.lines.len() { rows.push(place) }
+    rows
+}
+
+/// The row the keys work on: the open page, or the closed branch it is in.
+pub fn State.row(s: State, rows: Vec<u64>) -> u64 {
+    let at = s.order.at(s.open) ?? 0
+    let row = 0u64
+    for ix in 0..rows.len() { if rows[ix] <= at { row = ix } }
+    row
+}
+
+/// The page to show when `id` goes away: the next one in sight, or the one before.
+pub fn State.beside(s: State, id: str) -> str {
+    let rows = [ix for ix in s.rows() if ix < s.order.lines.len()]
+    for at in 0..rows.len() {
+        if s.order.lines[rows[at]].id != id { continue }
+        if at + 1 < rows.len() { return s.order.lines[rows[at + 1]].id.clone() }
+        if at > 0 { return s.order.lines[rows[at - 1]].id.clone() }
+    }
+    ""
+}
+
+/// Opens every branch that `id` is in.
+pub fn State.reveal(mut s: State, id: str) {
+    s.follow = true
+    let at = s.order.at(id)
+    while at is .Some(ix) {
+        at = s.order.parent(ix)
+        if at is .Some(up) { let name = s.order.lines[up].id.clone(); s.closed.retain(|c| c != name) }
+    }
+}
+
+/// Opens a page. The text of the one before is already in the list; its file follows by itself.
+pub fn State.show(mut s: State, id: str) {
+    s.reveal(id)
+    if s.open == id { return }
+    s.open = id.clone()
+    s.page = editor.State {}
+    if s.written() is .Some(ix) { s.page.page.text = s.pages[ix].text.clone(); s.page.page.put(0, 0) }
+}
+
+/// What to call a page: its first heading, or the words of the list, or its file.
+pub fn State.title(s: State, l: Line) -> str {
+    if s.page_at(l.path) is .Some(ix) && s.pages[ix].title != "" { return s.pages[ix].title.clone() }
+    if l.words != "" { plain(l.words) } else { l.path.clone() }
+}
+
+/// Answers. Nothing here touches the disk or waits: that is asked for in `wants` and `jobs`. What comes out is for the
+/// program around.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<editor.Out> {
+    // A row or a page that was only asked for now is drawn with the next picture, and takes the keys after that.
+    let soon = std.time.millis(20)
+    match move msg {
+        .Here(here) => { s.here = here; if here { s.ask(); cmds.focus(s.tree_id()) } }
+        .Open { path } => {
+            s.here = true
+            s.adding = false
+            s.ask()
+            if s.order.at(path) is .Some(_) { s.turn_to(path); cmds.after(soon, .Write) } else { s.wanted = path }
+        }
+        .Found { turn, files } => s.take_in(turn, move files, mut cmds)
+        .Tree { top, act } => {
+            s.top = top
+            s.follow = false
+            match act {
+                .Scroll => {}
+                .Keys(on) => s.keys = on
+                .Show { id } => s.turn_to(id)
+                .Hold { id, y } => { s.adding = false; s.turn_to(id); s.held = y }
+                .Over { step } => s.over = .Some(step.clone())
+                .Drop => {
+                    if s.over is .Some(step) { s.wants.push(.Move { id: s.open.clone(), step: step.clone() }) }
+                    s.over = .None
+                    s.held = -1.0
+                }
+                .Stop => { s.over = .None; s.held = -1.0 }
+                .Fold { id, closed } => { s.closed.retain(|c| c != id); if closed { s.closed.push(id.clone()) } }
+                .Move { step } => s.wants.push(.Move { id: s.open.clone(), step: step.clone() })
+            }
+        }
+        .Page(m) => return s.write(move m, mut cmds)
+        .Write => if s.here && !s.adding { cmds.focus(s.page_id()) }
+        .Keep { path, change } => if s.open != path || change >= s.page.page.changes { s.wants.push(.Keep { path }) }
+        .Add { under } => {
+            if !s.adding { s.draft = "" }
+            s.adding = true
+            s.reveal(under)
+            s.closed.retain(|c| c != under)
+            s.under = under
+            let at = s.rows().find_index(|r| r == s.order.lines.len()) ?? 0
+            cmds.focus(s.row_id(at).child("title"))
+        }
+        .Draft { title } => s.draft = title
+        // The line stays until the page is made, so that a title is not lost when that fails.
+        .Create => if s.draft.trim() != "" { s.wants.push(.New { under: s.under.clone(), title: s.draft.trim().clone() }); cmds.after(soon, .Write) }
+        .Leave => { s.adding = false; s.over = .None; s.held = -1.0; cmds.focus(s.tree_id()) }
+        .Delete => { s.wants.push(.Drop { id: s.open.clone() }); cmds.focus(s.tree_id()) }
+        .Return => s.wants.push(.Return)
+    }
+    .None
+}
+
+/// Opens another page, and what was said about the last one goes away.
+priv fn State.turn_to(mut s: State, id: str) {
+    if id != s.open { s.said = look.Notice {} }
+    s.show(id)
+}
+
+/// Sends for all files.
+pub fn State.ask(mut s: State) {
+    s.turn += 1
+    s.asked = s.turn
+    s.jobs.push(.Read { folder: s.folder.clone(), turn: s.turn })
+}
+
+/// Another program may have changed a page: reads again what is on the screen.
+pub fn State.refresh(mut s: State) { if s.here { s.ask() } }
+
+/// Takes in what the worker read. What was typed here and is not saved yet stays as it is.
+priv fn State.take_in(mut s: State, turn: u64, move files: Files, mut cmds: ui.Cmds<Msg>) {
+    if turn != s.turn { if turn == s.asked { s.ask() }; return }
+    s.unread = files.trouble.clone()
+    if files.trouble != "" && !files.loose { return }
+    let typed = [p.clone() for p in s.pages if p.unsaved]
+    let Files { order, pages, .. } = move files
+    s.pages = pages
+    for p in typed {
+        if s.page_at(p.path) is .Some(ix) { s.pages[ix] = p.clone() } else { s.put(p.clone()) }
+    }
+    s.order = Order.whole(order, s.pages)
+    if s.wanted != "" {
+        if s.order.at(s.wanted) is .Some(_) { s.turn_to(s.wanted.clone()); cmds.after(std.time.millis(20), .Write) } else { s.said.note = "There is no page ${s.wanted} in the wiki." }
+        s.wanted = ""
+    }
+    if s.order.at(s.open) is .None {
+        let first = s.order.lines.find_index(|l| l.page)
+        s.show(match first { .Some(ix) => s.order.lines[ix].id.clone(), .None => "" })
+    }
+    if s.written() is .Some(ix) && s.pages[ix].text != s.page.page.text { s.page.page = s.page.page.now(s.pages[ix].text.clone()) }
+    if !s.ready { s.ready = true; if s.here && !s.adding { cmds.focus(s.tree_id()) } }
+}
+
+/// Changes the open page, and asks to save it as soon as nobody typed for a third of a second.
+priv fn State.write(mut s: State, move m: editor.Msg, mut cmds: ui.Cmds<Msg>) -> Option<editor.Out> {
+    let before = s.page.page.changes
+    let out = s.page.on(move m)
+    if s.typed(before) is .Some(path) { cmds.after(std.time.millis(300), .Keep { path, change: s.page.page.changes }) }
+    // Seen from the folder of the workspace, whatever page it stands on.
+    match out { .Some(.Link { address }) => .Some(.Link { address: markdown.from_folder("Wiki/${files.folder_of(s.open)}", address) }), _ => out }
+}
+
+/// The words of the clipboard, after `editor.Out.Paste`.
+pub fn State.paste(mut s: State, move text: str) {
+    let before = s.page.page.changes
+    s.page.write(move text)
+    if s.typed(before) is .Some(path) { s.wants.push(.Keep { path }) }
+}
+
+/// Takes the text of the open page over into the list, when it is not the one of change `before` any more.
+priv fn State.typed(mut s: State, before: u64) -> Option<str> {
+    if s.page.page.changes == before { return .None }
+    let ix = s.written()?
+    s.pages[ix].write(s.page.page.text)
+    s.pages[ix].unsaved = true
+    .Some(s.pages[ix].path.clone())
+}
+
+pub fn State.tree_id(s: State) -> ui.Id { s.home.child("wiki").child("side").child("tree") }
+pub fn State.row_id(s: State, at: u64) -> ui.Id { s.tree_id().child("rows").child("row").index(at) }
+pub fn State.page_id(s: State) -> ui.Id { editor.keys_id(s.home.child("wiki").child("page").child("writing")) }
