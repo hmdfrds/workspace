@@ -24,8 +24,8 @@ priv fn draft(env: Vec<str>, p: repo.Project, now: Status, was: Option<repo.Draf
 }
 
 /// The files that are different from the last commit. `names`: each with a zero byte behind it. `stamp` is another one when one of them has
-/// changed, `at` the time of the newest in seconds, `note` what is left out.
-struct Load { names: str = "", stamp: str, at: i64 = 0, note: str = "" }
+/// changed, `at` the time of the newest in seconds, `left` what is left out, and `note` says it.
+struct Load { names: str = "", stamp: str, at: i64 = 0, left: Vec<str> = [], note: str = "" }
 
 fn Load.of(p: repo.Project, now: Status) -> Load needs { std.sys.Fs } {
     let all = Load { stamp: "${now.head} ${now.branch}\n" }
@@ -36,7 +36,7 @@ fn Load.of(p: repo.Project, now: Status) -> Load needs { std.sys.Fs } {
         // One that is gone has no size and no time.
         match facts_of("${p.path}/${f.path}") {
             .Some(x) => {
-                if x.len > LARGE { large += 1; continue }
+                if x.len > LARGE { large += 1; all.leave(f); continue }
                 all.stamp.push("${f.path} ${x.modified.ns} ${x.len}\n")
                 all.at = std.num.max(all.at, x.modified.ns / 1_000_000_000)
             }
@@ -48,10 +48,15 @@ fn Load.of(p: repo.Project, now: Status) -> Load needs { std.sys.Fs } {
     if all.at == 0 && gone != "" { all.at = gone_at(p.path, gone) }
     let left: Vec<str> = []
     if large > 0 { left.push("${repo.count(large, "file")} of more than 5 MB") }
-    if now.files.len() > MANY { left.push(repo.count(now.files.len() - MANY, "more file")) }
+    if now.files.len() > MANY {
+        left.push(repo.count(now.files.len() - MANY, "more file"))
+        for f in now.files[MANY..now.files.len()] { all.leave(f) }
+    }
     if left.len() > 0 { all.note = "Left out: ${std.text.join(left, " and ")}" }
     all
 }
+
+priv fn Load.leave(mut l: Load, f: repo.File) { l.left.push(f.path.clone()); if f.old != "" { l.left.push(f.old.clone()) } }
 
 /// None when nothing is there.
 priv fn facts_of(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } { try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None } }
@@ -68,34 +73,41 @@ priv fn gone_at(project: str, file: str) -> i64 needs { std.sys.Fs } {
 
 /// Makes the commit, and gives back its name. The same files at the same time become the same commit.
 priv fn take(env: Vec<str>, p: repo.Project, head: str, load: Load) -> str needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let tree = tree_with(env, p, head, ["--add", "--remove", "--replace", "-z", "--stdin"], load.names)?
+    commit_tree(env, p, tree, head, load.at)?
+}
+
+/// The files of `base` with some others in place of them. `args` tell git-update-index(1) how `input` names these.
+priv fn tree_with(env: Vec<str>, p: repo.Project, base: str, args: [str], input: str) -> str needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
     let cache = cache_of(env)
-    try { std.r#test.with_temp_dir_in(std.path.parent(cache) ?? cache, "index") { dir => commit_of(env, p, head, load, cache, dir)? }? } catch {
+    try { std.r#test.with_temp_dir_in(std.path.parent(cache) ?? cache, "index") { dir => tree_in(env, p, base, args, input, cache, dir)? }? } catch {
         std.sys.IoError { .. } => fail repo.Error { why: "the temporary folder ${cache} cannot be written" }
         _ => ?
     }
 }
 
 /// With an index of its own in `dir`.
-priv fn commit_of(env: Vec<str>, p: repo.Project, head: str, load: Load, cache: str, dir: str) -> str needs { std.sys.Process } fails { repo.Error } {
+priv fn tree_in(env: Vec<str>, p: repo.Project, base: str, args: [str], input: str, cache: str, dir: str) -> str needs { std.sys.Process } fails { repo.Error } {
     let index = "GIT_INDEX_FILE=${near(p.path, dir)}/index"
     let own: Vec<str> = [index.clone(), "GIT_OBJECT_DIRECTORY=${near(p.path, cache)}"]
     let both = outside(p, cache)
     both.push(index)
-    let _ = feed(env, p.path, ["read-tree", if head == "" { "--empty" } else { head.clone() }], "", both)?
+    let _ = feed(env, p.path, ["read-tree", if base == "" { "--empty" } else { base.clone() }], "", both)?
     // Without the objects of the project: git renews the time of one that is there already, and that would be a write into the project.
-    let _ = feed(env, p.path, ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], load.names, own)?
-    let tree = feed(env, p.path, ["write-tree"], "", both)?.trim().clone()
-    commit_tree(env, p, tree, head, load.at, both)?
+    let update: Vec<str> = ["update-index"]
+    for a in args { update.push(a.clone()) }
+    let _ = feed(env, p.path, update, input, own)?
+    feed(env, p.path, ["write-tree"], "", both)?.trim().clone()
 }
 
 /// New objects go into `cache`, and those of the project can be read.
 priv fn outside(p: repo.Project, cache: str) -> Vec<str> { ["GIT_OBJECT_DIRECTORY=${near(p.path, cache)}", "${BORROWED}${near(p.path, p.store)}/objects"] }
 
-/// Without a `parent` it is a first commit.
-priv fn commit_tree(env: Vec<str>, p: repo.Project, tree: str, parent: str, at: i64, own: Vec<str>) -> str needs { std.sys.Process } fails { repo.Error } {
-    let all = own.clone()
+/// Without a `parent` it is a first commit. The same work in two folders is two commits: an answer names the commit, not the folder.
+priv fn commit_tree(env: Vec<str>, p: repo.Project, tree: str, parent: str, at: i64) -> str needs { std.sys.Process } fails { repo.Error } {
+    let all = outside(p, cache_of(env))
     for role in ["AUTHOR", "COMMITTER"] { for x in ["NAME=nobody", "EMAIL=nobody", "DATE=@${at} +0000"] { all.push("GIT_${role}_${x}") } }
-    let args: Vec<str> = ["commit-tree", tree.clone(), "-m", "Not committed yet"]
+    let args: Vec<str> = ["commit-tree", tree.clone(), "-m", "Not committed yet in ${p.path}"]
     if parent != "" { args.push("-p"); args.push(parent.clone()) }
     feed(env, p.path, args, "", all)?.trim().clone()
 }
