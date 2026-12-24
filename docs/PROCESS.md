@@ -18,16 +18,16 @@ The mark in step 5 is honest process, not a lock: everything runs under one GitH
 
 ## Gates: no code before the thinking is done and shown (#59)
 
-On 2026-12-24 a whole app was rejected because it was built in one night with no agreed idea and no review. So a new product or a new feature passes these gates in order:
+On 2026-12-24 a whole app was rejected because it was built in one night with no agreed idea and no review. So any change that adds or alters something a user can see or do, or that adds, removes or replaces a part of the architecture, passes these gates in order. Exempt are only a fix that restores agreed behaviour, a refactor that changes neither, and text. When in doubt, the gates apply.
 
 | Gate | What is shown | What opens it |
 |---|---|---|
 | 1. Idea | Every idea in a few plain sentences, the failed ones too, and the result of a test that could have broken it | Firda chooses one |
 | 2. Design | Each screen and each step on it, as a picture that can be looked at | Firda says yes to it |
 | 3. Architecture | The parts, the reason for each, the options that were refused, and a check by someone who did not write it | Firda says yes to it |
-| 4. Code | One small part at a time, each through its own issue, pull request and review | the review |
+| 4. Code | One small part at a time, each through its own issue, pull request and review | Firda's yes at gate 3; each part is merged only after its review |
 
-- Only Firda's own words open gates 1 to 3. They are quoted in the issue. Silence, a deadline or passing tests open nothing.
+- Only Firda's own words open gates 1 to 3. Each gate has its own yes, given after the thing was shown: the issue quotes the words with their date and links what was shown. The yes covers only that; whatever is added or changed later goes back to its gate. Unclear words are a no: ask again. Silence, a deadline or passing tests open nothing.
 - "No" at a gate sends the work back to that gate. It costs a sketch, not a night.
-- Trying something out to answer a question is allowed at any gate. Such code is thrown away and never becomes the product.
-- A pull request with product code names the issues where gates 1 to 3 were opened. The reviewer refuses it otherwise.
+- Trying something out is allowed at any gate, but only when an issue first writes down the one question it answers. It is the smallest code that answers that question, not a working screen or feature. It is never merged and is deleted once the answer is in the issue. Only a script that produced a quoted number stays, next to that number.
+- Product code is code on `main` that ships in the app or changes how it behaves. A pull request with product code names the issues where gates 1 to 3 were opened. The reviewer reads the quoted words, and refuses it if they are missing or if it builds anything that was not in what Firda said yes to.
