@@ -6,7 +6,8 @@ namespace editor
 /// What somebody did to the page. `Put` carries the height the caret wants to keep while it goes up and down.
 pub enum Stroke {
     Put { caret: u64, anchor: u64, goal: f32 }
-    Hold { caret: u64, anchor: u64 }
+    /// The mouse button is down. `out`: the mouse is above or below what can be seen.
+    Hold { caret: u64, anchor: u64, out: bool }
     Drop
     Write { text: str }
     Enter
@@ -56,7 +57,8 @@ pub struct State {
     dir: str = ""
     /// How much of the page is scrolled away above the window.
     top: f32 = 0.0
-    /// The caret has to be in sight: true after everything but scrolling.
+    /// The caret has to be in sight: after everything but scrolling and the mouse. If a click moved the page, the mouse would
+    /// stand on other words before its button is up, and pull a selection to them.
     follow: bool = true
     /// The mouse button is down and pulls the selection.
     held: bool = false
@@ -101,11 +103,11 @@ pub fn State.write(mut s: State, move text: str) {
 
 priv fn State.stroke(mut s: State, stroke: Stroke, top: f32) {
     s.top = top
-    s.follow = !(stroke is .Scroll) && !(stroke is .Tick { line: _ })
+    s.follow = match stroke { .Scroll | .Drop | .Tick { line: _ } => false, .Hold { out, .. } => out, _ => true }
     if !(stroke is .Scroll) { s.goal = -1.0 }
     match stroke {
         .Put { caret, anchor, goal } => { s.page.put(caret, anchor); s.goal = goal }
-        .Hold { caret, anchor } => { s.page.put(caret, anchor); s.held = true }
+        .Hold { caret, anchor, .. } => { s.page.put(caret, anchor); s.held = true }
         .Drop => s.held = false
         .Write { text } => s.page.write(text)
         .Enter => s.page.enter()
@@ -241,9 +243,9 @@ priv fn answer(w: State, s: Sheet, at: u64, top: f32, tall: f32, wide: f32, move
                 let (from, to) = p.line(place)
                 return go(top, .Put { caret: to, anchor: from, goal: -1.0 })
             }
-            go(top, .Hold { caret: place, anchor: if e.mods.shift { p.anchor } else { place } })
+            go(top, .Hold { caret: place, anchor: if e.mods.shift { p.anchor } else { place }, out: false })
         }
-        .Move => if w.held { go(top, .Hold { caret: spot(p, s, e.x - left, e.y + top), anchor: p.anchor }) } else { .Pass }
+        .Move => if w.held { go(top, .Hold { caret: spot(p, s, e.x - left, e.y + top), anchor: p.anchor, out: e.y < 0.0 || e.y > tall }) } else { .Pass }
         .Focus => .Send(.Keys(true))
         .Blur => .Send(.Keys(false))
         .Up { button: _ } => go(top, .Drop)
@@ -268,14 +270,14 @@ priv fn spot(p: markdown.Page, s: Sheet, x: f32, y: f32) -> u64 {
 
 priv fn pressed(w: State, s: Sheet, at: u64, top: f32, tall: f32, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
     let p = w.page
-    let rows = (tall / 24.0).to_i64() - 2
+    let here = at.to_i64()
     match key {
         .Enter => return if w.field && !mods.shift { .Send(.Send) } else { go(top, .Enter) }
         .Space => if !mods.cmd && !mods.opt { return go(top, .Write { text: " " }) }
-        .Up => return rise(w, s, at, top, -1, mods.shift)
-        .Down => return rise(w, s, at, top, 1, mods.shift)
-        .PageUp => return rise(w, s, at, top, -rows, mods.shift)
-        .PageDown => return rise(w, s, at, top, rows, mods.shift)
+        .Up => return rise(w, s, at, top, here - 1, mods.shift)
+        .Down => return rise(w, s, at, top, here + 1, mods.shift)
+        .PageUp => return rise(w, s, at, top, leaf(s, at, tall, -1), mods.shift)
+        .PageDown => return rise(w, s, at, top, leaf(s, at, tall, 1), mods.shift)
         .Home => if mods.cmd { return jump(w, top, 0, mods.shift) }
         .End => if mods.cmd { return jump(w, top, p.text.len, mods.shift) }
         _ => {}
@@ -303,11 +305,26 @@ priv fn jump(w: State, top: f32, to: u64, extend: bool) -> ui.Reply<Msg> {
     go(top, .Put { caret: to, anchor: if extend { w.page.anchor } else { to }, goal: -1.0 })
 }
 
-/// Up and down by rows. The caret comes back to its old height after a short row.
-priv fn rise(w: State, s: Sheet, at: u64, top: f32, by: i64, extend: bool) -> ui.Reply<Msg> {
+/// Where Page Up (`way` -1) and Page Down (1) lead: the last row that fits into the window together with the row `at`, so
+/// that nothing is left out, however high the pictures are. One row further at least.
+priv fn leaf(s: Sheet, at: u64, tall: f32, way: i64) -> i64 {
+    let here = s.rows[at]
+    let row = at.to_i64() + way
+    while row + way >= 0 && row + way < s.rows.len().to_i64() {
+        let r = s.rows[(row + way).to_u64()]
+        let high = if way > 0 { r.y + r.h - here.y } else { here.y + here.h - r.y }
+        if high > tall - 2.0 * AIR { break }
+        row += way
+    }
+    row
+}
+
+/// To the row `go_to`, up or down; before the first and behind the last one, to the end of the row. The caret comes back to
+/// its old height after a short row.
+priv fn rise(w: State, s: Sheet, at: u64, top: f32, go_to: i64, extend: bool) -> ui.Reply<Msg> {
     let p = w.page
     let x = if w.goal >= 0.0 { w.goal } else { face_of(s.rows[at].kind).inset + s.x_of(p.text, at, p.caret) }
-    let row = std.num.clamp(at.to_i64() + by, 0, s.rows.len().to_i64() - 1).to_u64()
-    let to = if row == at { if by < 0 { s.rows[at].from } else { s.rows[at].to } } else { s.place(p.text, row, x - face_of(s.rows[row].kind).inset) }
+    let row = std.num.clamp(go_to, 0, s.rows.len().to_i64() - 1).to_u64()
+    let to = if row == at { if go_to < at.to_i64() { s.rows[at].from } else { s.rows[at].to } } else { s.place(p.text, row, x - face_of(s.rows[row].kind).inset) }
     go(top, .Put { caret: to, anchor: if extend { p.anchor } else { to }, goal: x })
 }

@@ -103,6 +103,114 @@ test "where there is no page, a picture is not taken" {
     }
 }
 
+/// A page with yesterday, and two folders outside that hold different pictures of the same name.
+fn two_days(dir: str) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard } fails { std.sys.IoError, image.Error } {
+    for (name, side) in [("a", 10u32), ("b", 20u32)] {
+        std.sys.Fs.make_dir_all("${dir}/${name}")?
+        std.sys.Fs.write("${dir}/${name}/image.png", square(side)?)?
+    }
+    on_disk(dir, [])?
+}
+
+test "two pictures of one name on two days are both kept, also when the first was not written yet" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = two_days(dir.path())?
+        d.s.paste_held([.File { path: "${dir.path()}/a/image.png" }])
+        let first = markdown.pictures_in("Today", d.s.today.page.page.text)
+        d.send(.Today(.Turn(-1)))
+        while d.s.work(0) {}
+        d.s.paste_held([.File { path: "${dir.path()}/b/image.png" }])
+        let second = markdown.pictures_in("Today", d.s.today.page.page.text)
+        finish(mut d)
+        assert first.len() == 1 && second.len() == 1
+        assert std.sys.Fs.read("${dir.path()}/${first[0]}")? == square(10)?
+        assert std.sys.Fs.read("${dir.path()}/${second[0]}")? == square(20)?
+    }
+}
+
+test "a.png and A.PNG of two folders, copied together, are both kept" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = two_days(dir.path())?
+        std.sys.Fs.rename("${dir.path()}/b/image.png", "${dir.path()}/b/IMAGE.PNG")?
+        d.s.paste_held([.File { path: "${dir.path()}/a/image.png" }, .File { path: "${dir.path()}/b/IMAGE.PNG" }])
+        let paths = markdown.pictures_in("Today", d.s.today.page.page.text)
+        finish(mut d)
+        assert paths.len() == 2
+        assert std.sys.Fs.read("${dir.path()}/${paths[0]}")? == square(10)?
+        assert std.sys.Fs.read("${dir.path()}/${paths[1]}")? == square(20)?
+    }
+}
+
+test "that a picture could not be saved is said until somebody read it" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        // The disk says no: a file stands where the folder has to be.
+        let d = on_disk(dir.path(), [("Today/Pictures", "a file")])?
+        d.s.paste_held([.Png(square(8)?)])
+        let path = markdown.pictures_in("Today", d.s.today.page.page.text)[0].clone()
+        finish(mut d)
+        assert state_of(d, path) == "could not be saved"
+        let said = d.s.note.clone()
+        assert said.starts_with("The picture 2") && said.ends_with(".png could not be saved")
+        // Twenty seconds later the picture is asked for again.
+        d.s.ask_again()
+        finish(mut d)
+        assert state_of(d, path) != "could not be saved" && d.s.note == said
+    }
+}
+
+test "that a picture could not be saved is said when the page was left in the meantime" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [("Today/Pictures", "a file")])?
+        d.s.paste_held([.Png(square(8)?)])
+        d.send(.Go(.Wiki))
+        finish(mut d)
+        assert d.s.place == Place.Wiki && d.s.note.ends_with(".png could not be saved")
+    }
+}
+
+test "a copied file that cannot be shown is kept, and its line says why it is a link" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.Fs.write("${dir.path()}/scan.jpg", std.bytes.of_str("a kind of JPEG that Blood does not know"))?
+        let d = on_disk(dir.path(), [])?
+        d.s.paste_held([.File { path: "${dir.path()}/scan.jpg" }])
+        finish(mut d)
+        assert std.sys.Fs.exists("${dir.path()}/Today/Pictures/scan.jpg")?
+        assert state_of(d, "Today/Pictures/scan.jpg") == "not a picture that can be shown" && d.s.note == ""
+    }
+}
+
+test "a name that is on the disk already gets a number, and the window lets go of the pictures of the page before" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all("${dir.path()}/Today/Pictures")?
+        std.sys.Fs.write("${dir.path()}/Today/Pictures/a.png", square(3)?)?
+        std.sys.Fs.write("${dir.path()}/a.png", square(4)?)?
+        let d = on_disk(dir.path(), [])?
+        d.s.paste_held([.File { path: "${dir.path()}/a.png" }])
+        finish(mut d)
+        assert state_of(d, "Today/Pictures/a-2.png") == "4 x 4"
+        assert std.sys.Fs.read("${dir.path()}/Today/Pictures/a.png")? == square(3)?
+        d.send(.Today(.Turn(-1)))
+        d.s.today.work()
+        d.s.gather()
+        assert d.s.wants.len() == 1 && d.s.wants[0] is .Free { image: _ }
+        // A late answer does not hang it up again.
+        d.s.hang(pictures.Told { path: "Today/Pictures/a-2.png", w: 1, h: 1, shown_w: 1, shown_h: 1, pixels: [0, 0, 0, 0] }, 0)
+        assert state_of(d, "Today/Pictures/a-2.png") == "not here"
+    }
+}
+
 /// The whole way from the key to the file. It asks the real clipboard, so like the live test of `desktop` it runs only when
 /// WORKSPACE_CLIPBOARD says that a PNG of 2 by 1 pixels lies there.
 test "live: Ctrl+V puts the picture of the clipboard on the page" {
