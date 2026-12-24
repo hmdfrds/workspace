@@ -13,9 +13,10 @@ pkg/
   settings/     the projects, and settings.json             /
   editor/       the area a page is written in               \
   look/         colours, letter sizes, buttons, notices      |  what the areas stand on
-  markdown/     the text of a page, its links and tags      /
+  markdown/     the text of a page, its links and tags      |
+  repo/         what is known about a project, as data      /
   files/        saving without losing what others wrote     \
-  repo/         what git knows about a project               |  the world outside
+  git/          asks the installed git about projects        |  the world outside
   opencode/     the server that runs the AI                 /
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only
