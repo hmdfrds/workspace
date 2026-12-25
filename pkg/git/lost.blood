@@ -1,0 +1,72 @@
+/// What became of words that a page took out of a file and that are not in there any more: the lines that they were, the lines that stand there now,
+/// and the commit that changed them (#94; docs/design/modules/wiki-proofs.md on the branch `records`). Tests: lost_tests.blood.
+namespace git
+
+/// More new lines than this are left out: a file that was written anew has no answer that is short [choice].
+priv const NEW: u64 = 8
+
+/// `sha`: the version in which the words were looked for. None: the page names no commit, git does not have it any more, or the words never stood
+/// there once.
+priv fn lost_words(env: Vec<str>, path: str, q: repo.Quote, file: str, sha: str, local: |i64| -> Option<std.time.DateTime>) -> Option<repo.Was> needs { std.sys.Process } {
+    if !repo.is_sha(q.sha) { return .None }
+    try {
+        let before = text_at(env, path, q.sha, file)?
+        let (from, to) = if repo.stands_in(before, q.words) is .Once { from, to } { (from, to) } else { return .None }
+        // Without the file all of them went.
+        let t = if text_at(env, path, sha, file)? != "" { turned(env, path, q.sha, sha, file, from, to)? } else { Turned { from, to } }
+        let was = repo.Was { lines: if t.from <= t.to { repo.lines_at(before, t.from, t.to) } else { [] }, new_from: t.new_from, new_to: t.new_to }
+        if changed_by(env, path, q, file, sha)? is .Some((commit, at)) { was.sha = commit; was.at = moment(at, local) }
+        .Some(was)
+    } catch { repo.Error { .. } => .None }
+}
+
+/// Empty: there is no such file, or it is too large.
+priv fn text_at(env: Vec<str>, path: str, sha: str, file: str) -> str needs { std.sys.Process } fails { repo.Error } { if texts_at(env, path, sha, [file.clone()])?.lookup(file) is .Some(.Text(t)) { t.clone() } else { "" } }
+
+/// Two ranges of lines, each empty when its first number is larger.
+priv struct Turned { from: u64 = 1, to: u64 = 0, new_from: u64 = 1, new_to: u64 = 0 }
+
+/// Which of the lines `from..to` of `old` are others in `new`, and what stands there now, as `git diff` sees it. A line that is still the same is
+/// not told as gone, even though the words as a whole are.
+priv fn turned(env: Vec<str>, path: str, old: str, new: str, file: str, from: u64, to: u64) -> Turned needs { std.sys.Process } fails { repo.Error } {
+    let t = Turned {}
+    for line in run(env, path, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", old.clone(), new.clone(), "--", file.clone()], 0)?.0.lines() {
+        if !line.starts_with("@@ -") { continue }
+        // "@@ -12,2 +12 @@": two lines from the 12th on went, and one came. "@@ -12,0 +13 @@": one came behind the 12th.
+        let words = [w.clone() for w in line.split(" ")]
+        if words.len() < 3 { continue }
+        let (a, n) = span_of(words[1])
+        let (c, m) = span_of(words[2])
+        if if n == 0 { a < from || a >= to } else { a > to || a + n <= from } { continue }
+        if n > 0 { if t.from > t.to { t.from = std.num.max(a, from) }; t.to = std.num.min(a + n - 1, to) }
+        if m > 0 { if t.new_from > t.new_to { t.new_from = c }; t.new_to = c + m - 1 }
+    }
+    if t.new_from <= t.new_to { t.new_to = std.num.min(t.new_to, t.new_from + NEW - 1) }
+    t
+}
+
+/// "-12,2" as 12 and 2, and "+12" as 12 and 1.
+priv fn span_of(words: str) -> (u64, u64) {
+    let cut = words.find(",") ?? words.len
+    (repo.to_number(words[1..cut]), if cut < words.len { repo.to_number(words[cut + 1..words.len]) } else { 1 })
+}
+
+/// The commit after which the words are gone, with its second. Of the main line alone (`--first-parent`), where each commit follows the one before
+/// it: so half of them can be left out with every look, and a file with 1,000 changes is read 10 times.
+priv fn changed_by(env: Vec<str>, path: str, q: repo.Quote, file: str, sha: str) -> Option<(str, i64)> needs { std.sys.Process } fails { repo.Error } {
+    let all: Vec<(str, i64)> = []
+    for line in run(env, path, ["log", "--first-parent", "--format=%H %ct", "${q.sha}..${sha}", "--", file.clone()], 0)?.0.lines() {
+        let cut = line.find(" ") ?? continue
+        all.push((line[0..cut].clone(), repo.to_number(line[cut + 1..line.len]).to_i64()))
+    }
+    if all.len() == 0 { return .None }
+    // The newest one stands first: after `gone` the words are not there, and after `there`, or before all of them, they are.
+    let (gone, there) = (0u64, all.len())
+    while there - gone > 1 {
+        let mid = (gone + there) / 2
+        if repo.stands_in(text_at(env, path, all[mid].0, file)?, q.words) is .Gone { gone = mid } else { there = mid }
+    }
+    // Where the commit of the page is not a part of the main line, the words may never have been in it.
+    if repo.stands_in(try { text_at(env, path, "${all[gone].0}^1", file)? } catch { repo.Error { .. } => "" }, q.words) is .Gone { return .None }
+    .Some((all[gone].0.clone(), all[gone].1))
+}
