@@ -10,7 +10,7 @@ Live progress is on the [milestones page](https://github.com/hmdfrds/tavern/mile
 | **Structure** | Every area in a package of its own (docs/STRUCTURE.md, #68). | Built |
 | **Pictures** | Pictures in tasks and pages (#40). | Built |
 | **Drawing** | Notes and arrows on the map, by the person and by the AI; they go with a file that moves (#36). | Built |
-| **Themes** | A second look that can be chosen (#43). | Later |
+| **Themes** | Dark, Light, and any other as a file; the words stay the same (#43). | Built |
 | **Work tools** | Jira, Bitbucket, Jenkins, Kubernetes, and plugins. | Later |
 | **Hardening** | Security, builds by a server, long trials with many AIs. | Last, as Firda decided on 2026-12-24 |
 

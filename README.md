@@ -45,12 +45,23 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Today/Pictures`, `Tasks/Pictures`, `Wiki/Pictures` | the pictures on the pages: `![](Pictures/name.png)` in a line of its own |
 | `Map/<project>.json` | the named parts of a project, written by the AI when it is asked to |
 | `Map/Notes.md` | notes and arrows on the map, a line each, by the person or by the AI |
-| `settings.json` | the folders of your projects, and up to where you saw their changes |
+| `Themes/<name>.json` | a theme of your own, see below |
+| `settings.json` | the folders of your projects, up to where you saw their changes, and the theme |
 | `chat.json`, `AGENTS.md`, `.opencode/agents/lead.md` | the conversation, and what the AI is told. Change the last two and the AI follows |
 
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
+- **Themes**: Settings has Dark and Light. A file `Themes/Paper.json` adds "Paper", at the latest 20 seconds later:
+
+  ```json
+  { "base": "light", "page": "#fdf6e3", "side": "#f3ead3", "active": "#e6dcc0", "accent": "#268bd2" }
+  ```
+
+  Names: `page`, `raised`, `side`, `active`, `line`, `quiet`, `soft`, `ink`, `accent`, `red`, `green`, `cyan`, `pink`, `yellow`.
+  What is missing is as in its `base`, `dark` or `light`. Words that would be hard to read get a stronger shade by themselves.
+  The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
+  A theme changes colours and never a word.
 - **Projects** are only read, with the installed `git`. It never fetches.
 - **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
-  on "Connect opencode". The AI may write tasks, wiki pages and the map, and asks before it writes on the page of a day.
+  on "Connect opencode". The AI may write tasks, wiki pages, the map and themes, and asks before it writes on the page of a day.

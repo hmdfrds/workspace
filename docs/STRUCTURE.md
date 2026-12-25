@@ -10,13 +10,13 @@ pkg/
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
-  settings/     the projects, and settings.json             /
+  settings/     the projects, the theme, settings.json      /
   git/          asks the installed git about projects       \
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   pictures/     picture files, and their pixels              |  and `map` reads files with `git`
   desktop/      the clipboard, and opening files            /
   editor/       the area a page is written in               \
-  look/         colours, letter sizes, buttons, notices      |
+  look/         themes, letter sizes, buttons, notices       |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
   talk/         the conversation with the AI, as data        |
   repo/         what is known about a project, as data       |
@@ -78,7 +78,7 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
 6. **Files by concept**, about 100 to 500 lines. The file named like the package holds `State`, `Msg` and `on` and is the
    one to read first. No `utils`, no `common`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.
-   `look` has none of its own: it is drawn in the tests of every area.
+   `look` has tests for its colours; the rest of it is drawn in the tests of every area.
 
 Where this comes from: Blood's own guide (`docs/guide/packages.md`, `docs/guide/style.md`, `docs/blood-style.md`, tag
 v0.0.21). Decided in issue #68.
