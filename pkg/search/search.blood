@@ -1,6 +1,6 @@
 /// Search: one field that finds everything while somebody types (issue #67). A plain scan over texts in memory, no
 /// index: see the timing test. It knows no other area: what there is to find comes from the program as `Doc`s, and a
-/// result is opened by its address, like a link. words.blood finds and marks words, results.blood draws.
+/// result is opened by its address, like a link. words.blood finds and marks words, tags.blood knows the tags, results.blood draws.
 /// Tests: search_tests.blood.
 namespace search
 
@@ -16,13 +16,15 @@ pub struct Doc {
     /// The title, and everything that is searched, in small letters: made once, not for every letter typed.
     head: str
     low: str
+    tags: Vec<str>
     /// "20261224163012": the newer one is the greater.
     when: str
 }
 
 /// `name` is searched too, but not shown.
 pub fn Doc.of(address: str, symbol: str, what: str, title: str, name: str, text: str, when: str) -> Doc {
-    Doc { address: address.clone(), symbol: symbol.clone(), what: what.clone(), title: title.clone(), text: text.clone(), head: std.text.lower(title), low: std.text.lower("${name}\n${text}"), when: when.clone() }
+    let all = "${name}\n${text}"
+    Doc { address: address.clone(), symbol: symbol.clone(), what: what.clone(), title: title.clone(), text: text.clone(), head: std.text.lower(title), low: std.text.lower(all), tags: markdown.tags_in(all), when: when.clone() }
 }
 
 pub struct State {
@@ -34,7 +36,8 @@ pub struct State {
     /// What was read from the disk last.
     read: Vec<Doc> = []
     query: str = ""
-    /// Both together, the newest first, and what of it matches, the best first, as places in `docs`.
+    /// Both together, the newest first, and behind them each tag, the most used first (tags.blood). What of it matches stands in
+    /// `hits`, the best first, as places in `docs`.
     docs: Vec<Doc> = []
     hits: Vec<u64> = []
     chosen: u64 = 0
@@ -47,6 +50,8 @@ pub struct State {
     /// Files that are not in the search, and why.
     odd: Vec<str> = []
     bad: Vec<str> = []
+    /// The new name for the open tag, while somebody writes it.
+    naming: Option<str> = .None
 }
 
 pub enum Msg {
@@ -57,6 +62,8 @@ pub enum Msg {
     Files { round: u64, docs: Vec<Doc>, odd: Vec<str>, bad: Vec<str> }
     /// Searches for these words.
     For { query: str }
+    /// A tag has another name in all files now.
+    Renamed { old: str, new: str }
     // What somebody did.
     Typed { query: str }
     /// Up or down, with `fit` results on the screen.
@@ -65,12 +72,19 @@ pub enum Msg {
     Enter
     Pick { at: u64 }
     Back
+    /// Another name for the open tag: begin, write, do it, leave it.
+    Rename
+    Name { text: str }
+    Give
+    Leave
 }
 
 pub enum Out {
     /// Read all pages, and answer with `Msg.Files`.
     Read { round: u64 }
     Open { address: str }
+    /// Give this tag another name in all files, and say `Msg.Renamed`.
+    Rename { old: str, new: str }
     /// To where one was before.
     Back
 }
@@ -82,14 +96,16 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
     match move msg {
         .Start => {
             s.query = ""
-            s.round += 1
-            s.reading = true
-            s.gather()
+            s.naming = .None
             cmds.focus(s.field_id())
-            return .Some(.Read { round: s.round })
+            return .Some(s.read_again())
         }
-        .Typed { query } => { s.query = query; s.find() }
-        .For { query } => { s.query = query; s.find() }
+        .Typed { query } => { s.query = query; s.naming = .None; s.find() }
+        .For { query } => { s.query = query; s.naming = .None; s.find() }
+        .Renamed { old, new } => {
+            if std.text.lower(s.query.trim()) == std.text.lower(old) { s.query = new }
+            return .Some(s.read_again())
+        }
         .Files { round, docs, odd, bad } => {
             if round != s.round { return .None }
             // Whoever already chose a result keeps it when more arrive.
@@ -122,10 +138,37 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             // Enter must open something that can be seen.
             if s.hits.len() > 0 { s.chosen = std.num.clamp(s.chosen, s.first, std.num.min(s.first + fit, s.hits.len()) - 1) }
         }
-        .Enter => if s.chosen < s.hits.len() { return .Some(.Open { address: s.docs[s.hits[s.chosen]].address.clone() }) }
-        .Pick { at } => if at < s.hits.len() { return .Some(.Open { address: s.docs[s.hits[at]].address.clone() }) }
+        .Enter => return s.take(s.chosen, mut cmds)
+        .Pick { at } => return s.take(at, mut cmds)
         .Back => return .Some(.Back)
+        .Rename => { s.naming = .Some(s.tag()); cmds.focus(s.name_id()) }
+        .Name { text } => s.naming = .Some(text)
+        .Give => if s.new_name() is .Some(new) {
+            let old = s.tag()
+            s.naming = .None
+            cmds.focus(s.field_id())
+            return .Some(.Rename { old, new })
+        }
+        .Leave => { s.naming = .None; cmds.focus(s.field_id()) }
     }
+    .None
+}
+
+priv fn State.read_again(mut s: State) -> Out {
+    s.round += 1
+    s.reading = true
+    s.gather()
+    .Read { round: s.round }
+}
+
+/// Opens a result. A tag is searched for.
+priv fn State.take(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    if at >= s.hits.len() { return .None }
+    let d = s.docs[s.hits[at]].clone()
+    if !d.is_tag() { return .Some(.Open { address: d.address.clone() }) }
+    s.query = d.title.clone()
+    s.find()
+    cmds.focus(s.field_id())
     .None
 }
 
@@ -134,6 +177,7 @@ priv fn State.gather(mut s: State) {
     s.docs = s.mine.clone()
     for d in s.read { if !s.newer.contains(d.address) { s.docs.push(d.clone()) } }
     s.docs.sort_by(|a, b| b.when.cmp(a.when))
+    for t in tags_of(s.docs) { s.docs.push(t.clone()) }
     s.find()
 }
 
@@ -142,15 +186,19 @@ priv fn State.gather(mut s: State) {
 priv fn State.find(mut s: State) {
     let words = words_of(s.query)
     let all: Vec<u64> = []
+    let part = s.part()
+    if part != "" { for ix in 0..s.docs.len() { if s.docs[ix].is_tag() && s.docs[ix].address.starts_with(part) { all.push(ix) } }; words = [] }
     let some: Vec<u64> = []
     let none: Vec<u64> = []
     if words.len() > 0 {
+        // "#12", and "#include" in a block of code, are no tags and are searched as they are.
+        let tags = [s.begins(w) for w in words]
         for ix in 0..s.docs.len() {
             let every = true
-            for w in words { if !has(s.docs[ix].low, w) { every = false; break } }
+            for w in 0..words.len() { if !s.docs[ix].has(words[w], tags[w]) { every = false; break } }
             if !every { continue }
             let in_title = 0u64
-            for w in words { if has(s.docs[ix].head, w) { in_title += 1 } }
+            for w in words { if s.docs[ix].head.contains(w) { in_title += 1 } }
             if in_title == words.len() { all.push(ix) } else if in_title > 0 { some.push(ix) } else { none.push(ix) }
         }
     }

@@ -49,6 +49,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `settings.json` | the folders of your projects, up to where you saw their changes, and the theme |
 | `chat.json`, `AGENTS.md`, `.opencode/agents/lead.md` | the conversation, and what the AI is told. Change the last two and the AI follows |
 
+- **Tags**: a word like `#login` on a page, in a task, in the wiki or in a note on the map. A click on it shows everything that has
+  it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
 - **Themes**: Settings has Dark and Light. A file `Themes/Paper.json` adds "Paper", at the latest 20 seconds later:
 
