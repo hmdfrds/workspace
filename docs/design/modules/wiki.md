@@ -16,13 +16,14 @@ Nothing of this is built into the program. The diagrams were tried in a program 
 
 ## 0. What the person decided after the rounds (2026-12-25)
 
-This part wins where it says something else than the parts below. Nothing of it is built in the app yet.
+This part wins where it says something else than the parts below. What is built already is ticked in #94.
 
 1. **"yes sure you can build it".** The wiki is built, beginning with drawn pages (section 8, step 1).
 2. **The proof is a small icon behind its sentence.** "how about the proof is just like float? like maybe icon to that sentense so it doesn't clutter the wiki", "the float icon we can click and maybe a window come out". So: a faint icon; a click opens a small window that floats beside the sentence and shows the code. When the words are gone from the code, only the icon has another colour. This replaces "It is not a new sign" and "Nothing opens inside the page" in section 2.
 3. **Diagrams must not be limited.** "is it possible to also add colors? like maybe picture? or stuff? like we don't want something that limited", "can agents do like draw io? or more than that?", "something that ai agents can modify really really easy. like fast and easy to use. and the diagram and visual is really really helpful". Two kinds of Mermaid are not enough. This replaces "Two kinds" and "Mermaid, not a form of our own" in section 4.
-   **The direction, being tried and not proven: a board.** Each box holds something real: a picture, code, a table of the database, a note, an icon, or a smaller board to zoom into. Colours, groups, arrows with something flowing along them, places set by hand, scenes ("now", "with a cache", "when it fails") that glide. It is one small text file in the notation of D2, drawn by our own renderer. The window watches the file, so one line changed by an AI moves the picture at once. The trial is the branch `trial-board`.
-4. **History: open.** "should we use like sqlite? idk. what is your thoughts?" Recommended: git, because pages stay text files, each line has its history, and there is no second copy. No clear yes yet (#17).
+   **Decided: a board.** "i think it look good", after the trial `docs/design/trials/wiki-board`. Each box holds something real: a picture, code, a table of the database, a note, an icon, or a smaller board to zoom into. Colours, groups, arrows with something flowing along them, places set by hand, scenes ("now", "with a cache", "when it fails") that glide. It is one small text file in the notation of D2, drawn by our own renderer. The window watches the file, so one line changed by an AI moves the picture at once. The trial is the branch `trial-board`.
+4. **History: git.** "yes sure you can use git". Pages stay text files, each line has its history, and there is no second copy; the program does all of it, nobody types a git command (#17).
+5. **All of it is built.** "ok then let's finish all of this". The order and what is done stand in the first text of #94.
 
 ## 1. The one idea
 
