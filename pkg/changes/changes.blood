@@ -1,6 +1,7 @@
 /// Changes: what happened in all projects together, as git tells it (`repo`), the newest first. One entry is one thing
 /// that happened; an opened one shows its files by folder, and a file its changed lines. Here is what it knows and how it
-/// answers; rows.blood puts the answers of all projects into one list, list.blood, menu.blood and entry.blood draw.
+/// answers; rows.blood puts the answers of all projects into one list, list.blood, must.blood, menu.blood and entry.blood
+/// draw.
 /// Tests: changes_tests.blood, and seen_tests.blood for what counts as seen.
 namespace changes
 
@@ -21,7 +22,16 @@ pub enum Wanted {
 pub enum Menu { None, Time, Person, Branch, Old, New }
 
 /// One entry on the screen: what belongs together, as places in `State.stories`. `key` is the issue they all name.
-pub struct Row { sha: str, parts: Vec<(u64, u64)>, at: i64, key: str = "" }
+pub struct Row {
+    sha: str
+    parts: Vec<(u64, u64)>
+    at: i64
+    key: str = ""
+    /// Only when something of it has to be read: "Database, Tests", why, and the projects it is in.
+    areas: str = ""
+    reason: str = ""
+    place: str = ""
+}
 
 /// One commit or merge of the opened entry.
 pub struct Part {
@@ -33,6 +43,9 @@ pub struct Part {
     /// Its commits are listed.
     all: bool = false
     files: Vec<repo.File> = []
+    /// What has to be read, and why nobody could look for it.
+    musts: Vec<repo.Must> = []
+    blind: str = ""
     wrong: str = ""
 }
 
@@ -64,6 +77,14 @@ pub struct State {
     /// By commit. A commit never changes, so this is never asked twice.
     sizes: std.Map<str, repo.Size> = std.Map.new<str, repo.Size>()
     sizing: bool = false
+    /// By commit too, only those with something that has to be read; `must` has the rows they are in, and belongs to
+    /// `rows` (`find_musts`).
+    musts: std.Map<str, Vec<repo.Must>> = std.Map.new<str, Vec<repo.Must>>()
+    must: Vec<u64> = []
+    /// Commits in which nobody could look, and why; `missed` of them are in the list.
+    blind: std.Map<str, str> = std.Map.new<str, str>()
+    missed: u64 = 0
+    missed_why: str = ""
     /// The chosen row, by its commit, and how far the list is scrolled.
     at: str = ""
     top: f32 = 0.0
@@ -102,6 +123,8 @@ pub enum Msg {
     Spot { at: Line, top: f32 }
     Commits { part: u64 }
     File { part: u64, file: u64 }
+    /// From what has to be read to the lines of that file.
+    Go { part: u64, file: u64 }
     /// From the opened entry to the list.
     Back
     /// The buttons that lead out of here.
@@ -170,6 +193,7 @@ pub fn State.forget(mut s: State) {
 priv fn State.ask_again(mut s: State) {
     s.stories = []
     s.rows = []
+    s.find_musts()
     s.top = 0.0
     s.at = ""
     s.waiting = 0
@@ -179,7 +203,15 @@ priv fn State.ask_again(mut s: State) {
 /// Answers. Nothing here waits: what git has to be asked is put into `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move msg {
-        .Here => { s.wanted = .Here; s.menu = .None; cmds.after(std.time.millis(20), .Drawn) }
+        .Here => {
+            s.wanted = .Here
+            s.menu = .None
+            // Whoever comes back may have better luck.
+            for sha in s.blind.keys() { s.sizes.remove(sha) }
+            s.blind = std.Map.new<str, str>()
+            s.find_musts()
+            cmds.after(std.time.millis(20), .Drawn)
+        }
         .Elsewhere(wanted) => { s.wanted = wanted; s.due = wanted == Wanted.Projects; s.menu = .None }
         .Drawn => s.take_keys(mut cmds)
         .Git(answer) => return s.take_in(move answer)
@@ -211,15 +243,16 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Commits { part } => { if part < s.opened.len() { s.opened[part].all = !s.opened[part].all }; s.spot = .Commits { part }; s.take_keys(mut cmds) }
         .File { part, file } => {
             if part >= s.opened.len() || file >= s.opened[part].files.len() { return .None }
-            s.spot = .File { part, file }
-            s.lines = []
-            s.note = ""
             s.take_keys(mut cmds)
-            if s.file is .Some(x) && x == (part, file) { s.file = .None; s.reading = false; return .None }
-            s.file = .Some((part, file))
-            s.reading = true
-            let p = s.opened[part]
-            s.jobs.push(.Lines { path: p.path.clone(), sha: p.entry.sha.clone(), file: p.files[file].path.clone(), old: p.files[file].old.clone() })
+            if s.file is .Some(x) && x == (part, file) { s.close_file(); s.spot = .File { part, file } } else { s.open_file(part, file) }
+        }
+        .Go { part, file } => {
+            if part >= s.opened.len() || file >= s.opened[part].files.len() { return .None }
+            s.take_keys(mut cmds)
+            if !(s.file is .Some(x) && x == (part, file)) { s.open_file(part, file) }
+            s.spot = .File { part, file }
+            // Nothing above an open file depends on how wide the window is.
+            for x in s.layout(1_000) { if x.line == s.spot { s.down = x.y; break } }
         }
         .Back => { s.opened = []; s.take_keys(mut cmds) }
         .Settings => return .Some(.Settings)
@@ -227,6 +260,22 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Map => return .Some(.Map { only: [Only { path: p.path.clone(), sha: p.entry.sha.clone() } for p in s.opened if !p.entry.cut], title: s.newest().title.clone() })
     }
     .None
+}
+
+priv fn State.open_file(mut s: State, part: u64, file: u64) {
+    s.close_file()
+    s.spot = .File { part, file }
+    s.file = .Some((part, file))
+    s.reading = true
+    let p = s.opened[part]
+    s.jobs.push(.Lines { path: p.path.clone(), sha: p.entry.sha.clone(), file: p.files[file].path.clone(), old: p.files[file].old.clone() })
+}
+
+priv fn State.close_file(mut s: State) {
+    s.file = .None
+    s.reading = false
+    s.lines = []
+    s.note = ""
 }
 
 /// Gives the keys to the list or the opened entry. On the map they belong to the map, which takes them itself.
@@ -268,17 +317,24 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
             let found = s.found
             s.works.sort_by(|a, b| order(found, a.path).cmp(order(found, b.path)))
         }
-        .Sizes { shas, sizes } => {
-            for ix in 0..shas.len() { s.sizes.insert(shas[ix].clone(), sizes[ix]) }
+        .Sizes { shas, sizes, musts, blind } => {
+            for ix in 0..shas.len() {
+                s.sizes.insert(shas[ix].clone(), sizes[ix])
+                if musts[ix].len() > 0 { s.musts.insert(shas[ix].clone(), musts[ix].clone()) }
+            }
+            for b in blind { s.blind.insert(b.sha.clone(), b.why.clone()) }
+            s.find_musts()
             s.sizing = false
             s.measure()
         }
-        .Files { sha, commits, files, wrong } => {
+        .Files { sha, commits, files, musts, blind, wrong } => {
             let .Some(p) = s.opened.find_index(|x| x.entry.sha == sha) else { return .None }
             files.sort_by(|a, b| folder_of(a.path).cmp(folder_of(b.path)))
             s.opened[p].all = commits.len() <= 5
             s.opened[p].commits = commits
             s.opened[p].files = files
+            s.opened[p].musts = musts
+            s.opened[p].blind = blind
             s.opened[p].wrong = wrong
             s.opened[p].ready = true
         }
@@ -369,10 +425,7 @@ priv fn State.open(mut s: State, row: u64) {
     s.opened = parts
     s.spot = .Note
     s.down = 0.0
-    s.file = .None
-    s.lines = []
-    s.note = ""
-    s.reading = false
+    s.close_file()
 }
 
 pub fn State.list_id(s: State) -> ui.Id { s.home.child("changes").child("main").child("list") }

@@ -61,6 +61,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
   A theme changes colours and never a word.
 - **Projects** are only read, with the installed `git`. It never fetches.
+- **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
+  off tests stands above the list in Changes, and says why at the top when it is opened. Fixed rules decide that
+  (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such part.
 - **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
