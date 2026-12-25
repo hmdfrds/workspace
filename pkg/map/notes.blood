@@ -1,0 +1,249 @@
+/// Notes and arrows on the map, written by the person or by an AI (issue #36). They lie in one Markdown file, `Map/Notes.md`,
+/// a line each, and name their places as links to the map do:
+///
+///     - library-ui/src/app/login: Rewrite this before the release
+///     - library-ui/src/app/login -> library-backend/Sessions: sends the token (AI)
+///
+/// The file may change at any time. So one that was read before is never written: `work` reads it again and changes the one
+/// line that is meant. A place gets its new name in there once a commit has moved it; until then the note is only shown
+/// where the file went, for the move may be taken back. moves.blood says where things went, cards.blood draws the notes.
+/// Tests: notes_tests.blood.
+namespace map
+
+/// `raw` is the whole line, by which it is found again. `to` is empty for a note, and names the other end of an arrow.
+@derive(Eq)
+pub struct Note { raw: str, from: str, to: str = "", text: str = "", ai: bool = false }
+
+/// What the next click on the map means. Esc leads back to `Hand` from everywhere, and dragging moves the map with every one.
+@derive(Eq)
+pub enum Tool {
+    /// Closer, and into a file.
+    Hand
+    Note
+    From
+    To { from: str }
+    /// Words are written, for a new line (`was` is empty) or instead of an old one. A click ends that.
+    Write { from: str, to: str, was: str, text: str, ai: bool }
+}
+
+/// A line of the file becomes another one. Without `was` it is new, without `line` the old one goes.
+/// `moved`: only its place has a new name. When somebody took the old line away, it stays away.
+pub struct Edit { was: str = "", line: str = "", moved: bool = false }
+
+/// Where a note stands: its box, or the one around it when nothing is left of it. `to` is the other end of an arrow.
+@derive(Copy)
+pub struct Stand { from: Option<Spot>, to: Option<Spot> = Option<Spot>.None }
+
+priv const BY_AI: str = "(AI)"
+/// The same letters as the last words of a person.
+priv const NOT_BY_AI: str = "\\(AI)"
+
+fn State.notes_path(s: State) -> str { "${s.folder}/Map/Notes.md" }
+
+/// All notes of a page. Other lines mean nothing here, and stay.
+pub fn notes_of(page: str) -> Vec<Note> {
+    let all: Vec<Note> = []
+    for line in page.lines() { if note_in(line) is .Some(x) { all.push(x.clone()) } }
+    all
+}
+
+priv fn note_in(raw: str) -> Option<Note> {
+    // Editors of Windows may put a mark before the first line.
+    let line = (if raw.starts_with("\u{feff}") { raw[3..raw.len] } else { raw }).trim()
+    if !line.starts_with("- ") { return .None }
+    let at = std.text.find(line, ": ") ?? (if line.ends_with(":") { line.len - 1 } else { return .None })
+    let places = line[2..at]
+    let mid = std.text.find(places, " -> ") ?? places.len
+    let from = places[0..mid].trim().clone()
+    let to = if mid < places.len { places[mid + 4..places.len].trim().clone() } else { "" }
+    let text = line[at + 1..line.len].trim().clone()
+    let person = text.ends_with(NOT_BY_AI)
+    let ai = !person && text.ends_with(BY_AI)
+    if ai { text = text[0..text.len - BY_AI.len].trim().clone() }
+    if person { text = "${text[0..text.len - NOT_BY_AI.len]}${BY_AI}" }
+    if from == "" || (to == "" && text == "") { return .None }
+    .Some(Note { raw: raw.clone(), from, to, text, ai })
+}
+
+priv fn line_of(from: str, to: str, text: str, ai: bool) -> str {
+    let words = std.text.join([w.clone() for w in text.replace("\n", " ").split(" ") if w != ""], " ")
+    if to == "" && words == "" { return "" }
+    if !ai && words.ends_with(BY_AI) { words = "${words[0..words.len - BY_AI.len]}${NOT_BY_AI}" }
+    "- ${from}${if to != "" { " -> ${to}" } else { "" }}: ${words}${if ai { " ${BY_AI}" } else { "" }}".trim().clone()
+}
+
+/// The page after an edit. When the old line is gone meanwhile, new words are written again rather than lost.
+priv fn edited(page: str, e: Edit) -> str {
+    let rows = [x.clone() for x in page.lines()]
+    match rows.find_index(|x| e.was != "" && x == e.was) {
+        .Some(ix) => if e.line == "" { let _ = rows.try_remove(ix) } else { rows[ix] = e.line.clone() }
+        .None => if e.line != "" && !e.moved {
+            if rows.len() == 0 { rows.push("# Notes on the map"); rows.push("") }
+            rows.push(e.line.clone())
+        }
+    }
+    if rows.len() == 0 { "" } else { "${std.text.join(rows, "\n")}\n" }
+}
+
+fn State.edit(mut s: State, e: Edit) { s.change([e.clone()]) }
+
+priv fn State.change(mut s: State, edits: Vec<Edit>) {
+    let page = s.page.clone()
+    for e in edits { page = edited(page, e); s.edits.push(e.clone()) }
+    s.take_page(page)
+}
+
+fn State.take_page(mut s: State, page: str) {
+    if page == s.page { return }
+    s.page = page.clone()
+    s.notes = notes_of(page)
+    s.settle_notes()
+}
+
+/// Reads the notes as they are on the disk now. What could not be saved before is tried again.
+pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
+    if s.edits.len() > 0 { s.stuck = false; return }
+    try { s.take_page(on_disk(s.notes_path())?) } catch { std.sys.IoError { .. } => {} }
+}
+
+/// The program ends: what is being written is kept, and what could not be saved is tried once more.
+pub fn State.close(mut s: State) needs { std.sys.Fs } {
+    s.put()
+    s.stuck = false
+    let _ = s.work()
+}
+
+/// Writes what was changed. True when something on the screen may be different.
+pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.edits.len() == 0 || s.stuck { return false }
+    let path = s.notes_path()
+    try {
+        let there = on_disk(path)?
+        let page = there.clone()
+        for e in s.edits { page = edited(page, e) }
+        std.sys.Fs.make_dir_all("${s.folder}/Map/Deleted")?
+        // Nothing is ever erased.
+        let gone = [e.was.clone() for e in s.edits if e.line == "" && there.contains(e.was)]
+        if gone.len() > 0 {
+            let bin = "${s.folder}/Map/Deleted/Notes.md"
+            let old = on_disk(bin)?
+            let _ = files.save(bin, old, "${old}${std.text.join(gone, "\n")}\n")?
+        }
+        s.saved = look.Notice { note: files.aside_note(files.save(path, there, page)?) }
+        s.edits = []
+        s.take_page(page)
+    } catch { std.sys.IoError { .. } => { s.stuck = true; s.saved = look.Notice { trouble: "The notes on the map could not be saved: ${path}" } } }
+    true
+}
+
+/// Letters that are not UTF-8 are shown as a sign for that. When the file is written then, `files.save` keeps the old one.
+priv fn on_disk(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return "" }
+    files.held(path)? ?? std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of()).replace("\r\n", "\n")
+}
+
+/// Takes a tool into the hand, or the words of an old note. What was being written is kept first.
+fn State.take(mut s: State, move tool: Tool, mut cmds: ui.Cmds<Msg>) {
+    s.put()
+    s.tool = tool
+    if s.tool is .Write { .. } { cmds.after(std.time.millis(20), .Writing) } else { cmds.focus(s.ground_id()) }
+}
+
+/// A click on the map, when something is in the hand. False when the hand is empty, and the click means what it always does.
+fn State.mark_here(mut s: State, spot: Option<Spot>, mut cmds: ui.Cmds<Msg>) -> bool {
+    match s.tool.clone() {
+        .Hand => return false
+        .Write { .. } => s.take(.Hand, mut cmds)
+        .Note => if spot is .Some(x) { s.take(.Write { from: s.address(x), to: "", was: "", text: "", ai: false }, mut cmds) }
+        .From => if spot is .Some(x) { s.tool = .To { from: s.address(x) } }
+        .To { from } => if spot is .Some(x) {
+            let to = s.address(x)
+            if to != from { s.take(.Write { from, to, was: "", text: "", ai: false }, mut cmds) }
+        }
+    }
+    true
+}
+
+/// Keeps the words that are being written. Without any, an old note goes; an arrow may stand without words.
+pub fn State.put(mut s: State) {
+    let .Write { from, to, was, text, ai } = s.tool.clone() else { return }
+    s.tool = .Hand
+    let line = line_of(from, to, text, ai)
+    // Without a new word the line stays as it was written, whoever did that.
+    let same = if note_in(was) is .Some(n) { line_of(n.from, n.to, n.text, n.ai) == line } else { line == "" }
+    if !same { s.edit(Edit { was, line }) }
+}
+
+/// Takes the note away that is being written.
+fn State.drop_note(mut s: State) {
+    let .Write { was, .. } = s.tool.clone() else { return }
+    s.tool = .Hand
+    if was != "" { s.edit(Edit { was }) }
+}
+
+/// The name of a place, as links to the map write it.
+fn State.address(s: State, spot: Spot) -> str {
+    let g = s.grounds[spot.ground]
+    let b = g.boxes[spot.box]
+    if spot.box == 0 { g.project.name.clone() } else { written(g.project.name, if b.path != "" { b.path } else { b.name }) }
+}
+
+/// The signs that part a line are written as in a link, and `State.within` reads them so.
+priv fn written(project: str, place: str) -> str { "${project}/${place.replace("%", "%25").replace(": ", "%3A ").replace(" -> ", " -%3E ")}" }
+
+/// Looks where the notes stand, after every change of the notes or of the projects. Where a file or a folder is gone, git is
+/// asked for its new name, once for every commit that is checked out.
+fn State.settle_notes(mut s: State) {
+    s.stands = [Stand { from: s.spot_of(n.from), to: if n.to == "" { .None } else { s.spot_of(n.to) } } for n in s.notes]
+    for n in s.notes.clone() { for address in [n.from.clone(), n.to.clone()] {
+        let .Some((ix, rest)) = s.within(address) else { continue }
+        let g = s.grounds[ix]
+        if rest == "" || g.wrong != "" || holds_path(g, rest) || moved_now(g, rest) != "" { continue }
+        let question = "gone ${g.project.store} ${g.stamp[0..std.text.find(g.stamp, "\n") ?? 0]} ${rest}"
+        if s.asked.contains(question) { continue }
+        s.asked.insert(question, true)
+        s.jobs.push(.Gone { project: g.project.clone(), path: rest })
+    } }
+}
+
+/// The box a note is about, or the one around it, or the project when nothing is left of it.
+fn State.spot_of(s: State, address: str) -> Option<Spot> {
+    let .Some((ix, rest)) = s.within(address) else { return .None }
+    let g = s.grounds[ix]
+    let now = if rest == "" || holds_path(g, rest) { "" } else { moved_now(g, rest) }
+    if now != "" && s.find(written(g.project.name, now)) is .Some(spot) { return .Some(spot) }
+    if s.find(address) is .Some(spot) { .Some(spot) } else { .Some(Spot { ground: ix, box: 0 }) }
+}
+
+/// A file, a folder or a part with this name is there.
+priv fn holds_path(g: Ground, path: str) -> bool {
+    let below = "${path}/"
+    let low = path.lower()
+    g.at.contains(path) || g.boxes.any(|b| b.path.starts_with(below) || (b.kind == Kind.Part && b.name.lower() == low))
+}
+
+/// A commit has moved what was `old` in a project: it is `new` now, and the notes say so from now on. Without a new name
+/// they keep the old one, which may belong to another branch or to a file that is still to come.
+fn State.follow(mut s: State, project: str, old: str, new: str) {
+    if new == "" { return }
+    let now = written(project, new)
+    let edits: Vec<Edit> = []
+    for n in s.notes {
+        let (a, b) = (s.names(n.from, project, old), s.names(n.to, project, old))
+        if a || b { edits.push(Edit { was: n.raw.clone(), line: line_of(if a { now } else { n.from }, if b { now } else { n.to }, n.text, n.ai), moved: true }) }
+    }
+    // The one that is being written goes along.
+    match s.tool.clone() {
+        .To { from } => if s.names(from, project, old) { s.tool = .To { from: now.clone() } }
+        .Write { from, to, was, text, ai } => {
+            let line = match edits.find_index(|e| e.was == was) { .Some(ix) => edits[ix].line.clone(), .None => was }
+            s.tool = .Write { from: if s.names(from, project, old) { now.clone() } else { from }, to: if s.names(to, project, old) { now.clone() } else { to }, was: line, text, ai }
+        }
+        _ => {}
+    }
+    s.change(edits)
+}
+
+priv fn State.names(s: State, address: str, project: str, path: str) -> bool {
+    s.within(address) is .Some((ix, rest)) && rest == path && s.grounds[ix].project.name == project
+}

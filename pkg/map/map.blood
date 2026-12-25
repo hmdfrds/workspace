@@ -3,7 +3,8 @@
 /// by Changes (the same question, the same menus) and is coloured here. Here is what the map knows and how it answers.
 /// ground.blood reads a project, boxes.blood says which box lies in which, place.blood where it stands; view.blood says
 /// what of it is on the screen, marks.blood what changed in it, find.blood leads to it by its name; uses.blood reads which
-/// file uses which, lines.blood shows it; draw.blood, paint.blood, keys.blood and file.blood are the screen.
+/// file uses which, lines.blood shows it; notes.blood keeps what people and AIs write on the map, moves.blood finds what it
+/// is about when that was moved; draw.blood, cards.blood, paint.blood, keys.blood and file.blood are the screen.
 /// Tests: map_tests.blood.
 namespace map
 
@@ -35,12 +36,23 @@ pub struct State {
     grab: Option<(f32, f32)> = .None
     moved: bool = false
     over: Option<Spot> = .None
+    /// The card under the mouse, by its number in `cards_of`.
+    near: Option<u64> = .None
     /// The box whose lines are shown, and they (`State.settle_lines`). `rest` counts the boxes the mouse came over, `rested` is
     /// the one it stayed on.
     joined: Option<Spot> = .None
     lines: Vec<Line> = []
     rest: u64 = 0
     rested: u64 = 0
+    /// `Map/Notes.md` as it is shown, what is on it, and what is still to be written into it (notes.blood). `saved` says how
+    /// that went; after a failure `stuck` waits for the next `refresh`.
+    page: str = ""
+    notes: Vec<Note> = []
+    stands: Vec<Stand> = []
+    edits: Vec<Edit> = []
+    saved: look.Notice = look.Notice {}
+    stuck: bool = false
+    tool: Tool = Tool.Hand
     /// The box that the last flight went to.
     target: Option<Spot> = .None
     /// The box that the keys have chosen.
@@ -61,6 +73,7 @@ pub enum Msg {
     /// From outside: what `do_job` has read.
     Ground { turn: u64, ground: Ground }
     Uses { store: str, uses: Uses }
+    Gone { project: str, old: str, new: str }
     Touched { files: Vec<(str, Vec<repo.File>)> }
     Lines { path: str, file: str, lines: Vec<repo.Line>, note: str }
     /// From outside: a link of the AI, below `Map/`, and a change of Changes that is shown alone.
@@ -69,13 +82,22 @@ pub enum Msg {
     /// From the mouse and the keys.
     Grab { x: f32, y: f32 }
     Pull { view: View, x: f32, y: f32 }
-    Let { spot: Option<Spot> }
+    Let { spot: Option<Spot>, note: Option<Note> }
     Look(View)
     Over(Option<Spot>)
+    Near { card: Option<u64>, spot: Option<Spot> }
     Rest { count: u64 }
     Go(Spot)
+    /// Enter on the box that the keys have chosen: the same as a click on it.
+    Enter(Spot)
     All
     Choose(Spot)
+    /// Notes and arrows: something for the hand, the words of the note, and the end of it.
+    Take(Tool)
+    Writing
+    Words(str)
+    Put
+    DropNote
     Step { flight: u64 }
     Scroll { top: f32 }
     Back
@@ -114,6 +136,7 @@ pub fn State.read(mut s: State, c: changes.State) {
     let before = s.stores()
     s.grounds.retain(|g| shown.any(|p| p.store == g.project.store))
     s.renumber(before)
+    s.settle_notes()
     for ix in 0..shown.len() { s.jobs.push(.Ground { turn: c.turn, project: shown[ix].clone(), home: s.folder.clone(), area: frame_of(ix, shown.len()) }) }
 }
 
@@ -192,6 +215,7 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
                 s.renumber(before)
             }
             s.mark(c)
+            s.settle_notes()
             if s.later != "" && s.grounds.len() >= expected(c) { let address = s.later.clone(); s.later = ""; s.lead(address, c, mut cmds) }
         }
         .Uses { store, uses } => {
@@ -205,8 +229,9 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
             if f.path != file || s.grounds[f.spot.ground].project.path != path { return .None }
             s.file = .Some(Opened { spot: f.spot, path: file, lines, note, reading: false })
         }
-        .Show { address } => { s.said = look.Notice {}; if s.grounds.len() == 0 { s.later = address } else { s.lead(address, c, mut cmds) } }
+        .Show { address } => { s.put(); s.said = look.Notice {}; if s.grounds.len() == 0 { s.later = address } else { s.lead(address, c, mut cmds) } }
         .Only { only, title } => {
+            s.put()
             s.title = title
             s.file = .None
             s.view = whole()
@@ -216,23 +241,30 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
         }
         .Grab { x, y } => { s.grab = .Some((x, y)); s.moved = false; s.flight += 1 }
         .Pull { view, x, y } => { s.grab = .Some((x, y)); s.moved = true; s.view = view; s.over = .None }
-        .Let { spot } => {
-            let click = !s.moved && s.grab is .Some(_)
+        .Let { spot, note } => {
+            let (click, pulled) = (!s.moved && s.grab is .Some(_), s.moved)
             s.grab = .None
             s.moved = false
-            if click && spot is .Some(x) { s.go(x, c, mut cmds) }
+            if click && note is .Some(n) && (s.tool == Tool.Hand || s.tool is .Write { .. }) { s.take(.Write { from: n.from.clone(), to: n.to.clone(), was: n.raw.clone(), text: n.text.clone(), ai: n.ai }, mut cmds) }
+            else if click && !s.mark_here(spot, mut cmds) && spot is .Some(x) { s.go(x, c, mut cmds) }
+            // The map took the keys when it was pulled.
+            if pulled && s.tool is .Write { .. } { cmds.focus(s.field_id()) }
         }
         .Look(view) => { s.flight += 1; s.view = view }
-        .Over(spot) => {
-            s.over = spot
-            s.rest += 1
-            if spot is .Some(_) { cmds.after(std.time.millis(REST), .Rest { count: s.rest }) }
-        }
+        .Over(spot) => s.point(spot, mut cmds)
+        .Near { card, spot } => { s.near = card; if spot != s.over { s.point(spot, mut cmds) } }
         .Rest { count } => s.rested = count
         .Go(spot) => { cmds.focus(s.ground_id()); s.go(spot, c, mut cmds) }
+        .Enter(spot) => if !s.mark_here(.Some(spot), mut cmds) { s.go(spot, c, mut cmds) }
         .All => { cmds.focus(s.ground_id()); s.file = .None; s.fly(whole(), mut cmds) }
         // The mouse may still lie on another box. It counts again when it moves.
         .Choose(spot) => { s.chosen = .Some(spot); s.over = .None }
+        .Take(tool) => s.take(move tool, mut cmds)
+        .Writing => cmds.focus(s.field_id())
+        .Words(next) => if s.tool is .Write { from, to, was, ai, .. } { s.tool = .Write { from: from.clone(), to: to.clone(), was: was.clone(), text: next, ai } }
+        .Put => { s.put(); cmds.focus(s.ground_id()) }
+        .DropNote => { s.drop_note(); cmds.focus(s.ground_id()) }
+        .Gone { project, old, new } => s.follow(project, old, new)
         .Step { flight } => {
             if flight != s.flight { return .None }
             s.step += 1
@@ -251,6 +283,13 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
         .Ask { text } => return .Some(.Ask { text })
     }
     .None
+}
+
+/// The mouse is on another box now.
+priv fn State.point(mut s: State, spot: Option<Spot>, mut cmds: ui.Cmds<Msg>) {
+    s.over = spot
+    s.rest += 1
+    if spot is .Some(_) { cmds.after(std.time.millis(REST), .Rest { count: s.rest }) }
 }
 
 /// How many projects will stand on the map.
@@ -301,6 +340,7 @@ priv fn State.go(mut s: State, spot: Spot, c: changes.State, mut cmds: ui.Cmds<M
 /// One step back: out of the file, out of the box, back to all of it, and at last to all changes again.
 priv fn State.back(mut s: State, c: changes.State, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(s.ground_id())
+    if s.tool != Tool.Hand { s.tool = .Hand; return }
     if s.file is .Some(f) {
         s.chosen = .Some(f.spot)
         s.file = .None

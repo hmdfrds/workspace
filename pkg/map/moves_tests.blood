@@ -1,0 +1,157 @@
+/// Notes go with what they are about: moves that git knows, and moves that are not committed yet.
+namespace map
+
+/// Does what the program does: reads the project again, gives the answer, and does what git is asked for.
+fn look_again(mut d: desk.Desk<Table, Msg>, t: trial.Trial) needs { std.sys.Fs, std.sys.Process } {
+    let p = repo.Project { name: "shop", path: "${t.folder}/shop", store: "${t.folder}/shop/.git", dir: "${t.folder}/shop/.git" }
+    d.s.c.found = [repo.Found { folder: "${t.folder}/shop", projects: [p.clone()] }]
+    d.send(.Ground { turn: 1, ground: read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1)) })
+    let jobs = std.mem.replace(mut d.s.s.jobs, [])
+    for j in jobs { if j is .Gone { .. } { d.send(do_job(j, t.env)) } }
+}
+
+/// A shop with files that differ, committed.
+fn shop_with(folder: str, names: Vec<str>) -> trial.Trial needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let t = trial.at(folder, git.env_of(std.sys.Env.vars_bytes()))?
+    t.start("shop")?
+    for name in names { t.write("shop/${name}", "words of ${name}\nand a second line of ${name}\nand a third one\n")? }
+    commit(t, "Start")
+    t
+}
+
+fn commit(t: trial.Trial, words: str) needs { std.sys.Fs, std.sys.Process } {
+    let _ = t.run("shop", ["add", "-A"])
+    let _ = t.run("shop", ["commit", "-q", "-m", words.clone()])
+}
+
+fn move_to(t: trial.Trial, from: str, to: str) needs { std.sys.Fs, std.sys.Process } { let _ = t.run("shop", ["mv", from.clone(), to.clone()]) }
+
+test "a commit that moved a folder takes its notes along, and one that is taken back does not" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = shop_with(dir.path(), few())?
+        let d = empty()
+        look_again(mut d, t)
+        d.s.s.take_page("- shop/src/login: words\n- shop/src/login/form.ts: more\n")
+        move_to(t, "src/login", "src/access")
+        look_again(mut d, t)
+        // Shown there, but the file says it only when it is certain.
+        assert page_of(d) == ["- shop/src/login: words", "- shop/src/login/form.ts: more"]
+        assert d.s.s.stands[0].from == .Some(at(d, "shop/src/access")) && d.s.s.stands[1].from == .Some(at(d, "shop/src/access/form.ts"))
+        let _ = t.run("shop", ["reset", "-q", "--hard"])
+        look_again(mut d, t)
+        assert d.s.s.stands[1].from == .Some(at(d, "shop/src/login/form.ts")) && page_of(d)[1] == "- shop/src/login/form.ts: more"
+        move_to(t, "src/login", "src/access")
+        look_again(mut d, t)
+        commit(t, "Move")
+        look_again(mut d, t)
+        assert page_of(d) == ["- shop/src/access: words", "- shop/src/access/form.ts: more"]
+    }
+}
+
+test "a note goes there and back and there again" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = shop_with(dir.path(), few())?
+        let d = empty()
+        look_again(mut d, t)
+        d.s.s.take_page("- shop/src/login/form.ts: words\n")
+        for (from, to) in [("form.ts", "sign.ts"), ("sign.ts", "form.ts"), ("form.ts", "sign.ts")] {
+            move_to(t, "src/login/${from}", "src/login/${to}")
+            commit(t, "To ${to}")
+            look_again(mut d, t)
+            assert page_of(d) == ["- shop/src/login/${to}: words"]
+        }
+    }
+}
+
+test "where a file or a folder went, over several commits" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let names: Vec<str> = ["src/login/form.ts", "src/login/guard.ts", "src/login/very/deep.ts", "legacy/index.ts", "billing/pay.ts", "src/a.ts"]
+        for ix in 0..8 { names.push("legacy/page${ix}.ts") }
+        let t = shop_with(dir.path(), names)?
+        let shop = "${t.folder}/shop"
+        move_to(t, "src/login", "src/access")
+        commit(t, "Move")
+        move_to(t, "src/access/form.ts", "src/access/sign-in.ts")
+        commit(t, "Rename")
+        assert moved_to(t.env, shop, "src/login/form.ts")? == "src/access/sign-in.ts" && moved_to(t.env, shop, "src/login")? == "src/access"
+        assert moved_to(t.env, shop, "src/login/very")? == "src/access/very" && moved_to(t.env, shop, "src/never")? == "" && moved_to(t.env, shop, "src/access")? == ""
+        // The settings of a person do not change that.
+        for (key, value) in [("diff.renames", "false"), ("log.showSignature", "true"), ("color.ui", "always"), ("diff.renameLimit", "1"), ("diff.relative", "true")] {
+            let _ = t.run("shop", ["config", key.clone(), value.clone()])
+            assert moved_to(t.env, shop, "src/login/form.ts")? == "src/access/sign-in.ts"
+            let _ = t.run("shop", ["config", "--unset", key.clone()])
+        }
+        // A last file goes long after the others.
+        t.write("shop/src/login/old.ts", "old\n")?
+        commit(t, "Something is there again")
+        let _ = t.run("shop", ["rm", "-q", "src/login/old.ts"])
+        commit(t, "Clean up")
+        assert moved_to(t.env, shop, "src/login")? == "src/access"
+        // One of nine files that lives on elsewhere is not the folder.
+        move_to(t, "legacy/index.ts", "billing/index.ts")
+        let _ = t.run("shop", ["rm", "-q", "-r", "legacy"])
+        commit(t, "Legacy goes")
+        assert moved_to(t.env, shop, "legacy")? == "" && moved_to(t.env, shop, "legacy/index.ts")? == "billing/index.ts" && moved_to(t.env, shop, "legacy/page1.ts")? == ""
+        // The same name again, for something else: on the disk, and then only for git.
+        move_to(t, "src/a.ts", "src/b.ts")
+        commit(t, "Away")
+        assert moved_to(t.env, shop, "src/a.ts")? == "src/b.ts"
+        t.write("shop/src/a.ts", "quite another file\n")?
+        assert moved_to(t.env, shop, "src/a.ts")? == ""
+        commit(t, "Another one")
+        std.sys.Fs.remove("${shop}/src/a.ts")?
+        assert moved_to(t.env, shop, "src/a.ts")? == ""
+    }
+}
+
+test "git is asked once for every commit, and all notes on the place get the new name" {
+    let d = noted("- shop/src/old: words\n- shop/src/old -> shop/src/pay: more (AI)\n- shop/src/login: stays\n- shop/src/old/: with a slash\n")
+    assert asked_for(d, "src/old") == 1
+    d.send(.Ground { turn: 1, ground: made(few(), []) })
+    assert asked_for(d, "src/old") == 1
+    d.send(.Ground { turn: 1, ground: Ground { stamp: "# branch.oid 2\n", ..made(few(), []) } })
+    assert asked_for(d, "src/old") == 2
+    d.send(.Gone { project: "shop", old: "src/old", new: "src/cart" })
+    assert page_of(d) == ["- shop/src/cart: words", "- shop/src/cart -> shop/src/pay: more (AI)", "- shop/src/login: stays", "- shop/src/cart: with a slash"]
+}
+
+fn asked_for(d: desk.Desk<Table, Msg>, place: str) -> u64 { [true for j in d.s.s.jobs if j is .Gone { path, .. } && path == place].len() }
+
+test "a place that git does not know keeps its name, and its note stands on the folder that is left" {
+    let d = noted("- shop/src/login/gone.ts: words\n")
+    d.send(.Gone { project: "shop", old: "src/login/gone.ts", new: "" })
+    assert page_of(d) == ["- shop/src/login/gone.ts: words"] && d.s.s.edits.len() == 0
+    let (all, _) = cards(d)
+    assert all.len() == 1 && all[0].text == "words" && d.s.s.stands[0].from == .Some(at(d, "shop/src/login"))
+}
+
+test "a note that is being written while its file moves stays one note" {
+    let d = noted("- shop/src/login/old.ts: words\n")
+    d.send(.Take(.Write { from: "shop/src/login/old.ts", to: "", was: "- shop/src/login/old.ts: words", text: "words", ai: false }))
+    d.type("!")
+    d.send(.Gone { project: "shop", old: "src/login/old.ts", new: "src/login/form.ts" })
+    d.send(.Put)
+    assert page_of(d).len() == 1 && page_of(d)[0].starts_with("- shop/src/login/form.ts: ") && page_of(d)[0].contains("!")
+}
+
+test "a note that somebody took out of the file does not come back when its place moves" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/Map/Notes.md"
+        std.sys.Fs.make_dir_all("${dir.path()}/Map")?
+        std.sys.Fs.write(path, std.bytes.of_str("- shop/src/old.ts: done\n- shop: two\n"))?
+        let d = open()
+        d.s.s.folder = dir.path().clone()
+        d.s.s.refresh()
+        std.sys.Fs.write(path, std.bytes.of_str("- shop: two\n"))?
+        d.send(.Gone { project: "shop", old: "src/old.ts", new: "src/new.ts" })
+        assert d.s.s.work() && files.held(path)? == .Some("- shop: two\n")
+    }
+}
