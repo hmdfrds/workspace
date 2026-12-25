@@ -74,6 +74,7 @@ Lines of words keep the editor that is there: caret, selection and breaking of l
 - **A click on a picture in the chat opens it large in the middle.** That is new: 304 points are too few to read a picture of a screen. So the large view has two things to show from the first day. On a page a double click still opens the program of the computer.
 - **The small floating window is not built.** Nothing uses it before the footnotes and the proofs. It comes with them.
 - **The chat asks for the 20 newest pictures and boards**; older ones are links. The window holds 256 pictures at most.
+- **The fourth kind, the difference, was work in one place**, as promised: one word in `Block`, one arm in five answers, and a file for its lines (`pkg/editor/differences.blood`). It is written like everywhere, as a block of code named `diff`, so an AI can show one in an answer too. Outside of that file one thing had to change: `Sheet.of` now asks for a block also at a line that opens a fence. The view of the history is only a list beside such a text.
 
 ## The order
 

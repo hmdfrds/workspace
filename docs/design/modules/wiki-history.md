@@ -1,10 +1,10 @@
 # History of the pages, with git
 
-Decided on 2026-12-25: "yes sure you can use git". Part 2 of #94, and #17. Built from 2026-12-25 on, branch `94-history`. What the first building changed in this text is listed at its end.
+Decided on 2026-12-25: "yes sure you can use git". Part 2 of #94, and #17. Built on 2026-12-25 and 26: keeping with #212, showing on the branch `94-history-show`. What the first building changed in this text is listed at its end.
 
 ## What a person gets
 
-"History" on a page shows a list: "Today 14:20, you", "Today 12:03, the AI". A click shows what was different, in the same view as "Login changed". "Put back" brings the old text back, as a new change, so that it can be undone too. Nobody types a git command.
+"History" above a page of the wiki shows a list, the newest first: "Today 14:20, You", "Today 12:03, The AI". A click shows what was different in that version, as the block "difference" (page-blocks.md). "Put this version back" writes the old text on the page, as if it had been typed: Ctrl+Z takes it back, and it is kept as one more change. Nobody types a git command.
 
 ## The solution
 
@@ -46,6 +46,8 @@ These were the commands of the first design (`add`, `commit`). With `fast-import
 
 The whole work of the worker in the finished program (release build, made-up pages, one run each): with 300 pages 456 ms the first time, 65 to 70 ms when nothing is new, 182 ms for one changed page; with 2,000 pages 3.2 s, 165 to 171 ms and 283 to 287 ms.
 
+To look at it (trial `wiki-history/times.py`, git 2.54, two runs each, one page of 300): in a store of 300 entries the list takes 22 to 24 ms, a difference 18 to 19 ms and the old text 15 to 18 ms; with 10,000 entries the list takes 256 to 300 ms and the other two the same as before. Before the list, what was just typed is kept, which is the 65 to 182 ms from above.
+
 Two versions of the same page, yours and the AI's, of which only the last lay on the disk, came out as two entries with the right names. The folder is no git project for a program that looks for one (`rev-parse` finds none).
 
 ## The options, and why this one
@@ -72,10 +74,13 @@ Two versions of the same page, yours and the AI's, of which only the last lay on
 
 ## Not in the first version
 
-Pictures; getting rid of old versions; a copy on a server.
+Pictures; getting rid of old versions; a copy on a server. "History" for days, tasks, boards and the map: all of them are kept, but only a page of the wiki has the button so far. The history of a page that was deleted, for there is no page left to open it from.
 
 ## What the building changed
 
 1. **`git fast-import` in place of `add` and `commit`.** One program instead of four for each entry, no index and so no `index.lock`; several entries become visible together or not at all, and one that is killed leaves the store as it was. Tried in `docs/design/trials/wiki-history/store.mjs`.
 2. **Who wrote a page** was the open question. Tried against opencode 2.6.4 with a stand-in for the AI (`docs/design/trials/wiki-history/who.mjs`): the time of the file lay between the beginning and the end of the step in all five ways that were possible (`write`, `edit`, a command, `write` in a script, `write` by a helper). opencode's own list of changed files for each step (`snapshot.files`) is no help: it exists only in a folder that is a git project (`packages/core/src/snapshot.ts`, `enabled`).
 3. **"When a page is left" is gone.** Every save travels with its bytes and its time, so nothing is won by it. The price: a program that is killed, not closed, loses the name of what was typed in its last minute. The words are there, by "another program".
+4. **A new list of what is different was not needed.** git says it (`diff-tree`), and `pkg/history/versions.blood` only takes away what a person does not need: names of files, the gap above the first line, and "No newline at end of file", which made the last old line look changed whenever something was written below it.
+5. **"Today" is the day by the clock**, not the day of the program, which begins at 6:30: else a change at 00:46 stood above "Today" with the date of tomorrow. Seen in the first picture.
+6. **Putting back replaces the whole text in one step** (`Page.put_all`). To select everything and paste over it left the sign of the first heading standing; the test found it.
