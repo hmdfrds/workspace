@@ -148,6 +148,15 @@ A place opens on the Map. "3 commits since" opens them in Changes. This is the o
 
 **While the second line of this table is true, nothing on the page is yellow.** The work is not in `develop` yet, so of course a new folder or a new value is missing there. The first design would have called a new folder "gone".
 
+**Built on 2026-12-26**, with these differences:
+
+- **A click opens the small window that a proof opens too** (`pkg/aside`), and does not unfold lines in the page. That window was built after this text (#220). It has the places, "3 commits since", the main line with its last commit, and "Edit". A second way to unfold something in a page would have been one more thing to learn and to build.
+- **The head itself is folded.** Its three to five lines of numbers are for the program and the AI. "Edit" in the small window and the arrow upwards from the title lead into it, and its words are there while the caret is in it, like those of a table.
+- **"not in develop yet" is only said when git can be sure.** The commit is compared by what its place holds, not by its name: the same content in the main line is the same work, also after a squash. When somebody has changed the place in the main line since the two went apart, the work can have come there in another form. Then the line only names the branch: `AI, from the code of 14 December, with feature/cache`. The same for a page with two places, when one of them leaves a doubt.
+- **A commit that this computer does not have** is a case of its own: `with 4f2c1aa, which is not in library-ui here`.
+- **At most the 30 newest commits are opened in Changes**, because each of them asks for its files. The number in the window is always that of all, and the words above the list say "The newest 30 of 214 commits".
+- "Check this page" is not there yet: it belongs to the rules of the AI, which wait for the trial of section 9.
+
 ### A linked sentence, clicked
 
 The file opens large in the middle, over the page, at the place of the words. It is the same view that shows a picture from the chat. Nothing opens inside the page.
