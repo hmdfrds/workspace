@@ -1,0 +1,140 @@
+/// A setting that a page names, `session.hours = 12`, and the value that its file has for it (#94; docs/design/modules/wiki.md, section 6, on the
+/// branch `records`). Where nobody can say the value for sure, the answer is why, and never that it is another one. Tests: settings_tests.blood.
+namespace repo
+
+pub struct Setting { key: str, value: str }
+
+/// What words mean that a page takes out of this file: a key without spaces, " = ", and its value. None: they are looked for as they are.
+pub fn setting_of(file: str, words: str) -> Option<Setting> {
+    if !is_yaml(file) && !file.ends_with(".properties") { return .None }
+    let cut = words.find(" = ") ?? return .None
+    let key = words[0..cut].trim().clone()
+    if key == "" || key.contains(" ") { return .None }
+    .Some(Setting { key, value: unquoted(words[cut + 3..words.len]) })
+}
+
+priv fn is_yaml(file: str) -> bool { file.ends_with(".yml") || file.ends_with(".yaml") }
+
+/// Looks in a file for words, or for the value of a setting.
+pub fn stands_at(file: str, text: str, words: str) -> Stands {
+    let .Some(s) = setting_of(file, words) else { return stands_in(text, words) }
+    // Helm and others make the file from it, and only what comes out has values. 579 of 1,065 YAML files of the Prometheus charts are such ones.
+    if text.contains("{{") { return .Unknown { why: "This file is a template, so nobody can say its values" } }
+    if s.key.contains("[") { return .Unknown { why: "Values in a list are not compared" } }
+    let all = if is_yaml(file) { in_yaml(text, s.key) } else { in_properties(text, s.key) }
+    match all {
+        .Wrong(why) => .Unknown { why: why.clone() }
+        .Values(found) => {
+            if found.len() == 0 { return .Value { now: .None, fits: false, line: 0 } }
+            for f in found { if f.0 != found[0].0 { return .Often(found.len()) } }
+            let (raw, line) = found[0].clone()
+            if unquoted(raw) == s.value { return .Value { now: .Some(raw), fits: true, line } }
+            let now = settled(unquoted(raw)) ?? return .Unknown { why: "The value of ${s.key} comes from outside: ${raw}" }
+            .Value { fits: now == s.value, now: .Some(now), line }
+        }
+    }
+}
+
+/// Each value that a key has, with its line; 0: nobody knows the line.
+priv enum Read { Values(Vec<(str, u64)>), Wrong(str) }
+
+/// `${HOURS:12}` counts as 12, the value that it has when nothing else is set: in the settings of ThingsBoard 987 of 1,357 values are written so.
+/// None: there is no such value.
+priv fn settled(value: str) -> Option<str> {
+    if !value.contains("$${") { return .Some(value.clone()) }
+    if !value.starts_with("$${") || !value.ends_with("}") { return .None }
+    let inner = value[2..value.len - 1].clone()
+    let cut = inner.find(":") ?? return .None
+    settled(unquoted(inner[cut + 1..inner.len]))
+}
+
+priv fn unquoted(value: str) -> str {
+    let v = value.trim()
+    if v.len >= 2 && ((v.starts_with("\"") && v.ends_with("\"")) || (v.starts_with("'") && v.ends_with("'"))) { v[1..v.len - 1].clone() } else { v.clone() }
+}
+
+/// `max-hours`, `maxHours` and `max_hours` are one key for Spring Boot (https://docs.spring.io/spring-boot/reference/features/external-config.html,
+/// "Relaxed Binding"), so a key that is only written in another way is not gone.
+priv fn relaxed(key: str) -> str { key.replace("-", "").replace("_", "").lower() }
+
+/// A key can be nested, or written with dots, or both.
+priv fn in_yaml(text: str, key: str) -> Read {
+    let ids: Vec<yaml.NodeId> = []
+    let odd = false
+    try {
+        // Of two equal keys nobody can say which one counts.
+        let doc = yaml.Doc.parse_all_with(text, yaml.Options { allow_duplicate_keys: false })?
+        if doc.doc_count() != 1 { return .Wrong("This file holds several documents, so nobody can say which value counts") }
+        if doc.root_id() is .Some(root) { reach(doc, root, relaxed(key), mut ids, mut odd) }
+        let all: Vec<(str, u64)> = []
+        for id in ids {
+            if doc.kind(id) != yaml.NodeKind.Scalar { return .Wrong("${key} is no single value") }
+            all.push((doc.as_str(id) ?? "", line_of(text, relaxed(key))))
+        }
+        if all.len() == 0 && odd { return .Wrong("A part of this file is taken over from another place in it, and ${key} is not found") }
+        return .Values(all)
+    } catch { yaml.Error { .. } => return .Wrong("This file cannot be read as YAML") }
+}
+
+/// Finds the values at the end of `way` below `id`. `odd`: a part is taken over with `<<`, which is not followed.
+priv fn reach(doc: yaml.Doc, id: yaml.NodeId, way: str, mut found: Vec<yaml.NodeId>, mut odd: bool) {
+    let id = doc.resolve(id) ?? return
+    if doc.kind(id) == yaml.NodeKind.Doc { if doc.first_child(id) is .Some(x) { reach(doc, x, way, mut found, mut odd) }; return }
+    if doc.kind(id) != yaml.NodeKind.Map { return }
+    let key = doc.first_child(id)
+    loop {
+        let .Some(k) = key else { break }
+        let .Some(value) = doc.next_child(id, k) else { break }
+        let name = relaxed(doc.as_str(k) ?? "")
+        if name == "<<" { odd = true }
+        if name == way { found.push(doc.resolve(value) ?? value) } else if name != "" && way.starts_with("${name}.") { reach(doc, value, way[name.len + 1..way.len].clone(), mut found, mut odd) }
+        key = doc.next_child(id, value)
+    }
+}
+
+/// The line in which a key of a YAML file stands: Blood's `yaml` 0.0.21 does not tell it. 0 when it is written in another way than one key for each
+/// line. Only for the eye: the value comes from the parser.
+priv fn line_of(text: str, way: str) -> u64 {
+    let (deep, names): (Vec<u64>, Vec<str>) = ([], [])
+    let nth = 0u64
+    for line in text.split("\n") {
+        nth += 1
+        let own = line.trim_start()
+        let cut = own.find(":") ?? continue
+        if own.starts_with("#") || own.starts_with("- ") || !(cut + 1 >= own.trim_end().len || own[cut + 1..].starts_with(" ")) { continue }
+        let margin = line.len - own.len
+        while deep.len() > 0 && deep[deep.len() - 1] >= margin { deep.truncate(deep.len() - 1); names.truncate(names.len() - 1) }
+        deep.push(margin)
+        names.push(relaxed(unquoted(own[0..cut])))
+        if std.text.join(names, ".") == way { return nth }
+    }
+    0
+}
+
+/// `key=value`, `key: value` and `key value`, one for each line (https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Properties.html,
+/// `load`).
+priv fn in_properties(text: str, key: str) -> Read {
+    let all: Vec<(str, u64)> = []
+    let nth = 0u64
+    let goes_on = false
+    for line in text.split("\n") {
+        nth += 1
+        let own = line.trim()
+        let second = goes_on
+        goes_on = own.ends_with("\\")
+        if second || own == "" { continue }
+        // Spring Boot divides such a file into documents with this line.
+        if own == "#---" || own == "!---" { return .Wrong("This file holds several documents, so nobody can say which value counts") }
+        if own.starts_with("#") || own.starts_with("!") { continue }
+        let b: [u8] = own
+        let to = 0u64
+        while to < b.len && b[to] != '=' && b[to] != ':' && b[to] != ' ' && b[to] != '\t' { to += 1 }
+        if relaxed(own[0..to]) != relaxed(key) { continue }
+        let value = own[to..own.len].trim_start().clone()
+        if value.starts_with("=") || value.starts_with(":") { value = value[1..value.len].trim().clone() }
+        // A backslash changes what stands behind it, or takes the next line along.
+        if value.contains("\\") { return .Wrong("The value of ${key} is written with backslashes, which are not read here") }
+        all.push((value, nth))
+    }
+    .Values(all)
+}
