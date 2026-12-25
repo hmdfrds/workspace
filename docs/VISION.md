@@ -1,4 +1,4 @@
-# What Tavern is for
+# What the workspace is for
 
 Words in quotes are Firda's own, from the talk on 2026-12-22 and 2026-12-23. Anything marked *proposed* was suggested in that talk and can still be thrown out. When a wish changes, change it here through a pull request and quote the new words.
 
@@ -8,7 +8,7 @@ AIs change the code, then explain it in a wall of text. The text is boring, so i
 
 > "ai just tell like wall of texts which i too lazy to read cause it's booring and not fun and not optimized. i would like when it done. do update the visualization or something. or have like MUST READ. and like summary of stuff. if i want to read more i can expand. [...] i think the problem is like understanding like what actually changed, what actually happen. is there concerns, what i should know." (2026-12-22 23:37)
 
-So the test for Tavern is simple: **look at the screen for a moment and know what changed, what is risky, and what to know.** (*Proposed* on top: what to do next.)
+So the test for it is simple: **look at the screen for a moment and know what changed, what is risky, and what to know.** (*Proposed* on top: what to do next.)
 
 ## The first screen
 
@@ -53,7 +53,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 |---|---|---|
 | Follow an Angular call to the Spring code that answers it | "i work as software engineer, in spring boot and angular" | #44 |
 | Show Helm, Kubernetes and containers | "sometimes i need to setup deployment like helm k8s container and more" | #45 |
-| Start an AI on a quest from inside Tavern | "we allow multiple ai integrations" | #46 |
+| Start an AI on a task from inside the program | "we allow multiple ai integrations" | #46 |
 
 ## What never changes without asking Firda
 
@@ -69,7 +69,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 ## Not clear yet
 
-- **May Tavern move?** Windows animations are off on Firda's PC. Asked "Did you turn off Windows animations on purpose? They're off on this PC, so should our app stay still too?", Firda said: "i think so. we can turn it on". That can be read both ways, so it is a question in #6. Until then, every design must also work standing still.
+- **May the screen move?** Windows animations are off on Firda's PC. Asked "Did you turn off Windows animations on purpose? They're off on this PC, so should our app stay still too?", Firda said: "i think so. we can turn it on". That can be read both ways, so it is a question in #6. Until then, every design must also work standing still.
 
 ## Where it runs
 
@@ -83,4 +83,4 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 |---|---|---|
 | Blood 0.0.21, and its own toolkit draws the screen | "can we write it with blood_lang", "use blood from the start" (2026-12). It replaces Rust and gpui-fast, which were chosen before. One language for the window, the files and the server, and a compiler that holds the borders between the parts (docs/STRUCTURE.md). | The language is young: the version is pinned, and what is missing is worked around in one place each. |
 | A window on Windows, a helper inside WSL | *Proposed.* Reading the DSpace UI's TypeScript files took 70 ms inside WSL and over 23 seconds from Windows, and Windows did not notice a file changed inside WSL (measured 2026-12-23). | #10, #13 |
-| Tavern keeps its own data | "no obsidian. this app should store it's own stuff" | How it is stored: #10, #17, #18 |
+| The program keeps its own data | "no obsidian. this app should store it's own stuff" | How it is stored: #10, #17, #18 |

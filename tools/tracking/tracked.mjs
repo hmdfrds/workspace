@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { bodyOf, gate } from './command.mjs'
 import { untrackedLimits } from './limits.mjs'
 
-const REPO = 'hmdfrds/tavern'
+const REPO = 'hmdfrds/workspace'
 const MODULES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'design', 'modules')
 const PLACES = ['built', 'planned', 'same as', 'replaced', 'left out', 'open']
 
