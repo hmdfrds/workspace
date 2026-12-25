@@ -18,6 +18,9 @@ priv const FIRST: [str; 7] = ["opencode", "google-ai-plan", "openai", "anthropic
 pub struct Models {
     /// What answers the next message. None: nothing can, or nobody knows yet (`known`).
     now: Option<talk.Chosen> = .None
+    /// The person chose it for this chat.
+    chose: bool = false
+    /// Service by service, that of `now` first.
     all: Vec<talk.Model> = []
     /// The connected ones first.
     services: Vec<talk.Service> = []
@@ -25,6 +28,8 @@ pub struct Models {
     page: ModelsPage = ModelsPage.Closed
     find: str = ""
     why: str = ""
+    /// `why` only says that the last look failed, so the next one that works takes it away.
+    missed: bool = false
     /// A button of this page was pressed, and its answer is not here yet.
     busy: bool = false
     /// This account goes with the next click.
@@ -91,44 +96,69 @@ fn Models.look(mut m: Models) -> Vec<ModelsOut> {
 fn Models.hear(mut m: Models, move told: talk.AccountTold) -> Vec<ModelsOut> {
     match move told {
         .Changed => m.look()
-        .Here { now, models, services } => {
+        .Here { now, chose, models, services } => {
+            // opencode sorts by date over all services, and in a list with their names that would be in pieces.
+            let order: Vec<str> = []
+            if now is .Some(c) { order.push(c.provider.clone()) }
+            for x in models { if !order.contains(x.provider) { order.push(x.provider.clone()) } }
+            m.all = []
+            for p in order { for x in models { if x.provider == p { m.all.push(x.clone()) } } }
             m.now = now
-            m.all = models
+            m.chose = chose
+            // For about a second after its start opencode has none, and then hundreds.
+            m.known = services.len() > 0
             services.sort_by(|a, b| place(a).cmp(place(b)))
             m.services = services
-            m.known = true
+            if m.missed { m.why = ""; m.missed = false }
             m.looked()
         }
         .Begun { attempt } => {
-            let here = match m.page { .Form { id, .. } | .Service { id } => m.busy && id == attempt.service, _ => false }
-            if !here { return [.Ask(.Leave { attempt })] }
+            if !m.waits_for(attempt.service) || m.page is .Browser(_) { return [.Ask(.Leave { attempt })] }
             m.busy = false
             m.page = .Browser(attempt.clone())
-            [.Link { address: attempt.url.clone() }, .Later(.Check { id: attempt.id.clone() })]
+            let outs: Vec<ModelsOut> = [.Later(.Check { id: attempt.id.clone() })]
+            // With a notice the person opens it, after reading.
+            if attempt.notice == "" { outs.push(.Link { address: attempt.url.clone() }) }
+            outs
         }
         .Attempt { attempt, state, why } => {
             if !(m.page is .Browser(a) && a.id == attempt.id) { return [] }
             match state {
                 .Waiting => return [.Later(.Check { id: attempt.id.clone() })]
                 .Done => m.go(.Models)
-                .Failed => { m.go(.Service { id: attempt.service.clone() }); m.why = if why == "" { "Signing in did not work" } else { why } }
+                .Failed => { m.go(.Service { id: attempt.service.clone() }); m.wrong(if why == "" { "Signing in did not work" } else { why }) }
             }
             m.look()
         }
-        .Done => {
-            m.busy = false
-            if m.page is .Form { .. } { m.go(.Models) }
+        .Done { service } => {
+            // A code only ends the wait of its page: whether the sign-in worked is seen by `Check`.
+            if m.waits_for(service) { if m.page is .Browser(_) { m.busy = false } else { m.go(.Models) } }
             m.look()
         }
-        .Failed { why, look } => {
-            m.why = why
-            if look { return m.looked() }
-            m.busy = false
+        .Failed { why, look, service } => {
+            if look {
+                // It never takes the place of what the person has to know.
+                if m.why == "" || m.missed { m.why = why; m.missed = true }
+                return m.looked()
+            }
+            if m.waits_for(service) { m.busy = false; m.wrong(why) } else if service == "" || m.page is .Closed { m.wrong(why) }
             // The choice did not go through: what counts is asked for again.
             m.look()
         }
     }
 }
+
+/// The page that is open has pressed a button for this service and waits for the answer.
+priv fn Models.waits_for(m: Models, service: str) -> bool { m.busy && match m.page { .Form { id, .. } | .Service { id } => id == service, .Browser(a) => a.service == service, _ => false } }
+
+/// There is an account. Without one opencode still has free models of its own (`packages/tui/src/util/connected-provider.ts:5`).
+fn Models.connected(m: Models) -> bool { m.services.any(|s| s.accounts.len() > 0) || m.all.any(|x| x.provider != "opencode") }
+
+/// Something was said in the chat: the conversation is shown again, for the answer. Signing in goes on.
+fn Models.said(mut m: Models) { if !(m.page is .Browser(_)) { m.go(.Closed) } }
+
+/// What the person has to know. It stays until the page changes, whatever a look brings.
+priv fn Models.wrong(mut m: Models, move why: str) { m.why = why; m.missed = false }
 
 priv fn Models.looked(mut m: Models) -> Vec<ModelsOut> {
     m.asked = false
@@ -147,7 +177,7 @@ fn Models.on(mut m: Models, move msg: ModelsMsg) -> Vec<ModelsOut> {
     match move msg {
         .Open => {
             if !(m.page is .Closed) { return m.close() }
-            m.go(if m.known && m.all.len() == 0 { .Services } else { .Models })
+            m.go(if m.known && !m.connected() && !m.chose { .Services } else { .Models })
             let outs = m.look()
             outs.push(.Soon)
             outs
@@ -186,9 +216,9 @@ fn Models.on(mut m: Models, move msg: ModelsMsg) -> Vec<ModelsOut> {
             if m.busy { return [] }
             let page = m.page.clone()
             match page {
-                .Browser(a) => if a.code { [.Secret] } else { [] }
+                .Browser(a) => if a.code || a.paste { [.Secret] } else { [] }
                 .Form { id, way, answers } => {
-                    for ix in shown(way, answers) { if way.fields[ix].need && answers[ix].trim() == "" { m.why = "${way.fields[ix].title}: this is needed"; return [] } }
+                    for ix in shown(way, answers) { if way.fields[ix].need && answers[ix].trim() == "" { m.wrong("${way.fields[ix].title}: this is needed"); return [] } }
                     if way.kind == talk.WayKind.Key { return [.Secret] }
                     m.connect(id.clone(), way.clone(), answers.clone())
                 }
@@ -211,17 +241,18 @@ fn Models.secret(mut m: Models, text: str) -> Vec<ModelsOut> {
     let secret = text.trim().clone()
     let what: talk.AccountAsk = match m.page {
         .Form { id, way, answers } if way.kind == talk.WayKind.Key => .Key { service: id.clone(), key: secret.clone(), answers: given(way, answers) }
-        .Browser(a) if a.code => .Code { attempt: a.clone(), code: secret.clone() }
+        .Browser(a) if a.code || a.paste => .Code { attempt: a.clone(), code: secret.clone() }
         _ => return []
     }
+    let address = match m.page { .Browser(a) => !a.code, _ => false }
     // A key is one word. What else was copied is not sent to anybody.
-    if secret == "" || secret.contains(" ") || secret.contains("\n") { m.why = if secret == "" { "The clipboard is empty" } else { "What is in the clipboard is not a key" }; return [] }
+    if secret == "" || secret.contains(" ") || secret.contains("\n") || address && !secret.starts_with("http") { m.wrong(if secret == "" { "The clipboard is empty" } else if address { "What is in the clipboard is not the address of a page" } else { "What is in the clipboard is not a key" }); return [] }
     m.why = ""
     m.busy = true
     [.Ask(move what)]
 }
 
-priv fn Models.go(mut m: Models, move page: ModelsPage) { m.page = page; m.find = ""; m.why = ""; m.sure = ""; m.busy = false }
+priv fn Models.go(mut m: Models, move page: ModelsPage) { m.page = page; m.find = ""; m.why = ""; m.missed = false; m.sure = ""; m.busy = false }
 
 priv fn Models.leave(m: Models) -> Vec<ModelsOut> { if m.page is .Browser(a) { [.Ask(.Leave { attempt: a.clone() })] } else { [] } }
 
@@ -232,9 +263,10 @@ priv fn Models.close(mut m: Models) -> Vec<ModelsOut> {
     outs
 }
 
-/// It counts from the next message on, and is shown at once.
+/// It counts from the next step of the AI on, also in an answer that is running, and is shown at once.
 priv fn Models.choose(mut m: Models, c: talk.Chosen) -> Vec<ModelsOut> {
     m.now = .Some(c.clone())
+    m.chose = true
     m.go(.Closed)
     [.Ask(.Choose(c.clone())), .Write]
 }

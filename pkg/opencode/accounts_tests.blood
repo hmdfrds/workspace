@@ -25,7 +25,8 @@ test "what there is: the models that are on, the services with their ways, and w
         http.ClientStubCtrl.on(.Get, .Target { target: "/api/model?${HERE}" }, 200, MODELS)
         http.ClientStubCtrl.on(.Get, .Target { target: "/api/integration?${HERE}" }, 200, SERVICES)
         match answers(.Look) {
-            .Here { now, models, services } => {
+            .Here { now, chose, models, services } => {
+                assert chose
                 match now { .Some(c) => assert c.id == "gpt" && c.effort == "high", .None => assert false }
                 assert models.len() == 1 && models[0].efforts == ["low", "high"]
                 assert services.len() == 3
@@ -42,15 +43,29 @@ test "what there is: the models that are on, the services with their ways, and w
     }
 }
 
-test "without a choice for the chat the file of the agent counts, and without that the model of opencode" {
-    for own in [true, false] {
+test "what answers is decided as the server does it, and only a model that is there counts" {
+    // The choice for the chat, the file of the agent, the last answer; and what comes of it. "off" is not there, "usual" is opencode's own.
+    for (chosen, agent, last, want) in [("own", "ran", "ran", "own"), ("off", "own", "ran", ""), ("", "own", "ran", "own"), ("", "off", "ran", "ran"), ("", "", "ran", "ran"), ("", "", "off", "usual"), ("", "", "", "usual")] {
         provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-            session("")
-            if own { http.ClientStubCtrl.on_get("/api/agent/lead", 200, r#"{"data":{"id":"lead","model":{"id":"own","providerID":"p"}}}"#) } else { http.ClientStubCtrl.on_get("/api/agent/lead", 404, r#"{"message":"Agent not found: lead"}"#) }
+            session(if chosen == "" { "" } else { ",\"model\":{\"id\":\"${chosen}\",\"providerID\":\"p\"}" })
+            if agent == "" { http.ClientStubCtrl.on_get("/api/agent/lead", 404, r#"{"message":"Agent not found: lead"}"#) } else { http.ClientStubCtrl.on_get("/api/agent/lead", 200, "{\"data\":{\"id\":\"lead\",\"model\":{\"id\":\"${agent}\",\"providerID\":\"p\"}}}") }
+            // The newest message is the first one.
+            http.ClientStubCtrl.on_get("/api/session/ses_1/message", 200, if last == "" { "{\"data\":[]}" } else { "{\"data\":[{\"type\":\"user\"},{\"type\":\"assistant\",\"model\":{\"id\":\"${last}\",\"providerID\":\"p\"}},{\"type\":\"assistant\",\"model\":{\"id\":\"own\",\"providerID\":\"p\"}}]}" })
             http.ClientStubCtrl.on_get("/api/model/default", 200, r#"{"data":{"id":"usual","providerID":"p"}}"#)
-            http.ClientStubCtrl.on_get("/api/model", 200, MODELS)
+            http.ClientStubCtrl.on_get("/api/model", 200, r#"{"data":[{"id":"own","providerID":"p","enabled":true},{"id":"ran","providerID":"p","enabled":true},{"id":"usual","providerID":"p","enabled":true},{"id":"off","providerID":"p","enabled":false}]}"#)
             http.ClientStubCtrl.on_get("/api/integration", 200, "{\"data\":[]}")
-            match answers(.Look) { .Here { now, .. } => std.test.assert_eq_str("now", match now { .Some(c) => c.id.clone(), .None => "" }, if own { "own" } else { "usual" }), _ => assert false }
+            match answers(.Look) { .Here { now, chose, .. } => { std.test.assert_eq_str("${chosen}/${agent}/${last}", match now { .Some(c) => c.id.clone(), .None => "" }, want); assert chose == (chosen != "") }, _ => assert false }
+        }
+    }
+}
+
+test "an event about models, accounts or this chat's choice makes the program look again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        for (kind, session, want) in [("model.updated", "", true), ("integration.updated", "", true), ("credential.removed", "", true), ("session.model.selected", "ses_1", true), ("session.model.selected", "ses_2", false), ("provider.unknown", "", false)] {
+            let all: Vec<talk.Told> = []
+            heard(talk.Door { url: "http://127.0.0.1:1", password: "x" }, "ses_1", std.json.Doc.parse("{\"type\":\"${kind}\",\"data\":{\"sessionID\":\"${session}\"}}")?, |move t: talk.Told| { all.push(move t) })?
+            assert (all.len() == 1) == want
+            for t in all { match t { .Account(.Changed) => {}, _ => assert false } }
         }
     }
 }
@@ -61,14 +76,44 @@ test "a choice, a key and a sign-in go out as opencode wants them" {
         http.ClientStubCtrl.on_post("/api/session/ses_1/model", 200, "")
         http.ClientStubCtrl.on_post("/api/integration/openai/connect/key", 200, "")
         http.ClientStubCtrl.on_post("/api/integration/openai/connect/oauth", 200, r#"{"data":{"attemptID":"con_1","url":"https://auth.openai.com/x","instructions":"Enter code: R283-GOUEO","mode":"auto"}}"#)
-        assert answers(.Choose(talk.Chosen { provider: "openai", id: "gpt", effort: "low" })) is .Done
-        assert answers(.Key { service: "openai", key: "sk-\"1", answers: [("account", "a")] }) is .Done
+        assert answers(.Choose(talk.Chosen { provider: "openai", id: "gpt", effort: "low" })) is .Done { service: "" }
+        assert answers(.Key { service: "openai", key: "sk-\"1", answers: [("account", "a")] }) is .Done { service: "openai" }
         match answers(.Begin { service: "openai", way: "web", answers: [] }) { .Begun { attempt } => assert attempt.service == "openai" && attempt.id == "con_1" && !attempt.code, _ => assert false }
         let sent = [r.clone() for r in http.ClientStubCtrl.requests() if r.method == http.Method.Post]
         assert sent[0].body == http.ClientBody.Json { data: "{\"model\":{\"providerID\":\"openai\",\"id\":\"gpt\",\"variant\":\"low\"}}" }
         assert sent[1].body == http.ClientBody.Json { data: "{\"key\":\"sk-\\\"1\",\"answer\":{\"account\":\"a\"}}" } && sent[1].url.ends_with("/connect/key?${HERE}")
         assert sent[2].body == http.ClientBody.Json { data: "{\"methodID\":\"web\",\"answer\":{}}" }
     }
+}
+
+test "going on, going back and taking away go out as opencode wants them" {
+    let attempt = talk.Attempt { service: "github-copilot", id: "con_1", url: "https://x", words: "", code: true }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        session("")
+        http.ClientStubCtrl.on_post("/api/integration/github-copilot/connect/oauth/con_1/complete", 200, "")
+        http.ClientStubCtrl.on_post("/api/integration/amazon-bedrock/connect/external", 200, "")
+        http.ClientStubCtrl.on_delete("/api/credential/cred_1", 200, "")
+        assert answers(.Code { attempt: attempt.clone(), code: "R2-D2" }) is .Done { service: "github-copilot" }
+        assert answers(.Use { service: "amazon-bedrock", way: "profile", answers: [("profile", "work")] }) is .Done { service: "amazon-bedrock" }
+        assert answers(.Remove { account: "cred_1" }) is .Done { service: "" }
+        // Nothing answers this one: it was over already, and nobody hears of it.
+        assert answers(.Leave { attempt: attempt.clone() }) is .Done { service: "" }
+        let sent = [r.clone() for r in http.ClientStubCtrl.requests() if r.method != http.Method.Get]
+        assert sent[0].body == http.ClientBody.Json { data: "{\"code\":\"R2-D2\"}" }
+        assert sent[1].body == http.ClientBody.Json { data: "{\"methodID\":\"profile\",\"answer\":{\"profile\":\"work\"}}" }
+        assert sent[2].method == http.Method.Delete && sent[2].url.ends_with("/api/credential/cred_1?${HERE}")
+        assert sent[3].method == http.Method.Delete && sent[3].url.ends_with("/api/integration/github-copilot/connect/oauth/con_1?${HERE}")
+    }
+}
+
+test "leaving a sign-in is silent, also when nothing answers at all" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        assert answers(.Leave { attempt: talk.Attempt { service: "github-copilot", id: "con_1", url: "https://x", words: "", code: false } }) is .Done { service: "" }
+    }
+}
+
+test "what the person has to know first, and the way back without the page, are read" {
+    match read_attempt(r#"{"data":{"attemptID":"con_1","url":"https://x","mode":"auto","paste":true,"notice":"It is logged"}}"#, "s") { .Some(a) => assert a.paste && !a.code && a.notice == "It is logged", .None => assert false }
 }
 
 test "an address that is no web page is not opened" {
@@ -90,7 +135,7 @@ test "what goes wrong is told in the words of opencode, and whether it was the l
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
         session("")
         http.ClientStubCtrl.on_post("/api/integration/openai/connect/key", 400, r#"{"message":"This key is wrong"}"#)
-        match answers(.Key { service: "openai", key: "sk-1", answers: [] }) { .Failed { why, look } => assert why.contains("This key is wrong") && !why.contains("sk-1") && !look, _ => assert false }
+        match answers(.Key { service: "openai", key: "sk-1", answers: [] }) { .Failed { why, look, service } => assert why.contains("This key is wrong") && !why.contains("sk-1") && !look && service == "openai", _ => assert false }
         match answers(.Look) { .Failed { look, .. } => assert look, _ => assert false }
     }
 }

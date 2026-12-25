@@ -1,29 +1,40 @@
-/// Asks opencode 2.6.4 which models there are and connects accounts, over the routes that its own window uses for `/models` and `/connect`
+/// Asks opencode 2.6.4 which models there are and connects accounts (issue #151), over the routes that its own window uses for `/models` and `/connect`
 /// (`packages/protocol/src/groups/model.ts`, `integration.ts`, `credential.ts`). opencode keeps the keys; none is written or told here.
 /// What a folder has decides what there is, so every question names the folder of the chat. Tests: accounts_tests.blood.
 namespace opencode
 
 fn do_account(door: talk.Door, chat: str, what: talk.AccountAsk) -> talk.AccountTold needs { http.Client } fails { NoAnswer } {
     if what is .Check { attempt } { return check(door, chat, attempt) }
+    if what is .Choose(c) {
+        let effort = if c.effort == "" { "" } else { ",\"variant\":${std.json.encode(c.effort)}" }
+        let _ = ask(door, .Post, "/api/session/${chat}/model", "{\"model\":{\"providerID\":${std.json.encode(c.provider)},\"id\":${std.json.encode(c.id)}${effort}}}")?
+        return .Done { service: "" }
+    }
+    // A sign-in that is over already cannot be taken back, and nobody has to hear of that, nor that nothing answers.
+    if what is .Leave { attempt } {
+        try {
+            let (place, _) = place_of(door, chat)?
+            let _ = ask(door, .Delete, "${connect(attempt.service)}/oauth/${attempt.id}?${place}", "")?
+        } catch { NoAnswer { .. } => {} }
+        return .Done { service: what.service() }
+    }
     let (place, chosen) = place_of(door, chat)?
     match what {
-        .Look => return .Here { now: now_of(door, place, chosen)?, models: read_all(ask(door, .Get, "/api/model?${place}", "")?, read_model), services: read_all(ask(door, .Get, "/api/integration?${place}", "")?, read_service) }
-        .Choose(c) => {
-            let effort = if c.effort == "" { "" } else { ",\"variant\":${std.json.encode(c.effort)}" }
-            let _ = ask(door, .Post, "/api/session/${chat}/model", "{\"model\":{\"providerID\":${std.json.encode(c.provider)},\"id\":${std.json.encode(c.id)}${effort}}}")?
+        .Look => {
+            let models = read_all(ask(door, .Get, "/api/model?${place}", "")?, read_model)
+            return .Here { now: now_of(door, chat, place, chosen, models)?, chose: chosen is .Some(_), models, services: read_all(ask(door, .Get, "/api/integration?${place}", "")?, read_service) }
         }
         .Begin { service, way, answers } => {
             let text = ask(door, .Post, "${connect(service)}/oauth?${place}", "{\"methodID\":${std.json.encode(way)},\"answer\":${answer(answers)}}")?
             return match read_attempt(text, service) { .Some(attempt) => .Begun { attempt }, .None => fail NoAnswer { why: "opencode did not say where to sign in" } }
         }
-        .Check { .. } => {}
+        .Check { .. } | .Choose(_) | .Leave { .. } => {}
         .Code { attempt, code } => { let _ = ask(door, .Post, "${connect(attempt.service)}/oauth/${attempt.id}/complete?${place}", "{\"code\":${std.json.encode(code)}}")? }
-        .Leave { attempt } => { let _ = ask(door, .Delete, "${connect(attempt.service)}/oauth/${attempt.id}?${place}", "")? }
         .Key { service, key, answers } => { let _ = ask(door, .Post, "${connect(service)}/key?${place}", "{\"key\":${std.json.encode(key)},\"answer\":${answer(answers)}}")? }
         .Use { service, way, answers } => { let _ = ask(door, .Post, "${connect(service)}/external?${place}", "{\"methodID\":${std.json.encode(way)},\"answer\":${answer(answers)}}")? }
         .Remove { account } => { let _ = ask(door, .Delete, "/api/credential/${escaped(account)}?${place}", "")? }
     }
-    .Done
+    .Done { service: what.service() }
 }
 
 /// The folder of the chat as the part of an address that names it, and the model that was chosen for the chat, if one was.
@@ -41,16 +52,35 @@ priv fn place_of(door: talk.Door, chat: str) -> (str, Option<talk.Chosen>) needs
     ("location%5Bdirectory%5D=${escaped(folder)}", chosen)
 }
 
-/// What answers next, in the order in which opencode decides it: the choice for the chat, the one in the file of the agent, its own
-/// (`packages/core/src/session/context.ts:226`).
-priv fn now_of(door: talk.Door, place: str, chosen: Option<talk.Chosen>) -> Option<talk.Chosen> needs { http.Client } fails { NoAnswer } {
-    if chosen is .Some(_) { return chosen.clone() }
+/// What answers next, decided as opencode does (`packages/core/src/session/runner/model.ts:96`): the choice for the chat, and nothing else when
+/// that one is gone; or the first of these that is there: the one in the file of the agent, the one that answered last, opencode's own.
+priv fn now_of(door: talk.Door, chat: str, place: str, chosen: Option<talk.Chosen>, models: Vec<talk.Model>) -> Option<talk.Chosen> needs { http.Client } fails { NoAnswer } {
+    if chosen is .Some(c) { return among(c, models) }
     // The person may have taken the file of the agent away.
     let agent = try { ask(door, .Get, "/api/agent/lead?${place}", "")? } catch { NoAnswer { gone: true, .. } => "", _ => ? }
-    let own: Option<talk.Chosen> = try { let doc = std.json.Doc.parse(agent)?; match doc.root().get("data") { .Some(data) => match data.get("model") { .Some(m) => read_chosen(m), .None => .None }, .None => .None } } catch { std.json.Bad { .. } => .None }
-    if own is .Some(_) { return own }
-    let first = ask(door, .Get, "/api/model/default?${place}", "")?
-    try { let doc = std.json.Doc.parse(first)?; match doc.root().get("data") { .Some(data) => read_chosen(data), .None => .None } } catch { std.json.Bad { .. } => .None }
+    if chosen_in(agent, "model") is .Some(c) && among(c, models) is .Some(own) { return .Some(own) }
+    let answered = read_all(ask(door, .Get, "/api/session/${chat}/message?limit=20&order=desc", "")?, read_answered)
+    if answered.len() > 0 && among(answered[0], models) is .Some(last) { return .Some(last) }
+    match chosen_in(ask(door, .Get, "/api/model/default?${place}", "")?, "") { .Some(c) => among(c, models), .None => .None }
+}
+
+priv fn among(c: talk.Chosen, models: Vec<talk.Model>) -> Option<talk.Chosen> { if models.any(|m| m.provider == c.provider && m.id == c.id) { .Some(c.clone()) } else { .None } }
+
+/// The model that an answer tells, or what stands in it under `key`.
+priv fn chosen_in(text: str, key: str) -> Option<talk.Chosen> {
+    try {
+        let doc = std.json.Doc.parse(text)?
+        match doc.root().get("data") {
+            .Some(data) => if key == "" { read_chosen(data) } else { match data.get(key) { .Some(m) => read_chosen(m), .None => .None } }
+            .None => .None
+        }
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// The model of a message, when that is an answer.
+priv fn read_answered(n: std.json.DocNode) -> Option<talk.Chosen> {
+    if word(n, "type") != "assistant" { return .None }
+    match n.get("model") { .Some(m) => read_chosen(m), .None => .None }
 }
 
 /// How far the person is with signing in. Only an answer of opencode ends it: a lost connection may come back.
@@ -137,6 +167,6 @@ priv fn read_field(n: std.json.DocNode) -> talk.Field {
 priv fn read_attempt(text: str, service: str) -> Option<talk.Attempt> {
     let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .None }
     let .Some(n) = doc.root().get("data") else { return .None }
-    let a = talk.Attempt { service: service.clone(), id: word(n, "attemptID"), url: word(n, "url"), words: word(n, "instructions"), code: word(n, "mode") == "code" }
+    let a = talk.Attempt { service: service.clone(), id: word(n, "attemptID"), url: word(n, "url"), words: word(n, "instructions"), code: word(n, "mode") == "code", paste: yes(n, "paste"), notice: word(n, "notice") }
     if a.id == "" || !(a.url.starts_with("https://") || a.url.starts_with("http://")) { .None } else { .Some(a) }
 }
