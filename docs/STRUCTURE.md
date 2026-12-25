@@ -10,6 +10,7 @@ pkg/
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
+  secrets/      all passwords and keys, by name              |
   settings/     the projects, the theme, settings.json       |
   sent/         the lines the AI was given, in the menu     /
   git/          asks the installed git about projects       \
@@ -18,6 +19,7 @@ pkg/
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, and opening files            /
   editor/       the area a page is written in               \
+  vault/        keeps passwords, encrypted by Windows        |
   look/         themes, letter sizes, buttons, notices       |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
   talk/         the conversation with the AI, its models and accounts, as data  |
