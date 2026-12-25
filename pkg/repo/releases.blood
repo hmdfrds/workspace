@@ -1,0 +1,111 @@
+/// Which branches are long-lived, so that each gets a line of its own: the main ones, and every branch of a release. A release
+/// branch is told by its name, `release...` or `support...`, or by a release tag that stands on it. Its line ends when it had no
+/// commit for 90 days and three newer ones exist (issue #208; `changes-picture.md` on the branch `records`, M4: measured on four
+/// public projects month by month; dropped too early 0 of 192, 0 of 359, 0 of 118 and 16 of 259 times). A line too many costs a
+/// little room, a line too few hides a release that is still in use. Tests: releases_tests.blood.
+namespace repo
+
+/// A branch by its name: where it stands on this computer, and where on the server as of the last fetch. Places in
+/// `History.commits`.
+pub struct Tip { name: str, here: Option<u64> = .None, server: Option<u64> = .None }
+
+/// `lines`: the main ones first, then the releases, the newest first. `older`: the names of those that ended.
+pub struct Long { lines: Vec<Branch> = [], older: Vec<str> = [] }
+
+priv const NEWEST: u64 = 3
+priv const STILL: i64 = 90 * 86_400
+
+/// All branches of the project, each name once.
+pub fn History.tips(h: History, refs: Vec<Ref>) -> Vec<Tip> {
+    let all: Vec<Tip> = []
+    let known = std.Map.new<str, u64>()
+    for r in refs {
+        if r.kind == RefKind.Tag { continue }
+        let .Some(ix) = h.at.lookup(r.sha) else { continue }
+        let at = match known.lookup(r.name) { .Some(at) => at, .None => { known.insert(r.name.clone(), all.len()); all.push(Tip { name: r.name.clone() }); all.len() - 1 } }
+        if r.kind == RefKind.Local { all[at].here = .Some(ix) } else { all[at].server = .Some(ix) }
+    }
+    all
+}
+
+/// Where the line of a branch ends: the server has what everybody has. A branch that is only here stands where it is.
+priv fn Tip.end(t: Tip) -> Option<u64> { if t.server is .Some(_) { t.server } else { t.here } }
+
+/// `mains`: the names of the main branches, the first one is where work arrives first. `now` in seconds.
+pub fn History.long_lived(h: History, tips: Vec<Tip>, refs: Vec<Ref>, mains: Vec<str>, now: i64) -> Long {
+    let long = Long {}
+    for name in mains {
+        for t in tips { if t.name == name && t.end() is .Some(ix) {
+            let main: Vec<u64> = if long.lines.len() == 0 { [] } else { long.lines[0].on.clone() }
+            long.lines.push(h.branch(name, h.commits[ix].sha, main))
+        } }
+    }
+    if long.lines.len() == 0 { return long }
+    let on = long.lines[0].on.clone()
+    let others = [t.clone() for t in tips if !mains.contains(t.name)]
+    let own: Vec<Vec<u64>> = [h.own_of(t, on) for t in others]
+    let released = h.released(others, own, refs, on)
+
+    // The newest release first, by the first commit of its own, or by the one it was cut from while it has none.
+    let some: Vec<(i64, u64)> = []
+    for ix in 0..others.len() {
+        let t = others[ix]
+        if !(t.name.starts_with("release") || t.name.starts_with("support") || released[ix]) { continue }
+        let .Some(end) = t.end() else { continue }
+        some.push((h.commits[if own[ix].len() > 0 { own[ix][own[ix].len() - 1] } else { end }].at, ix))
+    }
+    some.sort_by(|a, b| if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) })
+    for nth in 0..some.len() {
+        let t = others[some[nth].1]
+        let .Some(end) = t.end() else { continue }
+        if nth >= NEWEST && h.commits[end].at <= now - STILL { long.older.push(t.name.clone()); continue }
+        long.lines.push(h.branch(t.name, h.commits[end].sha, on))
+    }
+    long
+}
+
+/// The commits of a branch that the main line does not have, the newest first, along first parents.
+priv fn History.own_of(h: History, t: Tip, main: Vec<u64>) -> Vec<u64> {
+    let own: Vec<u64> = []
+    let next = t.end()
+    while next is .Some(ix) { if main[ix] != NOWHERE { break }; own.push(ix); next = h.parent(ix, 0) }
+    own
+}
+
+/// For each branch whether a release was made on it. Going back from the tag, the first commit that a branch has for itself tells
+/// which. When one branch was cut from another both have it, and it is the older one's: its tip lies on the other. Else it is the
+/// longer one's.
+priv fn History.released(h: History, tips: Vec<Tip>, own: Vec<Vec<u64>>, refs: Vec<Ref>, main: Vec<u64>) -> Vec<bool> {
+    let yes = [false for _ in tips]
+    let holds: Vec<Vec<u64>> = [[] for _ in h.commits]
+    for t in 0..own.len() { for ix in own[t] { holds[ix].push(t) } }
+    for r in refs {
+        if r.kind != RefKind.Tag || !has_version(r.name) { continue }
+        let next = h.at.lookup(r.sha)
+        while next is .Some(ix) {
+            if main[ix] != NOWHERE { break }
+            if holds[ix].len() > 0 {
+                let best = holds[ix][0]
+                for t in holds[ix] {
+                    if t == best { continue }
+                    let under = own[t].len() > 0 && holds[own[t][0]].contains(best)
+                    let over = holds[own[best][0]].contains(t)
+                    if (under && !over) || (under == over && own[t].len() > own[best].len()) { best = t }
+                }
+                yes[best] = true
+                break
+            }
+            next = h.parent(ix, 0)
+        }
+    }
+    yes
+}
+
+/// "dspace-9.5" and "v2_1", but not "nightly" or "build-7".
+priv fn has_version(name: str) -> bool {
+    let b: [u8] = name
+    for ix in 1..std.num.max(b.len, 1) {
+        if ix + 1 < b.len && (b[ix] == '.' || b[ix] == '_') && b[ix - 1] >= '0' && b[ix - 1] <= '9' && b[ix + 1] >= '0' && b[ix + 1] <= '9' { return true }
+    }
+    false
+}
