@@ -16,8 +16,6 @@ Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), wit
 | **8 Tools of work** | Jira, Bitbucket, Jenkins, plugins, and the AI at the controls of the whole program. |
 | **9 Last** | Security, hardening, builds by a server, other systems, and what is needed before others use it. Last, as Firda decided on 2026-12-24. |
 
-"0 How the work is done" is no step: the issues about reviews and locks stand there.
-
 For each module many agents first look for the best idea there is, for up to ten rounds; then it is shown, and what Firda accepts is built at once ("after we get the accepted upgrade for the module. straight away implement it", 2026-12-25). The order is a plan, not a promise. If something from a later step turns out to be missed every day, it moves up.
 
 ## What is built
