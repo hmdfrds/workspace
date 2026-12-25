@@ -98,3 +98,57 @@ test "live: a line becomes a commit, waits for the person until it is pushed, an
 
 /// The words under "Waiting for you".
 fn menu_says(s: State) -> str { std.text.join([r.say.clone() for r in s.sent.waiting], ", ") }
+
+test "live: a page that the AI wrote is by the AI in the history, also one of a helper and of a command" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { return }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let t = trial.at(folder, git.env_of(std.sys.Env.vars_bytes()))?
+        t.write("space/Wiki/own.md", "# Mine\n")?
+        let d: desk.Desk<State, Msg> = desk.of(State.of("${folder}/space", today.day_at(std.sys.Clock.wall())?))
+        d.send(.Start)
+        d.s.wants.push(.Connect)
+        let jobs = std.sync.Channel.new<Job>(0)
+        let talks = std.sync.Channel.new<Job>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes(), ""), out: opencode.outside() }
+        scope {
+            let one = fork { work_behind(jobs, around, tell) }
+            let two = fork { work_behind(talks, around, tell) }
+            let three = fork { work_behind(talks, around, tell) }
+            let _ = go_until(mut d, jobs, talks, told) { s, _ => s.chat.ready() && s.history.looked != 0 && !s.history.busy }
+            for (words, file) in [
+                ("CALL write {\"path\":\"Wiki/by-ai.md\",\"content\":\"# One\"}", "by-ai")
+                ("CALL subagent {\"agent\":\"general\",\"description\":\"a page\",\"prompt\":\"CALL write {\\\"path\\\":\\\"Wiki/by-helper.md\\\",\\\"content\\\":\\\"# Two\\\"}\"}", "by-helper")
+                ("CALL subagent {\"agent\":\"general\",\"description\":\"a command\",\"prompt\":\"CALL shell {\\\"command\\\":\\\"echo three > Wiki/by-command.md\\\"}\"}", "by-command")
+            ] {
+                d.s.wants.push(.Say { text: words.clone() })
+                let path = "${folder}/space/Wiki/${file}.md"
+                let _ = go_until(mut d, jobs, talks, told) { s, _ => !s.chat.talk.busy && s.chat.talk.helpers.len() == 0 && s.chat.talk.said.len() > 0 && there(path) }
+            }
+            let _ = std.sys.Fs.write("${folder}/space/Wiki/own.md", std.bytes.of_str("# Changed by an editor\n")) ?? ()
+            // The next look at all pages is due.
+            d.s.history.last = 0
+            d.s.history.looked = 1
+            d.s.history.look(std.sys.Clock.wall().ns / 1_000_000)
+            let _ = go_until(mut d, jobs, talks, told) { s, _ => s.history.looked > 1 && !s.history.busy }
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(talks)
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+            std.tasks.Task.join_ok(move two)
+            std.tasks.Task.join_ok(move three)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move talks)
+        std.sync.Channel.release(move told)
+        let all = ["${file}: ${makers("${folder}/space", "Wiki/${file}.md")?}" for file in ["by-ai", "by-helper", "by-command", "own"]]
+        std.test.assert_eq_str("who", std.text.join(all, ", "), "by-ai: ai, by-helper: ai, by-command: ai, own: before other")
+    }
+}
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }

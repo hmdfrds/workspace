@@ -1,0 +1,108 @@
+/// The store: a git repository of its own, `History` in the folder of the workspace. The design, its options and measurements:
+/// docs/design/modules/wiki-history.md on the branch `records` (#94, #17).
+///
+/// It can write nowhere else: every command names this one store (`--git-dir`), none is given a folder of files, and of the person's own git
+/// nothing is taken: no settings, no hooks, no signature, no line ends, no `GIT_DIR`. The words go in and out as bytes, through
+/// `git fast-import` and `git cat-file`, and never by git reading a page. `fast-import` moves the store on only at its very end, so one that is
+/// killed leaves the store as it was; and it refuses when another window was faster (both tried: docs/design/trials/wiki-history/store.mjs).
+///
+/// Not `.git`, for opencode takes a folder with one for another project (`packages/core/src/project.ts:57`, v2.6.4), and the one lasting chat
+/// must not come to stand in another one.
+/// Tests: history_tests.blood.
+namespace history
+
+/// The store cannot be used at this moment. The pages do not depend on it.
+struct NoStore { why: str }
+
+/// One line of development, under a name that no setting of git gives.
+const PAGES: str = "refs/heads/pages"
+
+priv fn place(folder: str) -> str { "${folder.replace("\\", "/")}/History" }
+
+/// The environment without a word of the person's git.
+priv fn bare_env(env: Vec<str>) -> Vec<str> {
+    let own = [e.clone() for e in env if !std.text.ascii_lower_str(e).starts_with("git_")]
+    for e in ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ATTR_NOSYSTEM=1"] { own.push(e.clone()) }
+    own
+}
+
+priv fn command(env: Vec<str>, folder: str, args: [str]) -> std.sys.Command {
+    let cmd = std.sys.command("git")
+    for a in ["--git-dir=${place(folder)}", "--no-pager", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "gc.autoDetach=false"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 60_000_000_000)
+    cmd.env = .Some(bare_env(env))
+    cmd
+}
+
+/// What git answers. `quiet`: it has nothing to complain about either; a store with a broken mark answers with nothing and says so beside it.
+fn asked(env: Vec<str>, folder: str, args: [str], quiet: bool = false) -> Vec<u8> needs { std.sys.Process } fails { NoStore } {
+    let out = try { std.sys.run_bytes(command(env, folder, args), 0)? } catch { std.sys.IoError { kind, .. } => fail NoStore { why: no_start(kind) } }
+    let said = std.text.from_utf8_lossy(out.stderr)
+    if !(out.status is .Code(0)) || (quiet && said.trim() != "") { fail NoStore { why: complaint(said) } }
+    out.stdout
+}
+
+/// Gives git its input. For `fast-import`.
+fn fed(env: Vec<str>, folder: str, args: [str], input: Vec<u8>) needs { std.sys.Process } fails { NoStore } {
+    let out = try {
+        let child = std.sys.spawn_stdin(command(env, folder, args))?
+        // Git stops reading when it has something to complain about. What it says comes with `close`.
+        try { child.write_all(input)? } catch { std.sys.IoError { .. } => {} }
+        std.sys.PipeChild.close(move child)?
+    } catch { std.sys.IoError { kind, .. } => fail NoStore { why: no_start(kind) } }
+    if !(out.status is .Code(0)) { fail NoStore { why: complaint(out.stderr) } }
+}
+
+priv fn no_start(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "git is not installed on this computer"
+        .TimedOut => "git gave no answer for a minute"
+        _ => "git could not be started: ${kind}"
+    }
+}
+
+priv fn complaint(text: str) -> str {
+    for line in text.lines() { if line.trim() != "" { return "git says: ${line.trim().replace("fatal: ", "")}" } }
+    "git stopped without saying why"
+}
+
+/// Makes the store when there is none. A folder with this name that holds something else is left alone.
+fn begin(env: Vec<str>, folder: str) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    let dir = place(folder)
+    let there = try { std.sys.Fs.exists("${dir}/HEAD")? } catch { std.sys.IoError { .. } => fail NoStore { why: "${dir} cannot be read" } }
+    if there { return }
+    let used = try { std.sys.Fs.exists(dir)? && std.sys.Fs.list(dir)?.len() > 0 } catch { std.sys.IoError { .. } => true }
+    if used { fail NoStore { why: "${dir} holds something else" } }
+    // `--template=`: a template of the person can bring hooks. The kind of the names is written out, for another one is announced for git 3.0.
+    let _ = asked(env, folder, ["init", "--quiet", "--bare", "--template=", "--object-format=sha1", dir])?
+}
+
+/// The newest entry, or nothing in a new store.
+fn newest(env: Vec<str>, folder: str) -> str needs { std.sys.Process } fails { NoStore } {
+    std.text.from_utf8_lossy(asked(env, folder, ["for-each-ref", "--format=%(objectname)", PAGES], true)?).trim().clone()
+}
+
+/// The name git gives to these bytes (gitformat-loose, "blob"), so that only what is new has to be given to it.
+fn name_of(bytes: Vec<u8>) -> str {
+    let h = std.crypto.Sha1.new()
+    h.update(std.bytes.of_str("blob ${bytes.len()}"))
+    h.update([0u8])
+    h.update(bytes)
+    let sum = h.finish()
+    let name = ""
+    for b in sum { for half in [b >> 4, b & 15] { name.push_char(std.text.Char((if half < 10 { '0' + half } else { 'a' + half - 10 }).to_u32())) } }
+    name
+}
+
+/// What the store holds of every page: its path and the name of its bytes.
+fn held(env: Vec<str>, folder: str, at: str) -> std.Map<str, str> needs { std.sys.Process } fails { NoStore } {
+    let all = std.Map.new<str, str>()
+    if at == "" { return all }
+    // "100644 blob <40 letters>", a tab, the path.
+    for line in std.text.from_utf8_lossy(asked(env, folder, ["ls-tree", "-r", "-z", at.clone()])?).split("\0") {
+        let tab = line.find("\t") ?? continue
+        if tab > 40 { all.insert(line[tab + 1..line.len].clone(), line[tab - 40..tab].clone()) }
+    }
+    all
+}

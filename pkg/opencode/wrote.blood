@@ -1,0 +1,68 @@
+/// Which steps of the AI and its helpers can have written a page, for the history of the pages (#94, #17). Tried with opencode 2.6.4 and a
+/// stand-in for the AI (docs/design/trials/wiki-history/who.mjs on the branch `records`): in all five ways that were possible (`write`, `edit`,
+/// a command of the shell, `write` inside of a script, `write` by a helper) the time of the file lay between `ran` and `completed` of the step.
+/// Whether a step wrote a certain page is decided by `history.by_ai`.
+/// Not seen: sessions of opencode that do not belong to this chat, and a step that failed half way. Tests: wrote_tests.blood.
+namespace opencode
+
+/// The tools of opencode that write the file in `path` (`packages/core/src/tool/plugin`, v2.6.4). `patch` names its files only in what it reports.
+priv const WRITERS: [str; 2] = ["write", "edit"]
+
+/// What one step can have written. The paths are as opencode has them.
+fn writes_of(step: std.json.DocNode) -> Vec<talk.Wrote> {
+    let all: Vec<talk.Wrote> = []
+    let .Some(state) = step.get("state") else { return all }
+    if word(step, "type") != "tool" || word(state, "status") != "completed" { return all }
+    let .Some(from) = number_in(step, "time", "ran") else { return all }
+    let to = number_in(step, "time", "completed") ?? from
+    let name = word(step, "name")
+    let paths: Vec<str> = []
+    let commands: Vec<str> = []
+    if WRITERS.any(|w| w == name) { paths.push(word_in(state, "input", "path")) }
+    if name == "shell" { commands.push(word_in(state, "input", "command")) }
+    // One that went on in the background ends in a message of its own; so long it counts as running.
+    let end = if name == "shell" && word_in(state, "metadata", "status") == "running" { from + NO_END } else { to }
+    if state.get("metadata") is .Some(report) {
+        if report.get("files") is .Some(files) { let it = files.elems(); while it.next(files) is .Some(f) { paths.push(word(f, "file")) } }
+        // A script (`execute`) uses the other tools.
+        if report.get("toolCalls") is .Some(calls) {
+            let it = calls.elems()
+            while it.next(calls) is .Some(c) {
+                let tool = word(c, "tool")
+                if WRITERS.any(|w| w == tool) { paths.push(word_in(c, "input", "path")) }
+                if tool == "shell" { commands.push(word_in(c, "input", "command")) }
+            }
+        }
+    }
+    for path in paths { if path != "" { all.push(talk.Wrote { path: path.clone(), from, to: end }) } }
+    for command in commands { if command != "" { all.push(talk.Wrote { command: command.clone(), from, to: end }) } }
+    all
+}
+
+/// A path as a step in the folder `home` names it, seen from the folder of the workspace. None when it lies somewhere else.
+fn below(home: str, path: str, workspace: str) -> Option<str> {
+    let near = path.replace("\\", "/")
+    let whole = std.path.normalize_in(.Posix, if near.starts_with("/") || near.contains(":/") { near } else { "${home.replace("\\", "/")}/${near}" })
+    let root = "${std.path.normalize_in(.Posix, workspace.replace("\\", "/"))}/"
+    // Windows does not tell large and small letters apart.
+    let (low, start) = (std.text.ascii_lower_str(whole), std.text.ascii_lower_str(root))
+    if low.len > start.len && low.starts_with(start) { .Some(whole[root.len..whole.len].clone()) } else { .None }
+}
+
+/// Everything since a time (in milliseconds) that the AI of this chat and its helpers did and that can have written a page of the workspace in
+/// `folder`. Empty when opencode does not answer: then nobody can say that it was the AI.
+pub fn wrote_since(door: talk.Door, chat: str, folder: str, begin: i64) -> Vec<talk.Wrote> needs { http.Client, std.sys.Process } {
+    let all: Vec<talk.Wrote> = []
+    let own = if door.linux != "" { wsl.inside(folder, door.linux) } else { folder.clone() }
+    try {
+        for (id, runs) in runs_since(door, chat, begin)? {
+            if runs.wrote.len() == 0 { continue }
+            let home = if runs.wrote.any(|w| w.path != "") { folder_in(ask(door, .Get, "/api/session/${id}", "")?) } else { "" }
+            for w in runs.wrote {
+                if w.path == "" { all.push(w.clone()); continue }
+                if below(home, w.path, own) is .Some(path) { all.push(talk.Wrote { path, from: w.from, to: w.to }) }
+            }
+        }
+    } catch { NoAnswer { .. } => {} }
+    all
+}
