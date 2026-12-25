@@ -2,18 +2,22 @@
 /// Tests: window_tests.blood.
 namespace workspace
 
+/// What is said when a secret is on the clipboard.
+const COPIED: str = "Copied: "
+
 /// Does the waiting work. True when something on the screen may have changed.
-fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard } {
+fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
     // The areas first: when the list of projects is another one, it has to be on the disk before `look` reads it.
     let today = s.today.work()
     let tasks = s.tasks.work()
     let wiki = s.wiki.work()
     let settings = s.settings.work()
+    let secrets = s.secrets.work()
     let map = s.map.work()
     let lines = s.sent.work()
     if settings { s.tell_settings() }
     let wants = std.mem.replace(mut s.wants, [])
-    let some = today || tasks || wiki || settings || map || lines || wants.len() > 0
+    let some = today || tasks || wiki || settings || secrets || map || lines || wants.len() > 0
     for want in move wants {
         match move want {
             .Look => { s.look(); s.ask_again() }
@@ -23,11 +27,15 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
                 if text != "" || chat { s.paste(chat, text) } else { s.paste_held(desktop.held()) }
             }
             .Secret => s.chat.secret(ui.engine.host_clipboard_read(window) ?? "")
+            .CopySecret { name } => s.note = try { let _ = ui.engine.host_clipboard_write(window, vault.value(s.folder, name)?); "${COPIED}${name}" } catch { vault.NotKept { why } => why }
+            .Fill { name } => s.secrets.fill(name, ui.engine.host_clipboard_read(window) ?? "")
             // The files are changed, so what was typed has to be in them.
             .Rename { old, new } => { s.keep_all(); s.jobs.push(.Rename { folder: s.folder.clone(), old, new }) }
             .Hang(told) => s.hang(move told, window)
             .Free { image } => { let _ = ui.WindowHost.release_image(window, image.raw.to_u64()) }
             .Connect => try { s.chat.join(opencode.set_up(s.folder, papers())?, s.first_project()) } catch { opencode.NotSetUp { why } => s.chat.not_joined(why) }
+            // Only when it could not be kept (`State.seal`): the AI gets no password.
+            .Say { text, .. } if markdown.value_in(text) is .Some(_) => { s.chat.take_back(text); s.note = "Not sent, for a password stands in it. ${s.unkept}" }
             .Say { text, line } => {
                 let id = opencode.new_id("msg")
                 if line != 0 {
@@ -43,6 +51,39 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     some
 }
 
+/// Where a password was typed.
+priv enum Where { Today, Tasks, Wiki, Chat, Say(u64) }
+
+/// Puts the passwords in what is typed into the vault, and their names into the text (issue #169). It runs before anything is saved and before the
+/// AI gets a word. What cannot be kept stays where it is, for it may be nowhere else; it is tried again with the next look. True when a text changed.
+fn State.seal(mut s: State) -> bool needs { std.sys.Fs, vault.Vault } {
+    if s.still || s.unkept != "" { return false }
+    let some = false
+    while s.password() is .Some((at, v)) {
+        let name = try { vault.keep(s.folder, v.wanted(), v.value)? } catch { vault.NotKept { why } => { s.unkept = why.clone(); s.note = "The password stays in the text. ${why}"; break } }
+        match at {
+            .Today => s.today.named(v, name)
+            .Tasks => s.tasks.named(v, name)
+            .Wiki => s.wiki.named(v, name)
+            .Chat => s.chat.named(v, name)
+            .Say(ix) => if s.wants[ix] is .Say { text, line } { s.wants[ix] = .Say { text: markdown.with_name(text, v, name), line } }
+        }
+        some = true
+    }
+    if some { s.secrets.refresh() }
+    some
+}
+
+/// The first password that stands in a text as it is.
+priv fn State.password(s: State) -> Option<(Where, markdown.Value)> {
+    if s.today.value() is .Some(v) { return .Some((.Today, v)) }
+    if s.tasks.value() is .Some(v) { return .Some((.Tasks, v)) }
+    if s.wiki.value() is .Some(v) { return .Some((.Wiki, v)) }
+    if s.chat.value() is .Some(v) { return .Some((.Chat, v)) }
+    for ix in 0..s.wants.len() { if s.wants[ix] is .Say { text, .. } && markdown.value_in(text) is .Some(v) { return .Some((.Say(ix), v)) } }
+    .None
+}
+
 /// The AI runs where this one is.
 fn State.first_project(s: State) -> str { if s.settings.folders.len() > 0 { s.settings.folders[0].clone() } else { "" } }
 
@@ -50,6 +91,7 @@ fn State.first_project(s: State) -> str { if s.settings.folders.len() > 0 { s.se
 fn State.look(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.wall()
     s.chat.now = now.ns / 1_000_000
+    s.unkept = ""
     s.today.dawn(today.day_at(now) ?? s.today.now)
     s.keep_all()
     s.today.refresh()
@@ -83,7 +125,7 @@ fn State.paste(mut s: State, chat: bool, move text: str) {
         .Today => s.today.paste(move text)
         .Tasks => s.tasks.paste(move text)
         .Wiki => s.wiki.paste(move text)
-        .Changes | .Map | .Search | .Settings => {}
+        .Changes | .Map | .Search | .Secrets | .Settings => {}
     }
 }
 

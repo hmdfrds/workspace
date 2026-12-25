@@ -5,7 +5,7 @@ in all projects, a map of the code, and one conversation with the AI. Written in
 
 ```
 app/        the program: the window, the menu, the way from one area to another
-pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat and settings,
+pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat, secrets and settings,
             what they stand on (editor, look, markdown, talk, repo, files, wsl), and the world outside (git, helm, opencode,
             pictures, desktop)
 docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROADMAP
@@ -47,6 +47,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Map/<project>.json` | the named parts of a project, written by the AI when it is asked to |
 | `Map/Notes.md` | notes and arrows on the map, a line each, by the person or by the AI |
 | `Themes/<name>.json` | a theme of your own, see below |
+| `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
 | `settings.json` | the folders of your projects, up to where you saw their changes, and the theme |
 | `chat.json` | the conversation |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
@@ -57,6 +58,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
 - **A line for the AI**: Ctrl+Enter on the page of the day gives the line to the AI, word for word. Behind it stands where the work is: with the AI, asks you, not pushed, pushed, in develop, answered or no answer. When the next move is yours, the line stands in the menu under "Waiting for you", in every place. A click shows its commits, and the chat goes to the answer. The sign beside it is "Reply": what you write next, such as "push it", belongs to that line. The program adds nothing to the page.
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
+- **Secrets**: write `password ||hunter2||` on any page or in the chat. With the second `||` the password goes into `secrets.json`, encrypted, and the text keeps `||•••• password||`, named after the words before it. No file holds it while you type, unless you leave the page before the second `||`. A click on the name copies the password. "Secrets" in the menu shows them all, and takes a new one from the clipboard, a key with many lines too. The AI reads names only. Other programs that run under your login can ask Windows for them as well, and after a move to another computer they have to be written once more: keep the ones you cannot get again in a second place.
 - **Themes**: Settings has Dark and Light. A file `Themes/Paper.json` adds "Paper", at the latest 20 seconds later:
 
   ```json

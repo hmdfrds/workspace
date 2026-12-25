@@ -1,0 +1,99 @@
+/// Keeps passwords and keys: `secrets.json` in the folder of the workspace holds their names as plain text and their values encrypted (issue #169).
+/// It is read anew each time, so nothing here holds a value longer than it takes to hand it on. seal.blood encrypts. Not the Credential Manager of
+/// Windows: that takes 2,560 bytes at most (learn.microsoft.com, "CREDENTIALW", CRED_MAX_CREDENTIAL_BLOB_SIZE), and an SSH key can be longer.
+/// Tests: vault_tests.blood.
+namespace vault
+
+/// One secret as it stands in the file. `value` is encrypted, in Base64.
+pub struct Sealed { name: str, value: str }
+
+/// It could not be kept, or not be read. `why` is a sentence for the person.
+pub struct NotKept { why: str }
+
+/// The file as it was read, and what stands in it.
+struct Shelf { path: str, raw: str, all: Vec<Sealed> }
+
+/// Keeps a value and says under which name: `wanted`, or with a number behind it when that name has another value already.
+pub fn keep(folder: str, wanted: str, value: str) -> str needs { std.sys.Fs, Vault } fails { NotKept } {
+    let shelf = read(folder)?
+    let name = wanted.clone()
+    let n = 2u64
+    while shelf.at(name) is .Some(ix) {
+        // One from another computer cannot be read here, and is not written over.
+        let same = try { unseal(shelf.all[ix].value)? == value } catch { NotKept { .. } => false }
+        if same { return name }
+        name = "${wanted}-${n}"
+        n += 1
+    }
+    shelf.all.push(Sealed { name: name.clone(), value: seal(value)? })
+    shelf.write()?
+    name
+}
+
+/// All names, from a to z.
+pub fn names(folder: str) -> Vec<str> needs { std.sys.Fs } fails { NotKept } {
+    let all = [x.name.clone() for x in read(folder)?.all]
+    all.sort_by(|a, b| a.cmp(b))
+    all
+}
+
+pub fn value(folder: str, name: str) -> str needs { std.sys.Fs, Vault } fails { NotKept } {
+    let shelf = read(folder)?
+    let .Some(ix) = shelf.at(name) else { fail NotKept { why: "There is no secret with the name ${name}." } }
+    unseal(shelf.all[ix].value)?
+}
+
+/// Gives a name another value.
+pub fn change(folder: str, name: str, value: str) needs { std.sys.Fs, Vault } fails { NotKept } {
+    let shelf = read(folder)?
+    let .Some(ix) = shelf.at(name) else { fail NotKept { why: "There is no secret with the name ${name}." } }
+    shelf.all[ix].value = seal(value)?
+    shelf.write()?
+}
+
+/// Takes one out, and gives it back so that this can be undone with `put_back`.
+pub fn drop(folder: str, name: str) -> Option<Sealed> needs { std.sys.Fs } fails { NotKept } {
+    let shelf = read(folder)?
+    let .Some(ix) = shelf.at(name) else { return .None }
+    let gone = shelf.all[ix].clone()
+    shelf.all.retain(|x| x.name != name)
+    shelf.write()?
+    .Some(gone)
+}
+
+pub fn put_back(folder: str, one: Sealed) needs { std.sys.Fs } fails { NotKept } {
+    let shelf = read(folder)?
+    if shelf.at(one.name) is .Some(_) { fail NotKept { why: "There is a new secret with the name ${one.name} by now." } }
+    shelf.all.push(one.clone())
+    shelf.write()?
+}
+
+priv fn Shelf.at(s: Shelf, name: str) -> Option<u64> { s.all.find_index(|x| x.name == name) }
+
+priv fn read(folder: str) -> Shelf needs { std.sys.Fs } fails { NotKept } {
+    let path = "${folder}/secrets.json"
+    let shelf = Shelf { path: path.clone(), raw: "", all: [] }
+    try {
+        if !std.sys.Fs.exists(path)? { return shelf }
+        shelf.raw = files.held(path)? ?? ""
+        let doc = std.json.Doc.parse(shelf.raw)?
+        let .Some(list) = doc.root().get("secrets") else { fail std.json.Bad { at: 0, field: .None, expected: "secrets", found: .Other } }
+        let it = list.elems()
+        while it.next(list) is .Some(x) {
+            if x.get("name") is .Some(name) && x.get("value") is .Some(value) { shelf.all.push(Sealed { name: name.as_str() ?? "", value: value.as_str() ?? "" }) }
+        }
+    } catch {
+        std.sys.IoError { .. } => fail NotKept { why: "The secrets could not be read: ${path}" }
+        std.json.Bad { .. } => fail NotKept { why: "The file of the secrets is damaged, and is left as it is: ${path}" }
+    }
+    shelf
+}
+
+priv fn Shelf.write(s: Shelf) needs { std.sys.Fs } fails { NotKept } {
+    let rows = ["    {\"name\": ${std.json.encode(x.name)}, \"value\": ${std.json.encode(x.value)}}" for x in s.all]
+    let text = "{\n  \"secrets\": [\n${std.text.join(rows, ",\n")}\n  ]\n}\n"
+    try {
+        std.sys.Fs.make_dir_all(files.folder_of(s.path))?
+        let _ = files.save(s.path, s.raw, text)?
+    } catch { std.sys.IoError { .. } => fail NotKept { why: "The secrets could not be saved: ${s.path}" } }
+}
