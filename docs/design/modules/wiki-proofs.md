@@ -1,6 +1,6 @@
 # A sentence and the code that proves it, in several places
 
-Asked for on 2026-12-25: "sometime the code that prove it is like multiple places [...] either like just snipped of the codes? like maybe a popup will comeout with the the our custom renderer that point to the snippet line of the commits? idk. this is open." Part 4 of #94. **Decided the same day, after the picture: "yeah it look good. since we keep history like every time the wiki will be updated". Built on 2026-12-26 (#220 and the pull requests after it, see "What became different").** It replaces "A linked sentence, clicked" in `wiki.md`, which knows one place only.
+Asked for on 2026-12-25: "sometime the code that prove it is like multiple places [...] either like just snipped of the codes? like maybe a popup will comeout with the the our custom renderer that point to the snippet line of the commits? idk. this is open." Part 4 of #94. **Decided the same day, after the picture: "yeah it look good. since we keep history like every time the wiki will be updated". Built on 2026-12-26 (#220, #221 and #222, see "What became different").** It replaces "A linked sentence, clicked" in `wiki.md`, which knows one place only.
 
 Picture: `../trials/wiki-proofs/proof-window.png`, drawn by hand in HTML with made-up code. Nothing on it works.
 
@@ -84,7 +84,7 @@ How many places a sentence needs in real pages. To be counted on the first ten p
 
 ## What became different
 
-Built on 2026-12-26. Pictures of the real program, with a made-up project: `../pictures/wiki-proof-window.png` (a proof), `wiki-more-window.png` (words and a table), `wiki-proof-file.png` (the whole file), `wiki-proof-gone.png` (words that are gone), `wiki-proof-then.png` (an old version of the page).
+Built on 2026-12-26. Pictures of the real program, with a made-up project: `../pictures/wiki-proof-window.png` (a proof), `wiki-more-window.png` (words and a table), `wiki-proof-file.png` (the whole file), `wiki-proof-gone.png` (words that are gone), `wiki-proof-then.png` (an old version of the page), `wiki-decided-value.png` (a decided value that is another one).
 
 | Planned | Built | Why |
 |---|---|---|
@@ -98,8 +98,22 @@ Built on 2026-12-26. Pictures of the real program, with a made-up project: `../p
 | an old version shows its proofs as they were | in the History, "Whole page" shows the page as it was, with its numbers. A click asks the commit that this version names; the numbers have no other colour there | the history showed only what was different, so there was no sentence to click on. Pictures of then are not kept and stay links |
 | the number changes its colour with every look | git is asked when the page names other words or a branch of these projects has moved, and otherwise answers without looking | as `wiki.md`, section 6 wants it |
 
-**The tests that would break it** are in `pkg/git/quotes_tests.blood` (1 and 3) and `pkg/aside/known_tests.blood` (2).
+**A decided value that is another one** (`wiki.md`, section 2; #222)
+
+| Planned | Built | Why |
+|---|---|---|
+| the yellow line stands on the right, below the entry | on the left, where the words of the entry begin | on the right it stood far from the words that it is about |
+| a click on it opens the file | it opens the same small window, with the line of the file | one way for every place in the code |
+| the key is compared as it is written | `max-hours`, `maxHours`, `max_hours` are one key, nested or with dots | [Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html) reads them as one, so "is not there" would be false |
+| nothing about files that cannot be read for sure | it says nothing for a template (`{{`), several documents in one file, a key that is there twice, parts taken over with `<<`, values in a list, a value from outside (`${HOURS}`), and a file that is no YAML. The window says why. `${HOURS:12}` counts as 12 | "When the program cannot be sure, it says nothing" |
+
+The YAML is read by Blood's own `yaml`, which does not say in which line a value stands. The program looks for the line by itself; for `{ a: 1 }` on one line the window shows the value without it.
+
+Measured on the page of 2,000 lines with 200 proved sentences and 40 yellow lines: 7.4 ms for a letter in the editor (p95 9.9) and 0.7 ms (p95 0.8) to see what the page names; the limit is 16. Git is asked behind the window.
+
+**The tests that would break it** are in `pkg/git/quotes_tests.blood` (1 and 3) and `pkg/aside/known_tests.blood` (2). Those of the values are in `pkg/repo/settings_tests.blood`, `pkg/markdown/decided_tests.blood` and `pkg/editor/others_tests.blood`.
 
 **Known limits**
 - On Today only the day that is written on is asked for, so only its numbers change their colour. In the chat none does; the window says it there too.
 - Words that stand several times in their file do not colour the number, for nobody can say that they are gone.
+- A value that a profile, a server or the surroundings set is not seen. Therefore the yellow line names the file.

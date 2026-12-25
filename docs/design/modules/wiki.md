@@ -194,7 +194,7 @@ When the words are not found, one line stands above the file, and the file begin
              application.yml in develop: session.hours is 8, not 12
 ```
 
-The last line is yellow. Beside a place that is gone, it is the only thing about code that a page says unasked. It names file and key, because "8, not 12" alone says nothing when an entry has two settings or a value is `false`. A click opens the file, as above.
+The last line is yellow. Beside a place that is gone, it is the only thing about code that a page says unasked. It names file and key, because "8, not 12" alone says nothing when an entry has two settings or a value is `false`. A click opens the file, as above. **Built in #222, with small differences: `wiki-proofs.md`, "What became different".**
 - The key is not there: `application.yml in develop: session.hours is not there`. The file is not there: `application.yml is not in develop`.
 - The value fits: nothing is added.
 - **It does not come for work that is on its way.** The AI writes the value into the link with the work, not with the decision (section 7), and nothing is yellow while the page is ahead. So yellow means: it was built, or its branch is gone, and `develop` says something else.
