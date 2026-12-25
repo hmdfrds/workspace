@@ -1,0 +1,204 @@
+/// Whether a command ran tests, and how they ended. What the tool printed says it, because it names a number only when tests ran; the name
+/// of the command decides only where there is no number. Fixed rules, no AI. The lines are those of Surefire 3.7.0
+/// (`RunStatistics.java:70`), Karma 6.4.4 (`lib/reporters/base.js:16`), Jest 30.5.2 (`getSummary.ts`) and Vitest 4.1.12
+/// (`reporters/base.ts:575`). The decision: issue #34, "The third part".
+///
+/// Not seen: tests in another program, and commands inside of a script that an AI writes for opencode (`execute`). So nobody can say
+/// that no test ran, only that none was seen. Tests: tested_tests.blood.
+namespace opencode
+
+/// They print what a test wrote earlier, and run none.
+priv const READERS: [str; 49] = ["gh", "xargs", "curl", "kubectl", "pwd", "date", "test", "export", "source", "mkdir", "cp", "mv", "rm", "touch", "diff", "tee", "cat", "grep", "egrep", "rg", "tail", "head", "less", "more", "sed", "awk", "ls", "find", "git", "echo", "printf", "cd", "sort", "uniq", "wc", "cut", "tr", "jq", "type", "findstr", "get-content", "select-string", "for", "while", "done", "if", "fi", "true", "sleep"]
+/// They stand before the program that is meant.
+priv const BEFORE: [str; 12] = ["do", "then", "else", "time", "sudo", "exec", "command", "env", "npx", "bunx", "!", "{"]
+/// They run tests when they are told to, and the second ones do nothing else.
+priv const TOOLS: [str; 12] = ["mvn", "mvnw", "gradle", "gradlew", "npm", "pnpm", "yarn", "ng", "nx", "go", "cargo", "dotnet"]
+priv const RUNNERS: [str; 6] = ["jest", "vitest", "karma", "playwright", "cypress", "pytest"]
+/// With one of these no tool but Maven runs a test: `npm install -D vitest`, `npm ls vitest`.
+priv const OTHERS: [str; 18] = ["install", "i", "update", "up", "upgrade", "add", "remove", "uninstall", "ls", "list", "view", "info", "why", "outdated", "init", "create", "--version", "--help"]
+
+/// None when it ran no test as far as one can see. `at`: when it began. `folder`: where, when the AI named one.
+fn tested(command: str, exit: Option<i64>, output: str, at: i64, folder: str = "") -> Option<talk.Tested> {
+    let orders = without_texts(command)
+    let parts = parts_of(orders)
+    if parts.all(|p| READERS.any(|r| r == p.program())) { return .None }
+    let (passed, failed) = numbers_in(output)
+    let test_at = parts.find_index(|p| p.names_test())
+    if passed + failed == 0 && (test_at is .None || output.contains("No tests to run")) { return .None }
+    // Behind `mvn test | tail` stands the exit code of `tail`, and behind `mvn test; date` that of `date`. After `a || mvn test` nobody
+    // knows whether the tests ran at all.
+    let from = test_at ?? 0
+    let own = parts[from].by != "||" && parts[from + 1..parts.len()].all(|p| p.by == "&&")
+    let end = match exit { .Some(code) => if !own { talk.TestEnd.Unknown } else if code == 0 { talk.TestEnd.Good } else { talk.TestEnd.Bad }, .None => talk.TestEnd.Unknown }
+    // All of it, because the same command in another folder is another one.
+    let line = orders.trim().replace("\n", "; ")
+    .Some(talk.Tested { command: if folder == "" { line } else { "${line} (in ${folder})" }, passed, failed, end, at })
+}
+
+/// Without the texts that a command only writes somewhere: `cat > a.md <<'EOF'`, the lines behind it, and `EOF`.
+priv fn without_texts(command: str) -> str {
+    let all: Vec<str> = []
+    let end = ""
+    for line in command.split("\n") {
+        if end != "" { if line.trim() == end { end = "" }; continue }
+        all.push(line.clone())
+        let at = line.find("<<") ?? continue
+        let behind = line[at + 2..line.len].clone()
+        let bare = behind.replace("'", "").replace("\"", "")
+        let from = if bare.starts_with("-") { 1u64 } else { 0u64 }
+        let name = bare[from..bare.len].trim().clone()
+        // `<<<` gives a text in the same line.
+        if name.starts_with("<") { continue }
+        let to = name.find(" ") ?? name.len
+        end = name[0..to].clone()
+    }
+    std.text.join(all, "\n")
+}
+
+/// One program of a command line with its words. `by`: what stands before it, `&&` or `|` for example.
+priv struct Piece { words: Vec<str> = [], by: str = "" }
+
+/// Cuts a command line where a shell does. What stands in quotes is no end: `grep "a|b"`.
+priv fn parts_of(command: str) -> Vec<Piece> {
+    let bytes: [u8] = command
+    let all: Vec<Piece> = []
+    let now = Piece {}
+    let mark = 0u8
+    let from = 0u64
+    let at = 0u64
+    while at < command.len {
+        let b = bytes[at]
+        if mark != 0 { if b == mark { mark = 0 }; at += 1; continue }
+        if b == '\'' || b == '"' { mark = b; at += 1; continue }
+        if b == '\\' { at += 2; continue }
+        // `2>&1` and `&> file` belong to a word.
+        let next = if at + 1 < command.len { bytes[at + 1] } else { 0u8 }
+        let ends = b == ';' || b == '\n' || b == '|' || (b == '&' && next != '>' && !(at > 0 && bytes[at - 1] == '>'))
+        if !ends && b != ' ' && b != '\t' && b != '\r' { at += 1; continue }
+        if at > from { now.words.push(command[from..at].clone()) }
+        let long = ends && (b == '&' || b == '|') && next == b
+        let to = at + (if long { 2 } else { 1 })
+        if ends {
+            // An empty line ends nothing.
+            if now.words.len() > 0 { all.push(now.clone()) }
+            now = Piece { by: command[at..to].clone() }
+        }
+        at = to
+        from = to
+    }
+    if from < command.len { now.words.push(command[from..command.len].clone()) }
+    if now.words.len() > 0 { all.push(now) }
+    all
+}
+
+/// The place of the program among the words: behind `CI=1`, `sudo` and the like.
+priv fn Piece.place(p: Piece) -> u64 {
+    for ix in 0..p.words.len() {
+        let w = p.words[ix]
+        let set = !w.starts_with("-") && !w.starts_with(".") && !w.starts_with("/") && w.contains("=")
+        if !set && !BEFORE.any(|b| b == w) { return ix }
+    }
+    p.words.len() - 1
+}
+
+/// `./mvnw.cmd` → "mvnw".
+priv fn Piece.program(p: Piece) -> str {
+    let own = p.words[p.place()].replace("(", "").replace("\\", "/").lower()
+    let from = if own.contains("/") { (own.rfind("/") ?? 0) + 1 } else { 0 }
+    let name = own[from..own.len].clone()
+    for end in [".cmd", ".bat", ".exe"] { if name.ends_with(end) { return name[0..name.len - end.len].clone() } }
+    name
+}
+
+priv fn Piece.names_test(p: Piece) -> bool {
+    let program = p.program()
+    let rest = p.words[p.place() + 1..p.words.len()]
+    if !program.starts_with("mvn") && rest.any(|w| OTHERS.any(|o| o == w)) { return false }
+    // These two do other things too: `npx playwright install-deps`, `npx cypress open`.
+    if program == "playwright" { return rest.any(|w| w == "test") }
+    if program == "cypress" { return rest.any(|w| w == "run") }
+    if RUNNERS.any(|r| r == program) { return true }
+    if !TOOLS.any(|t| t == program) { return false }
+    // `-DskipTests`, `-Dmaven.test.skip=true`, and `-x test` for Gradle.
+    if rest.any(|w| w == "-x" || ((w.starts_with("-DskipTests") || w.starts_with("-Dmaven.test.skip")) && !w.ends_with("=false"))) { return false }
+    let gradle = program.starts_with("gradle")
+    // `pnpm exec playwright install-deps`: what stands behind the runner decides here too.
+    if rest.find_index(|w| RUNNERS.any(|r| r == w)) is .Some(at) {
+        let behind = Piece { words: [w.clone() for w in rest[at..rest.len()]] }
+        if behind.names_test() { return true }
+    }
+    rest.any(|w| (w.starts_with("test") && w != "test-compile" && w != "testClasses") || w.ends_with(":test") || w == "verify" || w == "e2e" || (gradle && (w == "check" || w == "build")))
+}
+
+/// How many tests passed and failed. Several runs in one command are added.
+priv fn numbers_in(output: str) -> (u64, u64) {
+    let (passed, failed) = (0u64, 0u64)
+    // Karma writes its line again after every test, and `TOTAL` only at the end, for all browsers.
+    let (karma_good, karma_bad, total) = (0u64, 0u64, false)
+    for raw in output.lines() {
+        let clear = plain(raw)
+        let line = clear.trim().clone()
+        if line.contains("Tests run: ") && line.contains("Failures: ") {
+            // The same stands there for each class, with its time.
+            if line.contains("Time elapsed") { continue }
+            let bad = after(line, "Failures: ") + after(line, "Errors: ")
+            passed += less(after(line, "Tests run: "), bad + after(line, "Skipped: "))
+            failed += bad
+        } else if line.starts_with("TOTAL: ") && line.ends_with(" SUCCESS") {
+            if !total { karma_good = 0; karma_bad = 0 }
+            total = true
+            karma_good += before(line, " SUCCESS")
+            karma_bad += before(line, " FAILED")
+        } else if !total && line.contains(": Executed ") && line.contains(" of ") {
+            karma_bad = before(line, " FAILED")
+            karma_good = less(after(line, ": Executed "), karma_bad)
+        } else if line.starts_with("Tests:") || line.starts_with("Tests ") {
+            passed += before(line, " passed")
+            failed += before(line, " failed")
+        }
+    }
+    (passed + karma_good, failed + karma_bad)
+}
+
+priv fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// The number right behind these words; 0 when there is none.
+priv fn after(line: str, words: str) -> u64 {
+    let at = line.find(words) ?? return 0
+    number_at(line, at + words.len)
+}
+
+priv fn number_at(line: str, from: u64) -> u64 {
+    let bytes: [u8] = line
+    let at = from
+    let n = 0u64
+    while at < line.len && bytes[at] >= '0' && bytes[at] <= '9' && n < 100_000_000 { n = n * 10 + (bytes[at] - '0').to_u64(); at += 1 }
+    n
+}
+
+/// The number right before these words.
+priv fn before(line: str, words: str) -> u64 {
+    let bytes: [u8] = line
+    let end = line.find(words) ?? return 0
+    let from = end
+    while from > 0 && bytes[from - 1] >= '0' && bytes[from - 1] <= '9' { from -= 1 }
+    number_at(line, from)
+}
+
+/// Without colours and moves of the caret, which a tool writes when it is told to (`FORCE_COLOR`).
+priv fn plain(line: str) -> str {
+    let bytes: [u8] = line
+    let all = ""
+    let from = 0u64
+    let at = 0u64
+    while at + 1 < line.len {
+        if bytes[at] != 27 || bytes[at + 1] != '[' { at += 1; continue }
+        all.push(line[from..at])
+        at += 2
+        while at < line.len && !((bytes[at] >= 'A' && bytes[at] <= 'Z') || (bytes[at] >= 'a' && bytes[at] <= 'z')) { at += 1 }
+        at = std.num.min(at + 1, line.len)
+        from = at
+    }
+    all.push(line[from..line.len])
+    all
+}
