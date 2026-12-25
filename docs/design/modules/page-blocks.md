@@ -1,9 +1,9 @@
 # Blocks: how everything on a page is put together
 
 Firda, 2026-12-25: "this is why i think we need some kind of framework, architecture, design pattern, so it's not squigly and we can just reuse like stuff."
-Not built yet. It comes after the board is merged and before history, the small window and the proofs, because all three stand on it. Lines are of commit c605ef3.
+Built on 2026-12-25 on the branch `94-blocks`; where the code is another than planned here, the section "What became different" says why. Lines are of commit c605ef3, before it.
 
-## What is wrong today
+## What was wrong
 
 - **One new thing touches everything.** The table (#174) had to be named in four files: `pkg/markdown/page.blood` (the list of kinds), `pkg/editor/sheet.blood` (nine places), `pkg/editor/editor.blood:276` and `:306`, `pkg/chat/said.blood:261`.
 - **The chat draws with a loop of its own** (`pkg/chat/said.blood:240`), beside the one of the page (`pkg/editor/editor.blood`, `row`). What one learns, the other does not: the chat lays out its text without the pictures (`said.blood:96`), so a picture in an answer stands there as raw text.
@@ -64,6 +64,16 @@ Lines of words keep the editor that is there: caret, selection and breaking of l
 1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width. **Fails today**: a picture in the chat.
 2. A search in the code: outside of the one file, nobody asks whether something is a table, a picture or a board. Fails today, see above.
 3. A page of 2,000 lines with 50 blocks: a letter typed must not take longer than now. The time now is measured first.
+
+## What became different
+
+- **`find` and `lay` are one answer** (`put_block` in `pkg/editor/blocks.blood`). Finding a table already reads its cells, and laying it needs exactly these. Two questions would read it twice in every picture of the window.
+- **`show` has two steps**: `Sheet.of(text, width)` says how high a text is, and `show` draws the part in sight. The chat and Today have to know the height of all texts before they draw the first one.
+- **`on` is three small answers**: does this point lie on a block, which letter is under it, what does a second click mean. A click on a link, a box or a board is told by the thing itself, as everywhere in Blood's toolkit.
+- **The files of pictures and boards are still told apart where they are read** (`app/pictures.blood`, `app/boards.blood`): a picture is read once by a worker, a board four times in a second. The card of a task also asks, for it has room for one picture. The test names these files as the only exceptions.
+- **A click on a picture in the chat opens it large in the middle.** That is new: 304 points are too few to read a picture of a screen. So the large view has two things to show from the first day. On a page a double click still opens the program of the computer.
+- **The small floating window is not built.** Nothing uses it before the footnotes and the proofs. It comes with them.
+- **The chat asks for the 20 newest pictures and boards**; older ones are links. The window holds 256 pictures at most.
 
 ## The order
 
