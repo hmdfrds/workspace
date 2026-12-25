@@ -1,0 +1,158 @@
+/// The history of the pages: every change of a page, a board and the map is kept, with who made it: you, the AI, or another program
+/// (#94, #17). The design: docs/design/modules/wiki-history.md on the branch `records`. Here is what it remembers and how a worker keeps it;
+/// plan.blood decides what is kept in which order and by whom, store.blood is the git store.
+///
+///     nothing to keep ──note──▶ waiting ──a minute of quiet, or the end of the program──▶ a worker keeps it ──▶ nothing to keep
+///                                  ▲────────────── it did not work: everything waits for the next minute ─────────┘
+///
+/// Writing a page never waits for any of this, and never fails because of it. A program that is killed loses names, not words: what it did in
+/// its last minute is found at the next start, and is then by "another program".
+/// Tests: history_tests.blood.
+namespace history
+
+pub struct State {
+    folder: str = ""
+    /// What the program did and is not kept yet.
+    done: Vec<Done> = []
+    /// When it did the last of it, and when a worker looked at all pages last; both in milliseconds.
+    last: i64 = 0
+    looked: i64 = 0
+    /// A worker is at it. Only one at a time, for they would write the same.
+    busy: bool = false
+    /// Why nothing was kept the last time.
+    trouble: str = ""
+    jobs: Vec<Job> = []
+}
+
+pub enum Msg {
+    /// `left`: what could not be kept.
+    Kept { at: i64, trouble: str, left: Vec<Done> }
+}
+
+pub enum Job {
+    /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds.
+    Keep { folder: str, done: Vec<Done>, since: i64, now: i64 }
+}
+
+/// So long nobody may have changed anything here, and so often all pages are looked at [choice]: a version for each thought, not for each word.
+priv const QUIET: i64 = 60_000
+
+/// Takes over what the program did to its files.
+pub fn State.note(mut s: State, move acts: Vec<files.Act>, now: i64) {
+    let start = "${s.folder}/"
+    for a in acts {
+        if !a.path.starts_with(start) { continue }
+        let path = a.path[start.len..a.path.len].clone()
+        if !keeps(path) { continue }
+        put(mut s.done, Done { path, was: a.was.clone(), now: a.now.clone(), at: now })
+        s.last = now
+    }
+}
+
+/// Gives a worker something to do when it is time for that. The clock of the computer can be set back.
+pub fn State.look(mut s: State, now: i64) {
+    if s.busy || (now >= s.last && now < s.last + QUIET) || (now >= s.looked && now < s.looked + QUIET) { return }
+    s.ask(now)
+}
+
+/// Keeps everything now, without waiting for quiet: the program ends.
+pub fn State.close(mut s: State, now: i64) -> Option<Job> { if s.done.len() == 0 { .None } else { s.ask(now); s.jobs.pop() } }
+
+priv fn State.ask(mut s: State, now: i64) {
+    s.busy = true
+    s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now })
+}
+
+pub fn State.on(mut s: State, move msg: Msg) {
+    match move msg {
+        .Kept { at, trouble, left } => {
+            s.busy = false
+            // Also when it did not work: the next time is in a minute, not at once.
+            s.looked = at
+            s.trouble = trouble
+            let later = std.mem.replace(mut s.done, left)
+            for d in later { put(mut s.done, d.clone()) }
+        }
+    }
+}
+
+/// `who`: what the AI and its helpers did since a time in milliseconds (`opencode.wrote_since`). It is only asked when somebody else changed a page.
+pub fn do_job(move job: Job, env: Vec<str>, who: |i64| -> Vec<talk.Wrote>) -> Msg needs { std.sys.Fs, std.sys.Process } {
+    match move job {
+        .Keep { folder, done, since, now } => {
+            let trouble = try { keep(env, folder, done, since, now, who)?; "" } catch { NoStore { why } => why }
+            .Kept { at: now, trouble: trouble.clone(), left: if trouble == "" { [] } else { done } }
+        }
+    }
+}
+
+/// Asked for so much earlier than the change itself, for a step begins before it writes [choice].
+priv const BEFORE: i64 = 600_000
+
+priv fn keep(env: Vec<str>, folder: str, done: Vec<Done>, since: i64, now: i64, who: |i64| -> Vec<talk.Wrote>) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    let disk = pages(folder)?
+    begin(env, folder)?
+    let tip = newest(env, folder)?
+    let all = plan(held(env, folder, tip)?, done, disk, tip == "", now)
+    if all.len() == 0 { return }
+    let theirs = [e.written ?? (if since > 0 { since } else { e.at }) for e in all if e.who == Who.Other]
+    if theirs.len() > 0 {
+        let from = theirs[0]
+        for at in theirs { from = std.num.min(from, at) }
+        let steps = who(from - BEFORE)
+        for ix in 0..all.len() { if all[ix].who == Who.Other && by_ai(steps, all[ix].path, all[ix].written) { all[ix].who = .Ai } }
+    }
+    fed(env, folder, ["fast-import", "--quiet", "--done"], told(all, tip, now))?
+    // Packs the many small files of the store when there are too many of them; mostly it finds nothing to do (14 ms, 2026-12-25).
+    if since == 0 { let _ = asked(env, folder, ["gc", "--auto", "--quiet"])? }
+}
+
+/// All pages on the disk. When one cannot be read nothing is kept this time, or it would look as if it was gone.
+priv fn pages(folder: str) -> Vec<Found> needs { std.sys.Fs } fails { NoStore } {
+    let all: Vec<Found> = []
+    try { for dir in ["Today", "Tasks", "Wiki", "Map"] { scan(folder, dir, mut all)? } } catch { std.sys.IoError { path, .. } => fail NoStore { why: "${path} cannot be read" } }
+    all
+}
+
+priv fn scan(folder: str, dir: str, mut all: Vec<Found>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("${folder}/${dir}")? { return }
+    for e in std.sys.Fs.list("${folder}/${dir}")? {
+        let path = "${dir}/${e.name}"
+        if e.kind is .Dir { scan(folder, path, mut all)?; continue }
+        if !keeps(path) { continue }
+        // The time first: a change between the two is found at the next look.
+        let at = std.sys.Fs.stat("${folder}/${path}")?.modified.ns / 1_000_000
+        all.push(Found { path: path.clone(), bytes: std.sys.Fs.read("${folder}/${path}")?, at })
+    }
+}
+
+/// The entries as `git fast-import` reads them (git-fast-import(1), "Input Format"): one for each change, and a single one for everything that
+/// was there before. It stands behind `tip`, so git refuses it when somebody else wrote an entry in the meantime.
+priv fn told(all: Vec<Entry>, tip: str, now: i64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let from = tip.clone()
+    for ix in 0..all.len() {
+        let e = all[ix]
+        if ix == 0 || e.who != Who.Before {
+            let name = name_of_who(e.who)
+            put_text(mut out, "commit ${PAGES}\nauthor ${name} <${name}> ${(if e.who == Who.Before { now } else { e.at }) / 1000} +0000\ncommitter ${name} <${name}> ${now / 1000} +0000\ndata 0\n")
+            if from != "" { put_text(mut out, "from ${from}\n"); from = "" }
+        }
+        let path = "\"${e.path.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
+        match e.now {
+            .Some(bytes) => {
+                put_text(mut out, "M 100644 inline ${path}\ndata ${bytes.len()}\n")
+                for b in bytes { out.push(b) }
+                put_text(mut out, "\n")
+            }
+            .None => put_text(mut out, "D ${path}\n")
+        }
+    }
+    put_text(mut out, "done\n")
+    out
+}
+
+priv fn put_text(mut out: Vec<u8>, text: str) { for b in std.bytes.of_str(text) { out.push(b) } }
+
+/// The name in the store. What a person reads is said where it is shown.
+priv fn name_of_who(who: Who) -> str { match who { .You => "you", .Ai => "ai", .Other => "other", .Before => "before" } }
