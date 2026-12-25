@@ -80,7 +80,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   (`History` in the folder of the workspace). A minute after the last letter, and when the program closes, a worker keeps what is new; writing
   never waits for it, and without git everything else works as before. "The AI" stands there only when a step of the AI or of a helper
   shows it: a tool that named the page, or a command that named it and ran in that moment. A script that changes pages without naming them
-  is "another program". Nothing is ever taken out of the store. So a password that stood in a page as plain text, from before Secrets knew it,
+  is "another program". "History" above a page of the wiki shows its versions, the newest first, with what was different in each, and "Put this
+  version back" writes the old text on the page, where Ctrl+Z takes it away again. Nothing is ever taken out of the store. So a password that stood in a page as plain text, from before Secrets knew it,
   stays in the old versions after it was moved out of the page.
 - **Projects** are only read, with the installed `git`. It never fetches. A folder can hold several: "Leave out" in Settings takes one
   that does not belong to your work out of Changes and the map, with all its worktrees.
