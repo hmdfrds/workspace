@@ -5,9 +5,17 @@
 namespace editor
 
 /// One row on the screen: the bytes `from..to` of the page, beginning in the piece `span` of `Sheet.marks`. A long line of
-/// text is several rows. The first row of a line that is a picture has it above its words, or in their place.
+/// text is several rows. The first row of a line that is a picture has it above its words, or in their place. A line of a table that is only read is
+/// one row, however often its words are broken: `cells` says from where to where they stand in `Sheet.cells`, and `grid` which table it is.
 @derive(Copy)
-pub struct Row { from: u64, to: u64, line: u64, kind: markdown.Kind, first: bool, y: f32, h: f32, span: u64, picture: Option<Picture> = .None }
+pub struct Row { from: u64, to: u64, line: u64, kind: markdown.Kind, first: bool, y: f32, h: f32, span: u64, picture: Option<Picture> = .None, cells: (u64, u64) = (0, 0), grid: u64 = 0 }
+
+/// One row of words inside of a cell: the `at`th of the cell in the column `column`.
+@derive(Copy)
+pub struct Cell { from: u64, to: u64, span: u64, column: u64, at: u64 }
+
+/// How wide the columns of a table are, and on which side their words stand.
+pub struct Grid { wide: Vec<f32>, sides: Vec<markdown.Side> }
 
 /// How one kind of line looks: letters, height of a row, free space above it, and how far the text is moved in.
 @derive(Copy)
@@ -22,6 +30,9 @@ pub fn face_of(kind: markdown.Kind) -> Face {
         .Open | .Done => Face { size: look.TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 28.0 }
         .Plain => Face { size: look.TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 0.0 }
         .Code => Face { size: look.CODE, weight: ui.FACE_MONO, row: 22.0, above: 0.0, inset: 12.0 }
+        .Quote => Face { size: look.TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 6.0, inset: 18.0 }
+        // `above` is free above the heads.
+        .Table => Face { size: look.TEXT, weight: ui.FACE_REGULAR, row: 24.0, above: 10.0, inset: 0.0 }
         // As much air below a picture as above it. Its words are not drawn.
         .Picture => Face { size: look.TEXT, weight: ui.FACE_REGULAR, row: 8.0, above: 8.0, inset: 0.0 }
     }
@@ -30,7 +41,10 @@ pub fn face_of(kind: markdown.Kind) -> Face {
 /// The letters of one piece: --code-size is 0.875em, --bold-weight 600.
 priv fn font_of(kind: markdown.Kind, s: markdown.Span) -> ui.Font {
     let f = face_of(kind)
-    if s.look == markdown.Look.Code { ui.Font.sized(f.size * 0.875, ui.FACE_MONO) } else { ui.Font.sized(f.size, if s.bold && f.weight == ui.FACE_REGULAR { ui.FACE_SEMIBOLD } else { f.weight }) }
+    if s.look == markdown.Look.Code { return ui.Font.sized(f.size * 0.875, ui.FACE_MONO) }
+    let heavy = s.how.bold || f.weight != ui.FACE_REGULAR
+    if s.how.slant && kind != markdown.Kind.Code { return ui.Font.sized(f.size, if heavy { look.FACE_SLANT_BOLD } else { look.FACE_SLANT }) }
+    ui.Font.sized(f.size, if s.how.bold && f.weight == ui.FACE_REGULAR { ui.FACE_SEMIBOLD } else { f.weight })
 }
 
 /// Widths of single letters in one face. Whole words are not measured: the toolkit remembers 1,024 texts
@@ -59,18 +73,23 @@ priv fn Ruler.width(r: Ruler, c: u32) -> f32 {
 }
 
 /// `tight`: for reading in the narrow chat, with short gaps and none above the first row.
-pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, marks: markdown.Marks = markdown.Marks {}, high: f32, tight: bool = false }
+pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, marks: markdown.Marks = markdown.Marks {}, high: f32, tight: bool = false, cells: Vec<Cell> = [], grids: Vec<Grid> = [] }
 
 priv const EMPTY_ROW: f32 = 8.0   // an empty line of a tight sheet
 
 /// The pieces of a row that can be seen.
 pub fn Sheet.pieces(s: Sheet, row: u64) -> Vec<markdown.Span> {
     let r = s.rows[row]
+    s.between(r.from, r.to, r.span)
+}
+
+/// The same for the words `from..to`, which begin in the piece `span`.
+priv fn Sheet.between(s: Sheet, from: u64, to: u64, span: u64) -> Vec<markdown.Span> {
     let pieces: Vec<markdown.Span> = []
-    let ix = r.span
-    while ix < s.marks.spans.len() && s.marks.spans[ix].from < r.to {
+    let ix = span
+    while ix < s.marks.spans.len() && s.marks.spans[ix].from < to {
         let p = s.marks.spans[ix]
-        if !p.hidden && p.to > r.from { pieces.push(markdown.Span { from: std.num.max(p.from, r.from), to: std.num.min(p.to, r.to), ..p }) }
+        if !p.hidden && p.to > from { pieces.push(markdown.Span { from: std.num.max(p.from, from), to: std.num.min(p.to, to), ..p }) }
         ix += 1
     }
     pieces
@@ -78,10 +97,17 @@ pub fn Sheet.pieces(s: Sheet, row: u64) -> Vec<markdown.Span> {
 
 priv const RULED: [markdown.Kind; 5] = [markdown.Kind.Title, markdown.Kind.Section, markdown.Kind.Small, markdown.Kind.Plain, markdown.Kind.Code]
 
-/// Each kind of line has three rulers: for its own letters, for bold ones and for code.
+/// The letters of a piece: plain, bold, slanted, both, and code. Struck ones are as wide as others.
+priv const STYLES: [markdown.Span; 5] = [
+    markdown.Span { from: 0, to: 0 }, markdown.Span { from: 0, to: 0, how: markdown.How { bold: true } }
+    markdown.Span { from: 0, to: 0, how: markdown.How { slant: true } }, markdown.Span { from: 0, to: 0, how: markdown.How { bold: true, slant: true } }
+    markdown.Span { from: 0, to: 0, look: markdown.Look.Code }
+]
+
+/// Each kind of line has one ruler for each of `STYLES`.
 priv fn ruler_ix(kind: markdown.Kind, s: markdown.Span) -> u64 {
     let line: u64 = match kind { .Title => 0, .Section => 1, .Small => 2, .Code => 4, _ => 3 }
-    line * 3 + (if s.look == markdown.Look.Code { 2 } else if s.bold { 1 } else { 0 })
+    line * 5 + (if s.look == markdown.Look.Code { 4 } else { (if s.how.bold { 1 } else { 0 }) + (if s.how.slant { 2 } else { 0 }) })
 }
 
 /// `first..last` is what the caret and the selection cover, if somebody writes here: see markdown/marks.blood. The words
@@ -89,7 +115,7 @@ priv fn ruler_ix(kind: markdown.Kind, s: markdown.Span) -> u64 {
 pub fn Sheet.of<M>(mut v: ui.View<M>, text: str, width: f32, tight: bool, first: u64 = 1, last: u64 = 0, album: Album = Album {}, dir: str = "") -> Sheet {
     let s = Sheet { rows: [], rulers: [], marks: markdown.Marks { first, last }, high: 0.0, tight }
     for kind in RULED {
-        for p in [markdown.Span { from: 0, to: 0 }, markdown.Span { from: 0, to: 0, bold: true }, markdown.Span { from: 0, to: 0, look: .Code }] { s.rulers.push(Ruler.new(font_of(kind, p))) }
+        for p in STYLES { s.rulers.push(Ruler.new(font_of(kind, p))) }
     }
     let fence = markdown.Fence {}
     let from = 0u64
@@ -104,7 +130,14 @@ pub fn Sheet.of<M>(mut v: ui.View<M>, text: str, width: f32, tight: bool, first:
             from = to + 1
             continue
         }
-        match place { .Edge => s.marks.add(from, to, .Sign, false, false), .Inside => s.marks.add(from, to, .Plain, false), .Outside => s.marks.cut(text, from + mark, to) }
+        // A table that is written on shows its lines as they are.
+        if place == markdown.Place.Outside && markdown.table_at(text, from) is .Some(t) && !s.marks.touched(from, t.to) {
+            s.lay_table(mut v, text, t, width)
+            if t.to >= text.len { break }
+            from = t.to + 1
+            continue
+        }
+        match place { .Edge => s.marks.add(from, to, .Sign, markdown.How {}), .Inside => s.marks.add(from, to, .Plain, markdown.How {}), .Outside => s.marks.cut(text, from + mark, to) }
         if !(place == markdown.Place.Edge && tight) { s.wrap(mut v, text, from, from + mark, to, kind, width - face_of(kind).inset, span) }
         if to >= text.len { break }
         from = to + 1
@@ -118,12 +151,81 @@ priv fn Sheet.hang<M>(mut s: Sheet, mut v: ui.View<M>, text: str, from: u64, to:
     let span = s.marks.spans.len()
     let words = s.marks.touched(from, to)
     if words { s.marks.cut(text, from, to); s.wrap(mut v, text, from, from, to, .Plain, width, span) }
-    else { s.marks.add(from, to, .Sign, false, true); s.add(from, to, from, .Picture, true, span) }
+    else { s.marks.add(from, to, .Sign, markdown.How {}, true); s.add(from, to, from, .Picture, true, span) }
     let more = p.h + (if words { face_of(.Picture).above } else { 0.0 })
     s.rows[row].picture = .Some(p)
     s.rows[row].h += more
     for ix in row + 1..s.rows.len() { s.rows[ix].y += more }
     s.high += more
+}
+
+priv const CELL_X: f32 = 12.0   // free left and right of the words of a cell
+priv const CELL_Y: f32 = 6.0    // and above and below them
+
+/// Puts a table on the page. Each column is as wide as its longest cell; when they do not fit beside each other, the long ones give way, down to
+/// their longest word.
+priv fn Sheet.lay_table<M>(mut s: Sheet, mut v: ui.View<M>, text: str, t: markdown.Table, width: f32) {
+    let many = t.sides.len()
+    let (least, most) = ([0.0f32 for _c in 0..many], [0.0f32 for _c in 0..many])
+    let begins: Vec<u64> = []
+    for n in 0..t.lines.len() {
+        let l = t.lines[n]
+        let at = l.from
+        for c in 0..many {
+            let (from, to) = l.cells[c]
+            // What stands between two cells is there, but nobody sees it.
+            s.marks.add(at, from, .Sign, markdown.How {}, true)
+            begins.push(s.marks.spans.len())
+            s.marks.cut(text, from, to, markdown.How { bold: n == 0 })
+            at = to
+            let (word, all) = s.widths(mut v, text, from, to, begins[begins.len() - 1])
+            least[c] = std.num.max(least[c], word)
+            most[c] = std.num.max(most[c], all)
+        }
+        s.marks.add(at, l.to, .Sign, markdown.How {}, true)
+    }
+    let room = width - many.to_f32() * CELL_X * 2.0
+    let (low, high) = (0.0f32, 0.0f32)
+    for c in 0..many { low += least[c]; high += most[c] }
+    let wide = if high <= room { most } else if low >= room { [std.num.max(w * room / low, 16.0) for w in least] } else { [least[c] + (most[c] - least[c]) * (room - low) / (high - low) for c in 0..many] }
+    for n in 0..t.lines.len() {
+        let l = t.lines[n]
+        let first = s.cells.len()
+        let tall = 1u64
+        for c in 0..many {
+            let (from, to) = l.cells[c]
+            // Broken like any line, then taken out of the rows of the page.
+            let (rows, high) = (s.rows.len(), s.high)
+            // Half a point more: a sum of letters can be a hair wider than itself added in another order.
+            s.wrap(mut v, text, from, from, to, .Table, wide[c] + 0.5, begins[n * many + c])
+            for ix in rows..s.rows.len() { let r = s.rows[ix]; s.cells.push(Cell { from: r.from, to: r.to, span: r.span, column: c, at: ix - rows }) }
+            tall = std.num.max(tall, s.rows.len() - rows)
+            s.rows.truncate(rows)
+            s.high = high
+        }
+        let f = face_of(.Table)
+        let h = tall.to_f32() * f.row + CELL_Y * 2.0 + (if n == 0 { f.above } else { 0.0 })
+        s.rows.push(Row { from: l.from, to: l.to, line: l.from, kind: .Table, first: n == 0, y: s.high, h, span: begins[n * many], cells: (first, s.cells.len()), grid: s.grids.len() })
+        s.high += h
+    }
+    s.grids.push(Grid { wide, sides: t.sides.clone() })
+}
+
+/// How wide the longest word of a cell is, and how wide all of it.
+priv fn Sheet.widths<M>(mut s: Sheet, mut v: ui.View<M>, text: str, from: u64, to: u64, span: u64) -> (f32, f32) {
+    let (longest, word, all) = (0.0f32, 0.0f32, 0.0f32)
+    for p in s.between(from, to, span) {
+        let at = p.from
+        while at < p.to {
+            let c = std.text.decode_char(text, at)
+            let w = s.rulers[ruler_ix(.Table, p)].learn(mut v, c.c)
+            all += w
+            word = if c.c == 32 { 0.0 } else { word + w }
+            longest = std.num.max(longest, word)
+            at += c.len
+        }
+    }
+    (longest, all)
 }
 
 priv fn end_of(text: [u8], from: u64) -> u64 {
@@ -206,6 +308,7 @@ pub fn Sheet.drawn_x<M>(s: Sheet, mut v: ui.View<M>, text: str, row: u64, caret:
 /// The place between two letters of a row that is nearest to `x`.
 pub fn Sheet.place(s: Sheet, text: str, row: u64, x: f32) -> u64 {
     let r = s.rows[row]
+    if r.kind == markdown.Kind.Table { return s.cell_at(text, r, x) }
     let left: f32 = 0.0
     let at = r.to
     for p in s.pieces(row) {
@@ -224,6 +327,30 @@ pub fn Sheet.place(s: Sheet, text: str, row: u64, x: f32) -> u64 {
     if broken && at >= r.to && r.to > r.from { ui.doc.boundary(text, r.to - 1, .Before) } else { ui.doc.boundary(text, at, .Before) }
 }
 
+/// The place in the first row of the cell that is nearest to `x`.
+priv fn Sheet.cell_at(s: Sheet, text: str, r: Row, x: f32) -> u64 {
+    let wide = s.grids[r.grid].wide
+    let (column, left) = (0u64, 0.0f32)
+    while column + 1 < wide.len() && x >= left + wide[column] + CELL_X * 2.0 { left += wide[column] + CELL_X * 2.0; column += 1 }
+    for ix in r.cells.0..r.cells.1 {
+        let c = s.cells[ix]
+        if c.column != column || c.at > 0 { continue }
+        let to = left + CELL_X
+        for p in s.between(c.from, c.to, c.span) {
+            let at = p.from
+            while at < p.to {
+                let letter = std.text.decode_char(text, at)
+                let w = s.rulers[ruler_ix(.Table, p)].width(letter.c)
+                if x < to + w / 2.0 { return at }
+                to += w
+                at += letter.len
+            }
+        }
+        return c.to
+    }
+    r.from
+}
+
 /// The row at the height `y` of the page.
 pub fn Sheet.row_at(s: Sheet, y: f32) -> u64 {
     let ix = 0u64
@@ -238,22 +365,49 @@ pub fn Sheet.on_picture(s: Sheet, row: u64, y: f32) -> bool {
     r.picture is .Some(p) && at >= 0.0 && at < p.h
 }
 
-/// Draws the words of a row, piece by piece. The space at which a line was broken is left out: the toolkit would cut the
-/// row for it.
+/// Draws the words of a row, or of a line of a table.
 pub fn row_words(mut v: ui.View<Msg>, s: Sheet, text: str, row: u64, color: ui.Color) needs { look.Theme } {
+    if s.rows[row].kind == markdown.Kind.Table { table_line(mut v, s, text, row, color) } else { words_of(mut v, s, text, s.rows[row].kind, s.pieces(row), color) }
+}
+
+priv fn table_line(mut v: ui.View<Msg>, s: Sheet, text: str, row: u64, color: ui.Color) needs { look.Theme } {
     let r = s.rows[row]
-    let pieces = s.pieces(row)
+    let g = s.grids[r.grid]
+    let f = face_of(.Table)
+    let above = if r.first { f.above } else { 0.0 }
+    let all = 0.0f32
+    for w in g.wide { all += w + CELL_X * 2.0 }
+    v.stack("table", ui.Box { w: .Fixed(all), h: .Fixed(r.h) }) { mut v =>
+        if r.first { look.bar_at(mut v, "head", 0.0, above, all, r.h - above, look.raised()) }
+        look.bar_at(mut v, "under", 0.0, r.h - 1.0, all, 1.0, look.line())
+        for ix in r.cells.0..r.cells.1 {
+            let c = s.cells[ix]
+            let x = CELL_X
+            for k in 0..c.column { x += g.wide[k] + CELL_X * 2.0 }
+            let justify = match g.sides[c.column] { .Left => ui.Justify.Start, .Middle => ui.Justify.Center, .Right => ui.Justify.End }
+            v.row_at("cell", ix - r.cells.0, ui.Box { pad: ui.Insets { left: x, top: above + CELL_Y + c.at.to_f32() * f.row, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.row("in", ui.Box { w: .Fixed(g.wide[c.column] + 1.0), h: .Fixed(f.row), align: .Center, justify }) { mut v => words_of(mut v, s, text, .Table, s.between(c.from, c.to, c.span), color) }
+            }
+        }
+    }
+}
+
+/// Draws words piece by piece. The space at which a line was broken is left out: the toolkit would cut the row for it.
+priv fn words_of(mut v: ui.View<Msg>, s: Sheet, text: str, kind: markdown.Kind, pieces: Vec<markdown.Span>, color: ui.Color) needs { look.Theme } {
     for ix in 0..pieces.len() {
         let p = pieces[ix]
         let words = if ix + 1 == pieces.len() { text[p.from..p.to].trim_end().clone() } else { text[p.from..p.to].clone() }
         // The ground of code is too near to the quiet colour of what is done.
-        let shade = match p.look { .Link => look.accent(), .Tag => look.accent(), .Secret => look.cyan(), .Sign => look.quiet(), .Code => if r.kind == markdown.Kind.Done { look.soft() } else { color }, _ => color }
+        let shade = match p.look { .Link => look.accent(), .Tag => look.accent(), .Secret => look.cyan(), .Sign => look.quiet(), .Code => if kind == markdown.Kind.Done { look.soft() } else { color }, _ => color }
         let bg: Option<ui.Color> = if p.look == markdown.Look.Code { .Some(look.line()) } else { .None }
-        v.row_at("p", ix, ui.Box { w: .Hug, style: v.style(ui.Style { bg, radius: 4.0 }) }) { mut v =>
+        let font = font_of(kind, p)
+        let across = if p.how.struck { v.measure_text(words, font) } else { 0.0 }
+        v.stack_at("p", ix, ui.Box { w: .Hug, style: v.style(ui.Style { bg, radius: 4.0 }) }) { mut v =>
             if p.live {
                 v.on_click(match p.look { .Tag => .Tag { name: words.clone() }, .Secret => .Secret { name: markdown.name_of(words) }, _ => .Link { address: s.marks.links[p.link].clone() } })
             }
-            v.text("t", words, v.style(ui.Style { font: font_of(r.kind, p), color: .Some(shade) }))
+            v.text("t", words, v.style(ui.Style { font, color: .Some(shade) }))
+            if p.how.struck { look.bar_at(mut v, "struck", 0.0, font.size_pt * 0.75, across, 1.0, shade) }
         }
     }
 }
