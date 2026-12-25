@@ -26,6 +26,7 @@ pkg/
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
+  command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only
 docs/           what is built and why
