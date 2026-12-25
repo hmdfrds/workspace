@@ -1,7 +1,7 @@
 # Blocks: how everything on a page is put together
 
 Firda, 2026-12-25: "this is why i think we need some kind of framework, architecture, design pattern, so it's not squigly and we can just reuse like stuff."
-Built on 2026-12-25 on the branch `94-blocks`; where the code is another than planned here, the section "What became different" says why. Lines are of commit c605ef3, before it.
+Built on 2026-12-25 (#211), but for the small window; where the code is another than planned here, the section "What became different" says why. Lines are of commit c605ef3, before it.
 
 ## What was wrong
 
@@ -63,7 +63,7 @@ Lines of words keep the editor that is there: caret, selection and breaking of l
 
 1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width. **Fails today**: a picture in the chat.
 2. A search in the code: outside of the one file, nobody asks whether something is a table, a picture or a board. Fails today, see above.
-3. A page of 2,000 lines with 50 blocks: a letter typed must not take longer than now. The time now is measured first.
+3. A page of 2,000 lines with 50 blocks: a letter typed must not take longer than now. The time now is measured first. Measured in turns, three runs each: 3.88 to 4.47 ms before, 3.88 to 3.95 ms after (`pkg/editor/typing_tests.blood`).
 
 ## What became different
 
