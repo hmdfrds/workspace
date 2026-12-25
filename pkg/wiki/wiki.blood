@@ -20,6 +20,11 @@ pub struct State {
     /// The open page, as `Line.id`, and its text.
     open: str = ""
     page: editor.State = editor.State {}
+    /// What somebody saw last of every page (seen.blood).
+    seen: Seen = Seen {}
+    /// The open page is shown with what is another one since then (changed.blood), scrolled to here, or at first to the first such place.
+    compares: bool = false
+    compared_at: Option<f32> = .None
     /// Asked for from outside, before its file was read, and whether the keys stay where the person writes.
     wanted: str = ""
     beside: bool = false
@@ -43,6 +48,8 @@ pub struct State {
     /// thrown away; `asked` is the last question.
     turn: u64 = 0
     asked: u64 = 0
+    /// The times and lengths of the files that were read last (`read`).
+    print: str = ""
     /// Work on the disk that is waiting for `State.work`, and slow work that is waiting for `do_job`.
     wants: Vec<Want> = []
     jobs: Vec<Job> = []
@@ -52,9 +59,9 @@ pub struct State {
 
 pub enum Msg {
     /// From outside: the wiki comes on the screen or leaves it, or shows the page with this path below `Wiki`, like
-    /// "library-ui/login.md". `beside`: the keys stay where the person writes.
+    /// "library-ui/login.md". `beside`: the keys stay where the person writes. `changed`: with what is another one since it was seen, if something is.
     Here(bool)
-    Open { path: str, beside: bool = false }
+    Open { path: str, beside: bool = false, changed: bool = false }
     Found { turn: u64, files: Files }
     /// Something in the tree, while it was scrolled to `top`.
     Tree { top: f32, act: Act }
@@ -71,6 +78,11 @@ pub enum Msg {
     Return
     /// What this page was before.
     History
+    /// Shows the open page with what is another one since it was seen, or as it is again.
+    Compare(bool)
+    CompareAt { top: f32 }
+    /// Puts the old words back at one place.
+    PutBack(markdown.Changed)
 }
 
 pub enum Out {
@@ -92,9 +104,9 @@ pub enum Act {
 }
 
 /// Reads all pages behind the window.
-pub enum Job { Read { folder: str, turn: u64 } }
+pub enum Job { Read { folder: str, turn: u64, print: str = "" } }
 
-pub fn do_job(job: Job) -> Msg needs { std.sys.Fs } { match job { .Read { folder, turn } => .Found { turn, files: read(folder) } } }
+pub fn do_job(job: Job) -> Msg needs { std.sys.Fs } { match job { .Read { folder, turn, print } => .Found { turn, files: read(folder, print) } } }
 
 pub fn State.page_at(s: State, path: str) -> Option<u64> {
     let low = 0u64
@@ -169,6 +181,9 @@ pub fn State.reveal(mut s: State, id: str) {
 pub fn State.show(mut s: State, id: str) {
     s.reveal(id)
     if s.open == id { return }
+    // Whoever waits for another page does not look at this one.
+    if s.here && s.wanted == "" { s.saw() }
+    s.compares = false
     s.open = id.clone()
     s.page = editor.State { keys: s.page.keys, dir: files.folder_of("Wiki/${id}") }
     if s.written() is .Some(ix) { s.page.page.text = s.pages[ix].text.clone(); s.page.page.put(0, 0) }
@@ -186,13 +201,14 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
     // A row or a page that was only asked for now is drawn with the next picture, and takes the keys after that.
     let soon = std.time.millis(20)
     match move msg {
-        .Here(here) => { s.here = here; s.beside = false; if here { s.ask(); cmds.focus(s.tree_id()) } }
-        .Open { path, beside } => {
+        .Here(here) => { if !here { s.leave() }; s.here = here; s.beside = false; if here { s.ask(); cmds.focus(s.tree_id()) } }
+        .Open { path, beside, changed } => {
+            // The page before was only on the screen when the wiki was.
+            if s.order.at(path) is .Some(_) { s.turn_to(path); s.compare(changed); if !beside { cmds.after(soon, .Write) } } else { s.wanted = path }
             s.here = true
             s.adding = false
             s.beside = beside
             s.ask()
-            if s.order.at(path) is .Some(_) { s.turn_to(path); if !beside { cmds.after(soon, .Write) } } else { s.wanted = path }
         }
         .Found { turn, files } => s.take_in(turn, move files, mut cmds)
         .Tree { top, act } => {
@@ -215,7 +231,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             }
         }
         .Page(m) => return match s.write(move m, mut cmds) { .Some(o) => .Some(.Page(move o)), .None => .None }
-        .Write => if s.here && !s.adding { cmds.focus(s.page_id()) }
+        .Write => if s.here && !s.adding { cmds.focus(if s.compares { s.compare_id() } else { s.page_id() }) }
         .Keep { path, change } => if s.open != path || change >= s.page.page.changes { s.wants.push(.Keep { path }) }
         .Add { under } => {
             if !s.adding { s.draft = "" }
@@ -236,6 +252,9 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             let ix = s.written() ?? return .None
             return .Some(.History { path: "Wiki/${s.pages[ix].path}", title: s.pages[ix].title.clone() })
         }
+        .Compare(on) => { s.compare(on); cmds.after(soon, .Write) }
+        .CompareAt { top } => s.compared_at = .Some(top)
+        .PutBack(place) => s.put_place_back(place)
     }
     .None
 }
@@ -250,24 +269,28 @@ priv fn State.turn_to(mut s: State, id: str) {
 pub fn State.ask(mut s: State) {
     s.turn += 1
     s.asked = s.turn
-    s.jobs.push(.Read { folder: s.folder.clone(), turn: s.turn })
+    s.jobs.push(.Read { folder: s.folder.clone(), turn: s.turn, print: s.print.clone() })
 }
 
-/// Another program may have changed a page: reads again what is on the screen.
-pub fn State.refresh(mut s: State) { if s.here { s.ask() } }
+/// Another program may have changed a page. Also when the wiki is not on the screen: the chat tells it (seen.blood).
+pub fn State.refresh(mut s: State) { s.ask() }
 
 /// Takes in what the worker read. What was typed here and is not saved yet stays as it is.
 priv fn State.take_in(mut s: State, turn: u64, move files: Files, mut cmds: ui.Cmds<Msg>) {
     if turn != s.turn { if turn == s.asked { s.ask() }; return }
-    s.unread = files.trouble.clone()
-    if files.trouble != "" && !files.loose { return }
-    let typed = [p.clone() for p in s.pages if p.unsaved]
-    let Files { order, pages, .. } = move files
-    s.pages = pages
-    for p in typed {
-        if s.page_at(p.path) is .Some(ix) { s.pages[ix] = p.clone() } else { s.put(p.clone()) }
+    if !files.same {
+        s.unread = files.trouble.clone()
+        s.print = files.print.clone()
+        if files.trouble != "" && !files.loose { return }
+        let typed = [p.clone() for p in s.pages if p.unsaved]
+        let Files { order, pages, .. } = move files
+        s.pages = pages
+        for p in typed {
+            if s.page_at(p.path) is .Some(ix) { s.pages[ix] = p.clone() } else { s.put(p.clone()) }
+        }
+        s.order = Order.whole(order, s.pages)
+        s.find_news()
     }
-    s.order = Order.whole(order, s.pages)
     if s.wanted != "" {
         if s.order.at(s.wanted) is .Some(_) { s.turn_to(s.wanted.clone()); if !s.beside { cmds.after(std.time.millis(20), .Write) } } else { s.said.note = "There is no page ${s.wanted} in the wiki." }
         s.wanted = ""
@@ -309,6 +332,23 @@ pub fn State.put_back(mut s: State, path: str, text: str) -> bool {
 /// One goes to another place.
 pub fn State.rest(mut s: State) { s.page.rest() }
 
+/// The wiki leaves the screen, or the program ends.
+pub fn State.leave(mut s: State) { if s.here { s.saw(); s.compares = false } }
+
+priv fn State.compare(mut s: State, on: bool) {
+    s.compares = on && s.before() is .Some(_)
+    s.compared_at = .None
+}
+
+/// The place is looked for once more: another program can have written since it was drawn.
+priv fn State.put_place_back(mut s: State, place: markdown.Changed) {
+    let before = s.before() ?? return
+    if !markdown.compared(before, s.page.page.text).places.any(|p| p.from == place.from && p.to == place.to && p.old == place.old) { return }
+    let change = s.page.page.changes
+    s.page.page.swap(place.from, place.to, place.old)
+    if s.typed(change) is .Some(path) { s.wants.push(.Keep { path }) }
+}
+
 /// A password on the open page, and the name that takes its place (issue #169).
 pub fn State.value(s: State) -> Option<markdown.Value> { if s.written() is .Some(_) { markdown.value_in(s.page.page.text) } else { .None } }
 
@@ -330,3 +370,4 @@ priv fn State.typed(mut s: State, before: u64) -> Option<str> {
 pub fn State.tree_id(s: State) -> ui.Id { s.home.child("wiki").child("side").child("tree") }
 pub fn State.row_id(s: State, at: u64) -> ui.Id { s.tree_id().child("rows").child("row").index(at) }
 pub fn State.page_id(s: State) -> ui.Id { editor.keys_id(s.home.child("wiki").child("page").child("writing")) }
+pub fn State.compare_id(s: State) -> ui.Id { s.home.child("wiki").child("page").child("changed") }

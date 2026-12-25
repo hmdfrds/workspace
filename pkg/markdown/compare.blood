@@ -1,0 +1,193 @@
+/// A page beside the text that somebody saw last, as one text to look at: the page as it is, and at every place where it is another one a block of
+/// old and new (difference.blood). Each such place can be put back (#94; docs/design/modules/wiki.md, section 2, on the branch `records`).
+///
+/// Above "Decided" only what is drawn is compared: an address or a title of a link that was renewed below the same words says nothing to a person.
+/// Below it every letter counts, for there a title holds a value. The head of a page, between two lines of "---", never counts.
+/// The lines are compared by Blood's `diff`, as in moves.blood. Tests: compare_tests.blood.
+namespace markdown
+
+/// A place that is another one. `at`: where its block begins in `Compared.text`. `old` belongs in place of `from..to` of the page as it is.
+pub struct Changed { at: u64, from: u64, to: u64, old: str }
+
+pub struct Compared { text: str, places: Vec<Changed> }
+
+/// A line of the old text, of the new one, or of both: as it is compared, and its number where it is one of them. `cut`: another place begins here,
+/// although no line that is the same stands between.
+priv struct Step { words: str, old: Option<u64> = .None, new: Option<u64> = .None, cut: bool = false }
+
+/// The lines of a text. `begins`: see moves.blood. `whole`: blocks of code and tables, from their first line up to behind the last one, which are
+/// shown old and new as a whole: half of one is none.
+priv struct Lined { raw: Vec<str>, words: Vec<str>, begins: Vec<u64>, head: u64, whole: Vec<(u64, u64)> }
+
+priv fn lined(text: str) -> Lined {
+    let l = Lined { raw: [line.clone() for line in text.split("\n")], words: [], begins: begins(text), head: 0, whole: [] }
+    // The head of a page, as Jekyll and Obsidian write it.
+    if l.raw[0].trim_end() == "---" { for ix in 1..l.raw.len() { if l.raw[ix].trim_end() == "---" { l.head = ix + 1; break } } }
+    let fence = Fence {}
+    let decided = Kind.Plain
+    let table = 0u64
+    for ix in l.head..l.raw.len() {
+        let line = l.raw[ix].clone()
+        let place = fence.next(line)
+        if place != Place.Outside {
+            let last = l.whole.len()
+            if place == Place.Edge && fence.long > 0 { l.whole.push((ix, ix + 1)) } else if last > 0 { l.whole[last - 1].1 = ix + 1 }
+            l.words.push(line)
+            continue
+        }
+        if ix >= table && table_at(text, l.begins[ix]) is .Some(t) { table = ix + t.lines.len() + 1; l.whole.push((ix, table)) }
+        // "Decided" goes on until a heading that is as large as its own.
+        let (kind, mark) = kind_of(line)
+        if kind == Kind.Title || kind == Kind.Section || kind == Kind.Small {
+            if line[mark..line.len].trim() == "Decided" { decided = kind } else if size(kind) >= size(decided) { decided = .Plain }
+        }
+        l.words.push(if decided == Kind.Plain { drawn(line) } else { line })
+    }
+    l
+}
+
+priv fn size(kind: Kind) -> u8 { match kind { .Title => 3, .Section => 2, .Small => 1, _ => 0 } }
+
+/// A line with the words of its links and without where they lead. A picture is what it leads to.
+priv fn drawn(line: str) -> str {
+    if !line.contains("](") || shown_at(line) is .Some(_) { return line.trim_end().clone() }
+    let said = ""
+    let at = 0u64
+    let bytes: [u8] = line
+    while at < line.len {
+        if link_at(line, at) is .Some((words, _, end)) {
+            said.push(words)
+            at = end
+            // A title may stand behind the address.
+            while at < line.len && bytes[at] != ')' { at += 1 }
+            at += 1
+            continue
+        }
+        let long = std.text.decode_char(line, at).len
+        said.push(line[at..at + long])
+        at += long
+    }
+    said.trim_end().clone()
+}
+
+/// Whether a person who saw `old` last has something new to see in `new`.
+pub fn differs(old: str, new: str) -> bool {
+    if old == new { return false }
+    let (a, b) = (lined(old), lined(new))
+    a.words != b.words
+}
+
+pub fn compared(old: str, new: str) -> Compared {
+    let (a, b) = (lined(old), lined(new))
+    let steps: Vec<Step> = []
+    let runs = diff.diff_lines(std.bytes.of_str("${std.text.join(a.words, "\n")}\n"), std.bytes.of_str("${std.text.join(b.words, "\n")}\n"))
+    let at = 0u64
+    while at < runs.len() {
+        let r = runs[at]
+        at += 1
+        if r.op == diff.EditOp.Equal {
+            for n in 0..r.a_len { steps.push(Step { words: b.words[r.b_start + n].clone(), old: .Some(a.head + r.a_start + n), new: .Some(b.head + r.b_start + n) }) }
+            continue
+        }
+        // What was written in place of the gone lines comes right behind them (`append_script` in diff/align.blood).
+        let put = if r.op == diff.EditOp.Insert { r } else if at < runs.len() && runs[at].op == diff.EditOp.Insert { at += 1; runs[at - 1] } else { diff.Edit { op: .Insert, a_start: 0, a_len: 0, b_start: 0, b_len: 0 } }
+        for (olds, news) in in_pairs(a.words, (r.a_start, r.a_start + r.a_len), b.words, (put.b_start, put.b_start + put.b_len)) {
+            let first = steps.len()
+            for x in olds.0..olds.1 { steps.push(Step { words: a.words[x].clone(), old: .Some(a.head + x) }) }
+            for y in news.0..news.1 { steps.push(Step { words: b.words[y].clone(), new: .Some(b.head + y) }) }
+            if first < steps.len() { steps[first].cut = true }
+        }
+    }
+    let turned = [s.old is .None || s.new is .None for s in steps]
+    // One round is enough for all but blocks that reach into each other, old and new.
+    for _ in 0..2 {
+        for (from, to) in a.whole { spread(mut turned, mut steps, [s.old for s in steps], from, to) }
+        for (from, to) in b.whole { spread(mut turned, mut steps, [s.new for s in steps], from, to) }
+    }
+    let c = Compared { text: "", places: [] }
+    let ix = 0u64
+    // The first line behind what was gone through, on both sides.
+    let (x, y) = (a.head, b.head)
+    while ix < steps.len() {
+        if !turned[ix] {
+            if steps[ix].new is .Some(n) { c.text.push("${b.raw[n]}\n"); x = (steps[ix].old ?? x) + 1; y = n + 1 }
+            ix += 1
+            continue
+        }
+        let end = ix + 1
+        while end < steps.len() && turned[end] && !steps[end].cut { end += 1 }
+        let (from_x, from_y) = (x, y)
+        let lines: Vec<str> = []
+        for s in steps[ix..end] {
+            lines.push("${if s.old is .None { "+" } else if s.new is .None { "-" } else { " " }}${s.words}")
+            if s.old is .Some(n) { x = n + 1 }
+            if s.new is .Some(n) { y = n + 1 }
+        }
+        c.places.push(back(new, c.text.len, b.begins[from_y], b.begins[y], std.text.join([l.clone() for l in a.raw[from_x..x]], "\n"), x - from_x))
+        c.text.push("${in_block(lines)}\n")
+        ix = end
+    }
+    if c.text.ends_with("\n") { c.text = c.text[0..c.text.len - 1].clone() }
+    c
+}
+
+/// Lines with their signs as a block of code with the name `diff`.
+pub fn in_block(lines: Vec<str>) -> str {
+    // Longer than every fence inside, so that none of them ends the block (CommonMark, "Fenced code blocks").
+    let fence = "```"
+    for l in lines { while l.contains(fence) { fence.push("`") } }
+    "${fence}diff\n${std.text.join(lines, "\n")}\n${fence}"
+}
+
+/// So many lines are held against each other at most; a page that was written anew as a whole is one place.
+priv const HELD: u64 = 10_000
+
+/// Lines that went and lines that came in their place, cut where a line that is still there with other words begins or ends: a new entry above a
+/// value that changed is a place of its own. Gives back which old lines and which new ones belong together, in order.
+priv fn in_pairs(old: Vec<str>, olds: (u64, u64), new: Vec<str>, news: (u64, u64)) -> Vec<((u64, u64), (u64, u64))> {
+    let all: Vec<((u64, u64), (u64, u64))> = []
+    let (x, y) = (olds.0, news.0)
+    // Where the pairs begin that follow each other without anything between.
+    let (from_x, from_y) = (x, y)
+    if (olds.1 - olds.0) * (news.1 - news.0) <= HELD {
+        for i in olds.0..olds.1 {
+            let (best, most) = (news.1, 0u64)
+            for j in y..news.1 {
+                let (same, tail) = alike(old[i], new[j])
+                // Two thirds of the longer one [choice]: less than that is a new line and not a changed one.
+                if same + tail > most && (same + tail) * 3 >= std.num.max(old[i].len, new[j].len) * 2 { best = j; most = same + tail }
+            }
+            if best == news.1 { continue }
+            if i > x || best > y {
+                if x > from_x { all.push(((from_x, x), (from_y, y))) }
+                all.push(((x, i), (y, best)))
+                from_x = i
+                from_y = best
+            }
+            x = i + 1
+            y = best + 1
+        }
+    }
+    if x > from_x { all.push(((from_x, x), (from_y, y))) }
+    if x < olds.1 || y < news.1 { all.push(((x, olds.1), (y, news.1))) }
+    all
+}
+
+/// When one line of `from..to` is another one, all of them are shown, as one place.
+priv fn spread(mut turned: Vec<bool>, mut steps: Vec<Step>, numbers: Vec<Option<u64>>, from: u64, to: u64) {
+    let (first, last) = (numbers.len(), 0u64)
+    for ix in 0..numbers.len() { if numbers[ix] is .Some(n) && n >= from && n < to { first = std.num.min(first, ix); last = ix } }
+    if first > last { return }
+    let some = false
+    for ix in first..last + 1 { if turned[ix] { some = true } }
+    if some { for ix in first..last + 1 { turned[ix] = true; if ix > first { steps[ix].cut = false } } }
+}
+
+/// What brings `lines` old lines back in place of the lines `from..to` of the page. Every line is counted with its end, and the last one has none.
+priv fn back(page: str, at: u64, from: u64, to: u64, old: str, lines: u64) -> Changed {
+    if to <= page.len { return Changed { at, from, to, old: if lines > 0 { "${old}\n" } else { "" } } }
+    // Up to the end of the page. Without old lines, the end of the line above goes too.
+    if from > page.len { return Changed { at, from: page.len, to: page.len, old: if lines > 0 { "\n${old}" } else { "" } } }
+    if lines == 0 && from > 0 { return Changed { at, from: from - 1, to: page.len, old: "" } }
+    Changed { at, from, to: page.len, old: old.clone() }
+}

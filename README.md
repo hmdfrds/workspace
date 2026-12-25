@@ -41,6 +41,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 |---|---|
 | `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
 | `lines.json` | the lines of the page that the AI was given, and what became of them; only the program writes it |
+| `seen.json` | every page of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
 | `Tasks/20261224-163012.md` | a task with a page of its own, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
 | `Pictures/…` | the pictures on all pages: `![](../Pictures/name.png)` in a line of its own |
