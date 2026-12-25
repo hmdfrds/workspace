@@ -16,6 +16,7 @@ pkg/
   git/          asks the installed git about projects       \
   helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
   opencode/     the server that runs the AI                  |  and `map` reads files with `git`
+  history/      keeps every change of a page, and by whom    |
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, and opening files            /
   editor/       a text on the screen, to read and to write  \
@@ -51,6 +52,11 @@ chat, and for a picture or a board seen large. What stands in a text and is draw
 `pkg/editor/blocks.blood` has the one list of them, and only this file asks which one something is
 (`app/blocks_tests.blood`). Another kind of block is one more word in that list, and then every place shows it.
 
+A page is written, moved and removed only through `files.write`, `files.move_to` and `files.remove`. They say what was there
+before and after (`files.Act`), and `history` keeps it in a git store of its own, `History` in the folder of the workspace,
+by a worker. Whatever that store finds on the disk and nobody said is by somebody else: by the AI when one of its steps shows it
+(`opencode.wrote_since`, `history.by_ai`), or else by another program (#94, #17).
+
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).
 
@@ -81,8 +87,8 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
    (`app/menu.blood`), and in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `area`, `on`, `.Go` and
    `go_on`. The compiler names every arm that is missing. It does not name these: if the area works on the disk, a line in
-   `State.work`, `look` and `keep_all` of `app/work.blood` and one in `State.lines`; if it has slow work, one in
-   `State.hand_out` and a `Job`.
+   `State.work`, `look` and `keep_all` of `app/work.blood` and one in `State.lines`; if it writes pages, one in
+   `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.
