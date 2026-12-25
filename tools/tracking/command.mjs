@@ -30,22 +30,27 @@ export function commands(line) {
 
 const BEFORE = /^(\$?\w+=.*|\$\w+|=|\d+[smh]?|timeout|time|env|exec|command|sudo|then|do|else|if|while|until|!|\$)$/
 const SHELL = /(^|[\\/])(bash|sh|cmd|powershell|pwsh|eval)(\.exe)?$/i
+// Programs that only start another one.
+const CARRIER = /(^|[\\/])(cmd|nohup|nice|setsid|winpty|wsl|xargs|start)(\.exe)?$/i
+const GH = /(^|[\\/])gh(\.exe|\.cmd)?$/i
 
 // The calls of gh in a line, without the program and without -R owner/repo. A shell that gets a command as text is read too.
 function calls(line) {
   return commands(line).flatMap(all => {
-    const words = all.slice(all.findIndex(w => !BEFORE.test(w)))
+    let words = all.slice(all.findIndex(w => !BEFORE.test(w)))
+    if (CARRIER.test(words[0]) && words.some(w => GH.test(w))) words = words.slice(words.findIndex(w => GH.test(w)))
     if (SHELL.test(words[0])) return words.slice(1).filter(w => /\s/.test(w)).flatMap(calls)
-    if (!/(^|[\\/])gh(\.exe|\.cmd)?$/i.test(words[0])) return []
+    if (!GH.test(words[0])) return []
     return [words.slice(1).filter((w, i, a) => !/^(-R|--repo)(=.*)?$/.test(w) && !/^(-R|--repo)$/.test(a[i - 1] ?? ''))]
   })
 }
 
-const creates = w => w[0] === 'pr' && (w[1] === 'create' || w[1] === 'new')
+const creates = w => w[0] === 'pr' && (w[1] === 'create' || w[1] === 'new') && !w.includes('--help')
+const reads = w => /^GET$/i.test(value(w, '-X', '--method') ?? '')
 const HANDS_IN = [
   w => w[0] === 'pr' && /^(create|new|ready|merge)$/.test(w[1]),
   w => w[0] === 'api' && w.some(a => /^context=review\/independent$|\/pulls\/\d+\/merge$|(create|merge)PullRequest|markPullRequestReady/.test(a)),
-  w => w[0] === 'api' && w.some(a => /\/pulls$/.test(a)) && w.some(a => /^(-[fFX]|--(raw-)?field|--input|--method)/.test(a)),
+  w => w[0] === 'api' && w.some(a => /\/pulls$/.test(a)) && w.some(a => /^(-[fFX]|--(raw-)?field|--input|--method)/.test(a)) && !reads(w),
 ]
 
 // Which check a call has to pass: none, only the councils (a new one starts), or everything (work is handed in, marked or merged).
@@ -55,20 +60,20 @@ export function gate(tool, input) {
   return calls(String(input.command || '')).some(w => HANDS_IN.some(is => is(w))) ? 'all' : ''
 }
 
-// What a call says with one of these flags; null when it does not.
-function value(words, ...flags) {
-  const at = words.findIndex(w => flags.some(f => w === f || f.startsWith('--') && w.startsWith(`${f}=`)))
-  return at < 0 ? null : words[at].startsWith('--') && words[at].includes('=') ? words[at].slice(words[at].indexOf('=') + 1) : words[at + 1] ?? ''
+// What a call says with a flag, given short and long; null when it does not. gh takes "-B x", "-Bx", "-dB x", "--base x" and "--base=x"
+// (d, e, f and w are its flags without a value).
+function value(words, short, long) {
+  const glued = new RegExp(`^(${long}=|-[defw]*${short[1]}=?(?=.))`), alone = new RegExp(`^(${long}|-[defw]*${short[1]})$`)
+  for (const [i, w] of words.entries()) { if (alone.test(w)) return words[i + 1] ?? ''; if (glued.test(w)) return w.replace(glued, '') }
+  return null
 }
 
-// The pull request that a call would make, as { base }: the branch it wants to go into. Null when it makes none.
-export function newPull(tool, input) {
-  if (/github.*__create_pull_request$/.test(tool)) return { base: input.base || 'main' }
-  const all = calls(String(input.command || ''))
-  const words = all.find(creates)
-  if (words) return { base: value(words, '-B', '--base') ?? 'main' }
-  const api = all.find(HANDS_IN[2])
-  return api ? { base: api.find(w => w.startsWith('base='))?.slice(5) ?? 'main' } : null
+// The pull requests that a call would make: { base, head }, the branch it goes into and the one it comes from ('' when it is not said),
+// or { unread: true } for a way that can not be read.
+export function newPulls(tool, input) {
+  if (/github.*__create_pull_request$/.test(tool)) return [{ base: input.base || 'main', head: String(input.head ?? '').replace(/^.*:/, '') }]
+  return calls(String(input.command || '')).flatMap(w => creates(w) ? [{ base: value(w, '-B', '--base') ?? 'main', head: value(w, '-H', '--head') ?? '' }]
+    : HANDS_IN[2](w) || w[0] === 'api' && w.some(a => /createPullRequest/.test(a)) ? [{ unread: true }] : [])
 }
 
 // The text of the pull request that a call would make: { text }, { unreadable }, or null when it makes none.
