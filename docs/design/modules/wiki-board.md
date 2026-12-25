@@ -1,6 +1,6 @@
 # The board: the diagram of the wiki
 
-Decided on 2026-12-25 after a trial (`../trials/wiki-board`): "i think it look good". Part 1 of #94. The trial is the branch `trial-board`, commit 59620e5; the part of the program is the branch `94-board` (`pkg/board`, `pkg/boardview`, `app/boards.blood`).
+Decided on 2026-12-25 after a trial (`../trials/wiki-board`): "i think it look good". Part 1 of #94. The trial is the branch `trial-board`, commit 59620e5; the part of the program is in `main` since #206 (`pkg/board`, `pkg/boardview`, `app/boards.blood`).
 
 ## What it is for
 

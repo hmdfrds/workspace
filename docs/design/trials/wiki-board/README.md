@@ -39,4 +39,4 @@ The source is on the branch `trial-board` (`pkg/board`, `boardapp`), commit 5962
 | `on-a-page.png` | a made-up page of the wiki (`page/`) with the same board, drawn by the program without a window |
 | `large.png` | the board after a click. Drawn with one temporary line in `app/main.blood` that opened it; that line is not in the program |
 
-The branch is `94-board`. Two faults of the list above are gone there: a change of an AI is not lost any more, and an unknown icon draws nothing. A large board (100 boxes, 200 arrows) took 163 ms for one picture and takes 5.6 ms now (release build, without a window and without real letters).
+It is in `main` since #206. Two faults of the list above are gone there: a change of an AI is not lost any more, and an unknown icon draws nothing. A large board (100 boxes, 200 arrows) took 163 ms for one picture and takes 5.6 ms now (release build, without a window and without real letters).
