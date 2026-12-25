@@ -1,0 +1,164 @@
+/// Whether two commits, or two merges, are the same change on two branches. Git has no link between them (git-cherry-pick(1)
+/// writes one only with `-x`), so it is told by the author and the second of writing, by "(cherry picked from commit ...)", or by
+/// the same words of the same person (issue #208; `changes-picture.md` on the branch `records`, section 2 and `model.mjs`).
+/// Tests: same_tests.blood.
+namespace repo
+
+/// By what a commit is known again. `key`: a copy keeps all of it. `words`: a port that was typed anew keeps only these; empty
+/// where a tool wrote them. `picked`: the commits it says it was copied from.
+pub struct Print { key: str = "", words: str = "", picked: Vec<str> = [] }
+
+/// The commits of one branch by their prints. The numbers are the steps of the branch that brought them, places in
+/// `History.commits`. `groups`: for the same words, when each was written and its step.
+pub struct Copies {
+    keys: std.Map<str, u64> = std.Map.new<str, u64>()
+    origins: std.Map<str, u64> = std.Map.new<str, u64>()
+    words: std.Map<str, u64> = std.Map.new<str, u64>()
+    groups: Vec<Vec<(i64, u64)>> = []
+    pulls: std.Map<str, bool> = std.Map.new<str, bool>()
+}
+
+/// What a branch has of a change. `Landed`: it came there with this row. `There`: since another day. `Part`: some of its commits,
+/// or the same pull request put together otherwise; the code has to say how much. `Unknown`: no commit of it was found, which
+/// does not prove that the change is missing: 143 of 622 such places had it, or a part of it (M3 of the record).
+@derive(Copy, Eq)
+pub enum Dot { Landed, There, Part, Unknown }
+
+priv const DAY_LONG: i64 = 86_400
+
+/// One for each commit, in their order. A merge has none.
+pub fn History.prints(h: History) -> Vec<Print> {
+    let all: Vec<Print> = []
+    for c in h.commits {
+        if c.parents.len() > 1 { all.push(Print {}); continue }
+        let title = first_line(c.text)
+        all.push(Print { key: "${c.who}|${c.wrote}|${title}", words: if c.by_tool() || title.starts_with("Merge ") { "" } else { "${c.who}|${plain(title)}" }, picked: picked_from(c.text) })
+    }
+    all
+}
+
+/// "[Port dspace-9_x] Fix x (#123)." and "Fix x" are the same words.
+priv fn plain(title: str) -> str {
+    let t = undotted(title)
+    if t.starts_with("[") {
+        let end = std.text.find(t, "]") ?? t.len
+        if end < t.len {
+            let inside = t[1..end].lower()
+            if inside.starts_with("port") || inside.starts_with("backport") || inside.ends_with("_x") {
+                let rest = t[end + 1..t.len].trim()
+                t = (if rest.starts_with(":") { rest[1..rest.len].trim() } else { rest }).clone()
+            }
+        }
+    }
+    let open = std.text.rfind(t, "(#") ?? t.len
+    if open < t.len && t.ends_with(")") && to_number(t[open + 2..t.len - 1]) > 0 { t = undotted(t[0..open]) }
+    t.lower()
+}
+
+/// Without dots and spaces at its end. GitHub cuts a long title with "…".
+priv fn undotted(text: str) -> str {
+    let t = text.trim().clone()
+    loop {
+        let less = if t.ends_with("…") { "…".len } else if t.ends_with(".") || t.ends_with(" ") { 1 } else { 0 }
+        if less == 0 { break }
+        t = t[0..t.len - less].clone()
+    }
+    t
+}
+
+/// The whole shas behind "cherry picked from commit", which is what git writes; also with a hyphen, as some tools do.
+priv fn picked_from(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for line in text.lines() {
+        for sign in ["cherry picked from commit ", "cherry-picked from commit "] {
+            let at = std.text.find(line, sign) ?? line.len
+            if at >= line.len { continue }
+            let rest = line[at + sign.len..line.len]
+            let end = 0u64
+            let bytes: [u8] = rest
+            while end < bytes.len && std.text.is_ascii_alnum(bytes[end]) { end += 1 }
+            if end >= 40 && is_sha(rest[0..end]) { all.push(rest[0..end].clone()) }
+        }
+    }
+    all
+}
+
+/// The words of a pull request: its hosts write them below the first line of the merge. Without them its only commit, or the name of
+/// its branch.
+priv fn History.pull(h: History, l: Landing) -> str {
+    if l.merge {
+        let said = second_line(h.commits[l.commit].text)
+        if said != "" { return said }
+        if l.own.len() != 1 { let (from, _) = h.commits[l.commit].branches(); if from != "" { return from } }
+    }
+    first_line(h.commits[if l.own.len() == 1 { l.own[0] } else { l.commit }].text)
+}
+
+pub fn History.copies(h: History, prints: Vec<Print>, b: Branch) -> Copies {
+    let k = Copies {}
+    for ix in 0..h.commits.len() {
+        let step = b.with[ix]
+        if step == NOWHERE || h.commits[ix].parents.len() > 1 { continue }
+        let p = prints[ix]
+        k.keys.insert(p.key.clone(), step)
+        for sha in p.picked { k.origins.insert(sha.clone(), step) }
+        if p.words == "" { continue }
+        match k.words.lookup(p.words) {
+            .Some(g) => k.groups[g].push((h.commits[ix].wrote, step))
+            .None => { k.words.insert(p.words.clone(), k.groups.len()); k.groups.push([(h.commits[ix].wrote, step)]) }
+        }
+    }
+    for l in b.landings { if l.merge { k.pulls.insert(plain(h.pull(l)), true) } }
+    k
+}
+
+/// The step that brought this commit to the branch, however it was copied.
+pub fn History.brought(h: History, prints: Vec<Print>, b: Branch, k: Copies, ix: u64) -> Option<u64> {
+    if b.has(ix) { return .Some(b.with[ix]) }
+    let p = prints[ix]
+    if k.keys.lookup(p.key) is .Some(step) { return .Some(step) }
+    if k.origins.lookup(h.commits[ix].sha) is .Some(step) { return .Some(step) }
+    for sha in p.picked {
+        if h.at.lookup(sha) is .Some(from) && b.has(from) { return .Some(b.with[from]) }
+        if k.origins.lookup(sha) is .Some(step) { return .Some(step) }
+    }
+    if p.words == "" { return .None }
+    let .Some(g) = k.words.lookup(p.words) else { return .None }
+    // Words like "Fix typo" come again: they count only when they stand there once in a year, and within sixty days.
+    let wrote = h.commits[ix].wrote
+    let near = [x for x in k.groups[g] if apart(x.0, wrote) < 365 * DAY_LONG]
+    if near.len() == 1 && apart(near[0].0, wrote) < 60 * DAY_LONG { .Some(near[0].1) } else { .None }
+}
+
+priv fn apart(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
+
+/// What the branch has of a landing on another one, and since when.
+pub fn History.dot(h: History, prints: Vec<Print>, b: Branch, k: Copies, l: Landing) -> (Dot, i64) {
+    let some = 0u64
+    let since = 0i64
+    for ix in l.own {
+        if h.brought(prints, b, k, ix) is .Some(step) { some += 1; since = std.num.max(since, h.commits[step].at) }
+    }
+    if some == l.own.len() { return (Dot.There, since) }
+    // One way only: a small fix inside of a big merge gives the big one no mark.
+    if some > 0 || (l.merge && k.pulls.contains(plain(h.pull(l)))) { (Dot.Part, 0) } else { (Dot.Unknown, 0) }
+}
+
+/// Two landings on two branches are one change: the same pull request, or every commit of each stands in the other.
+pub fn History.same(h: History, prints: Vec<Print>, a: Landing, b: Landing) -> bool {
+    if a.merge && b.merge && plain(h.pull(a)) == plain(h.pull(b)) { return true }
+    h.within(prints, a.own, b.own) && h.within(prints, b.own, a.own)
+}
+
+priv fn History.within(h: History, prints: Vec<Print>, some: Vec<u64>, others: Vec<u64>) -> bool {
+    for c in some {
+        let p = prints[c]
+        let found = false
+        for o in others {
+            let q = prints[o]
+            if o == c || q.key == p.key || (p.words != "" && p.words == q.words) || q.picked.contains(h.commits[c].sha) || p.picked.contains(h.commits[o].sha) { found = true; break }
+        }
+        if !found { return false }
+    }
+    true
+}

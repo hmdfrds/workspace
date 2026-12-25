@@ -1,0 +1,144 @@
+/// What landed on all long-lived branches as one list in time: one row for each change and day, however many branches it came to,
+/// in an order that is git's on every branch (issue #208; `changes-picture.md` on the branch `records`, M1: 75,928 landings, each in
+/// exactly one row, and 0 of 41,649 neighbours against git's order). Tests: rows_tests.blood.
+namespace repo
+
+/// `Port`: another branch had the change before. `Release`: all that release tools wrote. `Robots`: all of a day.
+@derive(Copy, Eq)
+pub enum RowKind { Change, Port, Release, Robots }
+
+/// `at`: for each branch its landings of this row, places in `Branch.landings`. `first`: the branch and the landing that name the row.
+/// `dots`: for each branch what it has of the change, and since when. `origin`: for a port the branch that had it first.
+/// `day`: a number that grows by one from day to day. `new`: it came since somebody looked.
+pub struct Row { kind: RowKind, day: i64, new: bool, first: (u64, u64), time: i64, at: Vec<Vec<u64>>, dots: Vec<(Dot, i64)> = [], origin: Option<u64> = .None }
+
+/// The landings of one day on one side of "new since", a queue for each branch, and those that belong together.
+priv struct DayPart { day: i64, new: bool, queues: Vec<Vec<u64>>, next: Vec<u64>, robots: Vec<Vec<u64>>, twins: Vec<Twins> = [] }
+
+/// The same change on some branches. `at`: its landing there, or `NOWHERE`.
+priv struct Twins { first: (u64, u64), at: Vec<u64>, open: bool = true }
+
+/// The rows after `from` up to `now`, in seconds, the oldest first. `day_of` gives a time the number of its day where the person is;
+/// `is_new` answers for a place in `History.commits`.
+pub fn History.rows(h: History, prints: Vec<Print>, all: Vec<Branch>, copies: Vec<Copies>, from: i64, now: i64, day_of: |i64| -> i64, is_new: |u64| -> bool) -> Vec<Row> {
+    let parts: Vec<DayPart> = []
+    for b in 0..all.len() { for x in 0..all[b].landings.len() {
+        let l = all[b].landings[x]
+        let time = h.commits[l.commit].at
+        if time <= from || time > now || all[b].on[l.commit] < all[b].born || h.ties(all, b, l) { continue }
+        let day = day_of(time)
+        let new = is_new(l.commit)
+        let at = match parts.find_index(|p| p.day == day && p.new == new) {
+            .Some(ix) => ix
+            .None => { parts.push(DayPart { day, new, queues: [[] for _ in all], next: [0 for _ in all], robots: [[] for _ in all] }); parts.len() - 1 }
+        }
+        if l.robots { parts[at].robots[b].push(x) } else { parts[at].queues[b].push(x) }
+    } }
+    parts.sort_by(|a, b| if a.day != b.day { a.day.cmp(b.day) } else if a.new == b.new { std.Ordering.Equal } else if b.new { std.Ordering.Less } else { std.Ordering.Greater })
+    let rows: Vec<Row> = []
+    for ix in 0..parts.len() { h.take(prints, all, mut parts[ix], mut rows) }
+    for ix in 0..rows.len() { h.mark(prints, all, copies, mut rows[ix]) }
+    rows
+}
+
+/// A merge of one long-lived branch into another carries changes that have rows of their own.
+priv fn History.ties(h: History, all: Vec<Branch>, b: u64, l: Landing) -> bool {
+    if !l.merge { return false }
+    let .Some(side) = h.parent(l.commit, 1) else { return false }
+    if all[b].on[side] != NOWHERE { return false }
+    for o in 0..all.len() { if o != b && all[o].on[side] != NOWHERE { return true } }
+    false
+}
+
+/// Takes from every branch what comes next there: first a change that is next on all the branches it came to; when there is none, all
+/// of a release tool that is next. When two branches took the same two changes the other way round, the earlier one gets a second row.
+priv fn History.take(h: History, prints: Vec<Print>, all: Vec<Branch>, mut p: DayPart, mut rows: Vec<Row>) {
+    h.join(prints, all, mut p)
+    loop {
+        let whole = p.find_ready(true)
+        if whole != NOWHERE { let at = p.twins[whole].at.clone(); h.put(all, mut p, whole, at, mut rows); continue }
+        let tools: Vec<Vec<u64>> = [[] for _ in all]
+        let first = (NOWHERE, NOWHERE)
+        for b in 0..all.len() {
+            while p.head(b) != NOWHERE && all[b].landings[p.head(b)].tool {
+                let x = p.head(b)
+                tools[b].push(x)
+                if first.0 == NOWHERE { first = (b, x) }
+                p.next[b] += 1
+            }
+        }
+        if first.0 != NOWHERE { let time = h.earliest(all, tools); rows.push(Row { kind: .Release, day: p.day, new: p.new, first, time, at: tools }); continue }
+        let some = p.find_ready(false)
+        if some == NOWHERE { break }
+        let here: Vec<u64> = [if p.head(b) == p.twins[some].at[b] { p.head(b) } else { NOWHERE } for b in 0..all.len()]
+        h.put(all, mut p, some, here, mut rows)
+    }
+    let b = p.robots.find_index(|r| r.len() > 0) ?? return
+    let time = h.earliest(all, p.robots)
+    rows.push(Row { kind: .Robots, day: p.day, new: p.new, first: (b, p.robots[b][0]), time, at: p.robots.clone() })
+}
+
+/// Puts the same change of several branches together, the earliest landing first.
+priv fn History.join(h: History, prints: Vec<Print>, all: Vec<Branch>, mut p: DayPart) {
+    let some: Vec<(i64, u64, u64)> = []
+    for b in 0..all.len() { for x in p.queues[b] { let l = all[b].landings[x]; if !l.tool { some.push((h.commits[l.commit].at, b, x)) } } }
+    some.sort_by(|a, b| if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else { a.2.cmp(b.2) })
+    for s in some {
+        let twin = NOWHERE
+        for g in 0..p.twins.len() {
+            let f = p.twins[g].first
+            if p.twins[g].at[s.1] == NOWHERE && h.same(prints, all[f.0].landings[f.1], all[s.1].landings[s.2]) { twin = g; break }
+        }
+        if twin == NOWHERE { twin = p.twins.len(); p.twins.push(Twins { first: (s.1, s.2), at: [NOWHERE for _ in all] }) }
+        p.twins[twin].at[s.1] = s.2
+    }
+}
+
+/// The landing that is next on a branch.
+priv fn DayPart.head(p: DayPart, b: u64) -> u64 { if p.next[b] < p.queues[b].len() { p.queues[b][p.next[b]] } else { NOWHERE } }
+
+/// The first change that is next on `every` branch it came to, or else on one of them.
+priv fn DayPart.find_ready(p: DayPart, every: bool) -> u64 {
+    for g in 0..p.twins.len() {
+        if !p.twins[g].open { continue }
+        let on = 0u64
+        let next = 0u64
+        for b in 0..p.next.len() { let x = p.twins[g].at[b]; if x != NOWHERE { on += 1; if p.head(b) == x { next += 1 } } }
+        if next > 0 && (!every || next == on) { return g }
+    }
+    NOWHERE
+}
+
+/// Makes a row of the landings `here` of a change; the rest of it stays for a later one.
+priv fn History.put(h: History, all: Vec<Branch>, mut p: DayPart, ix: u64, here: Vec<u64>, mut rows: Vec<Row>) {
+    let at: Vec<Vec<u64>> = [if x == NOWHERE { [] } else { [x] } for x in here]
+    let first = p.twins[ix].first
+    if here[first.0] != first.1 { let b = here.find_index(|x| x != NOWHERE) ?? 0; first = (b, here[b]) }
+    for b in 0..here.len() { if here[b] != NOWHERE { p.next[b] += 1; p.twins[ix].at[b] = NOWHERE } }
+    let left = p.twins[ix].at.any(|x| x != NOWHERE)
+    p.twins[ix].open = left
+    let time = h.earliest(all, at)
+    rows.push(Row { kind: .Change, day: p.day, new: p.new, first, time, at })
+}
+
+priv fn History.earliest(h: History, all: Vec<Branch>, at: Vec<Vec<u64>>) -> i64 {
+    let time: i64 = 9_223_372_036_854_775_807
+    for b in 0..at.len() { for x in at[b] { time = std.num.min(time, h.commits[all[b].landings[x].commit].at) } }
+    time
+}
+
+/// Says for every branch what it has of the change, and tells a port from a change.
+priv fn History.mark(h: History, prints: Vec<Print>, all: Vec<Branch>, copies: Vec<Copies>, mut r: Row) {
+    let first = all[r.first.0].landings[r.first.1]
+    let dots: Vec<(Dot, i64)> = []
+    for b in 0..all.len() {
+        if r.at[b].len() > 0 { dots.push((Dot.Landed, h.commits[all[b].landings[r.at[b][0]].commit].at)) }
+        else if r.kind == RowKind.Change { dots.push(h.dot(prints, all[b], copies[b], first)) }
+        else { dots.push((Dot.Unknown, 0)) }
+    }
+    if r.kind == RowKind.Change {
+        let oldest = r.time
+        for b in 0..all.len() { if dots[b].0 == Dot.There && dots[b].1 < oldest { oldest = dots[b].1; r.kind = RowKind.Port; r.origin = .Some(b) } }
+    }
+    r.dots = dots
+}
