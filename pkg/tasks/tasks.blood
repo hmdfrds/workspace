@@ -17,6 +17,9 @@ pub struct State {
     /// What stands on the screen, made from the above by `arrange`: the cards, the rows under "Done", and the tags for the menu.
     cards: Vec<Card> = []
     over: Vec<Card> = []
+    /// The tasks whose date has come. The program shows them in the menu. `now`: the day it is.
+    due: Vec<Card> = []
+    now: std.time.Date = std.time.civil_from_days(0)
     kept: Vec<Kept> = []
     tags: Vec<str> = []
     /// The rows under "Done" are shown.
@@ -61,6 +64,9 @@ pub enum Msg {
     Tag(str)
     /// Ctrl+N: the line on top gets the keys. `back`: and one goes back after it to where one was.
     Add { back: bool }
+    /// A task whose date has come was ticked in the menu, or its date was taken away there.
+    Settle { key: str }
+    Undate { key: str }
     /// What a worker read.
     Read(Told)
     // What somebody did.
@@ -104,7 +110,7 @@ pub enum Out {
 /// Answers. Nothing here touches the disk: that is asked for in `wants` and `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     // Whoever does something else here stays.
-    match msg { .Draft { .. } | .Create | .Leave | .Read(_) | .Keep { .. } | .Again => {}, _ => s.adding = false }
+    match msg { .Draft { .. } | .Create | .Leave | .Read(_) | .Keep { .. } | .Again | .Settle { .. } | .Undate { .. } => {}, _ => s.adding = false }
     match move msg {
         .Board => { s.kept = []; s.leave(); s.at = ""; s.top = 0.0; cmds.focus(s.line_id()) }
         // A page that was just asked for is made by the next work on the disk (`State.work`).
@@ -124,13 +130,15 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Tag(name) => { s.kept = []; s.tag = name; s.leave(); s.at = ""; s.top = 0.0; cmds.focus(s.list_id()) }
         // Whoever comes from another place finds no cards that are only kept.
         .Add { back } => { if back { s.kept = [] }; s.leave(); s.adding = back; s.at = ""; s.top = 0.0; cmds.focus(s.line_id()) }
+        .Settle { key } => return s.tick_due(key)
+        .Undate { key } => return s.undate(key)
         .Read(told) => s.take(told)
         .Page(m) => return s.write(move m, mut cmds)
         .Keep { file, change } => if s.opened != file || change >= s.page.page.changes { s.wants.push(.Keep { file }) }
         .Draft { title } => { s.draft = title; s.at = "" }
         .Create => {
             if s.draft.trim() != "" {
-                s.wants.push(.New { title: s.draft.clone(), open: false })
+                s.wants.push(.New { title: markdown.settled(s.draft, s.now), open: false })
                 // The new card has to be seen.
                 if s.tag != "" && !markdown.tags_in(s.draft).contains(s.tag) { s.tag = "" }
                 s.top = 0.0
@@ -168,15 +176,17 @@ priv fn State.take_keys(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(s.list_id())
 }
 
-/// From outside: the boxes of all days, the newest day first and those of one day as on their page, and what the AI was given.
-pub fn State.know(mut s: State, move boxes: Vec<Box>, move given: Vec<Given>) {
-    if s.boxes == boxes && s.given == given { return }
+/// From outside: the boxes of all days, the newest day first and those of one day as on their page, what the AI was given, and the day it is.
+pub fn State.know(mut s: State, move boxes: Vec<Box>, move given: Vec<Given>, now: std.time.Date) {
+    if s.boxes == boxes && s.given == given && s.now == now { return }
+    s.now = now
     s.boxes = boxes
     s.given = given
     s.arrange()
 }
 
 fn State.open_page(mut s: State, file: str) {
+    s.rest()
     let ix = s.task_at(file) ?? return
     let keys = s.page.keys
     s.page = editor.State { keys, ..editor.State.of("Tasks", s.tasks[ix].text.clone()) }
@@ -186,13 +196,31 @@ fn State.open_page(mut s: State, file: str) {
 
 /// Back to the cards. What was typed is already in the list of tasks; its file follows by itself.
 fn State.leave(mut s: State) {
+    s.rest()
     s.opened = ""
+    s.arrange()
+}
+
+/// The page is left: what was typed last can be a day (editor.State.rest).
+pub fn State.rest(mut s: State) {
+    let before = s.page.page.changes
+    s.page.rest()
+    if s.typed(before) { s.wants.push(.Keep { file: s.opened.clone() }) }
+}
+
+/// Another title for a task, also while its page is open.
+fn State.retitle(mut s: State, ix: u64, line: str, to: str) {
+    if s.opened == s.tasks[ix].file { s.page.page.turn(line, to); s.tasks[ix].text = s.page.page.text.clone() }
+    else if markdown.with_line(s.tasks[ix].text, line, to) is .Some(text) { s.tasks[ix].text = text }
+    s.tasks[ix].unsaved = true
+    s.wants.push(.Keep { file: s.tasks[ix].file.clone() })
     s.arrange()
 }
 
 /// Changes the open task, and asks to save it as soon as nobody typed for a third of a second.
 priv fn State.write(mut s: State, move m: editor.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let before = s.page.page.changes
+    s.page.dates = .Title(s.now)
     let out = s.page.on(move m)
     if s.typed(before) { cmds.after(std.time.millis(300), .Keep { file: s.opened.clone(), change: s.page.page.changes }) }
     match move out { .Some(o) => .Some(.Page(move o)), .None => .None }

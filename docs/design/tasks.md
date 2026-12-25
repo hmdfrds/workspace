@@ -1,6 +1,6 @@
 # Tasks
 
-The decision for issue #91, accepted on 2026-12-25. Step 1 is built; what belongs to steps 2 and 3 says so. **[choice]** marks a number or a rule that somebody had to set and nobody has measured.
+The decision for issue #91, accepted on 2026-12-25. Steps 1 and 2 are built; what belongs to step 3 says so. **[choice]** marks a number or a rule that somebody had to set and nobody has measured.
 
 ## 1. The one idea
 
@@ -57,18 +57,25 @@ The box to tick is always drawn, not only under the mouse as first planned: a ca
 
 **3. When it is over.** When you tick it, or when git says that it landed ("in develop"). A tick always ends a task, whatever git says. The program never ticks a box by itself: the word behind it says why it is under "Done".
 
-**4. A date brings it back** (step 2). From its date on it stands in "Waiting for you" until it is ticked, given away, gets another date, or loses it by `x`.
+**4. A date brings it back.** From its date on it stands in "Waiting for you" until it is ticked, given away, gets another date, or loses it by `x`.
+- It has a row of its own there, above the other rows, the oldest date first. A click opens it where it stands. With the mouse on it there is a box to tick, and `x`, which takes the date out of the line.
+- As long as the menu shows it, it is no card. After `x` it is one again.
+- The word is "for 25 December", also when that day is over. No "late", no red, no count.
+- A task whose date has not come stands last among the cards, the nearest date first.
 
 **One case with two homes.** "Make a page" and the AI both make a file with the words of a line. A file stands for the boxes with its words on its own day and before. They get "in Tasks" behind them and no card, and what becomes of such a line at the AI counts for its page. A box with the same words written later is a new wish: "run the tests" of next week is not hidden by the one of today. The day of a file is in its name; a file with another name stands for all days.
 
+The date is no part of these words: a box and a page with the same words and different dates are still one task. A date typed behind a box that has a page brings the page back, and `x` takes it from both.
+
 Two equal boxes on one day are one card, and the first open one is ticked.
 
-## 4. Dates (step 2)
+## 4. Dates
 
 - You type `@friday` and a space or Enter. At once it becomes `@2026-12-25`. Ctrl+Z brings back what you typed.
-- Known: `@tomorrow`, and the days of the week, whole or with three letters. It is the next such day after the day it is now.
+- Known: `@today`, `@tomorrow`, and the days of the week, whole or with three letters. It is the next such day after the day it is now, never after the date of the page. `@2026-12-25` can be typed as it is.
+- Without a space behind it, it becomes a date when the caret leaves the word or the page. Otherwise a day typed last would be forgotten without a word.
 - A date on a line without a box gives the line its box, in the same step back.
-- The date counts in a box line and in the title of a task, nowhere else.
+- The date counts in a box line and in the title of a task, nowhere else, and only there a typed word becomes one. Of two dates in a line the last one counts.
 
 ## 5. Keys and clicks
 
@@ -114,7 +121,7 @@ The form of a task and of `Pictures/` stands in `AGENTS.md`, rules 1 and 3 of "H
 ## 8. The order
 
 1. Cards of all open boxes and files, tick, Delete, Undo, Ctrl+L, "Make a page", Ctrl+N with the way back, "Done", one folder for pictures. The stages go. **Built.**
-2. Dates, and their rows in "Waiting for you".
+2. Dates, and their rows in "Waiting for you". **Built.**
 3. Giving from a card and from the page of a task, the answered ones with "Reply".
 
 Later, each only after its own trial: a date drawn as "25 December"; the AI knows the open tasks; tickets of Jira.
