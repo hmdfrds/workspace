@@ -173,7 +173,9 @@ const final = await agent(`${RULES}\n\nThe design of the module "${A.module}" af
 phase('Track')
 const REPO = 'hmdfrds/tavern'
 const PLAIN = 'Everything that goes to GitHub: plain simple English, short sentences, standard engineering terms. Nothing private about the person: no name, no quotes of what they typed, no counts of their habits, hours or moods; say "the person".'
-const heldAll = ledger.filter(i => i.verdict !== 'struck').filter((i, ix, all) => all.findIndex(o => o.name === i.name) === ix)
+// Two ideas of one name would share one place.
+ledger.forEach((i, ix) => { if (ledger.findIndex(o => o.name === i.name) < ix) i.name += ` (round ${i.round}, ${ix + 1})` })
+const heldAll = ledger.filter(i => i.verdict !== 'struck')
 const places = [], issues = []
 const missing = () => heldAll.filter(i => !places.some(p => p.name === i.name))
 for (let turn = 0; turn < 3 && missing().length; turn++) {
@@ -197,6 +199,7 @@ ${JSON.stringify(places)}
 3. Find the open issue "Redesign the module ${A.module} from its foundation" and add one comment with a table of all ${heldAll.length} ideas: name, place, reason or number.
 4. Write, in the folder of the workspace you work in, docs/design/modules/${A.module.toLowerCase()}-places.json: {"ideas":[{"name","place","where","number"}]}, with the exact names; "number" is the issue of an open idea.
 Give back the number for every key of the list above; joined ones share a number.`, { label: 'track:file', phase: 'Track', schema: FILED, model: 'opus' })
-const lost = [...missing().map(i => i.name), ...places.filter(p => p.place === 'open' && !(p.issue || '').startsWith('#') && !(filed ? filed.filed : []).some(f => f.key === p.issue)).map(p => p.name)]
+// Without the one who files them nothing stands on GitHub, whatever the places say.
+const lost = !filed ? heldAll.map(i => i.name) : [...missing().map(i => i.name), ...places.filter(p => p.place === 'open' && !(p.issue || '').startsWith('#') && !filed.filed.some(f => f.key === p.issue)).map(p => p.name)]
 log(`Track: ${heldAll.length} ideas held, ${heldAll.length - lost.length} have a place, ${lost.length} have none`)
 return { summary: final, tracked: { held: heldAll.length, places, filed, lost }, rounds, ledger, open, faults, study }
