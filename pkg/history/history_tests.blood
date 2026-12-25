@@ -1,0 +1,199 @@
+/// The history against the real git, in folders made for the test. The first four are the ones the design names because they would break it
+/// (docs/design/modules/wiki-history.md, "The tests that would break it").
+namespace history
+
+priv const NOBODY: |i64| -> Vec<talk.Wrote> = |_| []
+
+priv fn lines(folder: str, path: str) -> str needs { std.sys.Process, std.sys.Env } fails { NoStore } {
+    // The words of every entry of a page, the oldest first, with its author.
+    let env = here()
+    let all: Vec<str> = []
+    for sha in std.text.from_utf8_lossy(asked(env, folder, ["rev-list", "--reverse", PAGES, "--", path])?).lines() {
+        let who = std.text.from_utf8_lossy(asked(env, folder, ["show", "-s", "--format=%an", sha])?).trim().clone()
+        let words = try { std.text.from_utf8_lossy(asked(env, folder, ["cat-file", "blob", "${sha}:${path}"])?) } catch { NoStore { .. } => "gone" }
+        all.push("${who}: ${words}")
+    }
+    std.text.join(all, " | ")
+}
+
+/// The environment of this computer, as the program gets it.
+priv fn here(more: Vec<str> = []) -> Vec<str> needs { std.sys.Env } {
+    let all = [e.clone() for e in more]
+    for e in std.sys.Env.vars_bytes() { all.push("${std.text.from_utf8_lossy(e.key.view_of())}=${std.text.from_utf8_lossy(e.value.view_of())}") }
+    all
+}
+
+priv fn write(folder: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(files.folder_of("${folder}/${path}"))?
+    std.sys.Fs.write("${folder}/${path}", std.bytes.of_str(text))?
+}
+
+/// The person writes a page here.
+priv fn types(mut s: State, path: str, known: str, text: str, now: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let acts: Vec<files.Act> = []
+    std.sys.Fs.make_dir_all(files.folder_of("${s.folder}/${path}"))?
+    let _ = files.write("${s.folder}/${path}", known, text, mut acts)?
+    s.note(move acts, now)
+}
+
+/// What the worker does with everything that waits, `now`.
+priv fn keeps_it(mut s: State, env: Vec<str>, now: i64, who: |i64| -> Vec<talk.Wrote>) needs { std.sys.Fs, std.sys.Process } {
+    s.look(now)
+    for j in move std.mem.replace(mut s.jobs, []) { let told = do_job(move j, env, who); s.on(move told) }
+}
+
+priv fn clock() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+test "you type, and before the minute is over the AI writes the same page: two entries, yours first" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/login.md", "# Login\n")?
+        let now = clock()
+        keeps_it(mut s, here(), now, NOBODY)
+        assert s.trouble == "" && lines(s.folder, "Wiki/login.md")? == "before: # Login\n"
+        types(mut s, "Wiki/login.md", "# Login\n", "# Login\n\nmine\n", now + 1000)?
+        // Not yet: somebody may still be typing.
+        s.look(now + 30_000)
+        assert s.jobs.len() == 0
+        write(s.folder, "Wiki/login.md", "# Login\n\ntheirs\n")?
+        let wrote = clock()
+        let ai = |_: i64| -> Vec<talk.Wrote> { [talk.Wrote { path: "Wiki/login.md", from: wrote - 20, to: wrote + 20 }] }
+        keeps_it(mut s, here(), now + 70_000, ai)
+        assert s.trouble == ""
+        assert lines(s.folder, "Wiki/login.md")? == "before: # Login\n | you: # Login\n\nmine\n | ai: # Login\n\ntheirs\n"
+        // Without a step that shows it, nobody says it was the AI.
+        write(s.folder, "Wiki/login.md", "again")?
+        keeps_it(mut s, here(), now + 140_000, NOBODY)
+        assert lines(s.folder, "Wiki/login.md")?.ends_with(" | other: again")
+        // Nothing new: nothing is written.
+        let tip = newest(here(), s.folder)?
+        keeps_it(mut s, here(), now + 210_000, NOBODY)
+        assert newest(here(), s.folder)? == tip
+    }
+}
+
+test "the person's own git changes nothing: the same bytes come back, no hook runs, and no other repository is written" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        // Settings that ask for a signature, for hooks and for other line ends, a template with a hook, and a project of the person beside it.
+        write(root, "hooks/reference-transaction", "#!/bin/sh\necho ran >> '${root}/hook-ran'\nexit 1\n")?
+        write(root, "template/hooks/reference-transaction", "#!/bin/sh\necho ran >> '${root}/hook-ran'\nexit 1\n")?
+        write(root, "attributes", "* text eol=crlf\n")?
+        write(root, "gitconfig", "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n[core]\n\tautocrlf = true\n\thooksPath = ${root}/hooks\n\tattributesFile = ${root}/attributes\n[init]\n\ttemplateDir = ${root}/template\n\tdefaultObjectFormat = sha256\n")?
+        write(root, "project/keep.txt", "x")?
+        let bare = here()
+        let made = std.sys.command("git")
+        for a in ["init", "-q", "${root}/project"] { std.sys.arg(mut made, a) }
+        let _ = std.sys.run_bytes(made, 0)?
+        let before = std.sys.Fs.list("${root}/project/.git")?.len()
+        let env = here(["GIT_CONFIG_GLOBAL=${root}/gitconfig", "GIT_DIR=${root}/project/.git", "GIT_WORK_TREE=${root}/project", "GIT_INDEX_FILE=${root}/project/.git/index", "GIT_AUTHOR_NAME=Somebody"])
+        // The workspace lies inside of this project, and has an own word about line ends.
+        let s = State { folder: "${root}/project/space" }
+        let odd = "# Ümläut\r\nWindows\nLinux\r\n\r\nno end"
+        write(s.folder, "Wiki/.gitattributes", "* text eol=lf\n")?
+        write(s.folder, ".gitignore", "*\n")?
+        write(s.folder, "Wiki/a b/ä \"x\".md".replace("\"", "'"), odd)?
+        keeps_it(mut s, env, clock(), NOBODY)
+        assert s.trouble == ""
+        assert asked(env, s.folder, ["cat-file", "blob", "${PAGES}:Wiki/a b/ä 'x'.md"])? == std.bytes.of_str(odd)
+        assert !std.sys.Fs.exists("${root}/hook-ran")?
+        assert !std.sys.Fs.exists("${s.folder}/History/hooks")?
+        // The project of the person knows nothing of it.
+        assert std.sys.Fs.list("${root}/project/.git")?.len() == before
+        let look = std.sys.command("git")
+        for a in ["-C", "${root}/project", "for-each-ref"] { std.sys.arg(mut look, a) }
+        look.env = .Some([e.clone() for e in bare if !e.starts_with("GIT_")])
+        assert std.sys.run_bytes(look, 0)?.stdout.len() == 0
+        // And every command names this store and no other.
+        let words = command(env, s.folder, ["log"]).args
+        assert words[0] == "--git-dir=${s.folder}/History"
+    }
+}
+
+test "a store that was left half written is used again, and the pages were never in danger" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "one")?
+        keeps_it(mut s, here(), 1_000_000, NOBODY)
+        let tip = newest(here(), s.folder)?
+        // An input that ends in the middle of a page, as when the program is killed: git was not told "done".
+        let half: Vec<u8> = std.bytes.of_str("commit ${PAGES}\ncommitter you <you> 1 +0000\ndata 0\nfrom ${tip}\nM 100644 inline Wiki/a.md\ndata 500\nhalf of i")
+        let refused = try { fed(here(), s.folder, ["fast-import", "--quiet", "--done"], half)?; false } catch { NoStore { .. } => true }
+        assert refused && newest(here(), s.folder)? == tip
+        assert files.held("${s.folder}/Wiki/a.md")? == .Some("one")
+        // The next start.
+        let again = State { folder: s.folder.clone() }
+        types(mut again, "Wiki/a.md", "one", "two", 2_000_000)?
+        keeps_it(mut again, here(), 3_000_000, NOBODY)
+        assert again.trouble == "" && lines(s.folder, "Wiki/a.md")? == "before: one | you: two"
+        // Another window was faster: git refuses, what is kept there stays, and the next time everything is kept.
+        types(mut again, "Wiki/a.md", "two", "three", 4_000_000)?
+        let late = told([Entry { path: "Wiki/a.md", now: .Some(std.bytes.of_str("late")), who: .You, at: 5 }], tip, 5)
+        assert try { fed(here(), s.folder, ["fast-import", "--quiet", "--done"], late)?; false } catch { NoStore { .. } => true }
+        keeps_it(mut again, here(), 5_000_000, NOBODY)
+        assert again.trouble == "" && lines(s.folder, "Wiki/a.md")? == "before: one | you: two | you: three"
+    }
+}
+
+test "without git, or with a store that cannot be used, a page is saved as always, and it is said why nothing is kept" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        let s = State { folder: "${root}/space" }
+        types(mut s, "Wiki/a.md", "", "one", 1_000_000)?
+        // A command that is not there, in place of git.
+        assert no_start(.NotFound) == "git is not installed on this computer"
+        // Something else has this name already: it is left alone, and nothing is lost.
+        write(s.folder, "History/diary.txt", "mine")?
+        keeps_it(mut s, here(), 2_000_000, NOBODY)
+        assert s.trouble == "${s.folder}/History holds something else"
+        assert std.sys.Fs.list("${s.folder}/History")?.len() == 1 && files.held("${s.folder}/Wiki/a.md")? == .Some("one")
+        types(mut s, "Wiki/a.md", "one", "two", 2_100_000)?
+        assert s.done.len() == 1 && s.done[0].was is .None
+        std.sys.Fs.rename("${s.folder}/History", "${root}/elsewhere")?
+        keeps_it(mut s, here(), 3_000_000, NOBODY)
+        assert s.trouble == "" && s.done.len() == 0 && lines(s.folder, "Wiki/a.md")? == "you: two"
+        // A mark that points nowhere: no new history is begun over the old one.
+        write(s.folder, "History/${PAGES}", "1234567812345678123456781234567812345678\n")?
+        types(mut s, "Wiki/a.md", "two", "three", 3_100_000)?
+        keeps_it(mut s, here(), 4_000_000, NOBODY)
+        assert s.trouble.starts_with("git says: ") && s.done.len() == 1
+        assert files.held("${s.folder}/History/${PAGES}")? == .Some("1234567812345678123456781234567812345678\n")
+    }
+}
+
+test "passwords, the chat and the settings are never in the store, and nothing but pages is" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        for path in ["secrets.json", "chat.json", "settings.json", "Wiki/secrets.json", "AGENTS.md", "Pictures/a.png", "Wiki/a.md", "Wiki/b.board", "Map/shop.json", "Today/2026-12-25.md", "Tasks/Deleted/1.md"] { write(s.folder, path, "in ${path}")? }
+        let acts: Vec<files.Act> = [files.Act { path: "${s.folder}/secrets.json", now: .Some([1u8]) }, files.Act { path: "C:/elsewhere/Wiki/a.md", now: .Some([1u8]) }]
+        s.note(move acts, 5)
+        assert s.done.len() == 0
+        keeps_it(mut s, here(), 1_000_000, NOBODY)
+        let names = held(here(), s.folder, newest(here(), s.folder)?)?.keys()
+        names.sort()
+        assert names == ["Map/shop.json", "Tasks/Deleted/1.md", "Today/2026-12-25.md", "Wiki/a.md", "Wiki/b.board"]
+    }
+}
+
+test "what was typed in the last minute is kept when the program ends" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        assert s.close(5) is .None
+        types(mut s, "Tasks/1.md", "", "# Call the shop\n", 1_000_000)?
+        let .Some(job) = s.close(1_000_001) else { assert false; return }
+        s.on(do_job(job.clone(), here(), NOBODY))
+        assert s.trouble == "" && lines(s.folder, "Tasks/1.md")? == "you: # Call the shop\n"
+    }
+}
