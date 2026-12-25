@@ -41,9 +41,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 |---|---|
 | `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
 | `lines.json` | the lines of the page that the AI was given, and what became of them; only the program writes it |
-| `Tasks/20261224-163012.md` | a task, named after the moment it was made |
+| `Tasks/20261224-163012.md` | a task with a page of its own, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
-| `Today/Pictures`, `Tasks/Pictures`, `Wiki/Pictures` | the pictures on the pages: `![](Pictures/name.png)` in a line of its own |
+| `Pictures/…` | the pictures on all pages: `![](../Pictures/name.png)` in a line of its own |
 | `Map/<project>.json` | the named parts of a project, written by the AI when it is asked to |
 | `Map/Notes.md` | notes and arrows on the map, a line each, by the person or by the AI |
 | `Themes/<name>.json` | a theme of your own, see below |
@@ -51,6 +51,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `chat.json` | the conversation |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
+- **Tasks**: a box (`- [ ] `) on any day is a task, and stands in Tasks until you tick it, here or there. Ctrl+L makes one of a line, Ctrl+N writes a new one from everywhere and brings you back. One that needs more words or a picture gets a page: "Make a page" behind the box. What the AI is at stands in the menu and not in Tasks.
 - **Tags**: a word like `#login` on a page, in a task, in the wiki or in a note on the map. A click on it shows everything that has
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
 - **A line for the AI**: Ctrl+Enter on the page of the day gives the line to the AI, word for word. Behind it stands where the work is: with the AI, asks you, not pushed, pushed, in develop, answered or no answer. When the next move is yours, the line stands in the menu under "Waiting for you", in every place. A click shows its commits, and the chat goes to the answer. The sign beside it is "Reply": what you write next, such as "push it", belongs to that line. The program adds nothing to the page.

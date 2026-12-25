@@ -37,6 +37,8 @@ pub struct State {
     place: Place = Place.Today
     /// Where one goes back to from Search.
     before: Place = Place.Today
+    /// Where one goes back to after Ctrl+N, and what `before` was there (boxes.blood).
+    from: Option<(Place, Place)> = Option<(Place, Place)>.None
     /// For a picture of real files: answers to nothing.
     still: bool = false
     folder: str
@@ -54,8 +56,9 @@ pub struct State {
     note: str = ""
     /// Pictures that could not be saved, by name. They are nowhere else, so this stays until somebody closes it.
     lost: Vec<str> = []
-    /// The pictures of the page on the screen (pictures.blood).
+    /// The pictures of the page on the screen, and the small ones on the cards of Tasks (pictures.blood).
     album: editor.Album = editor.Album {}
+    shots: editor.Album = editor.Album {}
     /// The files that pasted pictures were given, in small letters: a worker may not have written one yet.
     given: Vec<str> = []
     /// It was said once that the instructions of the AI know nothing of lines (work.blood).
@@ -125,8 +128,8 @@ priv fn whole(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
 
 priv fn area(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } {
     match s.place {
-        .Today => v.scope("today", |move m: today.Msg| -> Msg { .Today(move m) }) { mut v => today.draw(mut v, s.today, room, s.tasks.tasks.map(|t| t.title()), s.tails(), s.sent.next == 1, s.album) }
-        .Tasks => v.scope("tasks", |move m: tasks.Msg| -> Msg { .Tasks(move m) }) { mut v => tasks.draw(mut v, s.tasks, room, s.album) }
+        .Today => v.scope("today", |move m: today.Msg| -> Msg { .Today(move m) }) { mut v => today.draw(mut v, s.today, room, s.with_page(), s.tails(), s.sent.next == 1, s.album) }
+        .Tasks => v.scope("tasks", |move m: tasks.Msg| -> Msg { .Tasks(move m) }) { mut v => tasks.draw(mut v, s.tasks, room, s.album, s.shots) }
         .Changes => v.scope("projects", |move m: changes.Msg| -> Msg { .Changes(move m) }) { mut v => changes.draw(mut v, s.changes, room, s.chat.ready()) }
         .Map => v.scope("projects", |move m: map.Msg| -> Msg { .Map(move m) }) { mut v => map.draw(mut v, s.map, room, s.changes, s.chat.ready(), s.chat.answers()) }
         .Wiki => v.scope("wiki", |move m: wiki.Msg| -> Msg { .Wiki(move m) }) { mut v => wiki.draw(mut v, s.wiki, room, s.album) }
@@ -201,7 +204,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 .Settings => cmds.send(.Settings(.Here))
             }
         }
-        .NewTask => { s.show(.Tasks, mut cmds); cmds.send(.Tasks(.Add)) }
+        .NewTask => s.new_task(mut cmds)
         .Tag(name) => { s.show(.Tasks, mut cmds); cmds.send(.Tasks(.Tag(name))) }
         .Note { text } => s.note = text
         // The button took the keys. In the wiki they go back to the page, for that is where one writes.
@@ -218,13 +221,14 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let own = ui.Cmds.new<today.Msg>()
             let out = s.today.on(move m, mut own)
             pass(mut cmds, move own, |move m: today.Msg| -> Msg { .Today(move m) })
+            s.tell_tasks()
             s.page_out(move out, mut cmds)
         }
         .Tasks(m) => {
             let own = ui.Cmds.new<tasks.Msg>()
             let out = s.tasks.on(move m, mut own)
             pass(mut cmds, move own, |move m: tasks.Msg| -> Msg { .Tasks(move m) })
-            s.page_out(move out, mut cmds)
+            s.tasks_out(move out, mut cmds)
         }
         .Wiki(m) => {
             let own = ui.Cmds.new<wiki.Msg>()
@@ -261,6 +265,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Sent(m) => {
             if s.sent.on(move m) is .Some(.Open { line, reply }) { s.open_line(line, reply, mut cmds) }
             if s.changes.heading != "" { for l in s.sent.lines { s.changes.moved(l.made) } }
+            s.tell_tasks()
         }
         .Chat(m) => {
             let words = m is .Told(.More { .. })
@@ -269,7 +274,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let own = ui.Cmds.new<chat.Msg>()
             let out = s.chat.on(move m, mut own)
             // An answer says nothing about a line before it is finished.
-            if !words { s.sent.hear(s.chat.talk) }
+            if !words { s.sent.hear(s.chat.talk); s.tell_tasks() }
             // What could not be had is asked for again with the next look.
             if s.sent.gap && !words && !failed { s.chat.older() }
             pass(mut cmds, move own, |move m: chat.Msg| -> Msg { .Chat(move m) })
@@ -300,6 +305,7 @@ fn State.show(mut s: State, place: Place, mut cmds: ui.Cmds<Msg>) {
     if s.place == Place.Map { s.map.put() }
     if place == Place.Search { s.before = s.place }
     s.place = place
+    s.from = .None
     s.note = ""
 }
 
@@ -311,7 +317,7 @@ priv fn State.back(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// The place on the screen gets the keys again, and stays as it was left.
-priv fn State.go_on(s: State, mut cmds: ui.Cmds<Msg>) {
+fn State.go_on(s: State, mut cmds: ui.Cmds<Msg>) {
     match s.place {
         .Today => cmds.send(.Today(.Here))
         .Tasks => cmds.send(.Tasks(.Again))
@@ -324,17 +330,13 @@ priv fn State.go_on(s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// What a page asks for: the page of the day, a task and a page of the wiki are written in the same `editor`.
-priv fn State.page_out(mut s: State, move out: Option<editor.Out>, mut cmds: ui.Cmds<Msg>) {
+fn State.page_out(mut s: State, move out: Option<editor.Out>, mut cmds: ui.Cmds<Msg>) {
     match move out {
         .Some(.Copy { text }) => s.wants.push(.Copy { text })
         .Some(.Paste) => s.wants.push(.Paste { chat: false })
         .Some(.Link { address }) => s.follow(address, mut cmds)
         .Some(.Tag { name }) => s.find(name, mut cmds)
-        // A box to tick is a task: opened when there is one with these words, made when there is none.
-        .Some(.Box { title, known }) => {
-            if !known { cmds.send(.Tasks(.New { title })); return }
-            if s.tasks.titled(title) is .Some(file) { s.show(.Tasks, mut cmds); cmds.send(.Tasks(.Open { file })) }
-        }
+        .Some(.Box { title, known }) => s.page_of_box(title, known, mut cmds)
         .Some(.Give { words, more }) => s.give(words, more)
         .Some(.Tail { number }) => cmds.send(.Sent(.Open { number }))
         .Some(.Send) | .None => {}

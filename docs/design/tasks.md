@@ -1,0 +1,135 @@
+# Tasks
+
+The decision for issue #91, accepted on 2026-12-25. Step 1 is built; what belongs to steps 2 and 3 says so. **[choice]** marks a number or a rule that somebody had to set and nobody has measured.
+
+## 1. The one idea
+
+**A box is a task, wherever you write it. Tasks shows all of them in one place, and a date brings one back to you.**
+
+You write `[ ] table is cut off` on the page of the day and go on. That is all. Nobody files it, copies it or moves it to a column. It stands in Tasks, together with every other box that is still open, from all days, and with the tasks that have a page of their own.
+
+| Place | Shows |
+|---|---|
+| Today | what you wrote, day by day |
+| "Waiting for you" | what the AI has, and where the next move is yours |
+| **Tasks** | **what you still want and nobody works on** |
+
+The plugin Tasks of Obsidian does this job: "You can toggle the task status in any view or query and it will update the source file." (publish.obsidian.md/tasks/Introduction). We build that way, without queries to write.
+
+It does not claim that something without a date comes back by itself, nor that a task is done because an AI said so.
+
+## 2. The screen
+
+```
+  Tasks
+  | What has to be done
+
+  +------------------+ +------------------+ +------------------+
+  | [ ] table is cut | | [ ] Sort the     | | [ ] ABC-12       |
+  |     off          | |     order list   | |     Discount     |
+  |     only at 1280 | |     by date      | |     codes        |
+  | [  picture    ]  | |                  | |     The server … |
+  | #bug             | | 21 December      | | #orders          |
+  +------------------+ +------------------+ +------------------+
+
+  Done >
+```
+
+- A card is at least 264 points wide and at most four stand side by side [choice]: 2 in a window of 1280, 3 at 1440 and 1600, 4 at 1920.
+- Rows with one upper edge. The order is read like text, and the arrow keys mean what one sees.
+- Title at most three lines, title and first line together at most four, the first picture of the page at most 150 high [choice].
+- A card with a day is a box on that day. A card without one has a page of its own.
+- Newest day first. On one day the pages stand before the boxes, and the boxes stand as on their page.
+- What was ticked or deleted stays grey in its place, with "Undo", until one leaves Tasks. So nothing moves under the mouse.
+- "Done" folds open rows, newest first. Nobody has to open it. It is there for the wrong click, and for "what became of it".
+- The page of a task is a page like any other, with "Done" and the bin above it. Boxes on it are steps of this task and no tasks of their own.
+
+The box to tick is always drawn, not only under the mouse as first planned: a card shows what it is, and the keys can use it.
+
+## 3. The rules
+
+**1. What is a task.** An open box at the start of a line on the page of a day, or a file in `Tasks` that is not done. One line is one task. What stands below a box is not part of it.
+
+**2. When it stands in Tasks.** When it is open and the menu does not show it.
+- Given to the AI: the menu has it, with its word. It leaves Tasks.
+- Taken away in the menu with `x`: the box is still open, so it stands in Tasks again.
+- "answered" and opened: the row leaves the menu, the open box is back here with that word.
+
+**3. When it is over.** When you tick it, or when git says that it landed ("in develop"). A tick always ends a task, whatever git says. The program never ticks a box by itself: the word behind it says why it is under "Done".
+
+**4. A date brings it back** (step 2). From its date on it stands in "Waiting for you" until it is ticked, given away, gets another date, or loses it by `x`.
+
+**One case with two homes.** "Make a page" and the AI both make a file with the words of a line. A file stands for the boxes with its words on its own day and before. They get "in Tasks" behind them and no card, and what becomes of such a line at the AI counts for its page. A box with the same words written later is a new wish: "run the tests" of next week is not hidden by the one of today. The day of a file is in its name; a file with another name stands for all days.
+
+Two equal boxes on one day are one card, and the first open one is ticked.
+
+## 4. Dates (step 2)
+
+- You type `@friday` and a space or Enter. At once it becomes `@2026-12-25`. Ctrl+Z brings back what you typed.
+- Known: `@tomorrow`, and the days of the week, whole or with three letters. It is the next such day after the day it is now.
+- A date on a line without a box gives the line its box, in the same step back.
+- The date counts in a box line and in the title of a task, nowhere else.
+
+## 5. Keys and clicks
+
+| | |
+|---|---|
+| Ctrl+N, everywhere but in the Wiki | the line on top of Tasks. After Enter or Esc one is back where one was. On Tasks the line stays for the next one |
+| Ctrl+L on a page | puts a box before the line, or takes it away. It never ticks: a key with two results is guessed wrong |
+| arrow keys, Home, End, Page up, Page down | between the cards; from the first row up to the line on top |
+| Enter on a card | opens it: the page of the task, or the day with the caret at the end of the line |
+| Space on a card | ticks it, or takes the tick away |
+| Delete on a card | a file goes to `Tasks/Deleted`. Of a box only the box goes, the words stay |
+| Esc | from the page of a task to its card, from the cards to the line on top |
+| Ctrl+Enter on a card (step 3) | gives it to the AI |
+
+Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/shortcut-for-checkbox/47335).
+
+## 6. Where each fact comes from
+
+| Fact | From |
+|---|---|
+| open boxes of all days | the files `Today/*.md`; the page on the screen comes from memory, for it is newer |
+| tasks with a page | the files `Tasks/*.md` |
+| done | `- [x]` on the day; `done: yes` in the head of a file, `done: yes (AI)` when the AI ticked it |
+| when written | the date of the page, the name of the file |
+| the word (with the AI, not pushed, in develop …) | `sent`, from the chat and git ([today.md](today.md), section 6) |
+
+**The file of a task** has no head until it is ticked. Lines of the head that the program does not know are kept, also `stage:` of older versions.
+
+**Reading** happens in a worker. All files once at the start, then only those whose time or length changed (`pkg/files/changed.blood`). 1,000 files of 40 lines take about 60 ms to read, listing them with their times 2 ms (measured with Python on the PC of this project, 2026-12-25). An answer that is older than what the program wrote meanwhile is thrown away and asked for again.
+
+**Changing a box on a day from here.** The line is looked for by its words in the file as it is now. If that day is open, the change goes through its editor, so that Ctrl+Z knows it. If the line is not there any more, nothing is written and the card is again what the page says.
+
+**One folder for pictures.** Every new picture goes to `Pictures/`. `Today` and `Tasks` write the same address for it, so a line that is moved between them keeps its picture. Older pictures stay where they are and are still found.
+
+**Pictures on cards.** The window holds 256 at most (`app/pictures.blood`), so the first 60 cards with a picture have theirs [choice], in the size of a card.
+
+**Where the code goes.** `pkg/tasks` has the rules (`card.blood`), the cards (`board.blood`), the page (`page.blood`) and the files. `pkg/today` reads the boxes of the days, `pkg/sent` says what became of them, and `app/boxes.blood` brings the three together. No area knows another one.
+
+## 7. What the AI is told
+
+The form of a task and of `Pictures/` stands in `AGENTS.md`, rules 1 and 3 of "How work goes" in `lead.md` (`app/assistant.blood`). In short: it makes, changes, joins or ticks tasks when it is asked to in the chat, never unasked, and never begins one because it is there. It never writes on the page of a day.
+
+## 8. The order
+
+1. Cards of all open boxes and files, tick, Delete, Undo, Ctrl+L, "Make a page", Ctrl+N with the way back, "Done", one folder for pictures. The stages go. **Built.**
+2. Dates, and their rows in "Waiting for you".
+3. Giving from a card and from the page of a task, the answered ones with "Reply".
+
+Later, each only after its own trial: a date drawn as "25 December"; the AI knows the open tasks; tickets of Jira.
+
+## 9. Left out on purpose
+
+- **Columns and stages.** They go false when nobody moves the cards, and moving them is a chore. What "Doing" was, the menu says from facts.
+- **Priorities, estimates, assignees, reminders with a time, repeating tasks.** Nobody asked.
+- **Counts** beside "Tasks" or "Done", "late" in red. Nobody wants to be nagged.
+- **Pulling cards** into an order of one's own. The order comes from the day.
+- **A filter in the line on top.** Search is one key away.
+
+## 10. Known weak points
+
+- Correct a word of a box after it was given to the AI, and the box stands here without its word while the menu goes on with the old words.
+- Two boxes with the same words on two days are two cards.
+- A new title of a page that was made from a box makes the box appear again beside it.
+- A task that landed counts as done, also when a part of it is missing. "Reply", or a new box, brings the rest back.

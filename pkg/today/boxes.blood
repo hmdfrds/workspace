@@ -1,0 +1,88 @@
+/// The boxes on the pages of all days, for Tasks (docs/design/tasks.md, section 6). A worker reads the pages, and after the first time only
+/// those that changed. The page on the screen counts as it is there, for it is newer than its file.
+///
+///     quiet ──`refresh`──▶ asked ──answer──▶ quiet
+///                          asked ──`refresh`, or a page was written meanwhile──▶ asked once more after the answer, which may be old
+///
+/// Tests: boxes_tests.blood.
+namespace today
+
+/// The lines with a box on the page of one day.
+pub struct Day { day: std.time.Date, boxes: Vec<str>, stamp: files.Stamp }
+
+/// `writes`: how many pages this program had written when it asked.
+pub struct Job { folder: str, known: Vec<files.Stamp>, writes: u64 }
+pub struct Told { writes: u64, days: Vec<Day>, names: Vec<str>, wrong: bool }
+
+pub fn do_job(j: Job) -> Told needs { std.sys.Fs } {
+    let seen = files.changed("${j.folder}/Today", j.known)
+    let days: Vec<Day> = []
+    for (stamp, text) in seen.read { if day_of(stamp.name) is .Some(day) { days.push(Day { day, boxes: markdown.boxes_in(text), stamp: stamp.clone() }) } }
+    Told { writes: j.writes, days, names: seen.names.clone(), wrong: seen.wrong }
+}
+
+/// "2026-12-24.md"
+priv fn day_of(name: str) -> Option<std.time.Date> { try { .Some(std.time.parse_date(name[0..name.len - 3])?) } catch { std.Malformed { .. } => .None } }
+
+fn State.ask_days(mut s: State) {
+    if s.asked { s.again = true; return }
+    s.asked = true
+    s.again = false
+    s.jobs.push(Job { folder: s.folder.clone(), known: [d.stamp.clone() for d in s.days], writes: s.writes })
+}
+
+fn State.take(mut s: State, told: Told) {
+    s.asked = false
+    if s.again || told.writes != s.writes { s.ask_days() }
+    if told.wrong || told.writes != s.writes { return }
+    s.days.retain(|d| told.names.contains(d.stamp.name))
+    for d in told.days { s.put_day(d.day, d.boxes.clone(), d.stamp.clone()) }
+}
+
+priv fn State.put_day(mut s: State, day: std.time.Date, move boxes: Vec<str>, move stamp: files.Stamp) {
+    s.days.retain(|d| d.day != day)
+    s.days.push(Day { day, boxes, stamp })
+}
+
+/// This program wrote the page of `day`. Its file is read again at the next look all the same: only then its time is known.
+fn State.wrote(mut s: State, day: std.time.Date, text: str) {
+    s.writes += 1
+    s.put_day(day, markdown.boxes_in(text), files.Stamp { name: "${std.time.format_date(day)}.md", at: 0, long: 0 })
+}
+
+/// The boxes of every day that has one, the newest day first.
+pub fn State.boxes(s: State) -> Vec<(std.time.Date, Vec<str>)> {
+    let all = [(d.day, d.boxes.clone()) for d in s.days if d.day != s.day && d.boxes.len() > 0]
+    let here = markdown.boxes_in(s.page.page.text)
+    if here.len() > 0 { all.push((s.day, here)) }
+    all.sort_by(|a, b| b.0.cmp(a.0))
+    all
+}
+
+/// Puts `to` in place of the line `line` on the page that is open. What cannot be done is told by `unturned`.
+fn State.turn_here(mut s: State, line: str, to: str) {
+    if s.page.page.turn(line, to) { s.wants.push(.Keep) } else { s.unturned.push((s.day, line.clone())) }
+}
+
+/// The same on the page of any day.
+fn State.turn_day(mut s: State, day: std.time.Date, line: str, to: str) needs { std.sys.Fs } {
+    if day == s.day { s.turn_here(line, to); return }
+    let path = file_of(s.folder, day)
+    let done = try {
+        let text = read_day(s.folder, day)?
+        match markdown.with_line(text, line, to) {
+            .Some(next) => {
+                let aside = files.save(path, text, next)?
+                if aside != "" { s.said.note = files.aside_note(aside) }
+                s.wrote(day, next)
+                true
+            }
+            // Somebody changed the line meanwhile. Then it is another one, and nothing is written.
+            .None => { s.ask_days(); false }
+        }
+    } catch {
+        std.sys.IoError { path, .. } => { s.said.trouble = "This page could not be changed: ${path}"; false }
+        std.Malformed { .. } => { s.said.trouble = "This page is not plain text: ${path}"; false }
+    }
+    if !done { s.unturned.push((day, line.clone())) }
+}

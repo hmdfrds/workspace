@@ -4,7 +4,7 @@
 app/            the program: the window, the menu, the way from one area to another, the workers
 pkg/
   today/        the page of the day                         \
-  tasks/        the board, and the page of a task            |
+  tasks/        open boxes of all days as cards, their pages |
   wiki/         pages as a tree                              |
   search/       one field that finds everything              |  areas: what a person sees
   changes/      what happened in all projects                |

@@ -1,8 +1,8 @@
-/// The pictures on the page that is on the screen: which ones it has, asking for them, and giving them to the window. The
-/// files are read and written by workers (package `pictures`), and the editor draws what is ready (`editor.Album`).
+/// The pictures on the page that is on the screen, and the small ones on the cards of Tasks: which ones there are, asking for them, and giving
+/// them to the window. The files are read and written by workers (package `pictures`), and what is ready is drawn (`editor.Album`).
 ///
 /// A picture goes from not here to `Coming`, and from there to `Ready` or `Wrong`; `Wrong` is asked again with every look.
-/// It leaves when its page does, for the window holds 256 at most (Blood 0.0.21, `win/d3d12_win.c`, MAX_IMAGES). So a file
+/// It leaves when its page does, for the window holds 256 at most (Blood 0.0.21, `win/d3d12_win.c`, MAX_IMAGES); of the cards 60 have theirs. So a file
 /// that another program replaced under the same name is seen when the page is opened again.
 /// Tests: pictures_tests.blood.
 namespace workspace
@@ -17,45 +17,59 @@ priv fn State.page_here(s: State) -> Option<view editor.State> {
     }
 }
 
-/// Twice as many pixels as points, for screens that are set to 200 %.
-priv fn State.picture(s: State, path: str, move from: pictures.From) -> Job {
-    .Picture(pictures.Job { folder: s.folder.clone(), path: path.clone(), from: move from, w: editor.WIDE * 2.0, h: editor.TALL * 2.0 })
+/// Twice as many pixels as points, for screens that are set to 200 %. `small`: for a card.
+priv fn State.picture(s: State, path: str, move from: pictures.From, small: bool = false) -> Job {
+    let (w, h) = if small { (tasks.PICTURE_W, tasks.PICTURE_H) } else { (editor.WIDE, editor.TALL) }
+    .Picture(pictures.Job { folder: s.folder.clone(), path: path.clone(), from: move from, w: w * 2.0, h: h * 2.0, small })
 }
 
-/// Asks for what the page shows and is not here yet, and lets go of what it does not show any more.
+/// Asks for what is on the screen and is not here yet, and lets go of what the page or the cards do not show any more.
 fn State.gather(mut s: State) {
+    if s.place == Place.Tasks && s.tasks.opened == "" {
+        let (free, missing) = renew(mut s.shots, s.tasks.shots())
+        for image in free { s.wants.push(.Free { image }) }
+        for path in missing { s.jobs.push(s.picture(path, .Disk, true)) }
+        return
+    }
     let paths = match s.page_here() { .Some(p) => markdown.pictures_in(p.dir, p.page.text), .None => return }
-    for path in s.album.shown.keys() {
+    let (free, missing) = renew(mut s.album, paths)
+    for image in free { s.wants.push(.Free { image }) }
+    for path in missing { s.jobs.push(s.picture(path, .Disk)) }
+}
+
+/// Makes an album hold these pictures and no others. What comes out: the images to let go of, and the pictures to ask for.
+priv fn renew(mut a: editor.Album, paths: Vec<str>) -> (Vec<ui.ImageId>, Vec<str>) {
+    let free: Vec<ui.ImageId> = []
+    let missing: Vec<str> = []
+    for path in a.shown.keys() {
         if paths.contains(path) { continue }
-        if s.album.shown.lookup(path) is .Some(.Ready(p)) { s.wants.push(.Free { image: p.image }) }
-        let _ = s.album.shown.remove(path)
+        if a.shown.lookup(path) is .Some(.Ready(p)) { free.push(p.image) }
+        let _ = a.shown.remove(path)
     }
-    for path in paths {
-        if s.album.shown.contains(path) { continue }
-        s.album.shown.insert(path.clone(), .Coming)
-        s.jobs.push(s.picture(path, .Disk))
-    }
+    for path in paths { if !a.shown.contains(path) { a.shown.insert(path.clone(), .Coming); missing.push(path.clone()) } }
+    (free, missing)
 }
 
 /// What was wrong may be right by now.
 fn State.ask_again(mut s: State) {
     for path in s.album.shown.keys() { if s.album.shown.lookup(path) is .Some(.Wrong { why: _ }) { s.jobs.push(s.picture(path, .Disk)) } }
+    for path in s.shots.shown.keys() { if s.shots.shown.lookup(path) is .Some(.Wrong { why: _ }) { s.jobs.push(s.picture(path, .Disk, true)) } }
 }
 
 /// The answer of a worker. Its page may be gone by now, but a picture that is lost is told wherever one is.
 fn State.hang(mut s: State, move told: pictures.Told, window: u64) needs { ui.WindowHost } {
     if told.lost { s.lost.push(told.path.clone()) }
-    let now = s.album.shown.lookup(told.path)
+    let now = if told.small { s.shots.shown.lookup(told.path) } else { s.album.shown.lookup(told.path) }
     if now is .None || now is .Some(.Ready(_)) { return }
     let next: editor.Shown = if told.wrong != "" { .Wrong { why: told.wrong.clone() } } else {
         let image = ui.ImageId { raw: ui.WindowHost.image(window, 0, told.pixels, told.shown_w.to_u64(), told.shown_h.to_u64()).to_u32() }
         if image.is_none() && window != 0 { .Wrong { why: "more pictures than one page can show" } } else { .Ready(editor.Picture { image, w: told.w.to_f32(), h: told.h.to_f32() }) }
     }
-    s.album.shown.insert(told.path.clone(), move next)
+    if told.small { s.shots.shown.insert(told.path.clone(), move next) } else { s.album.shown.insert(told.path.clone(), move next) }
 }
 
 /// Puts the pictures of the clipboard on the page, each in a line of its own. The link stands there at once, and a worker
-/// writes the file.
+/// writes the file. All pages have one folder for them, so a line that is moved to another page keeps its picture.
 fn State.paste_held(mut s: State, move all: Vec<desktop.Held>) needs { std.sys.Fs, std.sys.Clock } {
     let dir = match s.page_here() { .Some(p) => p.dir.clone(), .None => return }
     let now = std.sys.Clock.wall()
@@ -64,7 +78,7 @@ fn State.paste_held(mut s: State, move all: Vec<desktop.Held>) needs { std.sys.F
     for held in move all {
         let from: pictures.From = match move held { .File { path } => .File { path }, .Png(bytes) => .Png(bytes), .Bitmap(bytes) => .Bitmap(bytes) }
         if from is .File { path } && !markdown.is_picture(path) { s.note = "Only pictures can be put on a page. ${std.path.file_name(path) ?? path} is none."; continue }
-        let path = s.free_name("${dir.split("/")[0]}/Pictures/${pictures.name_of(from, time, n)}")
+        let path = s.free_name("Pictures/${pictures.name_of(from, time, n)}")
         s.given.push(std.text.ascii_lower_str(path))
         n += 1
         s.album.shown.insert(path.clone(), .Coming)

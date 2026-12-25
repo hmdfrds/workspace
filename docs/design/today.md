@@ -196,8 +196,8 @@ Rows come, go and move only while the mouse is not over the menu.
 - Only the day with the caret is an editor. The others are drawn as text, and only those in sight. A click saves the first and puts the caret into the other. Selecting, Ctrl+A and undo end at the border of a day. Arrow down at the end of a day goes to the next one. Boxes can be ticked in every day. Why: the whole page is broken into rows for every picture, 0.9 ms for 1,000 lines and 8.2 ms for 10,000 (`pkg/editor/sheet.blood:2`), and the editor holds one text (`pkg/editor/editor.blood`, `State`).
 - The program and the AI add nothing to the text.
 - A line shows its word as long as the day and the words are those that were sent. A changed line is a new line. The sent words stay the wish. The comparison is the one that finds "in Tasks" today (`pkg/editor/editor.blood:211`).
-- "in Tasks" now stands behind a plain line too, when a task has its words. So the tasks the AI made from your page show at once.
-- A box you tick yourself stays on its page. It is not in the menu. "Add to Tasks" is there for what must come back.
+- "in Tasks" now stands behind a plain line too, when a task with a page has its words. So the tasks the AI made from your page show at once.
+- A box is a task: it stands in Tasks until it is ticked, here or there ([tasks.md](tasks.md)). "Make a page" behind it, where "Add to Tasks" stood, gives it a page of its own.
 
 ## 5. Keys and clicks
 
@@ -210,7 +210,8 @@ Rows come, go and move only while the mouse is not over the menu.
 | `<-` on a row | the same, and "About: …" stands above the chat field with the caret in it |
 | `x` on a row | takes it away |
 | Esc | on Today back to your letter, as now. It does nothing else |
-| Ctrl+V, tags, links, "Add to Tasks", Search | as now |
+| Ctrl+L | puts a box before the line, or takes it away |
+| Ctrl+V, tags, links, Search | as now |
 
 Ctrl+Enter is "Send" in software people know: "Send: ⌘/Ctrl + Enter" (support.google.com/mail/answer/6594, "Keyboard shortcuts for Gmail"). In the page it is free: Enter ignores Ctrl now (`pkg/editor/editor.blood:288`).
 
@@ -267,7 +268,7 @@ A message that ends with `(line 47)` is a line the person gave you from their pa
 Rule 1 of "How work goes" (`app/assistant.blood:124`) becomes:
 
 ```
-1. The page of the day is read only when you are asked to. When the person wants tasks from it, look first whether a task is there already. Then write one file for each thing that has to be done, titled with the words of the line, and say how many. Do not write on the page.
+1. The page of the day is read only when you are asked to. When the person wants tasks from it, write one file for each plain line that is something to do, titled with the words of the line, and say how many. A line with a box is a task already: make no file for it. Do not write on the page.
 ```
 
 Why without a list first: "then i will ask ai to read it and maybe add to task if there's any". The order is given; a second yes is one question too many. A wrong task goes to `Tasks/Deleted`.
