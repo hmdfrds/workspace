@@ -6,6 +6,7 @@
 //   node flow.mjs --hook   called by Claude Code before every command (PreToolUse): refuses a new pull request that would pile up
 //   node flow.mjs --stop   called when the AI wants to end its turn (Stop): sends it back once while finished work lies about
 //   node flow.mjs --say    called at every message (UserPromptSubmit): says it, and nothing when all is well
+// The last two and the first one also look at the open issues (issues.mjs, #157).
 //
 // The way of a piece: a branch from the newest main line, one pull request to it, `gh pr merge <n> --auto --merge` at once, one review. With
 // the mark "ready" GitHub merges it and deletes the branch. The rules are steps 2 to 6 of docs/PROCESS.md. Tests: flow_tests.mjs.
@@ -14,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { newPulls } from './command.mjs'
+import { readIssues, untidy } from './issues.mjs'
 
 const [OWNER, NAME] = ['hmdfrds', 'workspace']
 // One at the review, one that is written and one that waits for a computer. More was only a pile.
@@ -98,10 +100,12 @@ export function answer(how, input, ask) {
   // Once for each turn: what cannot be put in order must not hold the AI for ever.
   if (how === '--stop' && input.stop_hook_active) return { code: 0 }
   // Without GitHub nobody can merge, so nobody is held up either.
-  let state
+  let state, issues = [], unread = []
   try { state = read(ask(QUERY)) } catch (e) { return { code: 0, out: `What is open on GitHub could not be read: ${why(e)}` } }
-  if (how === '--stop') return refuse(leftOver(state), 'NOT DONE. Finished work lies about. Put it in order now, without asking anybody:')
-  const all = [...leftOver(state), ...tooMany(state)]
+  // Asked on its own, so that a finished pull request is still named when the issues cannot be read. That alone holds nobody up.
+  try { issues = untidy(readIssues(ask, OWNER, NAME)) } catch (e) { unread = [`the open issues could not be read: ${why(e)}`] }
+  if (how === '--stop') return refuse([...leftOver(state), ...issues], 'NOT DONE. Finished work lies about. Put it in order now, without asking anybody:')
+  const all = [...leftOver(state), ...tooMany(state), ...issues, ...unread]
   if (how === '--say') return { code: 0, out: all.length ? `Finished work lies about (put it in order in this turn, without asking anybody):${list(all)}` : '' }
   return { code: all.length ? 1 : 0, out: all.length ? `This lies about:${list(all)}` : 'Nothing finished lies about.' }
 }

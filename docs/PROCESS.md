@@ -19,8 +19,9 @@ The same way as in the games workspace, made shorter. Firda, 2026-12-23 00:04, a
 
    This is not left to memory: a script refuses to open, finish, mark or merge a pull request, and to start the next council, while something has no place. It lists what is missing. What was only said in a chat no script can see, so whoever hears a wish writes the issue first.
 9. **No wish disappears quietly.** An issue is closed when its work is merged. Closing one without doing it needs Firda's words, quoted there.
+10. **An open issue is really open, and has its step** (asked for on 2026-12-25, #157). The steps are the milestones, in the order in which they come. A pull request that is only a part of an issue says "Part of #"; when it is in, the issue says what is left, or is closed. When the main part is built, the issue is closed too, and its rest goes to the issue where it will be done. `tools/tracking/issues.mjs` names, at every message and at the end of a turn, an issue without a step, one with every point done, and one of which a part went in without a word.
 
-The reviewer also checks by hand what the automatic check will do later (#21): the pull request names an issue, and there are no attribution lines and no secrets.
+The reviewer also checks by hand what the automatic check will do later (#149): the pull request names an issue, and there are no attribution lines and no secrets.
 
 The mark in step 5 is honest process, not a lock: everything runs under one GitHub account, so the same account could set it. The longer reasoning is in the games workspace's `forge/docs/PROCESS.md`.
 
