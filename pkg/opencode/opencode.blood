@@ -1,7 +1,8 @@
 /// Talks to opencode 2.6.4, which runs the AI with the subscriptions the person has. opencode keeps one server for all
 /// its windows and writes its address into a file; its own desktop app finds it the same way
 /// (`packages/desktop/crates/opencode-kit/src/local_service.rs`). Using that server makes the chat here and in the
-/// terminal the same one. All its chat routes are marked experimental, so everything that knows them is in this file
+/// terminal the same one. Where the projects are in a Linux in Windows, that is the opencode in there: it is the one of
+/// the terminal, and reads them fast (issue #13). All its chat routes are marked experimental, so everything that knows them is in this file
 /// and in read.blood.
 ///
 ///     Down ──connected──▶ Ready ──connection lost──▶ Down (tries again after 5 seconds)
@@ -16,7 +17,7 @@ priv struct NoAnswer { why: str }
 /// Does a job on a worker and tells what comes out of it, on the same worker. `Follow` ends when its scope is cancelled.
 pub fn do_job(job: talk.Job, out: Outside, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     match job {
-        .Follow { folder, chat } => follow(out, folder, chat, tell)
+        .Follow { folder, chat, near } => follow(out, folder, chat, near, tell)
         .Ask { door, chat, what } => do_ask(door, chat, what, tell)
     }
 }
@@ -48,34 +49,54 @@ priv fn reason(text: str) -> str {
     if said != "" { said } else { short(text) }
 }
 
+/// The Linux whose opencode is meant: the one with the projects, or the one that Windows starts by itself where Windows
+/// has no opencode of its own. Empty: the opencode of this system.
+priv fn linux_of(out: Outside, near: str) -> str needs { std.sys.Process } {
+    if wsl.place_of(near) is .Some(p) { return p.distro }
+    if out.program != "" || out.url != "" { return "" }
+    match wsl.place_of(wsl.whole("~")) { .Some(p) => p.distro, .None => "" }
+}
+
 /// The running server. Starts it when it is not there.
-priv fn find_door(out: Outside) -> talk.Door needs { http.Client, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
-    if out.url != "" { return talk.Door { url: out.url.clone(), password: out.password.clone() } }
-    if door_in(out.file) is .Some(door) {
+priv fn find_door(out: Outside, near: str) -> talk.Door needs { http.Client, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
+    let linux = linux_of(out, near)
+    if out.url != "" { return talk.Door { url: out.url.clone(), password: out.password.clone(), linux } }
+    let file = if linux == "" { out.file.clone() } else {
+        let state = wsl.answer(linux, "sh", ["-c", "echo \"$${XDG_STATE_HOME:-$$HOME/.local/state}\""]) ?? fail NoAnswer { why: "${linux} could not be started" }
+        wsl.Place { distro: linux.clone(), path: "${state}/opencode/service.json" }.outside()
+    }
+    if door_in(file, linux) is .Some(door) {
         let there = try { let _ = ask(door, .Get, "/api/session/active", "")?; true } catch { NoAnswer { .. } => false }
         if there { return door }
     }
-    if out.program == "" { fail NoAnswer { why: "opencode is not installed on this computer" } }
-    let command = std.sys.command(out.program)
-    command.args.push("service")
-    command.args.push("start")
-    let ran = try { std.sys.Process.run_status(command)? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started: ${out.program}" } }
+    if linux == "" && out.program == "" { fail NoAnswer { why: "opencode is not installed on this computer" } }
+    // Inside a Linux the shell of the person knows where opencode is: its installer writes that into the settings of the
+    // shell, which only an interactive one reads.
+    let command = if linux != "" { wsl.command(linux, "sh", ["-c", "exec \"$$SHELL\" -lic 'opencode service start'"]) } else {
+        let own = std.sys.command(out.program)
+        own.args.push("service")
+        own.args.push("start")
+        own
+    }
+    let ran = try { std.sys.Process.run_status(command)? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started${if linux != "" { " in ${linux}" } else { ": ${out.program}" }}" } }
+    // Every shell ends with 127 when there is no such program. What it says on the way can come from anywhere in its settings.
+    if linux != "" && ran.status is std.sys.Exit.Code { code: 127 } { fail NoAnswer { why: "opencode is not installed in ${linux}" } }
     if !(ran.status is std.sys.Exit.Code { code: 0 }) { fail NoAnswer { why: "opencode did not start: ${short(ran.stderr)}" } }
-    door_in(out.file) ?? fail NoAnswer { why: "opencode did not say where it is" }
+    door_in(file, linux) ?? fail NoAnswer { why: "opencode did not say where it is" }
 }
 
-priv fn door_in(file: str) -> Option<talk.Door> needs { std.sys.Fs } {
+priv fn door_in(file: str, linux: str) -> Option<talk.Door> needs { std.sys.Fs } {
     try {
         let doc = std.json.Doc.parse(std.sys.Fs.read_text(file)?)?
         let url = word(doc.root(), "url")
-        if url == "" { .None } else { .Some(talk.Door { url: url.replace("//localhost", "//127.0.0.1"), password: word(doc.root(), "password") }) }
+        if url == "" { .None } else { .Some(talk.Door { url: url.replace("//localhost", "//127.0.0.1"), password: word(doc.root(), "password"), linux: linux.clone() }) }
     } catch { _ => .None }
 }
 
 /// Tells what happens in the conversation until its scope is cancelled.
-priv fn follow(out: Outside, folder: str, chat: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+priv fn follow(out: Outside, folder: str, chat: str, near: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     loop {
-        let why = try { stay(out, folder, chat, tell)?; "The connection to opencode ended" } catch { NoAnswer { why } => why }
+        let why = try { stay(out, folder, chat, near, tell)?; "The connection to opencode ended" } catch { NoAnswer { why } => why }
         if std.tasks.scope_cancelled() { return }
         tell(.Down { why })
         try { std.tasks.sleep(std.time.seconds(5))? } catch { std.tasks.Cancelled { .. } => return }
@@ -83,10 +104,10 @@ priv fn follow(out: Outside, folder: str, chat: str, tell: |move talk.Told| -> (
 }
 
 /// One connection, from the first look to its end.
-priv fn stay(out: Outside, folder: str, chat: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
-    let door = find_door(out)?
-    // Where the AI starts to look, as the system writes it.
-    let place = std.json.encode(if std.os.target() is .Windows { folder.replace("/", "\\") } else { folder.clone() })
+priv fn stay(out: Outside, folder: str, chat: str, near: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
+    let door = find_door(out, near)?
+    // Where the AI starts to look, as its system writes it.
+    let place = std.json.encode(if door.linux != "" { wsl.inside(folder, door.linux) } else if std.os.target() is .Windows { folder.replace("/", "\\") } else { folder.clone() })
     // Answers with the chat that is there already, if there is one.
     let _ = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
     let events = try { http.HttpStream.open(request(door, .Get, "/api/event", "")?.with_timeout(http.ClientTimeout { total_ms: 0, idle_ms: SILENCE }), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch {
@@ -170,7 +191,7 @@ priv fn look_at(door: talk.Door, chat: str) -> talk.Told needs { http.Client } f
 priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client } {
     try {
         match what {
-            .Say { id, text } => { let _ = ask(door, .Post, "/api/session/${chat}/prompt", "{\"id\":\"${id}\",\"text\":${std.json.encode(text)}}")? }
+            .Say { id, text } => { let _ = ask(door, .Post, "/api/session/${chat}/prompt", "{\"id\":\"${id}\",\"text\":${std.json.encode(if door.linux == "" { text.clone() } else { wsl.told(text, door.linux) })}}")? }
             .Stop => { let _ = ask(door, .Post, "/api/session/${chat}/interrupt", "{}")? }
             // Never "always": what is allowed without asking is decided in a file that can be read.
             .Reply { session, question, yes } => { let _ = ask(door, .Post, "/api/session/${session}/permission/${question}/reply", "{\"decision\":\"${if yes { "once" } else { "reject" }}\"}")? }

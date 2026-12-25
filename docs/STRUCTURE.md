@@ -20,7 +20,8 @@ pkg/
   markdown/     the text of a page, its links and tags       |  what all of these stand on
   talk/         the conversation with the AI, as data        |
   repo/         what is known about a project, as data       |
-  files/        saving without losing what others wrote     /
+  files/        saving without losing what others wrote      |
+  wsl/          paths and programs of a Linux in Windows    /
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only
 docs/           what is built and why
