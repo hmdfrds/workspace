@@ -12,6 +12,7 @@ Live progress is on the [milestones page](https://github.com/hmdfrds/tavern/mile
 | **Drawing** | Notes and arrows on the map, by the person and by the AI; they go with a file that moves (#36). | Built |
 | **Themes** | Dark, Light, and any other as a file; the words stay the same (#43). | Built |
 | **Must read** | A change that touches a database migration, an API endpoint, a security rule or deleted tests says so first; with nothing to say it says nothing (#26). | Built |
+| **UI to server** | The map joins an Angular call to the Spring endpoint that answers it, also in another project; an open file names what uses it (#44). | Built |
 | **Work tools** | Jira, Bitbucket, Jenkins, Kubernetes, and plugins. | Later |
 | **Hardening** | Security, builds by a server, long trials with many AIs. | Last, as Firda decided on 2026-12-24 |
 
