@@ -27,7 +27,7 @@ The source is on the branch `trial-board` (`pkg/board`, `boardapp`), commit 5962
 ## Not checked, or missing
 
 - A real mouse: pulling, zooming and choosing are only tested with made-up events.
-- Large boards. This one has 11 boxes and 6 arrows.
+- Large boards. This one has 9 boxes and 6 arrows.
 - When the window and an AI write the file in the same quarter of a second, the window wins and the other change is lost.
 - An icon with a name that is not known shows a dot.
 - It is a window of its own, not yet a part of a wiki page.
