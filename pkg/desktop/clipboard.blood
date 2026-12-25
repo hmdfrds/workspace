@@ -1,0 +1,98 @@
+/// The picture on the clipboard of Windows. Programs put one there in three ways, asked for in this order: as copied
+/// files, as the bytes of a PNG, or as a bare bitmap, which Windows makes itself out of every other picture
+/// (learn.microsoft.com, "Clipboard Formats", "Synthesized Clipboard Formats"). Other systems answer nothing yet.
+/// Tests: clipboard_tests.blood.
+namespace desktop
+
+/// One picture, or one copied file, whatever it is.
+pub enum Held {
+    File { path: str }
+    Png(Vec<u8>)
+    /// As a file of the kind .bmp.
+    Bitmap(Vec<u8>)
+}
+
+pub shareable extern service Clipboard {
+    @target(os = "windows")
+    priv fn open(window: u64) -> i32 = "OpenClipboard";
+    @target(os = "windows")
+    priv fn close() -> i32 = "CloseClipboard";
+    @target(os = "windows")
+    priv fn has(format: u32) -> i32 = "IsClipboardFormatAvailable";
+    @target(os = "windows")
+    priv fn data(format: u32) -> u64 = "GetClipboardData";
+    @target(os = "windows")
+    priv fn named(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW";
+    @target(os = "windows")
+    priv fn size(memory: u64) -> u64 = "GlobalSize";
+    @target(os = "windows")
+    priv fn lock(memory: u64) -> u64 = "GlobalLock";
+    @target(os = "windows")
+    priv fn unlock(memory: u64) -> i32 = "GlobalUnlock";
+    @target(os = "windows")
+    priv fn copy(@ptr mut to: [u8], from: u64, bytes: u64) = "RtlMoveMemory";
+    @target(os = "windows")
+    priv fn file(drop: u64, ix: u32, @ptr mut path: [u16], room: u32) -> u32 = "DragQueryFileW";
+}
+
+priv const BITMAP: u32 = 8    // CF_DIB
+priv const FILES: u32 = 15    // CF_HDROP
+/// More than any screen fills; a wrong size must not take all memory.
+priv const MOST: u64 = 512 * 1024 * 1024
+
+/// The picture, or several copied files, whatever they are. Nothing when there is none, or when another program holds the
+/// clipboard. It is opened for no window: `ui.Window.host_handle` is a number of Blood's own and none that Windows knows
+/// (Blood 0.0.21, pkg/ui/window/core.blood:265), and Windows refuses to open the clipboard for that.
+pub fn held() -> Vec<Held> needs { Clipboard } {
+    if std.os.target_os() != 2 || Clipboard.open(0) == 0 { return [] }
+    defer { let _ = Clipboard.close() }
+    if Clipboard.has(FILES) != 0 { return copied_files(Clipboard.data(FILES)) }
+    let png = Clipboard.named([0x50, 0x4e, 0x47, 0])   // "PNG", as browsers and the snipping tool write it
+    if png != 0 && Clipboard.has(png) != 0 && bytes_of(Clipboard.data(png)) is .Some(all) { return [.Png(move all)] }
+    if Clipboard.has(BITMAP) != 0 && bytes_of(Clipboard.data(BITMAP)) is .Some(all) { return [.Bitmap(as_file(move all))] }
+    []
+}
+
+/// A copy, for the memory belongs to the clipboard.
+priv fn bytes_of(memory: u64) -> Option<Vec<u8>> needs { Clipboard } {
+    if memory == 0 { return .None }
+    let size = Clipboard.size(memory)
+    let from = Clipboard.lock(memory)
+    if from == 0 { return .None }
+    defer { let _ = Clipboard.unlock(memory) }
+    if size == 0 || size > MOST { return .None }
+    let all = Vec.filled(size, 0u8)
+    Clipboard.copy(mut all, from, size)
+    .Some(move all)
+}
+
+priv fn copied_files(drop: u64) -> Vec<Held> needs { Clipboard } {
+    let all: Vec<Held> = []
+    if drop == 0 { return all }
+    let path = Vec.filled(32_768, 0u16)   // the longest path of Windows, in UTF-16
+    let many = Clipboard.file(drop, 0xffff_ffff, mut path, 0)
+    for ix in 0..std.num.min(many, 100) {
+        let n = Clipboard.file(drop, ix, mut path, 32_768)
+        all.push(.File { path: std.utf16.utf16_to_utf8_lossy(path[0..n.to_u64()]).replace("\\", "/") })
+    }
+    all
+}
+
+/// The clipboard leaves out the 14 bytes at the start of a .bmp file, which say where the pixels begin
+/// (learn.microsoft.com, "Bitmap Storage").
+fn as_file(move bitmap: Vec<u8>) -> Vec<u8> {
+    if bitmap.len() < 40 { return bitmap }
+    let head = std.bytes.load_u32_le(bitmap, 0)
+    let bits = bitmap[14].to_u32()
+    let named = std.bytes.load_u32_le(bitmap, 32)
+    let colors = if named > 0 { std.num.min(named, 256) } else if bits <= 8 { 1u32 << bits } else { 0 }
+    // Three masks behind the oldest kind of head, when it says so.
+    let masks: u32 = if head == 40 && std.bytes.load_u32_le(bitmap, 16) == 3 { 12 } else { 0 }
+    let start = 14 + head + masks + colors * 4
+    let size = 14 + bitmap.len().to_u32()
+    let all: Vec<u8> = Vec.with_capacity(size.to_u64())
+    all.push('B'); all.push('M')
+    for word in [size, 0u32, start] { for shift in [0u32, 8u32, 16u32, 24u32] { all.push(((word >> shift) & 255).to_u8()) } }
+    all.push_bytes(bitmap.view_of())
+    all
+}

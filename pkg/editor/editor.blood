@@ -6,8 +6,13 @@ namespace editor
 /// What somebody did to the page. `Put` carries the height the caret wants to keep while it goes up and down.
 pub enum Stroke {
     Put { caret: u64, anchor: u64, goal: f32 }
-    Hold { caret: u64, anchor: u64 }
+    /// The mouse button went down at this point of the window, and now it pulls the selection. `out`: the mouse is at the
+    /// edge or beyond it.
+    Hold { caret: u64, anchor: u64, x: f32, y: f32 }
+    Pull { caret: u64, out: bool }
     Drop
+    /// Two or three clicks chose a word or a paragraph.
+    Pick { caret: u64, anchor: u64 }
     Write { text: str }
     Enter
     Erase { right: bool, unit: ui.CaretUnit }
@@ -34,7 +39,7 @@ pub enum Msg {
     Send
 }
 
-/// What only the place around can do.
+/// What only the place around can do. `address` is a web address or a path from the folder of the workspace.
 pub enum Out {
     Copy { text: str }
     /// Answered with `State.write`, when the clipboard was read.
@@ -52,12 +57,17 @@ pub struct Boxes { known: Vec<str>, there: str, make: str }
 /// The page together with how it is looked at.
 pub struct State {
     page: markdown.Page = markdown.Page {}
+    /// The folder the page lies in, for the links and pictures on it: "Wiki/ui".
+    dir: str = ""
     /// How much of the page is scrolled away above the window.
     top: f32 = 0.0
-    /// The caret has to be in sight: true after everything but scrolling.
+    /// The caret has to be in sight: after everything but scrolling and the mouse. If a click moved the page, the second one
+    /// would hit other words.
     follow: bool = true
-    /// The mouse button is down and pulls the selection.
-    held: bool = false
+    /// Where the mouse button went down, and whether the mouse was pulled since. The words of a link come and go with the
+    /// caret, so what lies under the mouse can change although it stands still.
+    held: Option<(f32, f32)> = Option<(f32, f32)>.None
+    pulled: bool = false
     goal: f32 = -1.0
     /// The keyboard writes here.
     keys: bool = false
@@ -68,8 +78,8 @@ pub struct State {
 pub const WIDE: f32 = 640.0
 priv const AIR: f32 = 24.0   // kept free above and below the caret
 
-/// A page with the caret at its end.
-pub fn State.of(move text: str) -> State { State { page: markdown.Page { caret: text.len, anchor: text.len, text } } }
+/// A page of the folder `dir` with the caret at its end.
+pub fn State.of(dir: str, move text: str) -> State { State { page: markdown.Page { caret: text.len, anchor: text.len, text }, dir: dir.clone() } }
 
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     match move msg {
@@ -80,24 +90,33 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
             if out is .Some(.Copy { text }) && text == "" { .None } else { out }
         }
         .Keys(here) => { s.keys = here; .None }
-        .Link { address } => .Some(.Link { address })
+        .Link { address } => .Some(.Link { address: markdown.from_folder(s.dir, address) })
         .Tag { name } => .Some(.Tag { name })
         .Box { title, known } => .Some(.Box { title, known })
         .Send => .Some(.Send)
     }
 }
 
-/// Puts words at the caret, like those of the clipboard.
-pub fn State.write(mut s: State, move text: str) { s.stroke(.Write { text }, s.top) }
+/// Puts words at the caret, like those of the clipboard. A picture gets a line of its own, and the caret goes on below.
+pub fn State.write(mut s: State, move text: str) {
+    if markdown.picture_at(text) is .Some(_) {
+        let (from, _) = s.page.line(s.page.first())
+        let fresh = s.page.text[from..s.page.first()].trim() == ""
+        text = "${if fresh { "" } else { "\n" }}${text.trim()}\n"
+    }
+    s.stroke(.Write { text }, s.top)
+}
 
 priv fn State.stroke(mut s: State, stroke: Stroke, top: f32) {
     s.top = top
-    s.follow = !(stroke is .Scroll) && !(stroke is .Tick { line: _ })
+    s.follow = match stroke { .Scroll | .Drop | .Tick { line: _ } | .Hold { .. } | .Pick { .. } => false, .Pull { out, .. } => out, _ => true }
     if !(stroke is .Scroll) { s.goal = -1.0 }
     match stroke {
         .Put { caret, anchor, goal } => { s.page.put(caret, anchor); s.goal = goal }
-        .Hold { caret, anchor } => { s.page.put(caret, anchor); s.held = true }
-        .Drop => s.held = false
+        .Hold { caret, anchor, x, y } => { s.page.put(caret, anchor); s.held = .Some((x, y)); s.pulled = false }
+        .Pull { caret, .. } => { s.page.put(caret, s.page.anchor); s.pulled = true }
+        .Drop => s.held = .None
+        .Pick { caret, anchor } => s.page.put(caret, anchor)
         .Write { text } => s.page.write(text)
         .Enter => s.page.enter()
         .Erase { right, unit } => s.page.erase(right, unit)
@@ -114,20 +133,20 @@ pub fn keys_id(at: ui.Id) -> ui.Id { at.child("rows") }
 
 /// Draws the page into a part of the window with the height `tall`. Its lines are `wide` at most; `hint` stands in an
 /// empty one.
-pub fn draw<M>(mut v: ui.View<M>, key: str, s: State, tall: f32, wrap: |move Msg| -> M, wide: f32 = WIDE, hint: str = "Write here", boxes: Option<Boxes> = .None) {
-    v.scope(key, |move m: Msg| -> M { wrap(move m) }) { mut v => sheet(mut v, s, tall, wide, hint, boxes) }
+pub fn draw<M>(mut v: ui.View<M>, key: str, s: State, tall: f32, wrap: |move Msg| -> M, wide: f32 = WIDE, hint: str = "Write here", boxes: Option<Boxes> = .None, album: Album = Album {}) {
+    v.scope(key, |move m: Msg| -> M { wrap(move m) }) { mut v => sheet(mut v, s, tall, wide, hint, boxes, album) }
 }
 
-priv fn sheet(mut v: ui.View<Msg>, w: State, tall: f32, wide: f32, hint: str, boxes: Option<Boxes>) {
+priv fn sheet(mut v: ui.View<Msg>, w: State, tall: f32, wide: f32, hint: str, boxes: Option<Boxes>, album: Album) {
     let text = w.page.text
-    let sheet = if w.keys { Sheet.of(mut v, text, wide, false, w.page.first(), w.page.last()) } else { Sheet.of(mut v, text, wide, false) }
+    let sheet = if w.keys { Sheet.of(mut v, text, wide, false, w.page.first(), w.page.last(), album, w.dir) } else { Sheet.of(mut v, text, wide, false, 1, 0, album, w.dir) }
     let at = sheet.row_of(w.page.caret)
     let top = seen(sheet, w, at, tall)
     let first = sheet.row_at(top)
     let end = sheet.row_at(top + tall) + 1
     v.col("rows", ui.Box { h: .Fixed(tall), align: .Center }) { mut v =>
         v.list("in", ui.Box { w: .Fixed(wide), h: .Fill }, ui.ListAt { first, end, anchor: first, top: sheet.rows[first].y - top, sticky: .None, count: sheet.rows.len() }) { mut v =>
-            for ix in first..end { row(mut v, w, sheet, ix, at, top, wide, hint, boxes) }
+            for ix in first..end { row(mut v, w, sheet, ix, at, top, wide, hint, boxes, album) }
         }
     }
     v.on_input() { move e => answer(w, sheet, at, top, tall, wide, move e) }
@@ -146,12 +165,18 @@ priv fn seen(s: Sheet, w: State, at: u64, tall: f32) -> f32 {
     std.num.max(std.num.min(top, most), 0.0)
 }
 
-priv fn row(mut v: ui.View<Msg>, w: State, s: Sheet, ix: u64, at: u64, top: f32, wide: f32, hint: str, boxes: Option<Boxes>) {
+priv fn row(mut v: ui.View<Msg>, w: State, s: Sheet, ix: u64, at: u64, top: f32, wide: f32, hint: str, boxes: Option<Boxes>, album: Album) {
     let p = w.page
     let r = s.rows[ix]
     let f = face_of(r.kind)
     let above = r.h - f.row
     v.stack_at("row", ix, ui.Box { w: .Fixed(wide), h: .Fixed(r.h) }) { mut v =>
+        if r.picture is .Some(i) {
+            v.row("picture", ui.Box { pad: ui.Insets { left: 0.0, top: face_of(.Picture).above, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.image_styled("i", ui.Size { w: i.w, h: i.h }, i.image, v.style(ui.Style { radius: 4.0 }))
+            }
+            if r.kind == markdown.Kind.Picture { return }
+        }
         if r.kind == markdown.Kind.Code { look.bar_at(mut v, "code", 0.0, 0.0, wide, r.h, look.raised()) }
         let from = std.num.max(p.first(), r.from)
         let to = std.num.min(p.last(), r.to)
@@ -168,6 +193,9 @@ priv fn row(mut v: ui.View<Msg>, w: State, s: Sheet, ix: u64, at: u64, top: f32,
             row_words(mut v, s, p.text, ix, color)
             let ends = ix + 1 >= s.rows.len() || s.rows[ix + 1].line != r.line
             if ends && (r.kind == markdown.Kind.Open || r.kind == markdown.Kind.Done) && boxes is .Some(b) { box_words(mut v, p.text[r.line + 6..r.to], ix == at, b) }
+            if ends && album.of(w.dir, p.text[r.line..r.to]) is .Some(.Wrong { why }) {
+                v.row("why", ui.Box { w: .Hug, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => look.say(mut v, "t", why, look.SMALL, ui.FACE_REGULAR, look.quiet()) }
+            }
             if p.text == "" { look.say(mut v, "hint", hint, look.TEXT, ui.FACE_REGULAR, if w.field { look.quiet() } else { look.line() }) }
         }
         if ix == at && w.keys {
@@ -209,18 +237,28 @@ priv fn answer(w: State, s: Sheet, at: u64, top: f32, tall: f32, wide: f32, move
         .Down { button, clicks } => {
             if button != ui.Button.Left { return .Pass }
             let place = spot(p, s, e.x - left, e.y + top)
-            if clicks == 2 {
+            // A picture is opened large by the program that the computer has for it, once more only makes no second one.
+            if clicks > 1 && s.on_picture(s.row_at(e.y + top), e.y + top) {
                 let (from, to) = p.line(place)
-                let (a, b) = ui.edit_run(p.text, from, to - from, place - from)
-                return go(top, .Put { caret: from + b, anchor: from + a, goal: -1.0 })
+                return if clicks == 2 && markdown.picture_at(p.text[from..to]) is .Some(address) { .Send(.Link { address }) } else { .Pass }
             }
-            if clicks > 2 {
-                let (from, to) = p.line(place)
-                return go(top, .Put { caret: to, anchor: from, goal: -1.0 })
+            // The word that the first click hit, wherever it stands now.
+            if clicks > 1 {
+                let (from, to) = p.line(p.caret)
+                if clicks > 2 { return go(top, .Pick { caret: to, anchor: from }) }
+                let (a, b) = ui.edit_run(p.text, from, to - from, p.caret - from)
+                return go(top, .Pick { caret: from + b, anchor: from + a })
             }
-            go(top, .Hold { caret: place, anchor: if e.mods.shift { p.anchor } else { place } })
+            go(top, .Hold { caret: place, anchor: if e.mods.shift { p.anchor } else { place }, x: e.x, y: e.y })
         }
-        .Move => if w.held { go(top, .Hold { caret: spot(p, s, e.x - left, e.y + top), anchor: p.anchor }) } else { .Pass }
+        .Move => match w.held {
+            // A hand that clicks shakes a little.
+            .Some(at) => if !w.pulled && (e.x - at.0).abs() + (e.y - at.1).abs() < 5.0 { .Take } else {
+                // The edge itself counts, for a window that fills the screen has nothing beyond it.
+                go(top, .Pull { caret: spot(p, s, e.x - left, e.y + top), out: e.y < 1.0 || e.y >= tall - 1.0 })
+            }
+            .None => .Pass
+        }
         .Focus => .Send(.Keys(true))
         .Blur => .Send(.Keys(false))
         .Up { button: _ } => go(top, .Drop)
@@ -239,19 +277,20 @@ priv fn printable(text: [u8]) -> bool { text.len > 0 && text[0] >= 32 && text[0]
 
 priv fn spot(p: markdown.Page, s: Sheet, x: f32, y: f32) -> u64 {
     let row = s.row_at(y)
+    if s.on_picture(row, y) { return p.line(s.rows[row].from).1 }
     s.place(p.text, row, x - face_of(s.rows[row].kind).inset)
 }
 
 priv fn pressed(w: State, s: Sheet, at: u64, top: f32, tall: f32, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
     let p = w.page
-    let rows = (tall / 24.0).to_i64() - 2
+    let here = at.to_i64()
     match key {
         .Enter => return if w.field && !mods.shift { .Send(.Send) } else { go(top, .Enter) }
         .Space => if !mods.cmd && !mods.opt { return go(top, .Write { text: " " }) }
-        .Up => return rise(w, s, at, top, -1, mods.shift)
-        .Down => return rise(w, s, at, top, 1, mods.shift)
-        .PageUp => return rise(w, s, at, top, -rows, mods.shift)
-        .PageDown => return rise(w, s, at, top, rows, mods.shift)
+        .Up => return rise(w, s, at, top, here - 1, mods.shift)
+        .Down => return rise(w, s, at, top, here + 1, mods.shift)
+        .PageUp => return rise(w, s, at, top, leaf(s, at, tall, -1), mods.shift)
+        .PageDown => return rise(w, s, at, top, leaf(s, at, tall, 1), mods.shift)
         .Home => if mods.cmd { return jump(w, top, 0, mods.shift) }
         .End => if mods.cmd { return jump(w, top, p.text.len, mods.shift) }
         _ => {}
@@ -279,11 +318,26 @@ priv fn jump(w: State, top: f32, to: u64, extend: bool) -> ui.Reply<Msg> {
     go(top, .Put { caret: to, anchor: if extend { w.page.anchor } else { to }, goal: -1.0 })
 }
 
-/// Up and down by rows. The caret comes back to its old height after a short row.
-priv fn rise(w: State, s: Sheet, at: u64, top: f32, by: i64, extend: bool) -> ui.Reply<Msg> {
+/// Where Page Up (`way` -1) and Page Down (1) lead: the last row that fits into the window together with the row `at`, so
+/// that nothing is left out, however high the pictures are. One row further at least.
+priv fn leaf(s: Sheet, at: u64, tall: f32, way: i64) -> i64 {
+    let here = s.rows[at]
+    let row = at.to_i64() + way
+    while row + way >= 0 && row + way < s.rows.len().to_i64() {
+        let r = s.rows[(row + way).to_u64()]
+        let high = if way > 0 { r.y + r.h - here.y } else { here.y + here.h - r.y }
+        if high > tall - 2.0 * AIR { break }
+        row += way
+    }
+    row
+}
+
+/// To the row `go_to`, up or down; before the first and behind the last one, to the end of the row. The caret comes back to
+/// its old height after a short row.
+priv fn rise(w: State, s: Sheet, at: u64, top: f32, go_to: i64, extend: bool) -> ui.Reply<Msg> {
     let p = w.page
     let x = if w.goal >= 0.0 { w.goal } else { face_of(s.rows[at].kind).inset + s.x_of(p.text, at, p.caret) }
-    let row = std.num.clamp(at.to_i64() + by, 0, s.rows.len().to_i64() - 1).to_u64()
-    let to = if row == at { if by < 0 { s.rows[at].from } else { s.rows[at].to } } else { s.place(p.text, row, x - face_of(s.rows[row].kind).inset) }
+    let row = std.num.clamp(go_to, 0, s.rows.len().to_i64() - 1).to_u64()
+    let to = if row == at { if go_to < at.to_i64() { s.rows[at].from } else { s.rows[at].to } } else { s.place(p.text, row, x - face_of(s.rows[row].kind).inset) }
     go(top, .Put { caret: to, anchor: if extend { p.anchor } else { to }, goal: x })
 }
