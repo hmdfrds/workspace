@@ -1,7 +1,7 @@
 // Reads the text of a pull request: which known limits, and which things that were not tried, name no issue. Issue #144, step 8 of
 // docs/PROCESS.md. Tests: tracked_tests.mjs, one for each way in which the review of 2026-12-25 got a gap through.
 const VERBS = '(tried|tested|checked|run|verified|done|built)'
-const TITLE = new RegExp(`\\bknown\\b|\\blimits\\b|\\bgaps?\\b|\\buntested\\b|\\bstill open\\b|\\bnot( yet)? ${VERBS}\\b`, 'i')
+const TITLE = new RegExp(`\\bknown\\b|\\blimits\\b|\\blimitations?\\b|\\bgaps?\\b|\\buntested\\b|\\bstill open\\b|\\bnot( yet)? ${VERBS}\\b`, 'i')
 const BEGINS = new RegExp(`^(\\*\\*)?(untested|not( yet)? ${VERBS})\\b`, 'i')
 const SAYS = new RegExp(`\\bnot( yet)? ${VERBS}( yet)?:|^known\\b[^:]*:`, 'i')
 
@@ -14,13 +14,14 @@ function heading(line, next) {
   const hash = line.match(/^(#+) +(.+)/)
   if (hash) return { level: hash[1].length, title: hash[2] }
   if (/^\*\*[^*]+\*\*:?$/.test(line.trim())) return { level: 7, title: line.trim() }
-  if (line.trim() && /^(=+|-{3,})$/.test(next ?? '')) return { level: next[0] === '=' ? 1 : 2, title: line }
+  // A line below a point of a list or a table is a rule, and no heading is made of it.
+  if (/^\s*[^\s|*+-]/.test(line) && !/^\s*\d+[.)] /.test(line) && /^(=+|-{3,})$/.test(next ?? '')) return { level: next[0] === '=' ? 1 : 2, title: line }
   return null
 }
 
 // The text as items: { text, inside, children }. What is wrapped is one item, what stands further in belongs to the item above it.
 function items(body) {
-  const lines = body.replace(/\r/g, '').replace(/^ *(```|~~~)[\s\S]*?^ *\1 *$/gm, '').split('\n')
+  const lines = body.replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/^ *(```|~~~)[\s\S]*?^ *\1 *$/gm, '').split('\n')
   const all = []
   let inside = 0, open = null, top = 0
   lines.forEach((line, at) => {
@@ -53,7 +54,7 @@ export function untrackedLimits(name, body, issues) {
   list.forEach((item, at) => {
     const meant = i => item.inside || BEGINS.test(i.text) || SAYS.test(i.text)
     // "These are known:" above a list is no limit of its own. "None" says that there is none.
-    if (!item.bullet && item.text.endsWith(':') && list[at + 1]?.bullet || /^none\b[^,;]{0,20}$/i.test(item.text)) return
+    if (!item.bullet && item.text.endsWith(':') && list[at + 1]?.bullet || /^none( so far| known| yet)?[.!]?$/i.test(item.text)) return
     if (placed(item.text, issues)) return
     const left = item.children.filter(c => meant(c) && !placed(c.text, issues))
     if (item.children.length && !left.length && item.children.some(meant)) return

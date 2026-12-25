@@ -55,27 +55,27 @@ test('a limit without an issue is found, in its section and in a sentence', () =
 })
 
 test('a limit is found however its section is written', () => {
-  for (const title of ['## Known limits (see #6)', '**Known limits**', 'Known limits\n---', '## Still open', '## Untested', '## Not done', '## Known issues', '## Not yet tested', '## Not verified', '## What is not checked', '## Known limits\r\n\r\n### On Windows', '## Known limits\n\n```\n# a comment\n```'])
+  for (const title of ['## Known limits (see #6)', '**Known limits**', 'Known limits\n---', '## Still open', '## Untested', '## Not done', '## Known issues', '## Limitations', '## Not yet tested', '## Not verified', '## What is not checked', '## Known limits\r\n\r\n### On Windows', '## Known limits\n\n```\n# a comment\n```'])
     assert.equal(limits(`${title}\n\n- Slow.`).length, 1, title)
-  for (const line of ['  - Slow.', '- These two:\n  - slow\n  - heavy (#1)', '- Slow:', '1. Slow.', '| Slow | yes |', 'Slow, and it\ngoes on.']) assert.equal(limits(`## Known limits\n\n${line}`).length, 1, line)
+  for (const line of ['  - Slow.', '- These two:\n  - slow\n  - heavy (#1)', '- Slow:', '1. Slow.', '| Slow | yes |', 'Slow, and it\ngoes on.', '- Slow.\n---', '- None of it was tried.', '- None works on Linux.']) assert.equal(limits(`## Known limits\n\n${line}`).length, 1, line)
   for (const line of ['- Slow (#99999).', '- Slow, colour #000000.', '- Slow. stays: -']) assert.equal(limits(`## Known limits\n\n${line}`).length, 1, line)
   assert.equal(limits('## Tests\n\n- Not tried with a real mouse.').length, 1)
 })
 
 test('what is no limit is let through', () => {
-  for (const body of ['## Known limits\n\nNone.', '## Known limits\n\n- Slow, and the reason\n  stands in #6.', '## Known limits\n\n| What | Where |\n|---|---|\n| Slow | #6 |', '## Known limits\n\n- Two, both in #6:\n  - slow\n  - heavy',
+  for (const body of ['## Known limits\n\nNone.', '## Known limits\n\n<!-- What is slow? -->\n\nNone known.', '## Known limits\n\n- Slow, and the reason\n  stands in #6.', '## Known limits\n\n| What | Where |\n|---|---|\n| Slow | #6 |', '## Known limits\n\n- Two, both in #6:\n  - slow\n  - heavy',
     '## The limit of 100 rows is gone\n\n- It is fast.', '## Known limits\n\n- Slow (#6).\n\n## Decision\n\nNone', '## Known limits\n\n### On Windows\n\n- Slow (#6).\n\n## Proof\n\n- All of it.']) assert.deepEqual(limits(body), [], body)
 })
 
 test('what hands work in is checked', () => {
   for (const c of ['gh pr create -F a.md', 'cd x && gh pr ready 90', 'gh  pr merge 69 --merge', 'gh api repos/a/statuses/1 -f context=review/independent', 'gh -R o/r pr merge 9', 'gh pr -R o/r merge 9', 'gh pr --repo=o/r merge 9', 'gh api -X PUT repos/o/r/pulls/9/merge',
-    'gh.cmd pr merge 9', '"C:/Program Files/gh.exe" pr merge 9', 'gh pr new', 'gh api repos/a/statuses/1 -f context="review/independent"', 'for n in 1 2; do gh pr merge $n; done', 'GH_TOKEN=x gh pr merge 1', 'bash -c "cd x; gh pr merge 1"', 'gh \\\n  pr merge 1', 'x=$(gh pr create -F a.md)', 'gh api repos/o/r/pulls -f title=x']) assert.equal(bash(c), 'all', c)
+    'gh.cmd pr merge 9', '"C:/Program Files/gh.exe" pr merge 9', 'gh pr new', 'gh api repos/a/statuses/1 -f context="review/independent"', 'for n in 1 2; do gh pr merge $n; done', 'GH_TOKEN=x gh pr merge 1', 'bash -c "cd x; gh pr merge 1"', 'gh \\\n  pr merge 1', 'x=$(gh pr create -F a.md)', 'gh api repos/o/r/pulls -f title=x', "# it's ready\ngh pr merge 9", 'timeout 600 gh pr merge 9', '$r = gh pr merge 9', 'URL="$(gh pr create --fill)"']) assert.equal(bash(c), 'all', c)
   assert.equal(gate('mcp__claude_ai_github__merge_pull_request', {}), 'all')
   assert.equal(gate('Workflow', { scriptPath: 'C:/x/module-council.js' }), 'councils')
 })
 
 test('other commands are not held up, also when they only speak of it', () => {
-  for (const c of ['gh pr list', 'gh pr edit 90 -F a.md', 'gh pr view 9 --json body', 'gh issue create', 'gh api repos/o/r/pulls', 'git push', '', 'grep "gh pr merge" a.md', 'git commit -m "it stops gh pr create; gh pr merge too"', "cat > a.md <<'E'\ngh pr create\ncontext=review/independent\nE", 'echo gh pr merge 1']) assert.equal(bash(c), '', c)
+  for (const c of ['gh pr list', 'gh pr edit 90 -F a.md', 'gh pr view 9 --json body', 'gh issue create', 'gh api repos/o/r/pulls', 'git push', '', 'grep "gh pr merge" a.md', 'git commit -m "it stops gh pr create; gh pr merge too"', "cat > a.md <<'E'\ngh pr create\ncontext=review/independent\nE", 'echo gh pr merge 1', '# gh pr merge 1', "git commit -m '$(gh pr merge 1)'"]) assert.equal(bash(c), '', c)
   assert.equal(gate('Workflow', { scriptPath: 'C:/x/module-council.js', resumeFromRunId: 'wf_1' }), '')
   assert.equal(gate('Workflow', { name: 'idea-council' }), '')
 })
@@ -91,6 +91,9 @@ test('the text of a new pull request is found', () => {
   assert.deepEqual(text('gh pr create --body "Closes #1"'), { text: 'Closes #1' })
   assert.match(text("gh pr create --body \"$(cat <<'E'\nCloses #1\nE\n)\"").text, /Closes #1/)
   assert.match(text("gh pr create --body-file - <<'E'\nCloses #1\nE").text, /Closes #1/)
+  assert.deepEqual(text("gh pr create --body @'\nCloses #1\nIt doesn't matter.\n'@ --draft"), { text: "Closes #1\nIt doesn't matter." })
+  assert.deepEqual(text('gh pr create --body "$(cat body.md)"'), { unreadable: '$(cat body.md)' })
+  assert.deepEqual(text('gh pr create --body $body'), { unreadable: '$body' })
   assert.deepEqual(text('gh pr create --fill'), { text: '' })
   assert.deepEqual(text('gh pr create -F /c/none/here.md'), { unreadable: '/c/none/here.md' })
   assert.deepEqual(text('gh pr create -F $F'), { unreadable: '$F' })
