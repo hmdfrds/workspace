@@ -22,6 +22,14 @@ blood build workspace.main -o workspace.exe
 ```
 
 `app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
+`app/pack.ps1` makes `target\Workspace.zip` for another computer.
+
+## On another computer
+
+Windows 10 or 11, nothing to install first. Unpack `Workspace.zip` anywhere and start `workspace.exe`. Windows does not know who
+made the program and asks once: "More info", then "Run anyway". A newer version is unpacked over the old one while the program is
+closed; your files lie somewhere else and stay as they are. Git has to be there, in Windows or in WSL, wherever your projects are,
+and [opencode](https://opencode.ai) for the chat.
 
 ## Your files
 
