@@ -153,7 +153,7 @@ A line you gave away has exactly one word.
 
 | Word | Means | From |
 |---|---|---|
-| **asks you** (dot) | a helper of this line needs a yes | `talk.Question.session` (`pkg/talk/talk.blood:59`) |
+| **asks you** (dot) | a helper of this line needs a yes. Since #150 only where the rules of a company want a person | `talk.Question.session` (`pkg/talk/talk.blood:59`) |
 | **not pushed** (dot) | the AI is through, and commits are only on this computer | git |
 | **answered** (dot) | the AI is through, no commits; the answer is in the chat | the chat |
 | **no answer** (dot) | the AI is quiet, and nothing came for this line: cut off, failed, forgotten, never begun | the chat |
