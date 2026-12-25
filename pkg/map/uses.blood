@@ -1,0 +1,227 @@
+/// Which file of a project uses which other one, read from the imports. TypeScript and JavaScript are followed with the
+/// `paths` and `baseUrl` of tsconfig.json and of the one it extends; Java by the package that every file names. An Angular
+/// component uses its template too.
+///
+/// Not seen: classes of one Java package and what Spring finds by its type, because no file names them; styles; an import
+/// whose name is not on the same line as the word `import(`; `paths` in other files than tsconfig.json and
+/// tsconfig.base.json. So a missing line proves nothing. Seen without being one: an import between `/*` and `*/`.
+///
+/// The UI of DSpace (3,325 files) and its server (3,942) take git 0.5 and 0.7 s (2026-12-24).
+/// Reads only. Tests: uses_tests.blood.
+namespace map
+
+/// `pairs`: the first uses the second, both by their place in `names`. A folder stands for all classes in it.
+pub struct Uses { names: Vec<str> = [], pairs: Vec<(u64, u64)> = [] }
+
+/// The end of an import: `… from './cart'`, `import './cart'`, `import('./cart')`, `require('./cart')`, and a template. Behind
+/// `//` the match begins there, and is left out: git takes the longest one.
+priv const SCRIPT: str = "(//.*)?(from|import|require|templateUrl:)[ (]*['\"][^'\"]+['\"]"
+priv const JAVA: str = "^(package|import( static)?) +[A-Za-z0-9_.]+(\\.\\*)? *;"
+
+/// What an import may leave out, in the order in which TypeScript tries it (typescriptlang.org, "Modules - Reference").
+priv const ENDS: [str; 7] = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"]
+
+priv fn read_uses(env: Vec<str>, path: str) -> Uses needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let (listed, _) = git.run(env, path, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], 0)?
+    let files = Files {}
+    let rules: Vec<Rules> = []
+    let at = 0u64
+    while at < listed.len {
+        let name = git.piece(listed, mut at)
+        if files.at.contains(name) { continue }
+        let own = std.path.file_name(name) ?? ""
+        if own == "tsconfig.json" || own == "tsconfig.base.json" { if rules_in(name, std.sys.Fs.read_text("${path}/${name}") ?? "") is .Some(r) { rules.push(r) } }
+        files.add(name)
+    }
+    // Names are seen from the `baseUrl` of the configuration that is extended, when there is no own one.
+    for ix in 0..rules.len() {
+        let up = rules[ix].up.clone()
+        for _ in 0..5 {
+            if rules[ix].own_base || up == "" { break }
+            let .Some(k) = rules.find_index(|r| r.file == up) else { break }
+            if rules[k].own_base { rules[ix].base = rules[k].base.clone(); rules[ix].own_base = true }
+            up = rules[k].up.clone()
+        }
+    }
+    rules.retain(|r| r.own_base || r.paths.len() > 0)
+    // The nearest one counts first.
+    rules.sort_by(|a, b| b.folder.len.cmp(a.folder.len))
+    // Files that are not committed count too: an AI has just written them.
+    // The settings of the person at this computer must not change the form of the answer.
+    let (found, _) = git.run(env, path, ["grep", "--untracked", "--no-recurse-submodules", "--no-color", "--no-line-number", "--no-column", "--no-full-name", "-z", "-I", "-oE", "-e", SCRIPT, "-e", JAVA], 0)?
+    pairs_of(move files, rules, found)
+}
+
+/// All files by name, and numbers for them.
+struct Files { names: Vec<str> = [], at: std.Map<str, u64> = std.Map.new<str, u64>() }
+
+fn Files.add(mut f: Files, name: str) -> u64 {
+    if f.at.lookup(name) is .Some(ix) { return ix }
+    f.at.insert(name.clone(), f.names.len())
+    f.names.push(name.clone())
+    f.names.len() - 1
+}
+
+/// `found`: what `git grep -z -o` says, for every piece of text the file, a zero byte, the text and a new line.
+priv fn pairs_of(move files: Files, rules: Vec<Rules>, found: str) -> Uses {
+    let pairs: Vec<(u64, u64)> = []
+    // Java names a class by its package, and any file may come after the one that uses it.
+    let classes = std.Map.new<str, Vec<u64>>()
+    let folders = std.Map.new<str, Vec<u64>>()
+    let imports: Vec<(u64, str)> = []
+    let at = 0u64
+    while at < found.len {
+        let name = git.piece(found, mut at)
+        let end = std.text.find_byte_in(found, at, found.len, '\n')
+        let text = found[at..end]
+        at = std.num.min(end + 1, found.len)
+        let .Some(from) = files.at.lookup(name) else { continue }
+        if name.ends_with(".java") {
+            let last = std.text.rfind(text, ";") ?? text.len
+            let word = text[(std.text.rfind(text[0..last].trim_end(), " ") ?? 0)..last].trim().clone()
+            if !text.starts_with("package") { imports.push((from, word)); continue }
+            let own = std.path.file_name(name) ?? ""
+            note(mut classes, "${word}.${own[0..own.len - 5]}", from)
+            let folder = files.add(std.path.parent(name) ?? "")
+            note(mut folders, word, folder)
+        } else if is_script(name) && !text.starts_with("//") {
+            let quote = std.text.find_byte_from(text, 0, |c| c == '"' || c == '\'') ?? continue
+            // A template lies beside its component, also without `./` in front.
+            let word = "${if text.starts_with("templateUrl") { "./" } else { "" }}${text[quote + 1..text.len - 1]}"
+            if resolve(files, rules, name, word) is .Some(to) && to != from { pairs.push((from, to)) }
+        }
+    }
+    for (from, word) in imports {
+        let to = if word.ends_with(".*") && folders.contains(word[0..word.len - 2]) { folders.lookup(word[0..word.len - 2]) } else { class_of(classes, word) }
+        // What is shipped cannot use the tests; `import shop.*` means the package of the tests too.
+        let shipped = files.names[from].contains("src/main/")
+        if to is .Some(all) { for ix in all { if ix != from && !(shipped && "${files.names[ix]}/".contains("src/test/")) { pairs.push((from, ix)) } } }
+    }
+    pairs.sort_by(|a, b| a.0.cmp(b.0).then(a.1.cmp(b.1)))
+    pairs.dedup()
+    Uses { names: move files.names, pairs }
+}
+
+priv fn note(mut all: std.Map<str, Vec<u64>>, key: str, ix: u64) {
+    let list = all.lookup(key) ?? []
+    if list.contains(ix) { return }
+    list.push(ix)
+    all.insert(key.clone(), list)
+}
+
+/// `import static a.b.Cart.total` and `import a.b.Cart.Line` name something in the class a.b.Cart. The same class can be
+/// in two modules, once for tests.
+priv fn class_of(classes: std.Map<str, Vec<u64>>, word: str) -> Option<Vec<u64>> {
+    let name = word.clone()
+    loop {
+        if classes.lookup(name) is .Some(all) { return .Some(all) }
+        name = name[0..std.text.rfind(name, ".") ?? return .None].clone()
+    }
+}
+
+priv fn is_script(name: str) -> bool {
+    for end in ENDS { if name.ends_with(end) { return true } }
+    name.ends_with(".mts") || name.ends_with(".cts") || name.ends_with(".vue") || name.ends_with(".svelte")
+}
+
+/// The `compilerOptions` that say where a name without a dot leads. `base` is the folder that `paths` are seen from.
+/// `up` is the configuration that this one extends.
+struct Rules { file: str, folder: str, base: str, own_base: bool = false, up: str = "", paths: Vec<(str, Vec<str>)> = [] }
+
+priv fn rules_in(file: str, text: str) -> Option<Rules> {
+    let folder = std.path.parent(file) ?? ""
+    let doc = try { std.json.Doc.parse(plain(text))? } catch { std.json.Bad { .. } => return .None }
+    let r = Rules { file: file.clone(), folder: folder.clone(), base: folder.clone() }
+    let up = text_of(doc.root(), "extends")
+    if up.starts_with(".") { r.up = tidy_path("${folder}/${up}"); if !up.ends_with(".json") { r.up = "${r.up}.json" } }
+    let .Some(options) = doc.root().get("compilerOptions") else { return if r.up != "" { .Some(r) } else { .None } }
+    let base = text_of(options, "baseUrl")
+    r.base = tidy_path("${folder}/${base}")
+    r.own_base = base != ""
+    if options.get("paths") is .Some(paths) {
+        let it = paths.fields()
+        while it.next(paths) is .Some(one) { let name = std.text.from_utf8_lossy(one.key()); r.paths.push((name.clone(), words_in(paths, name))) }
+    }
+    if r.own_base || r.paths.len() > 0 || r.up != "" { .Some(r) } else { .None }
+}
+
+/// JSON as TypeScript reads it, with comments and a comma before a closing bracket, made into plain JSON.
+priv fn plain(text: str) -> str {
+    let all: Vec<u8> = Vec.with_capacity(text.len)
+    let at = 0u64
+    let quoted = false
+    while at < text.len {
+        let c = text.byte(at)
+        let next = if at + 1 < text.len { text.byte(at + 1) } else { 0 }
+        if quoted {
+            all.push(c)
+            if c == '\\' && at + 1 < text.len { all.push(next); at += 1 } else if c == '"' { quoted = false }
+        } else if c == '/' && next == '/' { at = std.text.find_byte_in(text, at, text.len, '\n'); continue }
+        else if c == '/' && next == '*' { at = (std.text.find_from(text, "*/", at + 2) ?? text.len) + 2; continue }
+        else {
+            if c == '}' || c == ']' {
+                let k = all.len()
+                while k > 0 && (all[k - 1] <= 32) { k -= 1 }
+                if k > 0 && all[k - 1] == ',' { all[k - 1] = 32 }
+            }
+            if c == '"' { quoted = true }
+            all.push(c)
+        }
+        at += 1
+    }
+    std.text.from_utf8_lossy(all.view_of()).replace("\u{feff}", "")
+}
+
+priv fn tidy_path(path: str) -> str { let p = std.path.normalize_in(.Posix, if path.starts_with("/") { path[1..path.len].clone() } else { path.clone() }); if p == "." { "" } else { p } }
+
+/// The file that an import in `from` means, if it is one of the project.
+priv fn resolve(files: Files, rules: Vec<Rules>, from: str, word: str) -> Option<u64> {
+    if word.starts_with(".") { return file_at(files, "${std.path.parent(from) ?? ""}/${word}") }
+    for r in rules {
+        if r.folder != "" && !from.starts_with("${r.folder}/") { continue }
+        // The pattern with the longest start wins, as in TypeScript.
+        let best: Option<(u64, str)> = .None
+        for ix in 0..r.paths.len() {
+            let pattern = r.paths[ix].0
+            let star = std.text.find(pattern, "*") ?? pattern.len
+            let tail = pattern[std.num.min(star + 1, pattern.len)..pattern.len]
+            if star == pattern.len && word != pattern { continue }
+            if word.len < star + tail.len || !word.starts_with(pattern[0..star]) || !word.ends_with(tail) { continue }
+            if best is .Some(b) && (std.text.find(r.paths[b.0].0, "*") ?? r.paths[b.0].0.len) >= star { continue }
+            best = .Some((ix, word[star..word.len - tail.len].clone()))
+        }
+        if best is .Some(b) { for to in r.paths[b.0].1 {
+            let goal = "${r.base}/${to.replace("*", b.1)}"
+            if file_at(files, goal) is .Some(ix) { return .Some(ix) }
+            if library_at(files, tidy_path(goal)) is .Some(ix) { return .Some(ix) }
+        } }
+        if r.own_base && file_at(files, "${r.base}/${word}") is .Some(ix) { return .Some(ix) }
+    }
+    .None
+}
+
+/// A library of the same workspace is named by what is built of it, `./dist/ui` (angular.dev, "Creating libraries"). What it
+/// offers is written in `projects/ui/src/public-api.ts`.
+priv fn library_at(files: Files, path: str) -> Option<u64> {
+    if !path.starts_with("dist/") { return .None }
+    files.at.lookup("projects/${path[5..path.len]}/src/public-api.ts")
+}
+
+priv fn file_at(files: Files, path: str) -> Option<u64> {
+    let p = tidy_path(path)
+    // `.` and `./cart/` mean the folder, also when there is a cart.ts.
+    if path.ends_with("/") || path.ends_with("/.") || path.ends_with("/..") { return index_at(files, p) }
+    if is_script(p) && files.at.lookup(p) is .Some(ix) { return .Some(ix) }
+    // `./cart.js` is what cart.ts becomes.
+    let stem = if p.ends_with(".js") || p.ends_with(".jsx") || p.ends_with(".mjs") || p.ends_with(".cjs") { p[0..std.text.rfind(p, ".") ?? p.len].clone() } else { p.clone() }
+    for end in ENDS { if files.at.lookup("${p}${end}") is .Some(ix) { return .Some(ix) } }
+    if stem != p { for end in ENDS { if files.at.lookup("${stem}${end}") is .Some(ix) { return .Some(ix) } } }
+    if index_at(files, p) is .Some(ix) { return .Some(ix) }
+    // A picture, a template or data.
+    files.at.lookup(p)
+}
+
+priv fn index_at(files: Files, folder: str) -> Option<u64> {
+    for end in ENDS { if files.at.lookup(if folder == "" { "index${end}" } else { "${folder}/index${end}" }) is .Some(ix) { return .Some(ix) } }
+    .None
+}
