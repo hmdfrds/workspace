@@ -49,7 +49,7 @@ name.board  ->  read  ->  Board (scenes, boxes, arrows)  ->  place  ->  areas  -
 ## The tests that would break it
 
 1. The AI adds a line, and the person pulls a box in the same moment: both must be in the file.
-2. A box in a page of 100 boxes and 200 arrows: drawing must stay below the time of one picture. Not measured; the trial has 9 boxes and 6 arrows.
+2. A box in a page of 100 boxes and 200 arrows: drawing must stay below the time of one picture. Measured on 2026-12-25 (release build, without a window and without real letters): 163 ms as in the trial, 5.6 ms after `near_dots` in `pkg/board/route.blood`.
 3. A line that cannot be read: the rest is still drawn, and the line is named with its reason.
 
 ## Not in the first version

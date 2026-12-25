@@ -31,3 +31,12 @@ The source is on the branch `trial-board` (`pkg/board`, `boardapp`), commit 5962
 - When the window and an AI write the file in the same quarter of a second, the window wins and the other change is lost.
 - An icon with a name that is not known shows a dot.
 - It is a window of its own, not yet a part of a wiki page.
+
+## In the program (2026-12-25)
+
+| Picture | What it shows |
+|---|---|
+| `on-a-page.png` | a made-up page of the wiki (`page/`) with the same board, drawn by the program without a window |
+| `large.png` | the board after a click. Drawn with one temporary line in `app/main.blood` that opened it; that line is not in the program |
+
+The branch is `94-board`. Two faults of the list above are gone there: a change of an AI is not lost any more, and an unknown icon draws nothing. A large board (100 boxes, 200 arrows) took 163 ms for one picture and takes 5.6 ms now (release build, without a window and without real letters).
