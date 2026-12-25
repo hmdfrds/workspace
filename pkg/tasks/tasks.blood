@@ -1,5 +1,6 @@
-/// Tasks: a board with three columns, and each task as a page of its own. Here is what it knows and how it answers;
-/// board.blood draws it, task.blood says what a task is, disk.blood keeps it. Tests: board_tests.blood.
+/// Tasks: what the person still wants and nobody works on, from all days, as cards. The decision: issue #91, with the design in
+/// docs/design/tasks.md. Here is what it knows and how it answers; card.blood says what stands there, board.blood draws the cards, page.blood
+/// the page of a task, task.blood is such a page and disk.blood keeps it. Tests: tasks_tests.blood and those that each file names.
 namespace tasks
 
 pub struct State {
@@ -7,116 +8,194 @@ pub struct State {
     folder: str = ""
     home: ui.Id = ui.Id.none()
     tasks: Vec<Task> = []
-    /// The task that is open, as `Task.file`, and its page. Empty: the board is on the screen.
-    opened: str = ""
-    page: editor.State = editor.State {}
-    /// The line for a new task is open, with what is typed so far.
-    adding: bool = false
-    draft: str = ""
+    /// The boxes of all days, and the lines that the AI was given. The program tells them.
+    boxes: Vec<Box> = []
+    given: Vec<Given> = []
     /// Only tasks with this tag are shown.
     tag: str = ""
-    /// The card that is being pulled, and the column it is over.
-    pulled: str = ""
-    over: Stage = Stage.Todo
-    /// The task that was deleted last and can come back.
-    dropped: str = ""
+
+    /// What stands on the screen, made from the above by `arrange`: the cards, the rows under "Done", and the tags for the menu.
+    cards: Vec<Card> = []
+    over: Vec<Card> = []
+    kept: Vec<Kept> = []
+    tags: Vec<str> = []
+    /// The rows under "Done" are shown.
+    unfolded: bool = false
+    /// The card or row that the arrow keys stand on, and how far all of it is scrolled.
+    at: str = ""
+    top: f32 = 0.0
+
+    /// The task that is open, as `Task.file`, and its page. Empty: the cards are on the screen.
+    opened: str = ""
+    page: editor.State = editor.State {}
+    /// What is typed in the line on top, and whether one came there with Ctrl+N and goes back after it.
+    draft: str = ""
+    adding: bool = false
+
+    /// The tasks that were deleted since the start and can come back.
+    dropped: Vec<Task> = []
     said: look.Notice = look.Notice {}
     /// What the last reading of the files could not take in.
     unread: look.Notice = look.Notice {}
-    /// Work on the disk that is waiting for `State.work`.
+    /// The files as they were read last, how often one was written here, and whether an answer is under way and one more is wanted after it
+    /// (disk.blood).
+    stamps: Vec<files.Stamp> = []
+    writes: u64 = 0
+    asked: bool = false
+    again: bool = false
+    /// Work on the disk that is waiting for `State.work`, and what a worker does.
     wants: Vec<Want> = []
+    jobs: Vec<Job> = []
 }
 
 pub enum Msg {
     // From outside.
-    /// The board comes on the screen, or the open task again as it was left.
+    /// The cards come on the screen, or everything again as it was left.
     Board
     Again
-    /// Shows this task.
+    /// Shows the page of this task.
     Open { file: str }
-    /// Makes a task of this title, and stays where one is.
-    New { title: str }
+    /// Makes a task of this title. `open`: and shows its page.
+    New { title: str, open: bool = false }
     /// Shows the tasks with this tag, or all.
     Tag(str)
-    /// Opens the line for a new task.
-    Add
+    /// Ctrl+N: the line on top gets the keys. `back`: and one goes back after it to where one was.
+    Add { back: bool }
+    /// What a worker read.
+    Read(Told)
     // What somebody did.
     Page(editor.Msg)
     Keep { file: str, change: u64 }
     Draft { title: str }
     Create
+    /// Esc, and "Tasks" above an opened page.
     Leave
-    Stage { file: str, stage: Stage }
-    Pull { file: str, over: Stage }
-    /// Gives the keys back to a card that moved. A card takes them only after it was drawn at its new place
-    /// (tried with ui 0.0.21: asked for in the same moment, the keys go nowhere).
-    Hold { file: str }
-    Delete { file: str }
-    Return
+    /// To the line on top, and from there to the first card.
+    Line
+    Down
+    Move { at: str, top: f32 }
+    /// Opens a card, ticks it, deletes it, or takes the last of these back.
+    Enter { key: str }
+    Tick { key: str }
+    Delete { key: str }
+    Undo { key: str }
+    /// Shows what is done, or not any more.
+    Fold
 }
 
 pub enum Want {
-    New { title: str }
+    New { title: str, open: bool }
     Keep { file: str }
     Drop { file: str }
     Return { file: str }
 }
 
-/// Answers. Nothing here touches the disk: that is asked for in `wants`. What comes out is for the program around.
-pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<editor.Out> {
+/// What only the program can do.
+pub enum Out {
+    Page(editor.Out)
+    /// Puts `to` in place of a line on the page of this day.
+    Turn { day: str, line: str, to: str }
+    /// Shows this line on the page of its day.
+    Day { day: str, line: str }
+    /// Back to where one came from with Ctrl+N.
+    Back
+}
+
+/// Answers. Nothing here touches the disk: that is asked for in `wants` and `jobs`.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    // Whoever does something else here stays.
+    match msg { .Draft { .. } | .Create | .Leave | .Read(_) | .Keep { .. } | .Again => {}, _ => s.adding = false }
     match move msg {
-        .Board | .Leave => s.leave()
-        .Again => { s.pulled = ""; if s.opened != "" { cmds.focus(s.page_id()) } else if s.adding { cmds.focus(s.cards_id(.Todo).child("title")) } }
+        .Board => { s.kept = []; s.leave(); s.at = ""; s.top = 0.0; cmds.focus(s.line_id()) }
+        // A page that was just asked for is made by the next work on the disk (`State.work`).
+        .Again => if s.wants.any(|w| w is .New { open, .. } && open) { cmds.after(std.time.millis(20), .Again) } else { cmds.focus(if s.opened != "" { s.page_id() } else if s.at != "" { s.list_id() } else { s.line_id() }) }
         .Open { file } => if s.task_at(file) is .Some(ix) {
-            let keys = s.page.keys
-            s.leave()
-            // Whoever comes from a link or from Search finds this task on the board behind it.
+            // Whoever comes from a link or from Search finds this task among the cards behind it.
+            if s.tag != "" && !markdown.tags_in(s.tasks[ix].text).contains(s.tag) { s.tag = "" }
             s.said.note = ""
-            if !s.tasks[ix].tags().contains(s.tag) { s.tag = "" }
-            s.page = editor.State { keys, ..editor.State.of("Tasks", s.tasks[ix].text.clone()) }
-            s.opened = file
+            s.open_page(file)
             cmds.focus(s.page_id())
         }
-        .New { title } => s.wants.push(.New { title })
-        .Tag(name) => { s.leave(); s.tag = name }
-        .Add => { s.leave(); s.said.note = ""; s.adding = true; cmds.focus(s.cards_id(.Todo).child("title")) }
+        .New { title, open } => {
+            s.wants.push(.New { title, open })
+            // The page is there after the next work on the disk, and takes the keys once it was drawn.
+            if open { cmds.after(std.time.millis(20), .Again) }
+        }
+        .Tag(name) => { s.kept = []; s.tag = name; s.leave(); s.at = ""; s.top = 0.0; cmds.focus(s.list_id()) }
+        // Whoever comes from another place finds no cards that are only kept.
+        .Add { back } => { if back { s.kept = [] }; s.leave(); s.adding = back; s.at = ""; s.top = 0.0; cmds.focus(s.line_id()) }
+        .Read(told) => s.take(told)
         .Page(m) => return s.write(move m, mut cmds)
         .Keep { file, change } => if s.opened != file || change >= s.page.page.changes { s.wants.push(.Keep { file }) }
-        .Draft { title } => s.draft = title
+        .Draft { title } => { s.draft = title; s.at = "" }
         .Create => {
-            if s.draft.trim() != "" { s.wants.push(.New { title: s.draft.clone() }) }
-            s.draft = ""
-        }
-        .Stage { file, stage } => {
-            s.pulled = ""
-            if s.task_at(file) is .Some(ix) && s.tasks[ix].stage != stage {
-                s.tasks[ix].stage = stage
-                s.tasks[ix].unsaved = true
-                if s.opened == "" { cmds.after(std.time.millis(20), .Hold { file: file.clone() }) }
-                s.wants.push(.Keep { file })
+            if s.draft.trim() != "" {
+                s.wants.push(.New { title: s.draft.clone(), open: false })
+                // The new card has to be seen.
+                if s.tag != "" && !markdown.tags_in(s.draft).contains(s.tag) { s.tag = "" }
+                s.top = 0.0
             }
+            s.draft = ""
+            if s.adding { s.adding = false; return .Some(.Back) }
         }
-        .Hold { file } => if s.task_at(file) is .Some(ix) { cmds.focus(s.cards_id(s.tasks[ix].stage).child(file)) }
-        .Pull { file, over } => { s.pulled = file; s.over = over }
-        .Delete { file } => { s.leave(); s.wants.push(.Drop { file }) }
-        .Return => if s.dropped != "" { s.wants.push(.Return { file: s.dropped.clone() }) }
+        .Leave => {
+            if s.adding { s.adding = false; return .Some(.Back) }
+            // The cards take the keys once they were drawn.
+            if s.opened != "" { s.at = s.opened.clone(); s.leave(); cmds.after(std.time.millis(20), .Again) } else { s.at = ""; cmds.focus(s.line_id()) }
+        }
+        .Line => { s.at = ""; s.top = 0.0; cmds.focus(s.line_id()) }
+        .Down => { s.at = if s.cards.len() > 0 { s.cards[0].key.clone() } else if s.over.len() > 0 { FOLD } else { return .None }; s.top = 0.0; cmds.focus(s.list_id()) }
+        .Move { at, top } => { s.at = at; s.top = top }
+        .Enter { key } => {
+            let k = s.find(key) ?? return .None
+            if k.card.now == Now.Deleted { return .None }
+            if k.card.file == "" { return .Some(.Day { day: k.card.day.clone(), line: k.card.line.clone() }) }
+            s.open_page(k.card.file)
+            cmds.focus(s.page_id())
+        }
+        .Tick { key } => { s.take_keys(key, mut cmds); return s.tick(key) }
+        .Delete { key } => { s.take_keys(key, mut cmds); return s.delete(key) }
+        .Undo { key } => { s.take_keys(key, mut cmds); return s.undo(key) }
+        .Fold => { s.unfolded = !s.unfolded; s.at = FOLD; cmds.focus(s.list_id()) }
     }
     .None
 }
 
-/// Back to the board. What was typed is already in the list of tasks; its file follows by itself.
-priv fn State.leave(mut s: State) {
+/// The arrow keys go on from the card that was clicked. On the page of a task the keys stay on the page, unless it was deleted there.
+priv fn State.take_keys(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
+    if s.opened != "" { cmds.after(std.time.millis(20), .Again); return }
+    s.at = key.clone()
+    cmds.focus(s.list_id())
+}
+
+/// From outside: the boxes of all days, the newest day first and those of one day as on their page, and what the AI was given.
+pub fn State.know(mut s: State, move boxes: Vec<Box>, move given: Vec<Given>) {
+    if s.boxes == boxes && s.given == given { return }
+    s.boxes = boxes
+    s.given = given
+    s.arrange()
+}
+
+fn State.open_page(mut s: State, file: str) {
+    let ix = s.task_at(file) ?? return
+    let keys = s.page.keys
+    s.page = editor.State { keys, ..editor.State.of("Tasks", s.tasks[ix].text.clone()) }
+    s.opened = file.clone()
+    s.arrange()
+}
+
+/// Back to the cards. What was typed is already in the list of tasks; its file follows by itself.
+fn State.leave(mut s: State) {
     s.opened = ""
-    s.adding = false
-    s.pulled = ""
+    s.arrange()
 }
 
 /// Changes the open task, and asks to save it as soon as nobody typed for a third of a second.
-priv fn State.write(mut s: State, move m: editor.Msg, mut cmds: ui.Cmds<Msg>) -> Option<editor.Out> {
+priv fn State.write(mut s: State, move m: editor.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let before = s.page.page.changes
     let out = s.page.on(move m)
     if s.typed(before) { cmds.after(std.time.millis(300), .Keep { file: s.opened.clone(), change: s.page.page.changes }) }
-    out
+    match move out { .Some(o) => .Some(.Page(move o)), .None => .None }
 }
 
 /// The words of the clipboard, after `editor.Out.Paste`.
@@ -135,20 +214,8 @@ priv fn State.typed(mut s: State, before: u64) -> bool {
     true
 }
 
-pub fn State.task_at(s: State, file: str) -> Option<u64> { s.tasks.find_index(|t| t.file == file) }
+pub fn State.task_at(s: State, file: str) -> Option<u64> { if file == "" { .None } else { s.tasks.find_index(|t| t.file == file) } }
 
-/// The task with this title.
-pub fn State.titled(s: State, title: str) -> Option<str> {
-    match s.tasks.find_index(|t| t.title() == title) { .Some(ix) => .Some(s.tasks[ix].file.clone()), .None => .None }
-}
-
-/// The tags of all tasks, by the alphabet.
-pub fn State.tags(s: State) -> Vec<str> {
-    let all: Vec<str> = []
-    for t in s.tasks { for name in t.tags() { if !all.contains(name) { all.push(name.clone()) } } }
-    all.sort()
-    all
-}
-
-pub fn State.cards_id(s: State, stage: Stage) -> ui.Id { s.home.child("board").child(stage.name()).child("cards") }
+pub fn State.line_id(s: State) -> ui.Id { s.home.child("new").child("title") }
+pub fn State.list_id(s: State) -> ui.Id { s.home.child("list") }
 pub fn State.page_id(s: State) -> ui.Id { editor.keys_id(s.home.child("writing")) }
