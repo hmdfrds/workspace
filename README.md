@@ -6,7 +6,7 @@ in all projects, a map of the code, and one conversation with the AI. Written in
 ```
 app/        the program: the window, the menu, the way from one area to another
 pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat, secrets and settings,
-            what they stand on (editor, board, boardview, look, markdown, talk, repo, files, wsl), and the world outside (git, helm, opencode,
+            what they stand on (editor, board, boardview, look, markdown, talk, repo, files, wsl), and the world outside (git, helm, opencode, history,
             pictures, desktop)
 docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROADMAP
 ```
