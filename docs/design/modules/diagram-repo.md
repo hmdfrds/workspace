@@ -1,6 +1,6 @@
 # Diagrams in a repository of their own: where to begin
 
-Firda, 2026-12-25: "i want to start the diagram, visualize, the infographics things already in another repo. what should we call this. i can do this in another sessions." This takes back "later, when a second project wants it". The name is Firda's to choose; proposed: **Glideboard**.
+Firda, 2026-12-25: "i want to start the diagram, visualize, the infographics things already in another repo. what should we call this. i can do this in another sessions." This takes back "later, when a second project wants it". The name is **Glideboard**, chosen by Firda the same day.
 
 For the session that does it. Read `wiki-board.md` first (parts, options, states, tests), then try `../trials/wiki-board`.
 
