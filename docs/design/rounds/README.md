@@ -16,3 +16,4 @@ A new run goes into a folder for its module, as `<id of the run>.json`. `.claude
 | `today/wf_d04cb170-f0c` | Today, first start: stopped | 5 | #90 | started again as the next one |
 | `today/wf_64a38f17-74a` | Today, all rounds. Only the ideas and verdicts: the reasons quote private messages | 59 | #90 | built |
 | `tasks/wf_a9973b49-0a3` | Tasks, all rounds. Only the ideas and verdicts, as with Today | 59 | #91 | built |
+| `changes/wf_0c13a814-2f0` | Changes, all 10 rounds. Only the ideas and verdicts, as with Today | 63 | #92 | `../modules/changes.md`, shown, not built yet |

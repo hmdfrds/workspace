@@ -1,0 +1,435 @@
+# Changes: the final design
+
+2026-12-25, after 10 rounds and two readings that looked for faults.
+
+"[own run]" was run for this text; the scripts are in `scratchpad/chg-final/` (`days.py`, `facts.py`). "[reader]" was run by one of the two readers and not repeated. "[earlier]" was measured before, see `context.md`. "[choice]" is a number or a rule that somebody had to set. "[guess]" is a guess. Paths without a drive are in `scratchpad/repo`.
+
+## 1. The one idea
+
+**Changes tells you what came since you were last here, in the shortest form that is still true. What a rule can prove stands there as a fact. For everything else it says that no rule knows, and one click asks the AI.**
+
+Three things that no other module does:
+
+1. **What others brought.** Today has your sentences, Tasks your open wishes, the chat the AI's words. None of them shows what a colleague pushed.
+2. **The opened change.** Every other place links to it: a row of "Waiting for you" opens it (`docs/design/today.md`, section 2, "A row was clicked, and there are commits").
+3. **What lies only on this computer and belongs to no line of yours**, so that it is not forgotten.
+
+What it does not claim, and says on the screen: that a change without a fact is harmless. The rules find little. On three public projects they have a word for 17 of 594 rows, half a year of work [own run, `facts.py`; upper bound for the words, and the script reads only the migrations of one project]. In the two busiest weeks of the two DSpace projects it was 1 of 56 [reader's script, run again]. In the same two weeks three changes that matter had no word:
+
+| Commit of DSpace | What it does, read in the code [own run] |
+|---|---|
+| `7dd62bfe` | adds a check for a verified email to the login; a setting turns it off, "Default: false" |
+| `f2b22471` | moving an item into a collection now throws `AuthorizeException` without the right to add there |
+| `1a00b5a5` | the check of rights was passed by when the id was given as `--uuid` in place of `-u`; now it is not |
+
+So the rules are not the answer to "is there anything I should know". The question to the AI is, and the design says so. A second AI found 6 of 6 hidden changes; 3 of its 79 sentences were false [earlier]. So it speaks only when asked, and only in the chat.
+
+How shipped software does this job: the "Update Info" tab of IntelliJ IDEA "shows a list of all commits performed since you last synced with the remote" (jetbrains.com/help/idea/version-control-tool-window-update-info-tab.html, "Update Info tab"). We build that list, over all projects at once, folded when it is long, with the facts and the question on top.
+
+## 2. The screen
+
+Menu left 208 points, chat right 336, as now. The list is at most 800 points wide [choice], and what belongs to a title stands right behind it, so that the eye does not cross the window. `>` is folded, `v` is open.
+
+### 2.1 Morning, nobody has fetched
+
+```
+  Changes                                                      Compare
+
+  No fetch seen today: backend (last Friday 17:35), ui (last Friday 17:36)
+  Ask the AI to fetch
+
+  > Earlier
+```
+
+"Nothing new" is not said, because nobody knows it.
+
+### 2.2 After a fetch, nothing came
+
+```
+  Changes                                                      Compare
+
+  Nothing new since Friday
+
+  > Earlier
+```
+
+### 2.3 An ordinary day
+
+```
+  Changes                                                      Compare
+
+  New since yesterday                                              Ask
+
+    Keep drafts for 30 days    backend    Ana
+      migration
+    export as CSV too, both repos    backend, ui    not pushed
+      endpoint changed or gone, test deleted
+
+  v 3 changes by 2 people. The rules found nothing in them.
+    Round prices per line    backend    Ben
+    Wider order table    ui    Ben
+    Use the new date picker    ui    Ana
+
+  Only on this computer, in no line of yours
+    Not committed    shop    4 files
+    "Try a smaller image" and 2 more    chart    branch small-image
+
+  > Earlier
+```
+
+### 2.4 The first day after a holiday
+
+```
+  New since 11 December                                            Ask
+
+    Keep drafts for 30 days    backend    Ana
+      migration
+
+  > 55 changes by 15 people. The rules found nothing in them.
+
+  > Earlier
+```
+
+### 2.5 Something does not work (step 2)
+
+```
+  Changes                                                      Compare
+
+  New since yesterday                                              Ask
+
+    Remove the old order routes    backend    Ben
+      order-list.ts in ui still calls /orders/old                (red)
+```
+
+And in the menu, in every place:
+
+```
+  Waiting for you
+  * order-list.ts still
+    calls /orders/old
+    ui, backend            x
+  * export as CSV too,
+    both repos
+    not pushed
+```
+
+### 2.6 Something comes in while the page is open
+
+```
+  New since yesterday      More came at 10:52. Show                Ask
+```
+
+The place for these words is always kept free, so nothing moves.
+
+### 2.7 An opened change of a colleague
+
+```
+  < Changes                                     Ask    Show on the map
+
+  Keep drafts for 30 days
+  backend    Ana    yesterday 16:20    in develop    74c0e88c
+
+  The commit says
+    Drafts were deleted after 7 days. Support asked for more time.
+
+  migration
+    V42__draft_age.sql                                               >
+    + ALTER TABLE draft ADD COLUMN keep_until date
+
+  > 3 commits
+  > 14 files
+```
+
+### 2.8 An opened change that belongs to a line of yours
+
+```
+  < Changes                                     Ask    Show on the map
+
+  export as CSV too, both repos
+  Commits of the helpers the AI started for this line
+
+  ui    not pushed
+    The commit says: Export button in the order list
+    The rules found nothing in it.
+    > 1 commit
+    > 5 files
+
+  backend    not pushed
+    The commit says: Export for the order list
+    endpoint changed or gone
+      OrderController.java                                           >
+      - @GetMapping("/old")
+      order-list.ts in ui still calls /orders/old                    >
+    > 3 commits
+    > 9 files
+```
+
+A chart shows its result above the files, as now: `Deployment shop    replicas 2 -> 3`.
+
+### 2.9 Compare
+
+Two menus, first the older version, then the newer one, as now. The answer is the same list with another heading:
+
+```
+  release-2.4  ->  develop                                    Ask    x
+
+    Keep drafts for 30 days    backend    Ana
+      migration
+  > 41 changes by 9 people. The rules found nothing in them.
+```
+
+### 2.10 The other states
+
+| State | Words |
+|---|---|
+| no project named yet | as now, with the way to Settings |
+| still reading | "Reading ..." in the place of the count, never a number that grows |
+| a project cannot be read | its name and what git says, in one line on top |
+| nobody could look into a commit | "In 2 of them nobody could look: the clone ends there" behind the count |
+| no AI connected | "Ask" and "Ask the AI to fetch" are not there; all else is the same |
+| Bitbucket, Jenkins (later) | the text of the pull request under "The commit says"; the build as one more word behind the title |
+
+### Sizes that carry the idea
+
+- **A row is one line, 28 points** [choice]; a fact adds one line of 20 in grey. Now a row is a card of 64 points with a gap, and ten fill the screen (`pkg/changes/list.blood:106`, `now.png`).
+- **No red but one.** Only "still calls" is red. The red box "Must read" goes.
+- Files, lines, plus and minus are not in the list. "learns little from file names" (`context.md`).
+
+## 3. The list
+
+**What one row is.** A merge with all it brought, a commit that was made on a main line by itself, or an open branch with all its own commits. A branch has the title of its first commit and "and 2 more". Rows of several projects that name the same ticket are one row, as now, but only for keys with letters like `ABC-12`: two projects are joined today because both have a "#7", "a known fault" (`context.md`).
+
+**What an open branch is held against.** The main line, or a branch whose name begins with `release`, `hotfix` or `support`, whichever leaves it the fewest commits of its own; on a tie the main line. Never any other branch: with B built on A, `git rev-list --count B..A` is 0, and A would look empty [reader]. Main lines are those the program finds already (`pkg/git/story.blood:96`).
+
+**Whose words.** Your sentence stands plain. A title of a commit made on this computer stands in quotation marks. A title of a colleague stands with the name behind it. So one always sees who says it. Why not "the AI wrote": git has only the name of the person at this computer, for the AI commits in that name; the program would claim something it does not know.
+
+**What stands where**
+
+1. Rows with a fact, of everybody, also of your own lines. All kinds of facts of a row stand in one line, separated by commas. These rows are never folded.
+2. The rest in one line with its count. **Up to seven titles stand open below it; from eight on it is folded** [choice]. On two public projects with many people 98 of 100 working days bring at most seven, and the median is one [own run, `days.py`: DSpace, 144 working days, without bots; the history of one of the two begins on 24 June]. So an ordinary day shows its titles, and a holiday shows a number. Unfolded, the rows of one person stand together, the person with the newest one first, bots last. That answers "what teammates did".
+3. Your own lines without a fact are not listed. The menu has them on the same screen, with their word. "A module that repeats what another one shows is wrong" (`foundation.md`, 8).
+4. "Only on this computer, in no line of yours": folders with files that are not committed, always; and branches that no server has, when a commit came since you were last here. It is a fact of git, so nobody has to guess what is work of an AI.
+5. "Earlier" unfolds the last 7 days in the same form, then "30 days" at its end.
+
+**What is new.** Every commit that no branch had, here or as last fetched, on the last earlier day on which Changes stood open. A day begins at 6:30, as on Today (`pkg/today/days.blood:5`). The program keeps the last commit of every branch already for this (`repo.Seen`, `pkg/repo/repo.blood:179`). Tried [own run]: a new worktree from an old branch of a colleague gives 0 new commits, one commit on it gives 1, and a commit dated in November that arrives today counts too. So the day of arrival is not needed, and git's log is not read for it. The heading says that day: "yesterday", "Friday", "11 December". The first time ever it is "The last 7 days".
+
+**Nothing moves by itself.** Rows are put in when the page is entered and when "Show" is clicked, never else. Instagram did the same after "it can feel unexpected when your feed refreshes and automatically bumps you to the top" ("New Posts Button to Improve your Instagram Feed", about.instagram.com, 22 March 2018). A new word behind a title may appear; a place may not change.
+
+**No unread mark, no count in the menu, no "seen".** What was new in the morning stays under "New" until the next day.
+
+## 4. The facts
+
+| Word in the list | From | Step |
+|---|---|---|
+| endpoint changed or gone | `pkg/repo/must.blood`, `Address`, `Contract` | 1 |
+| access rule | the same, `Rule` | 1 |
+| migration | the same, `MigrationNew`, `Changed`, `Deleted` | 1 |
+| test deleted | the same, `TestDeleted`, `TestLess` | 1 |
+| test off | the same, `TestOff`, but not when the file of the test is new | 1 |
+| **X in P still calls A** | `pkg/map/callers.blood` | 1 in the opened change, 2 in the list |
+
+- **"Test off" only when the test was on.** The only fact of the two busy weeks was a test that came switched off in a new file (`74c0e88c`, `AuthorizationCacheIT.java`, one `@Ignore`; in half a year no other test was switched off in these two projects [own run, `days.py`]). No check was lost. In the opened change it still stands.
+- **No exceptions for "harmless" ones.** A new migration always says "migration", a rule that changed always "access rule". Whether a rule is stricter is a judgement, and an index can stop writing: "a standard index build locks out writes (but not reads) on the table until it's done" (postgresql.org/docs/current/sql-createindex.html, "CREATE INDEX").
+- **No order of rank among the kinds.** Most rows have none or one.
+- **No method in the sentence about a caller.** An address is known without it: `pub struct Address { file: u64, words: Vec<str>, front: Front }` (`pkg/map/calls.blood:13`). So "still calls /orders/old", never "GET /orders/old". When only one method of an address goes, the list says "endpoint changed or gone" and nobody is accused.
+
+**Your own branch takes an endpoint away that somebody still calls** (step 2). The row says it in grey, before it is merged: "order-list.ts in ui still calls /orders/old". One piece of work often spans two projects, so the other project counts as its branch has it when that branch belongs to the same line, has the same name or names the same ticket; else as its main line has it. Without this the sentence would be false whenever the AI has mended the caller on the branch beside it.
+
+**Red** (step 2). An address that a main line answered before and does not now, and that a main line still calls. Then it does not work for everybody.
+- Both sides are read from the main lines with `git.grep_at` (`pkg/git/run.blood:101`), never from what is checked out. The present search reads the files in the folders, also those not committed (`git.grep`, `--untracked`, `pkg/map/callers.blood:57`), so a branch of an AI could make red appear or hide it.
+- It is red only when the last good fetch of the calling project is later than the commit that took the address away, or when that project has no server. Else the same sentence is grey and ends with "as of Friday 17:35", or "as last fetched" when the time is not known.
+- It is asked once per project when its main line has moved, not per commit. Every 20 seconds only the time of the branch files is looked at (`moved_at`, `pkg/git/made.blood`; the 20 seconds: `app/window.blood:324`). What a main line answers and asks is kept on the disk by its commit. One reading of a project: 0.9 s for 4,793 files, 3.1 to 3.3 s for 14,263 [reader].
+- What speaks for the rule: in 75 commits that took an address away it named 27 files, and each of them was mended later (`pkg/map/callers.blood`, head of `callers`).
+
+**The last fetch.** The program never fetches (`README.md:72`). It looks at files only [all own runs, git 2.54]:
+
+| What lies there | What is said |
+|---|---|
+| the newest `FETCH_HEAD` of the project and all its worktrees names the main line | its time |
+| the newest one is empty | "the last one failed". A failed fetch leaves 0 bytes and a new time |
+| the newest one names other branches only | "time not known" |
+| there is none | the time of the first line of `logs/HEAD`, when that is "clone: from" |
+| a project without a server | it is not named |
+
+A good fetch that brings nothing still writes the names, so its time counts. A fetch in a worktree writes only the file of that worktree. The words are "No fetch seen", because a program can fetch without leaving a trace: "`--no-write-fetch-head`" (git-scm.com/docs/git-fetch). Three projects are named, then "and 4 more". "Nothing new since" stands only when every project with a server has a good fetch today.
+
+## 5. The opened change
+
+One page, one click away. Nothing unfolds in the list itself.
+
+1. **Heading:** your sentence, or the title. Below it the project, who, when, where it is, the commit.
+2. **The commit says:** the first five lines of its text, without the trailers. It is a claim, and the words above it say whose. It is the cheapest answer to "why".
+3. **Facts with their proof:** the file and the changed line, as `pkg/changes/must.blood` draws them now, in grey. Without a fact: "The rules found nothing in it."
+4. Results of Helm, as now (`pkg/changes/charts.blood`).
+5. "3 commits" and "14 files", both folded. A file opens to its lines, as now.
+6. **Tests** (step 3), only for a line of yours, whose commands the program knows: "12 tests passed, npm test, 10:52", only when nothing changed after it. Else "No test seen since the last change". The chat has this comparison already: "Files changed after that" (`pkg/chat/said.blood:196`).
+7. **Conflicts** (step 3), only on an open branch and only when it is opened: "Cannot be merged into develop without a conflict: order-list.ts". `git merge-tree --write-tree` with the objects outside of the project (`outside`, `pkg/git/draft.blood:133`): even `--quiet` only avoids "writing most objects" (git-scm.com/docs/git-merge-tree). Without git 2.38 the line is not there.
+
+**Where it is** is said with the words of Today (`Far.say`, `pkg/repo/repo.blood:159`). A branch that was taken in as one commit says "merged into main on 12 December" (step 4). That stays true whatever comes later. "For good" is not said: a later commit can take the work out again, and git still calls it landed [reader].
+
+## 6. Where the other places show it
+
+- **Waiting for you** (step 2). One order, set here: first what is red, then tasks whose date has come, then lines. All within the six rows (`FIRST`, `pkg/sent/draw.blood:16`). A red row is a third kind of `sent.Row` with a click, which opens the change, and `x`. No "Reply": a reply needs the number of a line (`pkg/chat/chat.blood:30`), and this has none. It goes when it works again. After `x` it stays red in the list and does not come back for the same address and file.
+- **The card in the chat.** "Must read: ..." in red (`pkg/chat/said.blood:228`) becomes the grey words of section 4. Step 3 adds one row when others brought something since your message: "From others    12 changes    migration". A click opens Changes.
+- **A link** to a change, in the chat and on every page: `Changes/backend/74c0e88c`. `app/links.blood` knows Wiki, Map, Tasks and Today only, so it is one more arm there.
+- **The Map** keeps what it uses: the stories, `Show on the map`, and its menus for time and person, which are drawn by `pkg/changes/menu.blood` (`pkg/map/draw.blood:54`). Changes itself no longer listens to these two: on entering it asks for all people, since the last day here.
+
+## 7. Keys and clicks
+
+| | |
+|---|---|
+| Up, Down, Page up, Page down, Home, End | move over rows and over the lines that fold |
+| Enter, or a click | opens the change; on a line with `>` unfolds it, and folds it again |
+| Esc, or Left | from the change back to its row |
+| Ctrl+Enter | Ask, about the chosen row or the opened change. The same key gives a line or a task to the AI (`docs/design/today.md` and `tasks.md`, section 5) |
+| Ctrl+C on a row | the link to the change |
+| in the opened change | Up, Down, Enter, Space as now (`entry_key`, `pkg/changes/entry.blood`) |
+
+A click on "Ask" sends at once, as "Explain" does now (`pkg/changes/changes.blood`, `.Explain`). The question and what goes with it can be seen in the chat. Whoever wants something else writes it there.
+
+## 8. What the AI is asked, word for word
+
+One button in place of "Explain" and "Check". Nothing is sent without a click.
+
+**"Ask" on a change of a colleague** (the question of today, with one line more):
+
+```
+Explain this change:
+- Keep drafts for 30 days: commit 74c0e88c1a2b in C:/work/backend
+Fixed rules found: migration (V42__draft_age.sql). They miss most things.
+```
+
+**"Ask" on a change that belongs to a line, or lies only on this computer:**
+
+```
+Check this change with `checker`:
+- Export for the order list: commit 5d1c... in C:/work/backend
+The person asked for it with this line, word for word: export as CSV too, both repos
+Fixed rules found: endpoint changed or gone (OrderController.java). They miss most things.
+```
+
+A second AI only here, because only here is there a wish to hold the work against. The line with the wish stands there only when there is one.
+
+**"Ask" on the heading:**
+
+```
+What came from others since Friday, and what should I know?
+- backend, C:/work/backend: 74c0e88c1a2b Keep drafts for 30 days (Ana)
+- ui, C:/work/ui: 09ab... Wider order table (Ben)
+Fixed rules found: migration in 74c0e88c1a2b. They miss most things.
+```
+
+At most 100 changes are named (`NAMED`, `pkg/changes/entry.blood:116`), then "and 20 more that are not named here". Bots are left out and counted. After Compare the first line is "What is different between release-2.4 and develop, and what should I know?"
+
+**"Ask the AI to fetch":**
+
+```
+Fetch these projects, with `git fetch` in each folder and nothing else: no pull, no merge, no change to a branch. Say only which of them failed, and why.
+- C:/work/backend
+- C:/work/ui
+```
+
+**New part of `lead.md`:**
+
+```
+# When you are asked what came
+
+Let helpers read the difference of every change that is named, not only its title: `git -C <folder> show <commit>`, for a merge `git -C <folder> diff <commit>^1 <commit>`. Changes that only touch lock files or translations need no reading. Then answer:
+
+1. First what the person must know: it breaks something, it changes who may do what, it changes or deletes data, somebody has to do a step by hand, or a setting is needed. One line each: what was before and what is now.
+2. Then in one or two sentences what else is different. Do not list the changes, the person has the list.
+3. Every line links to its change: `[Keep drafts for 30 days](Changes/backend/74c0e88c1a2b)`.
+4. A reason only when the commit says it, and then with "they wrote". No guesses.
+5. When some could not be read, say how many. Never say that the rest is safe.
+
+Seven lines at most.
+```
+
+In the part about checking, point 1 becomes: "One sentence that says what is different now. Then, when something is not as it was asked, what." Today the answer has only the second half (`app/assistant.blood:161`), so a change that is as asked for would get no answer to "what changed".
+
+That the AI keeps to seven lines and links each one is a request, not a property of the program. Its answer stands in the chat and nowhere else.
+
+**The AI never** decides what is listed, where it stands, its colour or a fact; writes into Changes; is asked by itself after a pull; fetches, pulls or pushes without a click or a word of the person.
+
+## 9. What is kept, and where the code goes
+
+Kept: for each project the last commit of every branch, by its name, on the last day here and on the day before that (replaces `Seen.tips`, which has no names); red rows that were taken away; what each main line answers and asks, by commit. Nothing else.
+
+- `pkg/changes`: `list.blood` and `rows.blood` are written anew. The red box in `list.blood` goes. `entry.blood`, `charts.blood`, `code.blood`, `since.blood` stay with small changes.
+- **Before step 2** the five files that know what an address is (`callers`, `calls`, `spring`, `texts`, `answers`, 833 lines) move from `pkg/map` into `pkg/calls`, below the areas. "No area knows the program, another area, or the world outside" (`docs/STRUCTURE.md`). The map and the worker use it; Changes gets finished sentences. It is worth it without this design: the Map is redesigned next.
+- `git` gets one more job: the last fetch.
+
+## 10. The order to build
+
+**0. The trial of section 11**, in the terminal, before any code.
+
+**1. The first version, useful alone.** The list of section 3 with the facts that are there now, the honest line about the fetch, Compare, the opened change without the red box, "Ask" on a row and on the heading, the links, the new part of `lead.md`.
+
+**2. "Still calls".** `pkg/calls`, the look at the main lines, the red row in the menu, the grey sentence on an own branch.
+
+**3. The moment after a pull.** The row "From others" in the card, tests and conflicts in the opened change.
+
+**4. Each only after its own trial:**
+- "merged into main on ..." for a branch taken in as one commit. The kept names of branches make it possible also when the server deleted the branch.
+- Named facts, "deletes rows from workspaceitem" in place of "migration": 30 migrations and 20 access changes from other public projects, read by hand. More than 1 false in 10, or one missed deletion in plain SQL, and the plain words stay.
+- Bitbucket's text and Jenkins' build.
+
+## 11. The test that would prove the idea wrong on the first day
+
+The idea stands on one question that is asked by a click. If the answer is bad, the module is a list and an opened change, and no more.
+
+**Without the program, in the terminal.** Put the new part into `lead.md`. Take the 56 changes of the two public DSpace projects from 7 to 21 December 2026, ask the question of the heading in the form of section 8, and read the answer against the code. Do it three times.
+- It has to name `7dd62bfe`, `f2b22471` and `1a00b5a5`, the three from section 1 for which no rule had a word. **One missed in two of three runs: the idea fails.**
+- **More than one false sentence in the three answers together: the idea fails** for the heading. "Ask" stays on the single change, where it was measured.
+- Write down how long it takes and what it uses of the subscription. Nobody has measured either. Over 5 minutes [choice], the question goes to one project at a time.
+
+**On the first morning with the program.** Hold each fact, the count and the line about the fetch against git by hand. One false word: that rule goes.
+
+**After one week.** Asked without looking: what did colleagues and helpers change, and what do you have to know of it? Then count: how often was the page opened by itself and how often through a link; how often "Ask" on the heading; how often was a red row taken away with `x`. Opened by itself on fewer than one day in five [choice]: the list moves under the answer in the chat, and the opened change is all that is left.
+
+## 12. What the two readers found, and what became of it
+
+**Taken, by taking something away**
+- The rules as the answer to "is there anything to worry about". They are a small extra now, and the count says "The rules found nothing in them".
+- "Nothing new since Friday" before anybody has fetched.
+- The exception that hid an endpoint your own branch takes away.
+- Conflicts as red, with their rules about ties and 14 days.
+- "The first of" seven kinds. All words stand in one line.
+- Folding rows with a fact; four per colleague; headings for each person.
+- "Landed stays landed", "for good".
+- A test run that is older than the change.
+- Your own lines, where they repeat the menu.
+- "Reply" on a red row. A second AI for a colleague's work. The promise of nine lines.
+- The untouched minute. The list now moves only when you ask.
+- The day of arrival from git's log, and with it the fault about clones and worktrees.
+- Any branch as a base. Choosing the base by a click: Compare does that.
+- The method in "still calls GET /orders/old".
+- The search in checked-out files, for red.
+- `merge-tree` inside the project.
+- Rows for each author, stacked branches, "also in 9, 8", "in no branch any more", "taken back", "only the expected value changed", a second step of unfolding in the list, keys that jump into the chat.
+
+**Refused, or done in another way**
+- *Take all rows without a fact out of the list.* On nearly every working day there are seven or fewer (section 3), and "3 changes by 2 people" would hide what three titles say. They are folded from eight on, and the honest line stands above them either way.
+- *Mark a title as the AI's words.* Git cannot tell whether an AI or the person made the commit. Quotation marks are true in both cases.
+- *Take all own lines out of "Here".* One with a fact stays: the menu does not say that a line takes an endpoint away, and `today.md`, section 11, keeps such things off its rows.
+- *A grey word "conflicts with main" behind the title.* It would have to be asked for every open branch, again and again, for something that is solved when somebody merges. It stands in the opened change.
+- *Hide migrations that only add tables and empty columns.* Hiding needs a reading of SQL that nobody has tried on other projects. The plain word costs one word.
+- *Say "DELETE /orders/{id} is gone" when another method stays.* One more rule and one more sentence, for a case that the plain word covers.
+
+## 13. Left out on purpose
+
+- Menus for time, person and branch in Changes. Folding and the order by person do that work; Compare has the branches.
+- Unread counts, a number in the menu, scores, "risky".
+- A summary after every pull by itself, and stored answers of the AI. "After a pull: plain facts at once, the AI explains when asked".
+- "Port", trying a change on two versions, the parts of the software a change touches: wishes that are written down, none of them needed for the one idea. The parts belong to the Map.
+- Lists of changed screen texts: not tried.
+
+## 14. What is not known
+
+- Nothing of this was built. The numbers come from public projects with many people; how it is in the person's own projects is not known.
+- Whether the AI's answer to the heading is good enough for 56 changes. That is the first trial.
+- The rules know Spring, Jakarta, Angular and common folders of migrations. For another language the count says the same true sentence: the rules found nothing.
+- A lock on an endpoint that comes anew, without an old one going, is not told: the words of `Rule` such as `@PreAuthorize` count when they go (`Counts.Gone`, `pkg/repo/must.blood`). It can answer the UI with a 403.
+- Seven titles, 800 points, 28 points, one day in five and five minutes are choices.
+- When the person has changed `lead.md`, the new part is missing there (`pkg/opencode/setup.blood`), and the program has to say so once, as for the lines of Today.
+- A git inside WSL older than 2.38 has no `merge-tree --write-tree`. Not looked at.
