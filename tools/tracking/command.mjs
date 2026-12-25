@@ -38,7 +38,8 @@ const GH = /(^|[\\/])gh(\.exe|\.cmd)?$/i
 function calls(line) {
   return commands(line).flatMap(all => {
     let words = all.slice(all.findIndex(w => !BEFORE.test(w)))
-    if (CARRIER.test(words[0]) && words.some(w => GH.test(w))) words = words.slice(words.findIndex(w => GH.test(w)))
+    const real = words.findIndex((w, i) => i > 0 && (GH.test(w) || SHELL.test(w)))
+    if (CARRIER.test(words[0]) && real > 0) words = words.slice(real)
     if (SHELL.test(words[0])) return words.slice(1).filter(w => /\s/.test(w)).flatMap(calls)
     if (!GH.test(words[0])) return []
     return [words.slice(1).filter((w, i, a) => !/^(-R|--repo)(=.*)?$/.test(w) && !/^(-R|--repo)$/.test(a[i - 1] ?? ''))]

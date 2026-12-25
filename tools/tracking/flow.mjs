@@ -24,7 +24,9 @@ const WAIT = 20_000
 const QUERY = `{repository(owner:"${OWNER}",name:"${NAME}"){
   pullRequests(states:OPEN,first:100){nodes{number baseRefName headRefName autoMergeRequest{enabledAt} commits(last:1){nodes{commit{status{context(name:"review/independent"){state}}}}}}}
   refs(refPrefix:"refs/heads/",first:100){nodes{name compare(headRef:"main"){behindBy aheadBy}}}}}`
-const INSIDE = head => `{repository(owner:"${OWNER}",name:"${NAME}"){refs(refPrefix:"refs/heads/",first:100){nodes{name compare(headRef:"${head}"){behindBy}}}}}`
+// Which branches lie in `head`, and the commits of it and of the pull requests that the main line does not have.
+const INSIDE = (head, pulls) => `{repository(owner:"${OWNER}",name:"${NAME}"){refs(refPrefix:"refs/heads/",first:100){nodes{name compare(headRef:"${head}"){behindBy}}}
+  ref(qualifiedName:"refs/heads/main"){${[['own', head], ...pulls.map(p => [`p${p.number}`, p.head])].map(([as, name]) => `${as}:compare(headRef:"${name}"){commits(first:100){nodes{oid}}}`).join(' ')}}}}`
 
 // What GitHub answered, as { pulls, branches }. `own`: how many commits of a branch are not in the main line; `old`: how many of the
 // main line are not in the branch. A branch without both was only just made.
@@ -35,9 +37,13 @@ export function read({ data: { repository: r } }) {
   }
 }
 
-// The branches whose work a branch would bring along, although it is not in the main line.
-export function inside({ data: { repository: r } }, head, { branches }) {
-  return r.refs.nodes.filter(b => b.name !== head && b.compare.behindBy === 0 && branches.some(a => a.name === b.name && a.own > 0)).map(b => b.name)
+// The branches whose work a branch would bring along, although it is not in the main line: all of a branch lies in it, or a part of a pull
+// request does. The part, because the lower one goes on after a review, and then not all of it lies in the upper one (seen on 2026-12-25).
+export function inside({ data: { repository: { refs, ref } } }, head, { branches, pulls }) {
+  const commits = as => ref[as].commits.nodes.map(c => c.oid), own = new Set(commits('own'))
+  const whole = refs.nodes.filter(b => b.compare.behindBy === 0 && branches.some(a => a.name === b.name && a.own > 0)).map(b => b.name)
+  const parts = pulls.filter(p => commits(`p${p.number}`).some(c => own.has(c))).map(p => p.head)
+  return [...new Set([...whole, ...parts])].filter(name => name !== head)
 }
 
 // What is done and lies about, or cannot go in by itself.
@@ -69,7 +75,7 @@ function against(pulls, ask) {
   const state = read(ask(QUERY))
   if (!state.branches.some(b => b.name === head)) return [`the branch "${head}" is not on GitHub: push it first, in a command of its own`]
   const all = leftOver(state)
-  for (const b of inside(ask(INSIDE(head)), head, state)) all.unshift(`it would bring "${b}" along, which is not in the main line: wait until that is in`)
+  for (const b of inside(ask(INSIDE(head, state.pulls)), head, state)) all.unshift(`it would bring "${b}" along, which is not in the main line: wait until that is in`)
   // Only pull requests count here: handing a branch in is the way out when there are too many.
   if (state.pulls.length >= MOST) all.push(`${state.pulls.length} pull requests are open, and ${MOST} are the most: ${state.pulls.map(p => `#${p.number}`).join(', ')}`)
   return all
@@ -89,11 +95,12 @@ export function answer(how, input, ask) {
     try { all = against(pulls, ask) } catch (e) { all = [`the check could not run: ${why(e)}`] }
     return refuse(all, 'REFUSED. No new pull request before this is in order:')
   }
+  // Once for each turn: what cannot be put in order must not hold the AI for ever.
+  if (how === '--stop' && input.stop_hook_active) return { code: 0 }
   // Without GitHub nobody can merge, so nobody is held up either.
   let state
   try { state = read(ask(QUERY)) } catch (e) { return { code: 0, out: `What is open on GitHub could not be read: ${why(e)}` } }
-  // Once for each turn: what cannot be put in order must not hold the AI for ever.
-  if (how === '--stop') return input.stop_hook_active ? { code: 0 } : refuse(leftOver(state), 'NOT DONE. Finished work lies about. Put it in order now, without asking anybody:')
+  if (how === '--stop') return refuse(leftOver(state), 'NOT DONE. Finished work lies about. Put it in order now, without asking anybody:')
   const all = [...leftOver(state), ...tooMany(state)]
   if (how === '--say') return { code: 0, out: all.length ? `Finished work lies about (put it in order in this turn, without asking anybody):${list(all)}` : '' }
   return { code: all.length ? 1 : 0, out: all.length ? `This lies about:${list(all)}` : 'Nothing finished lies about.' }

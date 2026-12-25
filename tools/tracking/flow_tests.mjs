@@ -9,11 +9,12 @@ import { answer, leftOver, read, tooMany } from './flow.mjs'
 const pull = (number, more = {}) => ({ number, base: 'main', head: `${number}-x`, goes: true, ready: false, ...more })
 const branch = (name, own = 1, old = 3) => ({ name, own, old })
 
-// GitHub as these tests want it: `along` are the branches whose commits are all in the one that is handed in.
-const github = ({ pulls = [], branches = [], along = [] }) => query => ({ data: { repository: /pullRequests/.test(query) ? {
+// GitHub as these tests want it: `along` are the branches whose commits are all in the one that is handed in, `part` those of which it has one.
+const github = ({ pulls = [], branches = [], along = [], part = [] }) => query => ({ data: { repository: /pullRequests/.test(query) ? {
   pullRequests: { nodes: pulls.map(p => ({ number: p.number, baseRefName: p.base, headRefName: p.head, autoMergeRequest: p.goes ? { enabledAt: 'x' } : null, commits: { nodes: [{ commit: { status: p.ready ? { context: { state: 'SUCCESS' } } : null } }] } })) },
   refs: { nodes: [{ name: 'main', compare: { behindBy: 0, aheadBy: 0 } }, ...branches.map(b => ({ name: b.name, compare: { behindBy: b.own, aheadBy: b.old } }))] },
-} : { refs: { nodes: [{ name: 'main', compare: { behindBy: 0 } }, ...branches.map(b => ({ name: b.name, compare: { behindBy: along.includes(b.name) || query.includes(`"${b.name}"`) ? 0 : 2 } }))] } } } })
+} : { refs: { nodes: [{ name: 'main', compare: { behindBy: 0 } }, ...branches.map(b => ({ name: b.name, compare: { behindBy: along.includes(b.name) || query.includes(`own:compare(headRef:"${b.name}")`) ? 0 : 2 } }))] },
+  ref: { own: { commits: { nodes: [{ oid: 'mine' }, { oid: 'old' }] } }, ...Object.fromEntries(pulls.map(p => [`p${p.number}`, { commits: { nodes: [{ oid: part.includes(p.head) ? 'old' : `of ${p.head}` }, { oid: 'repair' }] } }])) } } } })
 const dead = () => { throw new Error('no network\nmore') }
 const hook = (command, state) => answer('--hook', { tool_name: 'Bash', tool_input: { command } }, typeof state === 'function' ? state : github(state))
 const HAND_IN = 'gh pr create --base main --head 9-new -F a.md'
@@ -44,6 +45,12 @@ test('work of another branch does not come along, whatever the pull request aims
   const state = { branches: [branch('8-under'), NEW], along: ['8-under'] }
   assert.match(hook(HAND_IN, state).err, /it would bring "8-under" along/)
   assert.match(hook('gh pr create --base 8-under --head 9-new', state).err, /on top of "8-under"/)
+  // The lower one went on after its review: only a part of it lies in the upper one.
+  const moved = { pulls: [pull(8, { head: '8-under' })], branches: [branch('8-under'), NEW] }
+  assert.match(hook(HAND_IN, { ...moved, part: ['8-under'] }).err, /^REFUSED[^\n]*\n- it would bring "8-under" along[^\n]*$/)
+  assert.deepEqual(hook(HAND_IN, moved), { code: 0 })
+  // The lower one itself is not held up by the one above it, which has no pull request.
+  assert.deepEqual(hook('gh pr create -H 8-under', { branches: [branch('8-under'), branch('9-upper')] }), { code: 0 })
   // Merged meanwhile: it lies in both.
   assert.deepEqual(hook(HAND_IN, { branches: [branch('8-under', 0, 0), NEW], along: ['8-under'] }), { code: 0 })
 })
@@ -88,7 +95,7 @@ test('each message says what lies about, and nothing when all is well', () => {
 
 test('a new pull request is seen, with the branch it goes into and the one it comes from', () => {
   const of = command => newPulls('Bash', { command })
-  for (const c of ['gh pr create -H 9-new', 'gh pr new --base main --head=9-new', 'gh pr create -B main -H9-new', 'x=$(gh pr create --base=main -dH 9-new -F a.md)', 'nohup gh pr create -H 9-new', 'cmd /c gh pr create -H 9-new']) assert.deepEqual(of(c), [{ base: 'main', head: '9-new' }], c)
+  for (const c of ['gh pr create -H 9-new', 'gh pr new --base main --head=9-new', 'gh pr create -B main -H9-new', 'x=$(gh pr create --base=main -dH 9-new -F a.md)', 'nohup gh pr create -H 9-new', 'cmd /c gh pr create -H 9-new', 'nohup bash -c "gh pr create -H 9-new"', "wsl -e bash -lc 'gh pr create -H 9-new'"]) assert.deepEqual(of(c), [{ base: 'main', head: '9-new' }], c)
   for (const c of ['gh pr create --base 90-today', 'cd x && gh -R o/r pr create -B90-today -F a.md', 'gh pr create -dB 90-today', 'gh pr create -dB90-today']) assert.deepEqual(of(c), [{ base: '90-today', head: '' }], c)
   for (const c of ['gh pr merge 1', 'gh pr list', 'gh pr create --help', 'git commit -m "gh pr create"', 'echo gh pr create', 'gh api --method GET repos/o/r/pulls -f state=all', '']) assert.deepEqual(of(c), [], c)
   assert.deepEqual(newPulls('mcp__claude_ai_github__create_pull_request', { base: 'x', head: 'hmdfrds:9-new' }), [{ base: 'x', head: '9-new' }])
@@ -100,8 +107,11 @@ test('as a hook it lets an ordinary command through without a word', () => {
 })
 
 // The real script with a gh that is not there: its answer reaches Claude Code as an exit code and as text.
-test('as a hook it refuses with code 2', () => {
-  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./flow.mjs', import.meta.url)), '--hook'], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: HAND_IN } }), encoding: 'utf8', env: { PATH: '' } })
+test('as a hook it refuses with code 2, and at the end of a turn it hears that it has spoken already', () => {
+  const run = (how, input) => spawnSync(process.execPath, [fileURLToPath(new URL('./flow.mjs', import.meta.url)), how], { input: JSON.stringify(input), encoding: 'utf8', env: { PATH: '' } })
+  const r = run('--hook', { tool_name: 'Bash', tool_input: { command: HAND_IN } })
   assert.equal(r.status, 2)
   assert.match(r.stderr, /REFUSED[^]*could not run/)
+  assert.match(run('--stop', {}).stdout, /could not be read/)
+  assert.equal(run('--stop', { stop_hook_active: true }).stdout, '')
 })
