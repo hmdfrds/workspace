@@ -1,0 +1,116 @@
+/// Reads the answers of opencode 2.6.4 (`packages/schema/src/session-message.ts`) into `talk`, field by field: a new
+/// version adds fields often, and what is unknown is left out instead of breaking the chat.
+/// Tests: read_tests.blood.
+namespace opencode
+
+priv fn word(n: std.json.DocNode, key: str) -> str { match n.get(key) { .Some(v) => v.as_str() ?? "", .None => "" } }
+priv fn word_in(n: std.json.DocNode, part: str, key: str) -> str { match n.get(part) { .Some(v) => word(v, key), .None => "" } }
+priv fn has(n: std.json.DocNode, part: str, key: str) -> bool {
+    match n.get(part) { .Some(v) => match v.get(key) { .Some(x) => !x.is_null(), .None => false }, .None => false }
+}
+
+/// The first line of a text, and not more than fits beside a step.
+priv fn short(text: str) -> str {
+    for line in text.trim().lines() {
+        let bytes: [u8] = line
+        let end = std.num.min(bytes.len, 160)
+        while end > 0 && end < bytes.len && bytes[end] >= 128 && bytes[end] < 192 { end -= 1 }
+        return line[0..end].clone()
+    }
+    ""
+}
+
+/// Nothing for entries that are only bookkeeping, such as a switch of the model.
+priv fn read_said(n: std.json.DocNode) -> Option<talk.Said> {
+    let said = talk.Said { id: word(n, "id"), who: .Note }
+    let kind = word(n, "type")
+    if said.id == "" { return .None }
+    if kind == "user" {
+        said.who = .Me
+        said.bits.push(.Words { text: word(n, "text") })
+    } else if kind == "assistant" {
+        said.who = .Ai
+        if n.get("content") is .Some(content) {
+            let all = content.elems()
+            while all.next(content) is .Some(part) { if read_bit(part) is .Some(bit) { said.bits.push(bit) } }
+        }
+        said.trouble = word_in(n, "error", "message")
+        said.open = !has(n, "time", "completed") && said.trouble == ""
+    } else if kind == "synthetic" && word_in(n, "metadata", "source") == "subagent" {
+        // The report of a helper comes into the chat as a note that opencode wrote itself.
+        said.who = .Helper { name: word(n, "description") }
+        said.bits.push(.Words { text: report(word(n, "text")) })
+        if word_in(n, "metadata", "state") == "error" { said.trouble = "The helper failed." }
+    } else if kind == "compaction" && word(n, "status") == "completed" {
+        said.bits.push(.Words { text: "The older part of the chat was summarised for the AI." })
+    } else if kind == "idle" && word(n, "outcome") == "failed" {
+        let why = word_in(n, "error", "message")
+        said.trouble = if why != "" { why } else { "The AI stopped with an error." }
+    } else if kind == "idle" && word(n, "outcome") == "interrupted" {
+        said.bits.push(.Words { text: "Stopped." })
+    } else { return .None }
+    .Some(said)
+}
+
+priv fn read_bit(n: std.json.DocNode) -> Option<talk.Bit> {
+    let kind = word(n, "type")
+    if kind == "text" { return if word(n, "text").trim() == "" { .None } else { .Some(.Words { text: word(n, "text") }) } }
+    if kind != "tool" { return .None }
+    let status = word_in(n, "state", "status")
+    let state = if status == "completed" { talk.StepState.Done } else if status == "error" { talk.StepState.Failed } else { talk.StepState.Running }
+    .Some(.Step { tool: word(n, "name"), about: about(n), state })
+}
+
+/// What a step was about, from the parameter that says it best, in this order.
+priv fn about(n: std.json.DocNode) -> str {
+    if n.get("state") is .Some(state) {
+        let wrong = word_in(state, "error", "message")
+        if wrong != "" { return short(wrong) }
+        for key in ["title", "description", "command", "path", "filePath", "file", "pattern", "query", "url"] {
+            let found = word_in(state, "input", key)
+            if found != "" { return short(found) }
+        }
+    }
+    ""
+}
+
+/// The report itself, without the tag that opencode puts around it for the model.
+priv fn report(text: str) -> str {
+    let inner = text.trim()
+    let end = "</background-result>"
+    if !inner.starts_with("<background-result") { return inner.clone() }
+    let bytes: [u8] = inner
+    let from = 0u64
+    while from < bytes.len && bytes[from] != '>' { from += 1 }
+    let to = if inner.ends_with(end) { inner.len - end.len } else { inner.len }
+    if from + 1 > to { return "" }
+    inner[from + 1..to].trim().clone()
+}
+
+/// A list of anything under "data". What is no JSON holds nothing.
+priv fn read_all<T>(text: str, read: |std.json.DocNode| -> Option<T>) -> Vec<T> {
+    let found: Vec<T> = []
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return found }
+    if doc.root().get("data") is .Some(data) {
+        let all = data.elems()
+        while all.next(data) is .Some(n) { if read(n) is .Some(x) { found.push(move x) } }
+    }
+    found
+}
+
+priv fn read_question(n: std.json.DocNode) -> Option<talk.Question> {
+    let parts: Vec<str> = []
+    if n.get("resources") is .Some(list) {
+        let all = list.elems()
+        while all.next(list) is .Some(x) { parts.push(x.as_str() ?? "") }
+    }
+    let q = talk.Question { id: word(n, "id"), session: word(n, "sessionID"), action: word(n, "action"), about: std.text.join(parts, ", ") }
+    if q.id == "" || q.session == "" { .None } else { .Some(q) }
+}
+
+/// A session under the main one is a helper.
+priv fn read_helper(n: std.json.DocNode) -> Option<talk.Helper> {
+    let since = match n.get("time") { .Some(t) => match t.get("created") { .Some(c) => c.as_i64() ?? 0, .None => 0 }, .None => 0 }
+    let h = talk.Helper { id: word(n, "id"), title: word(n, "title"), since }
+    if h.id == "" { .None } else { .Some(h) }
+}

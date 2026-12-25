@@ -1,0 +1,166 @@
+/// The text of one page while somebody writes: caret, selection, undo and what a line means.
+/// Plain Markdown, so the file can be read without this program (docs/spec.md, "0.1", storage).
+/// Knows nothing of windows, letters or files. Tests: page_tests.blood.
+///
+/// Why not `ui.SharedDocument`: on Windows the letters typed into `v.editor` do not reach it (tried on 2026-12-24
+/// with Blood 0.0.21: `edit_document` is called by nothing outside its own tests).
+namespace markdown
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Plain, Title, Section, Small, Bullet, Open, Done, Code }
+
+/// One change: at `at`, `gone` was replaced by `put`. Going back puts the caret where it was before.
+pub struct Change { at: u64, gone: str, put: str, caret: u64 }
+
+/// `caret` and `anchor` are places between two letters, counted in bytes; between them is the selection.
+pub struct Page {
+    text: str = ""
+    caret: u64 = 0
+    anchor: u64 = 0
+    past: Vec<Change> = []
+    future: Vec<Change> = []
+    /// Goes up with every change of the text.
+    changes: u64 = 0
+}
+
+/// What the line `line` is, and how many bytes at its start say so. Those bytes are drawn as a box, a dot or a size,
+/// never as letters, and the caret never stands inside them. `Code` depends on the lines before: the editor finds it.
+pub fn kind_of(line: str) -> (Kind, u64) {
+    if line.starts_with("- [ ] ") { return (Kind.Open, 6) }
+    if line.starts_with("- [x] ") || line.starts_with("- [X] ") { return (Kind.Done, 6) }
+    if line.starts_with("- ") { return (Kind.Bullet, 2) }
+    if line.starts_with("# ") { return (Kind.Title, 2) }
+    if line.starts_with("## ") { return (Kind.Section, 3) }
+    if line.starts_with("### ") { return (Kind.Small, 4) }
+    (Kind.Plain, 0)
+}
+
+priv fn breaks(text: [u8], at: u64) -> bool { text[at] == 10 }
+
+/// Start and end of the line that `at` stands in, without its line break.
+pub fn Page.line(p: Page, at: u64) -> (u64, u64) {
+    let from = at
+    while from > 0 && !breaks(p.text, from - 1) { from -= 1 }
+    let to = at
+    while to < p.text.len && !breaks(p.text, to) { to += 1 }
+    (from, to)
+}
+
+/// The first place in the line of `at` where the caret may stand: behind its mark.
+priv fn Page.begin(p: Page, at: u64) -> u64 {
+    let (from, to) = p.line(at)
+    let (_, mark) = kind_of(p.text[from..to])
+    from + mark
+}
+
+pub fn Page.first(p: Page) -> u64 { std.num.min(p.caret, p.anchor) }
+pub fn Page.last(p: Page) -> u64 { std.num.max(p.caret, p.anchor) }
+/// The same page after another program changed its text: the caret stays where it was, as far as that place exists.
+pub fn Page.now(p: Page, move text: str) -> Page {
+    let bytes: [u8] = text
+    let caret = std.num.min(p.caret, text.len)
+    while caret > 0 && caret < bytes.len && bytes[caret] >= 128 && bytes[caret] < 192 { caret -= 1 }
+    Page { caret, anchor: caret, text }
+}
+
+pub fn Page.selected(p: Page) -> str { p.text[p.first()..p.last()].clone() }
+
+/// Puts the caret at `caret`. The selection runs from `anchor` to it.
+pub fn Page.put(mut p: Page, caret: u64, anchor: u64) {
+    p.caret = std.num.max(std.num.min(caret, p.text.len), p.begin(std.num.min(caret, p.text.len)))
+    p.anchor = std.num.max(std.num.min(anchor, p.text.len), p.begin(std.num.min(anchor, p.text.len)))
+}
+
+/// The place one letter, word or line further. Goes on in the next line at the end of one.
+pub fn Page.next(p: Page, at: u64, right: bool, unit: ui.CaretUnit) -> u64 {
+    let (from, to) = p.line(at)
+    let start = p.begin(at)
+    if right && at >= to { return if to < p.text.len { p.begin(to + 1) } else { to } }
+    if !right && at <= start { return if from > 0 { from - 1 } else { start } }
+    std.num.max(start, start + ui.edit_step(p.text, start, to - start, at - start, right, unit))
+}
+
+/// Every change goes through here, so every change can be undone.
+priv fn Page.replace(mut p: Page, from: u64, to: u64, put: str) {
+    let change = Change { at: from, gone: p.text[from..to].clone(), put: put.clone(), caret: p.caret }
+    p.text = "${p.text[0..from]}${put}${p.text[to..p.text.len]}"
+    p.changes += 1
+    let at = from + put.len
+    p.caret = at
+    p.anchor = at
+    p.future = []
+    // Letters typed one after the other are one step back, up to the end of a word.
+    let n = p.past.len()
+    if n > 0 && change.gone == "" && change.put != " " && change.put != "\n" {
+        let before = p.past[n - 1].clone()
+        if before.gone == "" && !before.put.ends_with(" ") && !before.put.ends_with("\n") && before.at + before.put.len == from {
+            p.past[n - 1] = Change { at: before.at, gone: "", put: "${before.put}${change.put}", caret: before.caret }
+            return
+        }
+    }
+    p.past.push(move change)
+}
+
+/// Text from the keyboard or the clipboard takes the place of the selection.
+pub fn Page.write(mut p: Page, text: str) {
+    let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+    if clean == "" && p.caret == p.anchor { return }
+    let from = p.first()
+    let to = p.last()
+    p.replace(from, to, clean)
+    p.put(p.caret, p.caret)
+}
+
+/// A new line. A list goes on by itself; Enter on an empty point ends the list.
+pub fn Page.enter(mut p: Page) {
+    let (from, to) = p.line(p.caret)
+    let (kind, mark) = kind_of(p.text[from..to])
+    let listed = kind == Kind.Bullet || kind == Kind.Open || kind == Kind.Done
+    if listed && p.caret == p.anchor && to == from + mark {
+        p.replace(from, to, "")
+    } else if listed {
+        p.write(if kind == Kind.Bullet { "\n- " } else { "\n- [ ] " })
+    } else {
+        p.write("\n")
+    }
+}
+
+/// Backspace and Delete. At the start of a line, Backspace first takes the box, dot or size away.
+pub fn Page.erase(mut p: Page, right: bool, unit: ui.CaretUnit) {
+    if p.caret != p.anchor { p.write(""); return }
+    let (from, _) = p.line(p.caret)
+    if !right && p.caret == p.begin(p.caret) && p.caret > from {
+        p.replace(from, p.caret, "")
+        return
+    }
+    let to = p.next(p.caret, right, unit)
+    let low = std.num.min(p.caret, to)
+    let high = std.num.max(p.caret, to)
+    if low < high { p.replace(low, high, ""); p.put(p.caret, p.caret) }
+}
+
+/// Ticks the box in the line that starts at `from`, or clears it. The caret stays where it is.
+pub fn Page.tick(mut p: Page, from: u64) {
+    let (start, to) = p.line(from)
+    let (kind, _) = kind_of(p.text[start..to])
+    if kind != Kind.Open && kind != Kind.Done { return }
+    let caret = p.caret
+    p.replace(start + 3, start + 4, if kind == Kind.Open { "x" } else { " " })
+    p.put(caret, caret)
+}
+
+pub fn Page.undo(mut p: Page) {
+    let c = try { p.past.pop()? } catch { std.NotFound { .. } => return }
+    p.text = "${p.text[0..c.at]}${c.gone}${p.text[c.at + c.put.len..p.text.len]}"
+    p.changes += 1
+    p.put(c.caret, c.caret)
+    p.future.push(move c)
+}
+
+pub fn Page.redo(mut p: Page) {
+    let c = try { p.future.pop()? } catch { std.NotFound { .. } => return }
+    p.text = "${p.text[0..c.at]}${c.put}${p.text[c.at + c.gone.len..p.text.len]}"
+    p.changes += 1
+    p.put(c.at + c.put.len, c.at + c.put.len)
+    p.past.push(move c)
+}

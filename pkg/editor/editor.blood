@@ -1,0 +1,289 @@
+/// The area a page is written in: draws the rows that can be seen, and turns keys and the mouse into strokes on the
+/// page. The place around it keeps a `State`, draws it with `draw`, gives its messages to `State.on`, and does what
+/// comes out of that. Tests: editor_tests.blood.
+namespace editor
+
+/// What somebody did to the page. `Put` carries the height the caret wants to keep while it goes up and down.
+pub enum Stroke {
+    Put { caret: u64, anchor: u64, goal: f32 }
+    Hold { caret: u64, anchor: u64 }
+    Drop
+    Write { text: str }
+    Enter
+    Erase { right: bool, unit: ui.CaretUnit }
+    Tick { line: u64 }
+    Copy
+    Cut
+    Paste
+    Undo
+    Redo
+    Scroll
+}
+
+pub enum Msg {
+    /// Something was done while the page was scrolled to `top`.
+    Page { top: f32, stroke: Stroke }
+    /// The keyboard came here, or left.
+    Keys(bool)
+    /// A click on a link or a tag. `address` is what stands in the text.
+    Link { address: str }
+    Tag { name: str }
+    /// A click on the words behind a box to tick, see `Boxes`.
+    Box { title: str, known: bool }
+    /// Enter in a field.
+    Send
+}
+
+/// What only the place around can do.
+pub enum Out {
+    Copy { text: str }
+    /// Answered with `State.write`, when the clipboard was read.
+    Paste
+    Link { address: str }
+    Tag { name: str }
+    Box { title: str, known: bool }
+    Send
+}
+
+/// The words behind a box to tick: `there` when its text is one of `known`, and `make` in the line of the caret when
+/// it is not.
+pub struct Boxes { known: Vec<str>, there: str, make: str }
+
+/// The page together with how it is looked at.
+pub struct State {
+    page: markdown.Page = markdown.Page {}
+    /// How much of the page is scrolled away above the window.
+    top: f32 = 0.0
+    /// The caret has to be in sight: true after everything but scrolling.
+    follow: bool = true
+    /// The mouse button is down and pulls the selection.
+    held: bool = false
+    goal: f32 = -1.0
+    /// The keyboard writes here.
+    keys: bool = false
+    /// A field and not a page: Enter sends, Shift+Enter makes a new line.
+    field: bool = false
+}
+
+pub const WIDE: f32 = 640.0
+priv const AIR: f32 = 24.0   // kept free above and below the caret
+
+/// A page with the caret at its end.
+pub fn State.of(move text: str) -> State { State { page: markdown.Page { caret: text.len, anchor: text.len, text } } }
+
+pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
+    match move msg {
+        .Page { top, stroke } => {
+            // Cutting takes the words away, so they are kept first.
+            let out: Option<Out> = match stroke { .Copy => .Some(.Copy { text: s.page.selected() }), .Cut => .Some(.Copy { text: s.page.selected() }), .Paste => .Some(.Paste), _ => .None }
+            s.stroke(stroke, top)
+            if out is .Some(.Copy { text }) && text == "" { .None } else { out }
+        }
+        .Keys(here) => { s.keys = here; .None }
+        .Link { address } => .Some(.Link { address })
+        .Tag { name } => .Some(.Tag { name })
+        .Box { title, known } => .Some(.Box { title, known })
+        .Send => .Some(.Send)
+    }
+}
+
+/// Puts words at the caret, like those of the clipboard.
+pub fn State.write(mut s: State, move text: str) { s.stroke(.Write { text }, s.top) }
+
+priv fn State.stroke(mut s: State, stroke: Stroke, top: f32) {
+    s.top = top
+    s.follow = !(stroke is .Scroll) && !(stroke is .Tick { line: _ })
+    if !(stroke is .Scroll) { s.goal = -1.0 }
+    match stroke {
+        .Put { caret, anchor, goal } => { s.page.put(caret, anchor); s.goal = goal }
+        .Hold { caret, anchor } => { s.page.put(caret, anchor); s.held = true }
+        .Drop => s.held = false
+        .Write { text } => s.page.write(text)
+        .Enter => s.page.enter()
+        .Erase { right, unit } => s.page.erase(right, unit)
+        .Tick { line } => s.page.tick(line)
+        .Undo => s.page.undo()
+        .Redo => s.page.redo()
+        .Cut => s.page.write("")
+        _ => {}
+    }
+}
+
+/// The part that takes the keys, below the key that `draw` was given.
+pub fn keys_id(at: ui.Id) -> ui.Id { at.child("rows") }
+
+/// Draws the page into a part of the window with the height `tall`. Its lines are `wide` at most; `hint` stands in an
+/// empty one.
+pub fn draw<M>(mut v: ui.View<M>, key: str, s: State, tall: f32, wrap: |move Msg| -> M, wide: f32 = WIDE, hint: str = "Write here", boxes: Option<Boxes> = .None) {
+    v.scope(key, |move m: Msg| -> M { wrap(move m) }) { mut v => sheet(mut v, s, tall, wide, hint, boxes) }
+}
+
+priv fn sheet(mut v: ui.View<Msg>, w: State, tall: f32, wide: f32, hint: str, boxes: Option<Boxes>) {
+    let text = w.page.text
+    let sheet = if w.keys { Sheet.of(mut v, text, wide, false, w.page.first(), w.page.last()) } else { Sheet.of(mut v, text, wide, false) }
+    let at = sheet.row_of(w.page.caret)
+    let top = seen(sheet, w, at, tall)
+    let first = sheet.row_at(top)
+    let end = sheet.row_at(top + tall) + 1
+    v.col("rows", ui.Box { h: .Fixed(tall), align: .Center }) { mut v =>
+        v.list("in", ui.Box { w: .Fixed(wide), h: .Fill }, ui.ListAt { first, end, anchor: first, top: sheet.rows[first].y - top, sticky: .None, count: sheet.rows.len() }) { mut v =>
+            for ix in first..end { row(mut v, w, sheet, ix, at, top, wide, hint, boxes) }
+        }
+    }
+    v.on_input() { move e => answer(w, sheet, at, top, tall, wide, move e) }
+}
+
+/// How far the page is scrolled, after the caret was brought into sight and the ends of the page were respected.
+priv fn seen(s: Sheet, w: State, at: u64, tall: f32) -> f32 {
+    // A page can be scrolled until its last line stands in the middle. The field of the chat ends with its text.
+    let most = std.num.max(s.high + (if w.field { 0.0 } else { tall / 2.0 }) - tall, 0.0)
+    let r = s.rows[at]
+    let top = w.top
+    if w.follow {
+        if r.y - AIR < top { top = r.y - AIR }
+        if r.y + r.h + AIR > top + tall { top = r.y + r.h + AIR - tall }
+    }
+    std.num.max(std.num.min(top, most), 0.0)
+}
+
+priv fn row(mut v: ui.View<Msg>, w: State, s: Sheet, ix: u64, at: u64, top: f32, wide: f32, hint: str, boxes: Option<Boxes>) {
+    let p = w.page
+    let r = s.rows[ix]
+    let f = face_of(r.kind)
+    let above = r.h - f.row
+    v.stack_at("row", ix, ui.Box { w: .Fixed(wide), h: .Fixed(r.h) }) { mut v =>
+        if r.kind == markdown.Kind.Code { look.bar_at(mut v, "code", 0.0, 0.0, wide, r.h, look.raised()) }
+        let from = std.num.max(p.first(), r.from)
+        let to = std.num.min(p.last(), r.to)
+        // A selected line break shows as a small piece behind the text.
+        let through = p.first() <= r.to && p.last() > r.to
+        if from < to || through {
+            let a = s.drawn_x(mut v, p.text, ix, std.num.min(from, r.to))
+            let b = s.drawn_x(mut v, p.text, ix, std.num.max(to, r.from)) + (if through { 6.0 } else { 0.0 })
+            look.bar_at(mut v, "chosen", f.inset + a, above, b - a, f.row, look.accent().with_alpha(0.32))
+        }
+        v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.row("mark", ui.Box { w: .Fixed(f.inset), align: .Center }) { mut v => if r.first { mark(mut v, r, top) } }
+            let color = if r.kind == markdown.Kind.Done { look.quiet() } else { look.ink() }
+            row_words(mut v, s, p.text, ix, color)
+            let ends = ix + 1 >= s.rows.len() || s.rows[ix + 1].line != r.line
+            if ends && (r.kind == markdown.Kind.Open || r.kind == markdown.Kind.Done) && boxes is .Some(b) { box_words(mut v, p.text[r.line + 6..r.to], ix == at, b) }
+            if p.text == "" { look.say(mut v, "hint", hint, look.TEXT, ui.FACE_REGULAR, if w.field { look.quiet() } else { look.line() }) }
+        }
+        if ix == at && w.keys {
+            let x = s.drawn_x(mut v, p.text, ix, p.caret)
+            look.bar_at(mut v, "caret", f.inset + x - 1.0, above + (f.row - f.size * 1.3) / 2.0, 2.0, f.size * 1.3, look.accent())
+        }
+    }
+}
+
+/// Behind a box: that its text is known elsewhere, or, while the caret is in the line, a way to make it known.
+priv fn box_words(mut v: ui.View<Msg>, line: str, here: bool, b: Boxes) {
+    let title = line.trim().clone()
+    let known = b.known.contains(title)
+    if title == "" || !known && !here { return }
+    v.row("link", ui.Box { w: .Hug, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.on_click(.Box { title, known })
+        look.say(mut v, "t", if known { b.there } else { b.make }, look.SMALL, ui.FACE_REGULAR, look.accent())
+    }
+}
+
+/// The dot of a list, or a box to tick.
+priv fn mark(mut v: ui.View<Msg>, r: Row, top: f32) {
+    if r.kind == markdown.Kind.Bullet { look.say(mut v, "dot", " •", look.TEXT, ui.FACE_REGULAR, look.quiet()); return }
+    if r.kind != markdown.Kind.Open && r.kind != markdown.Kind.Done { return }
+    let done = r.kind == markdown.Kind.Done
+    let empty = ui.Style { radius: 4.0, border_w: 1.0, border: .Some(look.quiet()), hover_border: .Some(look.accent()) }
+    let style = v.style(if done { ui.Style { radius: 4.0, bg: .Some(look.accent()) } } else { empty })
+    v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style }) { mut v =>
+        v.on_click(.Page { top, stroke: .Tick { line: r.line } })
+        if done { look.icon(mut v, "i", "checkmark", 12.0, look.page()) }
+    }
+}
+
+/// What a key or the mouse means here.
+priv fn answer(w: State, s: Sheet, at: u64, top: f32, tall: f32, wide: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let p = w.page
+    let left = (e.rect.w - wide) / 2.0
+    match e.kind {
+        .Down { button, clicks } => {
+            if button != ui.Button.Left { return .Pass }
+            let place = spot(p, s, e.x - left, e.y + top)
+            if clicks == 2 {
+                let (from, to) = p.line(place)
+                let (a, b) = ui.edit_run(p.text, from, to - from, place - from)
+                return go(top, .Put { caret: from + b, anchor: from + a, goal: -1.0 })
+            }
+            if clicks > 2 {
+                let (from, to) = p.line(place)
+                return go(top, .Put { caret: to, anchor: from, goal: -1.0 })
+            }
+            go(top, .Hold { caret: place, anchor: if e.mods.shift { p.anchor } else { place } })
+        }
+        .Move => if w.held { go(top, .Hold { caret: spot(p, s, e.x - left, e.y + top), anchor: p.anchor }) } else { .Pass }
+        .Focus => .Send(.Keys(true))
+        .Blur => .Send(.Keys(false))
+        .Up { button: _ } => go(top, .Drop)
+        .Cancel => go(top, .Drop)
+        .Wheel { dx: _, dy, precise: _ } => go(top + dy, .Scroll)
+        .Text { text } => if printable(text) { go(top, .Write { text: text.clone() }) } else { .Pass }
+        .Key { key, repeat: _ } => pressed(w, s, at, top, tall, key, e.mods)
+        _ => .Pass
+    }
+}
+
+priv fn go(top: f32, move stroke: Stroke) -> ui.Reply<Msg> { .Send(.Page { top, stroke: move stroke }) }
+
+/// Control letters also come as text; they are handled as keys.
+priv fn printable(text: [u8]) -> bool { text.len > 0 && text[0] >= 32 && text[0] != 127 }
+
+priv fn spot(p: markdown.Page, s: Sheet, x: f32, y: f32) -> u64 {
+    let row = s.row_at(y)
+    s.place(p.text, row, x - face_of(s.rows[row].kind).inset)
+}
+
+priv fn pressed(w: State, s: Sheet, at: u64, top: f32, tall: f32, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    let p = w.page
+    let rows = (tall / 24.0).to_i64() - 2
+    match key {
+        .Enter => return if w.field && !mods.shift { .Send(.Send) } else { go(top, .Enter) }
+        .Space => if !mods.cmd && !mods.opt { return go(top, .Write { text: " " }) }
+        .Up => return rise(w, s, at, top, -1, mods.shift)
+        .Down => return rise(w, s, at, top, 1, mods.shift)
+        .PageUp => return rise(w, s, at, top, -rows, mods.shift)
+        .PageDown => return rise(w, s, at, top, rows, mods.shift)
+        .Home => if mods.cmd { return jump(w, top, 0, mods.shift) }
+        .End => if mods.cmd { return jump(w, top, p.text.len, mods.shift) }
+        _ => {}
+    }
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => {
+            // Without Shift, an arrow first closes the selection at its own end.
+            if p.caret != p.anchor && !extend && unit == ui.CaretUnit.Grapheme { return jump(w, top, if right { p.last() } else { p.first() }, false) }
+            let r = s.rows[at]
+            let to = if unit != ui.CaretUnit.Line { p.next(p.caret, right, unit) } else if right { s.place(p.text, at, 1_000_000.0) } else { r.from }
+            jump(w, top, to, extend)
+        }
+        .Delete { unit, right } => go(top, .Erase { right, unit })
+        .SelectAll => go(top, .Put { caret: p.text.len, anchor: 0, goal: -1.0 })
+        .Copy => go(top, .Copy)
+        .Cut => go(top, .Cut)
+        .Paste => go(top, .Paste)
+        .Undo => go(top, .Undo)
+        .Redo => go(top, .Redo)
+        .Pass => .Pass
+    }
+}
+
+priv fn jump(w: State, top: f32, to: u64, extend: bool) -> ui.Reply<Msg> {
+    go(top, .Put { caret: to, anchor: if extend { w.page.anchor } else { to }, goal: -1.0 })
+}
+
+/// Up and down by rows. The caret comes back to its old height after a short row.
+priv fn rise(w: State, s: Sheet, at: u64, top: f32, by: i64, extend: bool) -> ui.Reply<Msg> {
+    let p = w.page
+    let x = if w.goal >= 0.0 { w.goal } else { face_of(s.rows[at].kind).inset + s.x_of(p.text, at, p.caret) }
+    let row = std.num.clamp(at.to_i64() + by, 0, s.rows.len().to_i64() - 1).to_u64()
+    let to = if row == at { if by < 0 { s.rows[at].from } else { s.rows[at].to } } else { s.place(p.text, row, x - face_of(s.rows[row].kind).inset) }
+    go(top, .Put { caret: to, anchor: if extend { p.anchor } else { to }, goal: x })
+}

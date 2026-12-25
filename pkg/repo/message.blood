@@ -1,0 +1,157 @@
+/// What a commit says about itself: its title, the branches of a merge, and the issues it names.
+/// Tests: message_tests.blood.
+namespace repo
+
+priv fn first_line(text: str) -> str { for line in text.lines() { return line.trim().clone() }; "" }
+
+/// The first line of the body, without the lines git and its hosts add by themselves.
+priv fn second_line(text: str) -> str {
+    let first = true
+    for line in text.lines() {
+        if first { first = false; continue }
+        let t = line.trim()
+        if t == "" { continue }
+        if t.starts_with("#") || t.starts_with("Conflicts:") || t.starts_with("See merge request") || t.starts_with("Merge in ") || t.starts_with("Approved-by:") { return "" }
+        return t.clone()
+    }
+    ""
+}
+
+/// "refs/remotes/origin/feature/x" is the branch "feature/x".
+pub fn after_remote(full: str) -> str {
+    let rest = full[13..full.len]
+    let cut = std.text.find_byte_in(rest, 0, rest.len, '/')
+    if cut < rest.len { rest[cut + 1..rest.len].clone() } else { rest.clone() }
+}
+
+/// What stands between `open` and the next `close`.
+pub fn between(text: str, open: str, close: str) -> str {
+    let a = std.text.find(text, open) ?? text.len
+    if a >= text.len { return "" }
+    let rest = text[a + open.len..text.len]
+    let b = std.text.find(rest, close) ?? rest.len
+    rest[0..b].clone()
+}
+
+/// The branch a merge came from and the one it went into, as far as its message says: the sentences of git itself,
+/// GitHub, Bitbucket and GitLab.
+pub fn Commit.branches(c: Commit) -> (str, str) {
+    let line = first_line(c.text)
+    if line.starts_with("Merge pull request #") {
+        let from = between(line, " from ", " ")
+        let cut = std.text.find_byte_in(from, 0, from.len, '/')
+        return (if cut < from.len { from[cut + 1..from.len].clone() } else { from }, "")
+    }
+    if line.starts_with("Merged in ") { return (between(line, "Merged in ", " "), "") }
+    if line.starts_with("Pull request #") { return (between(c.text, " from ", " "), "") }
+    let far = line.starts_with("Merge remote-tracking branch '")
+    if !far && !line.starts_with("Merge branch '") { return ("", "") }
+    let from = between(line, "'", "'")
+    if far { from = after_remote("refs/remotes/${from}") }
+    let into = between(line, " into ", " ").replace("'", "")
+    // "Merge branch 'main' of https://..." is what `git pull` writes.
+    (from.clone(), if into == "" && line.contains("' of ") { from } else { into })
+}
+
+/// What a commit is about, in the words of its author.
+pub fn Commit.title(c: Commit) -> str {
+    let line = first_line(c.text)
+    if c.parents.len() > 1 {
+        let (from, _) = c.branches()
+        let body = second_line(c.text)
+        if line.starts_with("Pull request #") || line.starts_with("Merged PR ") { line = between(line, ": ", "\n") }
+        else if from != "" { line = if body != "" { body } else { from } }
+    }
+    clean_title(line)
+}
+
+/// Without "feat(login):", "[ABC-12]" in front and "(#34)" at the end. When nothing else is left, the line stays.
+priv fn clean_title(line: str) -> str {
+    let t = line.trim().clone()
+    loop {
+        let rest = after_prefix(t)
+        if rest == "" { break }
+        t = rest
+    }
+    let open = std.text.rfind(t, " (#") ?? t.len
+    if open < t.len && t.ends_with(")") && to_number(t[open + 3..t.len - 1]) > 0 { t = t[0..open].trim().clone() }
+    if t == "" { return if line.trim() == "" { "Without a message" } else { line.trim().clone() } }
+    let c = std.text.decode_char(t, 0)
+    "${t[0..c.len].upper()}${t[c.len..t.len]}"
+}
+
+/// The line behind its first prefix, or nothing when it has none.
+priv fn after_prefix(t: str) -> str {
+    let end = std.text.find(t, ":") ?? t.len
+    if end < t.len {
+        let word = t[0..end]
+        let open = std.text.find(word, "(") ?? word.len
+        let kind = word[0..open].clone().replace("!", "")
+        if one_of(["feat", "feature", "fix", "bugfix", "hotfix", "docs", "style", "refactor", "perf", "test", "tests", "build", "ci", "chore", "revert", "wip"], kind) && (open == word.len || word.ends_with(")") || word.ends_with(")!")) {
+            return t[end + 1..t.len].trim().clone()
+        }
+    }
+    for key in keys_in(t) {
+        for front in ["[${key}]", key.clone()] {
+            if key[0..1] != "#" && t.starts_with(front) {
+                let rest = t[front.len..t.len].trim()
+                return (if rest.starts_with(":") || rest.starts_with("-") { rest[1..rest.len].trim() } else { rest }).clone()
+            }
+        }
+    }
+    ""
+}
+
+/// The issues a commit names: in its first line, in the branch of a merge, and in lines like "Fixes #12".
+/// The number of a pull request is no issue: every project counts its own.
+pub fn Commit.keys(c: Commit) -> Vec<str> {
+    let line = first_line(c.text)
+    let (from, _) = c.branches()
+    let places: Vec<str> = [from]
+    if line.starts_with("Merge pull request #") || line.starts_with("Merged in ") { places.push(second_line(c.text)) }
+    else if line.starts_with("Pull request #") || line.starts_with("Merged PR ") { places.push(between(line, ": ", "\n")) }
+    // GitHub writes "(#34)" behind the title when it squashes a pull request, and signs that commit itself.
+    else if c.mail == "noreply@github.com" && line.ends_with(")") { places.push(line[0..std.text.rfind(line, "(#") ?? line.len].clone()) }
+    else { places.push(line) }
+    let first = true
+    for l in c.text.lines() {
+        if first { first = false; continue }
+        let word = first_word(l.trim())
+        if one_of(["close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved", "ref", "refs", "issue", "ticket", "jira"], word) { places.push(l.clone()) }
+    }
+    let keys: Vec<str> = []
+    for text in places { for key in keys_in(text) { if !keys.contains(key) { keys.push(key.clone()) } } }
+    keys
+}
+
+priv fn first_word(line: str) -> str {
+    let bytes: [u8] = line
+    let end = 0u64
+    while end < bytes.len && std.text.is_ascii_alpha(bytes[end]) { end += 1 }
+    line[0..end].lower()
+}
+
+/// "ABC-123" and "#12", but not "UTF-8" and others that are names of standards.
+priv fn keys_in(text: str) -> Vec<str> {
+    let b: [u8] = text
+    let keys: Vec<str> = []
+    let at = 0u64
+    while at < b.len {
+        let from = at
+        let hash = b[at] == '#'
+        if hash { at += 1 } else {
+            while at < b.len && ((b[at] >= 'A' && b[at] <= 'Z') || (at > from && ((b[at] >= '0' && b[at] <= '9') || b[at] == '_'))) { at += 1 }
+            if at < from + 2 || at >= b.len || b[at] != '-' { at = std.num.max(at, from + 1); continue }
+            at += 1
+        }
+        let digits = at
+        while at < b.len && b[at] >= '0' && b[at] <= '9' { at += 1 }
+        let joined = from > 0 && (std.text.is_ascii_alnum(b[from - 1]) || b[from - 1] == '&' || (hash && b[from - 1] == '/'))
+        let goes_on = at < b.len && (std.text.is_ascii_alnum(b[at]) || (at + 1 < b.len && (b[at] == '-' || b[at] == '.') && b[at + 1] >= '0' && b[at + 1] <= '9'))
+        if at == digits || joined || goes_on { continue }
+        if !hash && one_of(["UTF", "SHA", "ISO", "RFC", "CVE", "MD", "AES", "TLS", "JDK", "ES", "HTTP", "WCAG", "PR"], text[from..digits - 1]) { continue }
+        let key = text[from..at].clone()
+        if !keys.contains(key) { keys.push(key) }
+    }
+    keys
+}

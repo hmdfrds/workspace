@@ -1,0 +1,157 @@
+/// The one conversation with the AI, as data: who said what, what the AI and its helpers do, what they ask, and how all
+/// of that changes with what opencode tells. `pkg/opencode` brings it, `pkg/chat` shows it.
+///
+/// It is not in `opencode`, because Blood lets nobody without rights stand on a package that has some
+/// (`pkg_cap_check_edge`, compiler/drive_core/workspace/authority.blood:19, tag v0.0.21), and the chat has none.
+/// Tests: talk_tests.blood.
+namespace talk
+
+/// Who said it. A helper is named by its piece of work. `Note` is a line of the program between two answers.
+@derive(Eq)
+pub enum Who { Me, Ai, Helper { name: str }, Note }
+
+@derive(Copy, Eq)
+pub enum StepState { Running, Done, Failed }
+
+/// A piece of an answer: words, or something the AI did.
+@derive(Eq)
+pub enum Bit {
+    Words { text: str }
+    Step { tool: str, about: str, state: StepState }
+}
+
+pub struct Said {
+    id: str
+    who: Who
+    bits: Vec<Bit> = []
+    /// Still being written.
+    open: bool = false
+    trouble: str = ""
+}
+
+/// What was said, without the steps.
+pub fn Said.words(said: Said) -> str {
+    let parts: Vec<str> = []
+    for bit in said.bits { if bit is .Words { text } { parts.push(text.trim().clone()) } }
+    std.text.join(parts, "\n\n")
+}
+
+/// A helper that is at work.
+pub struct Helper { id: str, title: str, since: i64 }
+
+/// Something the AI may only do with a yes. `action` is opencode's name for it.
+pub struct Question { id: str, session: str, action: str, about: str }
+
+pub fn Question.wish(q: Question) -> str {
+    if q.action == "edit" { return "The AI wants to write ${q.about}" }
+    if q.action == "shell" { return "The AI wants to run ${q.about}" }
+    "The AI wants to use ${q.action}: ${q.about}"
+}
+
+/// Where the server is, and what opens it.
+pub struct Door { url: str, password: str }
+
+/// Something to do on the server for the person at the screen.
+pub enum Ask {
+    Say { id: str, text: str }
+    Stop
+    Reply { session: str, question: str, yes: bool }
+    /// Messages before this mark.
+    Older { mark: str }
+}
+
+/// Slow work, done by `opencode.do_job`.
+pub enum Job {
+    /// Stays with opencode until the window closes, and so keeps one worker for itself. The AI starts to look in `folder`.
+    Follow { folder: str, chat: str }
+    Ask { door: Door, chat: str, what: Ask }
+}
+
+/// What opencode tells.
+pub enum Told {
+    Ready { door: Door, said: Vec<Said>, mark: str }
+    Down { why: str }
+    More { id: str, text: str }
+    One { said: Said }
+    Before { said: Vec<Said>, mark: str }
+    Round { busy: bool, helpers: Vec<Helper>, questions: Vec<Question> }
+    Failed { what: Ask, why: str }
+}
+
+@derive(Copy, Eq)
+pub enum Link { Off, Joining, Ready, Down }
+
+pub struct State {
+    /// The id of the conversation in opencode. Empty: the person has not connected it yet, and nothing was started.
+    chat: str = ""
+    link: Link = Link.Off
+    /// What went wrong last.
+    why: str = ""
+    door: Option<Door> = .None
+    said: Vec<Said> = []
+    /// The mark of the messages before the first one here, empty at the beginning of the conversation.
+    mark: str = ""
+    /// They were asked for, and are not here yet.
+    asked: bool = false
+    busy: bool = false
+    helpers: Vec<Helper> = []
+    questions: Vec<Question> = []
+}
+
+/// Takes in what opencode told.
+pub fn State.hear(mut s: State, move told: Told) {
+    match move told {
+        .Ready { door, said, mark } => {
+            s.door = .Some(door)
+            s.link = .Ready
+            s.why = ""
+            s.said = said
+            s.mark = mark
+            s.asked = false
+        }
+        .Down { why } => {
+            s.link = .Down
+            s.why = why
+            s.busy = false
+            s.helpers = []
+            // They cannot be answered now, and may be gone when the connection is back.
+            s.questions = []
+        }
+        .More { id, text } => s.more(id, text)
+        .One { said } => s.put(move said)
+        .Before { said, mark } => {
+            let since = std.mem.replace(mut s.said, said)
+            for one in since { s.put(one.clone()) }
+            s.mark = mark
+            s.asked = false
+        }
+        .Round { busy, helpers, questions } => { s.busy = busy; s.helpers = helpers; s.questions = questions }
+        .Failed { what, why } => {
+            s.why = why
+            s.asked = false
+            if what is .Say { id, .. } { s.said.retain(|x| x.id != id) }
+        }
+    }
+}
+
+/// Puts a newer version of something said at its place, or at the end when it is new. The order is the one in which
+/// opencode tells it, not the time in the ids: the clocks of Windows and WSL can differ.
+pub fn State.put(mut s: State, move said: Said) {
+    for ix in 0..s.said.len() { if s.said[ix].id == said.id { s.said[ix] = move said; return } }
+    s.said.push(move said)
+}
+
+/// The next words of an answer that is being written.
+priv fn State.more(mut s: State, id: str, text: str) {
+    if s.said.find_index(|x| x.id == id) is .None { s.put(Said { id: id.clone(), who: .Ai, open: true }) }
+    let .Some(ix) = s.said.find_index(|x| x.id == id) else { return }
+    let last = s.said[ix].bits.len()
+    if last > 0 && s.said[ix].bits[last - 1] is .Words { text: before } { s.said[ix].bits[last - 1] = .Words { text: "${before}${text}" } }
+    else { s.said[ix].bits.push(.Words { text: text.clone() }) }
+}
+
+/// The job that asks this of the server. None before the first connection.
+pub fn State.ask(s: State, move what: Ask) -> Option<Job> {
+    let .Some(door) = s.door else { return .None }
+    .Some(.Ask { door: door.clone(), chat: s.chat.clone(), what })
+}

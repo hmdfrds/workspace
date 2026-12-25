@@ -1,0 +1,93 @@
+/// The program: opens the window, waits for keys and mouse, lets the areas do their work on the disk, and hands slow work
+/// to the workers. Tests: window_tests.blood for the answers, behind_tests.blood for the workers.
+///
+/// `WORKSPACE_FOLDER` names another folder than `Workspace` in the home folder. `WORKSPACE_PICTURE=map` draws that place
+/// with everything read, and answers to nothing: for `--headless-render`, whose own key presses must change nothing.
+namespace workspace
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let folder = std.sys.Env.var("WORKSPACE_FOLDER") ?? "${std.sys.home_dir() ?? "."}/Workspace"
+    let picture = std.sys.Env.var("WORKSPACE_PICTURE") ?? ""
+    let s = State.of(folder, today.day_at(std.sys.Clock.wall())?)
+    let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.outside() }
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let window = ui.Window.open(1440.0, 900.0, "Workspace", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !window.is_open() { return 2 }
+        defer window.close()
+        let scene = ui.Scene.new<Msg>(1440.0, 900.0)
+        s.today.wants.push(.Open { day: s.today.now })
+        s.look()
+        if picture == "" { s.chat.join(opencode.chat_id(folder)) }
+        let jobs = std.sync.Channel.new<Job>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        scope {
+            // Two: one long answer of git must not hold up the others.
+            let one = fork { work_behind(jobs, around, tell) }
+            let two = fork { work_behind(jobs, around, tell) }
+            // And one that stays with opencode.
+            let three = fork { work_behind(jobs, around, tell) }
+            if picture != "" { s.settle(named(picture), window.host_handle(), jobs, told) }
+            run(mut window, mut scene, mut s, jobs, told)
+            std.sync.Channel.close(jobs)
+            // Wakes the one that listens to opencode.
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+            std.tasks.Task.join_ok(move two)
+            std.tasks.Task.join_ok(move three)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move told)
+        s.keep_all()
+    }
+    0
+}
+
+/// Draw, wait for keys and mouse, do the waiting work, and again. `ui.run` would do without the third step, and its
+/// answers may not touch the disk.
+priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost } {
+    let events: Vec<ui.engine.HostEvent> = Vec.with_capacity(32)
+    for _ in 0..32 { events.push(ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }) }
+    let started = false
+    loop {
+        let kind = scene.step_host_with(s, mut window, draw)
+        let _ = window.present(mut scene, kind, scene.wants_frame())
+        if !started { started = true; ui.dispatch_with(mut scene, mut s, .Start, draw, on); continue }
+        if !window.poll_inputs_with(16, mut events, mut scene, mut s, ui.OutlineText {}, draw, on) { break }
+        while told.try_recv() is .Ok(msg) { ui.dispatch_with(mut scene, mut s, move msg, draw, on) }
+        if s.work(window.host_handle()) { scene.invalidate() }
+        s.hand_out() { move job => let _ = jobs.try_send(move job) }
+    }
+}
+
+/// For a picture: does all work and waits for all answers before the first drawing. Every job gives exactly one, and
+/// the chat, which gives many, is not joined.
+fn State.settle(mut s: State, place: Place, window: u64, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost } {
+    let open = 0u64
+    let waiting: Vec<Msg> = [.Go(place)]
+    loop {
+        while waiting.len() > 0 {
+            let now = std.mem.replace(mut waiting, [])
+            for msg in move now {
+                let cmds = on(mut s, move msg, ui.Cmds.new<Msg>())
+                for e in move cmds.items { match move e { .Send { msg } => waiting.push(move msg), _ => {} } }
+            }
+        }
+        // Nobody looked, so nothing counts as seen.
+        s.settings.wants = []
+        s.work(window)
+        s.hand_out() { move job => { let _ = jobs.try_send(move job); open += 1 } }
+        if open == 0 { break }
+        waiting.push(try { told.recv()? } catch { std.sync.ChannelClosed { .. } => break })
+        open -= 1
+    }
+    s.still = true
+}
+
+priv fn named(name: str) -> Place {
+    for pair in [("tasks", Place.Tasks), ("changes", Place.Changes), ("map", Place.Map), ("wiki", Place.Wiki), ("search", Place.Search), ("settings", Place.Settings)] {
+        if pair.0 == name { return pair.1 }
+    }
+    Place.Today
+}

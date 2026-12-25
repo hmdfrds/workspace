@@ -81,7 +81,6 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 | Choice | Why | What could still change it |
 |---|---|---|
-| Rust | "let's use rust to build this" | "if you already research and study, and you find better tools, you can use that". Nothing better found so far. |
-| gpui-fast draws the screen | *Proposed*, and Firda agreed: "whatever the winner. we take those. ofc you can go with gpui-fast if you eant". It is a fork of the toolkit Zed is built on, not the one Zed itself uses. It was the only one of five toolkits to pass every test on 2026-11-09, but those tests were made for another app and ran on a strong graphics card. | #11, #12. The code stays compatible with plain GPUI, and Rune is the *proposed* backup. |
+| Blood 0.0.21, and its own toolkit draws the screen | "can we write it with blood_lang", "use blood from the start" (2026-12). It replaces Rust and gpui-fast, which were chosen before. One language for the window, the files and the server, and a compiler that holds the borders between the parts (docs/STRUCTURE.md). | The language is young: the version is pinned, and what is missing is worked around in one place each. |
 | A window on Windows, a helper inside WSL | *Proposed.* Reading the DSpace UI's TypeScript files took 70 ms inside WSL and over 23 seconds from Windows, and Windows did not notice a file changed inside WSL (measured 2026-12-23). | #10, #13 |
 | Tavern keeps its own data | "no obsidian. this app should store it's own stuff" | How it is stored: #10, #17, #18 |

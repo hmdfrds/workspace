@@ -1,0 +1,108 @@
+/// The file `settings.json`. Fields this program does not know stay in it as they are, and a file that cannot be read is
+/// never written over. Tests: file_tests.blood.
+namespace settings
+
+priv fn path_in(folder: str) -> str { "${folder}/settings.json" }
+
+/// Takes in the file, which another program may have changed. When it cannot be used, what was known stays, and nothing is
+/// written over it.
+pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
+    let path = path_in(s.folder)
+    let text = try { if std.sys.Fs.exists(path)? { files.held(path)? } else { Option.Some("") } } catch { std.sys.IoError { path, .. } => { s.wrong = "settings.json could not be read: ${path}"; return } }
+    let .Some(raw) = text else { s.wrong = "settings.json is not plain text, and is left as it is: ${path}"; return }
+    s.take(raw)
+}
+
+priv fn State.take(mut s: State, raw: str) {
+    if raw == s.file && s.wrong == "" { return }
+    s.wrong = try { s.read(raw)?; "" } catch { std.json.Bad { .. } => "settings.json is not valid JSON, and is left as it is until somebody corrects it: ${path_in(s.folder)}" }
+}
+
+priv fn State.read(mut s: State, raw: str) fails { std.json.Bad } {
+    let json = object_of(raw)?
+    let doc = std.json.Doc.parse(json)?
+    s.file = raw.clone()
+    s.folders = []
+    if doc.root().get("projects") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(x) { if x.as_str() is .Some(folder) { s.folders.push(folder) } }
+    }
+    s.looked = seen_in(doc, "looked")
+    s.shown = seen_in(doc, "shown")
+}
+
+/// What stands in the file, when it is an object. An editor may put a mark in front of the text that JSON does not know.
+priv fn object_of(raw: str) -> str fails { std.json.Bad } {
+    let text = raw.replace("\u{feff}", "")
+    if text.trim() == "" { text = "{}" }
+    if !std.json.Doc.parse(text)?.root().is_object() { fail std.json.Bad { at: 0, field: .None, expected: "an object", found: .Other } }
+    text
+}
+
+priv fn seen_in(doc: std.json.Doc, name: str) -> repo.Seen {
+    let seen = repo.Seen {}
+    let .Some(node) = doc.root().get(name) else { return seen }
+    if node.get("at") is .Some(at) { seen.at = (std.time.parse_rfc3339(at.as_str() ?? "") ?? std.time.Timestamp { ns: 0 }).ns / 1_000_000_000 }
+    if node.get("tips") is .Some(tips) {
+        let it = tips.fields()
+        while it.next(tips) is .Some(f) { seen.tips.insert(f.key_str(), f.value.as_str() ?? "") }
+    }
+    seen
+}
+
+/// Writes the changes that are waiting. True when there were some, so that something else may be on the screen.
+pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
+    let wants = std.mem.replace(mut s.wants, [])
+    for edit in wants { s.keep(edit) }
+    wants.len() > 0
+}
+
+/// Makes one change in the file as it is now, so that what others wrote in it since stays.
+priv fn State.keep(mut s: State, edit: Edit) needs { std.sys.Fs } {
+    s.refresh()
+    if s.wrong != "" { return }
+    let next = try { edited(s.file, edit)? } catch { std.json.Bad { .. } => { s.wrong = "The settings could not be written"; return } }
+    let path = path_in(s.folder)
+    s.said = try { std.sys.Fs.make_dir_all(s.folder)?; look.Notice { note: files.aside_note(files.save(path, s.file, next)?) } } catch { std.sys.IoError { path, .. } => look.Notice { trouble: "The settings could not be saved: ${path}" } }
+    if s.said.trouble == "" { s.take(next) }
+}
+
+priv fn edited(raw: str, edit: Edit) -> str fails { std.json.Bad } {
+    let json = object_of(raw)?
+    let doc = std.json.Doc.parse(json)?
+    let root = doc.root()
+    let parts: Vec<str> = []
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        let key = f.key_str()
+        let ours = match edit { .Seen { .. } => key == "looked" || key == "shown", _ => key == "projects" }
+        if !ours { parts.push("${std.json.encode(key)}: ${as_written(f.value)}") }
+    }
+    match edit {
+        .Seen { looked, shown } => { parts.push("\"looked\": ${seen_text(looked)}"); parts.push("\"shown\": ${seen_text(shown)}") }
+        .Add { folder } => { let list = list_of(doc, ""); list.push(std.json.encode(folder)); parts.push("\"projects\": [${std.text.join(list, ", ")}]") }
+        .Remove { folder } => parts.push("\"projects\": [${std.text.join(list_of(doc, folder), ", ")}]")
+    }
+    "${std.json.format_pretty("{${std.text.join(parts, ", ")}}")?}\n"
+}
+
+/// The projects as they stand in the file, also those written in a way this program does not know.
+priv fn list_of(doc: std.json.Doc, without: str) -> Vec<str> {
+    let all: Vec<str> = []
+    if doc.root().get("projects") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(x) { if !(x.as_str() is .Some(folder) && folder == without) { all.push(as_written(x)) } }
+    }
+    all
+}
+
+/// With its numbers as somebody typed them.
+priv fn as_written(x: std.json.DocNode) -> str { std.text.from_utf8_lossy(x.raw_bytes()) }
+
+priv fn seen_text(seen: repo.Seen) -> str {
+    let tips: Vec<str> = []
+    let stores = seen.tips.keys()
+    stores.sort()
+    for store in stores { tips.push("${std.json.encode(store)}: ${std.json.encode(seen.tips.lookup(store) ?? "")}") }
+    "{\"at\": \"${std.time.format_rfc3339(std.time.Timestamp { ns: seen.at * 1_000_000_000 })}\", \"tips\": {${std.text.join(tips, ", ")}}}"
+}

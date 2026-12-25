@@ -1,0 +1,208 @@
+namespace wiki
+
+fn wiki_in(folder: str) -> State { State { folder: folder.clone(), here: true } }
+
+fn State.read(mut s: State) needs { std.sys.Fs } {
+    s.ask()
+    for job in std.mem.replace(mut s.jobs, []) { let _ = s.on(do_job(job), mut ui.Cmds.new<Msg>()) }
+}
+
+/// One wish, done at once.
+fn State.asked_for(mut s: State, move want: Want) needs { std.sys.Fs } { s.wants = [move want]; let _ = s.work() }
+
+fn State.type(mut s: State, text: str) { let _ = s.on(.Page(.Page { top: 0.0, stroke: .Write { text: text.clone() } }), mut ui.Cmds.new<Msg>()) }
+
+fn put_file(folder: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = "${folder}/Wiki/${path}"
+    std.sys.Fs.make_dir_all(file[0..std.text.rfind(file, "/") ?? 0])?
+    std.sys.Fs.write(file, std.bytes.of_str(text))?
+}
+
+test "unsaved words, an order changed outside and two quick moves all stay" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = wiki_in(dir.path())
+        put_file(s.folder, "SUMMARY.md", "# Summary\n\n- [A](a.md)\n- [B](b.md)\n- [C](c.md)\n")?
+        for name in ["a", "b", "c", "d"] { put_file(s.folder, "${name}.md", "# ${name}\n")? }
+        s.read()
+        assert shape(s.order) == "a b c d"
+        s.show("c.md")
+        s.type("My ")
+        // Another program adds a line and moves a page, and nobody here has seen it yet.
+        put_file(s.folder, "SUMMARY.md", "# Summary\n\n- [D](d.md)\n- [B](b.md)\n- [A](a.md)\nA line of somebody else.\n- [C](c.md)\n")?
+        s.asked_for(.Move { id: "c.md", step: .Up })
+        s.asked_for(.Move { id: "c.md", step: .Up })
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")? == "# Summary\n\n- [D](d.md)\n- [C](c.md)\n- [B](b.md)\n- [A](a.md)\nA line of somebody else.\n"
+        // The page is renamed while it moves: the file keeps its name, the list gets the new title.
+        s.keep_all()
+        s.read()
+        assert s.said.trouble == "" && s.said.note == ""
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/c.md")? == "# My c\n"
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")?.contains("- [My c](c.md)\n- [B]")
+        assert s.open == "c.md" && s.page.page.text == "# My c\n"
+    }
+}
+
+test "a new page gets its place, and two with one title get two files" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = wiki_in("${dir.path()}/new")
+        s.read()
+        for under in ["", "", "sign-in.md"] {
+            s.adding = true
+            s.asked_for(.New { under: under.clone(), title: "Sign in" })
+            // Enter pressed twice.
+            s.asked_for(.New { under: under.clone(), title: "Sign in" })
+        }
+        assert s.said.trouble == ""
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")? == "# Summary\n\n- [Sign in](sign-in.md)\n    - [Sign in](sign-in-3.md)\n- [Sign in](sign-in-2.md)\n"
+        assert s.open == "sign-in-3.md" && s.page.page.text == "# Sign in\n\n"
+        let again = wiki_in(s.folder)
+        again.read()
+        assert shape(again.order) == "sign-in(sign-in-3) sign-in-2"
+    }
+}
+
+test "a deleted page comes back to its place with its words, and the pages under it stay" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = wiki_in(dir.path())
+        put_file(s.folder, "SUMMARY.md", "- [A](a.md)\n    - [B](ui/b.md)\n        - [C](c.md)\n- [Gone](gone.md)\n")?
+        for name in ["a", "ui/b", "c"] { put_file(s.folder, "${name}.md", "# ${name}\n")? }
+        s.read()
+        s.show("ui/b.md")
+        s.type("New ")
+        s.asked_for(.Drop { id: "ui/b.md" })
+        assert shape(s.order) == "a(c) gone" && s.open == "c.md"
+        // Four spaces: with more, mdBook would take the line for code.
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")?.contains("- [A](a.md)\n    - [C](c.md)\n")
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/Deleted/ui/b.md")? == "# New ui/b\n"
+        s.asked_for(.Return)
+        s.read()
+        assert shape(s.order) == "a(ui/b(c)) gone" && s.open == "ui/b.md"
+        assert s.page.page.text == "# New ui/b\n"
+        // An entry without a file goes and comes too.
+        s.asked_for(.Drop { id: "gone.md" })
+        assert shape(s.order) == "a(ui/b(c))"
+        s.asked_for(.Return)
+        assert shape(s.order) == "a(ui/b(c)) gone" && s.said.trouble == ""
+        // The order was changed in the meantime: the page comes back to the end, and this is said.
+        s.asked_for(.Drop { id: "a.md" })
+        put_file(s.folder, "SUMMARY.md", "- [C](c.md)\n- [B](ui/b.md)\n")?
+        s.asked_for(.Return)
+        assert shape(s.order) == "c ui/b a" && s.said.note != ""
+        // A second page of the name is never written over, not in `Deleted` and not on the way back.
+        s.asked_for(.Drop { id: "a.md" })
+        put_file(s.folder, "a.md", "# other a\n")?
+        s.asked_for(.Return)
+        assert s.said.trouble != "" && s.dropped is .Some(_)
+        s.read()
+        s.asked_for(.Drop { id: "a.md" })
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/Deleted/a.md")? == "# a\n"
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/Deleted/a-2.md")? == "# other a\n"
+    }
+}
+
+test "what is not plain text is shown as that and never written over" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = wiki_in(dir.path())
+        let odd: Vec<u8> = [255, 254, 65]
+        put_file(s.folder, "a.md", "# A\n")?
+        std.sys.Fs.write("${s.folder}/Wiki/b.md", odd.clone())?
+        s.read()
+        assert shape(s.order) == "a b" && s.unread == ""
+        s.show("b.md")
+        s.type("words")
+        s.keep_all()
+        assert std.sys.Fs.read("${s.folder}/Wiki/b.md")? == odd
+        std.sys.Fs.write("${s.folder}/Wiki/SUMMARY.md", odd.clone())?
+        s.read()
+        assert s.unread != "" && shape(s.order) == "a b"
+        s.asked_for(.Move { id: "a.md", step: .Down })
+        assert s.said.trouble != ""
+        s.adding = true
+        s.asked_for(.New { under: "", title: "New" })
+        assert s.said.trouble != "" && shape(s.order) == "a b new" && s.open == "new.md"
+        assert std.sys.Fs.read("${s.folder}/Wiki/SUMMARY.md")? == odd
+    }
+}
+
+test "words typed while another program changed or removed the page are kept, and so is its version" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = wiki_in(dir.path())
+        put_file(s.folder, "a.md", "# A\n")?
+        put_file(s.folder, "b.md", "# B\n")?
+        s.read()
+        put_file(s.folder, "a.md", "# A from outside\n")?
+        s.read()
+        assert s.page.page.text == "# A from outside\n"
+        s.type("My ")
+        put_file(s.folder, "a.md", "# theirs\n")?
+        s.read()
+        assert s.page.page.text == "# My A from outside\n"
+        s.keep_all()
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == "# My A from outside\n"
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/a (2).md")? == "# theirs\n"
+        assert s.said.note != ""
+        s.type("x")
+        std.sys.Fs.remove("${s.folder}/Wiki/a.md")?
+        s.read()
+        s.keep_all()
+        assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == "# My xA from outside\n"
+    }
+}
+
+test "when the disk says no, the typed title and the typed words stay" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        // A file stands where the folder of the wiki should be.
+        let s = wiki_in(dir.path())
+        std.sys.Fs.write("${s.folder}/Wiki", std.bytes.of_str("no folder"))?
+        s.adding = true
+        s.draft = "Sign in"
+        s.asked_for(.New { under: "", title: "Sign in" })
+        assert s.said.trouble != "" && s.adding && s.draft == "Sign in"
+        s.adding = false
+        s.put(Page.of("a.md", .Some("# A\n")))
+        s.order = Order.whole("", s.pages)
+        s.show("a.md")
+        s.type("My ")
+        s.keep_all()
+        s.asked_for(.Drop { id: "a.md" })
+        assert s.said.trouble != "" && s.pages[0].unsaved && s.page.page.text == "# My A\n"
+    }
+}
+
+test "only pages are read, not what was deleted and not the hidden folders" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = wiki_in(dir.path())
+        for path in ["a.md", "Deleted/b.md", ".git/c.md", "sub/d.md", "SUMMARY.md"] { put_file(s.folder, path, "# A page\n")? }
+        s.read()
+        assert shape(s.order) == "a sub/d" && s.ready
+    }
+}
+
+test "a page that cannot be opened is told apart from one that is not text" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        // Gone between the look into the folder and the reading: the same answer as from a file that is held.
+        let page = read_page(dir.path(), "gone.md")
+        assert page.odd && page.shut
+        std.sys.Fs.make_dir_all("${dir.path()}/Wiki")?
+        let odd: Vec<u8> = [255]
+        std.sys.Fs.write("${dir.path()}/Wiki/odd.md", odd)?
+        let page = read_page(dir.path(), "odd.md")
+        assert page.odd && !page.shut
+    }
+}
