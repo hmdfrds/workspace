@@ -60,8 +60,14 @@ class OnGithub(unittest.TestCase):
     def test_everything_there_is_silent(self):
         self.assertIsNone(self.says())
 
-    def test_a_new_file_refuses_then_tells_the_person(self):
-        self.put(self.project, "design.md")
+    def test_a_loose_file_outside_of_docs_is_no_work(self):
+        self.put(self.project, "anc.txt")
+        self.clone(self.scratch + "/one")
+        self.put(self.scratch + "/one", "a.txt")
+        self.assertIsNone(self.says())
+
+    def test_a_new_design_refuses_then_tells_the_person(self):
+        self.put(self.project, "docs/design.md")
         self.assertEqual(self.says()["decision"], "block")
         self.assertIn("design.md", self.says()["reason"])
         self.assertIn("design.md", self.says(again=True)["systemMessage"])
@@ -82,9 +88,9 @@ class OnGithub(unittest.TestCase):
         self.clone(self.scratch + "/one")
         subprocess.run(["git", "clone", "-q", self.scratch + "/one", self.scratch + "/two"], check=True, capture_output=True)
         subprocess.run(["git", "init", "-q", self.scratch + "/other"], check=True)
-        self.put(self.scratch + "/other", "b")
+        self.put(self.scratch + "/other", "docs/b")
         self.assertIsNone(self.says())
-        self.put(self.scratch + "/two", "b")
+        self.put(self.scratch + "/two", "docs/b")
         self.assertIn("scratch", self.says()["reason"])
 
     def test_words_until_they_are_written_to_an_issue(self):

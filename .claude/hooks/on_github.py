@@ -4,8 +4,12 @@ Why (Firda, 2026-12-25): "from now on please track everyting", "i want this to b
 mistake will not happen anymore". The full design of the wiki, two council runs and a commit lay on this PC only, although
 a memory note already said that everything is tracked. So a program looks, and not the memory of an AI.
 
+Tracked means ideas, to-dos and results, not every file (Firda, 2026-12-26: "what it mean by track is like todos. idea.
+result. not file"). Before that it asked for any loose file, and three throwaway lists of a helper went to GitHub.
+
 What it looks at, each time a session wants to stop:
-  1. this folder (branch `records` of the repository): files that are not committed, commits that are not pushed
+  1. this folder (branch `records` of the repository): designs and results in `docs` that are not committed, commits
+     that are not pushed. Any other loose file is nobody's business here
   2. council runs of this session: each result has to be a file here, with the id of the run in its path
   3. clones of the repository in the scratch folder of this session: the same as 1
   4. words of the person that came after the last writing to an issue. No program can judge whether they hold a wish,
@@ -43,7 +47,8 @@ def git(folder, *words):
 def only_here(folder):
     """What this git folder has that the server does not have."""
     out = []
-    files = git(folder, "status", "--porcelain").splitlines()
+    # Only `docs`: ideas and results are written there; elsewhere a loose file may be scrap.
+    files = git(folder, "status", "--porcelain", "-uall", "--", "docs").splitlines()
     if files:
         out.append("%s: %d files not committed (%s)" % (folder, len(files), ", ".join(f[3:] for f in files[:3])))
     # HEAD besides the branches: a trial may stand on no branch.
