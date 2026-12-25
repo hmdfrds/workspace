@@ -18,7 +18,7 @@ pkg/
   opencode/     the server that runs the AI                  |  and `map` reads files with `git`
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, and opening files            /
-  editor/       the area a page is written in               \
+  editor/       a text on the screen, to read and to write  \
   vault/        keeps passwords, encrypted by Windows        |
   boardview/    a diagram on the screen, with mouse and keys |
   board/        the text of a diagram, and the place of each box  |
@@ -45,6 +45,11 @@ server or another version control would be another package beside these, and no 
 
 `board` and `boardview` know no page and no file, so that they can move to a repository of their own when a second program
 wants them. `app/boards.blood` reads and writes the files (#94).
+
+Every text on the screen goes through `editor`: `Sheet.of` breaks it into rows and `show` draws those in sight, for a page, for the
+chat, and for a picture or a board seen large. What stands in a text and is drawn (a table, a picture, a board) is a block:
+`pkg/editor/blocks.blood` has the one list of them, and only this file asks which one something is
+(`app/blocks_tests.blood`). Another kind of block is one more word in that list, and then every place shows it.
 
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).
