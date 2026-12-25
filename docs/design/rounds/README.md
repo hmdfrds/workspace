@@ -17,3 +17,5 @@ A new run goes into a folder for its module, as `<id of the run>.json`. `.claude
 | `today/wf_64a38f17-74a` | Today, all rounds. Only the ideas and verdicts: the reasons quote private messages | 59 | #90 | built |
 | `tasks/wf_a9973b49-0a3` | Tasks, all rounds. Only the ideas and verdicts, as with Today | 59 | #91 | built |
 | `changes/wf_0c13a814-2f0` | Changes, all 10 rounds. Only the ideas and verdicts, as with Today | 63 | #92 | `../modules/changes.md`, shown, not built yet |
+| `agents/wf_edbfdd38-7c1` | Chat and Agents, all 10 rounds. Only the ideas and verdicts, as with Today | 59 | #214 | `../modules/agents.md`, shown |
+| `wf_b57257c4-49f` | Changes as a picture of git, one round; ideas, tests and drawing scripts are all in the record | 15 | #208 | `../modules/changes-picture.md`, three drawings shown |
