@@ -1,6 +1,6 @@
 # A sentence and the code that proves it, in several places
 
-Asked for on 2026-12-25: "sometime the code that prove it is like multiple places [...] either like just snipped of the codes? like maybe a popup will comeout with the the our custom renderer that point to the snippet line of the commits? idk. this is open." Part 4 of #94. **A proposal, not decided and not built.** It replaces "A linked sentence, clicked" in `wiki.md`, which knows one place only.
+Asked for on 2026-12-25: "sometime the code that prove it is like multiple places [...] either like just snipped of the codes? like maybe a popup will comeout with the the our custom renderer that point to the snippet line of the commits? idk. this is open." Part 4 of #94. **Decided the same day, after the picture: "yeah it look good. since we keep history like every time the wiki will be updated". Not built.** It replaces "A linked sentence, clicked" in `wiki.md`, which knows one place only.
 
 Picture: `../trials/wiki-proofs/proof-window.png`, drawn by hand in HTML with made-up code. Nothing on it works.
 
@@ -27,6 +27,8 @@ A lost card is refused.[^lost]
 GitHub shows it as a small number behind the sentence and the places below the page: sent through its Markdown service on 2026-12-25, `../trials/wiki-proofs/page.md`. The words of the code stand in the title of the link, as already decided in `wiki.md`, section 6.
 
 **The code itself is not copied into the page, and no line number is written.** Both would be old after the next change. The page keeps the file, the exact words, and in its head the commit at which they were read. The program finds the lines: the old ones in that commit, the new ones in the main line.
+
+**Together with the history** (`wiki-history.md`): every update of a page is kept, and the words of the proofs and the commit in the head are part of the page. So an old version of a page shows its proofs as they were then, from the commit it names. When the AI corrects a sentence, the old sentence and its old proof stay in the history. As long as the project still has that commit; if not, the window says so.
 
 ## Which place colours the number
 
