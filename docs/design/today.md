@@ -168,11 +168,13 @@ A project without a server says "not merged" instead of "not pushed". It has lan
 **When does a row leave?**
 - "asks you", "not pushed", "no answer": when that is no longer so, or by `x`. Opening changes nothing. The move is still yours.
 - "answered": when you open it. Here reading **is** the move.
-- By `x`: the row and the word go, and the line is plain text again. The commits stay, and Changes shows them as "not merged, on …" (`pkg/changes/list.blood:126`). A "pushed" line has an `x` too, in the list behind the grey line: a branch that nobody will merge must not stay for ever. A line the AI is working on has none; there the chat has "Stop".
+- By `x`: the row and the word go, and the line is plain text again. Under the mouse the row says "taken away" and keeps its place until the mouse leaves the menu, so that a second click does not hit the next one. The commits stay, and Changes shows them as "not merged, on …" (`pkg/changes/list.blood:126`). A "pushed" line has an `x` too, in the list behind the grey line: a branch that nobody will merge must not stay for ever. A line the AI is working on has none; there the chat has "Stop".
 
 **The AI is through with a line** when one of these holds, and no helper of the line runs:
 1. an answer of the lead begins with the number of the line, or
 2. the lead is quiet, it wrote something after your message, and no other message of yours lies between.
+
+While a command that a helper started still runs in the background, a long test run for example, the helper is quiet, but the work is not done: then only the first of the two counts. Not "nothing counts", because what was left running can be a server that never ends.
 
 A new message with the number, by "Reply", opens the line again: it is "with the AI" until the next such answer.
 
