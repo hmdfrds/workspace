@@ -95,4 +95,4 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
-  on "Connect opencode". The AI may write tasks, wiki pages, the map and themes, and asks before it writes on the page of a day.
+  on "Connect opencode". The main AI may write tasks, wiki pages, the map and themes, never the page of a day.
