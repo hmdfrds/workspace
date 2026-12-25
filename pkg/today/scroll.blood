@@ -1,0 +1,212 @@
+/// All days one below the other, the newest first (docs/design/today.md, section 4). One of them is written on (`State.day`), and the others are
+/// drawn the same way. Only what is in sight is broken into rows, so a thousand days cost no more than ten.
+///
+/// Where one is, is kept as a day and how much of it is above the window (`Place`), and not as a height from the top: so nothing on the screen
+/// moves when days above it are read, change or go away. One part takes the keys and the mouse for all days: so the keys stay when the caret goes
+/// to another day, and a selection can begin with the click that goes there.
+/// Tests: scroll_tests.blood.
+namespace today
+
+/// `top`: how much of the part of `day`, with its heading, is above the window.
+@derive(Copy, Eq, Show)
+pub struct Place { day: std.time.Date, top: f32 }
+
+priv enum Of { Open, Kept(u64), Empty }
+priv struct Leaf { day: std.time.Date, of: Of }
+
+/// What one picture of the window shows: the leaves `first..end`, the first one moved up by `top`. `own`: the leaf that is written on.
+priv struct Roll { leaves: Vec<Leaf>, sheets: std.Map<u64, editor.Sheet>, own: u64, first: u64 = 0, end: u64 = 0, top: f32 = 0.0 }
+
+priv const HEAD_NOW: f32 = 96.0
+priv const HEAD: f32 = 44.0
+priv const GAP: f32 = 40.0   // below the last line of a day
+priv const AIR: f32 = 24.0   // kept free above and below the caret, as in `editor`
+priv const FAR: f32 = 1_000_000.0
+
+/// Days with words, today, and the day that is written on.
+priv fn State.leaves(s: State) -> Vec<Leaf> {
+    let all: Vec<Leaf> = [Leaf { day: s.day, of: .Open }]
+    let now = s.day == s.now
+    for ix in 0..s.days.len() {
+        let d = s.days[ix]
+        if d.day == s.day || d.text == "" { continue }
+        if d.day == s.now { now = true }
+        all.push(Leaf { day: d.day, of: .Kept(ix) })
+    }
+    if !now { all.push(Leaf { day: s.now, of: .Empty }) }
+    all.sort_by(|a, b| b.day.cmp(a.day))
+    all
+}
+
+priv fn State.text_of(s: State, l: Leaf) -> str { match l.of { .Open => s.page.page.text.clone(), .Kept(ix) => s.days[ix].text.clone(), .Empty => "" } }
+
+priv fn head(day: std.time.Date, now: std.time.Date) -> f32 { if day == now { HEAD_NOW } else { HEAD } }
+
+/// Breaks a leaf into rows, once for each picture.
+priv fn Roll.lay(mut r: Roll, s: State, mut v: ui.View<Msg>, ix: u64, album: editor.Album) {
+    if r.sheets.contains(ix) { return }
+    let sheet = match r.leaves[ix].of { .Open => s.page.lay(mut v, editor.WIDE, album), _ => editor.State.of("Today", s.text_of(r.leaves[ix])).lay(mut v, editor.WIDE, album) }
+    r.sheets.insert(ix, move sheet)
+}
+
+/// How high a leaf is that was laid.
+priv fn Roll.high(r: Roll, s: State, ix: u64) -> f32 { if r.sheets.lookup(ix) is .Some(sheet) { head(r.leaves[ix].day, s.now) + sheet.high + GAP } else { 0.0 } }
+
+/// Puts the upper edge of the window `top` below the beginning of leaf `ix`, or as near to it as there are days, and finds what is in sight.
+priv fn Roll.put(mut r: Roll, s: State, mut v: ui.View<Msg>, ix: u64, top: f32, tall: f32, album: editor.Album) {
+    let (at, y) = (ix, top)
+    while y < 0.0 && at > 0 { at -= 1; r.lay(s, mut v, at, album); y += r.high(s, at) }
+    y = std.num.max(y, 0.0)
+    loop {
+        r.lay(s, mut v, at, album)
+        let high = r.high(s, at)
+        if y < high || at + 1 >= r.leaves.len() { break }
+        y -= high
+        at += 1
+    }
+    r.first = at
+    r.top = y
+    let below = -y
+    r.end = at
+    while below < tall && r.end < r.leaves.len() { r.lay(s, mut v, r.end, album); below += r.high(s, r.end); r.end += 1 }
+    // One can scroll until the last line stands in the middle, as on every page.
+    if below < tall / 2.0 - 1.0 && (at > 0 || y > 0.0) { r.put(s, mut v, at, y - (tall / 2.0 - below), tall, album) }
+}
+
+/// Where the leaf `ix` begins in the window, when it is in sight.
+priv fn Roll.y_of(r: Roll, s: State, ix: u64) -> Option<f32> {
+    if ix < r.first || ix >= r.end { return .None }
+    let y = -r.top
+    for n in r.first..ix { y += r.high(s, n) }
+    .Some(y)
+}
+
+priv fn roll(mut v: ui.View<Msg>, s: State, tall: f32, album: editor.Album) -> Roll {
+    let leaves = s.leaves()
+    let own = leaves.find_index(|l| l.day == s.day) ?? 0
+    let r = Roll { leaves, sheets: std.Map.new<u64, editor.Sheet>(), own }
+    let at = s.at ?? Place { day: s.day, top: 0.0 }
+    // A day that was emptied is gone, and the next older one takes its place.
+    let ix = r.leaves.find_index(|l| l.day <= at.day) ?? r.leaves.len() - 1
+    r.put(s, mut v, ix, if r.leaves[ix].day == at.day { at.top } else { 0.0 }, tall, album)
+    // The arrow keys go from the day that is written on to the ones beside it, also when they are not in sight.
+    for ix in (if own > 0 { own - 1 } else { 0 })..std.num.min(own + 2, r.leaves.len()) { r.lay(s, mut v, ix, album) }
+    if !s.page.follow { return r }
+    let (from, to) = r.caret(s)
+    match r.y_of(s, own) {
+        .Some(y) => if y + from < 0.0 { r.put(s, mut v, own, from, tall, album) } else if y + to > tall { r.put(s, mut v, own, to - tall, tall, album) }
+        .None => r.put(s, mut v, own, if own < r.first { from } else { to - tall }, tall, album)
+    }
+    r
+}
+
+/// Between which heights of its leaf the caret has to be in sight. On the first line the heading belongs to it.
+priv fn Roll.caret(r: Roll, s: State) -> (f32, f32) {
+    let .Some(sheet) = r.sheets.lookup(r.own) else { return (0.0, 0.0) }
+    let ix = sheet.row_of(s.page.page.caret)
+    let row = sheet.rows[ix]
+    let above = head(s.day, s.now)
+    (if ix == 0 { 0.0 } else { above + row.y - AIR }, above + row.y + row.h + AIR)
+}
+
+/// Draws the days into the room below what has to be said. `behind`: what stands behind the lines of a day with this text.
+fn days(mut v: ui.View<Msg>, s: State, tall: f32, behind: |std.time.Date, str| -> editor.Boxes, hint: str, album: editor.Album) needs { look.Theme } {
+    let r = roll(mut v, s, tall, album)
+    v.scope("writing", |move m: Msg| -> Msg { move m }) { mut v =>
+        v.col("rows", ui.Box { h: .Fixed(tall), align: .Center }) { mut v =>
+            v.list("in", ui.Box { w: .Fixed(editor.WIDE), h: .Fill }, ui.ListAt { first: r.first, end: r.end, anchor: r.first, top: -r.top, sticky: .None, count: r.leaves.len() }) { mut v =>
+                let y = -r.top
+                for ix in r.first..r.end { leaf(mut v, s, r, ix, y, tall, behind, hint, album); y += r.high(s, ix) }
+            }
+        }
+        v.on_input() { move e => hear(s, r, tall, move e) }
+    }
+}
+
+priv fn leaf(mut v: ui.View<Msg>, s: State, r: Roll, ix: u64, y: f32, tall: f32, behind: |std.time.Date, str| -> editor.Boxes, hint: str, album: editor.Album) needs { look.Theme } {
+    let day = r.leaves[ix].day
+    let above = head(day, s.now)
+    v.col(std.time.format_date(day), ui.Box { h: .Fixed(r.high(s, ix)) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(above), align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+            if day == s.now { look.say(mut v, "t", heading(day, s.now), 26.0, ui.FACE_BOLD, look.ink()) } else { look.say(mut v, "t", heading(day, s.now), look.LARGE, ui.FACE_SEMIBOLD, look.soft()) }
+        }
+        let .Some(sheet) = r.sheets.lookup(ix) else { return }
+        let from = -y - above
+        if ix == r.own {
+            let at = r.place()
+            editor.part(mut v, "page", s.page, sheet, from, from + tall, true, |move m: editor.Msg| -> Msg { .Page { at, m: move m } }, hint, behind(day, s.page.page.text), album)
+        } else {
+            let text = s.text_of(r.leaves[ix])
+            editor.part(mut v, "page", editor.State.of("Today", text.clone()), sheet, from, from + tall, false, |move m: editor.Msg| -> Msg { .Other { day, m: move m } }, hint, behind(day, text), album)
+        }
+    }
+}
+
+/// "Friday 4 October", with the year when it is another one than now.
+priv fn heading(day: std.time.Date, now: std.time.Date) -> str {
+    let long = markdown.long_date(day)
+    "${std.time.weekday_long(std.time.weekday(day))} ${if day.year == now.year { long[0..long.len - 5].clone() } else { long }}"
+}
+
+priv fn Roll.place(r: Roll) -> Place { Place { day: r.leaves[r.first].day, top: r.top } }
+
+/// What a key or the mouse means here: for the day that is written on what it means in every editor, and what leads to another day.
+priv fn hear(s: State, r: Roll, tall: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let at = r.place()
+    let .Some(sheet) = r.sheets.lookup(r.own) else { return .Pass }
+    match e.kind {
+        .Wheel { dy, .. } => return .Send(.Scroll(Place { top: at.top + dy, ..at }))
+        .Down { button, .. } => if button == ui.Button.Left {
+            let ix = r.under(s, e.y)
+            if ix != r.own && r.sheets.lookup(ix) is .Some(other) && r.y_of(s, ix) is .Some(y) {
+                let day = r.leaves[ix].day
+                let caret = editor.State.of("Today", s.text_of(r.leaves[ix])).spot(other, e.x - (e.rect.w - editor.WIDE) / 2.0, e.y - y - head(day, s.now))
+                return .Send(.Enter { day, caret, goal: -1.0, at, held: .Some((e.x, e.y)) })
+            }
+        }
+        .Key { key, .. } => if !e.mods.shift && !e.mods.cmd && r.beside(s, sheet, key) is .Some((ix, down)) && r.sheets.lookup(ix) is .Some(other) {
+            let goal = s.page.goal_x(sheet)
+            let row = if down { 0u64 } else { other.rows.len() - 1 }
+            let caret = other.place(s.text_of(r.leaves[ix]), row, goal - editor.face_of(other.rows[row].kind).inset)
+            return .Send(.Enter { day: r.leaves[ix].day, caret, goal, at, held: .None })
+        }
+        _ => {}
+    }
+    // Out of sight only keys and the end of a click come here, and they do not ask for the height.
+    let top = head(s.day, s.now) + (r.y_of(s, r.own) ?? FAR)
+    match s.page.hears(sheet, -top, tall, move e) { .Send(m) => .Send(.Page { at, m: move m }), .Take => .Take, .Pass => .Pass }
+}
+
+/// The leaf at the height `y` of the window. Below the last one it is the last one.
+priv fn Roll.under(r: Roll, s: State, y: f32) -> u64 {
+    let ix = r.first
+    let end = r.high(s, ix) - r.top
+    while y >= end && ix + 1 < r.end { ix += 1; end += r.high(s, ix) }
+    ix
+}
+
+/// The day that this key leads to, and whether it is the one below: from the last line down, and from the first line up.
+priv fn Roll.beside(r: Roll, s: State, sheet: editor.Sheet, key: ui.KeyIn) -> Option<(u64, bool)> {
+    let row = sheet.row_of(s.page.page.caret)
+    match key {
+        .Down | .PageDown => if row + 1 == sheet.rows.len() && r.own + 1 < r.leaves.len() { .Some((r.own + 1, true)) } else { .None }
+        .Up | .PageUp => if row == 0 && r.own > 0 { .Some((r.own - 1, false)) } else { .None }
+        _ => .None
+    }
+}
+
+/// The pictures of the day that is written on, and of the days around the upper edge of the window: the window holds 256 at most
+/// (`app/pictures.blood`). Two days above it are there before one scrolls to them, so that nothing moves then. Both limits are choices.
+pub fn State.shots(s: State) -> Vec<str> {
+    let all = markdown.pictures_in("Today", s.page.page.text)
+    let day = (s.at ?? Place { day: s.day, top: 0.0 }).day
+    let from = s.days.find_index(|d| d.day <= day) ?? s.days.len()
+    for ix in (if from > 2 { from - 2 } else { 0 })..std.num.min(from + DAYS, s.days.len()) {
+        if all.len() >= SHOTS { break }
+        if s.days[ix].day != s.day { for path in markdown.pictures_in("Today", s.days[ix].text) { if !all.contains(path) { all.push(path.clone()) } } }
+    }
+    all
+}
+
+priv const SHOTS: u64 = 40
+priv const DAYS: u64 = 30
