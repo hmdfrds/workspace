@@ -244,6 +244,7 @@ One line for each page, three at most, then "2 more" [choice]. The card above it
 - "Put back" brings back the old words of that place. Ctrl+Z undoes it.
 - Esc shows the page as it is. Opened from the tree, the page shows itself normally, and `changed since you last saw it` stands behind the line under the title.
 - When you leave the page, it counts as seen.
+- **Built on 2026-12-26** (#217, #218, and the board after them). What was seen last stands in `seen.json` as whole texts, and not as times or check sums: only a text can be shown again and put back. The last version in the history is no answer, for it is what was written last and not what was seen last. What this program writes itself is no news; it knows that from the list that the history uses (`files.Act`).
 
 ### The AI explains with a picture
 

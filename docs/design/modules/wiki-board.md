@@ -20,6 +20,7 @@ name.board  ->  read  ->  Board (scenes, boxes, arrows)  ->  place  ->  areas  -
 | `pkg/board/place.blood` | columns and rows; a place set by hand wins | colours, letters: it is given sizes |
 | `pkg/board/route.blood` | the curve of each arrow, and where its words stand | |
 | `pkg/board/write.blood` | changes one line of the text, takes hand places out again | |
+| `pkg/board/compare.blood` | two texts of one board as one board: what stands in both, what is gone, what is new | who changed it, the colours |
 | `pkg/boardview` | paints, glides, answers to the mouse; small on a page and large; gives out what a hand changed as edits (`board.Edit`) | the wiki, the disk |
 | `pkg/editor/album.blood` | which boards and pictures a page shows, and how large | the disk |
 | `app/boards.blood` | reads the files four times a second, and puts edits into them | how a board looks |
@@ -29,6 +30,20 @@ name.board  ->  read  ->  Board (scenes, boxes, arrows)  ->  place  ->  areas  -
 - **A page shows it** by a line of its own, `![](name.board)`, like a picture. The board is a file beside the page.
 - **Scenes** are the `scenarios` of D2: each says only what is different from the first one. Boxes with the same name glide.
 - **It follows the file.** A change on the disk is read and glides in.
+
+## Old and new in one picture
+
+Built on 2026-12-26 (#94). It stands on the page "Changed since you last saw it" (wiki.md, section 2), small and large.
+
+![A changed board: a gone box is red with a minus, a new one green with a plus](../pictures/wiki-changed-board-large.png)
+
+- **Both are laid out as one board**, so what is gone has a place of its own and nothing jumps. The other way was the old picture beside the new one: refused, the reason is in wiki.md, section 4, "The difference".
+- **A box is the same one as long as its name in the text is the same**, an arrow as long as it joins the same two boxes in the same way. Then its words are compared, line by line in code and tables. So a box that gets another name in the text is one that went and one that came.
+- **No difference:** the place of a box, its colour, its sign, its shape and its link. The price: when an AI paints a box red to say "broken" and writes nothing, nobody is told.
+- **Red and green mean only gone and new there**, so all boxes lose their own colours, and no light runs along an arrow.
+- **A yellow ± on a closed box** says that something in it is another one. A yellow arrow has other words. A click shows the board large.
+- **"Put back" is for the whole board**: one file, one old text. One box alone would leave arrows that lead nowhere.
+- **It belongs to the pages that show it.** The chat names the page, not the board.
 
 ## The options, and why this one
 
