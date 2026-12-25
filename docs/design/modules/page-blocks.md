@@ -1,7 +1,7 @@
 # Blocks: how everything on a page is put together
 
 Firda, 2026-12-25: "this is why i think we need some kind of framework, architecture, design pattern, so it's not squigly and we can just reuse like stuff."
-Built on 2026-12-25 (#211), but for the small window; where the code is another than planned here, the section "What became different" says why. Lines are of commit c605ef3, before it.
+Built on 2026-12-25 (#211), the small window on 2026-12-26 (#220); where the code is another than planned here, the section "What became different" says why. Lines are of commit c605ef3, before it.
 
 ## What was wrong
 
@@ -72,7 +72,7 @@ Lines of words keep the editor that is there: caret, selection and breaking of l
 - **`on` is three small answers**: does this point lie on a block, which letter is under it, what does a second click mean. A click on a link, a box or a board is told by the thing itself, as everywhere in Blood's toolkit.
 - **The files of pictures and boards are still told apart where they are read** (`app/pictures.blood`, `app/boards.blood`): a picture is read once by a worker, a board four times in a second. The card of a task also asks, for it has room for one picture. The test names these files as the only exceptions.
 - **A click on a picture in the chat opens it large in the middle.** That is new: 304 points are too few to read a picture of a screen. So the large view has two things to show from the first day. On a page a double click still opens the program of the computer.
-- **The small floating window is not built.** Nothing uses it before the footnotes and the proofs. It comes with them.
+- **The small floating window came later**, on 2026-12-26 with the footnotes and the proofs (#220): `pkg/aside`. Page, chat and history open the same one. It has two kinds of block of its own making that every place can show: a piece of code with numbers, and the quiet line of a footnote.
 - **The chat asks for the 20 newest pictures and boards**; older ones are links. The window holds 256 pictures at most.
 - **The fourth kind, the difference, was work in one place**, as promised: one word in `Block`, one arm in five answers, and a file for its lines (`pkg/editor/differences.blood`). It is written like everywhere, as a block of code named `diff`, so an AI can show one in an answer too. Outside of that file one thing had to change: `Sheet.of` now asks for a block also at a line that opens a fence. The view of the history is only a list beside such a text.
 

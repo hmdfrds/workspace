@@ -1,6 +1,6 @@
 # A sentence and the code that proves it, in several places
 
-Asked for on 2026-12-25: "sometime the code that prove it is like multiple places [...] either like just snipped of the codes? like maybe a popup will comeout with the the our custom renderer that point to the snippet line of the commits? idk. this is open." Part 4 of #94. **Decided the same day, after the picture: "yeah it look good. since we keep history like every time the wiki will be updated". Not built.** It replaces "A linked sentence, clicked" in `wiki.md`, which knows one place only.
+Asked for on 2026-12-25: "sometime the code that prove it is like multiple places [...] either like just snipped of the codes? like maybe a popup will comeout with the the our custom renderer that point to the snippet line of the commits? idk. this is open." Part 4 of #94. **Decided the same day, after the picture: "yeah it look good. since we keep history like every time the wiki will be updated". Built on 2026-12-26 (#220 and the pull requests after it, see "What became different").** It replaces "A linked sentence, clicked" in `wiki.md`, which knows one place only.
 
 Picture: `../trials/wiki-proofs/proof-window.png`, drawn by hand in HTML with made-up code. Nothing on it works.
 
@@ -81,3 +81,25 @@ There (once) | gone (old line and new line) | several times in the file (says ho
 ## Not known
 
 How many places a sentence needs in real pages. To be counted on the first ten pages that the AI writes.
+
+## What became different
+
+Built on 2026-12-26. Pictures of the real program, with a made-up project: `../pictures/wiki-proof-window.png` (a proof), `wiki-more-window.png` (words and a table), `wiki-proof-file.png` (the whole file), `wiki-proof-gone.png` (words that are gone), `wiki-proof-then.png` (an old version of the page).
+
+| Planned | Built | Why |
+|---|---|---|
+| the window draws its places | the window makes one text of its places, and the blocks of every page draw it. A piece of code with numbers is a block of its own, written as [Expressive Code](https://expressive-code.com/key-features/text-markers/) writes it: ```` ```java {2-3} ```` marks, `del={1}` went, `ins={2}` came | no second way of drawing (#211). The chat and a page can use the block too |
+| a linked sentence opens the file (`wiki.md`, "A linked sentence, clicked") | a link into the code whose title holds words opens the same small window, with one place. A link without a title still opens the Map | one way for one place and for several |
+| a click on a snippet opens the whole file | it fills the middle of the window, with the words marked, "Back" and "Open on the Map". It is the file as the main line has it, which the Map does not show | the words were looked for there, and not in the files on the disk |
+| one `git cat-file --batch` for a project (`wiki.md`, section 6) | `git ls-tree` for the numbers of the files, then one `git show` with all of them | what comes back from a program that is written to is text in Blood 0.0.21 (`std.sys.PipeChild.close`), and a file in another encoding would shift all sizes |
+| nothing about where a footnote is written | one quiet line with its number and its first words, until the caret is in it | otherwise the raw places stand at the end of every page |
+| "Check this sentence" and "Show as a board" in the window | not built | the first belongs to the rules of the AI, which wait; the second was "later" from the beginning |
+| the place says who changed it | "These words are gone. Changed on 19 December, 3f2a91c", with those of its lines that went in red, what came in their place in green, and one line around them. The commit is the one of the main line after which the words are gone, found by halving its commits. At most 8 new lines | `git log -S` wants the exact letters, and here spaces, line breaks and backslashes do not count |
+| an old version shows its proofs as they were | in the History, "Whole page" shows the page as it was, with its numbers. A click asks the commit that this version names; the numbers have no other colour there | the history showed only what was different, so there was no sentence to click on. Pictures of then are not kept and stay links |
+| the number changes its colour with every look | git is asked when the page names other words or a branch of these projects has moved, and otherwise answers without looking | as `wiki.md`, section 6 wants it |
+
+**The tests that would break it** are in `pkg/git/quotes_tests.blood` (1 and 3) and `pkg/aside/known_tests.blood` (2).
+
+**Known limits**
+- On Today only the day that is written on is asked for, so only its numbers change their colour. In the chat none does; the window says it there too.
+- Words that stand several times in their file do not colour the number, for nobody can say that they are gone.
