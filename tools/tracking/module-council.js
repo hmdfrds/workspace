@@ -171,7 +171,7 @@ const final = await agent(`${RULES}\n\nThe design of the module "${A.module}" af
 // Firda, 2026-12-25: "why dont the workflow add all in the github issues after done?" The council of Today ended with a design, and its 88
 // ideas that held stood nowhere. This script counts them itself, so that no agent can leave one out; tools/tracking/tracked.mjs checks it again.
 phase('Track')
-const REPO = 'hmdfrds/tavern'
+const REPO = 'hmdfrds/workspace'
 const PLAIN = 'Everything that goes to GitHub: plain simple English, short sentences, standard engineering terms. Nothing private about the person: no name, no quotes of what they typed, no counts of their habits, hours or moods; say "the person".'
 // Two ideas of one name would share one place.
 ledger.forEach((i, ix) => { if (ledger.findIndex(o => o.name === i.name) < ix) i.name += ` (round ${i.round}, ${ix + 1})` })
