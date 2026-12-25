@@ -1,6 +1,6 @@
 # Tasks
 
-The decision for issue #91, accepted on 2026-12-25. Steps 1 and 2 are built; what belongs to step 3 says so. **[choice]** marks a number or a rule that somebody had to set and nobody has measured.
+The decision for issue #91, accepted on 2026-12-25. All three steps are built. **[choice]** marks a number or a rule that somebody had to set and nobody has measured.
 
 ## 1. The one idea
 
@@ -40,9 +40,9 @@ It does not claim that something without a date comes back by itself, nor that a
 - Title at most three lines, title and first line together at most four, the first picture of the page at most 150 high [choice].
 - A card with a day is a box on that day. A card without one has a page of its own.
 - Newest day first. On one day the pages stand before the boxes, and the boxes stand as on their page.
-- What was ticked or deleted stays grey in its place, with "Undo", until one leaves Tasks. So nothing moves under the mouse.
+- What was ticked, deleted or given to the AI stays grey in its place until one leaves Tasks, the first two with "Undo". So nothing moves under the mouse.
 - "Done" folds open rows, newest first. Nobody has to open it. It is there for the wrong click, and for "what became of it".
-- The page of a task is a page like any other, with "Done" and the bin above it. Boxes on it are steps of this task and no tasks of their own.
+- The page of a task is a page like any other, with "Give to the AI", "Done" and the bin above it. Boxes on it are steps of this task and no tasks of their own.
 
 The box to tick is always drawn, not only under the mouse as first planned: a card shows what it is, and the keys can use it.
 
@@ -51,9 +51,9 @@ The box to tick is always drawn, not only under the mouse as first planned: a ca
 **1. What is a task.** An open box at the start of a line on the page of a day, or a file in `Tasks` that is not done. One line is one task. What stands below a box is not part of it.
 
 **2. When it stands in Tasks.** When it is open and the menu does not show it.
-- Given to the AI: the menu has it, with its word. It leaves Tasks.
+- Given to the AI: the menu has it, with its word. It leaves Tasks. When the AI cannot be reached, it stays and says "not sent"; nothing is kept to be sent later.
 - Taken away in the menu with `x`: the box is still open, so it stands in Tasks again.
-- "answered" and opened: the row leaves the menu, the open box is back here with that word.
+- "answered" and opened: the row leaves the menu, the open box is back here with that word, and with "Reply": the next message is about it.
 
 **3. When it is over.** When you tick it, or when git says that it landed ("in develop"). A tick always ends a task, whatever git says. The program never ticks a box by itself: the word behind it says why it is under "Done".
 
@@ -88,7 +88,7 @@ Two equal boxes on one day are one card, and the first open one is ticked.
 | Space on a card | ticks it, or takes the tick away |
 | Delete on a card | a file goes to `Tasks/Deleted`. Of a box only the box goes, the words stay |
 | Esc | from the page of a task to its card, from the cards to the line on top |
-| Ctrl+Enter on a card (step 3) | gives it to the AI |
+| Ctrl+Enter on a card or on the page of a task, or a click on the arrow of the card | gives it to the AI. What it has already gets a reply |
 
 Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/shortcut-for-checkbox/47335).
 
@@ -101,6 +101,8 @@ Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/
 | done | `- [x]` on the day; `done: yes` in the head of a file, `done: yes (AI)` when the AI ticked it |
 | when written | the date of the page, the name of the file |
 | the word (with the AI, not pushed, in develop …) | `sent`, from the chat and git ([today.md](today.md), section 6) |
+
+**What is given.** A box is given as Ctrl+Enter on its day gives it: its words. A task with a page is given whole: its title, and below it `The page: Tasks/20261224-163012.md`. In `lines.json` that address stands in place of the day, so the task is still the same one when its title changes. A line on a day whose task has a page takes the page along.
 
 **The file of a task** has no head until it is ticked. Lines of the head that the program does not know are kept, also `stage:` of older versions.
 
@@ -122,7 +124,7 @@ The form of a task and of `Pictures/` stands in `AGENTS.md`, rules 1 and 3 of "H
 
 1. Cards of all open boxes and files, tick, Delete, Undo, Ctrl+L, "Make a page", Ctrl+N with the way back, "Done", one folder for pictures. The stages go. **Built.**
 2. Dates, and their rows in "Waiting for you". **Built.**
-3. Giving from a card and from the page of a task, the answered ones with "Reply".
+3. Giving from a card and from the page of a task, the answered ones with "Reply". **Built.**
 
 Later, each only after its own trial: a date drawn as "25 December"; the AI knows the open tasks; tickets of Jira.
 

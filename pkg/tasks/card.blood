@@ -9,11 +9,13 @@ namespace tasks
 pub struct Box { day: str, when: str, line: str }
 
 /// A line that the AI was given, with or without a box, and its word: "not pushed". `menu`: it stands in the menu. `over`: it has landed.
+/// `day`: "Tasks/20261224-163012.md" when it was given as this page. `number`: with it one can reply. It is 0 for one that could not be sent.
 @derive(Eq)
-pub struct Given { day: str, words: str, say: str, menu: bool = false, over: bool = false }
+pub struct Given { day: str, words: str, say: str, menu: bool = false, over: bool = false, number: u64 = 0 }
 
+/// `Given`: it was just given to the AI, and stands in the menu from now on.
 @derive(Copy, Eq, Show)
-pub enum Now { Open, Done, Deleted }
+pub enum Now { Open, Done, Deleted, Given }
 
 /// One card, or one row under "Done".
 pub struct Card {
@@ -32,6 +34,8 @@ pub struct Card {
     /// Of its whole page, or of its box.
     tags: Vec<str> = []
     say: str = ""
+    /// The line at the AI that a reply belongs to, 0 without one.
+    number: u64 = 0
     now: Now = Now.Open
     /// The day on which it comes back (section 4). `dated`: the box that says so for its page, or as well as its page.
     date: Option<std.time.Date> = Option<std.time.Date>.None
@@ -40,7 +44,7 @@ pub struct Card {
     rank: str
 }
 
-/// What was ticked or deleted here keeps its place until one leaves Tasks: so nothing moves under the mouse, and "Undo" stands where one looks.
+/// What was ticked, deleted or given here keeps its place until one leaves Tasks: so nothing moves under the mouse, and "Undo" stands where one looks.
 pub struct Kept { card: Card, below: bool }
 
 priv fn Card.of_task(t: Task) -> Card {
@@ -62,6 +66,9 @@ pub fn Card.for_day(c: Card, now: std.time.Date) -> str { match c.date { .Some(d
 
 priv fn Card.has_come(c: Card, now: std.time.Date) -> bool { c.now == Now.Open && c.date is .Some(day) && day <= now }
 priv fn Card.is_later(c: Card, now: std.time.Date) -> bool { c.date is .Some(day) && day > now }
+
+/// Nothing can be ticked or deleted there any more.
+fn Card.is_away(c: Card) -> bool { c.now == Now.Deleted || c.now == Now.Given }
 
 /// The nearest date first.
 priv fn by_date(mut cards: Vec<Card>, now: std.time.Date) { cards.sort_by(|a, b| if a.date == b.date { b.rank.cmp(a.rank) } else { (a.date ?? now).cmp(b.date ?? now) }) }
@@ -100,18 +107,25 @@ pub fn State.arrange(mut s: State) {
         let words = markdown.wish(markdown.words_of(b.line))
         if b.day <= (until.lookup(words) ?? "") && !dated.contains(words) { dated.insert(words, ix) }
     }
+    let of_file = std.Map.new<str, u64>()
+    for ix in 0..s.given.len() { of_file.insert(s.given[ix].day.clone(), ix) }
+    s.became = []
     for t in s.tasks {
         let c = Card.of_task(t)
-        if t.done != "" { over.push(c); continue }
         let words = markdown.wish(t.words())
+        // What was given as this page counts before a line that only has its words.
+        let given = if of_file.lookup("Tasks/${t.file}") is .Some(ix) { Option.Some(ix) } else { of_page.lookup(words) }
+        if given is .Some(ix) { s.became.push((t.file.clone(), s.given[ix].clone())) }
+        if t.done != "" { over.push(c); continue }
         if dated.lookup(words) is .Some(ix) {
             c.dated = .Some(s.boxes[ix].clone())
             if c.date is .None { c.date = markdown.date_in(s.boxes[ix].line) }
         }
-        if of_page.lookup(words) is .Some(ix) {
+        if given is .Some(ix) {
             let g = s.given[ix]
             if g.menu { continue }
             c.say = g.say.clone()
+            c.number = g.number
             if g.over { over.push(c); continue }
         }
         open.push(c)
@@ -127,6 +141,7 @@ pub fn State.arrange(mut s: State) {
             let g = s.given[at]
             if g.menu && c.now == Now.Open { continue }
             c.say = g.say.clone()
+            c.number = g.number
             landed = g.over
         }
         if landed || c.now == Now.Done { ticked.push(c); continue }
@@ -143,6 +158,8 @@ pub fn State.arrange(mut s: State) {
     for c in open { for name in c.tags { if !s.tags.contains(name) { s.tags.push(name.clone()) } } }
     s.tags.sort()
     if s.tag != "" { let tag = s.tag.clone(); open.retain(|c| c.tags.contains(tag)); over.retain(|c| c.tags.contains(tag)) }
+    // One that the menu does not show is not with the AI any more: its answer was read, or it is over.
+    s.kept.retain(|k| !(k.card.now == Now.Given && (open.any(|c| c.key == k.card.key) || over.any(|c| c.key == k.card.key))))
     // They were on the screen when they were ticked, so no tag takes them away.
     for k in s.kept {
         open.retain(|c| c.key != k.card.key)
@@ -181,7 +198,7 @@ fn State.keep_card(mut s: State, move k: Kept) {
 /// Ticks a card, or takes the tick away. What comes out changes the line of a box on its page.
 fn State.tick(mut s: State, key: str) -> Option<Out> {
     let k = s.find(key) ?? return .None
-    if k.card.now == Now.Deleted { return .None }
+    if k.card.is_away() { return .None }
     let done = k.card.now == Now.Open
     k.card.now = if done { .Done } else { .Open }
     // Without its tick a row under "Done" is a card again.
@@ -194,6 +211,40 @@ fn State.tick(mut s: State, key: str) -> Option<Out> {
         return .None
     }
     s.turn(move k, |line| markdown.ticked(line, done))
+}
+
+/// Gives a task to the AI: a box with its words, a page as a whole. What it was given already gets a reply.
+fn State.give(mut s: State, key: str) -> Option<Out> {
+    // Pressed twice on a card. On the open page the same button says "Reply" then.
+    if s.opened != key && s.find(key) is .Some(k) && k.card.is_away() { return .None }
+    if s.became.find_index(|b| b.0 == key) is .Some(ix) && s.became[ix].1.number != 0 { return .Some(.Reply { number: s.became[ix].1.number }) }
+    if s.task_at(key) is .Some(ix) {
+        let t = s.tasks[ix]
+        if !t.can_be_given() { return .None }
+        // The AI reads the file, so it has to hold what is on the screen.
+        let out = Out.Give { key: key.clone(), day: "Tasks/${t.file}", words: t.words(), more: page_line(t.file) }
+        s.wants.push(.Keep { file: key.clone() })
+        return .Some(out)
+    }
+    let k = s.find(key) ?? return .None
+    if k.card.number != 0 { return .Some(.Reply { number: k.card.number }) }
+    if k.card.now != Now.Open { return .None }
+    .Some(.Give { key: key.clone(), day: k.card.day.clone(), words: k.card.words.clone(), more: "" })
+}
+
+/// What the AI is told of a page (`app/assistant.blood`, "Lines from the page").
+pub fn page_line(file: str) -> str { "The page: Tasks/${file}" }
+
+/// Without a title nobody can say what is wanted, and what is done is not begun.
+fn Task.can_be_given(t: Task) -> bool { t.words() != "" && t.done == "" }
+
+/// From outside, before `know` tells that it is in the menu: the AI got it.
+pub fn State.gave(mut s: State, key: str) {
+    let ix = s.cards.find_index(|c| c.key == key) ?? return
+    let card = s.cards[ix].clone()
+    card.now = .Given
+    s.kept.retain(|k| k.card.key != key)
+    s.kept.push(Kept { card, below: false })
 }
 
 /// Ticks it from the menu. It never stood among the cards, so none stays there.
@@ -218,7 +269,7 @@ fn State.undate(mut s: State, key: str) -> Option<Out> {
 /// Puts a page away, or takes the box from a line: the words that somebody wrote stay on their page.
 fn State.delete(mut s: State, key: str) -> Option<Out> {
     let k = s.find(key) ?? return .None
-    if k.card.now == Now.Deleted { return .None }
+    if k.card.is_away() { return .None }
     k.card.now = .Deleted
     if k.card.file != "" { s.wants.push(.Drop { file: k.card.file.clone() }); s.keep_card(move k); return .None }
     s.turn(move k, |line| markdown.without_box(line))
