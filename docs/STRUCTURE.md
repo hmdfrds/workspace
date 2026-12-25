@@ -20,7 +20,7 @@ pkg/
   editor/       the area a page is written in               \
   look/         themes, letter sizes, buttons, notices       |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
-  talk/         the conversation with the AI, as data        |
+  talk/         the conversation with the AI, its models and accounts, as data  |
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /

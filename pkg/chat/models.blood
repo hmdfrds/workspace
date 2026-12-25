@@ -1,0 +1,282 @@
+/// Which model answers, and the page to choose another one or to connect an account (issue #151). opencode knows all of it and keeps the keys;
+/// here is only what stands on the screen.
+///
+///     Closed ──▶ Models ──▶ Services ──▶ Service ──▶ Form ──▶ Browser
+///                   ▲                                 │ key      │ signed in
+///                   └─────────────────────────────────┴──────────┘
+///
+/// Every page goes back to the one before it, and every page can be closed. Leaving Browser takes the attempt back, also one that begins only
+/// after its page was left. What else comes for a page that is gone does nothing. choose.blood draws it. Tests: models_tests.blood.
+namespace chat
+
+/// Between two looks whether the person has signed in.
+const CHECK: u64 = 2_000
+
+/// What most people look for, first (`packages/tui/src/component/dialog-integration.tsx:53`, opencode 2.6.4).
+priv const FIRST: [str; 7] = ["opencode", "google-ai-plan", "openai", "anthropic", "claude-agent", "github-copilot", "google"]
+
+pub struct Models {
+    /// What answers the next message. None: nothing can, or nobody knows yet (`known`).
+    now: Option<talk.Chosen> = .None
+    all: Vec<talk.Model> = []
+    /// The connected ones first.
+    services: Vec<talk.Service> = []
+    known: bool = false
+    page: ModelsPage = ModelsPage.Closed
+    find: str = ""
+    why: str = ""
+    /// A button of this page was pressed, and its answer is not here yet.
+    busy: bool = false
+    /// This account goes with the next click.
+    sure: str = ""
+    /// The server is being asked what there is, and something changed meanwhile.
+    asked: bool = false
+    again: bool = false
+}
+
+pub enum ModelsPage {
+    Closed
+    Models
+    Services
+    Service { id: str }
+    /// What a way of connecting wants to know, with an answer for each of its fields.
+    Form { id: str, way: talk.Way, answers: Vec<str> }
+    Browser(talk.Attempt)
+}
+
+pub enum ModelsMsg {
+    /// The name in the field was clicked.
+    Open
+    Close
+    Back
+    /// The page is drawn now, so that its field can take the keys.
+    Drawn
+    Find(str)
+    /// Enter: the first one that is shown.
+    First
+    Choose(talk.Chosen)
+    Services
+    Service { id: str }
+    Way(talk.Way)
+    Answer { ix: u64, text: str }
+    /// The form is filled in, or the code is in the clipboard.
+    Go
+    Browser
+    Check { id: str }
+    Copy { text: str }
+    Remove { account: str }
+}
+
+/// What the chat does for this page.
+pub enum ModelsOut {
+    Ask(talk.AccountAsk)
+    /// This message again, after `CHECK`.
+    Later(ModelsMsg)
+    /// The field of the page takes the keys, once it is drawn; and now; and the field of the chat.
+    Soon
+    Keys
+    Write
+    Link { address: str }
+    Copy { text: str }
+    Secret
+}
+
+/// Asks what there is. One question at a time.
+fn Models.look(mut m: Models) -> Vec<ModelsOut> {
+    if m.asked { m.again = true; return [] }
+    m.asked = true
+    [.Ask(.Look)]
+}
+
+fn Models.hear(mut m: Models, move told: talk.AccountTold) -> Vec<ModelsOut> {
+    match move told {
+        .Changed => m.look()
+        .Here { now, models, services } => {
+            m.now = now
+            m.all = models
+            services.sort_by(|a, b| place(a).cmp(place(b)))
+            m.services = services
+            m.known = true
+            m.looked()
+        }
+        .Begun { attempt } => {
+            let here = match m.page { .Form { id, .. } | .Service { id } => m.busy && id == attempt.service, _ => false }
+            if !here { return [.Ask(.Leave { attempt })] }
+            m.busy = false
+            m.page = .Browser(attempt.clone())
+            [.Link { address: attempt.url.clone() }, .Later(.Check { id: attempt.id.clone() })]
+        }
+        .Attempt { attempt, state, why } => {
+            if !(m.page is .Browser(a) && a.id == attempt.id) { return [] }
+            match state {
+                .Waiting => return [.Later(.Check { id: attempt.id.clone() })]
+                .Done => m.go(.Models)
+                .Failed => { m.go(.Service { id: attempt.service.clone() }); m.why = if why == "" { "Signing in did not work" } else { why } }
+            }
+            m.look()
+        }
+        .Done => {
+            m.busy = false
+            if m.page is .Form { .. } { m.go(.Models) }
+            m.look()
+        }
+        .Failed { why, look } => {
+            m.why = why
+            if look { return m.looked() }
+            m.busy = false
+            // The choice did not go through: what counts is asked for again.
+            m.look()
+        }
+    }
+}
+
+priv fn Models.looked(mut m: Models) -> Vec<ModelsOut> {
+    m.asked = false
+    if !m.again { return [] }
+    m.again = false
+    m.look()
+}
+
+/// The order of the services: connected, then what most people look for, then by name.
+priv fn place(s: talk.Service) -> str {
+    let first = FIRST.find_index(|x| x == s.id) ?? 9
+    "${if s.accounts.len() > 0 { "0" } else { "1" }}${first} ${s.name.lower()}"
+}
+
+fn Models.on(mut m: Models, move msg: ModelsMsg) -> Vec<ModelsOut> {
+    match move msg {
+        .Open => {
+            if !(m.page is .Closed) { return m.close() }
+            m.go(if m.known && m.all.len() == 0 { .Services } else { .Models })
+            let outs = m.look()
+            outs.push(.Soon)
+            outs
+        }
+        .Close => m.close()
+        .Back => {
+            let page = m.page.clone()
+            let to: ModelsPage = match page { .Service { .. } => .Services, .Form { id, .. } => .Service { id: id.clone() }, .Browser(a) => .Service { id: a.service.clone() }, .Services if m.all.len() > 0 => .Models, _ => .Closed }
+            if to is .Closed { return m.close() }
+            let outs = m.leave()
+            let field = to is .Models || to is .Services
+            m.go(move to)
+            if field { outs.push(.Soon) }
+            outs
+        }
+        .Drawn => if m.page is .Models || m.page is .Services { [.Keys] } else { [] }
+        .Find(text) => { m.find = text; [] }
+        .First => {
+            if m.page is .Models { let all = m.found(); if all.len() > 0 { return m.choose(talk.Chosen { provider: all[0].provider.clone(), id: all[0].id.clone() }) } }
+            if m.page is .Services { let all = m.found_services(); if all.len() > 0 { m.go(.Service { id: all[0].id.clone() }) } }
+            []
+        }
+        .Choose(c) => m.choose(c)
+        .Services => { m.go(.Services); [.Soon] }
+        .Service { id } => { m.go(.Service { id }); [] }
+        .Way(way) => {
+            let .Service { id } = m.page else { return [] }
+            if m.busy || way.kind == talk.WayKind.Other { return [] }
+            let answers = [if f.value == "" && f.choices.len() > 0 { f.choices[0].0.clone() } else { f.value.clone() } for f in way.fields]
+            let service = id.clone()
+            if way.kind == talk.WayKind.Key || way.fields.any(|f| !f.quiet) { m.go(.Form { id: service, way, answers }); return [] }
+            m.connect(service, way, answers)
+        }
+        .Answer { ix, text } => { if m.page is .Form { id, way, answers } && ix < answers.len() { let all = answers.clone(); all[ix] = text; m.page = .Form { id: id.clone(), way: way.clone(), answers: all } }; [] }
+        .Go => {
+            if m.busy { return [] }
+            let page = m.page.clone()
+            match page {
+                .Browser(a) => if a.code { [.Secret] } else { [] }
+                .Form { id, way, answers } => {
+                    for ix in shown(way, answers) { if way.fields[ix].need && answers[ix].trim() == "" { m.why = "${way.fields[ix].title}: this is needed"; return [] } }
+                    if way.kind == talk.WayKind.Key { return [.Secret] }
+                    m.connect(id.clone(), way.clone(), answers.clone())
+                }
+                _ => []
+            }
+        }
+        .Browser => if m.page is .Browser(a) { [.Link { address: a.url.clone() }] } else { [] }
+        .Check { id } => if m.page is .Browser(a) && a.id == id { [.Ask(.Check { attempt: a.clone() })] } else { [] }
+        .Copy { text } => [.Copy { text }]
+        .Remove { account } => {
+            if m.sure != account { m.sure = account; return [] }
+            m.sure = ""
+            [.Ask(.Remove { account })]
+        }
+    }
+}
+
+/// The key or the code that was in the clipboard.
+fn Models.secret(mut m: Models, text: str) -> Vec<ModelsOut> {
+    let secret = text.trim().clone()
+    let what: talk.AccountAsk = match m.page {
+        .Form { id, way, answers } if way.kind == talk.WayKind.Key => .Key { service: id.clone(), key: secret.clone(), answers: given(way, answers) }
+        .Browser(a) if a.code => .Code { attempt: a.clone(), code: secret.clone() }
+        _ => return []
+    }
+    // A key is one word. What else was copied is not sent to anybody.
+    if secret == "" || secret.contains(" ") || secret.contains("\n") { m.why = if secret == "" { "The clipboard is empty" } else { "What is in the clipboard is not a key" }; return [] }
+    m.why = ""
+    m.busy = true
+    [.Ask(move what)]
+}
+
+priv fn Models.go(mut m: Models, move page: ModelsPage) { m.page = page; m.find = ""; m.why = ""; m.sure = ""; m.busy = false }
+
+priv fn Models.leave(m: Models) -> Vec<ModelsOut> { if m.page is .Browser(a) { [.Ask(.Leave { attempt: a.clone() })] } else { [] } }
+
+priv fn Models.close(mut m: Models) -> Vec<ModelsOut> {
+    let outs = m.leave()
+    m.go(.Closed)
+    outs.push(.Write)
+    outs
+}
+
+/// It counts from the next message on, and is shown at once.
+priv fn Models.choose(mut m: Models, c: talk.Chosen) -> Vec<ModelsOut> {
+    m.now = .Some(c.clone())
+    m.go(.Closed)
+    [.Ask(.Choose(c.clone())), .Write]
+}
+
+priv fn Models.connect(mut m: Models, service: str, way: talk.Way, answers: Vec<str>) -> Vec<ModelsOut> {
+    m.why = ""
+    m.busy = true
+    let all = given(way, answers)
+    [.Ask(if way.kind == talk.WayKind.Here { .Use { service: service.clone(), way: way.id.clone(), answers: all } } else { .Begin { service: service.clone(), way: way.id.clone(), answers: all } })]
+}
+
+/// Whether a field is there with these answers.
+priv fn counts(way: talk.Way, answers: Vec<str>, ix: u64) -> bool {
+    for o in way.fields[ix].only {
+        let other = way.fields.find_index(|f| f.key == o.key) ?? return false
+        if (answers[other] == o.value) == o.not { return false }
+    }
+    true
+}
+
+/// The fields to fill in, by their places.
+fn shown(way: talk.Way, answers: Vec<str>) -> Vec<u64> { [ix for ix in 0..way.fields.len() if !way.fields[ix].quiet && counts(way, answers, ix)] }
+
+priv fn given(way: talk.Way, answers: Vec<str>) -> Vec<(str, str)> { [(way.fields[ix].key.clone(), answers[ix].trim().clone()) for ix in 0..way.fields.len() if answers[ix].trim() != "" && counts(way, answers, ix)] }
+
+/// Every typed word has to be in it.
+priv fn fits(find: str, text: str) -> bool { let all = text.lower(); !find.lower().split(" ").any(|x| !all.contains(x)) }
+
+/// The models with what was typed in their names or in that of their service.
+fn Models.found(m: Models) -> Vec<talk.Model> { [x.clone() for x in m.all if fits(m.find, "${x.name} ${x.id} ${m.service_name(x.provider)}")] }
+
+fn Models.found_services(m: Models) -> Vec<talk.Service> { [x.clone() for x in m.services if fits(m.find, "${x.name} ${x.id}")] }
+
+fn Models.service(m: Models, id: str) -> Option<talk.Service> { match m.services.find_index(|x| x.id == id) { .Some(ix) => .Some(m.services[ix].clone()), .None => .None } }
+
+fn Models.service_name(m: Models, id: str) -> str { match m.service(id) { .Some(s) => s.name, .None => id.clone() } }
+
+fn Models.model(m: Models, c: talk.Chosen) -> Option<talk.Model> { match m.all.find_index(|x| x.provider == c.provider && x.id == c.id) { .Some(ix) => .Some(m.all[ix].clone()), .None => .None } }
+
+/// The name of what answers. One that is not in the list has only its short name.
+fn Models.name(m: Models) -> str {
+    let .Some(c) = m.now else { return "" }
+    let name = match m.model(c) { .Some(x) => x.name, .None => c.id.clone() }
+    if c.effort == "" { name } else { "${name}, ${c.effort}" }
+}
