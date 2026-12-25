@@ -8,7 +8,7 @@ app/        the program: the window, the menu, the way from one area to another
 pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat and settings,
             what they stand on (editor, look, markdown, talk, repo, files, wsl), and the world outside (git, helm, opencode,
             pictures, desktop)
-docs/       why it is built this way: STRUCTURE (how the parts fit), PROCESS (how work is done), VISION, ROADMAP
+docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROADMAP
 ```
 
 **Working on it?** Read [docs/STRUCTURE.md](docs/STRUCTURE.md) first. It is one page.
