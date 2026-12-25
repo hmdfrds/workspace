@@ -217,6 +217,32 @@ Two menus, first the older version, then the newer one, as now. The answer is th
 
 **No unread mark, no count in the menu, no "seen".** What was new in the morning stays under "New" until the next day.
 
+### 3.1 Several long-lived branches (added 2026-12-25)
+
+Asked: how is it with many branches, for example `release/2026.11`, `release/2027.01` and `develop`? The design had no good answer. The program knows only develop, dev, main, master and trunk as main lines (`main_lines`, `pkg/git/story.blood`). A release branch would be one open branch, so all its commits would be one row, and a fix on three branches would stand there three times. This corrects it, and replaces "What an open branch is held against" above where the two differ.
+
+![The list with release branches](../pictures/changes-branches.png)
+
+- **A line** is a main line, or a branch on the server whose name begins with `release`, `hotfix` or `support`. A merge or a commit on any line is a row of its own.
+- **A row names the lines that have the change**, main line first, then the newest release. It never says "not in". A missing name only means that it was not found by this key (#188: 110 of 148 known ports were found whole).
+- **The same change on several lines is one row**: the same commit, or the same author, time of writing and title.
+- **A work branch says for which line it is**: "branch start-page, for develop". It is the line that leaves it the fewest commits of its own; on a tie the main line.
+- **The opened change has "Where it is"**, one line for each branch: there, check, or not there with "Port". It looks for the lines of the change (`docs/design/where-did-it-land.md`), says when was last fetched, and is #130. "Port" asks the AI; nothing is pushed without a yes.
+- A project without release branches shows none of this.
+- What one release has and another has not stays with Compare.
+
+![Where an opened change is](../pictures/changes-branches-opened.png)
+
+### 3.2 A folder with many repositories (added 2026-12-25)
+
+A folder can hold backend, frontend and end-to-end tests, and beside them repositories that have nothing to do with them. Today the program takes all that are directly in the folder (`find`, `pkg/git/find.blood`), and none can be left out.
+
+![Settings with projects left out](../pictures/settings-projects.png)
+
+- Settings shows each repository of a folder with "Leave out" or "Show". One that is left out is gone from Changes, the Map, Search and what the AI is told. Its worktrees go with it.
+- A new repository in the folder is shown until somebody leaves it out. The other way round a missing project would look like a quiet one.
+- Lines are found for each repository by itself: end-to-end tests may have only develop.
+
 ## 4. The facts
 
 | Word in the list | From | Step |
@@ -386,6 +412,16 @@ The idea stands on one question that is asked by a click. If the answer is bad, 
 **On the first morning with the program.** Hold each fact, the count and the line about the fetch against git by hand. One false word: that rule goes.
 
 **After one week.** Asked without looking: what did colleagues and helpers change, and what do you have to know of it? Then count: how often was the page opened by itself and how often through a link; how often "Ask" on the heading; how often was a red row taken away with `x`. Opened by itself on fewer than one day in five [choice]: the list moves under the answer in the chat, and the opened change is all that is left.
+
+**Result, 2026-12-25: it holds.** Three runs with Sonnet, none told what to find.
+
+| | `7dd62bfe` | `f2b22471` | `1a00b5a5` | time | tokens |
+|---|---|---|---|---|---|
+| run 1 | named | named | named | 50 s | 138,000 |
+| run 2 | named | named | named | 60 s | 145,000 |
+| run 3 | named | named | named | 59 s | 138,000 |
+
+The sentences about login, rights, proxy, Solr, Maven, harvesting, cookie, tooltips and the tag merges were held against the diffs: none was false. Not checked: the HAL Browser. The answers are in `docs/design/rounds/changes/trial-56.md`. One question costs about 140,000 tokens for two weeks of two projects, so it is asked only by a click.
 
 ## 12. What the two readers found, and what became of it
 
