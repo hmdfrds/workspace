@@ -9,6 +9,9 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     blood build workspace.main --release -o target/workspace.exe
     if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
+    # The command with which the AI uses a secret (pkg/command). It stays a console program, so that a shell waits for it.
+    blood build command.main --release -o target/Workspace/secret.exe
+    if ($LASTEXITCODE -ne 0) { throw 'The build of secret.exe failed.' }
 } finally { Pop-Location }
 $tool = (Get-Command rust-objcopy, llvm-objcopy -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 # A window program. Without this, Windows opens a black console window next to it; the package file of Blood 0.0.21
