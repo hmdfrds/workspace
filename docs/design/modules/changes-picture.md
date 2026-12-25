@@ -1,5 +1,7 @@
 # Council: Changes as a picture of git
 
+> **Decision (2026-12-26):** Firda left the choice to the council's reasoning. Built is `tree` (picture A), newest at the bottom, close and far. The timed look of section 3 was not held, so that A reads best for Firda is not proven; the week of use after it is built has to show it.
+
 Issue #208. One round, concluded on 26 December 2026. A critic then named nine faults in the first conclusion. This is the corrected one; section 9 says what became of each fault. The words of the person it answers are in `context.md` beside this file.
 
 Proof words: **measured** (a script on real data, in node or a browser; all scripts are in the appendix), **source** (file and line, or a page with its date), **derived** (follows from what stands beside it), **choice** (a limit that somebody had to set), **guess**. Nothing in this file was run in Blood, so "it works in the program" is said nowhere.
