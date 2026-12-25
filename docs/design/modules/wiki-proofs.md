@@ -30,6 +30,28 @@ GitHub shows it as a small number behind the sentence and the places below the p
 
 **Together with the history** (`wiki-history.md`): every update of a page is kept, and the words of the proofs and the commit in the head are part of the page. So an old version of a page shows its proofs as they were then, from the commit it names. When the AI corrects a sentence, the old sentence and its old proof stay in the history. As long as the project still has that commit; if not, the window says so.
 
+## The small window can hold anything
+
+Firda, 2026-12-25: "i think sometimes the popup can be anything right. not limit to that. maybe sometime it can be just like more info, or something."
+
+It is the same footnote, and what stands in it decides. The window is drawn like a page, so whatever a page can show, it can show: words, a picture, a table, a board, code, links to other pages.
+
+| In the footnote | Behind the sentence |
+|---|---|
+| a list of links into the code, each with its words | the number of places: a proof |
+| anything else | a small "i": more to know |
+| both | the number; the words stand above the code |
+
+```
+A pass[^pass] opens the door.
+
+[^pass]: **A pass** is what you get after signing in. More in [Sign in](sign-in.md).
+```
+
+Only a proof can change its colour. Words, a picture and a table in a footnote came through GitHub's Markdown service whole (2026-12-25); a board shows there as a broken picture, as on every page [guess].
+
+Rule for the AI: the page must be understood without opening a window. What everybody needs stands in the text.
+
 ## Which place colours the number
 
 **Only the first one**, the place that does it. The others show their state in the window.
