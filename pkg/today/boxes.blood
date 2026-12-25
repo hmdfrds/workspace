@@ -1,5 +1,5 @@
-/// The boxes on the pages of all days, for Tasks (docs/design/tasks.md, section 6). A worker reads the pages, and after the first time only
-/// those that changed. The page on the screen counts as it is there, for it is newer than its file.
+/// What stands on all days, for the scroll, and their boxes for Tasks (docs/design/tasks.md, section 6). A worker reads the pages, and after the
+/// first time only those that changed. The page that is written on counts as it is there, for it is newer than its file.
 ///
 ///     quiet ──`refresh`──▶ asked ──answer──▶ quiet
 ///                          asked ──`refresh`, or a page was written meanwhile──▶ asked once more after the answer, which may be old
@@ -7,18 +7,25 @@
 /// Tests: boxes_tests.blood.
 namespace today
 
-/// The lines with a box on the page of one day.
-pub struct Day { day: std.time.Date, boxes: Vec<str>, stamp: files.Stamp }
+/// The page of one day, and its lines with a box. `text` is empty when there are no words.
+pub struct Day { day: std.time.Date, text: str, boxes: Vec<str>, stamp: files.Stamp }
+
+fn Day.of(day: std.time.Date, text: str, move stamp: files.Stamp) -> Day { Day { day, text: if text.trim() == "" { "" } else { text.clone() }, boxes: markdown.boxes_in(text), stamp } }
 
 /// `writes`: how many pages this program had written when it asked.
 pub struct Job { folder: str, known: Vec<files.Stamp>, writes: u64 }
-pub struct Told { writes: u64, days: Vec<Day>, names: Vec<str>, wrong: bool }
+pub struct Told { writes: u64, days: Vec<Day>, names: Vec<str>, wrong: bool, unread: look.Notice = look.Notice {} }
 
 pub fn do_job(j: Job) -> Told needs { std.sys.Fs } {
     let seen = files.changed("${j.folder}/Today", j.known)
     let days: Vec<Day> = []
-    for (stamp, text) in seen.read { if day_of(stamp.name) is .Some(day) { days.push(Day { day, boxes: markdown.boxes_in(text), stamp: stamp.clone() }) } }
-    Told { writes: j.writes, days, names: seen.names.clone(), wrong: seen.wrong }
+    for (stamp, text) in seen.read { if day_of(stamp.name) is .Some(day) { days.push(Day.of(day, text, stamp.clone())) } }
+    // Files that are not named after a day are nobody's page.
+    let bad = [n.clone() for n in seen.bad if day_of(n) is .Some(_)]
+    let odd = [n.clone() for n in seen.odd if day_of(n) is .Some(_)]
+    let unread = if seen.wrong || bad.len() > 0 { look.Notice { trouble: "The days before could not be read: ${j.folder}/Today${if seen.wrong { "" } else { "/${bad[0]}" }}" } }
+        else { look.Notice { note: if odd.len() == 0 { "" } else { "This page is not plain text and is left out: ${odd[0]}" } } }
+    Told { unread, writes: j.writes, days, names: seen.names.clone(), wrong: seen.wrong }
 }
 
 /// "2026-12-24.md"
@@ -34,20 +41,23 @@ fn State.ask_days(mut s: State) {
 fn State.take(mut s: State, told: Told) {
     s.asked = false
     if s.again || told.writes != s.writes { s.ask_days() }
+    s.unread = told.unread.clone()
     if told.wrong || told.writes != s.writes { return }
     s.days.retain(|d| told.names.contains(d.stamp.name))
-    for d in told.days { s.put_day(d.day, d.boxes.clone(), d.stamp.clone()) }
+    for d in told.days { s.put_day(d.clone()) }
+    s.days.sort_by(|a, b| b.day.cmp(a.day))
 }
 
-priv fn State.put_day(mut s: State, day: std.time.Date, move boxes: Vec<str>, move stamp: files.Stamp) {
-    s.days.retain(|d| d.day != day)
-    s.days.push(Day { day, boxes, stamp })
+priv fn State.put_day(mut s: State, move page: Day) {
+    let day = page.day
+    match s.days.find_index(|d| d.day == day) { .Some(ix) => s.days[ix] = page, .None => s.days.push(page) }
 }
 
 /// This program wrote the page of `day`. Its file is read again at the next look all the same: only then its time is known.
 fn State.wrote(mut s: State, day: std.time.Date, text: str) {
     s.writes += 1
-    s.put_day(day, markdown.boxes_in(text), files.Stamp { name: "${std.time.format_date(day)}.md", at: 0, long: 0 })
+    s.put_day(Day.of(day, text, files.Stamp { name: "${std.time.format_date(day)}.md", at: 0, long: 0 }))
+    s.days.sort_by(|a, b| b.day.cmp(a.day))
 }
 
 /// The boxes of every day that has one, the newest day first.
@@ -62,6 +72,24 @@ pub fn State.boxes(s: State) -> Vec<(std.time.Date, Vec<str>)> {
 /// Puts `to` in place of the line `line` on the page that is open. What cannot be done is told by `unturned`.
 fn State.turn_here(mut s: State, line: str, to: str) {
     if s.page.page.turn(line, to) { s.wants.push(.Keep) } else { s.unturned.push((s.day, line.clone())) }
+}
+
+/// Ticks a box on a day that is not written on, or takes the tick away. The caret stays where it is. When another program wrote there since it
+/// was drawn, nothing is changed: the line may be another one. The page is read again, and the next click hits what one sees.
+fn State.tick_day(mut s: State, day: std.time.Date, line: u64) needs { std.sys.Fs } {
+    let ix = s.days.find_index(|d| d.day == day) ?? return
+    try {
+        let text = read_day(s.folder, day)?
+        if text != s.days[ix].text { s.ask_days(); return }
+        let page = markdown.Page { text: text.clone() }
+        page.tick(line)
+        let aside = files.save(file_of(s.folder, day), text, page.text)?
+        if aside != "" { s.said.note = files.aside_note(aside) }
+        s.wrote(day, page.text)
+    } catch {
+        std.sys.IoError { path, .. } => s.said.trouble = "This page could not be changed: ${path}"
+        std.Malformed { .. } => s.ask_days()
+    }
 }
 
 /// The same on the page of any day.

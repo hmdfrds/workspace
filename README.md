@@ -51,6 +51,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `chat.json` | the conversation |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
+- **Today**: one page for each day, a new one at 6:30 in the morning. The days before stand below it in the same scroll, the newest first. Click into one, or go there with the arrow keys, and write. "Today" in the menu brings you back to the page of today.
 - **Tasks**: a box (`- [ ] `) on any day is a task, and stands in Tasks until you tick it, here or there. Ctrl+L makes one of a line, Ctrl+N writes a new one from everywhere and brings you back. One that needs more words or a picture gets a page: "Make a page" behind the box. Ctrl+Enter on a card, or on its page, gives the task to the AI, with all that stands on its page. What the AI is at stands in the menu and not in Tasks. Type `@friday` behind it, and it stands under "Waiting for you" from that day on; until then it is the last among the cards.
 - **Tags**: a word like `#login` on a page, in a task, in the wiki or in a note on the map. A click on it shows everything that has
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
