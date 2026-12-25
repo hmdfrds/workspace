@@ -55,18 +55,30 @@ export function gate(tool, input) {
   return calls(String(input.command || '')).some(w => HANDS_IN.some(is => is(w))) ? 'all' : ''
 }
 
+// What a call says with one of these flags; null when it does not.
+function value(words, ...flags) {
+  const at = words.findIndex(w => flags.some(f => w === f || f.startsWith('--') && w.startsWith(`${f}=`)))
+  return at < 0 ? null : words[at].startsWith('--') && words[at].includes('=') ? words[at].slice(words[at].indexOf('=') + 1) : words[at + 1] ?? ''
+}
+
+// The pull request that a call would make, as { base }: the branch it wants to go into. Null when it makes none.
+export function newPull(tool, input) {
+  if (/github.*__create_pull_request$/.test(tool)) return { base: input.base || 'main' }
+  const all = calls(String(input.command || ''))
+  const words = all.find(creates)
+  if (words) return { base: value(words, '-B', '--base') ?? 'main' }
+  const api = all.find(HANDS_IN[2])
+  return api ? { base: api.find(w => w.startsWith('base='))?.slice(5) ?? 'main' } : null
+}
+
 // The text of the pull request that a call would make: { text }, { unreadable }, or null when it makes none.
 export function bodyOf(tool, input, cwd) {
   if (/create_pull_request$/.test(tool)) return { text: String(input.body ?? '') }
   const line = String(input.command || '')
   const words = calls(line).find(creates)
   if (!words) return null
-  const value = (...flags) => {
-    const at = words.findIndex(w => flags.some(f => w === f || f.startsWith('--') && w.startsWith(`${f}=`)))
-    return at < 0 ? null : words[at].startsWith('--') && words[at].includes('=') ? words[at].slice(words[at].indexOf('=') + 1) : words[at + 1] ?? ''
-  }
-  const file = value('-F', '--body-file')
-  const text = value('-b', '--body') ?? ''
+  const file = value(words, '-F', '--body-file')
+  const text = value(words, '-b', '--body') ?? ''
   // From a here-document: it stands somewhere in the line. From a variable or another command: nobody can know it here.
   if (file === '-' || file === null && /^\$/.test(text)) return line.includes('<<') ? { text: line } : { unreadable: file ?? text }
   if (file === null) return { text }
