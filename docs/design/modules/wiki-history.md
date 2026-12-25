@@ -13,7 +13,7 @@ A git store in the folder `History` of the workspace folder, with the workspace 
 - **Not called `.git`, on purpose.** opencode looks above its folder for `.git` and `.hg` and takes what it finds as another project, named after its first commit (opencode 2.6.4, `packages/core/src/project.ts:57`, `:249`, `:377`). The one lasting chat must not come to stand in another project. What would really happen to the chat was not tried; this way the question does not arise.
 - **What is kept:** all `.md` and `.board` files, and the `.json` files of `Map`. Not `secrets.json`, `chat.json` or `settings.json`. Not the pictures: they are never changed, and what is deleted lies in `Deleted`.
 - **It never leaves the computer.** There is no server, and the program pushes nothing.
-- **Who made it:** a text that the program saved is by "you". A change that was found on the disk is by "the AI", when opencode says that it touched this file (`talk.Touched`), else by "another program".
+- **Who made it:** a text that the program saved is by "you". A change that was found on the disk is by "the AI", when a step of the chat names this file: a step has the name of the tool and what it is about, for a file its path (`talk.Bit.Step`, `pkg/talk/talk.blood:26`; read in `pkg/opencode/read.blood:63` to `:82`, commit c605ef3). Else it is by "another program". Open: a file that the AI wrote with a command of the shell, or that one of its helpers wrote, is named by no step of the chat. To be tried first when this is built.
 - **When it is kept:** when a page is left, a minute after the last letter [choice], when the program closes, and before anything foreign is taken in.
 
 ## The rule that matters
