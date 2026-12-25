@@ -49,7 +49,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Map/Notes.md` | notes and arrows on the map, a line each, by the person or by the AI |
 | `Themes/<name>.json` | a theme of your own, see below |
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
-| `settings.json` | the folders of your projects, up to where you saw their changes, and the theme |
+| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, and the theme |
 | `chat.json` | the conversation |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
@@ -75,7 +75,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   What is missing is as in its `base`, `dark` or `light`. Words that would be hard to read get a stronger shade by themselves.
   The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
   A theme changes colours and never a word.
-- **Projects** are only read, with the installed `git`. It never fetches.
+- **Projects** are only read, with the installed `git`. It never fetches. A folder can hold several: "Leave out" in Settings takes one
+  that does not belong to your work out of Changes and the map, with all its worktrees.
 - **Check**: beside "Explain" on an opened change. A second AI that did not do the work reads it (`checker.md`) and says what is not
   as it was asked, and what else is different. It only reads, and it can be wrong. With `model:` in that file it is another model.
 - **Not committed yet**: what you or an AI wrote and nobody has committed stands first in Changes and opens like a commit, with

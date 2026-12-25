@@ -1,4 +1,4 @@
-/// Settings: which folders are projects, up to where the changes in them were seen, and the theme. Here is what it knows,
+/// Settings: which folders are projects, which of the projects in them are left out (issue #207), up to where the changes in them were seen, and the theme. Here is what it knows,
 /// how it answers and what it looks like; file.blood keeps it in `settings.json` in the folder of the workspace, and
 /// themes.blood reads the themes.
 /// Tests: settings_tests.blood.
@@ -14,6 +14,8 @@ pub struct State {
     /// What went wrong when it was saved, or what to know about it.
     said: look.Notice = look.Notice {}
     folders: Vec<str> = []
+    /// The `repo.Project.store` of each project that is left out.
+    left_out: Vec<str> = []
     /// The name of the chosen theme, and all there are.
     theme: str = "Dark"
     themes: Vec<Choice> = built_in()
@@ -41,6 +43,8 @@ pub enum Msg {
     Typed(str)
     Add
     Remove { folder: str }
+    LeaveOut { store: str }
+    Show { store: str }
     Theme { name: str }
 }
 
@@ -48,6 +52,8 @@ pub enum Msg {
 pub enum Edit {
     Add { folder: str }
     Remove { folder: str }
+    LeaveOut { store: str }
+    Show { store: str }
     Seen { looked: repo.Seen, shown: repo.Seen }
     Theme { name: str }
 }
@@ -95,19 +101,58 @@ pub fn draw(mut v: ui.View<Msg>, s: State, _room: ui.Rect, found: Vec<repo.Found
 
 priv fn project(mut v: ui.View<Msg>, folder: str, found: Vec<repo.Found>) needs { look.Theme } {
     let style = v.style(ui.Style { bg: .Some(look.side()), radius: 8.0, pad: ui.Insets.all(12.0) })
-    v.row(folder, ui.Box { align: .Center, gap: 12.0, style }) { mut v =>
-        look.icon(mut v, "i", "folder", 16.0, look.quiet())
-        v.col("text", ui.Box { gap: 4.0 }) { mut v =>
-            look.tell(mut v, "path", folder, look.MEDIUM, look.ink())
-            for f in found {
-                if f.folder != folder { continue }
-                if f.wrong != "" { look.tell(mut v, "state", f.wrong, look.SMALL, look.red()) }
-                // A single project says nothing new when it has the name of its folder.
-                else if f.projects.len() > 1 { look.tell(mut v, "state", "${repo.count(f.projects.len(), "project")}: ${std.text.join([p.name.clone() for p in f.projects], ", ")}", look.SMALL, look.soft()) }
+    let wrong = ""
+    let held: Vec<Held> = []
+    for f in found { if f.folder == folder { wrong = f.wrong.clone(); held = held_in(f) } }
+    v.col(folder, ui.Box { gap: 8.0, style }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            look.icon(mut v, "i", "folder", 16.0, look.quiet())
+            v.col("text", ui.Box { gap: 4.0 }) { mut v =>
+                look.tell(mut v, "path", folder, look.MEDIUM, look.ink())
+                if wrong != "" { look.tell(mut v, "state", wrong, look.SMALL, look.red()) }
+                else if held.len() > 0 {
+                    let shown = [h.trees for h in held if !h.out].len()
+                    look.tell(mut v, "state", if shown == held.len() { repo.count(shown, "project") } else { "${shown} of ${repo.count(held.len(), "project")} shown" }, look.SMALL, look.soft())
+                }
+            }
+            look.button(mut v, "remove", "Remove", false, .Remove { folder: folder.clone() })
+        }
+        for h in held {
+            v.row(h.store, ui.Box { h: .Fixed(32.0), align: .Center, gap: 12.0, pad: ui.Insets { left: 28.0 } }) { mut v =>
+                look.say(mut v, "name", h.name, look.MEDIUM, ui.FACE_REGULAR, if h.out { look.quiet() } else { look.ink() })
+                look.tell(mut v, "more", h.say(), look.SMALL, look.quiet())
+                if h.out { look.button(mut v, "show", "Show", false, .Show { store: h.store.clone() }) } else { look.button(mut v, "out", "Leave out", false, .LeaveOut { store: h.store.clone() }) }
             }
         }
-        look.button(mut v, "remove", "Remove", false, .Remove { folder: folder.clone() })
     }
+}
+
+/// One project of a folder. `trees`: how many folders of the same repository lie beside it.
+priv struct Held { name: str, store: str, out: bool, trees: u64 = 0 }
+
+priv fn Held.say(h: Held) -> str {
+    let trees = if h.trees > 0 { "with ${repo.count(h.trees, "worktree")}" } else { "" }
+    if !h.out { return trees }
+    if trees == "" { "left out" } else { "left out, ${trees}" }
+}
+
+/// The projects of a folder by their names, wanted or not, so that none moves when it is clicked. A folder with a single project has none to
+/// choose from: "Remove" says the same.
+priv fn held_in(f: repo.Found) -> Vec<Held> {
+    let all: Vec<Held> = []
+    for (list, out) in [(f.projects.clone(), false), (f.left_out.clone(), true)] {
+        for p in list {
+            match all.find_index(|h| h.store == p.store) {
+                // The repository itself has its files of git beside its own; a worktree only points to them. The store does not tell, for it is
+                // named by where it really is, and the folder can be a link.
+                .Some(ix) => { all[ix].trees += 1; if p.dir == "${p.path}/.git" { all[ix].name = p.name.clone() } }
+                .None => all.push(Held { name: p.name.clone(), store: p.store.clone(), out })
+            }
+        }
+    }
+    if all.len() == 1 && !all[0].out { return [] }
+    all.sort_by(|a, b| a.name.lower().cmp(b.name.lower()))
+    all
 }
 
 /// Answers. Nothing here touches the disk or waits: that is asked for in `wants` and `jobs`.
@@ -135,6 +180,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.jobs.push(.Check { folder })
         }
         .Remove { folder } => { s.wants.push(.Remove { folder }); return .Some(.Projects) }
+        .LeaveOut { store } => { s.wants.push(.LeaveOut { store }); return .Some(.Projects) }
+        .Show { store } => { s.wants.push(.Show { store }); return .Some(.Projects) }
         // At once; the file follows.
         .Theme { name } => { s.theme = name.clone(); s.wants.push(.Theme { name }) }
     }
