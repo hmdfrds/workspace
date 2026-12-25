@@ -12,7 +12,8 @@ pkg/
   chat/         the one conversation with the AI             |
   secrets/      all passwords and keys, by name              |
   settings/     the projects, the theme, settings.json       |
-  sent/         the lines the AI was given, in the menu     /
+  sent/         the lines the AI was given, in the menu      |
+  aside/        the small window beside a sentence          /
   git/          asks the installed git about projects       \
   helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
   opencode/     the server that runs the AI                  |  and `map` reads files with `git`
@@ -48,7 +49,7 @@ server or another version control would be another package beside these, and no 
 wants them. `app/boards.blood` reads and writes the files (#94).
 
 Every text on the screen goes through `editor`: `Sheet.of` breaks it into rows and `show` draws those in sight, for a page, for the
-chat, and for a picture or a board seen large. What stands in a text and is drawn (a table, a difference, a picture, a board) is a block:
+chat, and for a picture or a board seen large. What stands in a text and is drawn (a table, a difference, code from a place, a footnote, a picture, a board) is a block:
 `pkg/editor/blocks.blood` has the one list of them, and only this file asks which one something is
 (`app/blocks_tests.blood`). Another kind of block is one more word in that list, and then every place shows it.
 
