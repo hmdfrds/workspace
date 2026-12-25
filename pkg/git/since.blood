@@ -1,0 +1,112 @@
+/// What is different in the projects since a moment, committed or not. At that moment every project gets a mark, a commit that holds what
+/// lies in it (draft.blood). Later it gets another one, and the second with the first as its parent is what has changed. So it does not
+/// matter who changed it, or whether it was committed since. The decision: issue #34, "The second part". Tests: since_tests.blood.
+namespace git
+
+/// What lies in every project now.
+priv fn marks(env: Vec<str>, folders: Vec<str>) -> Vec<repo.Mark> needs { std.sys.Fs, std.sys.Process } {
+    let all: Vec<repo.Mark> = []
+    for f in find_all(folders) { for p in f.projects {
+        all.push(try { let now = now_in(env, p)?; repo.Mark { path: p.path.clone(), sha: now.sha.clone(), left: now.left.clone() } } catch { repo.Error { why, .. } => repo.Mark { path: p.path.clone(), wrong: why } })
+    } }
+    all
+}
+
+/// One change for each project whose files are other ones than at the marks, which are from `began`. `title` stands above it. A project
+/// that could not be read is named with the reason. When that was so both times, only beside another one: Changes says it in its list, and a
+/// project that can never be read would else come up after every message.
+priv fn since(env: Vec<str>, folders: Vec<str>, marks: Vec<repo.Mark>, began: i64, title: str, now: i64, local: |i64| -> Option<std.time.DateTime>) -> Vec<repo.Changed> needs { std.sys.Fs, std.sys.Process } {
+    let all: Vec<repo.Changed> = []
+    let never: Vec<repo.Changed> = []
+    for f in find_all(folders) { for p in f.projects {
+        let mark = match marks.find_index(|m| m.path == p.path) {
+            .Some(ix) => marks[ix].clone()
+            .None => match made_from(p, began) { .Some(sha) => repo.Mark { path: p.path.clone(), sha }, .None => continue }
+        }
+        try {
+            if mark.wrong != "" { let _ = now_in(env, p)?; all.push(missed(p, "What was here before could not be read: ${mark.wrong}", title, now, local)) }
+            else if change(env, p, mark, title, now, local)? is .Some(draft) { all.push(repo.Changed { name: p.name.clone(), path: p.path.clone(), draft }) }
+        } catch { repo.Error { why, .. } => { let one = missed(p, why, title, now, local); if mark.wrong == "" { all.push(one) } else { never.push(one) } } }
+    } }
+    if all.len() > 0 { for one in move never { all.push(one) } }
+    all
+}
+
+priv fn missed(p: repo.Project, wrong: str, title: str, now: i64, local: |i64| -> Option<std.time.DateTime>) -> repo.Changed {
+    repo.Changed { name: p.name.clone(), path: p.path.clone(), draft: repo.Draft { entry: repo.Entry { sha: "", title: title.clone(), at: now, when: moment(now, local), draft: true }, size: repo.Size {} }, wrong: wrong.clone() }
+}
+
+/// What lies in a project now, as a commit: the one that is checked out when nothing is different from it, and none before the first.
+priv struct Now { sha: str, branch: str = "", left: Vec<str> = [], note: str = "" }
+
+priv fn now_in(env: Vec<str>, p: repo.Project) -> Now needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    // Its files cannot be compared (`own_filters`), so only what is committed counts.
+    if own_filters(p) { return Now { sha: run(env, p.path, ["rev-parse", "--verify", "HEAD"], 0)?.0.trim().clone() } }
+    let now = status(env, p.path)?
+    let load = Load.of(p, now)
+    let sha = if load.names == "" || cache_of(env) == "" { now.head.clone() } else { take(env, p, now.head, mut load)? }
+    Now { sha, branch: now.branch.clone(), left: load.left.clone(), note: load.note.clone() }
+}
+
+priv fn change(env: Vec<str>, p: repo.Project, mark: repo.Mark, title: str, now: i64, local: |i64| -> Option<std.time.DateTime>) -> Option<repo.Draft> needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let to = now_in(env, p)?
+    if to.sha == mark.sha || to.sha == "" || cache_of(env) == "" { return .None }
+    let tree = tree_of(env, p, to.sha)?
+    let kept = 0u64
+    if mark.sha != "" {
+        // What one of the two looks left out would seem to be new or gone.
+        let left = std.Map.new<str, bool>()
+        for x in mark.left { left.insert(x.clone(), true) }
+        for x in to.left { left.insert(x.clone(), true) }
+        if left.len() > 0 { let (as_it_was, n) = put_back(env, p, mark.sha, tree, left)?; tree = as_it_was; kept = n }
+        if tree == tree_of(env, p, mark.sha)? { return .None }
+    }
+    // Always the same time, so that the same change is the same commit.
+    let sha = commit_tree(env, p, tree, mark.sha, 0)?
+    let (sizes, musts, blind) = read_sizes(env, p.path, [sha.clone()])
+    let entry = repo.Entry { sha, title: title.clone(), at: now, when: moment(now, local), keys: repo.keys_in(to.branch), branch: to.branch.clone(), draft: true }
+    .Some(repo.Draft { entry, size: sizes[0], musts: musts[0].clone(), blind: if blind.len() > 0 { blind[0].why.clone() } else { "" }, note: if to.note == "" && kept > 0 { "Left out: ${repo.count(kept, "file")} that could not be compared" } else { to.note.clone() } })
+}
+
+/// The tree `to` with these files as they are in `from`, and how many of them were different.
+priv fn put_back(env: Vec<str>, p: repo.Project, from: str, to: str, files: std.Map<str, bool>) -> (str, u64) needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    // ":100644 100644 <old> <new> M", a zero byte, the name, a zero byte (git-diff-tree(1), "Raw output format").
+    let said = [x.clone() for x in run(env, p.path, ["diff-tree", "-r", "-z", "--no-renames", from.clone(), to.clone()], 0)?.0.split("\0")]
+    let back = ""
+    let n = 0u64
+    for ix in 0..said.len() / 2 {
+        let name = said[2 * ix + 1].clone()
+        if files.lookup(name) is .None { continue }
+        let words = [w.clone() for w in said[2 * ix].split(" ")]
+        // One that was not there has the mode 0, which takes it out (git-update-index(1), "Using --index-info").
+        back.push("${words[0][1..words[0].len]} ${words[2]} 0\t${name}\0")
+        n += 1
+    }
+    (if n == 0 { to.clone() } else { tree_with(env, p, to, ["-z", "--index-info"], back)? }, n)
+}
+
+priv fn tree_of(env: Vec<str>, p: repo.Project, sha: str) -> str needs { std.sys.Process } fails { repo.Error } { run(env, p.path, ["rev-parse", "--verify", "${sha}^{tree}"], 0)?.0.trim().clone() }
+
+priv const BEHIND: i64 = 600
+
+/// The commit that a folder without a mark was made from: an AI that works beside others makes a worktree of its own. Git writes it into the
+/// first line of the log of its HEAD: the commit before, the one after, who, when, and what was done (gitrepository-layout(5), "logs"). None
+/// for a folder that is older than `began`: somebody has only added it to the projects since. The clock of a Linux can be a little behind
+/// the one of Windows, and what was made in these minutes and was there then has a mark.
+priv fn made_from(p: repo.Project, began: i64) -> Option<str> needs { std.sys.Fs } {
+    // Before the first commit there is no log, and HEAD is from `git init`.
+    if facts_of("${p.dir}/logs/HEAD") is .None { return if facts_of("${p.dir}/HEAD") is .Some(x) && x.modified.ns / 1_000_000_000 >= began - BEHIND { .Some("") } else { .None } }
+    for line in small("${p.dir}/logs/HEAD").lines() {
+        let who = line[0..line.find("\t") ?? line.len].clone()
+        let time = who[(who.rfind("> ") ?? 0)..who.len].clone()
+        let words = [w.clone() for w in time.split(" ")]
+        if words.len() < 2 || (std.num.parse_u64(words[1]) ?? 0).to_i64() < began - BEHIND { return .None }
+        // A project that is new altogether.
+        if line.contains("\tcommit (initial)") { return .Some("") }
+        let at = line.find(" ") ?? 0
+        let rest = line[at + 1..line.len].clone()
+        let sha = rest[0..rest.find(" ") ?? 0].clone()
+        return if sha == "" { .None } else { .Some(sha) }
+    }
+    .None
+}
