@@ -1,6 +1,6 @@
 # What the workspace is for
 
-Words in quotes are Firda's own, from the talk on 2026-12-22 and 2026-12-23. Anything marked *proposed* was suggested in that talk and can still be thrown out. When a wish changes, change it here through a pull request and quote the new words.
+Words in quotes are Firda's own, from the talk on 2026-12-22 and 2026-12-23. Anything marked *proposed* was suggested in that talk and can still be thrown out. When a wish changes, change it here through a pull request and quote the new words. The numbers are the issues where a wish was worked on; an issue that is closed says what was built and where the rest stands.
 
 ## The problem
 
@@ -35,12 +35,12 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 | Ask an AI what and why, and watch it point | "the ai can play around the visualization and highlight it in realtime" | #33, #35 |
 | Maybe: mark up the picture, and let AIs make their own | "maybe we can annotate in the visualization or something. idk if that good or not. i think its good" | #36, #37 |
 | Any AI can work with it | "any ai should allow to integrate anything i can do" | #19, #32 |
-| A daily foot note | "it will automatically create a new foot note for every new day" | #38 |
-| Foot notes become quests | "i will ask ai to read it and maybe add to task if there's any" | #42 |
-| A quest board | "this is like jira, but just simple. fun to look at, easy to work with" | #39 |
+| The page of the day | "it will automatically create a new foot note for every new day" | #38 |
+| The page becomes tasks | "i will ask ai to read it and maybe add to task if there's any" | #42 |
+| Tasks | "this is like jira, but just simple. fun to look at, easy to work with" | #39 |
 | Our own Markdown style, with pictures | "like our own custom generated markdown style. can add picture and stuff" | #40 |
 | One set of tags for everything | "tagging is across all workspace. centralize" | #41 |
-| A cozy look | "i like the anime, fantasy, solo levelling, omniscient reader, farming life in another world, cozy, chill, stardey valley vibe, Frieren" [...] "those cute, cozy, chill, relax style" | #3, #6, #7 |
+| A professional look | "let's be professional" (2026-12-23). It replaces the cozy look with quests and painted scenes, which was refused that day with the first designs (#3). | #43, #90 to #96 |
 | A formal theme for work, more themes later | "we have like formal theme so i can show it to colleuge and in future we can also make more theme" | #43 |
 | Tried out on real projects, and on a fake one | "can we test on any opensource and moving codebase?" and "what if we do fake project" | #14, #15 |
 | Bitbucket, Jira, Jenkins, later | "maybe that's for future" | #47, #48, #49 |
@@ -57,10 +57,10 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 ## What never changes without asking Firda
 
-- **Foot notes are read-only for AIs.** Everything else an AI may do. "ai basically can do everything. i think the idea of my foot notes readonly is good" (#19, #38)
+- **The page of the day is read-only for AIs.** It was called "foot note" then. Everything else an AI may do. "ai basically can do everything. i think the idea of my foot notes readonly is good" (#19, #38)
 - **A new day starts at 6:30 in the morning.** Confirmed 2026-12-23 00:24. (#38)
-- **The quest board is private to Firda.** "it's just for me" (#39)
-- **Cozy, chill, a little dry humour, never formal.** "but don't try hard" (#8) *Proposed* with it: a risk is always said straight, never as a joke.
+- **The tasks are private to Firda.** "it's just for me" (#39)
+- **The ordinary terms of the trade.** "let's be professional" (2026-12-23; it replaces "never formal"). A risk is always said straight, never as a joke.
 - **No points, levels or streaks.** "no game mechanics like that. just look" (#39)
 - **Themes never change words.** "just like looks, colors, graphics and stuff. word stay" (#6, #43)
 - **Light.** "really really lightweight and use less memory and power" (#20) It stays open all day.
@@ -69,7 +69,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 ## Not clear yet
 
-- **May the screen move?** Windows animations are off on Firda's PC. Asked "Did you turn off Windows animations on purpose? They're off on this PC, so should our app stay still too?", Firda said: "i think so. we can turn it on". That can be read both ways, so it is a question in #6. Until then, every design must also work standing still.
+- **May the screen move?** Windows animations are off on Firda's PC. Asked "Did you turn off Windows animations on purpose? They're off on this PC, so should our app stay still too?", Firda said: "i think so. we can turn it on". That can be read both ways, so it is a question in #93. Until then, every design must also work standing still.
 
 ## Where it runs
 
@@ -82,5 +82,5 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 | Choice | Why | What could still change it |
 |---|---|---|
 | Blood 0.0.21, and its own toolkit draws the screen | "can we write it with blood_lang", "use blood from the start" (2026-12). It replaces Rust and gpui-fast, which were chosen before. One language for the window, the files and the server, and a compiler that holds the borders between the parts (docs/STRUCTURE.md). | The language is young: the version is pinned, and what is missing is worked around in one place each. |
-| A window on Windows, a helper inside WSL | *Proposed.* Reading the DSpace UI's TypeScript files took 70 ms inside WSL and over 23 seconds from Windows, and Windows did not notice a file changed inside WSL (measured 2026-12-23). | #10, #13 |
-| The program keeps its own data | "no obsidian. this app should store it's own stuff" | How it is stored: #10, #17, #18 |
+| A window on Windows, and the git inside WSL | Reading the DSpace UI's TypeScript files took 70 ms inside WSL and over 23 seconds from Windows (measured 2026-12-23). So the program runs the git in there; a helper of its own is not needed (#72). | Windows does not notice a file that was changed inside WSL, so the program looks again every 20 seconds: #105, #111 |
+| The program keeps its own data | "no obsidian. this app should store it's own stuff" | Plain files, so that any other program can read them (README, "Your files"). Undo and backup are open: #17, #18 |

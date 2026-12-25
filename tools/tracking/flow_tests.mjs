@@ -10,7 +10,7 @@ const pull = (number, more = {}) => ({ number, base: 'main', head: `${number}-x`
 const branch = (name, own = 1, old = 3) => ({ name, own, old })
 
 // GitHub as these tests want it: `along` are the branches whose commits are all in the one that is handed in, `part` those of which it has one.
-const github = ({ pulls = [], branches = [], along = [], part = [] }) => query => ({ data: { repository: /pullRequests/.test(query) ? {
+const github = ({ pulls = [], branches = [], along = [], part = [], issues = [] }) => query => ({ data: { repository: /issues\(/.test(query) ? { issues: { pageInfo: {}, nodes: issues }, pullRequests: { nodes: [] } } : /pullRequests/.test(query) ? {
   pullRequests: { nodes: pulls.map(p => ({ number: p.number, baseRefName: p.base, headRefName: p.head, autoMergeRequest: p.goes ? { enabledAt: 'x' } : null, commits: { nodes: [{ commit: { status: p.ready ? { context: { state: 'SUCCESS' } } : null } }] } })) },
   refs: { nodes: [{ name: 'main', compare: { behindBy: 0, aheadBy: 0 } }, ...branches.map(b => ({ name: b.name, compare: { behindBy: b.own, aheadBy: b.old } }))] },
 } : { refs: { nodes: [{ name: 'main', compare: { behindBy: 0 } }, ...branches.map(b => ({ name: b.name, compare: { behindBy: along.includes(b.name) || query.includes(`own:compare(headRef:"${b.name}")`) ? 0 : 2 } }))] },
@@ -91,6 +91,13 @@ test('each message says what lies about, and nothing when all is well', () => {
   assert.match(said(dead).out, /could not be read: no network$/)
   assert.equal(answer(undefined, {}, github({ branches: [branch('1-x', 0)] })).code, 1)
   assert.equal(answer(undefined, {}, github({})).code, 0)
+})
+
+test('the open issues are looked at too, but they hold up no pull request', () => {
+  const issues = [{ number: 7, body: '', milestone: null, comments: { nodes: [] } }], state = github({ branches: [NEW], issues })
+  assert.match(answer('--stop', {}, state).err, /NOT DONE[^]*issue #7 has no step/)
+  assert.match(answer('--say', {}, state).out, /issue #7 has no step/)
+  assert.deepEqual(hook(HAND_IN, state), { code: 0 })
 })
 
 test('a new pull request is seen, with the branch it goes into and the one it comes from', () => {
