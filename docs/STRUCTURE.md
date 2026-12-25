@@ -10,7 +10,8 @@ pkg/
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
-  settings/     the projects, the theme, settings.json      /
+  settings/     the projects, the theme, settings.json       |
+  sent/         the lines the AI was given, in the menu     /
   git/          asks the installed git about projects       \
   helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
   opencode/     the server that runs the AI                  |  and `map` reads files with `git`

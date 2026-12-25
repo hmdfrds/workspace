@@ -1,0 +1,107 @@
+/// Reads in the chat what became of the lines: which message is about which line, which helpers the AI gave it to, and which answer says that it
+/// is through. The rules: docs/design/today.md, section 3. Everything the chat holds is read again each time, so a gap in the connection is no
+/// special case, and what is older than that stays as it was kept. Tests: hear_tests.blood.
+namespace sent
+
+/// Between the end of a helper and the moment when the AI takes up its report nobody is at work for a second, and every line would say "no
+/// answer". So the AI is through only when two looks in a row found it quiet. There are 20 seconds between them (`LOOK`, app/window.blood), and
+/// this is a little less, because a look can also come early: with a click on another place.
+priv const STILL: i64 = 19_000
+
+fn State.is_still(s: State) -> bool { s.quiet != 0 && s.now - s.quiet >= STILL }
+
+/// After everything that opencode told, but for single words of an answer that is being written.
+pub fn State.hear(mut s: State, t: talk.State) {
+    s.ready = t.link == talk.Link.Ready
+    if !s.ready || t.busy { s.quiet = 0 }
+    if s.ready {
+        s.busy = t.busy
+        s.active = t.active.clone()
+        s.asking = [q.session.clone() for q in t.questions]
+        s.read_chat(t.said)
+    }
+    s.settle()
+}
+
+/// Every 20 seconds.
+pub fn State.look(mut s: State, t: talk.State, now: i64) {
+    s.now = now
+    if t.link == talk.Link.Ready && !t.busy && s.quiet == 0 { s.quiet = now }
+    // What could not be read is tried again.
+    let again = s.unread.clone()
+    s.reading.retain(|r| !again.contains(r.number))
+    s.hear(t)
+    s.ask_git()
+}
+
+fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
+    // The last answer with the number of a line. One before its last message says nothing any more.
+    let answers = std.Map.new<u64, str>()
+    let mine: Option<u64> = .None
+    s.loose = false
+    for at in 0..said.len() {
+        let x = said[at]
+        match x.who {
+            .Me => { mine = .Some(at); let n = talk.line_of(x.words()).1; if n != 0 { s.asked(n, x.id); let _ = answers.remove(n) } }
+            .Ai => {
+                for o in x.orders { s.ordered(o); if s.is_loose(o) { s.loose = true } }
+                if !x.open { for n in x.numbers() { answers.insert(n, x.id.clone()) } }
+            }
+            _ => {}
+        }
+    }
+    for n in answers.keys() { if s.at(n) is .Some(ix) { s.answered(ix, answers.lookup(n) ?? "") } }
+    if s.is_still() && mine is .Some(at) { s.answered_last(said, at) }
+}
+
+fn State.is_loose(s: State, o: talk.Order) -> bool { talk.label_of(o.label).0.len() == 0 && s.active.contains(o.helper) }
+
+/// The person said something for a line. A message that nobody here knows yet opens the line again: it came from the terminal, or is a reply.
+fn State.asked(mut s: State, number: u64, id: str) {
+    let ix = s.at(number) ?? return
+    if s.lines[ix].messages.contains(id) { return }
+    s.lines[ix].messages.push(id.clone())
+    s.lines[ix].answer = ""
+    s.lines[ix].opened = false
+    s.quiet = 0
+    s.changed = true
+}
+
+/// An order belongs to every line that its label names. The next order to the same helper, for whatever line, ends the one before.
+fn State.ordered(mut s: State, o: talk.Order) {
+    let numbers = talk.label_of(o.label).0
+    for ix in 0..s.lines.len() {
+        for g in 0..s.lines[ix].orders.len() {
+            let given = s.lines[ix].orders[g].clone()
+            if given.helper == o.helper && given.id != o.id && given.from < o.at && (given.to == 0 || o.at < given.to) { s.lines[ix].orders[g].to = o.at; s.changed = true }
+        }
+        if !numbers.contains(s.lines[ix].number) || s.lines[ix].orders.any(|g| g.id == o.id) { continue }
+        s.lines[ix].orders.push(Given { id: o.id.clone(), helper: o.helper.clone(), from: o.at })
+        s.changed = true
+    }
+}
+
+fn State.answered(mut s: State, ix: u64, id: str) {
+    if s.lines[ix].answer == id { return }
+    s.lines[ix].answer = id.clone()
+    s.lines[ix].opened = false
+    s.changed = true
+}
+
+/// Without a number an answer counts only for the last message of the person, and only when the AI is through: it is quiet, nobody is at work for
+/// this message, and it did not stop with an error or by "Stop".
+fn State.answered_last(mut s: State, said: Vec<talk.Said>, mine: u64) {
+    let number = talk.line_of(said[mine].words()).1
+    let ix = s.at(number) ?? return
+    if s.lines[ix].answer != "" || s.at_work(s.lines[ix]) { return }
+    for x in said[mine + 1..said.len()] { for o in x.orders { if s.is_loose(o) { return } } }
+    for back in 1..said.len() - mine {
+        let x = said[said.len() - back]
+        // The program's own card, or a report that the AI did not take up.
+        if x.changed is .Some(_) || x.who is .Helper { .. } { continue }
+        if x.who != talk.Who.Ai || x.open || x.trouble != "" { return }
+        if x.words() == "" || x.numbers().any(|n| n != number && s.at(n) is .Some(_)) { continue }
+        s.answered(ix, x.id)
+        return
+    }
+}

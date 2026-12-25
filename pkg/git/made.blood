@@ -1,0 +1,190 @@
+/// Which commits the helpers made for a line of the page, and how far each one has come. Git writes every commit into a log with its second
+/// (gitrepository-layout(5), "logs"), and opencode knows from when to when a command ran: what falls together, in the project that the command
+/// names, was made by it. What a command prints says nothing, for an AI commits quietly: 0 of 118 commands named their commit, and 80 of the 93
+/// real ones were found in this way (docs/design/today.md, section 6). The decision: issue #90. Tests: made_tests.blood.
+namespace git
+
+/// The answer to `repo.Job.Made`: what was looked at, and when the branches of each project moved last.
+priv fn made(env: Vec<str>, folders: Vec<str>, runs: Vec<repo.Run>, known: Vec<repo.Made>, was: std.Map<str, str>, local: |i64| -> Option<std.time.DateTime>) -> (Vec<repo.Made>, std.Map<str, str>) needs { std.sys.Fs, std.sys.Process } {
+    let projects: Vec<repo.Project> = []
+    if runs.len() > 0 { for f in find_all(folders) { for p in f.projects { projects.push(p.clone()) } } }
+    let found = found_in(projects, runs, local)
+    // One that is not in the folders any more is still asked about its own commits.
+    for k in known { if !projects.any(|p| p.path == k.path) && project_at(k.path) is .Some(p) { projects.push(p.clone()) } }
+    let all: Vec<repo.Made> = []
+    let stamps = std.Map.new<str, str>()
+    for p in projects {
+        let mine = [k.clone() for k in known if k.path == p.path]
+        let fresh = [m.clone() for m in found if m.path == p.path && !mine.any(|k| k.number == m.number && k.sha == m.sha)]
+        if mine.len() + fresh.len() == 0 { continue }
+        let stamp = moved_at(p.store)
+        if fresh.len() == 0 && (was.lookup(p.path) ?? "") == stamp { stamps.insert(p.path.clone(), stamp); continue }
+        for m in fresh { mine.push(m.clone()) }
+        // What cannot be read now is asked again the next time.
+        try { how_far(env, p, mut mine)?; stamps.insert(p.path.clone(), stamp) } catch { repo.Error { .. } => { for m in mine { if fresh.any(|x| x.sha == m.sha) { all.push(m.clone()) } }; continue } }
+        for m in mine { all.push(m.clone()) }
+    }
+    (all, stamps)
+}
+
+/// When a branch, here or as last fetched, was made, moved or taken away: git puts a new file in its place, or writes all of them into one, and
+/// both change the time of a folder or of that file.
+priv fn moved_at(store: str) -> str needs { std.sys.Fs } {
+    let newest = 0i64
+    if facts_of("${store}/packed-refs") is .Some(x) { newest = x.modified.ns }
+    let folders: Vec<str> = ["${store}/refs/heads", "${store}/refs/remotes", "${store}/reftable"]
+    let next = 0u64
+    while next < folders.len() {
+        let folder = folders[next].clone()
+        next += 1
+        let .Some(x) = facts_of(folder) else { continue }
+        newest = std.num.max(newest, x.modified.ns)
+        let names = try { std.sys.Fs.list(folder)? } catch { std.sys.IoError { .. } => continue }
+        for e in names { if e.kind is .Dir { folders.push("${folder}/${e.name}") } }
+    }
+    "${folders.len()} ${newest}"
+}
+
+/// Asks which branches have these commits of one project.
+priv fn how_far(env: Vec<str>, p: repo.Project, mut all: Vec<repo.Made>) needs { std.sys.Process } fails { repo.Error } {
+    let (refs, main) = read_refs(env, p.path)?
+    let mains = main_lines(refs, main)
+    let server = refs.any(|r| r.kind == repo.RefKind.Remote)
+    let known = std.Map.new<str, (repo.Far, Vec<str>)>()
+    for ix in 0..all.len() {
+        let sha = all[ix].sha.clone()
+        if known.lookup(sha) is .None { known.insert(sha.clone(), far_of(env, p.path, sha, mains, server)?) }
+        let .Some((far, lines)) = known.lookup(sha) else { continue }
+        // Taken in as one commit of its own, and the branch deleted on the server: git cannot tell that any more, but it was there.
+        if far == repo.Far.Gone && all[ix].far == repo.Far.Server { continue }
+        all[ix].far = far
+        all[ix].lines = lines.clone()
+    }
+}
+
+/// `server`: the project has one, so a main line counts only as it is there.
+priv fn far_of(env: Vec<str>, path: str, sha: str, mains: Vec<str>, server: bool) -> (repo.Far, Vec<str>) needs { std.sys.Process } fails { repo.Error } {
+    let text = try { run(env, path, ["for-each-ref", "--contains", sha.clone(), "--format=%(refname)", "refs/heads", "refs/remotes"], 0)?.0 } catch {
+        repo.Error { why, big } => if why.contains("no such commit") || why.contains("malformed object name") { "" } else { fail repo.Error { why, big } }
+    }
+    let there = false
+    let names: Vec<str> = []
+    for full in text.lines() {
+        let remote = full.starts_with("refs/remotes/")
+        // Only another name for one of the others.
+        if full == "" || remote && full.ends_with("/HEAD") { continue }
+        if remote { there = true }
+        if remote == server { names.push(if remote { repo.after_remote(full) } else { full[11..full.len].clone() }) }
+    }
+    let lines = [m.clone() for m in mains if names.contains(m)]
+    let far = if lines.len() > 0 { repo.Far.Main } else if there { repo.Far.Server } else if text.trim() == "" { repo.Far.Gone } else if server { repo.Far.Here } else { repo.Far.Alone }
+    (far, lines)
+}
+
+/// One log of a project, and by which names a command can mean its folder. `rest`: the log of a branch, for the commits of a worktree that
+/// was removed together with its own log; its folder is only known from the command, as "shop-47" beside "shop" for example.
+priv struct Log { file: str, names: Vec<str>, rest: bool = false }
+
+priv fn logs_of(p: repo.Project, names: Vec<str>) -> Vec<Log> needs { std.sys.Fs } {
+    let all: Vec<Log> = [Log { file: "${p.store}/logs/HEAD", names: names.clone() }]
+    for id in folders_in("${p.store}/worktrees") {
+        // "gitdir" holds the path of the file `.git` in the worktree.
+        let place = std.path.parent(small("${p.store}/worktrees/${id}/gitdir")) ?? ""
+        all.push(Log { file: "${p.store}/worktrees/${id}/logs/HEAD", names: [(std.path.file_name(place) ?? id).clone()] })
+    }
+    let folders: Vec<str> = [""]
+    let next = 0u64
+    while next < folders.len() {
+        let folder = folders[next].clone()
+        next += 1
+        let list = try { std.sys.Fs.list("${p.store}/logs/refs/heads${folder}")? } catch { std.sys.IoError { .. } => continue }
+        for e in list {
+            if e.kind is .Dir { folders.push("${folder}/${e.name}") }
+            else { let own = names.clone(); own.push(e.name.clone()); all.push(Log { file: "${p.store}/logs/refs/heads${folder}/${e.name}", names: own, rest: true }) }
+        }
+    }
+    all
+}
+
+priv fn folders_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    try { [e.name.clone() for e in std.sys.Fs.list(folder)? if e.kind is .Dir] } catch { std.sys.IoError { .. } => [] }
+}
+
+/// The commits that were made while these commands ran.
+priv fn found_in(projects: Vec<repo.Project>, runs: Vec<repo.Run>, local: |i64| -> Option<std.time.DateTime>) -> Vec<repo.Made> needs { std.sys.Fs } {
+    let fits: Vec<repo.Made> = []
+    if runs.len() == 0 { return fits }
+    let first = runs[0].from
+    for r in runs { first = std.num.min(first, r.from) }
+    let says = [" ${"${r.text} ${r.folder}".lower().replace("\\", "/")} " for r in runs]
+    for p in projects {
+        if !p.first { continue }
+        let names = [(std.path.file_name(x.path) ?? x.name).clone() for x in projects if x.store == p.store && !x.dir.contains("/worktrees/")]
+        if p.store.ends_with("/.git") { names.push((std.path.file_name(p.store[0..p.store.len - 5]) ?? "").clone()) }
+        // What a folder that is still there has in its own log is judged by the name of that folder only.
+        let seen = std.Map.new<str, bool>()
+        for log in logs_of(p, names) {
+            // Untouched since the first of these commands began.
+            let .Some(x) = facts_of(log.file) else { continue }
+            if x.modified.ns / 1_000_000 < first { continue }
+            for line in small(log.file).lines() {
+                let .Some(m) = noted(line) else { continue }
+                if log.rest && seen.contains(m.sha) { continue }
+                seen.insert(m.sha.clone(), true)
+                for ix in 0..runs.len() {
+                    let r = runs[ix]
+                    if m.at < r.from / 1000 || m.at > r.to / 1000 + 1 || !log.names.any(|n| means(says[ix], n, log.rest)) { continue }
+                    if !fits.any(|f| f.number == r.number && f.sha == m.sha) { fits.push(placed(repo.Made { number: r.number, helper: r.helper.clone(), path: p.path.clone(), name: p.name.clone(), ..m.clone() }, moment(m.at, local))) }
+                }
+            }
+        }
+    }
+    // One order to commit cannot have made a commit in two projects, and nobody can say which of them it was.
+    let torn: Vec<repo.Made> = [f.clone() for f in fits if fits.any(|o| o.number == f.number && o.helper == f.helper && o.path != f.path && together(runs, f, o))]
+    fits.retain(|f| !torn.any(|t| t.number == f.number && t.sha == f.sha))
+    fits
+}
+
+priv fn placed(move m: repo.Made, when: Option<repo.Moment>) -> repo.Made {
+    if when is .Some(w) { m.day = std.time.format_date(w.day); m.hour = w.hour; m.minute = w.minute }
+    m
+}
+
+/// Whether one command with a single order to commit covers both.
+priv fn together(runs: Vec<repo.Run>, a: repo.Made, b: repo.Made) -> bool {
+    runs.any(|r| r.number == a.number && r.helper == a.helper && (r.text.find("commit") ?? 0) == (r.text.rfind("commit") ?? 0) && a.at >= r.from / 1000 && a.at <= r.to / 1000 + 1 && b.at >= r.from / 1000 && b.at <= r.to / 1000 + 1)
+}
+
+/// Whether a command, or the folder it ran in, names this folder or branch: as a whole word or part of a path. `more`: also when the name goes on
+/// ("shop-47" for "shop").
+priv fn means(says: str, name: str, more: bool) -> bool {
+    let all: [u8] = says
+    let want = name.lower()
+    if want == "" { return false }
+    let from = 0u64
+    loop {
+        let at = try { std.text.find_from(says, want, from)? } catch { std.NotFound { .. } => return false }
+        if !in_name(all[at - 1]) && (more || !in_name(all[at + want.len])) { return true }
+        from = at + 1
+    }
+}
+
+priv fn in_name(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b >= 128 }
+
+/// A line of a log, "<before> <after> <name> <mail> <seconds> <zone>", a tab and what was done, when that made a commit. The start and the end
+/// of a rebase, and a branch that only moved on, made none.
+priv fn noted(line: str) -> Option<repo.Made> {
+    let tab = line.find("\t") ?? return .None
+    let done = line[tab + 1..line.len]
+    let colon = done.find(": ") ?? return .None
+    let (how, title) = (done[0..colon].clone(), done[colon + 2..done.len].clone())
+    let merge = how.starts_with("merge ") && !title.starts_with("Fast-forward")
+    let rebase = ["pick", "reword", "squash", "fixup", "edit", "continue"].any(|x| how == "rebase (${x})" || how == "rebase -i (${x})")
+    if !(merge || rebase || how == "commit" || how.starts_with("commit (") || how == "cherry-pick" || how == "revert" || how == "am") { return .None }
+    let who = line[0..tab].clone()
+    let words = [w.clone() for w in who.split(" ")]
+    let mail = who.rfind(" <") ?? return .None
+    if words.len() < 5 { return .None }
+    let from = words[0].len + words[1].len + 2
+    .Some(repo.Made { number: 0, helper: "", path: "", name: "", sha: words[1].clone(), title: if merge { "Merge ${how[6..how.len]}" } else { title }, who: if mail > from { who[from..mail].clone() } else { "" }, at: (std.num.parse_u64(words[words.len() - 2]) ?? 0).to_i64(), merge: merge || how == "commit (merge)" })
+}

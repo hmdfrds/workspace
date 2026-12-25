@@ -29,6 +29,7 @@ pub enum Msg {
     Wiki(wiki.Msg)
     Search(search.Msg)
     Settings(settings.Msg)
+    Sent(sent.Msg)
     Chat(chat.Msg)
 }
 
@@ -46,6 +47,8 @@ pub struct State {
     wiki: wiki.State
     search: search.State
     settings: settings.State
+    /// The lines of the page that the AI was given, in the menu (menu.blood) and behind the lines themselves.
+    sent: sent.State
     chat: chat.State
     /// Something to know that belongs to no area: a link that leads nowhere.
     note: str = ""
@@ -55,6 +58,8 @@ pub struct State {
     album: editor.Album = editor.Album {}
     /// The files that pasted pictures were given, in small letters: a worker may not have written one yet.
     given: Vec<str> = []
+    /// It was said once that the instructions of the AI know nothing of lines (work.blood).
+    warned: bool = false
     /// Work that is waiting for main.blood: what is done between two pictures, and what a worker does (behind.blood).
     wants: Vec<Want> = []
     jobs: Vec<Job> = []
@@ -74,8 +79,8 @@ pub enum Want {
     Free { image: ui.ImageId }
     /// Set the chat up for the first time.
     Connect
-    /// Give these words an id, and say them to the AI.
-    Say { text: str }
+    /// Give these words an id, and say them to the AI. `line`: the number of the line of the page that they are, if they are one.
+    Say { text: str, line: u64 = 0 }
 }
 
 pub fn State.of(folder: str, day: std.time.Date) -> State {
@@ -90,6 +95,7 @@ pub fn State.of(folder: str, day: std.time.Date) -> State {
         wiki: wiki.State { folder: folder.clone(), home: middle.child("wiki") }
         search: search.State { home: middle.child("search") }
         settings: settings.State { folder: folder.clone(), home: middle.child("settings") }
+        sent: sent.State { folder: folder.clone() }
         chat: chat.State { folder: folder.clone(), home: ui.key("root").child("side") }
     }
 }
@@ -117,7 +123,7 @@ priv fn whole(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
 
 priv fn area(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } {
     match s.place {
-        .Today => v.scope("today", |move m: today.Msg| -> Msg { .Today(move m) }) { mut v => today.draw(mut v, s.today, room, s.tasks.tasks.map(|t| t.title()), s.album) }
+        .Today => v.scope("today", |move m: today.Msg| -> Msg { .Today(move m) }) { mut v => today.draw(mut v, s.today, room, s.tasks.tasks.map(|t| t.title()), s.tails(), s.sent.next == 1, s.album) }
         .Tasks => v.scope("tasks", |move m: tasks.Msg| -> Msg { .Tasks(move m) }) { mut v => tasks.draw(mut v, s.tasks, room, s.album) }
         .Changes => v.scope("projects", |move m: changes.Msg| -> Msg { .Changes(move m) }) { mut v => changes.draw(mut v, s.changes, room, s.chat.ready()) }
         .Map => v.scope("projects", |move m: map.Msg| -> Msg { .Map(move m) }) { mut v => map.draw(mut v, s.map, room, s.changes, s.chat.ready(), s.chat.answers()) }
@@ -125,6 +131,11 @@ priv fn area(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } 
         .Search => v.scope("search", |move m: search.Msg| -> Msg { .Search(move m) }) { mut v => search.draw(mut v, s.search, room) }
         .Settings => v.scope("settings", |move m: settings.Msg| -> Msg { .Settings(move m) }) { mut v => settings.draw(mut v, s.settings, room, s.changes.found) }
     }
+}
+
+/// What became of the lines on the page that is open.
+priv fn State.tails(s: State) -> Vec<editor.Tail> {
+    [editor.Tail { words: t.words.clone(), say: t.say.clone(), loud: t.loud, number: t.number } for t in s.sent.tails(std.time.format_date(s.today.day))]
 }
 
 /// Something that is said above every area, and the area that says it.
@@ -137,6 +148,8 @@ priv fn State.lines(s: State) -> Vec<Line> {
     for (place, said) in [(Place.Today, s.today.said.clone()), (Place.Tasks, s.tasks.said.clone()), (Place.Wiki, s.wiki.said.clone()), (Place.Settings, s.settings.said.clone()), (Place.Map, s.map.saved.clone())] {
         if place != s.place && said.any() { all.push(Line { text: if said.trouble != "" { said.trouble.clone() } else { said.note.clone() }, wrong: said.trouble != "", of: .Some(place) }) }
     }
+    // It has no place of its own, so it is said in all of them.
+    if s.sent.said.any() { all.push(Line { text: if s.sent.said.trouble != "" { s.sent.said.trouble.clone() } else { s.sent.said.note.clone() }, wrong: s.sent.said.trouble != "" }) }
     if s.lost.len() > 0 { all.push(Line { text: "Could not be saved: ${std.text.join(s.lost, ", ")}", wrong: true }) } else if s.note != "" { all.push(Line { text: s.note.clone() }) }
     all
 }
@@ -149,7 +162,7 @@ priv fn State.heard(mut s: State, of: Option<Place>) {
         .Some(.Wiki) => s.wiki.said = look.Notice {}
         .Some(.Settings) => s.settings.said = look.Notice {}
         .Some(.Map) => s.map.saved = look.Notice {}
-        _ => if s.lost.len() > 0 { s.lost = [] } else { s.note = "" }
+        _ => if s.sent.said.any() { s.sent.said = look.Notice {} } else if s.lost.len() > 0 { s.lost = [] } else { s.note = "" }
     }
 }
 
@@ -242,9 +255,17 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             pass(mut cmds, move own, |move m: map.Msg| -> Msg { .Map(move m) })
             s.map_out(move out, mut cmds)
         }
+        .Sent(m) => {
+            if s.sent.on(move m) is .Some(.Open { line }) { s.open_line(line, mut cmds) }
+            if s.changes.heading != "" { for l in s.sent.lines { s.changes.moved(l.made) } }
+        }
         .Chat(m) => {
+            let words = m is .Told(.More { .. })
+            s.sent_hears(m)
             let own = ui.Cmds.new<chat.Msg>()
             let out = s.chat.on(move m, mut own)
+            // An answer says nothing about a line before it is finished.
+            if !words { s.sent.hear(s.chat.talk) }
             pass(mut cmds, move own, |move m: chat.Msg| -> Msg { .Chat(move m) })
             s.tell_changes()
             s.chat_out(move out, mut cmds)
@@ -308,8 +329,47 @@ priv fn State.page_out(mut s: State, move out: Option<editor.Out>, mut cmds: ui.
             if !known { cmds.send(.Tasks(.New { title })); return }
             if s.tasks.titled(title) is .Some(file) { s.show(.Tasks, mut cmds); cmds.send(.Tasks(.Open { file })) }
         }
+        .Some(.Give { words, more }) => s.give(words, more)
+        .Some(.Tail { number }) => cmds.send(.Sent(.Open { number }))
         .Some(.Send) | .None => {}
     }
+}
+
+/// A line of the page for the AI. What else was selected goes along and is not kept.
+priv fn State.give(mut s: State, words: str, more: str) {
+    let line = s.sent.give(std.time.format_date(s.today.day), words)
+    if line == 0 { return }
+    s.name_lines()
+    s.wants.push(.Say { text: talk.with_line(if more == "" { words.clone() } else { "${words}\n${more}" }, line), line })
+}
+
+/// The chat shows the words of a line in place of its number.
+fn State.name_lines(mut s: State) {
+    let all = std.Map.new<u64, str>()
+    for (number, words) in move s.sent.sentences() { all.insert(number, move words) }
+    s.chat.lines = all
+}
+
+/// What opencode tells about the lines alone.
+priv fn State.sent_hears(mut s: State, m: chat.Msg) {
+    match m {
+        .Told(.Commits { number, all }) => s.sent.commands(number, all)
+        .Told(.Failed { what: .Say { id, .. }, .. }) => s.sent.not_told(id)
+        _ => {}
+    }
+}
+
+/// A click on a line that the AI was given: its commits come into the middle, and the chat goes to what was said about it. Without commits the
+/// place on the screen stays.
+priv fn State.open_line(mut s: State, line: sent.Line, mut cmds: ui.Cmds<Msg>) {
+    s.chat.show(line.place())
+    let made = line.counted()
+    // What only brings others together shows their work once more.
+    let own = [m.clone() for m in made if !m.merge]
+    if made.len() == 0 { s.go_on(mut cmds); return }
+    s.show(.Changes, mut cmds)
+    cmds.send(.Changes(.Here))
+    cmds.send(.Changes(.Made { heading: line.words.clone(), all: if own.len() > 0 { own } else { made } }))
 }
 
 priv fn State.search_out(mut s: State, move out: Option<search.Out>, mut cmds: ui.Cmds<Msg>) {

@@ -168,23 +168,27 @@ priv fn page_of(door: talk.Door, chat: str, what: str) -> (Vec<talk.Said>, str) 
     (said, try { let doc = std.json.Doc.parse(text)?; word_in(doc.root(), "cursor", "next") } catch { std.json.Bad { .. } => "" })
 }
 
-priv fn works(active: str, id: str) -> bool {
-    try { let doc = std.json.Doc.parse(active)?; match doc.root().get("data") { .Some(all) => all.get(id) is .Some(_), .None => false } } catch { std.json.Bad { .. } => false }
+/// Every conversation that is at work, by its id.
+priv fn read_active(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return all }
+    if doc.root().get("data") is .Some(data) { let it = data.fields(); while it.next(data) is .Some(f) { all.push(f.key_str()) } }
+    all
 }
 
 /// Who works at the moment, and what they ask.
 priv fn look_at(door: talk.Door, chat: str) -> talk.Told needs { http.Client } fails { NoAnswer } {
-    let active = ask(door, .Get, "/api/session/active", "")?
+    let active = read_active(ask(door, .Get, "/api/session/active", "")?)
     let helpers: Vec<talk.Helper> = []
     let questions: Vec<talk.Question> = []
-    if works(active, chat) { for q in read_all(ask(door, .Get, "/api/session/${chat}/permission", "")?, read_question) { questions.push(q.clone()) } }
+    if active.contains(chat) { for q in read_all(ask(door, .Get, "/api/session/${chat}/permission", "")?, read_question) { questions.push(q.clone()) } }
     for h in read_all(ask(door, .Get, "/api/session?parentID=${chat}&limit=30", "")?, read_helper) {
         // Only a chat that runs can wait for an answer.
-        if !works(active, h.id) { continue }
+        if !active.contains(h.id) { continue }
         for q in read_all(ask(door, .Get, "/api/session/${h.id}/permission", "")?, read_question) { questions.push(q.clone()) }
         helpers.push(h.clone())
     }
-    .Round { busy: works(active, chat), helpers, questions }
+    .Round { busy: active.contains(chat), helpers, questions, active }
 }
 
 /// More helpers of one message, and more pages of a chat, are not looked at. The newest come first.
@@ -200,6 +204,16 @@ priv fn tests_since(door: talk.Door, chat: str, from: str) -> Vec<talk.Tested> n
     }
     if begin == 0 { fail NoAnswer { why: "opencode does not know this message" } }
     let all: Vec<talk.Tested> = []
+    for (_, runs) in runs_since(door, chat, begin)? { for t in runs.whole() { if t.at >= begin { all.push(t.clone()) } } }
+    all.sort_by(|a, b| b.at.cmp(a.at))
+    let last: Vec<talk.Tested> = []
+    for t in all { if !last.any(|x| x.command == t.command) { last.push(t.clone()) } }
+    last
+}
+
+/// What ran since a time in a conversation, and in those of its helpers, each with its id.
+priv fn runs_since(door: talk.Door, chat: str, begin: i64) -> Vec<(str, Runs)> needs { http.Client } fails { NoAnswer } {
+    let all: Vec<(str, Runs)> = []
     let chats: Vec<str> = [chat.clone()]
     let next = 0u64
     while next < chats.len() && next < HELPERS {
@@ -216,18 +230,33 @@ priv fn tests_since(door: talk.Door, chat: str, from: str) -> Vec<talk.Tested> n
             mark = try { let doc = std.json.Doc.parse(text)?; word_in(doc.root(), "cursor", "next") } catch { std.json.Bad { .. } => "" }
             if mark == "" || page.len() == 0 || page[page.len() - 1].at < begin { break }
         }
-        for t in runs.whole() { if t.at >= begin { all.push(t.clone()) } }
+        all.push((id, move runs))
     }
-    all.sort_by(|a, b| b.at.cmp(a.at))
-    let last: Vec<talk.Tested> = []
-    for t in all { if !last.any(|x| x.command == t.command) { last.push(t.clone()) } }
-    last
+    all
+}
+
+/// The commands that made commits while these helpers worked on something, also those of their own helpers. Where a command names no folder,
+/// it ran in the one of its conversation.
+priv fn commits_in(door: talk.Door, spans: Vec<talk.Span>) -> Vec<talk.Command> needs { http.Client } fails { NoAnswer } {
+    let all: Vec<talk.Command> = []
+    for span in spans { for (id, runs) in runs_since(door, span.helper, span.from)? {
+        let some = [c.clone() for c in runs.commits if c.from >= span.from && (span.to == 0 || c.from < span.to)]
+        if some.len() == 0 { continue }
+        let home = if some.any(|c| c.folder == "") { folder_in(ask(door, .Get, "/api/session/${id}", "")?) } else { "" }
+        for c in some { all.push(talk.Command { helper: span.helper.clone(), folder: if c.folder == "" { home.clone() } else { c.folder.clone() }, ..c.clone() }) }
+    } }
+    all
+}
+
+priv fn folder_in(text: str) -> str {
+    try { let doc = std.json.Doc.parse(text)?; match doc.root().get("data") { .Some(n) => word_in(n, "location", "directory"), .None => "" } } catch { std.json.Bad { .. } => "" }
 }
 
 /// Does what the person asked for, and says when it did not work.
 priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client } {
     // Nobody asked for this one by hand. Without an answer the card says nothing about tests.
     if what is .Tests { round, from } { try { let all = tests_since(door, chat, from)?; tell(.Tests { round, all }) } catch { NoAnswer { .. } => {} }; return }
+    if what is .Commits { number, spans } { tell(.Commits { number, all: try { .Some(commits_in(door, spans)?) } catch { NoAnswer { .. } => .None } }); return }
     try {
         match what {
             .Say { id, text } => { let _ = ask(door, .Post, "/api/session/${chat}/prompt", "{\"id\":\"${id}\",\"text\":${std.json.encode(if door.linux == "" { text.clone() } else { wsl.told(text, door.linux) })}}")? }
@@ -238,7 +267,7 @@ priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told
                 let (said, next) = page_of(door, chat, "?limit=${PAGE_OF_TALK}&cursor=${mark}")?
                 tell(.Before { said, mark: next })
             }
-            .Tests { .. } => {}
+            .Tests { .. } | .Commits { .. } => {}
         }
     } catch { NoAnswer { why } => { tell(.Failed { what: what.clone(), why }) } }
 }

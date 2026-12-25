@@ -19,19 +19,40 @@ priv fn readable(text: str) -> str {
     std.text.join(out, "\n")
 }
 
-/// One piece of the conversation as it stands on the screen: rows of text, or one line about steps.
-priv struct Part { text: str, sheet: editor.Sheet, color: ui.Color, steps: str }
+/// One piece of the conversation as it stands on the screen: rows of text, one line about steps, or the line of the page that the text below is
+/// about.
+priv struct Part { text: str, sheet: editor.Sheet, color: ui.Color, steps: str = "", about: str = "" }
+
+/// What an answer says, cut where it begins with the number of a line, and the words of that line before each piece. A number that nobody knows
+/// stays where it is: "404: not found".
+fn by_line(text: str, lines: std.Map<u64, str>) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    for part in text.split("\n\n") {
+        let (numbers, rest) = talk.label_of(part.trim())
+        let known = [lines.lookup(n) ?? "" for n in numbers]
+        if known.len() > 0 && known.all(|w| w != "") { all.push((std.text.join(known, ", "), rest)); continue }
+        let last = all.len()
+        if last == 0 { all.push(("", part.clone())) } else { all[last - 1].1 = "${all[last - 1].1}\n\n${part}" }
+    }
+    all
+}
+
+/// The few words of an order without the numbers before them.
+priv fn without_number(label: str, lines: std.Map<u64, str>) -> str {
+    let (numbers, rest) = talk.label_of(label)
+    if numbers.len() > 0 && numbers.all(|n| lines.contains(n)) { rest } else { label.clone() }
+}
 
 priv struct Block { id: str, mine: bool, name: str, parts: Vec<Part>, copy: bool, high: f32, card: Option<talk.Changed> = .None }
 
-priv fn Block.of(mut v: ui.View<Msg>, said: talk.Said, unfolded: bool) -> Block needs { look.Theme } {
+priv fn Block.of(mut v: ui.View<Msg>, said: talk.Said, unfolded: bool, lines: std.Map<u64, str>) -> Block needs { look.Theme } {
     let b = Block { id: said.id.clone(), mine: said.who == talk.Who.Me, name: "", parts: [], copy: said.who == talk.Who.Ai && !said.open, high: 0.0 }
     if said.changed is .Some(c) {
         b.card = .Some(c.clone())
         b.high = 16.0 + STEP_ROW * (1 + std.num.min(c.rows.len(), TOUCHED + 1) + (if c.must != "" { 1 } else { 0 }) + tests_of(c).len()).to_f32()
         return b
     }
-    if said.who is .Helper { name } { b.name = name.clone(); b.high += STEP_ROW }
+    if said.who is .Helper { name } { b.name = without_number(name, lines); b.high += STEP_ROW }
     let color = if said.who == talk.Who.Note { look.quiet() } else { look.ink() }
     let wide = if b.mine { WORDS - 24.0 } else { WORDS }
     if b.mine { b.high += 16.0 }
@@ -44,7 +65,11 @@ priv fn Block.of(mut v: ui.View<Msg>, said: talk.Said, unfolded: bool) -> Block 
                 // What was done before these words stands above them, in one line.
                 b.add_steps(mut v, steps, failed, last, false, unfolded)
                 steps = []; failed = 0
-                b.add_text(mut v, readable(text), color, wide)
+                if b.mine { b.add_text(mut v, readable(if lines.contains(talk.line_of(text).1) { talk.line_of(text).0 } else { text.clone() }), color, wide); continue }
+                for (about, words) in by_line(text, lines) {
+                    if about != "" { b.add_row(Part { text: "", sheet: editor.Sheet { rows: [], rulers: [], high: STEP_ROW }, color: look.quiet(), about: about.clone() }) }
+                    b.add_text(mut v, readable(words), color, wide)
+                }
             }
             .Step { tool, about, state } => {
                 last = "${tool} ${about}".trim().clone()
@@ -63,16 +88,17 @@ priv fn Block.add_text(mut b: Block, mut v: ui.View<Msg>, text: str, color: ui.C
     if text == "" { return }
     let sheet = editor.Sheet.of(mut v, text, wide, true)
     b.high += sheet.high
-    b.parts.push(Part { text: text.clone(), sheet, color, steps: "" })
+    b.parts.push(Part { text: text.clone(), sheet, color })
 }
+
+priv fn Block.add_row(mut b: Block, move part: Part) { b.high += part.sheet.high; b.parts.push(move part) }
 
 /// "4 steps", or what it does right now while it is still at it. Unfolded, every step has its line.
 priv fn Block.add_steps(mut b: Block, mut v: ui.View<Msg>, steps: Vec<str>, failed: u64, last: str, now: bool, unfolded: bool) needs { look.Theme } {
     if steps.len() == 0 { return }
     let count = if steps.len() == 1 { "1 step" } else { "${steps.len()} steps" }
     let line = if now { last.clone() } else if failed > 0 { "${count}, ${failed} failed" } else { count }
-    b.parts.push(Part { text: "", sheet: editor.Sheet { rows: [], rulers: [], high: STEP_ROW }, color: look.quiet(), steps: line })
-    b.high += STEP_ROW
+    b.add_row(Part { text: "", sheet: editor.Sheet { rows: [], rulers: [], high: STEP_ROW }, color: look.quiet(), steps: line })
     if unfolded { b.add_text(mut v, std.text.join(steps, "\n"), look.quiet(), WORDS) }
 }
 
@@ -81,11 +107,15 @@ priv fn conversation(mut v: ui.View<Msg>, s: State, tall: f32) needs { look.Them
     let blocks: Vec<Block> = []
     let high = GAP
     for said in s.talk.said {
-        let b = Block.of(mut v, said, s.open.contains(said.id))
+        let b = Block.of(mut v, said, s.open.contains(said.id), s.lines)
         if b.high > 0.0 { high += b.high + GAP; blocks.push(b) }
     }
     let most = std.num.max(high - tall, 0.0)
-    let up = std.num.min(s.up, most)
+    // What is looked for stands at the top, as far as there is enough below it.
+    let below = GAP
+    let sought: Option<f32> = .None
+    for back in 1..blocks.len() + 1 { let b = blocks[blocks.len() - back]; below += b.high + GAP; if s.seek != "" && b.id == s.seek { sought = .Some(below - tall); break } }
+    let up = std.num.clamp(sought ?? s.up, 0.0, most)
     v.col("said", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
         if blocks.len() == 0 { v.col("none", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v => look.say(mut v, "t", "Nothing said yet", look.SMALL, ui.FACE_REGULAR, look.quiet()) }; return }
         // Where the first block stands: above the window by what is hidden, or lower when there is little.
@@ -118,7 +148,7 @@ priv fn Block.draw(b: Block, mut v: ui.View<Msg>, ix: u64, y: f32, tall: f32) ne
             }
             for p in 0..b.parts.len() {
                 let part = b.parts[p]
-                if part.steps != "" { steps_line(mut v, b.id, part.steps, p) } else { part.draw(mut v, p, at, tall) }
+                if part.steps != "" { steps_line(mut v, b.id, part.steps, p) } else if part.about != "" { about_line(mut v, part.about, p) } else { part.draw(mut v, p, at, tall) }
                 at += part.sheet.high
             }
         }
@@ -188,6 +218,10 @@ priv fn card(mut v: ui.View<Msg>, c: talk.Changed, high: f32) needs { look.Theme
         }
         if c.must != "" { v.row("must", ui.Box { h: .Fixed(STEP_ROW), align: .Center }) { mut v => look.say(mut v, "t", "Must read: ${c.must}", look.SMALL, ui.FACE_MEDIUM, look.red()) } }
     }
+}
+
+priv fn about_line(mut v: ui.View<Msg>, words: str, p: u64) needs { look.Theme } {
+    v.row_at("about", p, ui.Box { h: .Fixed(STEP_ROW), align: .Center }) { mut v => look.brief(mut v, "t", words, ui.FACE_REGULAR, look.quiet()) }
 }
 
 priv fn steps_line(mut v: ui.View<Msg>, id: str, line: str, p: u64) needs { look.Theme } {
