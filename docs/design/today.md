@@ -1,0 +1,349 @@
+# Today: the final design
+
+2026-12-25, after 10 rounds and two readings that looked for faults.
+
+Issue #90. "[own run]" was measured for this text, on the opencode data of one computer (11 conversations, 213 helpers), "[earlier]" by somebody before and not repeated, and "[guess]" is a guess. `opencode/…` is the source of opencode 2.6.4.
+
+## 1. The one idea
+
+**Today is your page. You give a line away with one key, and it comes back to you only when it is your move.**
+
+The page takes everything you write and asks nothing. A line you give to the AI is remembered by the program, in your words. The menu shows your sentence again, in every place, when something waits for you. When nothing waits, nothing is there.
+
+Why this is a module of its own: Changes is ordered by project, Tasks by stage, the chat by time. Only here is the order **what you wanted**. No other module knows which commits belong to which sentence of yours.
+
+What it does not claim: that the AI did what you meant. Git knows where commits are, not whether they are right.
+
+## 2. The screen
+
+Menu left (208 points, as now), page in the middle, chat right (336 points, as now). `*` is a yellow dot.
+
+### Empty morning, nothing waits
+
+```
+  Search
+                          Monday 28 December
+  Today                   |Write here
+  Tasks
+  Changes                 Friday 25 December
+  Map                     release notes: mention the export
+  Wiki                    order export fails on an empty list   in develop
+                          [ ] ask about the staging password
+  Tags                    tell Ben about the chart
+  #bug
+  #deploy                 Tuesday 22 December
+                          ...
+  Settings
+```
+
+Until Ctrl+Enter was used once, the hint is "Write here. Ctrl+Enter gives a line to the AI." After that it is "Write here", as now.
+
+### Morning, something waits
+
+```
+  Wiki                    Monday 28 December
+                          |Write here
+  Waiting for you
+  * order export fails    Friday 25 December
+    on an empty list      order export fails on an empty list   not pushed
+    not pushed            login: say why it was refused   asks you
+  * login: say why it     rename the orders route   in develop
+    was refused           show cancelled orders too   pushed
+    asks you              why does the start take 9 seconds?   with the AI
+    1 with the AI, 1 pushed
+
+  Tags
+  #bug
+```
+
+### Middle of a day
+
+```
+  Waiting for you         Monday 28 December
+  * export as CSV too,    call: staging timeout has to go up
+    both repos            export as CSV too, both repos   not pushed
+    not pushed            new timeout in the chart   with the AI
+    1 with the AI         update the wiki page on login   in Tasks
+                          tell Ben about the chart|
+```
+
+### The mouse on a row
+
+```
+  * export as CSV too,
+    both repos
+    not pushed     <- x
+```
+
+`<-` is "Reply", `x` takes the row away. They stand in the line of the word, so they cover nothing.
+
+### A row was clicked, and there are commits
+
+Middle: the opened entry of Changes, the one that is there today. Only the heading is new.
+
+```
+  < Changes                    Explain  Check  Show on the map
+  export as CSV too, both repos
+  Commits of the helpers the AI started for this line
+
+  orders-ui        Export button in the order list      not merged
+    (files and lines, "Must read" when there is something:
+     as in Changes today)
+  orders-backend   Export for the order list            not merged
+    ...
+```
+
+At the same moment the chat on the right goes to the AI's answer for this line. So facts stand in the middle, and what the AI says stands on the right.
+
+### A row was clicked, and there are no commits
+
+The page stays. The chat goes to the answer, to the question, or to your own message when nothing came.
+
+```
+  chat:
+    export as CSV too, both repos          (small, grey: which line this is about)
+    Both lists have a button now. An order without an address
+    is left out; tell me if it should not be.
+```
+
+### After "Reply"
+
+```
+  chat, at the bottom:
+    About: export as CSV too, both repos   x
+    [ push it, and port it to release-2|      ]
+```
+
+It holds for one message. After Enter it is gone.
+
+### More rows
+
+Six rows stand there, the one that waits longest first. Then:
+
+```
+    4 more
+    3 with the AI, 2 pushed
+```
+
+A click on "4 more" shows them in place. The tags then get the room that is left. A click on the last line lists the sentences behind it in place, in grey, without a dot, each with its word. A second click folds it.
+
+### Old day
+
+In the same scroll, or reached from Search:
+
+```
+  Tuesday 8 December
+  two replicas are enough
+  two replicas in the chart   in develop
+```
+
+### Without an AI
+
+Ctrl+Enter: behind the line stands "not sent", and the chat says why, as it does today. Nothing is queued. Press again later. When only the connection is lost, words that come from opencode are left out until it is back. Words from git stay.
+
+### Sizes that carry the idea
+
+- **The menu keeps 208 points.** A sentence gets two lines of 160 points, then "…". Drawn at real size: six rows, the grey line and five tags end at 788 of 900 points; "Settings" stands at 868 [own run]. That is why the limit is six.
+- **The word stands 12 points behind the end of the line**, exactly where "in Tasks" stands today (`pkg/editor/editor.blood:209`, `box_words`). No new column.
+- **Your move is bright, the rest is grey**, on the page as well.
+
+## 3. The words
+
+A line you gave away has exactly one word.
+
+| Word | Means | From |
+|---|---|---|
+| **asks you** (dot) | a helper of this line needs a yes. Since #150 only where the rules of a company want a person, or where the yes of the program did not arrive | `talk.Question.session` (`pkg/talk/talk.blood:59`) |
+| **not pushed** (dot) | the AI is through, and commits are only on this computer | git |
+| **answered** (dot) | the AI is through, no commits; the answer is in the chat | the chat |
+| **no answer** (dot) | the AI is quiet, and nothing came for this line: cut off, failed, forgotten, never begun | the chat |
+| with the AI | the AI works, and is not through with this line | the chat |
+| pushed | all of it is on the server, not yet in a main line | git |
+| in develop | landed; names the main lines that have all of it: "in develop, main" | git |
+
+Two more that are no state: "in Tasks" (a task has these words, as today) and "not sent".
+
+A project without a server says "not merged" instead of "not pushed". It has landed when it is in the main line on this computer.
+
+**When does a row leave?**
+- "asks you", "not pushed", "no answer": when that is no longer so, or by `x`. Opening changes nothing. The move is still yours.
+- "answered": when you open it. Here reading **is** the move.
+- By `x`: the row and the word go, and the line is plain text again. Under the mouse the row says "taken away" and keeps its place until the mouse leaves the menu, so that a second click does not hit the next one. The commits stay, and Changes shows them as "not merged, on …" (`pkg/changes/list.blood:126`). A "pushed" line has an `x` too, in the list behind the grey line: a branch that nobody will merge must not stay for ever. A line the AI is working on has none; there the chat has "Stop".
+
+**The AI is through with a line** when one of these holds, and no helper of the line runs:
+1. an answer of the lead begins with the number of the line, or
+2. the lead is quiet, it wrote something after your message, and no other message of yours lies between.
+
+While a command that a helper started still runs in the background, a long test run for example, the helper is quiet, but the work is not done: then only the first of the two counts. Not "nothing counts", because what was left running can be a server that never ends.
+
+A new message with the number, by "Reply", opens the line again: it is "with the AI" until the next such answer.
+
+Why the answer has to say it, and not only the clock:
+- "When the lead is quiet" comes hours late. From the end of a helper to the next quiet moment of the **lead alone** the median is 85 minutes; 158 of 213 waited over 30 minutes [own run]. One reader proposed this as the repair. The number shows that it repairs nothing.
+- "When no helper of the line runs", the proposal of the other reader, comes too early. After a helper the next one on the same matter often follows, a checker for example: 99 times, after 4.6 minutes in the median [own run]. The word would jump to "not pushed" and back.
+- "The AI wrote something after my message" is not enough alone: 51 of 95 messages shared a busy stretch with another one [own run].
+
+So the AI says when it is through, and nothing more. Where the work is, git says.
+
+**A main line** is what the program calls so already: develop, dev, the server's main one, main, master, trunk (`pkg/git/story.blood:96`). The branch an AI cut from is never one. Work that is only for a release branch stays "pushed" until `x`. That is the weaker word, and it is true.
+
+Rows come, go and move only while the mouse is not over the menu.
+
+## 4. The page
+
+- One file a day, `Today/2026-12-28.md`, saved while typing, new at 6:30. All as now (`pkg/today/days.blood`).
+- Below today stand the earlier days you wrote on, the newest first. Days without a word are not there. The bar with the arrows and the large weekday go.
+- Only the day with the caret is an editor. The others are drawn as text, and only those in sight. A click saves the first and puts the caret into the other. Selecting, Ctrl+A and undo end at the border of a day. Arrow down at the end of a day goes to the next one. Boxes can be ticked in every day. Why: the whole page is broken into rows for every picture, 0.9 ms for 1,000 lines and 8.2 ms for 10,000 (`pkg/editor/sheet.blood:2`), and the editor holds one text (`pkg/editor/editor.blood`, `State`).
+- The program and the AI add nothing to the text.
+- A line shows its word as long as the day and the words are those that were sent. A changed line is a new line. The sent words stay the wish. The comparison is the one that finds "in Tasks" today (`pkg/editor/editor.blood:211`).
+- "in Tasks" now stands behind a plain line too, when a task has its words. So the tasks the AI made from your page show at once.
+- A box you tick yourself stays on its page. It is not in the menu. "Add to Tasks" is there for what must come back.
+
+## 5. Keys and clicks
+
+| | |
+|---|---|
+| Enter | next line |
+| Ctrl+Enter | gives the line to the AI, without the marks of a list or a box. Of selected lines the first is the sentence, the rest goes along |
+| Ctrl+Enter on a line that was given | nothing; say more with "Reply" |
+| click on a row, or on a word on the page | opens it: commits in the middle, the answer in the chat |
+| `<-` on a row | the same, and "About: …" stands above the chat field with the caret in it |
+| `x` on a row | takes it away |
+| Esc | on Today back to your letter, as now. It does nothing else |
+| Ctrl+V, tags, links, "Add to Tasks", Search | as now |
+
+Ctrl+Enter is "Send" in software people know: "Send: ⌘/Ctrl + Enter" (support.google.com/mail/answer/6594, "Keyboard shortcuts for Gmail"). In the page it is free: Enter ignores Ctrl now (`pkg/editor/editor.blood:288`).
+
+A click never moves the caret into the chat; only "Reply" does, and only for one message. Why: "Same input, different results", and slips happen when "the user is not aware of the currently active mode" (nngroup.com/articles/modes, "Modes in User Interfaces", 14 April 2019).
+
+## 6. Where each fact comes from
+
+**The number.** The program counts the lines it sent. It is the only counter, because only lines from the page are wishes. The message to the AI is your words, an empty line, and `(line 47)`. The person sees the number only in the terminal; the chat here shows the sentence in its place. A field that only the program reads does not help: "Stored on the message. The model doesn't see it." (`opencode/protocol/src/groups/session.ts`, `session.prompt`, `metadata`).
+
+**Which helper works on it.** The lead's order says so. Its short label begins with the number, and opencode keeps the helper's conversation beside it (`opencode/core/src/tool/plugin/subagent.ts:41`, `:165` and `:217`). In the store 243 of 250 orders name that conversation, the other 7 failed [own run]. Read the order, not the title of the helper: 30 orders went to a helper that was there already, under its old title. Ask for exactly these conversations whether they run. The present list ends at 30 (`pkg/opencode/opencode.blood:181`).
+
+**Which commits it made.** The clock says so. No plugin, no log of its own.
+1. When a helper of the line is quiet, read its shell commands. The program does this for the tests already (`pkg/opencode/read.blood:142`, `read_runs`; `pkg/opencode/opencode.blood:196`).
+2. Take each command that commits, merges, cherry-picks, rebases or reverts, with its start and end.
+3. In git's own log of the projects (`logs/HEAD`, read already in `pkg/git/since.blood:113`) take the lines of these seconds, when the command, its folder or the folder of the conversation names that project.
+4. When two helpers or two projects fit, leave the commit out.
+
+Tried on every commit command in the store [own run]:
+
+| 118 commands | |
+|---|---|
+| found, folder agrees | 80 |
+| found, folder does not agree: a throwaway repository, and rule 3 refuses it | 1 |
+| throwaway repositories, told by words such as "temp" | 16 |
+| only named inside a text | 8 |
+| real commit, but the log was deleted since; with the program running it would be there | 5 |
+| not explained | 8 |
+
+So at worst 8 of 93 are missed. A line then says "answered" where "not pushed" would be right; the answer in the chat is still there. 106 of 107 found commits belonged to one conversation only. Reading the commit from what the command printed fails: 0 of 118, for they all commit quietly [own run].
+
+**Where a commit is.** `git for-each-ref --contains <sha>` for branches here and on the server: 0.06 to 0.08 s each in three clones [own run]. Asked at the start, when the AI is through with a line, when Today opens, and in the look every 20 seconds (`app/window.blood:264`) when the branches of that project have changed. Only for lines that have commits and have not landed. A commit that no branch holds any more does not count, except when it was seen on the server before: then the word stays "pushed" (a squash that removed the branch).
+
+**No fetching.** The program promises "It never fetches" (README.md:66), and it stays so. "Pushed" is as old as the last fetch somebody made. That is the weaker word again.
+
+**What is kept.** One file, `lines.json` beside `chat.json`. Only the program writes it: number, day, words, the ids of the messages, orders and helpers, the commits, whether it is through, opened, taken away. The AI cannot write there; the lead is denied everything but four folders (`app/assistant.blood`, `ABOUT_LEAD`).
+
+**Where the code goes.** A package `pkg/sent` without rights, beside `talk` and `repo`: the lines, the rules of section 3, no disk, no network. `opencode` brings orders, answers and commands; `git` brings commits and where they are; `app/menu.blood` draws the rows; `today` gets the words like the titles of tasks today. "No area knows the program, another area, or the world outside" (`docs/STRUCTURE.md:31`). The entry is opened with `State.open_parts` (`pkg/changes/changes.blood:503`), one part for each commit, as for commits that share an issue.
+
+## 7. What the AI is asked, word for word
+
+New part of `lead.md`:
+
+```
+# Lines from the page
+
+A message that ends with `(line 47)` is a line the person gave you from their page. A later message with the same number is about the same line.
+
+1. The short label (`description`) of every order to a helper for it begins with the number: `47: csv export`. One helper for two lines: `47, 48: csv export`. Do the same when you write again to a helper that is there already.
+2. When the work for the line is done, or when you cannot go on without the person, write one answer that begins with the number: `47: Both lists have an export button now.` As long as a helper works on it, write nothing that begins with the number.
+3. Before that answer, hold the commits against the words of the line and of every later message with its number. What is missing is finished first, or it is the first thing you say. Then say what you decided yourself. Three sentences at most.
+4. The number stays in this chat. It is never in a branch name, a commit, a file or a pull request.
+```
+
+Rule 1 of "How work goes" (`app/assistant.blood:124`) becomes:
+
+```
+1. The page of the day is read only when you are asked to. When the person wants tasks from it, look first whether a task is there already. Then write one file for each thing that has to be done, titled with the words of the line, and say how many. Do not write on the page.
+```
+
+Why without a list first: "then i will ask ai to read it and maybe add to task if there's any". The order is given; a second yes is one question too many. A wrong task goes to `Tasks/Deleted`.
+
+`Today/*` changes from `ask` to `deny` (`app/assistant.blood:79`). "An AI never changes the person's words" is fixed.
+
+Rules 4 and 5 stay as they are: "Nobody pushes or merges without a clear yes of the person" and "do not take its word" (`app/assistant.blood:127`, `:128`).
+
+**The AI never:** writes on the page, ticks a box, sets a word, pushes or merges without a yes, reads the page unasked. The program never sends the AI a message by itself.
+
+## 8. The order to build
+
+**0. Before any code: the trial of section 9.** It needs the text of section 7 and the terminal.
+
+**1. First version, useful alone.** On the page as it is now, with its arrows: Ctrl+Enter, the number, the word behind the line, "Waiting for you" with click and `x`, the click opening the entry and the answer. The chat shows the sentence in place of the number.
+
+**2. "Reply".**
+
+**3. The days in one scroll.** The largest piece, and nothing before it needs it.
+
+**4. Later, each only after its own trial:**
+- "conflicts" behind a pushed line. 12 of 57 left branches conflict [earlier]. It needs git 2.38 and writes objects, so into the folder outside the project (`pkg/git/draft.blood`).
+- A squash that landed, by the share of lines. The limit of 85 % was "chosen on this same data, not on a fresh set".
+- Reviews and merges of colleagues, when Bitbucket is connected.
+- A task that is started gets a number, so that it comes back the same way.
+
+## 9. The test that would prove the idea wrong
+
+**On the first day, without the program.** Put section 7 into `lead.md`. Send ten real lines in the terminal, each ending with `(line 1)` to `(line 10)`, four of them while the AI is still at work. Then read in the store which orders and answers begin with which number.
+- One order or one answer with a **wrong** number: the idea fails, for the program would say something false.
+- More than one line without its number: the tie is too weak. Then try a plugin that refuses an order without a number, and test again.
+
+What speaks for it: 209 of 250 orders had an issue number in the short label [own run]. Those were other rules and other numbers, so it proves the habit, not this case.
+
+**On the first evening with the program.** Compare each word with git and the chat by hand. One false word: that rule goes.
+
+**After one week.** Of all your messages that led to a helper, how many were lines from the page? Under one in five: people give work in the chat, and "Waiting for you" is taken out again. The page stays. (One in five is my choice, not a measurement.) This is the weakest point: people who work with AIs write far more messages than dated notes [earlier].
+
+Count in the same week: how often a row was opened; how many rows stood there at once; how many "answered" rows had been read in the chat already. If most were, "answered" goes to the grey line.
+
+## 10. What the readers found, and what became of it
+
+**Taken, by taking something away:**
+- Opening a row no longer takes the dot away. The rows "older", "17 merged" and "4 no sentence" are gone.
+- Sentences typed in the chat are no wishes. 193 of 250 orders followed one steering message [earlier].
+- "The whole AI is quiet" is gone.
+- "Landed" means a main line, never the branch it was cut from. 23 of 26 open branches of this program lie whole inside another open one [earlier].
+- "idle" is now "no answer", with a dot.
+- What landed stands behind your sentence on the page, not in a count.
+- A pushed branch has no dot: at work it waits for a colleague.
+- Gone: your boxes in the menu, the second entry with its own "Must read" and map, the 300 points, the automatic check message, the plugin, git's trace log, the shared file, fetching, the waiting queue after a limit, merging alone, pushing without a yes, the caret that jumps, the manual on the empty page, the false "Must read: new endpoint".
+- "Never from an AI's opinion" is no longer said. The entry says "Commits of the helpers the AI started for this line". One order can name several lines.
+- "Ctrl+Enter again" is gone. A changed line is a new line.
+
+**Refused:**
+- *"Opened is settled" must go for every word.* Not for "answered". Reading is the whole move there, and an `x` after each answer would be a second confirming.
+- *The dot depends on the lead being idle, or only on no helper running.* The fault is true, both repairs are not: one is 85 minutes late, the other too early (section 3).
+- *No word in the row, only in a tooltip.* The word decides which row you open first. It fits. Shipped software keeps the reason with the item: GitHub's answers "return a `reason` key" for each notification ("REST API endpoints for notifications", docs.github.com).
+- *Mark commits without a number as "not asked for" in Changes.* Most work starts in the chat and has no number. The mark would be false most of the time.
+- *No counter, use the message id.* The two counters came from chat sentences. They are gone, so one counter is left. A short number is easier to copy than 30 signs [guess].
+- *Fetch one branch, or without moving `origin/*`.* Both still need the network and the person's keys. The weaker word costs nothing.
+- *The page in one scroll belongs to the first version.* It is the largest piece, and the test of the idea does not need it.
+
+## 11. Left out on purpose
+
+- Morning brief, numbers per day, commits of others: Changes has them.
+- Test results, minutes, helpers, "Must read" on the row: the chat and Changes show them.
+- Going on by itself after a limit: a real need, but it concerns the whole chat, not this page.
+- Dates, priorities, "later", percent done, age: deciding and guilt.
+- A key from other programs: not proven on Windows here.
+- An AI's note or picture beside a line: an opinion among facts.
+
+## 12. What is not known
+
+- Nothing of this was built or run. The menu was drawn, the ties were tried on old data only.
+- The clock was tried on projects in Windows. For a project in a Linux, opencode and git run in the same Linux, so they share a clock; not tried.
+- When the person has changed `lead.md`, the program does not renew it (`pkg/opencode/setup.blood:38`), and the new part is missing. The lines then say "no answer" more often. The program has to say so once.
+- A helper that works and does not commit leaves "answered". What lies there stands in Changes under "Not committed yet".
+- The work laptop was not looked at. That colleagues review by pull request there is a guess.

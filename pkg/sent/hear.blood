@@ -1,0 +1,159 @@
+/// Reads in the chat what became of the lines: which message is about which line, which helpers the AI gave it to, and which answer says that it
+/// is through. The rules: docs/design/today.md, section 3. Everything the chat holds is read again each time. After a long absence opencode
+/// tells only the newest messages, and what was said before them would be missing: then nothing is read, and no word changes, until the chat has
+/// asked for the older ones (`gap`). Tests: hear_tests.blood.
+namespace sent
+
+/// Between the end of a helper and the moment when the AI takes up its report nobody is at work for a second, and every line would say "no
+/// answer". So the AI is through only when two looks in a row found it quiet. There are 20 seconds between them (`LOOK`, app/window.blood), and
+/// this is a little less, because a look can also come early: with a click on another place.
+priv const STILL: i64 = 19_000
+
+fn State.is_still(s: State) -> bool { s.quiet != 0 && s.now - s.quiet >= STILL }
+
+/// After everything that opencode told, but for single words of an answer that is being written.
+pub fn State.hear(mut s: State, t: talk.State) {
+    s.ready = t.link == talk.Link.Ready
+    if !s.ready || t.busy { s.quiet = 0 }
+    if s.ready {
+        s.busy = t.busy
+        s.active = t.active.clone()
+        s.asking = [q.session.clone() for q in t.questions]
+        let was = s.gap
+        s.gap = s.is_behind(t)
+        if !s.gap { s.read_chat(t.said) }
+        // Otherwise the next start would ask for the same messages again.
+        if was && !s.gap { s.changed = true }
+    }
+    s.settle()
+}
+
+/// Something was said between what was read last and the first message here. Only a line that is not done yet can miss it.
+priv fn State.is_behind(s: State, t: talk.State) -> bool {
+    s.seen != "" && t.mark != "" && s.lines.any(|l| !l.away && l.word != Word.Landed) && !t.said.any(|x| x.id == s.seen)
+}
+
+/// Every 20 seconds.
+pub fn State.look(mut s: State, t: talk.State, now: i64) {
+    s.now = now
+    // Nobody tells when the mouse leaves the window from the menu. A mouse that did not move for so long aims at nothing.
+    if s.over { if s.rests == 0 { s.rests = now } else if now - s.rests >= STILL { s.over = false } }
+    if t.link == talk.Link.Ready && !t.busy && s.quiet == 0 { s.quiet = now }
+    // What could not be read is tried again.
+    s.unread = []
+    s.hear(t)
+    s.ask_git()
+}
+
+priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
+    // A line begins with its first message. When the file with the lines was lost, its number can have belonged to another one before.
+    let firsts = std.Map.new<str, u64>()
+    for l in s.lines { if l.messages.len() > 0 { firsts.insert(l.messages[0].clone(), l.number) } }
+    let later: Vec<u64> = []
+    for x in said { if firsts.lookup(x.id) is .Some(n) { later.push(n) } }
+    // The last answer with the number of a line. One before its last message says nothing any more.
+    let answers = std.Map.new<u64, str>()
+    let mine: Option<u64> = .None
+    s.loose = false
+    for at in 0..said.len() {
+        let x = said[at]
+        if firsts.lookup(x.id) is .Some(n) { later.retain(|l| l != n) }
+        match x.who {
+            .Me => {
+                mine = .Some(at)
+                let n = talk.line_of(x.words()).1
+                if n >= s.next { s.next = n + 1; s.changed = true }
+                if n != 0 && !later.contains(n) { s.asked(n, x.id); let _ = answers.remove(n) }
+            }
+            .Ai => {
+                for o in x.orders { s.ordered(o, later); if s.is_loose(o) { s.loose = true } }
+                // One that was cut off names a line, but the AI is not through with it.
+                if !x.open && x.trouble == "" { for n in x.numbers() { answers.insert(n, x.id.clone()) } }
+            }
+            .Helper { id, at: when, left, .. } => s.reported(id, when, left)
+            .Note => {}
+        }
+    }
+    for n in answers.keys() { if s.at(n) is .Some(ix) { s.answered(ix, answers.lookup(n) ?? "") } }
+    if s.is_still() && mine is .Some(at) { s.answered_last(said, at) }
+    let last = finished(said)
+    if last != "" { s.seen = last }
+}
+
+/// The last message that opencode has for good, by its id. What the person says stands in the chat before it has arrived.
+priv fn finished(said: Vec<talk.Said>) -> str {
+    for back in 1..said.len() + 1 {
+        let x = said[said.len() - back]
+        if x.who != talk.Who.Me && !x.open && x.changed is .None { return x.id.clone() }
+    }
+    ""
+}
+
+priv fn State.is_loose(s: State, o: talk.Order) -> bool { talk.label_of(o.label).0.len() == 0 && s.active.contains(o.helper) }
+
+/// The person said something for a line. A message that nobody here knows yet opens the line again: it came from the terminal, or is a reply.
+fn State.asked(mut s: State, number: u64, id: str) {
+    let ix = s.at(number) ?? return
+    if s.lines[ix].messages.contains(id) { return }
+    s.lines[ix].messages.push(id.clone())
+    s.lines[ix].answer = ""
+    s.lines[ix].opened = false
+    // At once: until the AI begins with it, nothing else would say so.
+    if s.lines[ix].word != Word.Working { s.lines[ix].word = .Working; s.lines[ix].since = s.now }
+    s.quiet = 0
+    s.changed = true
+}
+
+/// An order belongs to every line that its label names. The next order to the same helper, for whatever line, ends the one before; but a helper
+/// that has not reported yet takes the new one into the work it is at (`core/src/tool/plugin/subagent.ts:203`, opencode 2.6.4), so both go on.
+priv fn State.ordered(mut s: State, o: talk.Order, later: Vec<u64>) {
+    let numbers = talk.label_of(o.label).0
+    for ix in 0..s.lines.len() {
+        for g in 0..s.lines[ix].orders.len() {
+            let given = s.lines[ix].orders[g].clone()
+            if given.helper == o.helper && given.id != o.id && given.rest != 0 && given.rest < o.at && (given.to == 0 || o.at < given.to) { s.lines[ix].orders[g].to = o.at; s.changed = true }
+        }
+        let number = s.lines[ix].number
+        if !numbers.contains(number) || later.contains(number) || s.lines[ix].orders.any(|g| g.id == o.id) { continue }
+        s.lines[ix].orders.push(Given { id: o.id.clone(), helper: o.helper.clone(), from: o.at })
+        s.changed = true
+    }
+}
+
+/// A helper reported: it is through with everything it had got until then. What it left running is known by a later report without `left`.
+priv fn State.reported(mut s: State, helper: str, at: i64, left: bool) {
+    for ix in 0..s.lines.len() {
+        for g in 0..s.lines[ix].orders.len() {
+            let given = s.lines[ix].orders[g].clone()
+            if given.helper != helper || given.from >= at || given.rest != 0 && (left || !given.left) { continue }
+            if given.rest == 0 { s.lines[ix].orders[g].rest = at }
+            s.lines[ix].orders[g].left = left
+            s.changed = true
+        }
+    }
+}
+
+priv fn State.answered(mut s: State, ix: u64, id: str) {
+    if s.lines[ix].answer == id { return }
+    s.lines[ix].answer = id.clone()
+    s.lines[ix].opened = false
+    s.changed = true
+}
+
+/// Without a number an answer counts only for the last message of the person, and only when the AI is through: it is quiet, nobody and nothing is at
+/// work for this message, and it did not stop with an error or by "Stop".
+priv fn State.answered_last(mut s: State, said: Vec<talk.Said>, mine: u64) {
+    let number = talk.line_of(said[mine].words()).1
+    let ix = s.at(number) ?? return
+    if s.lines[ix].answer != "" || s.at_work(s.lines[ix]) || s.lines[ix].goes_on() { return }
+    for x in said[mine + 1..said.len()] { for o in x.orders { if s.is_loose(o) { return } } }
+    for back in 1..said.len() - mine {
+        let x = said[said.len() - back]
+        // The program's own card, a report that the AI did not take up, or a remark such as "The older part of the chat was summarised".
+        if x.changed is .Some(_) || x.who is .Helper { .. } || x.who == talk.Who.Note && !x.cut { continue }
+        if x.who != talk.Who.Ai || x.open || x.trouble != "" { return }
+        if x.words() == "" || x.numbers().any(|n| n != number && s.at(n) is .Some(_)) { continue }
+        s.answered(ix, x.id)
+        return
+    }
+}

@@ -1,0 +1,100 @@
+/// The whole way of a line of the page, with the real opencode, the real git and everything of this program but the window: from Ctrl+Enter to the
+/// commit, the push and the next start. It runs only with `WORKSPACE_LIVE=1`. opencode is the server of `WORKSPACE_OPENCODE_URL`, and its AI has
+/// to be the stand-in of pkg/opencode/standin.mjs, so this says nothing about whether a real AI keeps the rules of lead.md.
+namespace workspace
+
+/// Does what main.blood does between two pictures, until `done` or until two minutes are over. Gives back every word that stood behind the newest
+/// line on the way. Nobody is there to say yes to a question (issue #150).
+fn go_until(mut d: desk.Desk<State, Msg>, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>, done: |State, str| -> bool) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard } {
+    let seen: Vec<str> = []
+    let end = std.sys.Clock.now() + 120_000_000_000
+    let look = std.sys.Clock.now()
+    while std.sys.Clock.now() < end {
+        // The look of every 20 seconds: the clock of a desk stands still.
+        if std.sys.Clock.now() >= look { d.s.wants.push(.Look); look += 20_000_000_000 }
+        while d.s.work(0) {}
+        d.s.hand_out() { move job => if job is .Talk(_) { let _ = talks.try_send(move job) } else { let _ = jobs.try_send(move job) } }
+        while told.try_recv() is .Ok(msg) { d.send(msg) }
+        let tails = d.s.sent.tails(std.time.format_date(d.s.today.day))
+        let word = if tails.len() > 0 { tails[tails.len() - 1].say.clone() } else { "" }
+        if word != "" && (seen.len() == 0 || seen[seen.len() - 1] != word) { seen.push(word.clone()) }
+        if done(d.s, word) { break }
+        try { std.tasks.sleep(std.time.millis(20))? } catch { std.tasks.Cancelled { .. } => break }
+    }
+    std.text.join(seen, ", ")
+}
+
+test "live: a line becomes a commit, waits for the person until it is pushed, and is known after a start" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Shell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { return }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let env = git.env_of(std.sys.Env.vars_bytes(), "")
+        let t = trial.at(dir.path(), env)?
+        t.start("work/shop")?
+        let _ = t.commit("work/shop", "Start")?
+        let _ = t.run("work/shop", ["clone", "-q", "--bare", ".", "../../server"])
+        let _ = t.run("work/shop", ["remote", "add", "origin", "../../server"])
+        let _ = t.run("work/shop", ["fetch", "-q", "origin"])
+        let folder = "${t.folder}/space"
+        t.write("space/settings.json", "{ \"projects\": [\"${t.folder}/work\"] }")?
+        let d: desk.Desk<State, Msg> = desk.of(State.of(folder, today.day_at(std.sys.Clock.wall())?))
+        d.s.today.wants.push(.Open { day: d.s.today.now })
+        d.send(.Start)
+        d.s.wants.push(.Connect)
+        let jobs = std.sync.Channel.new<Job>(0)
+        let talks = std.sync.Channel.new<Job>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let around = Around { env, out: opencode.outside() }
+        let passed: Vec<str> = []
+        scope {
+            let one = fork { work_behind(jobs, around, tell) }
+            let two = fork { work_behind(talks, around, tell) }
+            let three = fork { work_behind(talks, around, tell) }
+            let _ = go_until(mut d, jobs, talks, told) { s, _ => s.chat.ready() }
+            d.type("export as CSV in ${t.folder}/work/shop")
+            d.key(.Enter, ui.Mods { cmd: true })
+            passed.push(go_until(mut d, jobs, talks, told) { _, word => word == "not pushed" })
+            passed.push(menu_says(d.s))
+            let _ = t.run("work/shop", ["push", "-q", "origin", "main"])
+            passed.push(go_until(mut d, jobs, talks, told) { _, word => word != "not pushed" })
+            passed.push(menu_says(d.s))
+            d.key(.Enter)
+            d.type("why is it slow?")
+            d.key(.Enter, ui.Mods { cmd: true })
+            passed.push(go_until(mut d, jobs, talks, told) { _, word => word == "answered" })
+            d.send(.Sent(.Reply { number: 2 }))
+            // Longer than an area waits before it takes the keys.
+            d.wait(100)
+            d.type("why so?")
+            d.key(.Enter)
+            // The answer before it stands there until opencode has the reply.
+            let _ = go_until(mut d, jobs, talks, told) { _, word => word == "with the AI" }
+            passed.push(go_until(mut d, jobs, talks, told) { _, word => word == "answered" })
+            while d.s.work(0) {}
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(talks)
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+            std.tasks.Task.join_ok(move two)
+            std.tasks.Task.join_ok(move three)
+        }
+        // The next start, without opencode.
+        let again = sent.State { folder: folder.clone() }
+        again.refresh()
+        passed.push(std.text.join(["${x.number} ${x.say()} ${x.made.len()}" for x in again.lines], ", "))
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move talks)
+        std.sync.Channel.release(move told)
+        for all in passed { std.sys.Stdio.eprintln(all) }
+        assert passed[0].ends_with("with the AI, not pushed") && passed[1] == "not pushed" && passed[2] == "not pushed, in main" && passed[3] == ""
+        assert passed[4].ends_with("with the AI, answered") && passed[5].ends_with("with the AI, answered") && passed[6] == "1 in main 1, 2 answered 0"
+        // The page is as it was written.
+        std.test.assert_eq_str("page", d.s.today.page.page.text, "export as CSV in ${t.folder}/work/shop\nwhy is it slow?")
+    }
+}
+
+/// The words under "Waiting for you".
+fn menu_says(s: State) -> str { std.text.join([r.say.clone() for r in s.sent.waiting], ", ") }

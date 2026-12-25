@@ -1,5 +1,5 @@
 /// The chat against a real opencode. It runs only with `WORKSPACE_LIVE=1`, and only where the AI of opencode is the
-/// stand-in from the pull request of #65: it repeats what it hears, and `CALL tool {...}` makes it use a tool. opencode is
+/// stand-in of standin.mjs: it repeats what it hears, and `CALL tool {...}` makes it use a tool. opencode is
 /// the server of `WORKSPACE_OPENCODE_URL`, or the shared one of a home made for the test (`XDG_STATE_HOME`), which the
 /// program then starts itself.
 namespace opencode
@@ -25,7 +25,13 @@ priv fn says(s: talk.State, words: str) -> bool {
     false
 }
 
-/// What decides here whether a tool may write: the same rights as in the program (app/assistant.blood).
+priv fn tools(s: talk.State) -> u64 {
+    let n = 0u64
+    for said in s.said { if !said.open { for bit in said.bits { if bit is .Words { text } && text.contains("Tool said") { n += 1 } } } }
+    n
+}
+
+/// What decides here whether a tool may write. "ask" is what opencode asks a person for, and this program lets pass (issue #150).
 const LEAD: str = "---
 description: Answers in a test
 mode: primary
@@ -37,14 +43,14 @@ permissions:
     resource: \"Tasks/*\"
     effect: allow
   - action: edit
-    resource: \"Today/*\"
+    resource: \"Wiki/*\"
     effect: ask
 ---
 
 You answer in a test.
 "
 
-const EXPECTED: str = "ready, answer, task, file, asks The AI wants to write Today/x.md, refused, not written, same again"
+const EXPECTED: str = "ready, answer, task, file, passed without a question, stayed forbidden, same again"
 
 test "live: say, answer, tool, question, restart" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
@@ -71,13 +77,10 @@ test "live: say, answer, tool, question, restart" {
                 does(s, .Say { id: new_id("msg"), text: "CALL write {\"path\":\"Tasks/a.md\",\"content\":\"# From the AI\"}" }, out, tell)
                 if until(mut s, told, |s| says(s, "Tool said") && !s.busy) { passed.push("task") }
                 if std.sys.Fs.exists("${folder}/Tasks/a.md") ?? false { passed.push("file") }
+                does(s, .Say { id: new_id("msg"), text: "CALL write {\"path\":\"Wiki/a.md\",\"content\":\"yes\"}" }, out, tell)
+                if until(mut s, told, |s| tools(s) == 2 && !s.busy) && (std.sys.Fs.exists("${folder}/Wiki/a.md") ?? false) { passed.push("passed without a question") }
                 does(s, .Say { id: new_id("msg"), text: "CALL write {\"path\":\"Today/x.md\",\"content\":\"no\"}" }, out, tell)
-                if until(mut s, told, |s| s.questions.len() == 1) {
-                    passed.push("asks ${s.questions[0].wish()}")
-                    does(s, .Reply { session: s.questions[0].session.clone(), question: s.questions[0].id.clone(), yes: false }, out, tell)
-                }
-                if until(mut s, told, |s| !s.busy && s.questions.len() == 0 && says(s, "Stopped.")) { passed.push("refused") }
-                if !(std.sys.Fs.exists("${folder}/Today/x.md") ?? true) { passed.push("not written") }
+                if until(mut s, told, |s| tools(s) == 3 && !s.busy) && !(std.sys.Fs.exists("${folder}/Today/x.md") ?? true) { passed.push("stayed forbidden") }
             }
             std.tasks.scope_token().cancel()
             std.tasks.Task.join_ok(move one)
@@ -96,5 +99,52 @@ test "live: say, answer, tool, question, restart" {
         let all = std.text.join(passed, ", ")
         if all != EXPECTED { std.sys.Stdio.eprintln("${all}; ${s.why}") }
         assert all == EXPECTED
+    }
+}
+
+/// What the server tells about models. It knows the ones of a folder only a moment after the folder was named for the first time.
+priv fn known(door: talk.Door, chat: str) -> (Option<talk.Chosen>, Vec<talk.Model>, u64) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    let end = std.sys.Clock.now() + 20_000_000_000
+    while std.sys.Clock.now() < end {
+        let told = try { do_account(door, chat, .Look)? } catch { NoAnswer { why, .. } => talk.AccountTold.Failed { why, look: true, service: "" } }
+        match move told {
+            .Here { now, models, services, .. } => { if models.len() > 0 { return (move now, move models, services.len()) } }
+            _ => {}
+        }
+        try { std.tasks.sleep(std.time.millis(200))? } catch { std.tasks.Cancelled { .. } => break }
+    }
+    (.None, [], 0)
+}
+
+test "live: the models and services are there, and the chat keeps the model that was chosen" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { return }
+        let out = outside()
+        assert out.url != ""
+        let door = talk.Door { url: out.url.clone(), password: out.password.clone() }
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let s = talk.State { chat: chat.clone() }
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            assert until(mut s, told, |s| s.link == talk.Link.Ready)
+            let (_, models, services) = known(door, chat)
+            let m = models[0].clone()
+            assert m.efforts.len() > 1 && services > 100
+            // When it cannot be chosen, the next look does not find it.
+            try { let _ = do_account(door, chat, .Choose(talk.Chosen { provider: m.provider.clone(), id: m.id.clone(), effort: m.efforts[1].clone() }))? } catch { NoAnswer { why, .. } => std.sys.Stdio.eprintln(why) }
+            match known(door, chat).0 { .Some(c) => assert c.provider == m.provider && c.id == m.id && c.effort == m.efforts[1], .None => assert false }
+            // It still answers.
+            does(s, .Say { id: new_id("msg"), text: "Good morning" }, out, tell)
+            assert until(mut s, told, |s| says(s, "Stand-in reply to: Good morning") && !s.busy)
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
     }
 }

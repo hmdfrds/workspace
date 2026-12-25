@@ -40,6 +40,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | File | What it is |
 |---|---|
 | `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
+| `lines.json` | the lines of the page that the AI was given, and what became of them; only the program writes it |
 | `Tasks/20261224-163012.md` | a task, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
 | `Today/Pictures`, `Tasks/Pictures`, `Wiki/Pictures` | the pictures on the pages: `![](Pictures/name.png)` in a line of its own |
@@ -52,6 +53,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 
 - **Tags**: a word like `#login` on a page, in a task, in the wiki or in a note on the map. A click on it shows everything that has
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
+- **A line for the AI**: Ctrl+Enter on the page of the day gives the line to the AI, word for word. Behind it stands where the work is: with the AI, asks you, not pushed, pushed, in develop, answered or no answer. When the next move is yours, the line stands in the menu under "Waiting for you", in every place. A click shows its commits, and the chat goes to the answer. The sign beside it is "Reply": what you write next, such as "push it", belongs to that line. The program adds nothing to the page.
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
 - **Themes**: Settings has Dark and Light. A file `Themes/Paper.json` adds "Paper", at the latest 20 seconds later:
 
@@ -93,4 +95,6 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
-  on "Connect opencode". The AI may write tasks, wiki pages, the map and themes, and asks before it writes on the page of a day.
+  on "Connect opencode". The main AI may write tasks, wiki pages, the map and themes, never the page of a day. It gets
+  every permission without a question, as with `opencode --yolo`: what the rules in `.opencode/agents` and in the settings of
+  opencode forbid stays forbidden, and only what the rules of a company want a person for still comes to you.

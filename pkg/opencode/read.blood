@@ -32,13 +32,16 @@ priv fn read_said(n: std.json.DocNode) -> Option<talk.Said> {
         said.who = .Ai
         if n.get("content") is .Some(content) {
             let all = content.elems()
-            while all.next(content) is .Some(part) { if read_bit(part) is .Some(bit) { said.bits.push(bit) } }
+            while all.next(content) is .Some(part) {
+                if read_bit(part) is .Some(bit) { said.bits.push(bit) }
+                if read_order(part) is .Some(order) { said.orders.push(order) }
+            }
         }
         said.trouble = word_in(n, "error", "message")
         said.open = !has(n, "time", "completed") && said.trouble == ""
     } else if kind == "synthetic" && word_in(n, "metadata", "source") == "subagent" {
         // The report of a helper comes into the chat as a note that opencode wrote itself.
-        said.who = .Helper { name: word(n, "description") }
+        said.who = .Helper { name: word(n, "description"), id: word_in(n, "metadata", "childID"), at: number_in(n, "time", "created") ?? 0, left: goes_on(word(n, "text")) }
         said.bits.push(.Words { text: report(word(n, "text")) })
         if word_in(n, "metadata", "state") == "error" { said.trouble = "The helper failed." }
     } else if kind == "compaction" && word(n, "status") == "completed" {
@@ -46,8 +49,10 @@ priv fn read_said(n: std.json.DocNode) -> Option<talk.Said> {
     } else if kind == "idle" && word(n, "outcome") == "failed" {
         let why = word_in(n, "error", "message")
         said.trouble = if why != "" { why } else { "The AI stopped with an error." }
+        said.cut = true
     } else if kind == "idle" && word(n, "outcome") == "interrupted" {
         said.bits.push(.Words { text: "Stopped." })
+        said.cut = true
     } else { return .None }
     .Some(said)
 }
@@ -59,6 +64,14 @@ priv fn read_bit(n: std.json.DocNode) -> Option<talk.Bit> {
     let status = word_in(n, "state", "status")
     let state = if status == "completed" { talk.StepState.Done } else if status == "error" { talk.StepState.Failed } else { talk.StepState.Running }
     .Some(.Step { tool: word(n, "name"), about: about(n), state })
+}
+
+/// What the AI told a helper to do. Its conversation stands beside it once the order went through (`core/src/tool/plugin/subagent.ts:217`).
+priv fn read_order(n: std.json.DocNode) -> Option<talk.Order> {
+    if word(n, "type") != "tool" || word(n, "name") != "subagent" { return .None }
+    let .Some(state) = n.get("state") else { return .None }
+    let o = talk.Order { id: word(n, "id"), label: word_in(state, "input", "description"), helper: word_in(state, "metadata", "sessionID"), at: number_in(n, "time", "ran") ?? number_in(n, "time", "created") ?? 0 }
+    if o.id == "" || o.helper == "" { .None } else { .Some(o) }
 }
 
 /// What a step was about, from the parameter that says it best, in this order.
@@ -73,6 +86,10 @@ priv fn about(n: std.json.DocNode) -> str {
     }
     ""
 }
+
+/// Only the tag around the report says that something is left running: its `metadata.state` is "completed" then already
+/// (`core/src/session/subagent-completion.ts:94`, opencode 2.6.4).
+priv fn goes_on(text: str) -> bool { let tag = text.trim().split(">")[0]; tag.starts_with("<background-result ") && tag.contains("\" state=\"running\"") }
 
 /// The report itself, without the tag that opencode puts around it for the model.
 priv fn report(text: str) -> str {
@@ -104,7 +121,8 @@ priv fn read_question(n: std.json.DocNode) -> Option<talk.Question> {
         let all = list.elems()
         while all.next(list) is .Some(x) { parts.push(x.as_str() ?? "") }
     }
-    let q = talk.Question { id: word(n, "id"), session: word(n, "sessionID"), action: word(n, "action"), about: std.text.join(parts, ", ") }
+    let required = match n.get("metadata") { .Some(m) => match m.get("required") { .Some(r) => r.as_bool() ?? false, .None => false }, .None => false }
+    let q = talk.Question { id: word(n, "id"), session: word(n, "sessionID"), action: word(n, "action"), about: std.text.join(parts, ", "), required }
     if q.id == "" || q.session == "" { .None } else { .Some(q) }
 }
 
@@ -115,14 +133,23 @@ priv fn read_helper(n: std.json.DocNode) -> Option<talk.Helper> {
     if h.id == "" { .None } else { .Some(h) }
 }
 
+/// A single session, when it is a helper, and the one that started it.
+priv fn read_child(text: str) -> Option<(talk.Helper, str)> {
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .None }
+    let .Some(n) = doc.root().get("data") else { return .None }
+    let above = word(n, "parentID")
+    if above == "" { return .None }
+    match read_helper(n) { .Some(h) => .Some((h, above)), .None => .None }
+}
+
 /// A session with the time something last happened in it.
 priv fn read_alive(n: std.json.DocNode) -> Option<(str, i64)> { if word(n, "id") == "" { .None } else { .Some((word(n, "id"), number_in(n, "time", "updated") ?? 0)) } }
 
 priv fn number_in(n: std.json.DocNode, part: str, key: str) -> Option<i64> { match n.get(part) { .Some(v) => match v.get(key) { .Some(x) => x.as_i64(), .None => .None }, .None => .None } }
 
-/// The tests in some messages. A command in the background ends in a message of its own, which knows it by the id of its shell; what it
-/// was and when it began is in the step. `at`: when the message was made.
-struct Runs { at: i64, all: Vec<talk.Tested> = [], begun: Vec<Begun> = [], ended: Vec<Ended> = [] }
+/// The tests in some messages, and the commands that make commits. A command in the background ends in a message of its own, which knows it
+/// by the id of its shell; what it was and when it began is in the step. `at`: when the message was made.
+struct Runs { at: i64, all: Vec<talk.Tested> = [], begun: Vec<Begun> = [], ended: Vec<Ended> = [], commits: Vec<talk.Command> = [] }
 struct Begun { shell: str, command: str, folder: str, at: i64 }
 struct Ended { shell: str, exit: Option<i64>, printed: str }
 
@@ -130,6 +157,7 @@ fn Runs.add(mut r: Runs, more: Runs) {
     for x in more.all { r.all.push(x.clone()) }
     for x in more.ended { r.ended.push(x.clone()) }
     for x in more.begun { r.begun.push(x.clone()) }
+    for x in more.commits { r.commits.push(x.clone()) }
 }
 
 /// Without its beginning nobody knows whether the files changed after it, so then it does not count.
@@ -150,9 +178,10 @@ priv fn read_runs(n: std.json.DocNode) -> Option<Runs> {
         while parts.next(content) is .Some(part) {
             if word(part, "type") != "tool" || word(part, "name") != "shell" { continue }
             let .Some(state) = part.get("state") else { continue }
-            // One that somebody refused is kept too, as an error.
-            if word(state, "status") != "completed" { continue }
             let (command, folder) = (word_in(state, "input", "command"), word_in(state, "input", "workdir"))
+            // One that somebody refused is kept too, as an error, and never ran. One that was cut off can have made its commit before.
+            if makes_commits(command) && number_in(part, "time", "ran") is .Some(from) { r.commits.push(talk.Command { helper: "", text: command.clone(), folder: folder.clone(), from, to: if word_in(state, "metadata", "status") == "running" { from + NO_END } else { number_in(part, "time", "completed") ?? from + NO_END } }) }
+            if word(state, "status") != "completed" { continue }
             let at = number_in(part, "time", "ran") ?? number_in(part, "time", "created") ?? 0
             if word_in(state, "metadata", "status") == "running" { r.begun.push(Begun { shell: word_in(state, "metadata", "shellID"), command, folder, at }); continue }
             let printed = ""
@@ -161,4 +190,22 @@ priv fn read_runs(n: std.json.DocNode) -> Option<Runs> {
         }
     }
     .Some(r)
+}
+
+/// A command without an end, or one that went on in the background, counts for two minutes: so long one runs before opencode puts it aside.
+priv const NO_END: i64 = 120_000
+
+/// Orders to git that make a commit, or a copy of one.
+priv const COMMITTING: [str; 6] = ["commit", "merge", "cherry-pick", "rebase", "revert", "am"]
+
+/// Whether a command tells git to commit: "git", and one of these words behind it in the same order. Too many are no harm, for git's own log
+/// has to know the commit (git/made.blood); one that is missed is a commit that nobody finds.
+fn makes_commits(command: str) -> bool {
+    let line = command.replace("|", "\n").replace(";", "\n").replace("&", "\n").replace("(", "\n").replace("\t", " ")
+    for order in line.split("\n") {
+        let words = [w.replace("\"", "").replace("'", "") for w in order.split(" ")]
+        let at = words.find_index(|w| w == "git" || w.ends_with("/git") || w == "git.exe") ?? continue
+        for ix in at + 1..words.len() { if COMMITTING.any(|c| c == words[ix]) { return true } }
+    }
+    false
 }

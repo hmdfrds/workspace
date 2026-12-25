@@ -10,7 +10,8 @@ pkg/
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
-  settings/     the projects, the theme, settings.json      /
+  settings/     the projects, the theme, settings.json       |
+  sent/         the lines the AI was given, in the menu     /
   git/          asks the installed git about projects       \
   helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
   opencode/     the server that runs the AI                  |  and `map` reads files with `git`
@@ -19,7 +20,7 @@ pkg/
   editor/       the area a page is written in               \
   look/         themes, letter sizes, buttons, notices       |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
-  talk/         the conversation with the AI, as data        |
+  talk/         the conversation with the AI, its models and accounts, as data  |
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
