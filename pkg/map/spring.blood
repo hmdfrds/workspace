@@ -8,7 +8,8 @@
 namespace map
 
 /// The Java class that is being read. `fronts` is what stands before each of its addresses; none when that cannot be read.
-struct Class { file: str = "", skip: bool = false, inside: bool = false, asks: bool = false, open: Open = Open.No, fronts: Vec<str> = [""] }
+/// `controller`: Spring asks it for addresses.
+struct Class { file: str = "", skip: bool = false, inside: bool = false, asks: bool = false, controller: bool = false, open: Open = Open.No, fronts: Vec<str> = [""] }
 
 /// Whether an annotation goes on in the next line, still without its address.
 @derive(Copy, Eq)
@@ -21,9 +22,11 @@ enum Open {
 }
 
 /// Reads one line of the class, and adds the addresses that it names. `flat`: it begins at the edge of the file.
-fn Class.read(mut own: Class, file: u64, line: str, flat: bool, names: Names, mut offers: Vec<Address>, mut asks: Vec<Address>) {
+fn Class.read(mut own: Class, file: u64, line: str, flat: bool, names: Names, mut all: Calls) {
     // One more class of the same file.
-    if flat && own.inside && (line.starts_with("@RequestMapping") || line.starts_with("@FeignClient") || is_class(line)) { own = Class { file: own.file.clone() } }
+    if flat && own.inside && (line.starts_with("@RequestMapping") || line.starts_with("@FeignClient") || is_controller(line) || is_class(line)) { own.close(mut all); own = Class { file: own.file.clone() } }
+    if is_controller(line) { own.controller = true }
+    if own.controller && is_heir(line) { all.doubts += 1; all.heirs.push(file) }
     if line.contains("@FeignClient") {
         own.asks = true
         let args = line[(std.text.find(line, "@FeignClient") ?? 0) + 12..line.len].clone()
@@ -34,19 +37,53 @@ fn Class.read(mut own: Class, file: u64, line: str, flat: bool, names: Names, mu
     } else if own.asks && !own.inside && !is_class(line) && split_at(line, ',').any(|p| p.starts_with("path") && p[4..p.len].trim().starts_with("=")) {
         own.fronts = paths_in("(${line}", ["path"], own.file, names)
     } else if args_in(line, own.open) is .Some(args) {
+        // Another annotation begins: what the one before it named was in lines that git did not bring.
+        if line.starts_with("@") { own.close(mut all) }
         let paths = paths_in(args, ["", "value", "path"], own.file, names)
         own.open = if paths.len() > 0 || is_closed(args) { Open.No } else if is_begun(args) { Open.Begun } else { Open.Within }
+        // `/**` stands for any number of words, and an address here has a fixed one.
+        if !own.asks && ((paths.len() == 0 && is_closed(args)) || paths.any(|p| p.contains("**"))) { all.doubts += 1 }
         // The class may stand behind it on the same line.
         if !own.inside { own.fronts = move paths; own.inside = is_class(line); return }
         for front in own.fronts { for path in paths {
             let a = Address { file, words: words_of("${front}/${path}") }
-            if own.asks { asks.push(a) } else { offers.push(a) }
+            if own.asks { all.asks.push(a) } else { all.offers.push(a) }
         } }
-    } else if is_class(line) { own.inside = true; own.open = Open.No }
+    } else if is_class(line) {
+        own.close(mut all)
+        own.inside = true
+    }
+}
+
+/// Nothing more comes to an annotation that is still open.
+fn Class.close(mut own: Class, mut all: Calls) {
+    if own.open != Open.No && !own.asks { all.doubts += 1 }
+    own.open = Open.No
 }
 
 /// `Users` for x/Users.java.
 fn stem_of(name: str) -> str { let own = std.path.file_name(name) ?? name.clone(); own[0..std.text.rfind(own, ".") ?? own.len].clone() }
+
+/// `@RestController` or `@Controller`, and not the advice for one.
+priv fn is_controller(line: str) -> bool {
+    for word in ["@RestController", "@Controller"] {
+        let at = std.text.find(line, word) ?? continue
+        if !line[at + word.len..line.len].starts_with("Advice") { return true }
+    }
+    false
+}
+
+/// Whether the addresses of a controller can stand elsewhere: in what it implements, which may be generated (OpenAPI), or in the class
+/// that it extends, when that one is made for several kinds of things (`extends CrudController<Shop>`). Without the `<` it mostly
+/// helps with errors and rights (90 of the 98 controllers of ThingsBoard 4.4.2.1 extend `BaseController`).
+priv fn is_heir(line: str) -> bool {
+    if line.starts_with("implements ") || ((is_class(line) || line.starts_with("extends ")) && line.contains(" implements ")) { return true }
+    let from = if line.starts_with("extends ") { 8u64 } else if is_class(line) { (std.text.find(line, " extends ") ?? return false) + 9 } else { return false }
+    let name = std.text.find_byte_from(line, from, |c| !is_word(c)) ?? line.len
+    name < line.len && line.byte(name) == '<'
+}
+
+priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' }
 
 /// Whether a class begins in a line. The word can also stand in a text, `"the class of a user"`, or in a remark behind the code.
 priv fn is_class(line: str) -> bool {
@@ -150,6 +187,8 @@ priv fn split_at(text: str, by: u8) -> Vec<str> {
 priv fn text_of_sum(sum: str, file: str, known: Names, mut left: u64) -> Option<str> {
     let text = ""
     for part in split_at(sum, '+') {
+        // `$${api.base:/api}` stands in the settings of the server.
+        if part.contains("$${") { return .None }
         if part.len >= 2 && part.starts_with("\"") && part.ends_with("\"") { text = "${text}${part[1..part.len - 1]}"; continue }
         // `Rest.USERS` and `shop.Rest.USERS` stand in the class Rest.
         let names = part.split(".")

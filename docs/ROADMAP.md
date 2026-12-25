@@ -11,7 +11,7 @@ Live progress is on the [milestones page](https://github.com/hmdfrds/tavern/mile
 | **Pictures** | Pictures in tasks and pages (#40). | Built |
 | **Drawing** | Notes and arrows on the map, by the person and by the AI; they go with a file that moves (#36). | Built |
 | **Themes** | Dark, Light, and any other as a file; the words stay the same (#43). | Built |
-| **Must read** | A change that touches a database migration, an API endpoint, a security rule or deleted tests says so first; with nothing to say it says nothing (#26). | Built |
+| **Must read** | A change that touches a database migration, an API endpoint, a security rule or deleted tests says so first; with nothing to say it says nothing (#26). Of an endpoint that is gone it names who still asks for it (#80). | Built |
 | **UI to server** | The map joins an Angular call to the Spring endpoint that answers it, also in another project; an open file names what uses it (#44). | Built |
 | **Helm** | A change to a chart shows what differs in the rendered manifests (#45). | Built |
 | **Work tools** | Jira, Bitbucket, Jenkins, and plugins. | Later |
