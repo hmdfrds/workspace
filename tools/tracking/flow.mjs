@@ -100,10 +100,12 @@ export function answer(how, input, ask) {
   // Once for each turn: what cannot be put in order must not hold the AI for ever.
   if (how === '--stop' && input.stop_hook_active) return { code: 0 }
   // Without GitHub nobody can merge, so nobody is held up either.
-  let state, issues
-  try { state = read(ask(QUERY)); issues = untidy(readIssues(ask, OWNER, NAME)) } catch (e) { return { code: 0, out: `What is open on GitHub could not be read: ${why(e)}` } }
+  let state, issues = [], unread = []
+  try { state = read(ask(QUERY)) } catch (e) { return { code: 0, out: `What is open on GitHub could not be read: ${why(e)}` } }
+  // Asked on its own, so that a finished pull request is still named when the issues cannot be read. That alone holds nobody up.
+  try { issues = untidy(readIssues(ask, OWNER, NAME)) } catch (e) { unread = [`the open issues could not be read: ${why(e)}`] }
   if (how === '--stop') return refuse([...leftOver(state), ...issues], 'NOT DONE. Finished work lies about. Put it in order now, without asking anybody:')
-  const all = [...leftOver(state), ...tooMany(state), ...issues]
+  const all = [...leftOver(state), ...tooMany(state), ...issues, ...unread]
   if (how === '--say') return { code: 0, out: all.length ? `Finished work lies about (put it in order in this turn, without asking anybody):${list(all)}` : '' }
   return { code: all.length ? 1 : 0, out: all.length ? `This lies about:${list(all)}` : 'Nothing finished lies about.' }
 }

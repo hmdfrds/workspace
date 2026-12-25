@@ -3,7 +3,7 @@
 Read [docs/VISION.md](docs/VISION.md) first, then the issue you are working on. [docs/PROCESS.md](docs/PROCESS.md) says how work reaches `main`.
 
 - **Read [docs/STRUCTURE.md](docs/STRUCTURE.md) before you touch code.** Every area is a package with the same outside; dependencies go downwards only; no prefixes; tests stand beside the code.
-- **A finished piece goes into `main` by itself, after its review.** Nobody is asked for a yes, and nothing finished lies about.
+- **A finished piece goes into `main` by itself, after its review.** Nobody is asked for a yes to merge, and nothing finished lies about. The yes to the idea, the design and the architecture still comes before the code ([PROCESS](docs/PROCESS.md), Gates).
 - **Nothing without an issue, nothing straight to `main`.** In a fresh clone run `git config core.hooksPath .githooks` once.
 - **Proof, not claims.** Every claim names its file and line, its command and output, or its link with the date. Say plainly what was not checked.
 - **No attribution** in commits, pull requests, issues or comments: no "Co-Authored-By", no session links, no "generated with".

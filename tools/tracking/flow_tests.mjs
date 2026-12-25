@@ -100,6 +100,14 @@ test('the open issues are looked at too, but they hold up no pull request', () =
   assert.deepEqual(hook(HAND_IN, state), { code: 0 })
 })
 
+test('issues that cannot be read hide no finished pull request, and alone they send nobody back', () => {
+  const half = state => query => /issues\(/.test(query) ? dead() : github(state)(query)
+  const finished = half({ pulls: [pull(1, { ready: true })] })
+  assert.match(answer('--stop', {}, finished).err, /#1 is finished/)
+  assert.match(answer('--say', {}, finished).out, /#1 is finished[^]*the open issues could not be read: no network$/)
+  assert.deepEqual(answer('--stop', {}, half({})), { code: 0 })
+})
+
 test('a new pull request is seen, with the branch it goes into and the one it comes from', () => {
   const of = command => newPulls('Bash', { command })
   for (const c of ['gh pr create -H 9-new', 'gh pr new --base main --head=9-new', 'gh pr create -B main -H9-new', 'x=$(gh pr create --base=main -dH 9-new -F a.md)', 'nohup gh pr create -H 9-new', 'cmd /c gh pr create -H 9-new', 'nohup bash -c "gh pr create -H 9-new"', "wsl -e bash -lc 'gh pr create -H 9-new'"]) assert.deepEqual(of(c), [{ base: 'main', head: '9-new' }], c)
