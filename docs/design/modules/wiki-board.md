@@ -50,4 +50,4 @@ name.board  ->  read  ->  Board (scenes, boxes, arrows)  ->  place  ->  areas  -
 
 ## Not in the first version
 
-A board inside of a box; other shapes of D2; a repository of its own (when a second project wants it).
+A board inside of a box; other shapes of D2; numbers and infographics. The repository of its own: `diagram-repo.md`.
