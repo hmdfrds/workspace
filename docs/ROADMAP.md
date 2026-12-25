@@ -1,6 +1,6 @@
 # Roadmap
 
-Live progress is on the [milestones page](https://github.com/hmdfrds/tavern/milestones): each milestone has a bar that fills as its issues close. This page only says what each step is for and why it sits where it does.
+Live progress is on the [milestones page](https://github.com/hmdfrds/workspace/milestones): each milestone has a bar that fills as its issues close. This page only says what each step is for and why it sits where it does.
 
 | Step | What you get | State |
 |---|---|---|
