@@ -1,6 +1,6 @@
 /// Which commits the helpers made for a line of the page, and how far each one has come. Git writes every commit into a log with its second
 /// (gitrepository-layout(5), "logs"), and opencode knows from when to when a command ran: what falls together, in the project that the command
-/// names, was made by it. What a command prints says nothing, for an AI commits quietly: 0 of 118 commands named their commit, and 80 of the 93
+/// names (place.blood), was made by it. What a command prints says nothing, for an AI commits quietly: 0 of 118 commands named their commit, and 80 of the 93
 /// real ones were found in this way (docs/design/today.md, section 6). The decision: issue #90. Tests: made_tests.blood.
 namespace git
 
@@ -55,11 +55,27 @@ priv fn how_far(env: Vec<str>, p: repo.Project, mut all: Vec<repo.Made>) needs {
         let sha = all[ix].sha.clone()
         if known.lookup(sha) is .None { known.insert(sha.clone(), far_of(env, p.path, sha, mains, server)?) }
         let .Some((far, lines)) = known.lookup(sha) else { continue }
-        // Taken in as one commit of its own, and the branch deleted on the server: git cannot tell that any more, but it was there.
-        if far == repo.Far.Gone && all[ix].far == repo.Far.Server { continue }
+        if far == repo.Far.Gone {
+            match written_anew(env, p.path, all[ix]) {
+                .Some(next) => { let now = far_of(env, p.path, next, mains, server)?; far = now.0; lines = now.1.clone(); all[ix].was = sha.clone(); all[ix].sha = next }
+                // Taken in as one commit of its own, and the branch deleted on the server: git cannot tell that any more, but it was there.
+                .None => if all[ix].far == repo.Far.Server { continue }
+            }
+        }
         all[ix].far = far
         all[ix].lines = lines.clone()
     }
+}
+
+/// A rebase writes a commit anew, with the same title and the same second of its author ("git rebase", githooks(5) "post-rewrite"). None: there is
+/// no such commit on a branch. Git keeps the old one for weeks, so it can still be asked.
+priv fn written_anew(env: Vec<str>, path: str, m: repo.Made) -> Option<str> needs { std.sys.Process } {
+    if m.merge { return .None }
+    let old = try { run(env, path, ["show", "-s", "--format=%at %s", m.sha.clone()], 0)?.0.trim().clone() } catch { repo.Error { .. } => return .None }
+    let cut = old.find(" ") ?? return .None
+    let text = try { run(env, path, ["log", "--branches", "--remotes", "--since=${old[0..cut]}", "--format=%H %at %s"], 0)?.0 } catch { repo.Error { .. } => return .None }
+    for line in text.lines() { let at = line.find(" ") ?? continue; if line[at + 1..line.len].trim() == old { return .Some(line[0..at].clone()) } }
+    .None
 }
 
 /// `server`: the project has one, so a main line counts only as it is there.
@@ -83,7 +99,7 @@ priv fn far_of(env: Vec<str>, path: str, sha: str, mains: Vec<str>, server: bool
 
 /// One log of a project, and by which names a command can mean its folder. `rest`: the log of a branch, for the commits of a worktree that
 /// was removed together with its own log; its folder is only known from the command, as "shop-47" beside "shop" for example.
-priv struct Log { file: str, names: Vec<str>, rest: bool = false }
+struct Log { file: str, names: Vec<str>, rest: bool = false }
 
 priv fn logs_of(p: repo.Project, names: Vec<str>) -> Vec<Log> needs { std.sys.Fs } {
     let all: Vec<Log> = [Log { file: "${p.store}/logs/HEAD", names: names.clone() }]
@@ -116,14 +132,21 @@ priv fn found_in(projects: Vec<repo.Project>, runs: Vec<repo.Run>, local: |i64| 
     if runs.len() == 0 { return fits }
     let first = runs[0].from
     for r in runs { first = std.num.min(first, r.from) }
-    let says = [" ${"${r.text} ${r.folder}".lower().replace("\\", "/")} " for r in runs]
+    let logs: Vec<(repo.Project, Vec<Log>)> = []
+    let known: Vec<str> = []
     for p in projects {
         if !p.first { continue }
         let names = [(std.path.file_name(x.path) ?? x.name).clone() for x in projects if x.store == p.store && !x.dir.contains("/worktrees/")]
         if p.store.ends_with("/.git") { names.push((std.path.file_name(p.store[0..p.store.len - 5]) ?? "").clone()) }
+        let own = logs_of(p, names)
+        for log in own { if !log.rest { for name in log.names { known.push(name.lower()) } } }
+        logs.push((p.clone(), move own))
+    }
+    let places = [place_of(r, known) for r in runs]
+    for (p, own) in logs {
         // What a folder that is still there has in its own log is judged by the name of that folder only.
         let seen = std.Map.new<str, bool>()
-        for log in logs_of(p, names) {
+        for log in own {
             // Untouched since the first of these commands began.
             let .Some(x) = facts_of(log.file) else { continue }
             if x.modified.ns / 1_000_000 < first { continue }
@@ -133,7 +156,7 @@ priv fn found_in(projects: Vec<repo.Project>, runs: Vec<repo.Run>, local: |i64| 
                 seen.insert(m.sha.clone(), true)
                 for ix in 0..runs.len() {
                     let r = runs[ix]
-                    if m.at < r.from / 1000 || m.at > r.to / 1000 + 1 || !log.names.any(|n| means(says[ix], n, log.rest)) { continue }
+                    if m.at < r.from / 1000 || m.at > r.to / 1000 + 1 || !places[ix].is_of(log) { continue }
                     if !fits.any(|f| f.number == r.number && f.sha == m.sha) { fits.push(placed(repo.Made { number: r.number, helper: r.helper.clone(), path: p.path.clone(), name: p.name.clone(), ..m.clone() }, moment(m.at, local))) }
                 }
             }
@@ -154,22 +177,6 @@ priv fn placed(move m: repo.Made, when: Option<repo.Moment>) -> repo.Made {
 priv fn together(runs: Vec<repo.Run>, a: repo.Made, b: repo.Made) -> bool {
     runs.any(|r| r.number == a.number && r.helper == a.helper && (r.text.find("commit") ?? 0) == (r.text.rfind("commit") ?? 0) && a.at >= r.from / 1000 && a.at <= r.to / 1000 + 1 && b.at >= r.from / 1000 && b.at <= r.to / 1000 + 1)
 }
-
-/// Whether a command, or the folder it ran in, names this folder or branch: as a whole word or part of a path. `more`: also when the name goes on
-/// ("shop-47" for "shop").
-priv fn means(says: str, name: str, more: bool) -> bool {
-    let all: [u8] = says
-    let want = name.lower()
-    if want == "" { return false }
-    let from = 0u64
-    loop {
-        let at = try { std.text.find_from(says, want, from)? } catch { std.NotFound { .. } => return false }
-        if !in_name(all[at - 1]) && (more || !in_name(all[at + want.len])) { return true }
-        from = at + 1
-    }
-}
-
-priv fn in_name(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b >= 128 }
 
 /// A line of a log, "<before> <after> <name> <mail> <seconds> <zone>", a tab and what was done, when that made a commit. The start and the end
 /// of a rebase, and a branch that only moved on, made none.

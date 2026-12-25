@@ -12,7 +12,8 @@
 /// Tests: opencode_tests.blood for requests, live_tests.blood for a real opencode, which runs only when asked to.
 namespace opencode
 
-priv struct NoAnswer { why: str }
+/// `gone`: opencode answered that it does not have it.
+priv struct NoAnswer { why: str, gone: bool = false }
 
 /// Does a job on a worker and tells what comes out of it, on the same worker. `Follow` ends when its scope is cancelled.
 pub fn do_job(job: talk.Job, out: Outside, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
@@ -36,11 +37,11 @@ priv fn request(door: talk.Door, method: http.Method, path: str, body: str) -> h
 /// Asks the server. Its answer is the text of a JSON document. Large tool results make a page of messages large.
 priv fn ask(door: talk.Door, method: http.Method, path: str, body: str) -> str needs { http.Client } fails { NoAnswer } {
     let r = try { http.Client.execute(request(door, method, path, body)?.with_max_response_bytes(200_000_000))? } catch {
-        NoAnswer { why } => fail NoAnswer { why }
+        NoAnswer { why, .. } => fail NoAnswer { why }
         e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
     }
     let text = try { r.text()? } catch { _ => "" }
-    if !r.is_ok() { fail NoAnswer { why: "opencode answered ${r.status}: ${reason(text)}" } }
+    if !r.is_ok() { fail NoAnswer { why: "opencode answered ${r.status}: ${reason(text)}", gone: r.status == 404 } }
     text
 }
 
@@ -96,7 +97,7 @@ priv fn door_in(file: str, linux: str) -> Option<talk.Door> needs { std.sys.Fs }
 /// Tells what happens in the conversation until its scope is cancelled.
 priv fn follow(out: Outside, folder: str, chat: str, near: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     loop {
-        let why = try { stay(out, folder, chat, near, tell)?; "The connection to opencode ended" } catch { NoAnswer { why } => why }
+        let why = try { stay(out, folder, chat, near, tell)?; "The connection to opencode ended" } catch { NoAnswer { why, .. } => why }
         if std.tasks.scope_cancelled() { return }
         tell(.Down { why })
         try { std.tasks.sleep(std.time.seconds(5))? } catch { std.tasks.Cancelled { .. } => return }
@@ -111,7 +112,7 @@ priv fn stay(out: Outside, folder: str, chat: str, near: str, tell: |move talk.T
     // Answers with the chat that is there already, if there is one.
     let _ = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
     let events = try { http.HttpStream.open(request(door, .Get, "/api/event", "")?.with_timeout(http.ClientTimeout { total_ms: 0, idle_ms: SILENCE }), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch {
-        NoAnswer { why } => fail NoAnswer { why }
+        NoAnswer { why, .. } => fail NoAnswer { why }
         e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
     }
     defer http.HttpStream.close(move events)
@@ -124,7 +125,7 @@ priv fn stay(out: Outside, folder: str, chat: str, near: str, tell: |move talk.T
         match event {
             .None => return
             .Some(e) => try { heard(door, chat, std.json.Doc.parse(e.data)?, tell)? } catch {
-                NoAnswer { why } => fail NoAnswer { why }
+                NoAnswer { why, .. } => fail NoAnswer { why }
                 std.json.Bad { .. } => {}
             }
         }
@@ -177,17 +178,19 @@ priv fn read_active(text: str) -> Vec<str> {
 }
 
 /// Who works at the moment, and what they ask.
-priv fn look_at(door: talk.Door, chat: str) -> talk.Told needs { http.Client } fails { NoAnswer } {
+fn look_at(door: talk.Door, chat: str) -> talk.Told needs { http.Client } fails { NoAnswer } {
     let active = read_active(ask(door, .Get, "/api/session/active", "")?)
-    let helpers: Vec<talk.Helper> = []
     let questions: Vec<talk.Question> = []
     if active.contains(chat) { for q in read_all(ask(door, .Get, "/api/session/${chat}/permission", "")?, read_question) { questions.push(q.clone()) } }
-    for h in read_all(ask(door, .Get, "/api/session?parentID=${chat}&limit=30", "")?, read_helper) {
-        // Only a chat that runs can wait for an answer.
-        if !active.contains(h.id) { continue }
-        for q in read_all(ask(door, .Get, "/api/session/${h.id}/permission", "")?, read_question) { questions.push(q.clone()) }
-        helpers.push(h.clone())
+    // Only a chat that runs can wait for an answer.
+    let helpers = [h.clone() for h in read_all(ask(door, .Get, "/api/session?parentID=${chat}&limit=30", "")?, read_helper) if active.contains(h.id)]
+    // An old helper that got a new order is not among the newest. Others that run belong to other chats of the person.
+    for id in active {
+        if id == chat || helpers.any(|h| h.id == id) { continue }
+        let text = try { ask(door, .Get, "/api/session/${id}", "")? } catch { NoAnswer { gone: true, .. } => continue, _ => ? }
+        if read_child(text, chat) is .Some(h) { helpers.push(h) }
     }
+    for h in helpers { for q in read_all(ask(door, .Get, "/api/session/${h.id}/permission", "")?, read_question) { questions.push(q.clone()) } }
     .Round { busy: active.contains(chat), helpers, questions, active }
 }
 
@@ -199,7 +202,7 @@ priv const PAGES: u64 = 20
 /// have worked while the connection was gone.
 priv fn tests_since(door: talk.Door, chat: str, from: str) -> Vec<talk.Tested> needs { http.Client } fails { NoAnswer } {
     let begin = try { let doc = std.json.Doc.parse(ask(door, .Get, "/api/session/${chat}/message/${from}", "")?)?; match doc.root().get("data") { .Some(n) => number_in(n, "time", "created") ?? 0, .None => 0 } } catch {
-        NoAnswer { why } => fail NoAnswer { why }
+        NoAnswer { why, .. } => fail NoAnswer { why }
         std.json.Bad { .. } => 0
     }
     if begin == 0 { fail NoAnswer { why: "opencode does not know this message" } }
@@ -239,12 +242,16 @@ priv fn runs_since(door: talk.Door, chat: str, begin: i64) -> Vec<(str, Runs)> n
 /// it ran in the one of its conversation.
 priv fn commits_in(door: talk.Door, spans: Vec<talk.Span>) -> Vec<talk.Command> needs { http.Client } fails { NoAnswer } {
     let all: Vec<talk.Command> = []
-    for span in spans { for (id, runs) in runs_since(door, span.helper, span.from)? {
-        let some = [c.clone() for c in runs.commits if c.from >= span.from && (span.to == 0 || c.from < span.to)]
-        if some.len() == 0 { continue }
-        let home = if some.any(|c| c.folder == "") { folder_in(ask(door, .Get, "/api/session/${id}", "")?) } else { "" }
-        for c in some { all.push(talk.Command { helper: span.helper.clone(), folder: if c.folder == "" { home.clone() } else { c.folder.clone() }, ..c.clone() }) }
-    } }
+    for span in spans {
+        // A conversation that somebody deleted must not hide what the others did.
+        let ran = try { runs_since(door, span.helper, span.from)? } catch { NoAnswer { gone: true, .. } => continue, _ => ? }
+        for (id, runs) in ran {
+            let some = [c.clone() for c in runs.commits if c.from >= span.from && (span.to == 0 || c.from < span.to)]
+            if some.len() == 0 { continue }
+            let home = if some.any(|c| c.folder == "") { folder_in(ask(door, .Get, "/api/session/${id}", "")?) } else { "" }
+            for c in some { all.push(talk.Command { helper: span.helper.clone(), folder: if c.folder == "" { home.clone() } else { c.folder.clone() }, ..c.clone() }) }
+        }
+    }
     all
 }
 
@@ -269,5 +276,5 @@ priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told
             }
             .Tests { .. } | .Commits { .. } => {}
         }
-    } catch { NoAnswer { why } => { tell(.Failed { what: what.clone(), why }) } }
+    } catch { NoAnswer { why, .. } => { tell(.Failed { what: what.clone(), why }) } }
 }

@@ -302,7 +302,7 @@ What speaks for it: 209 of 250 orders had an issue number in the short label [ow
 
 **On the first evening with the program.** Compare each word with git and the chat by hand. One false word: that rule goes.
 
-**After one week.** Of all your messages that led to a helper, how many were lines from the page? Under one in five: people give work in the chat, and "Waiting for you" is taken out again. The page stays. (One in five is my choice, not a measurement.) This is the weakest point: an earlier count found 4,110 messages to AIs against 5 dated notes [earlier].
+**After one week.** Of all your messages that led to a helper, how many were lines from the page? Under one in five: people give work in the chat, and "Waiting for you" is taken out again. The page stays. (One in five is my choice, not a measurement.) This is the weakest point: people who work with AIs write far more messages than dated notes [earlier].
 
 Count in the same week: how often a row was opened; how many rows stood there at once; how many "answered" rows had been read in the chat already. If most were, "answered" goes to the grey line.
 
