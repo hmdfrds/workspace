@@ -12,8 +12,9 @@ pkg/
   chat/         the one conversation with the AI             |
   settings/     the projects, the theme, settings.json      /
   git/          asks the installed git about projects       \
-  opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
-  pictures/     picture files, and their pixels              |  and `map` reads files with `git`
+  helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
+  opencode/     the server that runs the AI                  |  and `map` reads files with `git`
+  pictures/     picture files, and their pixels              |
   desktop/      the clipboard, and opening files            /
   editor/       the area a page is written in               \
   look/         themes, letter sizes, buttons, notices       |
@@ -28,12 +29,12 @@ docs/           what is built and why
 ```
 
 Dependencies go downwards only, and `package.blood` names them. The program knows every area. No area knows the program,
-another area, or the world outside. The one exception is `map`: it shows what `changes` found, in the same frame, and reads
-the lines of a file with `git`, in its own `do_job`.
+another area, or the world outside. The exceptions: `map` shows what `changes` found, in the same frame, and reads the lines
+of a file with `git`, in its own `do_job`; and `helm` gets the charts of a commit from `git`.
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
-data. An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it. Another AI
-server or another version control would be another package beside these two, and no area but `map` would notice.
+data. An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode`, `git` or `helm` does it. Another AI
+server or another version control would be another package beside these, and no area but `map` would notice.
 
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).
@@ -61,7 +62,7 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
 ## Rules
 
 1. **One reason to change.** What changes together stands together: the drawing, the answers, the files and the tests of
-   the wiki are in `pkg/wiki`. What another system decides (git, opencode, the disk) has a package of its own.
+   the wiki are in `pkg/wiki`. What another system decides (git, Helm, opencode, the disk) has a package of its own.
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
    (`app/menu.blood`), and in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `area`, `on`, `.Go` and
    `go_on`. The compiler names every arm that is missing. It does not name these: if the area works on the disk, a line in

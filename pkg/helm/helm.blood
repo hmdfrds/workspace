@@ -1,0 +1,206 @@
+/// Asks the installed Helm what it makes of the charts that a commit touches, before and after it, and compares that. folder.blood
+/// gives the chart to Helm, run.blood starts it, mask.blood takes out what is random, objects.blood reads the result, compare.blood
+/// says what is different, facts.blood puts it in words. Slow, so it runs in a worker.
+///
+/// It is `helm template` itself and no copy of its rules, as in the plugin helm-diff and in Argo CD, because only Helm knows what
+/// a template becomes. Nothing is fetched and no cluster is asked. The chart is read out of git, so no file of the project is touched.
+///
+/// Not seen: values that stand outside of the chart's folder; a chart whose only change is in another chart that it stands on;
+/// what a chart makes only in a cluster that knows a certain kind (`.Capabilities.APIVersions`); Kustomize. Tests: helm_tests.blood.
+namespace helm
+
+/// Charts of one commit, and files of values of one chart. More are left out, and the last one says so.
+priv const CHARTS: u64 = 5
+priv const VALUES: u64 = 8
+/// All of it has to be done in this time, in nanoseconds: Helm can wait for something that never comes.
+priv const LIMIT: u64 = 60_000_000_000
+
+/// The charts that a commit touches. Empty when there is none, or when git has no answer: then the list of files says why.
+/// `env` is what git and Helm are started with.
+pub fn do_job(job: repo.Render, env: Vec<str>) -> Vec<repo.Chart> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    try { all_of(job, env, std.sys.Clock.now() + LIMIT)? } catch { repo.Error { .. } => [] }
+}
+
+priv fn all_of(job: repo.Render, env: Vec<str>, until: u64) -> Vec<repo.Chart> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let after = names_in(env, job.path, job.sha)?
+    // A merge counts against the line it was merged into, like everywhere in Changes.
+    let family = git.run(env, job.path, ["rev-list", "--parents", "--max-count=1", job.sha.clone()], 0)?.0.trim().split(" ")
+    let parent = if family.len() > 1 { family[1].clone() } else { "" }
+    let before: Vec<str> = if parent != "" { names_in(env, job.path, parent)? } else { [] }
+    let all: Vec<repo.Chart> = []
+    let folders = charts_in(before, after, job.files)
+    for ix in 0..folders.len() {
+        let folder = folders[ix].clone()
+        if ix >= CHARTS { all.push(repo.Chart { folder, note: "This commit touches ${folders.len()} charts, and only the first ${CHARTS} are looked at" }); break }
+        let old = std.path.parent(old_of(job.files, under(folder, "Chart.yaml"))) ?? ""
+        let sides = [Side { sha: parent.clone(), folder: old.clone(), there: before.contains(under(old, "Chart.yaml")) }, Side { sha: job.sha.clone(), folder: folder.clone(), there: after.contains(under(folder, "Chart.yaml")) }]
+        // Of a chart that is new or gone everything is different: once is enough.
+        let values: Vec<Values> = if sides[0].there && sides[1].there { [Values { new: v.clone(), old: value_of(before, old, old_of(job.files, under(folder, v))) } for v in values_in(folder, after)] } else { [] }
+        let name = release_of(std.path.file_name(if folder == "" { job.path.clone() } else { folder.clone() }) ?? "")
+        let c = Case { env: env.clone(), path: job.path.clone(), folder: move folder, name, sides, until }
+        let some = c.results(values)
+        for one in move some { all.push(one) }
+    }
+    all
+}
+
+priv fn names_in(env: Vec<str>, path: str, sha: str) -> Vec<str> needs { std.sys.Process } fails { repo.Error } {
+    [n.clone() for n in git.run(env, path, ["ls-tree", "-r", "-z", "--name-only", sha.clone()], 0)?.0.split("\0") if n != ""]
+}
+
+/// The path of a file in a folder; the top of the project is an empty one.
+priv fn under(folder: str, name: str) -> str { if folder == "" { name.clone() } else { "${folder}/${name}" } }
+
+/// Where a file was before the commit.
+priv fn old_of(files: Vec<repo.File>, path: str) -> str {
+    for f in files { if f.path == path && f.old != "" { return f.old.clone() } }
+    path.clone()
+}
+
+/// A file of values in the folder that the chart had before; empty when there was none.
+priv fn value_of(before: Vec<str>, folder: str, path: str) -> str {
+    if !before.contains(path) || (folder != "" && !path.starts_with("${folder}/")) { return "" }
+    path[if folder == "" { 0 } else { folder.len + 1 }..path.len].clone()
+}
+
+/// Folders with a chart in which something was touched. A chart inside of another one is made by the outer one, and one that was
+/// moved is looked at where it is now.
+priv fn charts_in(before: Vec<str>, after: Vec<str>, files: Vec<repo.File>) -> Vec<str> {
+    let all: Vec<str> = []
+    // Only then the slow questions: a project can have tens of thousands of files, and most have no chart.
+    let names = [n.clone() for n in after if is_chart(n)]
+    for n in before { if is_chart(n) && (names.contains(n) || !files.any(|f| f.old == n)) { names.push(n.clone()) } }
+    for n in names {
+        let folder = std.path.parent(n) ?? ""
+        if !all.contains(folder) { all.push(folder) }
+    }
+    let charts = all.clone()
+    all.retain(|f| !charts.any(|g| f != g && f.starts_with(under(g, "charts/"))) && files.any(|t| f == "" || t.path.starts_with("${f}/") || t.old.starts_with("${f}/")))
+    all.sort()
+    all
+}
+
+priv fn is_chart(path: str) -> bool { path == "Chart.yaml" || path.ends_with("/Chart.yaml") }
+
+/// A folder as the name of a release: small letters, digits and `-`, 53 at most (Helm, `ValidateReleaseName`).
+fn release_of(folder: str) -> str {
+    let name = ""
+    for c in std.bytes.of_str(folder.lower()) { name.push(if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { std.text.from_utf8_lossy([c]) } else { "-" }) }
+    name = name[0..std.num.min(name.len, 53)].clone()
+    while name.starts_with("-") { name = name[1..name.len].clone() }
+    while name.ends_with("-") { name = name[0..name.len - 1].clone() }
+    if name == "" { "chart" } else { name }
+}
+
+/// Files of values besides the chart's own `values.yaml`: `values-prod.yaml`, `environments/prod/values.yaml`. Those in `ci/` are
+/// only there to test the chart (Helm's chart-testing, "ct install").
+priv fn values_in(folder: str, names: Vec<str>) -> Vec<str> {
+    let all: Vec<str> = []
+    for n in names {
+        if folder != "" && !n.starts_with("${folder}/") { continue }
+        let own = n[if folder == "" { 0 } else { folder.len + 1 }..n.len].clone()
+        if own != "values.yaml" && is_values(own) { all.push(own) }
+    }
+    all
+}
+
+/// `path` begins below the folder of the chart.
+priv fn is_values(path: str) -> bool { holds_values(path) && !["templates/", "charts/", "crds/", "ci/"].any(|d| path.starts_with(d)) }
+
+/// Also of a chart inside.
+fn holds_values(path: str) -> bool {
+    let name = (std.path.file_name(path) ?? "").lower()
+    name.contains("values") && (name.ends_with(".yaml") || name.ends_with(".yml"))
+}
+
+/// One chart in one commit: before it, and after it. `folder` is where it is now.
+struct Case { env: Vec<str>, path: str, folder: str, name: str, sides: [Side; 2], until: u64 }
+
+/// `there`: the chart is in it.
+struct Side { sha: str, folder: str, there: bool }
+
+/// A file of values in the folder of the chart, and the same one before the commit. Both empty: only the chart's own.
+struct Values { new: str = "", old: str = "" }
+
+/// What Helm makes with one file of values, before and after, or why there is nothing.
+struct Try { values: Values, old: str = "", new: str = "", why: str = "" }
+
+/// What the chart becomes with its own values, and with each other file of values. Those that give the same differences are one.
+priv fn Case.results(c: Case, values: Vec<Values>) -> Vec<repo.Chart> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let base = match wsl.place_of(c.path) { .Some(p) => wsl.Place { distro: p.distro.clone(), path: "/tmp" }.outside(), .None => temp_in(c.env) }
+    try { std.r#test.with_temp_dir_in(base, "workspace-helm") { dir => c.results_in(dir, values)? }? } catch {
+        repo.Error { why, .. } => if why == LIBRARY { [] } else { [c.noted(why)] }
+        std.sys.IoError { .. } => [c.noted("What Helm has to read could not be written to ${base}")]
+    }
+}
+
+priv fn Case.noted(c: Case, why: str) -> repo.Chart { repo.Chart { folder: c.folder.clone(), note: why.clone() } }
+
+priv fn Case.results_in(c: Case, dir: str, values: Vec<Values>) -> Vec<repo.Chart> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { repo.Error, std.sys.IoError } {
+    let known = Known {}
+    let old = if c.sides[0].there { put(c.env, c.path, c.sides[0], c.folder, "${dir}/old", mut known)? } else { Put {} }
+    let new = if c.sides[1].there { put(c.env, c.path, c.sides[1], c.folder, "${dir}/new", mut known)? } else { Put {} }
+    let with: Vec<Values> = [Values {}]
+    for v in values { if with.len() <= VALUES { with.push(Values { new: v.new.clone(), old: v.old.clone() }) } }
+    let tries: Vec<Try> = []
+    let late = false
+    for v in with {
+        // With other values it may work: many charts ask for a value that only the one for production has (`required`).
+        let one = c.tried(dir, v, known)
+        if one.why == LATE { late = true; break }
+        if FOR_ALL.any(|x| x == one.why) { fail repo.Error { why: one.why } }
+        tries.push(one)
+    }
+    // Whatever is random or looks at the clock is another one the second time. A clock can be written in whole seconds.
+    let both = c.sides[0].there && c.sides[1].there
+    if both && !late && tries.any(|t| t.old != t.new) { std.sys.Clock.sleep(std.time.millis(1_100)) }
+    let all: Vec<repo.Chart> = []
+    for t in tries {
+        let one = c.noted(t.why)
+        if t.why == "" && t.old != t.new {
+            let again = if both { c.tried(dir, t.values, known) } else { Try { values: Values {}, old: t.old.clone(), new: t.new.clone() } }
+            if again.why == LATE { late = true; break }
+            if again.why != "" { one.note = again.why.clone() } else {
+                let (manifests, version) = compare(Twice { one: t.old.clone(), again: again.old.clone() }, Twice { one: t.new.clone(), again: again.new.clone() })
+                one.manifests = manifests
+                one.version = version
+            }
+        }
+        if one.note == "" { one.note = unseen(old, new) }
+        one.with = [if t.values.new == "" { "values.yaml" } else { t.values.new.clone() }]
+        match all.find_index(|x| x.note == one.note && x.version == one.version && same_all(x.manifests, one.manifests)) {
+            .Some(ix) => all[ix].with.push(one.with[0].clone())
+            .None => all.push(one)
+        }
+    }
+    if late { all.push(c.noted(LATE)) }
+    if values.len() > VALUES { all.push(c.noted("It has ${values.len()} files of values, and only the first ${VALUES} are looked at")) }
+    all
+}
+
+priv fn same_all(a: Vec<repo.Manifest>, b: Vec<repo.Manifest>) -> bool {
+    if a.len() != b.len() { return false }
+    for ix in 0..a.len() {
+        if a[ix].name != b[ix].name || a[ix].what != b[ix].what || a[ix].facts != b[ix].facts || a[ix].lines.len() != b[ix].lines.len() { return false }
+        for l in 0..a[ix].lines.len() { if a[ix].lines[l].text != b[ix].lines[l].text { return false } }
+    }
+    true
+}
+
+priv fn Case.tried(c: Case, dir: str, v: Values, known: Known) -> Try needs { std.sys.Clock, std.sys.Process } {
+    let one = Try { values: Values { new: v.new.clone(), old: v.old.clone() } }
+    if v.new != "" && v.old == "" { one.why = "This file of values is new, so there is nothing to compare with"; return one }
+    if c.sides[0].there {
+        try { one.old = rendered(c.env, "${dir}/old", c.name, v.old, c.until, known)? } catch { repo.Error { why, .. } => {
+            one.why = if FOR_ALL.any(|x| x == why) { why } else { "It could not be made before this commit, so nothing can be compared. ${why}" }
+            return one
+        } }
+    }
+    if c.sides[1].there { try { one.new = rendered(c.env, "${dir}/new", c.name, v.new, c.until, known)? } catch { repo.Error { why, .. } => one.why = why } }
+    one
+}
+
+priv fn temp_in(env: Vec<str>) -> str {
+    for key in ["TEMP=", "TMP=", "TMPDIR="] { for e in env { if e.starts_with(key) { return e[key.len..e.len].clone() } } }
+    "/tmp"
+}

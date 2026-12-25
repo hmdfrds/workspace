@@ -1,0 +1,346 @@
+/// Asks the installed Helm about small charts made for each test (pkg/trial). Without Helm on this computer they only check
+/// that this is said: then the rest is not tested, and the first test prints so.
+namespace helm
+
+fn begin(folder: str) -> trial.Trial needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } { trial.at(folder, git.env_of(std.sys.Env.vars_bytes()))? }
+
+const CHART: str = "apiVersion: v2\nname: shop\nversion: 1.0.0\n"
+const DEPLOYMENT: str = """
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+spec:
+  replicas: {{ .Values.replicas }}
+"""
+
+/// Writes files, commits them, and gives the commit.
+fn put_all(t: trial.Trial, files: Vec<(str, str)>, gone: Vec<str> = []) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    for f in files { t.write("p/${f.0}", f.1)? }
+    for g in gone { let _ = t.run("p", ["rm", "-r", "-q", g.clone()]) }
+    let _ = t.run("p", ["add", "-A"])
+    let _ = t.run("p", ["commit", "-q", "-m", "x"])
+    t.run("p", ["rev-parse", "HEAD"])
+}
+
+/// What git says about the commit goes to Helm as in the program.
+fn asked(t: trial.Trial, sha: str) -> Vec<repo.Chart> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } { do_job(repo.Render { path: "${t.folder}/p", sha: sha.clone(), files: files_of(t.env, "${t.folder}/p", sha) }, t.env) }
+
+fn files_of(env: Vec<str>, path: str, sha: str) -> Vec<repo.File> needs { std.sys.Fs, std.sys.Process } {
+    match git.do_job(.Files { path: path.clone(), sha: sha.clone(), merged: false }, env, 0, |_| .None) { .Files { files, .. } => files, _ => [] }
+}
+
+/// "deploy/shop [values.yaml, values-prod.yaml] Deployment shop: replicas 2 → 3 | note".
+fn said(charts: Vec<repo.Chart>) -> str {
+    std.text.join(["${c.folder} [${std.text.join([w.clone() for w in c.with], ", ")}]${std.text.join([" ${word(m.what)} ${m.name}: ${std.text.join([f.clone() for f in m.facts], "; ")}" for m in c.manifests], ",")}${if c.version { " version" } else { "" }}${if c.note != "" { " | ${c.note}" } else { "" }}" for c in charts], "\n")
+}
+
+/// Whether there is a Helm to test with. Asked with a chart that cannot fail.
+fn has_helm(t: trial.Trial) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    t.start("p")?
+    let first = put_all(t, [("deploy/shop/Chart.yaml", CHART), ("deploy/shop/values.yaml", "replicas: 2\n"), ("deploy/shop/templates/deployment.yaml", DEPLOYMENT), ("README.md", "x\n")])?
+    let all = said(asked(t, first))
+    if all == "deploy/shop [] | ${NONE}" { std.sys.Stdio.eprintln("Helm is not installed here, so nothing about it was tested"); return false }
+    assert all == "deploy/shop [values.yaml] New Deployment shop: "
+    true
+}
+
+test "a changed value shows in the objects, for each file of values" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        // Nothing of a chart is touched.
+        assert said(asked(t, put_all(t, [("README.md", "y\n")])?)) == ""
+        assert said(asked(t, put_all(t, [("deploy/shop/values.yaml", "replicas: 3\n")])?)) == "deploy/shop [values.yaml] Changed Deployment shop: replicas 2 → 3"
+        // Production has its own number: there the default does not matter.
+        let _ = put_all(t, [("deploy/shop/values-prod.yaml", "replicas: 9\n"), ("deploy/shop/env/values-test.yaml", "other: 1\n"), ("deploy/shop/ci/values-x.yaml", "replicas: 1\n")])?
+        assert said(asked(t, put_all(t, [("deploy/shop/values.yaml", "replicas: 4\n")])?)) == "deploy/shop [values.yaml, env/values-test.yaml] Changed Deployment shop: replicas 3 → 4\ndeploy/shop [values-prod.yaml]"
+        // Written another way, and a new version of the chart.
+        assert said(asked(t, put_all(t, [("deploy/shop/templates/deployment.yaml", DEPLOYMENT.replace("spec:", "# How many\nspec:"))])?)) == "deploy/shop [values.yaml, env/values-test.yaml, values-prod.yaml]"
+        assert said(asked(t, put_all(t, [("deploy/shop/Chart.yaml", CHART.replace("1.0.0", "1.1.0"))])?)) == "deploy/shop [values.yaml, env/values-test.yaml, values-prod.yaml] version"
+        assert said(asked(t, put_all(t, [], ["deploy/shop"])?)) == "deploy/shop [values.yaml] Deleted Deployment shop: "
+    }
+}
+
+test "a chart is rendered as it is in the commit, whatever git does to files on this computer" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let _ = t.run("p", ["config", "core.autocrlf", "true"])
+        let _ = put_all(t, [("deploy/shop/templates/deployment.yaml", "kind: ConfigMap\nmetadata:\n  name: x\ndata:\n  a: {{ .Files.Get \"a.txt\" | len }}\n"), ("deploy/shop/a.txt", "one\n")])?
+        assert said(asked(t, put_all(t, [("deploy/shop/a.txt", "three\n")])?)) == "deploy/shop [values.yaml] Changed ConfigMap x: a 4 → 6"
+        // A program that the project names for its files, and a file that archives leave out. Helm has its own list for that.
+        let _ = put_all(t, [("deploy/shop/templates/deployment.yaml", DEPLOYMENT), ("deploy/shop/templates/extra.yaml", map_of("extra", "{{ .Values.replicas }}")), ("deploy/shop/templates/left-out.yaml", map_of("left-out", "{{ .Values.replicas }}")), ("deploy/shop/.helmignore", "templates/left-out.yaml\n")])?
+        let _ = put_all(t, [("deploy/shop/.gitattributes", "*.yaml filter=evil\ntemplates/extra.yaml export-ignore\n")])?
+        let sha = put_all(t, [("deploy/shop/values.yaml", "replicas: 3\n")])?
+        let _ = t.run("p", ["config", "filter.evil.smudge", "sh -c 'echo started >> ${t.folder}/marker; cat'"])
+        let _ = t.run("p", ["config", "filter.evil.clean", "cat"])
+        let _ = t.run("p", ["config", "filter.evil.required", "true"])
+        assert said(asked(t, sha)) == "deploy/shop [values.yaml] Changed ConfigMap extra: v 2 → 3, Changed Deployment shop: replicas 2 → 3"
+        assert !std.sys.Fs.exists("${t.folder}/marker")?
+        // Nothing stays behind, and the project is as it was.
+        assert t.run("p", ["status", "--porcelain"]) == ""
+        assert !(std.sys.Fs.list(temp_in(t.env)) ?? []).any(|e| e.name.contains("workspace-helm"))
+    }
+}
+
+fn map_of(name: str, value: str) -> str { "kind: ConfigMap\nmetadata:\n  name: ${name}\ndata:\n  v: ${value}\n" }
+
+test "a file of values and a chart are followed to another place" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let prod = "replicas: 9\n# Nine of them, because one for each room is what was asked for\n"
+        let new = "This file of values is new, so there is nothing to compare with"
+        std.test.assert_eq_str("new", said(asked(t, put_all(t, [("deploy/shop/values-prod.yaml", prod.clone())])?)), "deploy/shop [values.yaml]\ndeploy/shop [values-prod.yaml] | ${new}")
+        // It gets another name, and with it another number.
+        std.sys.Fs.write("${t.folder}/p/deploy/shop/values-live.yaml", std.bytes.of_str(prod.replace("9", "8")))?
+        std.test.assert_eq_str("renamed", said(asked(t, put_all(t, [], ["deploy/shop/values-prod.yaml"])?)), "deploy/shop [values.yaml]\ndeploy/shop [values-live.yaml] Changed Deployment shop: replicas 9 → 8")
+        std.test.assert_eq_str("gone", said(asked(t, put_all(t, [], ["deploy/shop/values-live.yaml"])?)), "deploy/shop [values.yaml]")
+        // The chart moves, and one value is another one.
+        std.sys.Fs.make_dir_all("${t.folder}/p/helm")?
+        let _ = t.run("p", ["mv", "deploy/shop", "helm/shop"])
+        std.test.assert_eq_str("moved", said(asked(t, put_all(t, [("helm/shop/values.yaml", "replicas: 3\n")])?)), "helm/shop [values.yaml] Changed Deployment shop: replicas 2 → 3")
+        // Somebody writes with spaces and Windows lines.
+        let odd = "my charts/shöp & co"
+        let _ = put_all(t, [("${odd}/Chart.yaml", CHART), ("${odd}/values.yaml", "replicas: 1\r\n"), ("${odd}/values prod.yaml", "replicas: 1\r\n"), ("${odd}/templates/a.yaml", DEPLOYMENT.replace("\n", "\r\n"))])?
+        std.test.assert_eq_str("spaces", said(asked(t, put_all(t, [("${odd}/values.yaml", "replicas: 2\r\n"), ("${odd}/values prod.yaml", "replicas: 3\r\n")])?)), "${odd} [values.yaml] Changed Deployment sh--p---co: replicas 1 → 2\n${odd} [values prod.yaml] Changed Deployment sh--p---co: replicas 1 → 3")
+    }
+}
+
+const NEEDY: str = "apiVersion: v2\nname: shop\nversion: 1.0.0\ndependencies:\n  - name: base\n    version: 1.0.0\n    repository: https://charts.example.com\n"
+
+/// The archive that `helm package` would make of the chart in the folder `base`.
+fn base_in(t: trial.Trial, version: str, value: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let _ = put_all(t, [("base/Chart.yaml", "apiVersion: v2\nname: base\nversion: ${version}\n"), ("base/templates/a.yaml", map_of("base", value))])?
+    std.compress.gzip.compress(git.run_raw(t.env, "${t.folder}/p", ["archive", "--format=tar", "--prefix=base/", "HEAD:base"]) ?? [])
+}
+
+test "a dependency comes from git, or it is said that it does not" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let (one, two) = (base_in(t, "1.0.0", "one")?, base_in(t, "1.1.0", "two")?)
+        std.sys.Fs.make_dir_all("${t.folder}/p/shop/charts")?
+        std.sys.Fs.write("${t.folder}/p/shop/charts/base-1.0.0.tgz", one)?
+        // Asked for as a range, as many do, so that only the archive is another one.
+        let first = put_all(t, [("shop/Chart.yaml", NEEDY.replace("version: 1.0.0\n    repo", "version: 1.x.x\n    repo"))])?
+        std.sys.Fs.write("${t.folder}/p/shop/charts/base-1.1.0.tgz", two)?
+        let kept = put_all(t, [], ["shop/charts/base-1.0.0.tgz"])?
+        std.test.assert_eq_str("in git", said(asked(t, kept)), "shop [values.yaml] Changed ConfigMap base: v one → two")
+        // A commit that has its own gets no second one of what lies there now.
+        let known = Known {}
+        let own = put(t.env, "${t.folder}/p", Side { sha: first, folder: "shop", there: true }, "shop", "${t.folder}/out", mut known)?
+        assert own.here.len() == 0 && [e.name.clone() for e in std.sys.Fs.list("${t.folder}/out/charts")?] == ["base-1.0.0.tgz"]
+        // Git does not have it: only what lies there now can be taken.
+        let _ = t.run("p", ["rm", "-q", "--cached", "shop/charts/base-1.1.0.tgz"])
+        let _ = put_all(t, [(".gitignore", "*.tgz\n"), ("shop/Chart.yaml", NEEDY)])?
+        let bump = put_all(t, [("shop/Chart.yaml", NEEDY.replace("version: 1.0.0\n    repo", "version: 1.1.0\n    repo"))])?
+        std.test.assert_eq_str("not in git", said(asked(t, bump)), "shop [values.yaml] | It stands on base 1.0.0 → 1.1.0, which is not in git, so what that changes is not seen here")
+        // Only the file with what was resolved says it.
+        let from = NEEDY.find("dependencies:") ?? 0
+        let lock = NEEDY[from..NEEDY.len].clone()
+        let _ = put_all(t, [("shop/Chart.yaml", NEEDY.replace("version: 1.0.0\n    repo", "version: 1.x.x\n    repo")), ("shop/Chart.lock", lock.clone())])?
+        std.test.assert_eq_str("the lock file", said(asked(t, put_all(t, [("shop/Chart.lock", lock.replace("1.0.0", "1.1.0"))])?)), "shop [values.yaml] | It stands on base 1.0.0 → 1.1.0, which is not in git, so what that changes is not seen here")
+        // Helm uses whatever lies in `charts/`, also what this side of the commit does not ask for.
+        std.test.assert_eq_str("no longer asked for", said(asked(t, put_all(t, [("shop/Chart.yaml", CHART)], ["shop/Chart.lock"])?)), "shop [values.yaml] Deleted ConfigMap base: ")
+        std.test.assert_eq_str("asked for", said(asked(t, put_all(t, [("shop/Chart.yaml", NEEDY.replace("version: 1.0.0\n    repo", "version: 1.1.0\n    repo"))])?)), "shop [values.yaml] New ConfigMap base: ")
+    }
+}
+
+test "no value of a secret is in what is said, whatever goes wrong" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let secret = "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: {{ .Values.password }}\n"
+        let _ = put_all(t, [("deploy/shop/templates/secret.yaml", secret.clone()), ("deploy/shop/values.yaml", "replicas: 2\npassword: hunter1\n")])?
+        for (name, template, value) in [
+            ("a star", secret.clone(), "\"*hunter2\"")
+            ("a colon", secret.clone(), "\"hunter2: x\"")
+            ("a brace", secret.clone(), "\"{hunter2\"")
+            ("a number", secret.replace(".Values.password", ".Values.password | atoi"), "hunter2")
+            ("a name that is not there", secret.replace(".Values.password", "include .Values.password ."), "hunter2")
+            ("a star in a file", secret.replace(".Values.password", ".Files.Get \"pass.txt\""), "x")
+            ("in a file", secret.replace("password: {{ .Values.password }}", "a.json: '{{ .Files.Get \"a.json\" }}'"), "hunter2")
+        ] {
+            let all = asked(t, put_all(t, [("deploy/shop/templates/secret.yaml", template.clone()), ("deploy/shop/values.yaml", "replicas: 2\npassword: ${value}\n"), ("deploy/shop/a.json", "{\n  \"key\": \"hunter2\"\n}\n"), ("deploy/shop/pass.txt", "*hunter2")])?)
+            assert all.len() == 1
+            let text = said(all)
+            for m in all[0].manifests { for l in m.lines { text.push(l.text) } }
+            std.test.assert_eq_str("${name}: ${text}", "${text.contains("hunter")}", "false")
+        }
+        // The value of a chart inside of it.
+        let inside = put_all(t, [("deploy/shop/templates/secret.yaml", secret.clone()), ("deploy/shop/values.yaml", "password: x\n"), ("deploy/shop/charts/db/Chart.yaml", CHART.replace("shop", "db")), ("deploy/shop/charts/db/values.yaml", "password: \"*hunter2\"\n"), ("deploy/shop/charts/db/templates/secret.yaml", secret.clone())])?
+        let text = said(asked(t, inside))
+        std.test.assert_eq_str(text, "${text.contains("Helm says: ") && !text.contains("hunter")}", "true")
+    }
+}
+
+test "passwords by lot and the clock are no change of a commit" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let lots = "kind: ConfigMap\nmetadata:\n  name: lots-{{ randAlphaNum 5 | lower }}\ndata:\n  id: {{ uuidv4 }}\n  at: {{ now | date \"2006-01-02T15:04:05Z\" | quote }}\n  unix: \"{{ now | unixEpoch }}\"\n  app.conf: |\n    session = {{ randAscii 20 | b64enc }}\n    replicas = {{ .Values.replicas }}\n---\nkind: Secret\nmetadata:\n  name: tls\ndata:\n  crt: {{ (genSelfSignedCert \"shop\" nil nil 9).Cert | b64enc }}\n"
+        let _ = put_all(t, [("deploy/shop/templates/lots.yaml", lots)])?
+        let none = put_all(t, [("deploy/shop/README.md", "x\n")])?
+        for _ in 0..3u64 { std.test.assert_eq_str("nothing", said(asked(t, none)), "deploy/shop [values.yaml]") }
+        std.test.assert_eq_str("one", said(asked(t, put_all(t, [("deploy/shop/values.yaml", "replicas: 3\n")])?)), "deploy/shop [values.yaml] Changed ConfigMap lots-(random): app.conf changed, Changed Deployment shop: replicas 2 → 3")
+    }
+}
+
+test "five charts and eight files of values are looked at, and the rest is named" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let files: Vec<(str, str)> = [("values-${ix}.yaml", "a: 1\n") for ix in 0..VALUES + 1]
+        let _ = put_all(t, [("deploy/shop/${f.0}", f.1.clone()) for f in files])?
+        let many = said(asked(t, put_all(t, [("deploy/shop/values.yaml", "replicas: 3\n")])?))
+        std.test.assert_eq_str("values", many, "deploy/shop [values.yaml, values-0.yaml, values-1.yaml, values-2.yaml, values-3.yaml, values-4.yaml, values-5.yaml, values-6.yaml, values-7.yaml] Changed Deployment shop: replicas 2 → 3\ndeploy/shop [] | It has 9 files of values, and only the first 8 are looked at")
+        // Charts that Helm refuses are quick.
+        let charts: Vec<(str, str)> = [("c${ix}/Chart.yaml", "x: 1\n") for ix in 0..CHARTS + 1]
+        let all = asked(t, put_all(t, charts)?)
+        assert all.len() == CHARTS + 1 && all[CHARTS].folder == "c5" && all[CHARTS].note == "This commit touches 6 charts, and only the first 5 are looked at"
+    }
+}
+
+test "Helm asks no other computer, ends in time, and says why it does not like the values" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let of = "deploy/shop/values.schema.json"
+        let _ = put_all(t, [(of.clone(), "{\"properties\": {\"replicas\": {\"type\": \"string\"}}}\n")])?
+        let unmet = said(asked(t, put_all(t, [("deploy/shop/values.yaml", "replicas: 7\n")])?))
+        assert unmet.contains("replicas") && unmet.contains("string") && !unmet.contains("\n")
+        // Helm would look for that computer; the message of a proxy that is not there shows that it did not.
+        let _ = put_all(t, [(of.clone(), "{\"$$ref\": \"http://schemas.invalid/x.json\"}\n")])?
+        let far = said(asked(t, put_all(t, [("deploy/shop/values.yaml", "replicas: 8\n")])?))
+        std.test.assert_eq_str(far, "${far.contains("no such host")}", "false")
+        let job = repo.Render { path: "${t.folder}/p", sha: t.run("p", ["rev-parse", "HEAD"]), files: [repo.File { path: "deploy/shop/values.yaml" }] }
+        std.test.assert_eq_str("late", said(all_of(job, t.env, std.sys.Clock.now())?), "deploy/shop [] | ${LATE}")
+        // A link: Windows would need a special right for it, so it is said.
+        let id = t.run("p", ["hash-object", "-w", "README.md"])
+        let _ = t.run("p", ["update-index", "--add", "--cacheinfo", "120000,${id},deploy/shop/templates/link.yaml"])
+        let _ = t.run("p", ["commit", "-q", "-m", "x"])
+        job.sha = t.run("p", ["rev-parse", "HEAD"])
+        std.test.assert_eq_str("link", said(do_job(job, t.env)), "deploy/shop [] | templates/link.yaml is a link, and links are not followed here")
+    }
+}
+
+test "a chart that is the whole project, and a merge that counts against the line it was merged into" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let _ = put_all(t, [("Chart.yaml", CHART.replace("shop", "whole")), ("values.yaml", "replicas: 1\n"), ("templates/a.yaml", DEPLOYMENT)], ["deploy"])?
+        let _ = t.run("p", ["checkout", "-q", "-b", "side"])
+        let _ = put_all(t, [("values.yaml", "replicas: 5\n")])?
+        let _ = put_all(t, [("values.yaml", "replicas: 6\n")])?
+        let _ = t.run("p", ["checkout", "-q", "main"])
+        let _ = put_all(t, [("README.md", "z\n")])?
+        let _ = t.run("p", ["merge", "-q", "--no-ff", "-m", "merge", "side"])
+        assert said(asked(t, t.run("p", ["rev-parse", "HEAD"]))) == " [values.yaml] Changed Deployment p: replicas 1 → 6"
+    }
+}
+
+test "what Helm cannot make is said in its words" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        if !has_helm(t)? { return }
+        let wrong = said(asked(t, put_all(t, [("deploy/shop/templates/deployment.yaml", "a: {{ .Values.replicas | nothing }}\n")])?))
+        assert wrong.starts_with("deploy/shop [values.yaml] | Helm says: ") && wrong.contains("function \"nothing\" not defined")
+        assert !wrong.contains("\n")
+        // Repaired: before it, there is nothing to compare with.
+        let right = said(asked(t, put_all(t, [("deploy/shop/templates/deployment.yaml", DEPLOYMENT)])?))
+        assert right.starts_with("deploy/shop [values.yaml] | It could not be made before this commit")
+        // Only the values for production have what the chart asks for.
+        let _ = put_all(t, [("deploy/shop/values.yaml", "a: 1\n"), ("deploy/shop/values-prod.yaml", "replicas: 5\n"), ("deploy/shop/templates/deployment.yaml", DEPLOYMENT.replace(".Values.replicas", "required \"how many\" .Values.replicas"))])?
+        let some = said(asked(t, put_all(t, [("deploy/shop/values-prod.yaml", "replicas: 6\n")])?))
+        assert some.contains("[values.yaml] | It could not be made before") && some.contains("how many") && some.ends_with("deploy/shop [values-prod.yaml] Changed Deployment shop: replicas 5 → 6")
+        let _ = put_all(t, [("deploy/shop/values.yaml", "replicas: 2\n"), ("deploy/shop/templates/deployment.yaml", DEPLOYMENT)], ["deploy/shop/values-prod.yaml"])?
+        // It stands on another chart that git does not have.
+        let needs = put_all(t, [("deploy/shop/Chart.yaml", "${CHART}dependencies:\n  - name: base\n    version: 1.0.0\n    repository: https://charts.example.com\n"), (".gitignore", "*.tgz\n")])?
+        assert said(asked(t, needs)).ends_with("| It stands on other charts that are not in its folder. After `helm dependency build` it can be shown")
+        // A library makes nothing.
+        assert said(asked(t, put_all(t, [("lib/Chart.yaml", "${CHART.replace("shop", "lib")}type: library\n"), ("lib/templates/_a.tpl", "{{ define \"a\" }}b{{ end }}\n")])?)) == ""
+        // It is there in the folder now, as after `helm dependency build`.
+        t.write("p/base/Chart.yaml", CHART.replace("shop", "base"))?
+        t.write("p/base/templates/a.yaml", "kind: Service\nmetadata:\n  name: base\n")?
+        let _ = put_all(t, [])?
+        std.sys.Fs.make_dir_all("${t.folder}/p/deploy/shop/charts")?
+        std.sys.Fs.write("${t.folder}/p/deploy/shop/charts/base-1.0.0.tgz", std.compress.gzip.compress(git.run_raw(t.env, "${t.folder}/p", ["archive", "--format=tar", "--prefix=base/", "HEAD:base"]) ?? []))?
+        assert said(asked(t, put_all(t, [("deploy/shop/values.yaml", "replicas: 7\n")])?)) == "deploy/shop [values.yaml] Changed Deployment shop: replicas 2 → 7"
+    }
+}
+
+test "any folder gives a name that Helm takes" {
+    for (folder, name) in [("shop", "shop"), ("My shop_ui", "my-shop-ui"), ("_x.", "x"), ("é", "chart"), ("", "chart"), ("a-very-long-name-of-a-chart-that-has-more-than-fifty-3-letters", "a-very-long-name-of-a-chart-that-has-more-than-fifty")] { assert release_of(folder) == name }
+}
+
+/// A chart with two commits, in a Linux.
+priv const MAKE_IN_LINUX: str = "set -e
+cd \"$$(mktemp -d)\"
+export GIT_AUTHOR_NAME=Ana GIT_AUTHOR_EMAIL=ana@example.com GIT_COMMITTER_NAME=Ana GIT_COMMITTER_EMAIL=ana@example.com
+git init -q -b main 'my shop'
+cd 'my shop'
+mkdir templates
+printf 'apiVersion: v2\\nname: shop\\nversion: 1.0.0\\n' > Chart.yaml
+echo 'replicas: 2' > values.yaml
+printf 'kind: Deployment\\nmetadata:\\n  name: x\\nspec:\\n  replicas: {{ .Values.replicas }}\\n' > templates/a.yaml
+git add .; git commit -q -m 'Start'
+echo 'replicas: 3' > values.yaml; git commit -q -a -m 'More'
+echo \"$$PWD:$$(git rev-parse HEAD)\""
+
+/// It starts that Linux and leaves a folder in its /tmp, so it runs only where WORKSPACE_WSL names one that is there for tests
+/// and has git and Helm.
+test "live: a chart inside a Linux is rendered by the Helm in there" {
+    provide { std.sys.Host } {
+        let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
+        if linux == "" { return }
+        let made = (wsl.answer(linux, "sh", ["-c", MAKE_IN_LINUX]) ?? "").split(":")
+        assert made.len() == 2
+        let env = git.env_of(std.sys.Env.vars_bytes())
+        let charts = do_job(repo.Render { path: wsl.Place { distro: linux.clone(), path: made[0].clone() }.outside(), sha: made[1].clone(), files: [repo.File { path: "values.yaml" }] }, env)
+        assert said(charts) == " [values.yaml] Changed Deployment x: replicas 2 → 3"
+        // Nothing stays in there.
+        assert wsl.answer(linux, "sh", ["-c", "ls /tmp | grep workspace-helm; true"]) == .Some("")
+    }
+}
+
+/// Writes into the file WORKSPACE_CHARTS_TO what twenty commits of the project WORKSPACE_CHARTS change in its charts, to be held
+/// against what Helm itself makes of them, and how long each took. The newest ones, or those after WORKSPACE_CHARTS_SKIP more.
+test "live: the charts of a real project" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var("WORKSPACE_CHARTS") ?? ""
+        if folder == "" { return }
+        let env = git.env_of(std.sys.Env.vars_bytes())
+        let lines: Vec<str> = []
+        for sha in git.run(env, folder, ["log", "--first-parent", "--max-count=20", "--skip=${std.sys.Env.var("WORKSPACE_CHARTS_SKIP") ?? "0"}", "--format=%H"], 0)?.0.trim().split("\n") {
+            let files = files_of(env, folder, sha)
+            let from = std.sys.Clock.now()
+            let charts = do_job(repo.Render { path: folder.clone(), sha: sha.clone(), files: move files }, env)
+            lines.push("# ${sha} ${(std.sys.Clock.now() - from) / 1_000_000} ms")
+            if charts.len() > 0 { lines.push(said(charts)) }
+        }
+        std.sys.Fs.write(std.sys.Env.var("WORKSPACE_CHARTS_TO") ?? "charts.txt", std.bytes.of_str("${std.text.join(lines, "\n")}\n"))?
+    }
+}

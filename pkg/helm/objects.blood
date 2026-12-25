@@ -1,0 +1,197 @@
+/// Reads what `helm template` writes: objects of Kubernetes in YAML, each with the file that it comes from.
+/// Tests: compare_tests.blood.
+namespace helm
+
+/// One object. `leaves` are its values, each with the way to it: `spec`, `replicas` and `3`; `lists` the names of what stands in
+/// each list, in order. `text` is masked (mask.blood), `twin` is what Helm wrote for it the other time. `odd`: it is no YAML that
+/// can be read here, so only its text can be compared. `hidden`: why its lines may not be shown. `source`: the file in the chart.
+struct Object { source: str, name: str, kind: str, key: str, api: str, text: str, twin: str, hidden: str = "", leaves: Vec<Leaf> = [], lists: Vec<List> = [], odd: bool = false }
+
+struct Leaf { way: Vec<str>, value: str }
+
+struct List { way: Vec<str>, names: Vec<str> }
+
+const SECRET: str = "The values of a secret are not shown"
+const UNREAD: str = "This cannot be read as YAML and may hold a secret, so its lines are not shown"
+
+/// What Helm wrote, `twin` being the same written once more.
+fn objects_of(text: str, twin: str) -> Vec<Object> {
+    let (some, other) = (pieces_of(text), pieces_of(twin))
+    // Nothing says then which piece belongs to which.
+    if some.len() != other.len() { other = some.clone() }
+    let all: Vec<Object> = []
+    for ix in 0..some.len() { if object_of(some[ix], other[ix]) is .Some(o) { all.push(o) } }
+    all
+}
+
+priv fn pieces_of(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let now = ""
+    for line in "${text}\n---".split("\n") {
+        if !line.starts_with("---") { now.push(line); now.push("\n"); continue }
+        all.push(now.clone())
+        now = ""
+    }
+    all
+}
+
+/// The file that an object comes from, which Helm writes above it, and the object without it.
+priv fn parted(piece: str) -> (str, str) {
+    let source = ""
+    let text = ""
+    for line in piece.split("\n") { if line.starts_with("# Source: ") && text.trim() == "" { source = line[10..line.len].trim().clone() } else { text.push(line.trim_end()); text.push("\n") } }
+    text = "${text.trim_end()}\n"
+    while text.starts_with("\n") { text = text[1..text.len].clone() }
+    (source, text)
+}
+
+/// None for a piece that holds nothing but remarks.
+priv fn object_of(piece: str, other: str) -> Option<Object> {
+    let (source, own) = parted(piece)
+    let (_, twin) = parted(other)
+    let text = masked(own, twin)
+    let known = read_yaml(text)
+    if known.is_secret() { text = opened(own, twin); known = read_yaml(text) }
+    if !text.lines().any(|l| l.trim() != "" && !l.trim().starts_with("#")) { return .None }
+    let kind = said_at(known.leaves, ["kind"])
+    let name = said_at(known.leaves, ["metadata", "name"])
+    // What cannot be read may be a secret, when the word is in it.
+    let hidden = if known.is_secret() { SECRET } else if known.odd && own.contains("Secret") { UNREAD } else { "" }
+    .Some(Object {
+        name: if kind == "" { source.clone() } else if name == "" { kind.clone() } else { "${kind} ${name}" }
+        key: "${kind}/${said_at(known.leaves, ["metadata", "namespace"])}/${name}/${if kind == "" || name == "" { source.clone() } else { "" }}"
+        api: said_at(known.leaves, ["apiVersion"]), source, kind, text, twin, hidden, leaves: known.leaves.clone(), lists: known.lists.clone(), odd: known.odd
+    })
+}
+
+/// What the YAML of an object holds; nothing when it is `odd`.
+priv struct Read { leaves: Vec<Leaf> = [], lists: Vec<List> = [], odd: bool = false }
+
+priv fn read_yaml(text: str) -> Read {
+    let r = Read {}
+    try {
+        let doc = yaml.Doc.parse(text)?
+        if doc.root_id() is .Some(root) { walk(doc, root, [], mut r.leaves, mut r.lists) }
+    } catch { yaml.Error { .. } => return Read { odd: true } }
+    // A single word is YAML, but no object.
+    if r.leaves.any(|l| l.way.len() == 0) { Read { odd: true } } else { r }
+}
+
+/// Itself, an object in a `List`, or one that another holds with its values (`manifest:` of Crossplane). Many others only name one: a
+/// Gateway its certificate, with `kind: Secret`.
+priv fn Read.is_secret(r: Read) -> bool {
+    for l in r.leaves {
+        let n = l.way.len()
+        // What stands in such a list needs no kind of its own.
+        if n == 1 && l.way[0] == "kind" && l.value == "SecretList" { return true }
+        if n == 0 || l.value != "Secret" || l.way[n - 1] != "kind" { continue }
+        if n == 1 || (n == 3 && l.way[0] == "items") { return true }
+        if r.leaves.any(|x| x.way.len() >= n && x.way[0..n - 1] == l.way[0..n - 1] && (x.way[n - 1] == "data" || x.way[n - 1] == "stringData")) { return true }
+    }
+    false
+}
+
+/// A masked secret, with the values below `data` as they are before they are encoded: a random password in an encoded file would else
+/// hide what is different beside it. Nothing of it is shown (`hidden`).
+priv fn opened(text: str, twin: str) -> str {
+    let (a, b) = without_seals(text, twin, "\n")
+    if a.len() != b.len() { return masked(text, twin) }
+    let all: Vec<str> = []
+    // How far `data:` is indented, while its values follow.
+    let data: Option<u64> = .None
+    for ix in 0..a.len() {
+        let line = a[ix].clone()
+        let deep = line.len - line.trim_start().len
+        if line.trim() == "data:" { data = .Some(deep); all.push(line); continue }
+        if data is .Some(d) && line.trim() != "" && deep <= d { data = .None }
+        let (key, one) = encoded_in(line)
+        let (other, two) = encoded_in(b[ix])
+        // Masked before it is one line of JSON, in which a certificate would be a single word.
+        all.push(if data is .None || one == "" || two == "" { masked_line(line, b[ix]) } else { "${masked_line(key, other)}: ${std.json.encode(masked(one, two))}" })
+    }
+    std.text.join(all, "\n")
+}
+
+/// The key of a line, and what its value was before it was encoded.
+priv fn encoded_in(line: str) -> (str, str) {
+    let at = line.find(": ") ?? return ("", "")
+    (line[0..at].clone(), decoded(line[at + 2..line.len].trim().replace("\"", "")))
+}
+
+/// Empty when it is no text.
+priv fn decoded(value: str) -> str {
+    try { std.text.from_utf8_slice(std.enc.base64_decode_vec(std.bytes.of_str(value), std.enc.Base64.Standard)?)? } catch { std.Malformed { .. } => "" }
+}
+
+/// The value at the end of a way, empty when there is none.
+fn said_at(leaves: Vec<Leaf>, way: [str]) -> str {
+    for l in leaves { if l.way[..] == way { return l.value.clone() } }
+    ""
+}
+
+/// Stands between a name in a list and the number of those with the same name. No name holds this letter.
+const NTH: str = "\u{2}"
+
+priv fn said_in(doc: yaml.Doc, id: yaml.NodeId, key: str) -> str { if doc.kind(id) is .Map && doc.get(id, key) is .Some(n) { doc.as_str(n) ?? "" } else { "" } }
+
+/// Collects the values. What stands in a list is named by its `name`, or by itself when it is a text: a container in the
+/// middle that is new does not change the others.
+priv fn walk(doc: yaml.Doc, id: yaml.NodeId, way: Vec<str>, mut leaves: Vec<Leaf>, mut lists: Vec<List>) {
+    match doc.kind(id) {
+        .Map => {
+            let key = doc.first_child(id)
+            if key is .None { leaves.push(Leaf { way: way.clone(), value: "{}" }) }
+            loop {
+                let .Some(k) = key else { break }
+                let .Some(value) = doc.next_child(id, k) else { break }
+                let on = way.clone()
+                on.push(doc.as_str(k) ?? "?")
+                walk(doc, value, on, mut leaves, mut lists)
+                key = doc.next_child(id, value)
+            }
+        }
+        .Seq => {
+            let one = doc.first_child(id)
+            if one is .None { leaves.push(Leaf { way: way.clone(), value: "[]" }) }
+            let names: Vec<str> = []
+            let place = way.len() > 0 && way[way.len() - 1] == "volumeMounts"
+            loop {
+                let .Some(x) = one else { break }
+                // One volume can stand in several places, and Kubernetes knows them by the place (`patchMergeKey`).
+                let own = if doc.kind(x) is .Scalar { doc.as_str(x) ?? "" } else { said_in(doc, x, if place { "mountPath" } else { "name" }) }
+                let name = "[${own}]"
+                // The second of the same name is another one. Without a name only the place in the list is left.
+                let same = 1u64
+                for n in names { if n == name || n.starts_with("${name}${NTH}") { same += 1 } }
+                if own == "" || same > 1 { name = "${name}${NTH}${same}" }
+                names.push(name.clone())
+                let on = way.clone()
+                on.push(name)
+                walk(doc, x, on, mut leaves, mut lists)
+                one = doc.next_child(id, x)
+            }
+            lists.push(List { way: way.clone(), names })
+        }
+        // `"8080"` and `8080` are not the same for Kubernetes.
+        .Scalar => {
+            let text = doc.as_str(id) ?? ""
+            let style = doc.scalar_style(id)
+            let quoted = (style == yaml.ScalarStyle.Single || style == yaml.ScalarStyle.Double) && is_plain_other(text)
+            leaves.push(Leaf { way: way.clone(), value: if quoted { "\"${text}\"" } else { text } })
+        }
+        .Alias => leaves.push(Leaf { way: way.clone(), value: "*${std.text.from_utf8_lossy(doc.alias_name(id) ?? [])}" })
+        .Doc => { if doc.first_child(id) is .Some(x) { walk(doc, x, way, mut leaves, mut lists) } }
+    }
+}
+
+/// Whether a text would be something else without its quotes: a number, `true`, nothing.
+priv fn is_plain_other(text: str) -> bool {
+    let low = text.lower()
+    if ["", "true", "false", "null", "~", "yes", "no", "on", "off"].any(|w| w == low) { return true }
+    let bytes: [u8] = text
+    let digits = 0u64
+    // `1.10` is a number, and `1.10.0` or an IP address never is one.
+    if text.count(".") > 1 { return false }
+    for b in bytes { if b >= '0' && b <= '9' { digits += 1 } else if b != '.' && b != '-' && b != '+' && b != 'e' && b != 'E' { return false } }
+    digits > 0
+}

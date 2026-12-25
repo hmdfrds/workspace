@@ -1,0 +1,365 @@
+/// What is different between two results, without Helm: the texts here are written as Helm writes them.
+namespace helm
+
+/// One Deployment as a chart makes it. `more` are lines at the end of its container.
+fn deployment(replicas: str, image: str, version: str = "1.0.0", more: str = "") -> str {
+    """
+    ---
+    # Source: shop/templates/deployment.yaml
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+      labels:
+        helm.sh/chart: shop-${version}
+        app.kubernetes.io/version: "${version}"
+    spec:
+      replicas: ${replicas}
+      template:
+        spec:
+          containers:
+            - name: web
+              image: ${image}
+              ports:
+                - name: http
+                  containerPort: 8080
+              env:
+                - name: LOG_LEVEL
+                  value: info
+    ${more}
+    """
+}
+
+fn secret(v: str) -> str { "---\n# Source: s.yaml\nkind: Secret\nmetadata:\n  name: db\ndata:\n  password: ${v}\n" }
+
+fn pod(name: str, pass: str, image: str) -> str { "---\n# Source: t.yaml\nkind: Pod\nmetadata:\n  name: test-${name}\nspec:\n  token: ${pass}\n  image: ${image}\n" }
+
+fn word(what: repo.Happened) -> str { match what { .New => "New", .Changed => "Changed", .Moved => "Moved", .Deleted => "Deleted" } }
+
+fn twice(one: str, again: str = "") -> Twice { Twice { one: one.clone(), again: if again == "" { one.clone() } else { again.clone() } } }
+
+/// The lines of all objects, to see what reaches the screen.
+fn shown(old: str, new: str) -> str {
+    let (all, _) = compare(twice(old), twice(new))
+    std.text.join(["${m.name}: ${m.hidden}${std.text.join([l.text.clone() for l in m.lines], "/")}" for m in all], ";")
+}
+
+/// All of it in one text: "Changed Deployment shop: replicas 2 → 3; …", and whether more are quiet.
+/// `old_again` and `new_again` are the same made once more; without them nothing is random.
+fn told(old: str, new: str, old_again: str = "", new_again: str = "") -> str {
+    let (all, quiet) = compare(twice(old, old_again), twice(new, new_again))
+    let lines = ["${word(m.what)} ${m.name}: ${std.text.join([f.clone() for f in m.facts], "; ")} +${m.plus} -${m.minus}" for m in all]
+    if quiet { lines.push("quiet") }
+    std.text.join(lines, "\n")
+}
+
+test "a changed object says its values, and what only the version changes is only mentioned" {
+    assert told(deployment("2", "shop:1"), deployment("2", "shop:1")) == ""
+    assert told(deployment("2", "shop:1"), deployment("3", "shop:2")) == "Changed Deployment shop: replicas 2 → 3; image shop:1 → 2 +2 -2"
+    // Another image altogether, and one without a tag.
+    assert told(deployment("2", "shop:1"), deployment("2", "store:1")) == "Changed Deployment shop: image shop:1 → store:1 +1 -1"
+    assert told(deployment("2", "a.example.com:5000/shop"), deployment("2", "a.example.com:5000/store")) == "Changed Deployment shop: image a.example.com:5000/shop → a.example.com:5000/store +1 -1"
+    assert told(deployment("2", "shop:1"), deployment("2", "shop:1", "1.1.0")) == "quiet"
+    assert told(deployment("2", "shop:1").replace("helm.sh/chart", "chart"), deployment("2", "shop:1", "1.1.0").replace("helm.sh/chart", "chart")) == "quiet"
+    // With something real beside it, the version is not among the facts, and the lines show it.
+    assert told(deployment("2", "shop:1"), deployment("3", "shop:1", "1.1.0")) == "Changed Deployment shop: replicas 2 → 3 +3 -3"
+}
+
+test "another spelling of the same is no difference, and a number in quotes is one" {
+    let old = "---\n# Source: a.yaml\nkind: Service\nmetadata: {name: shop}\nspec:\n  port: 80\n  type: 'ClusterIP'\n"
+    let new = "---\n# Source: a.yaml\n# a remark\nkind: Service\nmetadata:\n    name: shop\n\nspec:\n    type: ClusterIP\n    port: 80\n"
+    assert told(old, new) == ""
+    assert told(old, new.replace("port: 80", "port: \"80\"")).starts_with("Changed Service shop: spec.port 80 → \"80\" ")
+    // This is a text with and without them.
+    assert told(old.replace("80", "1.2.3"), old.replace("80", "\"1.2.3\"")) == ""
+}
+
+test "things in a list are known by their names, not by their places" {
+    let more = "        - name: proxy\n          image: envoy:1"
+    let (one, two) = (deployment("2", "shop:1"), deployment("2", "shop:1", "1.0.0", more))
+    assert told(one, two) == "Changed Deployment shop: + containers proxy +2 -0"
+    assert told(two, one) == "Changed Deployment shop: − containers proxy +0 -2"
+    // With two containers the name of the container is said.
+    assert told(two, deployment("2", "shop:2", "1.0.0", more)) == "Changed Deployment shop: web: image shop:1 → 2 +1 -1"
+    // A new variable before the others changes nothing about the others.
+    assert told(one, one.replace("            - name: LOG_LEVEL", "            - name: MODE\n              value: fast\n            - name: LOG_LEVEL")) == "Changed Deployment shop: + env MODE +2 -0"
+    assert told(one, one.replace("value: info", "value: debug")) == "Changed Deployment shop: LOG_LEVEL info → debug +1 -1"
+}
+
+test "the same words are said once" {
+    let old = "---\n# Source: a.yaml\nkind: X\nmetadata:\n  name: x\na:\n  description: one\nb:\n  description: one\n"
+    assert told(old, old.replace("one", "two")) == "Changed X x: description one → two +2 -2"
+}
+
+test "new and deleted objects, and one that got another name is both" {
+    let service = "---\n# Source: shop/templates/service.yaml\nkind: Service\nmetadata:\n  name: shop\n"
+    let base = deployment("2", "shop:1")
+    assert told(base, "${base}\n${service}") == "New Service shop:  +3 -0"
+    assert told("${base}\n${service}", base) == "Deleted Service shop:  +0 -3"
+    assert told(service, service.replace("name: shop", "name: store")) == "New Service store:  +3 -0\nDeleted Service shop:  +0 -3"
+    assert told("", service) == "New Service shop:  +3 -0"
+    // Only remarks, as a template writes that is switched off.
+    assert told("", "---\n# Source: shop/templates/ingress.yaml\n") == ""
+}
+
+test "a secret says which value is another one, and never the value" {
+    assert told(secret("b2xk"), secret("bmV3")) == "Changed Secret db: password changed +0 -0"
+    assert shown(secret("b2xk"), secret("bmV3")) == "Secret db: ${SECRET}"
+    assert shown("", secret("bmV3")) == "Secret db: ${SECRET}"
+    // Inside of a list of objects.
+    let list = "---\n# Source: a.yaml\nkind: List\nitems:\n  - kind: Secret\n    metadata:\n      name: db\n    stringData:\n      password: hunter2old\n"
+    assert told(list, list.replace("2old", "3new")) == "Changed List: password changed +0 -0"
+    assert shown(list, list.replace("2old", "3new")) == "List: ${SECRET}"
+    assert shown("", list) == "List: ${SECRET}"
+    // One that only names a secret is none.
+    let gate = "---\n# Source: g.yaml\nkind: Gateway\nmetadata:\n  name: g\nspec:\n  listeners:\n    - name: https\n      port: 443\n      tls:\n        certificateRefs:\n          - kind: Secret\n            name: cert\n"
+    assert told(gate, gate.replace("443", "8443")).contains("443 → 8443") && !shown(gate, gate.replace("443", "8443")).contains(SECRET)
+    // YAML takes this for a key without a value.
+    let key = secret("x").replace("data:\n  password: x", "data: {password:hunter2}")
+    assert told(secret("x"), key) == "Changed Secret db: + data; − password +0 -0"
+}
+
+test "nothing of a secret is shown when it cannot be read" {
+    for (name, text) in [
+        ("closing brace at column 0", "kind: Secret\nmetadata:\n  name: db\nstringData: {\n  \"password\": \"hunter2\"\n}\n")
+        ("quoted over lines, column 0", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  key: \"BEGIN hunter2\nabc\nEND\"\n")
+        ("tab after colon", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password:\thunter2\n")
+        ("tab at an empty line", "kind: Secret\nmetadata:\n  name: db\n\t\nstringData:\n  password: hunter2\n")
+        ("same key twice", "kind: Secret\nmetadata:\n  name: db\n  name: db\nstringData:\n  password: hunter2\n")
+        ("no space before a remark", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: \"hunter2\"#x\n")
+        ("flow without space", "kind: Secret\nmetadata: {name: db}\nstringData: {password:hunter2, \"a\":\"b\"}\n")
+        ("flow url", "kind: Secret\nmetadata: {name: db}\nstringData: {password: \"hunter2\",}\n")
+        ("binary tag", "kind: Secret\nmetadata:\n  name: db\ndata:\n  password: !!binary hunter2=\n")
+        ("control letter", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter2\u{7f}\n")
+        ("escaped slash", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: \"hunter2\\/x\"\n")
+        ("escaped quote", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: \"hunter2\\'x\"\n")
+        ("dots", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter2\n...\n")
+        ("anchor twice", "kind: Secret\nmetadata: &a\n  name: db\nstringData: &a\n  password: hunter2\n")
+        ("less indented remark in a text", "kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: |\n    hunter2\n   # x\n    more\n")
+        ("mark of the byte order", "\u{feff}kind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter2\n")
+        ("directive", "%YAML 1.1\n---\nkind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter2\n")
+        ("quotes", "\"kind\": \"Secret\"\nmetadata:\n  name: db\nstringData:\n  password: hunter2\n")
+    ] {
+        let one = "---\n# Source: s.yaml\n${text}"
+        let two = one.replace("hunter2", "hunter3")
+        for t in [shown("", one), shown(one, two), told(one, two), told("", one)] { std.test.assert_eq_str("${name}: ${t}", "${t.contains("hunter")}", "false") }
+        assert told(one, two) != ""
+    }
+    // Where there can be no secret, the lines are shown.
+    assert told("---\n# Source: x\na: [1\n", "---\n# Source: x\na: [2\n") == "Changed x:  +1 -1"
+    assert told("---\n# Source: x\na: [1\n", "---\n# Source: x\na: [1\n") == ""
+    assert told("---\n# Source: x\nword\n", "---\n# Source: x\nother\n") == "Changed x:  +1 -1"
+}
+
+const MOUNTS: str = """
+---
+# Source: shop/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: web
+          image: shop:1
+          args: ["--from", "a", "--to", "b"]
+          env:
+            - name: MODE
+              value: one
+            - name: MODE
+              value: two
+          volumeMounts:
+            - name: config
+              mountPath: /etc/app/a.yaml
+              subPath: a.yaml
+            - name: config
+              mountPath: /etc/app/b.yaml
+              subPath: b.yaml
+      initContainers:
+        - name: migrate
+          image: m:1
+        - name: seed
+          image: s:1
+"""
+
+test "a name that stands twice in a list is two things" {
+    let first = "            - name: config\n              mountPath: /etc/app/a.yaml\n              subPath: a.yaml\n"
+    for (name, new, text) in [
+        ("something else", MOUNTS.replace("replicas: 2", "replicas: 3"), "Changed Deployment shop: replicas 2 → 3")
+        ("a remark", MOUNTS.replace("replicas: 2", "# hi\n  replicas: 2"), "")
+        ("a mount less", MOUNTS.replace(first, ""), "Changed Deployment shop: − volumeMounts /etc/app/a.yaml")
+        ("a mount at another place", MOUNTS.replace("mountPath: /etc/app/a.yaml", "mountPath: /etc/app/c.yaml"), "Changed Deployment shop: + volumeMounts /etc/app/c.yaml; − volumeMounts /etc/app/a.yaml")
+        ("a mount of another file", MOUNTS.replace("subPath: a.yaml", "subPath: c.yaml"), "Changed Deployment shop: subPath a.yaml → c.yaml")
+        ("the second variable", MOUNTS.replace("value: two", "value: three"), "Changed Deployment shop: MODE two → three")
+    ] {
+        let (all, _) = compare(twice(MOUNTS), twice(new))
+        std.test.assert_eq_str(name, std.text.join(["Changed ${m.name}: ${std.text.join([f.clone() for f in m.facts], "; ")}" for m in all], "\n"), text)
+    }
+    let roles = "---\n# Source: d.yaml\nkind: RoleBinding\nmetadata:\n  name: d\nsubjects:\n  - kind: ServiceAccount\n    name: app\n    namespace: a\n"
+    let more = "${roles}  - kind: ServiceAccount\n    name: app\n    namespace: b\n"
+    assert told(roles, more) == "Changed RoleBinding d: + subjects app +3 -0"
+    assert told(more, roles) == "Changed RoleBinding d: − subjects app +0 -3"
+}
+
+test "another order in a list is said" {
+    assert told(MOUNTS, MOUNTS.replace("\"--from\", \"a\", \"--to\", \"b\"", "\"--from\", \"b\", \"--to\", \"a\"")) == "Changed Deployment shop: args in another order +1 -1"
+    let two = "        - name: migrate\n          image: m:1\n        - name: seed\n          image: s:1"
+    assert told(MOUNTS, MOUNTS.replace(two, "        - name: seed\n          image: s:1\n        - name: migrate\n          image: m:1")).starts_with("Changed Deployment shop: initContainers in another order +")
+    // The same argument once more.
+    let one = MOUNTS.replace("\"--to\", \"b\"", "\"-v\"")
+    assert told(one, one.replace("\"-v\"", "\"-v\", \"-v\"")) == "Changed Deployment shop: + args -v +1 -1"
+}
+
+const LABELS: str = """
+---
+# Source: shop/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  labels:
+    helm.sh/chart: shop-1.0.0
+spec:
+  selector:
+    matchLabels:
+      app: shop
+  template:
+    metadata:
+      annotations:
+        checksum/config: aaaaaaaa
+      labels:
+        app: shop
+        helm.sh/chart: shop-1.0.0
+    spec:
+      containers:
+        - name: web
+          image: shop:1
+"""
+
+test "what starts all pods again is said, unless it says nothing more" {
+    let up = LABELS.replace("shop-1.0.0", "shop-1.1.0")
+    assert told(LABELS, up) == "Changed Deployment shop: pods restart: helm.sh/chart changed +2 -2"
+    assert told(LABELS, LABELS.replace("aaaaaaaa", "bbbbbbbb")) == "Changed Deployment shop: pods restart: checksum/config changed +1 -1"
+    // With another image they start again anyhow.
+    assert told(LABELS, up.replace("shop:1", "shop:2").replace("aaaaaaaa", "bbbbbbbb")).starts_with("Changed Deployment shop: image shop:1 → 2 +")
+    // The pods of a CronJob are new each time.
+    let cron = "---\n# Source: c.yaml\nkind: CronJob\nmetadata:\n  name: c\nspec:\n  jobTemplate:\n    spec:\n      template:\n        metadata:\n          labels:\n            helm.sh/chart: shop-1.0.0\n"
+    assert told(cron, cron.replace("1.0.0", "1.1.0")) == "quiet"
+    // The sum of a file is no version.
+    let sum = cron.replace("labels:", "annotations:").replace("helm.sh/chart: shop-1.0.0", "checksum/config: aaaa")
+    assert told(sum, sum.replace("aaaa", "bbbb")).contains("aaaa → bbbb")
+    // A Job stays as it is, and an upgrade stops at it; one that is a hook of Helm is made anew.
+    let job = "---\n# Source: j.yaml\nkind: Job\nmetadata:\n  name: j\n  annotations:\n    helm.sh/hook: pre-install\nspec:\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/version: \"1.0.0\"\n"
+    assert told(job, job.replace("1.0.0", "1.1.0")) == "quiet"
+    let stays = job.replace("helm.sh/hook", "note")
+    assert told(stays, stays.replace("1.0.0", "1.1.0")) == "Changed Job j: app.kubernetes.io/version 1.0.0 → 1.1.0 +1 -1"
+    // What selects the pods cannot be changed once it is there, so an upgrade stops at it.
+    let select = LABELS.replace("      app: shop\n  template", "      app: shop\n      helm.sh/chart: shop-1.0.0\n  template")
+    assert told(select, select.replace("shop-1.0.0", "shop-1.1.0")).starts_with("Changed Deployment shop: matchLabels.helm.sh/chart shop-1.0.0 → shop-1.1.0; pods restart: helm.sh/chart changed +")
+}
+
+/// A file with a password, encoded as a whole.
+fn packed(pass: str, level: str) -> str { secret(std.enc.base64_str(std.bytes.of_str("password: ${pass}\nlevel: ${level}\n"), std.enc.Base64.Standard)) }
+
+test "a random word in an encoded file hides nothing beside it, and none of it is shown" {
+    let (a, b) = (packed("aaaaaaaa", "info"), packed("cccccccc", "info"))
+    assert told(a, packed("bbbbbbbb", "info"), b, packed("dddddddd", "info")) == ""
+    assert told(a, packed("bbbbbbbb", "debug"), b, packed("dddddddd", "debug")) == "Changed Secret db: password changed +0 -0"
+    assert shown(a, packed("aaaaaaaa", "debug")) == "Secret db: ${SECRET}"
+}
+
+fn sealed(body: str) -> str { secret(std.enc.base64_str(std.bytes.of_str("-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----\n"), std.enc.Base64.Standard)) }
+
+// Its length is by lot, and with it the number of lines and of the `=` at the end.
+test "a certificate by lot in a secret is no change of a commit" {
+    assert told(sealed("MIIaaaa/bb\nsame\ncc=="), sealed("MIIdddd/ee\nsame\nfff="), sealed("MIIgg/h/i\nsame\njjjj"), sealed("MIIkkk\nsame\nlll\nm===")) == ""
+    assert told(sealed("aaaa"), sealed("bbbb")) == "Changed Secret db: password changed +0 -0"
+    // Not encoded: as a block, and in quotes.
+    for kind in ["Secret", "ConfigMap"] {
+        for crt in ["|\n    -----BEGIN X-----\n    BODY\n    -----END X-----", "\"-----BEGIN X-----\\nBODY\\n-----END X-----\\n\""] {
+            let line = if crt.starts_with("|") { "\n    " } else { "\\n" }
+            let x = "---\n# Source: s.yaml\nkind: ${kind}\nmetadata:\n  name: db\n${if kind == "Secret" { "stringData" } else { "data" }}:\n  crt: ${crt}\n  level: info\n"
+            let made = [x.replace("BODY", b) for b in ["/aaa${line}bb==", "ccc${line}/dd=", "e/ee${line}ffff", "ggg${line}hhh="]]
+            std.test.assert_eq_str("${kind} ${crt}", told(made[0], made[1], made[2], made[3]), "")
+            std.test.assert_eq_str("${kind} ${crt}", "${told(made[0], made[1].replace("info", "debug"), made[2], made[3].replace("info", "debug")).contains("level")}", "true")
+        }
+    }
+}
+
+test "a list of secrets is hidden, whatever its parts say" {
+    let x = "---\n# Source: x.yaml\nkind: SecretList\nitems:\n  - metadata:\n      name: db\n    stringData:\n      password: hunter1\n"
+    assert !told(x, x.replace("hunter1", "hunter2")).contains("hunter") && shown(x, x.replace("hunter1", "hunter2")).ends_with(": ${SECRET}")
+}
+
+test "a secret inside of another object is hidden, and the name of one is not" {
+    let x = "---\n# Source: x.yaml\nkind: Object\nmetadata:\n  name: x\nspec:\n  forProvider:\n    manifest:\n      kind: Secret\n      stringData:\n        password: hunter1\n"
+    assert !told(x, x.replace("hunter1", "hunter2")).contains("hunter") && shown(x, x.replace("hunter1", "hunter2")) == "Object x: ${SECRET}"
+    let names = x.replace("      stringData:\n        password:", "      name:")
+    assert told(names, names.replace("hunter1", "hunter2")).contains("hunter1 → hunter2")
+}
+
+test "of two objects whose names are drawn by lot, the one that is gone is named" {
+    let one = "---\n# Source: a.yaml\nkind: Job\nmetadata:\n  name: j-R1\nspec:\n  a: 1\n"
+    let two = "---\n# Source: b.yaml\nkind: Job\nmetadata:\n  name: j-R2\nspec:\n  b: 1\n"
+    let all = told("${one.replace("R1", "aaaa")}${two.replace("R2", "bbbb")}", two.replace("R2", "cccc"), "${one.replace("R1", "dddd")}${two.replace("R2", "eeee")}", two.replace("R2", "ffff"))
+    assert all.starts_with("Deleted Job j-(random):") && !all.contains("Changed")
+}
+
+test "only of an image the same beginning is left out" {
+    let c = "---\n# Source: c.yaml\nkind: ConfigMap\nmetadata:\n  name: c\ndata:\n  start: \"10:30\"\n"
+    assert told(c, c.replace("10:30", "10:45")).contains("10:30 → 10:45")
+}
+
+const TEXT: str = "---\n# Source: c.yaml\nkind: ConfigMap\nmetadata:\n  name: c\ndata:\n  app.conf: |\n    session = RANDOM\n    level = info\n"
+
+test "what a chart draws by lot is no change, and what stands beside it is one" {
+    assert told(pod("abcde", "secretone", "a:1"), pod("fghij", "secrettwo", "a:1"), pod("xyzab", "secret444", "a:1"), pod("klmno", "secret333", "a:1")) == ""
+    assert told(pod("abcde", "secretone", "a:1"), pod("fghij", "secrettwo", "a:2"), pod("xyzab", "secret444", "a:1"), pod("klmno", "secret333", "a:2")) == "Changed Pod test-(random): image a:1 → 2 +1 -1"
+    // A password that is really another one: twice the same is not by lot.
+    assert told(pod("same", "secretone", "a:1"), pod("same", "secrettwo", "a:1")) == "Changed Pod test-same: token secretone → secrettwo +1 -1"
+    // One that was fixed and is by lot now.
+    assert told(pod("same", "fixed", "a:1"), pod("same", "bbbbbbbb", "a:1"), "", pod("same", "cccccccc", "a:1")) == "Changed Pod test-same: token fixed → (random) +1 -1"
+    let (old, new) = (TEXT.replace("RANDOM", "aaaaaaaa"), TEXT.replace("RANDOM", "bbbbbbbb").replace("info", "debug"))
+    assert told(old, new, TEXT.replace("RANDOM", "dddddddd"), TEXT.replace("RANDOM", "cccccccc").replace("info", "debug")) == "Changed ConfigMap c: app.conf changed +1 -1"
+    let args = "---\n# Source: d.yaml\nkind: Deployment\nmetadata:\n  name: d\nspec:\n  args:\n    - --token=RANDOM\n"
+    assert told(args.replace("RANDOM", "aaaaaaaa"), args.replace("RANDOM", "bbbbbbbb"), args.replace("RANDOM", "cccccccc"), args.replace("RANDOM", "dddddddd")) == ""
+}
+
+test "the clock is no change, whenever a second or a minute ends" {
+    let at = "---\n# Source: d.yaml\nkind: Deployment\nmetadata:\n  name: d\n  annotations:\n    rolled: \"NOW\"\nspec:\n  replicas: 2\n"
+    for (a, b, c, d) in [
+        ("1700000001", "1700000002", "1700000004", "1700000005")
+        ("2026-12-25T03:12:59Z", "2026-12-25T03:13:00Z", "2026-12-25T03:13:02Z", "2026-12-25T03:13:03Z")
+        // To the minute: it ends between the first two.
+        ("03:12", "03:13", "03:13", "03:13")
+    ] {
+        std.test.assert_eq_str(a, told(at.replace("NOW", a), at.replace("NOW", b), at.replace("NOW", c), at.replace("NOW", d)), "")
+        let more = at.replace("replicas: 2", "replicas: 3")
+        std.test.assert_eq_str(a, "${told(at.replace("NOW", a), more.replace("NOW", b), at.replace("NOW", c), more.replace("NOW", d)).contains("replicas 2 → 3")}", "true")
+        // Beside an object that really changed.
+        let (x, y) = (pod("same", "p", "a:1"), pod("same", "p", "a:2"))
+        std.test.assert_eq_str(a, told("${at.replace("NOW", a)}${x}", "${at.replace("NOW", b)}${y}", "${at.replace("NOW", c)}${x}", "${at.replace("NOW", d)}${y}"), "Changed Pod test-same: image a:1 → 2 +1 -1")
+    }
+}
+
+test "two objects of one kind and name in two groups are two, and one that moves into another group is one" {
+    let first = "---\n# Source: a.yaml\napiVersion: v1\nkind: Gateway\nmetadata:\n  name: shop\nspec:\n  a: 1\n"
+    let second = "---\n# Source: b.yaml\napiVersion: serving.knative.dev/v1\nkind: Gateway\nmetadata:\n  name: shop\nspec:\n  b: 1\n"
+    let two = "${first}${second}"
+    assert told(two, "${second}${first.replace("a: 1", "a: 2")}") == "Changed Gateway shop: a 1 → 2 +1 -1"
+    assert told(two, "${two}---\n# Source: z.yaml\nkind: X\nmetadata:\n  name: x\n") == "New X x:  +3 -0"
+    assert told(two, two.replace("b: 1", "b: 2")) == "Changed Gateway shop: b 1 → 2 +1 -1"
+    let old = "---\n# Source: a.yaml\napiVersion: extensions/v1beta1\nkind: Ingress\nmetadata:\n  name: shop\n"
+    assert told(old, old.replace("extensions/v1beta1", "networking.k8s.io/v1")) == "Changed Ingress shop: apiVersion extensions/v1beta1 → networking.k8s.io/v1 +1 -1"
+}
+
+test "what has no name is called like its list, and a script is not written out" {
+    let service = "---\n# Source: d.yaml\nkind: Service\nmetadata:\n  name: d\nspec:\n  ports:\n    - port: 80\n"
+    assert told(service, service.replace("80", "81")) == "Changed Service d: ports.port 80 → 81 +1 -1"
+    assert told(service, "${service}    - port: 90\n") == "Changed Service d: + ports +1 -0"
+    let job = "---\n# Source: d.yaml\nkind: Job\nmetadata:\n  name: d\nspec:\n  command:\n    - sh\n    - |\n      echo one\n      echo two\n"
+    assert told(job, job.replace("two", "three")) == "Changed Job d: command changed +1 -1"
+}
