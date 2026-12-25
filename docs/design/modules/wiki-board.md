@@ -1,6 +1,6 @@
 # The board: the diagram of the wiki
 
-Decided on 2026-12-25 after a trial (`../trials/wiki-board`): "i think it look good". Part 1 of #94. File and line numbers are of the branch `trial-board`, commit 59620e5.
+Decided on 2026-12-25 after a trial (`../trials/wiki-board`): "i think it look good". Part 1 of #94. The trial is the branch `trial-board`, commit 59620e5; the part of the program is the branch `94-board` (`pkg/board`, `pkg/boardview`, `app/boards.blood`).
 
 ## What it is for
 
@@ -20,7 +20,9 @@ name.board  ->  read  ->  Board (scenes, boxes, arrows)  ->  place  ->  areas  -
 | `pkg/board/place.blood` | columns and rows; a place set by hand wins | colours, letters: it is given sizes |
 | `pkg/board/route.blood` | the curve of each arrow, and where its words stand | |
 | `pkg/board/write.blood` | changes one line of the text, takes hand places out again | |
-| the drawing | paints, glides, answers to the mouse | the wiki |
+| `pkg/boardview` | paints, glides, answers to the mouse; small on a page and large; gives out what a hand changed as edits (`board.Edit`) | the wiki, the disk |
+| `pkg/editor/album.blood` | which boards and pictures a page shows, and how large | the disk |
+| `app/boards.blood` | reads the files four times a second, and puts edits into them | how a board looks |
 
 - **The text is the only truth.** There is no second file with places. What the window changes is one line in the text, so git shows it as one line.
 - **The notation is D2** (d2lang.com), read by our own reader: only the part that the board draws. AIs know it from public projects [guess, not measured].
@@ -40,7 +42,9 @@ name.board  ->  read  ->  Board (scenes, boxes, arrows)  ->  place  ->  areas  -
 ## States
 
 - **A box that is pulled:** still, pulled, let go. Only "let go" writes a line. While it is pulled, the file is not written.
-- **The text in the window and on the disk:** the same; changed on the disk (it is read, and glides); changed in the window (the file is read again, the one line is put into the newest text, and that is written). Not allowed: writing the old whole text over a newer one. The trial did that.
+- **The text in the window and on the disk:** the same; changed on the disk (it is read, and glides); changed in the window (the file is read again, the one line is put into the newest text, and that is written). Not allowed: writing the old whole text over a newer one. The trial did that. Now `State.write_board` reads the file, changes the one line and writes; if the file is empty in that moment while the board was not, it writes nothing and says so. What is left: another program that writes between this reading and this writing, less than a turn of the program apart. `files.save` compares once more and keeps both versions then.
+- **Which scene a change is for:** all of them (it is written before `scenarios`), unless the box is only in this scene, or the scene already says something else about the same thing. Then it is written into the scene.
+- **On a page:** coming, shown, or wrong ("not found"). With every look from each to the others. **Large:** one board in place of its page; Escape lets go of the chosen box first and of the board then; a click in the menu and a file that is gone lead back to the page.
 
 ## The tests that would break it
 
