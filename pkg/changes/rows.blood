@@ -12,8 +12,10 @@ pub fn State.measure(mut c: State) {
     let shas: Vec<str> = []
     for step in 0..n {
         for part in c.rows[(from + step) % n].parts {
-            let story = c.stories[part.0]
-            let e = story.entries[part.1]
+            // The size of what is not committed comes with it.
+            let .Past { story: x, entry } = part else { continue }
+            let story = c.stories[x]
+            let e = story.entries[entry]
             if e.cut || c.sizes.contains(e.sha) || (path != "" && path != story.path) { continue }
             path = story.path.clone()
             shas.push(e.sha.clone())
@@ -38,7 +40,7 @@ pub fn State.weave(mut c: State) {
             match first.lookup(key) { .Some(y) => if y != x { shared.insert(key.clone(), true) }, .None => first.insert(key.clone(), x) }
         } }
     }
-    let rows: Vec<Row> = []
+    let rows = c.drafts()
     let home = std.Map.new<str, u64>()
     for x in 0..c.stories.len() {
         for y in 0..c.stories[x].entries.len() {
@@ -46,23 +48,58 @@ pub fn State.weave(mut c: State) {
             let key = ""
             for k in e.keys { if shared.contains(k) { key = k.clone(); break } }
             if key != "" && home.lookup(key) is .Some(r) {
-                rows[r].parts.push((x, y))
+                rows[r].parts.push(.Past { story: x, entry: y })
                 rows[r].at = std.num.max(rows[r].at, e.at)
                 continue
             }
             if key != "" { home.insert(key.clone(), rows.len()) }
-            rows.push(Row { sha: e.sha.clone(), parts: [(x, y)], at: e.at, key })
+            rows.push(Row { sha: e.sha.clone(), parts: [.Past { story: x, entry: y }], at: e.at, key })
         }
     }
     if c.person != "" {
         let person = c.person.clone()
         let stories = c.stories
-        rows.retain(|r| r.parts.any(|p| stories[p.0].entries[p.1].who.contains(person)))
+        rows.retain(|r| r.parts.any(|p| p is .Past { story, entry } && stories[story].entries[entry].who.contains(person)))
     }
-    rows.sort_by(|a, b| b.at.cmp(a.at))
+    rows.sort_by(|a, b| if a.draft != b.draft { if a.draft { std.Ordering.Less } else { std.Ordering.Greater } } else { b.at.cmp(a.at) })
     c.rows = rows
     c.find_musts()
     if anchor != "" && c.rows.find_index(|r| r.sha == anchor) is .Some(ix) { c.top += (ix.to_f32() - seen.to_f32()) * ROW }
+}
+
+/// What nobody has committed yet, one row for each folder. Of two projects on branches for the same issue it is one. Left out where
+/// somebody asks for a person, for two versions, or for another branch.
+priv fn State.drafts(c: State) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    if c.person != "" || c.ask.new != "" { return rows }
+    for work in 0..c.works.len() {
+        let .Some(d) = c.works[work].draft else { continue }
+        if c.ask.branch != "" && c.ask.branch != d.entry.branch { continue }
+        if rows.find_index(|r| d.entry.keys.contains(r.key)) is .Some(r) {
+            rows[r].parts.push(.Draft { work })
+            rows[r].at = std.num.max(rows[r].at, d.entry.at)
+        } else { rows.push(Row { sha: d.entry.sha.clone(), parts: [.Draft { work }], at: d.entry.at, key: if d.entry.keys.len() > 0 { d.entry.keys[0].clone() } else { "" }, draft: true }) }
+    }
+    rows
+}
+
+/// The entry at a place, with the name and the path of its project.
+pub fn State.at_place(c: State, p: Place) -> (repo.Entry, str, str) {
+    match p {
+        .Past { story, entry } => { let x = c.stories[story]; (x.entries[entry].clone(), x.name.clone(), x.path.clone()) }
+        .Draft { work } => { let w = c.works[work]; (if w.draft is .Some(d) { d.entry.clone() } else { repo.Entry { sha: "", title: "" } }, w.name.clone(), w.path.clone()) }
+    }
+}
+
+/// The row of what is open and not committed, when that is another one by now.
+fn State.newer(c: State) -> Option<u64> {
+    for o in c.opened {
+        if !o.entry.draft { continue }
+        for ix in 0..c.rows.len() { for p in c.rows[ix].parts {
+            if p is .Draft { work } && c.works[work].path == o.path && c.works[work].draft is .Some(d) && d.entry.sha != o.entry.sha { return .Some(ix) }
+        } }
+    }
+    .None
 }
 
 /// Finds the rows again that have something to read, or where nobody could look, after the rows or what is known of them changed.
@@ -73,12 +110,15 @@ pub fn State.find_musts(mut c: State) {
         let all: Vec<repo.Must> = []
         let places: Vec<str> = []
         for p in c.rows[ix].parts {
-            let story = c.stories[p.0]
-            let sha = story.entries[p.1].sha
+            // Without the whole entry (`at_place`): this goes through all of them.
+            let (sha, name) = match p {
+                .Past { story, entry } => (c.stories[story].entries[entry].sha.clone(), c.stories[story].name.clone())
+                .Draft { work } => (if c.works[work].draft is .Some(d) { d.entry.sha.clone() } else { "" }, c.works[work].name.clone())
+            }
             if c.blind.lookup(sha) is .Some(why) { c.missed += 1; c.missed_why = why }
             let .Some(some) = c.musts.get_view(sha) else { continue }
             for m in some[..] { all.push(m.clone()) }
-            if !places.contains(story.name) { places.push(story.name.clone()) }
+            if !places.contains(name) { places.push(name) }
         }
         if all.len() == 0 { continue }
         c.must.push(ix)
@@ -90,7 +130,7 @@ pub fn State.find_musts(mut c: State) {
 
 /// The newest part of a row gives it its title and its time.
 pub fn State.main_of(c: State, r: Row) -> repo.Entry {
-    let newest = r.parts[0]
-    for p in r.parts { if c.stories[p.0].entries[p.1].at > c.stories[newest.0].entries[newest.1].at { newest = p } }
-    c.stories[newest.0].entries[newest.1].clone()
+    let (newest, _, _) = c.at_place(r.parts[0])
+    for ix in 1..r.parts.len() { let (e, _, _) = c.at_place(r.parts[ix]); if e.at > newest.at { newest = e } }
+    newest
 }

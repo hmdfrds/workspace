@@ -1,0 +1,78 @@
+/// The work in a folder that nobody has committed yet, as a commit that lies outside of the project. Whatever can read a commit can
+/// read it too: its files and lines, what has to be read, the charts, and who still asks for an endpoint. Nothing is written into the project.
+/// opencode 2.6.4 does the same after each step of an AI (packages/core/src/git.ts, `updateIndex` and `writeTree`). The decision, what
+/// else could have been done, and the tries: issue #34. Tests: draft_tests.blood.
+namespace git
+
+/// Larger files are left out, and so is every file after the first `MANY`: somebody forgot to tell git what to ignore.
+priv const LARGE: u64 = 5 * 1024 * 1024
+priv const MANY: u64 = 2_000
+
+/// None when nothing is different, or without a place for objects (`env_of`). `was` comes back as it is while no file has changed.
+priv fn draft(env: Vec<str>, p: repo.Project, now: Status, was: Option<repo.Draft>, local: |i64| -> Option<std.time.DateTime>) -> Option<repo.Draft> needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let cache = cache_of(env)
+    if cache == "" || now.files.len() == 0 { return .None }
+    let names = ""
+    let stamp = "${now.head} ${now.branch}\n"
+    let at = 0i64
+    let large = 0u64
+    let gone = ""
+    for ix in 0..std.num.min(now.files.len(), MANY) {
+        let f = now.files[ix]
+        // One that is gone has no size and no time.
+        match facts_of("${p.path}/${f.path}") {
+            .Some(x) => {
+                if x.len > LARGE { large += 1; continue }
+                stamp.push("${f.path} ${x.modified.ns} ${x.len}\n")
+                at = std.num.max(at, x.modified.ns / 1_000_000_000)
+            }
+            .None => { stamp.push("${f.path}\n"); gone = f.path.clone() }
+        }
+        names.push("${f.path}\0")
+        if f.old != "" { names.push("${f.old}\0") }
+    }
+    if at == 0 { at = gone_at(p.path, gone) }
+    // Windows clears its temporary folder now and then, while this program stays open for weeks.
+    if was is .Some(d) && d.stamp == stamp && (std.sys.Fs.exists("${cache}/${d.entry.sha[0..2]}/${d.entry.sha[2..d.entry.sha.len]}") ?? false) { return .Some(d.clone()) }
+    let sha = try { std.r#test.with_temp_dir_in(std.path.parent(cache) ?? cache, "index") { dir => commit_of(env, p, now.head, names, at, cache, dir)? }? } catch {
+        std.sys.IoError { .. } => fail repo.Error { why: "the temporary folder ${cache} cannot be written" }
+        _ => ?
+    }
+    let (sizes, musts, blind) = read_sizes(env, p.path, [sha.clone()])
+    // Only the line ends or the time of a file are another one.
+    if sizes[0].known && sizes[0] == (repo.Size {}) { return .None }
+    let left: Vec<str> = []
+    if large > 0 { left.push("${repo.count(large, "file")} of more than 5 MB") }
+    if now.files.len() > MANY { left.push(repo.count(now.files.len() - MANY, "more file")) }
+    let entry = repo.Entry { sha, title: "Not committed yet", at, when: moment(at, local), branch: now.branch.clone(), keys: repo.keys_in(now.branch), draft: true }
+    .Some(repo.Draft { entry, size: sizes[0], musts: musts[0].clone(), blind: if blind.len() > 0 { blind[0].why.clone() } else { "" }, note: if left.len() > 0 { "Left out: ${std.text.join(left, " and ")}" } else { "" }, stamp })
+}
+
+/// None when nothing is there.
+priv fn facts_of(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } { try { .Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => .None } }
+
+/// About when a file was deleted: the time of the nearest folder above it that is still there.
+priv fn gone_at(project: str, file: str) -> i64 needs { std.sys.Fs } {
+    let path = "${project}/${file}"
+    while path.len > project.len {
+        path = path[0..path.rfind("/") ?? 0].clone()
+        if facts_of(path) is .Some(x) { return x.modified.ns / 1_000_000_000 }
+    }
+    0
+}
+
+/// Makes the commit, with an index of its own in `dir`, and gives back its name. `names`: the files that are different, each with a
+/// zero byte behind it. The same files at the same time become the same commit.
+priv fn commit_of(env: Vec<str>, p: repo.Project, head: str, names: str, at: i64, cache: str, dir: str) -> str needs { std.sys.Process } fails { repo.Error } {
+    let own: Vec<str> = ["GIT_INDEX_FILE=${near(p.path, dir)}/index", "GIT_OBJECT_DIRECTORY=${near(p.path, cache)}"]
+    let both = own.clone()
+    both.push("${BORROWED}${near(p.path, p.store)}/objects")
+    let _ = feed(env, p.path, ["read-tree", if head == "" { "--empty" } else { head.clone() }], "", both)?
+    // Without the objects of the project: git renews the time of one that is there already, and that would be a write into the project.
+    let _ = feed(env, p.path, ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], names, own)?
+    let tree = feed(env, p.path, ["write-tree"], "", both)?.trim().clone()
+    for role in ["AUTHOR", "COMMITTER"] { for x in ["NAME=nobody", "EMAIL=nobody", "DATE=@${at} +0000"] { both.push("GIT_${role}_${x}") } }
+    let args: Vec<str> = ["commit-tree", tree, "-m", "Not committed yet"]
+    if head != "" { args.push("-p"); args.push(head.clone()) }
+    feed(env, p.path, args, "", both)?.trim().clone()
+}

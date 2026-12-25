@@ -1,0 +1,175 @@
+namespace git
+
+/// The environment of a test, with a place for the objects of work that is not committed.
+fn with_cache(t: trial.Trial) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let env = t.env.clone()
+    std.sys.Fs.make_dir_all("${t.folder}/cache/objects")?
+    env.push("${BORROWED}${t.folder}/cache/objects")
+    env
+}
+
+/// Every file below a folder, with its size and time.
+// Each file with its size and time. The half of an index that `core.splitIndex` keeps beside it stands here without the time: every git
+// that reads such an index renews it (`freshen_shared_index` in git's read-cache.c), `git --no-optional-locks status` too (git 2.54.0).
+fn all_below(folder: str, mut all: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(folder)? {
+        let path = "${folder}/${e.name}"
+        let x = std.sys.Fs.stat(path)?
+        if x.kind is std.sys.FileKind.Dir { all_below(path, mut all)?; continue }
+        all.push(if e.name.starts_with("sharedindex.") { "${path} ${x.len}" } else { "${path} ${x.len} ${x.modified.ns}" })
+    }
+}
+
+fn again(p: repo.Project, env: Vec<str>, was: Option<repo.Draft>) -> Option<repo.Draft> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { work(p, env, was, |at| local(at)).draft }
+
+fn said_of(files: Vec<repo.File>) -> str {
+    std.text.join(["${match f.what { .New => "+", .Deleted => "-", .Moved => ">", .Changed => "*" }}${f.path}${if f.old != "" { " was ${f.old}" } else { "" }} ${f.plus}/${f.minus}" for f in files], "\n")
+}
+
+test "what is not committed is read like a commit, and nothing is written into the project" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let env = with_cache(t)?
+        t.start("shop")?
+        let ten = std.text.join(["line ${n}" for n in 0..10], "\n")
+        for name in ["one", "two", "three", "four"] { t.write("shop/a b/${name}.txt", "${name}\n${ten}\n")? }
+        t.write("shop/Safe.java", "class Safe {\n    @PreAuthorize(\"hasRole('ADMIN')\")\n    void pay() {}\n}\n")?
+        let first = t.commit("shop", "Start")?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "feature/ABC-12-pay"])
+        // With the second one git refuses a file whose line ends it would have to change.
+        let _ = t.run("shop", ["config", "core.autocrlf", "true"])
+        let _ = t.run("shop", ["config", "core.safecrlf", "true"])
+        let _ = t.run("shop", ["config", "core.splitIndex", "true"])
+        let shop = find("${t.folder}/shop").projects[0]
+        assert left_in(shop, env).draft is .None
+
+        t.write("shop/a b/one.txt", "one\n${ten}\nmore\n")?
+        std.sys.Fs.remove("${t.folder}/shop/a b/two.txt")?
+        std.sys.Fs.rename("${t.folder}/shop/a b/three.txt", "${t.folder}/shop/drei.txt")?
+        t.write("shop/neu é.txt", "new\n")?
+        t.write("shop/Safe.java", "class Safe {\n    void pay() {}\n}\n")?
+        t.write("shop/.gitignore", "*.log\n")?
+        t.write("shop/a.log", "no\n")?
+        // Staged and then changed again; staged and gone; only other line ends; a project of its own inside.
+        t.write("shop/s.txt", "staged\n")?
+        t.write("shop/gone/x.txt", "x\n")?
+        let _ = t.run("shop", ["-c", "core.safecrlf=false", "add", "s.txt", "gone/x.txt"])
+        t.write("shop/s.txt", "staged\nthen\n")?
+        std.sys.Fs.remove_tree("${t.folder}/shop/gone")?
+        t.write("shop/a b/four.txt", "four\r\n${ten.replace("\n", "\r\n")}\r\n")?
+        t.start("shop/inner")?
+        let _ = t.commit("shop/inner", "Inner")?
+        // Written into the project now, it would not be another time than before.
+        let before: Vec<str> = []
+        all_below("${t.folder}/shop/.git", mut before)?
+
+        let w = left_in(shop, env)
+        assert w.note == "" && w.words() == ""
+        let .Some(d) = w.draft else { assert false; return }
+        assert d.entry.draft && d.entry.branch == "feature/ABC-12-pay" && d.entry.keys == ["ABC-12"] && d.entry.when is .Some(_) && now() - d.entry.at < 600
+        assert d.size.files == 7 && d.note == "" && d.blind == "" && d.musts.len() == 1 && d.musts[0].what == repo.What.Rule
+        assert run(env, shop.path, ["rev-parse", "${d.entry.sha}^"], 0)?.0.trim() == first
+        std.test.assert_eq_str("files", said_of(read_files(env, shop.path, [d.entry.sha.clone()])?[0].1), "+.gitignore 1/0\n*Safe.java 0/1\n*a b/one.txt 1/0\n-a b/two.txt 0/11\n>drei.txt was a b/three.txt 0/0\n+neu é.txt 1/0\n+s.txt 2/0")
+        assert read_lines(env, shop.path, d.entry.sha, "s.txt", "")?.0.len() == 2
+        assert [f.path.clone() for f in files_at(env, shop.path, d.entry.sha, "a b", 1000)?] == ["four.txt", "one.txt"]
+
+        let after: Vec<str> = []
+        all_below("${t.folder}/shop/.git", mut after)?
+        std.test.assert_eq_str("nothing written", std.text.join(after, "\n"), std.text.join(before, "\n"))
+        // Without the place for it, their number is said. Git counts the one with other line ends too.
+        assert left_in(shop, t.env).draft is .None && left_in(shop, t.env).words() == "10 files not committed"
+    }
+}
+
+// In place of git-lfs, which finds the place for its copies in the same way.
+const KEEPER: str = "[filter \"keep\"]\n\tclean = \"d=`git config lfs.storage || echo .git`; mkdir -p $$d; cat > $$d/copy; echo pointer\"\n"
+
+test "a program that keeps copies of files keeps none in the project" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let env = with_cache(t)?
+        // The settings for all projects of this computer.
+        t.write("no-settings", KEEPER)?
+        t.start("shop")?
+        let _ = t.commit("shop", "*.bin filter=keep", ".gitattributes")?
+        t.write("shop/a.bin", "one\ntwo\n")?
+        let before: Vec<str> = []
+        all_below("${t.folder}/shop/.git", mut before)?
+        let .Some(d) = again(find("${t.folder}/shop").projects[0], env, .None) else { assert false; return }
+        // It was asked: git has "pointer" for the two lines.
+        assert d.size.files == 1 && d.size.plus == 1 && std.sys.Fs.read_text("${t.folder}/cache/lfs/copy")? == "one\ntwo\n"
+        let after: Vec<str> = []
+        all_below("${t.folder}/shop/.git", mut after)?
+        std.test.assert_eq_str("nothing written", std.text.join(after, "\n"), std.text.join(before, "\n"))
+    }
+}
+
+test "it is made again only when a file has changed, or when somebody cleared the temporary folder" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let env = with_cache(t)?
+        t.start("shop")?
+        t.write("shop/a.txt", "a\n")?
+        // Before the first commit too.
+        let shop = find("${t.folder}/shop").projects[0]
+        let .Some(one) = again(shop, env, .None) else { assert false; return }
+        assert one.size.files == 1 && one.entry.branch == "main" && read_files(env, shop.path, [one.entry.sha.clone()])?[0].1.len() == 1
+        let kept = repo.Draft { note: "the same one", ..one.clone() }
+        assert again(shop, env, .Some(kept.clone())) is .Some(d) && d.note == "the same one"
+        t.write("shop/a.txt", "a\nb\n")?
+        let .Some(two) = again(shop, env, .Some(kept.clone())) else { assert false; return }
+        assert two.note == "" && two.size.plus == 2 && two.entry.sha != one.entry.sha
+        // What was opened before can still be read.
+        assert read_files(env, shop.path, [one.entry.sha.clone()])?[0].1[0].plus == 1
+        std.sys.Fs.remove_tree("${t.folder}/cache/objects")?
+        std.sys.Fs.make_dir_all("${t.folder}/cache/objects")?
+        assert again(shop, env, .Some(repo.Draft { note: "gone", ..two.clone() })) is .Some(d) && d.note == "" && d.entry.sha == two.entry.sha
+        // Everything is committed.
+        let _ = t.commit("shop", "Two", "a.txt")?
+        assert again(shop, env, .Some(two.clone())) is .None
+        // Only something is gone.
+        std.sys.Fs.remove("${t.folder}/shop/a.txt")?
+        let .Some(gone) = again(shop, env, .None) else { assert false; return }
+        assert gone.size.minus == 1 && now() - gone.entry.at < 600
+    }
+}
+
+test "a file that is too large is left out, and that is said" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let env = with_cache(t)?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start")?
+        t.write("shop/a.txt", "a\n")?
+        t.write("shop/dump.sql", "x".repeat(LARGE + 1))?
+        let .Some(d) = again(find("${t.folder}/shop").projects[0], env, .None) else { assert false; return }
+        assert d.size.files == 1 && d.note == "Left out: 1 file of more than 5 MB"
+    }
+}
+
+test "a place for objects that is not there changes no answer" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("shop")?
+        t.write("shop/A.java", "class A {}\n")?
+        let _ = t.commit("shop", "Start")?
+        let env = t.env.clone()
+        for place in ["nowhere", "nowhere/at/all"] {
+            let own = env.clone()
+            own.push("${BORROWED}${t.folder}/${place}")
+            assert grep(own, "${t.folder}/shop", false, ["class B"], [".java"])? == ""
+            let why = try { run(own, "${t.folder}/shop", ["log", "nothing"], 0)?.0 } catch { repo.Error { why, .. } => why }
+            assert why.starts_with("git says: ") && why.contains("nothing")
+        }
+    }
+}
