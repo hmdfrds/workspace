@@ -1,0 +1,260 @@
+/// Reads a board. The notation is D2's, as far as a board needs it: boxes in boxes, arrows, `|java ... |` blocks, `shape: image`,
+/// `shape: sql_table`, `icon`, `link`, `style.fill`, `style.animated`, `top` and `left`, and `scenarios`. A line that cannot be
+/// read is kept in `bad` and the rest is still a board.
+namespace board
+
+pub enum Shape { Box, Image, Table, Cylinder, Person, Note, Code }
+
+pub struct Node {
+    id: str, up: Option<u64>, label: str, shape: Shape = .Box, icon: str = "", color: str = "", link: str = ""
+    /// The lines of a block of code or a note, and the language behind its `|`.
+    lines: Vec<str> = [], tongue: str = ""
+    /// The columns of a table: name, type, and whether it is the key.
+    columns: Vec<(str, str, bool)> = []
+    left: Option<f32> = .None, top: Option<f32> = .None, wide: f32 = 0.0
+    /// The line of the text that names this box first, counted from 0.
+    line: u64 = 0
+}
+
+pub struct Edge { from: u64, to: u64, label: str = "", color: str = "", flows: bool = false, dashed: bool = false, back: bool = false }
+
+pub struct Scene { name: str, label: str, nodes: Vec<Node> = [], edges: Vec<Edge> = [] }
+
+pub struct Board { scenes: Vec<Scene> = [], bad: Vec<(u64, str)> = [] }
+
+/// One statement: `head: value`, and whether a `{` opens behind it. `block`: the lines between two `|`.
+struct Part { head: str, value: str, opens: bool, closes: bool, line: u64, block: Vec<str>, tongue: str }
+
+/// What the lines inside of a `{` belong to.
+enum Within { Root, Node(u64), Edge(u64), Style, Scenes, Skip }
+
+pub fn read(text: str) -> Board {
+    let b = Board { scenes: [Scene { name: "", label: "Now" }] }
+    let stack: Vec<Within> = [.Root]
+    // Where a scene ends: how deep the stack was when it began.
+    let deep = 0u64
+    let title = ""
+    for p in parts(text, mut b.bad) {
+        if p.closes {
+            if stack.len() > 1 { stack.truncate(stack.len() - 1) }
+            if stack.len() <= deep { deep = 0 }
+            continue
+        }
+        let now = b.scenes.len() - 1
+        let here = stack[stack.len() - 1].clone()
+        let next = match here {
+            .Skip => Within.Skip
+            .Scenes => {
+                let base = b.scenes[0].clone()
+                b.scenes.push(Scene { name: p.head.clone(), label: if p.value != "" { p.value.clone() } else { p.head.clone() }, nodes: base.nodes, edges: base.edges })
+                deep = stack.len()
+                Within.Root
+            }
+            .Style => { let up = stack[stack.len() - 2].clone(); b.scenes[now].style(up, p.head, p.value); .Skip }
+            _ => if p.head == "scenarios" || p.head == "steps" { .Scenes } else if p.head == "style" { .Style } else { b.scenes[now].take(here, p, mut b.bad) }
+        }
+        if here is .Root && p.head == "title" && deep == 0 { title = p.value.clone() }
+        if p.opens { stack.push(next) }
+    }
+    if title != "" { b.scenes[0].label = title }
+    b
+}
+
+fn Scene.style(mut s: Scene, of: Within, key: str, value: str) {
+    match of {
+        .Node(ix) => if key == "fill" || key == "stroke" { s.nodes[ix].color = value.clone() }
+        .Edge(ix) => {
+            if key == "stroke" { s.edges[ix].color = value.clone() }
+            if key == "animated" { s.edges[ix].flows = value == "true" }
+            if key == "stroke-dash" { s.edges[ix].dashed = value != "0" }
+        }
+        _ => {}
+    }
+}
+
+fn Scene.take(mut s: Scene, here: Within, p: Part, mut bad: Vec<(u64, str)>) -> Within {
+    let head = p.head
+    if head.starts_with("style.") { s.style(here, head[6..head.len], p.value); return .Skip }
+    if here is .Edge(ix) { if head == "label" { s.edges[ix].label = p.value.clone() }; return .Skip }
+    if arrow_in(head) { return s.arrow(here, p, mut bad) }
+    if here is .Node(ix) {
+        match head {
+            "shape" => { s.nodes[ix].shape = shape_of(p.value); return .Skip }
+            "label" => { s.nodes[ix].label = p.value.clone(); return .Skip }
+            "icon" => { s.nodes[ix].icon = p.value.clone(); return .Skip }
+            "link" => { s.nodes[ix].link = p.value.clone(); return .Skip }
+            "left" => { s.nodes[ix].left = number(p.value); return .Skip }
+            "top" => { s.nodes[ix].top = number(p.value); return .Skip }
+            "width" => { s.nodes[ix].wide = number(p.value) ?? 0.0; return .Skip }
+            "height" | "near" | "tooltip" | "direction" | "class" | "constraint" => return .Skip
+            _ => {}
+        }
+        if s.nodes[ix].shape is .Table { s.nodes[ix].columns.push((head.clone(), p.value.clone(), false)); return .Skip }
+    } else if head == "direction" || head == "title" || head == "vars" || head == "classes" { return .Skip }
+    if head == "" { bad.push((p.line, "a name is missing before \":\"")); return .Skip }
+    // `null` takes a box away, with everything in it: so a scene can say that something is gone.
+    if p.value == "null" { if s.find(here, head) is .Some(ix) { s.drop(ix) }; return .Skip }
+    // `signin.style.fill: red` speaks about a box that is there.
+    let styled: Option<u64> = try { .Some(std.text.find_from(head, ".style.", 0)?) } catch { std.NotFound { .. } => .None }
+    if styled is .Some(at) {
+        let ix = s.need(here, head[0..at], p.line)
+        s.style(.Node(ix), head[at + 7..head.len], p.value)
+        return .Skip
+    }
+    for key in ["icon", "shape", "label", "left", "top", "link"] {
+        if head.ends_with(".${key}") {
+            let ix = s.need(here, head[0..head.len - key.len - 1], p.line)
+            return s.take(.Node(ix), Part { head: key.clone(), ..p.clone() }, mut bad)
+        }
+    }
+    let ix = s.need(here, head, p.line)
+    if p.tongue != "" {
+        s.nodes[ix].lines = p.block.clone()
+        s.nodes[ix].tongue = p.tongue.clone()
+        s.nodes[ix].shape = if p.tongue == "md" { .Note } else { .Code }
+        s.nodes[ix].label = ""
+    } else if p.value != "" { s.nodes[ix].label = p.value.clone() }
+    .Node(ix)
+}
+
+/// `a -> b -> c: words { ... }`. The words and what stands in the brackets belong to every arrow of the row; the brackets to the last.
+fn Scene.arrow(mut s: Scene, here: Within, p: Part, mut bad: Vec<(u64, str)>) -> Within {
+    let rest = p.head.clone()
+    let before: Option<u64> = .None
+    let sign = ""
+    let made: Option<u64> = .None
+    loop {
+        let (at, next) = first_arrow(rest)
+        let name = rest[0..at].trim().clone()
+        if name == "" { bad.push((p.line, "an arrow needs a name on both sides")); return .Skip }
+        let ix = s.need(here, name, p.line)
+        if before is .Some(from) {
+            let (a, b) = if sign == "<-" { (ix, from) } else { (from, ix) }
+            // The same arrow once more, in a scene: its words change.
+            let known = s.edges.find_index(|e| e.from == a && e.to == b && (p.value == "" || e.label == p.value))
+            if known is .None { s.edges.push(Edge { from: a, to: b, back: sign == "<->" }) }
+            let e = known ?? s.edges.len() - 1
+            if p.value == "null" { s.edges = [s.edges[k].clone() for k in 0..s.edges.len() if !(s.edges[k].from == a && s.edges[k].to == b)]; return .Skip }
+            if p.value != "" { s.edges[e].label = p.value.clone() }
+            made = .Some(e)
+        }
+        before = .Some(ix)
+        if next == "" { break }
+        sign = next.clone()
+        rest = rest[at + next.len..rest.len].clone()
+    }
+    if made is .Some(e) { .Edge(e) } else { .Skip }
+}
+
+fn first_arrow(text: str) -> (u64, str) {
+    for at in 0..text.len { for sign in ["<->", "->", "<-", "--"] { if text[at..text.len].starts_with(sign) { return (at, sign.clone()) } } }
+    (text.len, "")
+}
+
+fn arrow_in(head: str) -> bool { head.contains("->") || head.contains("<-") || head.contains(" -- ") }
+
+/// The box with this name, seen from where the line stands, or from the outside.
+fn Scene.find(s: Scene, here: Within, name: str) -> Option<u64> {
+    let full = if here is .Node(ix) { "${s.nodes[ix].id}.${name}" } else { name.clone() }
+    s.nodes.find_index(|n| n.id == full)
+}
+
+/// The same, made when it is not there yet, together with the boxes around it.
+fn Scene.need(mut s: Scene, here: Within, name: str, line: u64) -> u64 {
+    if s.find(here, name) is .Some(ix) { return ix }
+    let up: Option<u64> = if here is .Node(ix) { .Some(ix) } else { .None }
+    for word in name.split(".") {
+        let id = if up is .Some(ix) { "${s.nodes[ix].id}.${word}" } else { word.clone() }
+        let there = s.nodes.find_index(|n| n.id == id)
+        if there is .None { s.nodes.push(Node { id, up, label: word.clone(), line }) }
+        up = .Some(there ?? s.nodes.len() - 1)
+    }
+    up ?? 0
+}
+
+fn Scene.drop(mut s: Scene, ix: u64) {
+    let id = s.nodes[ix].id.clone()
+    let below = "${id}."
+    let new: Vec<Option<u64>> = []
+    let kept: Vec<Node> = []
+    for n in s.nodes { if n.id == id || n.id.starts_with(below) { new.push(.None) } else { new.push(.Some(kept.len())); kept.push(n.clone()) } }
+    for n in 0..kept.len() { if kept[n].up is .Some(up) { kept[n].up = new[up] } }
+    let edges: Vec<Edge> = []
+    for e in s.edges { if new[e.from] is .Some(from) && new[e.to] is .Some(to) { edges.push(Edge { from, to, ..e.clone() }) } }
+    s.nodes = kept
+    s.edges = edges
+}
+
+fn shape_of(name: str) -> Shape {
+    match name { "image" => .Image, "sql_table" | "class" => .Table, "cylinder" | "stored_data" | "queue" => .Cylinder, "person" | "c4-person" => .Person, "text" => .Note, "code" => .Code, _ => .Box }
+}
+
+fn number(text: str) -> Option<f32> { try { .Some(std.num.parse_f64(text)?.to_f32()) } catch { _ => .None } }
+
+/// Cuts the text into statements. A statement ends at the end of its line, at `;`, `{` or `}`; a block between two `|` is one value.
+fn parts(text: str, mut bad: Vec<(u64, str)>) -> Vec<Part> {
+    let all: Vec<Part> = []
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(l.clone()) }
+    let row = 0u64
+    while row < lines.len() {
+        let line = row
+        let l = lines[row].clone()
+        row += 1
+        // A block: `|java`, its lines, and a line that is only `|`, with or without a `}` or `{` behind it.
+        if block_at(l) is .Some(at) {
+            let tongue = l[at + 1..l.len].trim().clone()
+            let block: Vec<str> = []
+            let (own, one) = if tongue.ends_with("|") { (tongue[0..tongue.len - 1].trim().clone(), true) } else { (tongue, false) }
+            if one {
+                let gap = own.find(" ") ?? own.len
+                block.push(own[gap..own.len].trim().clone())
+                own = own[0..gap].clone()
+            } else {
+                while row < lines.len() && !lines[row].trim().starts_with("|") { block.push(lines[row].clone()); row += 1 }
+                if row >= lines.len() { bad.push((line, "the block has no \"|\" at its end")) }
+                row += 1
+            }
+            all.push(Part { head: unquoted(l[0..at - 2].trim()), value: "", opens: false, closes: false, line, block: unindented(block), tongue: own })
+            continue
+        }
+        cut(l, line, mut all)
+    }
+    all
+}
+
+/// Where a block begins in this line: behind the first `:`.
+fn block_at(l: str) -> Option<u64> {
+    let colon = l.find(": |") ?? l.len
+    if colon >= l.len || l.trim().starts_with("#") { .None } else { .Some(colon + 2) }
+}
+
+fn unindented(lines: Vec<str>) -> Vec<str> {
+    let least = 99u64
+    for l in lines { if l.trim() != "" { least = std.num.min(least, l.len - l.trim_start().len) } }
+    [if l.len > least { l[least..l.len].clone() } else { l.trim().clone() } for l in lines]
+}
+
+fn cut(l: str, line: u64, mut all: Vec<Part>) {
+    let b: [u8] = l
+    let from = 0u64
+    let quoted = false
+    for at in 0..l.len + 1 {
+        let c: u8 = if at < l.len { b[at] } else { ';' }
+        if c == '"' && at < l.len { quoted = !quoted }
+        if quoted && at < l.len { continue }
+        let ends = c == ';' || c == '{' || c == '}' || c == '#' && (at == 0 || b[at - 1] == ' ') && !l[from..at].contains(":")
+        if !ends { continue }
+        let words = l[from..at].trim().clone()
+        from = at + 1
+        if words != "" || c == '{' {
+            let colon = words.find(":") ?? words.len
+            let value = if colon < words.len { words[colon + 1..words.len].trim().clone() } else { "" }
+            all.push(Part { head: unquoted(words[0..colon].trim()), value: unquoted(value), opens: c == '{', closes: false, line, block: [], tongue: "" })
+        }
+        if c == '}' { all.push(Part { head: "", value: "", opens: false, closes: true, line, block: [], tongue: "" }) }
+        if c == '#' { return }
+    }
+}
+
+fn unquoted(text: str) -> str { if text.len > 1 && text.starts_with("\"") && text.ends_with("\"") { text[1..text.len - 1].clone() } else { text.clone() } }

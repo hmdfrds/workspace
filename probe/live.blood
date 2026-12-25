@@ -1,0 +1,252 @@
+/// The live trial: the text on the left in the app's own editor, the picture on the right. Every place in the picture goes through
+/// `v.spring`, so whatever changes the text, by hand or not, the picture glides to it.
+namespace probe
+
+const START: str = "# How a login works\n\n```mermaid\nsequenceDiagram\n  participant Login as Login page\n  participant SignIn as Sign-in\n  Login->>SignIn: card number\n  SignIn->>Cards: lost or expired?\n  alt card is fine\n  Cards-->>SignIn: no\n  SignIn-->>Login: pass for twelve hours\n  else card is refused\n  Cards-->>SignIn: yes, since 3 December\n  SignIn-->>Login: refused, with the reason\n  end\n```"
+const CACHED: str = "# How a login works\n\n```mermaid\nsequenceDiagram\n  participant Login as Login page\n  participant SignIn as Sign-in\n  participant Cache\n  Login->>SignIn: card number\n  SignIn->>Cache: lost or expired?\n  opt not asked for a minute\n  Cache->>Cards: which are new?\n  Cards-->>Cache: three\n  end\n  alt card is fine\n  Cache-->>SignIn: no\n  SignIn-->>Login: pass for twelve hours\n  else card is refused\n  Cache-->>SignIn: yes, since 3 December\n  SignIn-->>Login: refused, with the reason\n  end\n```"
+
+struct Live { page: editor.State, steps: diagram.Steps, fresh: Vec<u64> = [], at: Option<u64> = .None, lit: str = "", walk: bool = false, cached: bool = false, script: str = "" }
+
+enum Tell { Start, Write(editor.Msg), Pick { id: u64 }, Light { key: str }, Do(diagram.Change), Walk { on: i64 }, Leave, Grown, Other }
+
+fn Live.new(script: str) -> Live { Live { page: editor.State.of("", START.clone()), steps: diagram.Steps.of(START), script: script.clone() } }
+
+/// Reads the text again after a change. New steps fade in: they are drawn once with nothing, and `Grown` follows.
+priv fn Live.read(mut s: Live, mut cmds: ui.Cmds<Tell>) {
+    let new = diagram.Steps.of(s.page.page.text)
+    s.fresh = new.follow(s.steps)
+    s.steps = new
+    if s.at is .Some(id) && s.row_of(id) is .None { s.at = .None }
+    if s.fresh.len() > 0 { cmds.after(std.time.millis(30), .Grown) }
+}
+
+priv fn Live.row_of(s: Live, id: u64) -> Option<u64> { s.steps.ids.find_index(|x| x == id) }
+
+/// Puts another text into the editor, as one change that Ctrl+Z takes back.
+priv fn Live.write(mut s: Live, move text: str, mut cmds: ui.Cmds<Tell>) {
+    if text == s.page.page.text { return }
+    s.page.page.past.push(markdown.Change { at: 0, gone: s.page.page.text.clone(), put: text.clone(), caret: s.page.page.caret })
+    s.page.page.future = []
+    s.page.page.changes += 1
+    let end = std.num.min(s.page.page.caret, text.len)
+    s.page.page.text = text
+    s.page.page.caret = ui.doc.boundary(s.page.page.text, end, .Before)
+    s.page.page.anchor = s.page.page.caret
+    s.read(mut cmds)
+}
+
+fn field_id() -> ui.Id { ui.key("root").child("picture").child("moving").child("words").child("field") }
+
+fn hear(mut s: Live, move msg: Tell, move cmds: ui.Cmds<Tell>) -> ui.Cmds<Tell> {
+    match move msg {
+        .Start => if s.script == "glide" { cmds.after(std.time.millis(100), .Other) } else if s.script == "pick" { s.at = .Some(3) } else if s.script == "walk" { s.at = .Some(3); s.walk = true }
+        .Write(m) => { let _ = s.page.on(move m); s.read(mut cmds) }
+        .Pick { id } => { s.at = .Some(id); s.walk = false; s.lit = ""; cmds.focus(field_id()) }
+        .Light { key } => { s.lit = if s.lit == key { "" } else { key }; s.at = .None; s.walk = false }
+        .Do(c) => if s.at is .Some(id) && s.row_of(id) is .Some(ix) {
+            let gone = c is .Remove
+            let add = c is .Add
+            let (text, line) = diagram.changed(s.page.page.text, s.steps.lines[ix], move c)
+            s.write(text, mut cmds)
+            if gone { s.at = .None }
+            if add && s.steps.lines.find_index(|l| l == line) is .Some(new) { s.at = .Some(s.steps.ids[new]); cmds.focus(field_id()) }
+        }
+        .Walk { on } => {
+            let calls = [ix for ix in 0..s.steps.rows.len() if s.steps.rows[ix] is .Call { .. }]
+            if calls.len() > 0 {
+                let now: i64 = if s.at is .Some(id) && s.row_of(id) is .Some(ix) { (calls.find_index(|c| c == ix) ?? 0).to_i64() } else if on > 0 { -1 } else { calls.len().to_i64() }
+                let next = std.num.clamp(now + on, 0, calls.len().to_i64() - 1)
+                s.at = .Some(s.steps.ids[calls[next.to_u64()]])
+                s.walk = true
+                s.lit = ""
+            }
+        }
+        .Leave => { s.at = .None; s.walk = false; s.lit = "" }
+        .Grown => s.fresh = []
+        .Other => { s.cached = !s.cached; s.write(if s.cached { CACHED.clone() } else { START.clone() }, mut cmds) }
+    }
+    move cmds
+}
+
+fn show(s: Live, mut v: ui.View<Tell>) { provide { look.Theme.Of(look.DARK.palette()) } { sides(mut v, s) } }
+
+priv const LEFT: f32 = 420.0
+priv const ROOM: f32 = 800.0
+
+priv fn sides(mut v: ui.View<Tell>, s: Live) needs { look.Theme } {
+    v.key(.Escape, ui.Mods {}, .Leave)
+    if s.walk { v.key(.Right, ui.Mods {}, .Walk { on: 1 }); v.key(.Left, ui.Mods {}, .Walk { on: -1 }) }
+    v.row("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(look.page()) }) }) { mut v =>
+        v.col("text", ui.Box { w: .Fixed(LEFT), h: .Fill, style: v.style(ui.Style { bg: .Some(look.side()), pad: ui.Insets.xy(20.0, 20.0) }) }) { mut v =>
+            editor.draw(mut v, "page", s.page, 740.0, |move m| .Write(move m), LEFT - 40.0)
+        }
+        v.col("picture", ui.Box { w: .Fill, h: .Fill, gap: 22.0, pad: ui.Insets.xy(36.0, 24.0) }) { mut v =>
+            v.row("do", ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center }) { mut v =>
+                if s.at is .Some(_) && !s.walk {
+                    look.button(mut v, "up", "Up", false, .Do(.Up))
+                    look.button(mut v, "down", "Down", false, .Do(.Down))
+                    look.button(mut v, "turn", "Turn round", false, .Do(.Turn))
+                    look.button(mut v, "add", "New step after it", false, .Do(.Add))
+                    look.button(mut v, "gone", "Remove", false, .Do(.Remove))
+                } else if !s.walk {
+                    look.button(mut v, "walk", "Walk through", false, .Walk { on: 1 })
+                    look.button(mut v, "other", if s.cached { "Back to the first version" } else { "Another version" }, false, .Other)
+                    look.say(mut v, "hint", "Click a step to change it, or a name to see what it does.", look.SMALL, ui.FACE_REGULAR, look.quiet())
+                }
+                if s.walk {
+                    look.button(mut v, "back", "Back", false, .Walk { on: -1 })
+                    look.button(mut v, "on", "Next", true, .Walk { on: 1 })
+                    look.button(mut v, "stop", "Stop", false, .Leave)
+                }
+            }
+            moving(mut v, s)
+        }
+    }
+}
+
+struct Spot { ix: u64, y: f32, a: f32, from: f32, to: f32 }
+
+priv fn moving(mut v: ui.View<Tell>, s: Live) needs { look.Theme } {
+    let st = s.steps
+    if st.parties.len() < 2 { look.say(mut v, "few", "Two names are needed for a picture.", look.CODE, ui.FACE_REGULAR, look.quiet()); return }
+    let (to_x, wide_to) = st.columns(mut v, ROOM)
+    let wide = v.spring("wide", wide_to, ui.motion.REFLOW)
+    let x = [v.spring("x ${st.parties[ix].key}", to_x[ix], ui.motion.REFLOW) for ix in 0..to_x.len()]
+    let y_to = diagram.HEAD + 8.0
+    let spots: Vec<Spot> = []
+    for ix in 0..st.rows.len() {
+        let id = st.ids[ix]
+        let new = s.fresh.contains(id)
+        let (from, to) = match st.rows[ix] { .Call { from, to, .. } => (v.spring("f ${id}", to_x[from], ui.motion.REFLOW), v.spring("t ${id}", to_x[to], ui.motion.REFLOW)), _ => (0.0f32, 0.0f32) }
+        spots.push(Spot { ix, from, to, y: v.spring("y ${id}", y_to, ui.motion.REFLOW), a: v.spring("a ${id}", if new { 0.0 } else { 1.0 }, ui.motion.REFLOW) })
+        y_to += diagram.high(st.rows[ix])
+    }
+    let tall = v.spring("tall", y_to, ui.motion.REFLOW)
+    let now = if s.at is .Some(id) { s.row_of(id) } else { Option<u64>.None }
+    let lit = if s.lit == "" { Option<u64>.None } else { st.parties.find_index(|p| p.key == s.lit) }
+    let code = ui.Font.sized(look.CODE, ui.FACE_REGULAR)
+    let bold = ui.Font.sized(look.CODE, ui.FACE_SEMIBOLD)
+    let small = ui.Font.sized(look.SMALL, ui.FACE_REGULAR)
+    let words: Vec<ui.Rect> = []
+    let field: Option<(ui.Rect, str)> = .None
+    v.stack("moving", ui.Box { w: .Fixed(std.num.max(wide, wide_to)), h: .Fixed(std.num.max(tall, y_to)) }) { mut v =>
+        let open: Vec<(f32, str, str, f32)> = []
+        for p in spots {
+            match st.rows[p.ix] {
+                .Open { word, text } => open.push((p.y + 6.0, word.clone(), text.clone(), p.a))
+                .Close => if open.len() > 0 {
+                    let f = open[open.len() - 1].clone()
+                    open.truncate(open.len() - 1)
+                    let inset = open.len().to_f32() * 8.0
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(inset, f.0, wide - inset * 2.0, std.num.max(p.y + 6.0 - f.0, 0.0)), fill: faint(look.raised(), f.3), radius: 6.0, border_w: 1.0, border_color: faint(look.line(), f.3) })
+                    let from = inset + 18.0 + v.measure_text(f.1, ui.Font.sized(look.TINY, ui.FACE_SEMIBOLD))
+                    words.push(ui.Rect.new(inset + 6.0, f.0 + 3.0, from - inset + v.measure_text(f.2, small), 22.0))
+                    let _ = v.paint_text(f.1, ui.PaintText { at: ui.Rect.new(inset + 10.0, f.0 + 5.0, 60.0, 18.0), color: faint(look.quiet(), f.3), font: ui.Font.sized(look.TINY, ui.FACE_SEMIBOLD) })
+                    let _ = v.paint_text(f.2, ui.PaintText { at: ui.Rect.new(from, f.0 + 4.0, wide / 2.0, 18.0), color: faint(look.soft(), f.3), font: small })
+                }
+                _ => {}
+            }
+        }
+        for ix in 0..x.len() {
+            let w = v.measure_text(st.parties[ix].name, bold) + 32.0
+            let on = lit == .Some(ix)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x[ix] - w / 2.0, 0.0, w, diagram.HEAD), fill: if on { look.active() } else { look.side() }, radius: 6.0, border_w: if on { 1.5 } else { 1.0 }, border_color: if on { look.accent() } else { look.line() } })
+            let _ = v.paint_text(st.parties[ix].name, ui.PaintText { at: ui.Rect.new(x[ix] - w / 2.0, 7.0, w, 20.0), color: look.ink(), font: ui.Font { align: .Center, ..bold } })
+        }
+        let number = 0u64
+        for p in spots {
+            match st.rows[p.ix] {
+                .Call { from, to, text, .. } => {
+                    number += 1
+                    let (left, right) = (std.num.min(p.from, p.to), std.num.max(p.from, p.to))
+                    let word = "${number}  ${text}"
+                    let w = v.measure_text(word, code) + 10.0
+                    words.push(ui.Rect.new((left + right - w) / 2.0, p.y + 8.0, w, 21.0))
+                    if now == .Some(p.ix) && !s.walk { field = .Some((ui.Rect.new((left + right) / 2.0 - 110.0, p.y + 2.0, 220.0, 27.0), text.clone())) }
+                    else { let _ = v.paint_text(word, ui.PaintText { at: ui.Rect.new(left, p.y + 8.0, right - left, 20.0), color: faint(if out_of(s, now, lit, p.ix, from, to) { look.quiet() } else { look.ink() }, p.a), font: ui.Font { align: .Center, ..code } }) }
+                }
+                .Else { text } => {
+                    let word = if text == "" { "else".clone() } else { text.clone() }
+                    words.push(ui.Rect.new(6.0, p.y + 10.0, v.measure_text(word, small) + 8.0, 22.0))
+                    let _ = v.paint_text(word, ui.PaintText { at: ui.Rect.new(10.0, p.y + 11.0, wide / 2.0, 18.0), color: faint(look.soft(), p.a), font: small })
+                }
+                .Bad { text, why } => {
+                    words.push(ui.Rect.new(4.0, p.y + 6.0, wide, 21.0))
+                    let _ = v.paint_text("${text}     ${why}", ui.PaintText { at: ui.Rect.new(8.0, p.y + 6.0, wide, 20.0), color: look.quiet(), font: code })
+                }
+                _ => {}
+            }
+        }
+        words.sort_by_key(|w| w.y)
+        v.canvas("lines", ui.Size { w: std.num.max(wide, wide_to), h: std.num.max(tall, y_to) }) { mut c, _ =>
+            let thin = ui.canvas.StrokeStyle { width: 1.0, ink: look.line() }
+            for at in x {
+                let from = diagram.HEAD
+                for w in words { if at > w.x && at < w.x + w.w { if w.y > from { c.line(ui.canvas.Pt.new(at, from), ui.canvas.Pt.new(at, w.y), thin) }; from = std.num.max(from, w.y + w.h) } }
+                c.line(ui.canvas.Pt.new(at, from), ui.canvas.Pt.new(at, tall), thin)
+            }
+            for p in spots {
+                if st.rows[p.ix] is .Else { .. } { c.line(ui.canvas.Pt.new(0.0, p.y + 8.0), ui.canvas.Pt.new(wide, p.y + 8.0), ui.canvas.StrokeStyle { width: 1.0, ink: look.line(), dash_period: 8.0, dash_duty: 0.5, caps: ui.CAP_DASH }) }
+                if st.rows[p.ix] is .Call { from, to, back, .. } && from != to {
+                    let here = now == .Some(p.ix)
+                    let ink = faint(if here || lit is .Some(l) && (from == l || to == l) { look.accent() } else if out_of(s, now, lit, p.ix, from, to) { look.line() } else { look.soft() }, p.a)
+                    let way: f32 = if p.to > p.from { 1.0 } else { -1.0 }
+                    let low = p.y + 32.0
+                    // A new arrow grows out of the one who asks.
+                    let tip = p.from + (p.to - way - p.from) * p.a
+                    c.line(ui.canvas.Pt.new(p.from, low), ui.canvas.Pt.new(tip - way * 9.0, low), ui.canvas.StrokeStyle { width: 1.5, ink, dash_period: if back { 7.0 } else { 0.0 }, dash_duty: if back { 0.55 } else { 1.0 }, caps: if back { ui.CAP_DASH } else { 0 } })
+                    c.tri_solid(ui.canvas.Pt.new(tip, low), ui.canvas.Pt.new(tip - way * 10.0, low - 4.5), ui.canvas.Pt.new(tip - way * 10.0, low + 4.5), ink, 0)
+                    // While walking, a light runs along the step that is told.
+                    if here && s.walk { c.line(ui.canvas.Pt.new(p.from, low), ui.canvas.Pt.new(tip - way * 9.0, low), ui.canvas.StrokeStyle { width: 4.0, ink: look.accent(), s0: 0.0, s1: 0.25, tail_feather_px: 60.0, caps: ui.CAP_ROUND, drift: .Slide { period_ns: 1_400_000_000 } }) }
+                }
+            }
+        }
+        let hover = v.style(ui.Style { radius: 4.0, hover_bg: .Some(look.Hue.wash(.Accent, 0.10)) })
+        for ix in 0..x.len() {
+            let w = v.measure_text(st.parties[ix].name, bold) + 32.0
+            v.row_at("name", ix, ui.Box { pad: ui.Insets { left: std.num.max(x[ix] - w / 2.0, 0.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("hit", ui.Box { w: .Fixed(w), h: .Fixed(diagram.HEAD), style: hover })
+                v.on_click(.Light { key: st.parties[ix].key.clone() })
+            }
+        }
+        for p in spots {
+            if st.rows[p.ix] is .Call { from, to, .. } && (now != .Some(p.ix) || s.walk) {
+                let (left, right) = (std.num.min(p.from, p.to), std.num.max(p.from, p.to))
+                v.row_at("step", st.ids[p.ix], ui.Box { pad: ui.Insets { left: left + 4.0, top: p.y + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.rect("hit", ui.Box { w: .Fixed(std.num.max(right - left - 8.0, 1.0)), h: .Fixed(36.0), style: hover })
+                    v.on_click(.Pick { id: st.ids[p.ix] })
+                }
+            }
+        }
+        if field is .Some((at, text)) {
+            v.row("words", ui.Box { pad: ui.Insets { left: std.num.max(at.x, 0.0), top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let style = v.style(ui.Style { bg: .Some(look.side()), radius: 4.0, border_w: 1.0, border: .Some(look.accent()), font: code, color: .Some(look.ink()) })
+                v.field("field", "What happens", text, ui.FieldSpec { w: .Fixed(at.w), h: .Fixed(at.h), style }, |move next| .Do(.Rename { words: move next }))
+                v.on_key(.Enter, ui.Mods {}, .Leave)
+            }
+        }
+    }
+}
+
+/// Not what is looked at now: steps that do not touch the lit name, and while walking those still to come.
+priv fn out_of(s: Live, now: Option<u64>, lit: Option<u64>, ix: u64, from: u64, to: u64) -> bool { lit is .Some(l) && from != l && to != l || s.walk && now is .Some(n) && ix > n }
+
+priv fn faint(c: ui.Color, a: f32) -> ui.Color { ui.Color { r: c.r, g: c.g, b: c.b, a: c.a * std.num.clamp(a, 0.0, 1.0) } }
+
+fn live(script: str) -> u8 needs { ui.WindowHost } {
+    let window = ui.Window.open(1300.0, 800.0, "Diagram trial", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !window.is_open() { return 2 }
+    let scene = ui.Scene.new<Tell>(1300.0, 800.0)
+    let s = Live.new(script)
+    let events: Vec<ui.engine.HostEvent> = Vec.with_capacity(32)
+    for _ in 0..32 { events.push(ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }) }
+    let started = false
+    loop {
+        let kind = scene.step_host_with(s, mut window, show)
+        let _ = window.present(mut scene, kind, scene.wants_frame())
+        if !started { started = true; ui.dispatch_with(mut scene, mut s, .Start, show, hear); continue }
+        if !window.poll_inputs_with(16, mut events, mut scene, mut s, ui.OutlineText {}, show, hear) { break }
+    }
+    window.close()
+    0
+}
