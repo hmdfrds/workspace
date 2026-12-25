@@ -1,13 +1,13 @@
 /// The history of the pages: every change of a page, a board and the map is kept, with who made it: you, the AI, or another program
 /// (#94, #17). The design: docs/design/modules/wiki-history.md on the branch `records`. Here is what it remembers and how a worker keeps it;
-/// plan.blood decides what is kept in which order and by whom, store.blood is the git store.
+/// plan.blood decides what is kept in which order and by whom, store.blood is the git store; versions.blood reads it for view.blood, which shows it.
 ///
 ///     nothing to keep ──note──▶ waiting ──a minute of quiet, or the end of the program──▶ a worker keeps it ──▶ nothing to keep
 ///                                  ▲────────────── it did not work: everything waits for the next minute ─────────┘
 ///
 /// Writing a page never waits for any of this, and never fails because of it. A program that is killed loses names, not words: what it did in
 /// its last minute is found at the next start, and is then by "another program".
-/// Tests: history_tests.blood.
+/// Tests: history_tests.blood, view_tests.blood.
 namespace history
 
 pub struct State {
@@ -24,16 +24,29 @@ pub struct State {
     jobs: Vec<Job> = []
     /// Nothing is kept: for a picture, which must change nothing on the disk.
     off: bool = false
+    /// The page whose history is on the screen (view.blood).
+    view: Option<View> = Option<View>.None
 }
 
 pub enum Msg {
     /// `left`: what could not be kept.
     Kept { at: i64, trouble: str, left: Vec<Done> }
+    /// The versions of a page; and one of them: `text` is what was different (`in_block`), `then` the page after it.
+    Listed { path: str, all: Vec<Version>, trouble: str }
+    Seen { path: str, id: str, text: str, then: Option<str>, trouble: str }
+    Choose { id: str }
+    Step { down: bool }
+    PutBack
+    Close
+    /// A click on what is only looked at.
+    Nothing
 }
 
 pub enum Job {
     /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds.
     Keep { folder: str, done: Vec<Done>, since: i64, now: i64 }
+    List { folder: str, path: str }
+    Show { folder: str, path: str, version: Version }
 }
 
 /// So long nobody may have changed anything here, and so often all pages are looked at [choice]: a version for each thought, not for each word.
@@ -66,7 +79,8 @@ priv fn State.ask(mut s: State, now: i64) {
     s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now })
 }
 
-pub fn State.on(mut s: State, move msg: Msg) {
+/// What comes out is for the program around.
+pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     match move msg {
         .Kept { at, trouble, left } => {
             s.busy = false
@@ -75,16 +89,42 @@ pub fn State.on(mut s: State, move msg: Msg) {
             s.trouble = trouble
             let later = std.mem.replace(mut s.done, left)
             for d in later { put(mut s.done, d.clone()) }
+            // The history was opened while this was on its way: what came after it is kept first.
+            if s.view is .Some(w) && !w.ready && trouble == "" && s.done.len() > 0 { s.ask(at) } else { s.list() }
         }
+        .Listed { path, all, trouble } => s.listed(path, all, if trouble != "" { trouble } else { s.trouble.clone() })
+        .Seen { path, id, text, then, trouble } => if s.view is .Some(w) && w.path == path && w.chosen == id { s.view = .Some(View { shown: id, text, then, trouble: if trouble != "" { trouble } else { w.trouble.clone() }, ..w.clone() }) }
+        .Choose { id } => s.choose(id)
+        .Step { down } => s.step(down)
+        .PutBack => {
+            let .Some(w) = s.view else { return .None }
+            let .Some(then) = w.then else { return .None }
+            let out = Out.Back { path: w.path.clone(), text: then.clone() }
+            s.view = .None
+            return .Some(out)
+        }
+        .Close => { s.view = .None; return .Some(.Close) }
+        .Nothing => {}
     }
+    .None
 }
 
 /// `who`: what the AI and its helpers did since a time in milliseconds (`opencode.wrote_since`). It is only asked when somebody else changed a page.
-pub fn do_job(move job: Job, env: Vec<str>, who: |i64| -> Vec<talk.Wrote>) -> Msg needs { std.sys.Fs, std.sys.Process } {
+/// `local`: seconds as the day and hour where the person is.
+pub fn do_job(move job: Job, env: Vec<str>, who: |i64| -> Vec<talk.Wrote>, local: |i64| -> Option<std.time.DateTime>) -> Msg needs { std.sys.Fs, std.sys.Process } {
     match move job {
         .Keep { folder, done, since, now } => {
             let trouble = try { keep(env, folder, done, since, now, who)?; "" } catch { NoStore { why } => why }
             .Kept { at: now, trouble: trouble.clone(), left: if trouble == "" { [] } else { done } }
+        }
+        .List { folder, path } => {
+            let trouble = ""
+            let all = try { versions(env, folder, path, local)? } catch { NoStore { why } => { trouble = why; [] } }
+            .Listed { path, all, trouble }
+        }
+        .Show { folder, path, version: v } => {
+            try { .Seen { path: path.clone(), id: v.id.clone(), text: difference(env, folder, path, v)?, then: text_at(env, folder, path, v)?, trouble: "" } }
+            catch { NoStore { why } => .Seen { path: path.clone(), id: v.id.clone(), text: "", then: .None, trouble: why } }
         }
     }
 }

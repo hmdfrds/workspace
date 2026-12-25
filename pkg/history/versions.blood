@@ -1,0 +1,89 @@
+/// Reads the store for the view of one page (#94, #17): its versions, what was different in one, and its text at that time. Runs in a worker.
+/// The design: docs/design/modules/wiki-history.md on the branch `records`. Tests: view_tests.blood, history_tests.blood.
+namespace history
+
+/// One change of a page. `at`: when, in the hour of the place where the person is. `gone`: the page was deleted by it.
+pub struct Version { id: str, who: Who, at: Option<std.time.DateTime> = .None, gone: bool = false }
+
+/// So many versions are listed, and so many lines of a difference are shown [choice]: nobody reads more of them, and every line is drawn.
+const MOST: u64 = 200
+const LINES: u64 = 400
+
+/// The versions of a page, the newest first. One more than `MOST` when there are more.
+fn versions(env: Vec<str>, folder: str, path: str, local: |i64| -> Option<std.time.DateTime>) -> Vec<Version> needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    // Before anything was kept there is no store.
+    if !(std.sys.Fs.exists("${folder}/History/HEAD") ?? false) { return [] }
+    if newest(env, folder)? == "" { return [] }
+    let all: Vec<Version> = []
+    // "<id> <seconds> <who>", and below it "M", "A" or "D", a tab and the path.
+    for line in std.text.from_utf8_lossy(asked(env, folder, ["log", "--max-count=${MOST + 1}", "--no-renames", "--name-status", "--format=%H %at %an", PAGES, "--", path.clone()])?).lines() {
+        if line.contains("\t") { if line.starts_with("D") && all.len() > 0 { all[all.len() - 1].gone = true }; continue }
+        let words = line.split(" ")
+        if words.len() != 3 { continue }
+        let at = std.num.parse_u64(words[1]) ?? continue
+        all.push(Version { id: words[0].clone(), who: who_of(words[2]), at: local(at.to_i64()) })
+    }
+    all
+}
+
+/// The other way round than `name_of_who`.
+priv fn who_of(name: str) -> Who { match name { "you" => .You, "ai" => .Ai, "before" => .Before, _ => .Other } }
+
+/// What was different in one version, as a block that a page shows (markdown/difference.blood).
+fn difference(env: Vec<str>, folder: str, path: str, v: Version) -> str needs { std.sys.Process } fails { NoStore } {
+    in_block(std.text.from_utf8_lossy(asked(env, folder, ["diff-tree", "-p", "-U3", "--root", "--no-commit-id", "--no-renames", "--no-ext-diff", "--no-textconv", v.id.clone(), "--", path.clone()])?), v.who == Who.Before)
+}
+
+/// Makes the answer of git shorter and plainer. `begin`: all of it was there when the history began, so nothing of it is new.
+fn in_block(raw: str, begin: bool = false) -> str {
+    let lines: Vec<str> = []
+    let more = 0u64
+    let head = true
+    for l in raw.replace("\r\n", "\n").split("\n") {
+        // The names of the files, which are above the first piece only, and the word about a last line without an end.
+        if head && !l.starts_with("@@") { continue }
+        if l == "" || l.starts_with("\\") { continue }
+        // Nothing is left out above the first line.
+        if head { head = false; if from_the_top(l) { continue } }
+        if lines.len() >= LINES { more += 1; continue }
+        lines.push(if begin && l.starts_with("+") { " ${l[1..l.len]}" } else { l.clone() })
+    }
+    let own = same_again(lines)
+    if more > 0 { own.push("@@"); own.push(" ${more} more lines are not shown") }
+    // Longer than every fence inside, so that none of them ends the block (CommonMark, "Fenced code blocks").
+    let fence = "```"
+    for l in own { while l.contains(fence) { fence.push("`") } }
+    "${fence}diff\n${std.text.join(own, "\n")}\n${fence}"
+}
+
+/// "@@ -1,4 +1,5 @@" begins with the first line of the page.
+priv fn from_the_top(l: str) -> bool {
+    let place = l.split(" @@")[0]
+    place.contains(" +1,") || place.ends_with(" +1") || place.contains(" -1,") || place.contains(" -1 ") || place.contains(" -0,0")
+}
+
+/// To write below the last line gives that line an end, and git calls it another line then. For a person it is the same one.
+priv fn same_again(lines: Vec<str>) -> Vec<str> {
+    let all: Vec<str> = []
+    let at = 0u64
+    while at < lines.len() {
+        let gone = at
+        while at < lines.len() && lines[at].starts_with("-") { at += 1 }
+        let new = at
+        while at < lines.len() && lines[at].starts_with("+") { at += 1 }
+        if at == gone { all.push(lines[at].clone()); at += 1; continue }
+        let same = 0u64
+        while gone + same < new && new + same < at && lines[gone + same][1..lines[gone + same].len] == lines[new + same][1..lines[new + same].len] { same += 1 }
+        for ix in gone..gone + same { all.push(" ${lines[ix][1..lines[ix].len]}") }
+        for ix in gone + same..new { all.push(lines[ix].clone()) }
+        for ix in new + same..at { all.push(lines[ix].clone()) }
+    }
+    all
+}
+
+/// The page as it was after this version. Nothing when it was gone, or is not text.
+fn text_at(env: Vec<str>, folder: str, path: str, v: Version) -> Option<str> needs { std.sys.Process } fails { NoStore } {
+    if v.gone { return .None }
+    let bytes = asked(env, folder, ["cat-file", "blob", "${v.id}:${path}"])?
+    try { .Some(std.text.from_utf8(bytes)?.replace("\r\n", "\n")) } catch { std.Malformed { .. } => .None }
+}
