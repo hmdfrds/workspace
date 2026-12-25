@@ -20,6 +20,8 @@ pkg/
   desktop/      the clipboard, and opening files            /
   editor/       the area a page is written in               \
   vault/        keeps passwords, encrypted by Windows        |
+  boardview/    a diagram on the screen, with mouse and keys |
+  board/        the text of a diagram, and the place of each box  |
   look/         themes, letter sizes, buttons, notices       |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
   talk/         the conversation with the AI, its models and accounts, as data  |
@@ -40,6 +42,9 @@ of a file with `git`, in its own `do_job`; and `helm` gets the charts of a commi
 data. An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode`, `git` or `helm` does it; who
 still asks for an endpoint that is gone is found by `map`, which knows what an address is. Another AI
 server or another version control would be another package beside these, and no area but `map` would notice.
+
+`board` and `boardview` know no page and no file, so that they can move to a repository of their own when a second program
+wants them. `app/boards.blood` reads and writes the files (#94).
 
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).

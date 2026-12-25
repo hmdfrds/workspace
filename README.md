@@ -6,7 +6,7 @@ in all projects, a map of the code, and one conversation with the AI. Written in
 ```
 app/        the program: the window, the menu, the way from one area to another
 pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat, secrets and settings,
-            what they stand on (editor, look, markdown, talk, repo, files, wsl), and the world outside (git, helm, opencode,
+            what they stand on (editor, board, boardview, look, markdown, talk, repo, files, wsl), and the world outside (git, helm, opencode,
             pictures, desktop)
 docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROADMAP
 ```
@@ -44,6 +44,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Tasks/20261224-163012.md` | a task with a page of its own, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
 | `Pictures/…` | the pictures on all pages: `![](../Pictures/name.png)` in a line of its own |
+| `Wiki/….board` | a diagram, in a part of [D2](https://d2lang.com): `![](name.board)` in a line of its own shows it |
 | `Map/<project>.json` | the named parts of a project, written by the AI when it is asked to |
 | `Map/Notes.md` | notes and arrows on the map, a line each, by the person or by the AI |
 | `Themes/<name>.json` | a theme of your own, see below |
@@ -60,6 +61,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
 - **A line for the AI**: Ctrl+Enter on the page of the day gives the line to the AI, word for word. Behind it stands where the work is: with the AI, asks you, not pushed, pushed, in develop, answered or no answer. When the next move is yours, the line stands in the menu under "Waiting for you", in every place. A click shows its commits, and the chat goes to the answer. The sign beside it is "Reply": what you write next, such as "push it", belongs to that line. The program adds nothing to the page.
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
+- **Diagrams**: ask the AI for one, on a page of the wiki or of a day. It is a small text file that the AI changes by one line, and
+  the diagram on the screen follows at once. A click opens it large: there you pull boxes, colour and rename them. Boxes can hold
+  code, tables and pictures, and the buttons above it show other cases of the same diagram.
 - **Secrets**: write `password ||hunter2||` on any page or in the chat. With the second `||` the password goes into `secrets.json`, encrypted, and the text keeps `||•••• password||`, named after the words before it. No file holds it while you type, unless you leave the page before the second `||`. A click on the name copies the password. "Secrets" in the menu shows them all, and takes a new one from the clipboard, a key with many lines too. "Find old passwords in notes" there looks through the `.md` and `.txt` files of any folder, for example an Obsidian vault, for what looks like a password, a key or a token. It shows each line with dots, and a note changes only when you press "Move". It does not find a password without a word like `password` or `token` near it, and old versions of a note (git, a sync service, a backup) still hold what was moved. The AI reads names only, and may use every one: `secret.exe`, beside the program, runs a command with the password in it and shows dots where the command prints it. Other programs that run under your login can ask Windows for them as well, and after a move to another computer they have to be written once more: keep the ones you cannot get again in a second place.
 - **Themes**: Settings has Dark and Light. A file `Themes/Paper.json` adds "Paper", at the latest 20 seconds later:
 
