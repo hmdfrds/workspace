@@ -104,8 +104,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   changed after that. It is read from what the commands of the AI and its helpers printed (Maven, Karma, Jest, Vitest), so an AI
   that only says "all tests pass" changes nothing there. Tests that ran in another program are not seen.
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
-  off tests is marked in Changes, "to read" above it goes from one to the next, and it says why at the top when it is opened. Fixed rules decide that
-  (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such button.
+  off tests is marked in Changes, "to read" above it goes from one to the next, and it says why, with the lines that prove it, when it is opened. Fixed rules decide that
+  (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such button, and an opened change says that the rules found nothing.
   When a Spring endpoint is gone, it names the files that still ask for it, also in another project, and a click leads there.
   Silence proves nothing: an endpoint of which only one method is gone (`DELETE` beside `GET`), or a commit that only changes a
   constant an address is made of, is not seen. And a named file can still be right, when a gateway answers it.
