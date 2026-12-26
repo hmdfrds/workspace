@@ -1,0 +1,129 @@
+/// The result behind a key or a held press (#247). Tests: choice_tests.blood and app/choice_tests.blood.
+namespace search
+
+struct Press { at: u64, rect: ui.Rect }
+
+/// An address can stay the same while the instruction the caret will land on changes (#273).
+@derive(Eq)
+priv struct Target { address: str, symbol: str, what: str, title: str, line: str }
+
+/// Keep a control's identity through reordering. The occurrence distinguishes duplicates in one picture only.
+pub fn State.hit_id(s: State, at: u64) -> ui.Id {
+    if at >= s.hits.len() { return ui.Id.none() }
+    let d = s.docs[s.hits[at]]
+    s.rows_id().child(d.address).index(s.occurrences[at])
+}
+
+fn State.focus_query(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.held = .None
+    s.keys = s.field_id()
+    cmds.focus(s.keys)
+}
+
+/// Never pick one of two notes that share an origin on the map.
+priv fn State.unique(s: State, address: str) -> Option<u64> {
+    let result: Option<u64> = .None
+    for at in 0..s.hits.len() {
+        if s.docs[s.hits[at]].address != address { continue }
+        if result is .Some(_) { return .None }
+        result = .Some(at)
+    }
+    result
+}
+
+priv fn State.target(s: State, at: u64) -> Target {
+    let d = s.docs[s.hits[at]]
+    Target { address: d.address.clone(), symbol: d.symbol.clone(), what: d.what.clone(), title: d.title.clone(), line: line_of(d, words_of(s.query)) }
+}
+
+priv fn State.remember(s: State, at: u64) -> Option<Target> {
+    if at >= s.hits.len() || s.unique(s.docs[s.hits[at]].address) is .None { return .None }
+    .Some(s.target(at))
+}
+
+priv fn State.restore(s: State, old: Option<Target>) -> Option<u64> {
+    let .Some(was) = old else { return .None }
+    let .Some(at) = s.unique(was.address) else { return .None }
+    if s.target(at) == was { .Some(at) } else { .None }
+}
+
+/// Check both lists. Keep the first suggestion too, but never replace a lost choice with a new suggestion.
+fn State.refresh(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let (chosen, first, away) = (s.chosen, s.first, s.away)
+    let had = s.missing || chosen < s.hits.len()
+    let selected: Option<Target> = if s.missing { .None } else { s.remember(chosen) }
+    let on_row = !s.keys.is_none() && s.keys == s.hit_id(chosen)
+    let held = s.held.clone()
+    let pressed: Option<Target> = if held is .Some(p) { s.remember(p.at) } else { .None }
+    let anchor = if (away || held is .Some(_)) && first < s.hits.len() { s.docs[s.hits[first]].address.clone() } else { "" }
+    s.gather()
+    if s.restore(selected) is .Some(at) {
+        s.chosen = at
+        if anchor != "" {
+            s.first = s.unique(anchor) ?? std.num.min(first, s.hits.len() - 1)
+            s.away = away
+        } else {
+            let offset = chosen - std.num.min(chosen, first)
+            s.first = at - std.num.min(at, offset)
+        }
+    } else if had {
+        s.missing = true
+        if on_row && held is .None { s.focus_query(mut cmds) }
+    }
+    if held is .Some(p) {
+        if s.restore(pressed) is .Some(at) { s.held = .Some(Press { at, rect: p.rect }) }
+        else { s.focus_query(mut cmds) }
+    }
+}
+
+/// Use the same visible interval for drawing and input. When space shrinks, move only as far as needed.
+fn State.top(s: State, fit: u64) -> u64 {
+    let n = s.hits.len()
+    if fit == 0 || n == 0 { return 0 }
+    // Do not move a result out from under a held press just to fill the bottom of the list.
+    if s.held is .Some(_) { return s.first }
+    let first = std.num.min(s.first, n - std.num.min(n, fit))
+    if s.away || s.missing { return first }
+    if s.chosen < first { return s.chosen }
+    if s.chosen >= first + fit { return s.chosen + 1 - fit }
+    first
+}
+
+fn State.visible(s: State, fit: u64) -> bool {
+    let first = s.top(fit)
+    !s.missing && s.chosen < s.hits.len() && s.chosen >= first && s.chosen < first + fit
+}
+
+fn State.step(mut s: State, by: i64, fit: u64) {
+    let n = s.hits.len()
+    if fit == 0 || n == 0 || s.naming is .Some(_) || s.held is .Some(_) { return }
+    s.first = s.top(fit)
+    if s.missing {
+        s.chosen = if by < 0 { std.num.min(n, s.first + fit) - 1 } else { s.first }
+        s.missing = false
+    } else if by < 0 { s.chosen -= std.num.min(s.chosen, 1) }
+    else { s.chosen = std.num.min(s.chosen + 1, n - 1) }
+    s.away = false
+    s.first = s.top(fit)
+}
+
+fn State.scroll(mut s: State, dy: f32, fit: u64, mut cmds: ui.Cmds<Msg>) {
+    if fit == 0 || !std.f32.is_finite(dy) { return }
+    let n = s.hits.len()
+    let most = n - std.num.min(n, fit)
+    let first = s.top(fit)
+    let unit = ROW / 2.0
+    s.wheel += dy
+    let steps = (s.wheel.abs() / unit).to_u64()
+    if steps == 0 { return }
+    let change = std.num.min(steps, most)
+    if s.wheel > 0.0 {
+        s.first = std.num.min(most, first + change)
+        s.wheel -= steps.to_f32() * unit
+    } else {
+        s.first = first - std.num.min(first, change)
+        s.wheel += steps.to_f32() * unit
+    }
+    s.away = !s.missing && (s.chosen < s.first || s.chosen >= s.first + fit)
+    if (s.away && s.keys == s.hit_id(s.chosen)) || (s.first != first && s.held is .Some(_)) { s.focus_query(mut cmds) }
+}

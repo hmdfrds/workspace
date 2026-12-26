@@ -1,7 +1,7 @@
 /// Settings: which folders are projects, which of the projects in them are left out (issue #207), up to where the changes in them were seen, which
 /// ended releases keep their line in Changes (issue #208), and the theme. Here is what it knows,
 /// how it answers and what it looks like; file.blood keeps it in `settings.json` in the folder of the workspace, and
-/// themes.blood reads the themes and choices.blood draws them.
+/// themes.blood reads the themes, saving.blood checks a choice against the file and choices.blood draws them.
 /// Tests: settings_tests.blood.
 namespace settings
 
@@ -19,14 +19,29 @@ pub struct State {
     left_out: Vec<str> = []
     /// Releases whose line ended and is shown in Changes all the same, by the names of their branches.
     ended_lines: Vec<str> = []
-    /// The name of the chosen theme, and all there are.
+    /// The choice in this window. It may differ from both the saved name and the colours available today.
     theme: str = "Dark"
     themes: Vec<Choice> = built_in()
+    saving: Saving = .Idle
+    saved: Saved = .Unknown
+    /// The observation authorizing this request survives unrelated settings reads and writes.
+    theme_before: Saved = .Unknown
+    theme_problem: str = ""
+    theme_conflict: bool = false
+    /// A readable object may have an ambiguous or ill-typed theme field.
+    theme_issue: str = ""
+    /// Use saved asks for one fresh read, never a write.
+    restore_theme: str = ""
+    preview: str = ""
+    preview_note: str = ""
     /// Browse extra choices without applying them. On entry show the chosen theme.
     theme_first: Option<u64> = .None
     /// `looked`: the end of the visit to Changes before the last one. `shown`: what was on the screen last.
     looked: repo.Seen = repo.Seen {}
     shown: repo.Seen = repo.Seen {}
+    /// What Changes keeps to find what does not work any more on a main line (`changes.Out.Broken`).
+    since_of: std.Map<str, str> = std.Map.new<str, str>()
+    away: Vec<str> = []
     typed: str = ""
     /// Why the typed folder was not taken, and whether git is still being asked about it.
     refused: str = ""
@@ -45,6 +60,8 @@ pub enum Msg {
     Seen { looked: repo.Seen, shown: repo.Seen }
     /// From outside: the line of an ended release is shown all the same, or not any more.
     EndedLine { name: str, shown: bool }
+    /// From outside: from which commit each project is compared, and which rows in the menu were taken away.
+    Broken { since: std.Map<str, str>, away: Vec<str> }
     /// What git found in the typed folder `asked`.
     Checked { asked: str, found: repo.Found }
     Typed(str)
@@ -54,6 +71,10 @@ pub enum Msg {
     Show { store: str }
     ThemePage(u64)
     Theme { name: str }
+    RetryTheme
+    SaveInstead { name: str, expected: Saved }
+    UseSaved { name: str }
+    Preview(str)
 }
 
 /// One change in the file.
@@ -64,6 +85,7 @@ pub enum Edit {
     Show { store: str }
     Seen { looked: repo.Seen, shown: repo.Seen }
     EndedLine { name: str, shown: bool }
+    Broken { since: std.Map<str, str>, away: Vec<str> }
     Theme { name: str }
 }
 
@@ -97,7 +119,8 @@ pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect, found: Vec<repo.Found>
             }
             if s.refused != "" { look.tell(mut v, "refused", s.refused, look.SMALL, look.red()) }
             if s.wrong != "" { look.tell(mut v, "wrong", s.wrong, look.SMALL, look.red()) }
-            if s.said.any() { s.said.draw(mut v, "t") }
+            let notice = s.project_notice()
+            if notice.any() { notice.draw(mut v, "t") }
             v.col("folders", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
                 for folder in s.folders { project(mut v, folder, found) }
                 if s.folders.len() == 0 && s.wrong == "" { look.say(mut v, "none", "No project yet", look.MEDIUM, ui.FACE_REGULAR, look.quiet()) }
@@ -165,7 +188,7 @@ priv fn held_in(f: repo.Found) -> Vec<Held> {
 /// Answers. Nothing here touches the disk or waits: that is asked for in `wants` and `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move msg {
-        .Here => { s.theme_first = .None; cmds.after(std.time.millis(20), .Drawn) }
+        .Here => { s.close_preview(); s.theme_first = .None; cmds.after(std.time.millis(20), .Drawn) }
         .Drawn => cmds.focus(s.field_id())
         .Seen { looked, shown } => s.wants.push(.Seen { looked, shown })
         .Checked { asked, found } => {
@@ -189,14 +212,34 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Remove { folder } => { s.wants.push(.Remove { folder }); return .Some(.Projects) }
         .LeaveOut { store } => { s.wants.push(.LeaveOut { store }); return .Some(.Projects) }
         .Show { store } => { s.wants.push(.Show { store }); return .Some(.Projects) }
-        .ThemePage(first) => s.theme_first = .Some(first)
+        .ThemePage(first) => { s.close_preview(); s.theme_first = .Some(first) }
+        .Preview(name) => {
+            if name == "" || name == s.preview {
+                s.close_preview()
+                cmds.focus(s.page_id().child("h0").child("preview"))
+            } else if s.available(name) {
+                if s.preview == "" { cmds.focus(s.page_id().child("h0").child("hide")) }
+                s.preview = name
+                s.preview_note = ""
+            }
+        }
         // At once; the file follows.
         .EndedLine { name, shown } => {
             s.ended_lines.retain(|x| x != name)
             if shown { s.ended_lines.push(name.clone()) }
             s.wants.push(.EndedLine { name, shown })
         }
-        .Theme { name } => { s.theme_first = .None; s.theme = name.clone(); s.wants.push(.Theme { name }) }
+        .Broken { since, away } => { s.since_of = tips_of(since); s.away = away.clone(); s.wants.push(.Broken { since, away }) }
+        .Theme { name } => if s.available(name) {
+            if name == s.theme && (s.saving is .Unsaved || s.saving is .Pending) {
+                if !s.theme_conflict { s.choose(name, s.theme_before.clone()) }
+            } else { s.choose(name, s.saved.clone()) }
+        }
+        .RetryTheme => if s.saving is .Unsaved && !s.theme_conflict { s.choose(s.theme.clone(), s.theme_before.clone()) }
+        .SaveInstead { name, expected } => {
+            if s.saving is .Unsaved && s.theme_conflict && name == s.theme && expected == s.saved && !(expected is .Unknown) { s.choose(name, expected) }
+        }
+        .UseSaved { name } => if s.can_use_saved() && s.saved is .Name(saved) && saved == name { s.close_preview(); s.restore_theme = name }
     }
     .None
 }
