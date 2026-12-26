@@ -123,7 +123,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   Files of more than 5 MB are left out, and it says so.
 - **Changed since your message**: when the AI and its helpers have finished, the chat shows below the answer what is different in
   the projects since you wrote, committed or not: the files and lines of each project, and "Must read" when there is something. A
-  click opens it like a commit. Git is asked for it, not the AI, so what you or another program changed meanwhile is in it too.
+  click opens it like a commit. Git is asked for it, not the AI, so what you or another program changed meanwhile is in it too. When a fetch
+  or a pull brought changes of colleagues, one row says how many and what of them has to be read: "From others   12 changes   migration".
+  Others are all who do not commit with the name that this project has here; the AI uses that name too.
 - **Was it tested**: the same place says how many tests passed or failed after your message, with the command, and in red when files
   changed after that. It is read from what the commands of the AI and its helpers printed (Maven, Karma, Jest, Vitest), so an AI
   that only says "all tests pass" changes nothing there. Tests that ran in another program are not seen. An opened change that your AI made says
