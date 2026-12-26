@@ -142,6 +142,10 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Conflicts with main**: an opened branch that cannot be merged as it is names the files in which its line has something else by now, before anybody tries the
   merge. It is asked each time the branch is opened, with a trial merge of git 2.38 or newer that writes nothing into the project. Nothing is
   said when it fits, when git is older, or when the project names filters or merge programs of its own, for those would be started.
+- **Merged as one commit**: a branch that was merged with "Squash and merge" is no open work any more, though git finds none of its commits in the main line. Changes
+  leaves it out and opens the commit that brought it, and a line of your day whose work went in that way says "in main", also when the branch is deleted.
+  It is compared by content: the difference of the whole branch and that of the one commit. When somebody changed the same lines while merging, or merged the
+  branch commit by commit ("Rebase and merge"), it still looks open.
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
   off tests is marked in Changes, "to read" above it goes from one to the next, and it says why, with the lines that prove it, when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. A test that comes switched off in a new file marks nothing, for no check was lost; the opened change has it. With nothing to read there is no such button, and an opened change says that the rules found nothing.
