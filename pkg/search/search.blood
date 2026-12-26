@@ -1,7 +1,7 @@
 /// Search: one field that finds everything while somebody types (issue #67). A plain scan over texts in memory, no
 /// index: see the timing test. It knows no other area: what there is to find comes from the program as `Doc`s, and a
 /// result is opened by its address, like a link. words.blood finds and marks words, tags.blood knows the tags, results.blood draws.
-/// Tests: search_tests.blood.
+/// Tests: search_tests.blood, choice_tests.blood.
 namespace search
 
 /// One thing that can be found.
@@ -40,10 +40,19 @@ pub struct State {
     /// `hits`, the best first, as places in `docs`.
     docs: Vec<Doc> = []
     hits: Vec<u64> = []
+    /// Distinguish matching notes with a shared address without counting unrelated notes.
+    occurrences: Vec<u64> = []
     chosen: u64 = 0
+    /// A refresh lost the choice. Only a new choice or search can arm Enter again.
+    missing: bool = false
+    /// The field or result that has the keys, if either.
+    keys: ui.Id = ui.Id.none()
+    held: Option<Press> = .None
     /// The first result on the screen, and wheel travel that has not made a whole row yet.
     first: u64 = 0
     wheel: f32 = 0.0
+    /// Scrolling may take the choice out of sight. Resizing alone should keep it in sight.
+    away: bool = false
     /// The answer of older reading is thrown away.
     round: u64 = 0
     reading: bool = false
@@ -69,8 +78,13 @@ pub enum Msg {
     /// Up or down, with `fit` results on the screen.
     Move { by: i64, fit: u64 }
     Wheel { dy: f32, fit: u64 }
-    Enter
+    Enter { fit: u64 }
     Pick { at: u64 }
+    Focus { id: ui.Id, at: Option<u64> = .None }
+    Blur { id: ui.Id }
+    Press { at: u64, rect: ui.Rect, chosen: u64, first: u64, missing: bool, away: bool }
+    Release { at: u64, rect: ui.Rect, inside: bool }
+    Cancel
     Back
     /// Another name for the open tag: begin, write, do it, leave it.
     Rename
@@ -98,83 +112,94 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Start => {
             s.query = ""
             s.naming = .None
-            cmds.focus(s.field_id())
-            return .Some(s.read_again())
+            s.focus_query(mut cmds)
+            return .Some(s.read_again(false, mut cmds))
         }
         .Typed { query } => { s.query = query; s.naming = .None; s.find() }
         .For { query } => { s.query = query; s.naming = .None; s.find() }
         .Renamed { old, new } => {
-            if std.text.lower(s.query.trim()) == std.text.lower(old) { s.query = new }
-            return .Some(s.read_again())
+            let changed = std.text.lower(s.query.trim()) == std.text.lower(old)
+            if changed { s.query = new }
+            return .Some(s.read_again(!changed, mut cmds))
         }
         .Files { round, docs, odd, bad } => {
             if round != s.round { return .None }
-            // Whoever already chose a result keeps it when more arrive.
-            let had = if s.chosen > 0 { s.docs[s.hits[s.chosen]].address.clone() } else { "" }
-            let (first, chosen) = (s.first, s.chosen)
             s.read = docs
             s.odd = odd
             s.bad = bad
             s.reading = false
-            s.gather()
-            for at in 0..s.hits.len() {
-                if had != "" && s.docs[s.hits[at]].address == had {
-                    s.chosen = at
-                    s.first = at - std.num.min(at, chosen - first)
-                }
+            s.refresh(mut cmds)
+        }
+        .Move { by, fit } => s.step(by, fit)
+        .Wheel { dy, fit } => s.scroll(dy, fit, mut cmds)
+        .Enter { fit } => {
+            if s.missing || fit == 0 || s.naming is .Some(_) || s.held is .Some(_) { return .None }
+            if !s.visible(fit) {
+                s.away = false
+                s.first = s.top(fit)
+                return .None
             }
+            return s.take(s.chosen, mut cmds)
         }
-        .Move { by, fit } => {
-            let n = s.hits.len()
-            if n == 0 { return .None }
-            s.chosen = if by < 0 { s.chosen - std.num.min(s.chosen, 1) } else { std.num.min(s.chosen + 1, n - 1) }
-            if s.chosen < s.first { s.first = s.chosen }
-            if s.chosen >= s.first + fit { s.first = s.chosen + 1 - fit }
-        }
-        .Wheel { dy, fit } => {
-            s.wheel += dy
-            let most = s.hits.len() - std.num.min(s.hits.len(), fit)
-            while s.wheel >= ROW / 2.0 { s.first = std.num.min(s.first + 1, most); s.wheel -= ROW / 2.0 }
-            while s.wheel <= -ROW / 2.0 { s.first -= std.num.min(s.first, 1); s.wheel += ROW / 2.0 }
-            // Enter must open something that can be seen.
-            if s.hits.len() > 0 { s.chosen = std.num.clamp(s.chosen, s.first, std.num.min(s.first + fit, s.hits.len()) - 1) }
-        }
-        .Enter => return s.take(s.chosen, mut cmds)
         .Pick { at } => return s.take(at, mut cmds)
+        .Focus { id, at } => {
+            s.keys = id
+            s.held = .None
+            if at is .Some(index) { s.chosen = index; s.missing = false; s.away = false }
+        }
+        .Blur { id } => if s.keys == id { s.keys = ui.Id.none(); s.held = .None }
+        .Press { at, rect, chosen, first, missing, away } => {
+            // Blood focuses the row before delivering Down. A held pointer is not a new keyboard choice.
+            s.chosen = chosen
+            s.first = first
+            s.missing = missing
+            s.away = away
+            s.held = .Some(Press { at, rect })
+        }
+        .Release { at, rect, inside } => {
+            let .Some(p) = s.held else { return .None }
+            s.held = .None
+            if inside && p.at == at && p.rect == rect { return s.take(at, mut cmds) }
+            s.focus_query(mut cmds)
+        }
+        .Cancel => if s.held is .Some(_) { s.focus_query(mut cmds) }
         .Back => return .Some(.Back)
         .Rename => { s.naming = .Some(s.tag()); cmds.focus(s.name_id()) }
         .Name { text } => s.naming = .Some(text)
         .Give => if s.new_name() is .Some(new) {
             let old = s.tag()
             s.naming = .None
-            cmds.focus(s.field_id())
+            s.focus_query(mut cmds)
             return .Some(.Rename { old, new })
         }
-        .Leave => { s.naming = .None; cmds.focus(s.field_id()) }
+        .Leave => { s.naming = .None; s.focus_query(mut cmds) }
     }
     .None
 }
 
-priv fn State.read_again(mut s: State) -> Out {
+priv fn State.read_again(mut s: State, keep: bool, mut cmds: ui.Cmds<Msg>) -> Out {
     s.round += 1
     s.reading = true
-    s.gather()
+    if keep { s.refresh(mut cmds) } else { s.gather() }
     .Read { round: s.round }
 }
 
 /// Opens a result. A tag is searched for.
 priv fn State.take(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
-    if at >= s.hits.len() { return .None }
+    if at >= s.hits.len() || s.naming is .Some(_) { return .None }
+    s.chosen = at
+    s.missing = false
+    s.away = false
     let d = s.docs[s.hits[at]].clone()
     if !d.is_tag() { return .Some(.Open { address: d.address.clone(), line: line_of(d, words_of(s.query)) }) }
     s.query = d.title.clone()
     s.find()
-    cmds.focus(s.field_id())
+    s.focus_query(mut cmds)
     .None
 }
 
 /// Puts what is in memory beside what was read from the disk, the newest first, and searches again.
-priv fn State.gather(mut s: State) {
+fn State.gather(mut s: State) {
     s.docs = s.mine.clone()
     for d in s.read { if !s.newer.contains(d.address) { s.docs.push(d.clone()) } }
     s.docs.sort_by(|a, b| b.when.cmp(a.when))
@@ -206,8 +231,20 @@ priv fn State.find(mut s: State) {
     for ix in some { all.push(ix) }
     for ix in none { all.push(ix) }
     s.hits = all
+    s.occurrences = []
+    let counts = std.Map.new<str, u64>()
+    for ix in s.hits {
+        let address = s.docs[ix].address.clone()
+        let n = counts.lookup(address) ?? 0
+        s.occurrences.push(n)
+        counts.insert(address, n + 1)
+    }
     s.chosen = 0
     s.first = 0
+    s.wheel = 0.0
+    s.away = false
+    s.missing = false
+    s.held = .None
 }
 
 pub fn State.field_id(s: State) -> ui.Id { s.home.child("search").child("page").child("field").child("query") }
