@@ -1,0 +1,100 @@
+/// Looks for what does not work any more for everybody: an address that a main line answered before and does not now, and that a main line still
+/// calls (issue #92; `changes.md` on the branch `records`, section 4, "Red"). Only commits are read, never what lies in a folder, so a branch of an
+/// AI can neither make it appear nor hide it. callers.blood says what counts as gone and as asked.
+///
+/// The main line of each project is compared with itself a week ago, or further back when the program did not run for longer, or as long as
+/// something is broken. So a branch that is merged some days later and still has the old address is found too, and when all is mended nothing is left.
+/// Only the first main line of a project counts, `develop` before `main`; the lines of releases are not compared. Tests: broken_tests.blood.
+namespace calls
+
+/// In seconds [choice]. A longer one finds later merges and costs more: only when an address is gone in this time are all projects read.
+priv const BACK: i64 = 7 * 86_400
+
+pub fn watch(job: repo.Watch, env: Vec<str>, now: i64, local: |i64| -> Option<std.time.DateTime>) -> repo.Watched needs { std.sys.Fs, std.sys.Process } {
+    let mains = git.mains(env, job.folders, job.left_out, job.mains, local)
+    let since = std.Map.new<str, str>()
+    for store in job.since.keys() { since.insert(store.clone(), job.since.lookup(store) ?? "") }
+    let today = git.moment(now, local)
+    if are_same(mains, job.mains) { return repo.Watched { since, mains, broken: [b.clone() for b in job.broken], now: today } }
+    let broken: Vec<repo.Broken> = []
+    for m in mains {
+        let store = m.project.store.clone()
+        let week = commit_before(env, m, now - BACK)
+        // A commit that nobody can compare with any more, because somebody wrote the history anew, is forgotten.
+        let base = common(env, m, since.lookup(store) ?? "")
+        if base == "" { base = week.clone() }
+        if base == "" { let _ = since.remove(store); continue }
+        let found: Option<Vec<repo.Broken>> = try { .Some(broken_by(m, mains, env, base, local)?) } catch { repo.Error { .. } => .None }
+        match move found {
+            .Some(some) => {
+                since.insert(store, if some.len() == 0 && week != "" { week } else { base })
+                for b in some { broken.push(b.clone()) }
+            }
+            // Nobody could look, so what was known stays.
+            .None => for b in job.broken { if b.store == store { broken.push(b.clone()) } }
+        }
+    }
+    repo.Watched { since, mains, broken, now: today }
+}
+
+priv fn are_same(a: Vec<repo.Main>, b: Vec<repo.Main>) -> bool {
+    if a.len() != b.len() { return false }
+    for ix in 0..a.len() { if a[ix].project.store != b[ix].project.store || a[ix].sha != b[ix].sha || a[ix].fetched_at != b[ix].fetched_at || a[ix].fetched != b[ix].fetched { return false } }
+    true
+}
+
+/// The last commit on a main line before this time. "" when it is younger, or when its history was not fetched so far back.
+priv fn commit_before(env: Vec<str>, m: repo.Main, at: i64) -> str needs { std.sys.Process } {
+    try { git.run(env, m.project.path, ["rev-list", "-1", "--first-parent", "--before=@${at} +0000", m.sha.clone()], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" }
+}
+
+priv fn common(env: Vec<str>, m: repo.Main, base: str) -> str needs { std.sys.Process } {
+    if base == "" { return "" }
+    try { git.run(env, m.project.path, ["merge-base", base.clone(), m.sha.clone()], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" }
+}
+
+/// A commit on the main line that took an address away, with its time in seconds.
+priv struct Taking { sha: str, at: i64 }
+
+/// What the main line `m` took away since `base` and some main line still asks for, for each commit that did it.
+priv fn broken_by(m: repo.Main, mains: Vec<repo.Main>, env: Vec<str>, base: str, local: |i64| -> Option<std.time.DateTime>) -> Vec<repo.Broken> needs { std.sys.Process } fails { repo.Error } {
+    let all: Vec<repo.Broken> = []
+    if base == m.sha { return all }
+    let path = m.project.path.clone()
+    let (gone, names) = gone_between(env, path, base, m.sha, touched_between(env, path, base, m.sha)?)?
+    if gone.len() == 0 { return all }
+    let words = words_in(gone)
+    let sources: Vec<Source> = []
+    for x in mains { sources.push(source_at(env, x.project, x.sha, if x.project.path == path { [] } else { words })?) }
+    let known = std.Map.new<str, Taking>()
+    for c in still_asked(sources, path, gone) {
+        let asks = mains[mains.find_index(|x| x.project.name == c.project) ?? continue]
+        for address in c.addresses {
+            let a = gone[gone.find_index(|g| "/${front_of(g, g.words.len())}" == address) ?? continue]
+            if known.lookup(address) is .None { known.insert(address.clone(), taking_of(env, m, base, names[a.file], known_word(a))?) }
+            let .Some(by) = known.lookup(address) else { continue }
+            // Its own calls are as new as the line itself. Another project can be mended on the server since it was fetched.
+            let sure = asks.project.path == path || asks.fetched == repo.Fetch.NoServer || asks.fetched_at > by.at
+            let as_of: Option<repo.Fetch> = if sure { .None } else { .Some(asks.fetched) }
+            let ix = all.find_index(|b| b.sha == by.sha && b.as_of == as_of) ?? all.len()
+            if ix == all.len() { all.push(repo.Broken { store: m.project.store.clone(), name: m.project.name.clone(), sha: by.sha.clone(), when: git.moment(by.at, local), callers: [], as_of }) }
+            let own = all[ix].callers.find_index(|x| x.project == c.project && x.file == c.file) ?? all[ix].callers.len()
+            if own == all[ix].callers.len() { all[ix].callers.push(repo.Caller { project: c.project.clone(), file: c.file.clone() }) }
+            all[ix].callers[own].addresses.push(address.clone())
+        }
+    }
+    // What is sure comes first, for a place that has room for one.
+    let some = [b.clone() for b in all if b.as_of is .None]
+    for b in all { if b.as_of is .Some(_) { some.push(b.clone()) } }
+    some
+}
+
+/// The last change on the main line after which this word stands more or less often in the file (`git help log`, "-S"). When it is only a
+/// constant from another file that changed, the end of the line has to do. `-s`: `--diff-merges` alone prints the whole change behind the time.
+priv fn taking_of(env: Vec<str>, m: repo.Main, base: str, file: str, word: str) -> Taking needs { std.sys.Process } fails { repo.Error } {
+    let form = "--format=%H %ct"
+    let found = git.run(env, m.project.path, ["log", "-1", "-s", "--first-parent", "--diff-merges=first-parent", "--no-renames", "-S${word}", form.clone(), "${base}..${m.sha}", "--", file.clone()], 0)?.0.trim().clone()
+    if found == "" { found = git.run(env, m.project.path, ["log", "-1", form, m.sha.clone()], 0)?.0.trim().clone() }
+    let cut = found.find(" ") ?? found.len
+    Taking { sha: found[0..cut].clone(), at: repo.to_number(found[cut..found.len].trim()).to_i64() }
+}
