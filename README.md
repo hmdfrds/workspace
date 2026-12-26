@@ -135,6 +135,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   on this computer that would do the same says so before it is merged. It is read from the text: the endpoints of Spring, and what
   TypeScript and Feign clients ask for. An address that is put together only while the program runs is not seen, so silence proves nothing. Compared is the first main
   line of each project (`develop`, else `main`), not the lines of releases.
+- **Conflicts with main**: an opened branch that cannot be merged as it is names the files in which its line has something else by now, before anybody tries the
+  merge. It is asked each time the branch is opened, with a trial merge of git 2.38 or newer that writes nothing into the project. Nothing is
+  said when it fits, when git is older, or when the project names filters or merge programs of its own, for those would be started.
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
   off tests is marked in Changes, "to read" above it goes from one to the next, and it says why, with the lines that prove it, when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. A test that comes switched off in a new file marks nothing, for no check was lost; the opened change has it. With nothing to read there is no such button, and an opened change says that the rules found nothing.
