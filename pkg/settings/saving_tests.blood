@@ -1,0 +1,235 @@
+/// The live choice, the last read of settings.json and the next start (#248).
+namespace settings
+
+priv fn start_at(folder: str) -> State needs { std.sys.Fs } {
+    let s = State { folder: folder.clone() }
+    s.refresh()
+    s
+}
+
+priv fn State.receive(mut s: State, move msg: Msg) {
+    let _ = s.on(move msg, mut ui.Cmds.new<Msg>())
+}
+
+priv fn State.confirmed(s: State, expected: str) -> bool {
+    s.saving is .Confirmed && s.theme == expected && s.saved is .Name(name) && name == expected && s.theme_problem == ""
+}
+
+test "a first theme can be saved with no file or no theme key, but a deleted file stays deleted" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        for keyless in [false, true] {
+            if keyless { std.sys.Fs.write(path, std.bytes.of_str(r#"{"mine":17}"#))? }
+            let s = start_at(dir.path())
+            assert s.saving is .Idle && s.theme == "Dark" && !s.can_use_saved()
+            assert if keyless { s.saved is .NoKey } else { s.saved is .NoFile }
+            s.receive(.Theme { name: "Light" })
+            assert s.saving is .Pending && s.theme == "Light" && s.colors() == look.LIGHT.palette()
+            assert std.sys.Fs.exists(path)? == keyless
+            assert s.work() && s.confirmed("Light") && !s.work()
+            assert start_at(dir.path()).confirmed("Light")
+            if keyless { assert std.sys.Fs.read_text(path)?.contains("\"mine\": 17") }
+            s.receive(.Theme { name: "Dark" })
+            std.sys.Fs.remove(path)?
+            assert s.work() && s.saving is .Unsaved && s.theme_conflict && s.saved is .NoFile
+            s.receive(.RetryTheme)
+            let _ = s.work()
+            assert !std.sys.Fs.exists(path)? && !s.can_use_saved() && s.theme == "Dark"
+        }
+    }
+}
+
+test "an absent theme differs from explicit Dark, even for the first save" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"mine":17}"#))?
+        let s = start_at(dir.path())
+        s.receive(.Theme { name: "Light" })
+        let explicit = r#"{"theme":"Dark","mine":23}"#
+        std.sys.Fs.write(path, std.bytes.of_str(explicit))?
+        assert s.work() && s.theme_conflict && s.theme == "Light" && std.sys.Fs.read_text(path)? == explicit
+        // The file changes again after the replacement is requested but before it runs.
+        let expected = s.saved.clone()
+        s.receive(.SaveInstead { name: "Light", expected })
+        let latest = r#"{"mine":29,"projects":["shop"]}"#
+        std.sys.Fs.write(path, std.bytes.of_str(latest))?
+        assert s.work() && s.theme_conflict && s.saved is .NoKey && std.sys.Fs.read_text(path)? == latest
+        assert !s.can_use_saved() && s.folders == ["shop"]
+    }
+}
+
+test "a blocked settings folder leaves the live theme unsaved until Retry" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = "${dir.path()}/workspace"
+        let s = start_at(folder)
+        s.receive(.Theme { name: "Light" })
+        std.sys.Fs.write(folder, std.bytes.of_str("blocked"))?
+        assert s.work() && !s.work() && s.saving is .Unsaved && s.theme_problem != ""
+        assert s.colors() == look.LIGHT.palette() && std.sys.Fs.read_text(folder)? == "blocked"
+        std.sys.Fs.remove(folder)?
+        s.refresh()
+        assert s.saved is .NoFile && s.saving is .Unsaved && !s.can_use_saved()
+        s.receive(.RetryTheme)
+        assert s.work() && s.confirmed("Light") && start_at(folder).confirmed("Light")
+    }
+}
+
+test "a second settings writer leaves an unsaved choice and a newer click supersedes Use saved" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        let raw = r#"{"theme":"Dark","mine":17}"#
+        std.sys.Fs.write(path, std.bytes.of_str(raw))?
+        let s = start_at(dir.path())
+        let lock = std.sys.Fs.open("${dir.path()}/.workspace-settings.lock", .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+        s.receive(.Theme { name: "Light" })
+        assert s.work() && s.saving is .Unsaved && s.theme == "Light" && s.can_use_saved()
+        assert s.theme_problem != "" && std.sys.Fs.read_text(path)? == raw
+        s.receive(.UseSaved { name: "Dark" })
+        s.receive(.Theme { name: "Light" })
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"theme":"Dark","mine":23}"#))?
+        std.sys.Fs.lock(lock, .Unlock)?
+        assert s.work() && !s.work() && s.confirmed("Light")
+        let again = start_at(dir.path())
+        assert again.confirmed("Light") && again.file.contains("\"mine\": 23")
+    }
+}
+
+// Optional Windows check. The runner holds this exact disposable file with read sharing only.
+test "a held settings file refuses replacement and Use saved works without a write" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let folder = std.sys.Env.var("WORKSPACE_TEST_HELD_SETTINGS") ?? ""
+        if folder == "" { return }
+        let path = "${folder}/settings.json"
+        let raw = r#"{"theme":"Dark","mine":17}"#
+        assert std.sys.Fs.read_text(path)? == raw
+        let s = start_at(folder)
+        s.receive(.Theme { name: "Light" })
+        assert s.work() && s.saving is .Unsaved && s.theme_problem != "" && s.can_use_saved()
+        s.refresh()
+        assert s.theme == "Light" && start_at(folder).confirmed("Dark")
+        s.receive(.RetryTheme)
+        assert s.work() && s.saving is .Unsaved && s.theme == "Light" && !s.theme_conflict
+        s.receive(.UseSaved { name: "Dark" })
+        assert s.work() && s.confirmed("Dark") && std.sys.Fs.read_text(path)? == raw
+    }
+}
+
+test "invalid settings never confirm a theme or get overwritten by recovery" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        for bad in ["", "{", "[]", r#"{"theme":3}"#, r#"{"theme":null}"#, r#"{"theme":"Dark","theme":"Light"}"#] {
+            std.sys.Fs.write(path, std.bytes.of_str(r#"{"theme":"Dark"}"#))?
+            let s = start_at(dir.path())
+            s.receive(.Theme { name: "Light" })
+            std.sys.Fs.write(path, std.bytes.of_str(bad))?
+            assert s.work() && s.saving is .Unsaved && s.saved is .Unknown && !s.can_use_saved()
+            for m in [Msg.RetryTheme, .UseSaved { name: "Dark" }] {
+                s.receive(m.clone())
+                let _ = s.work()
+                assert s.saving is .Unsaved && s.theme == "Light" && std.sys.Fs.read_text(path)? == bad
+            }
+        }
+    }
+}
+
+test "Seen leaves a failed theme alone and Retry merges later edits before a restart" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        let raw = r#"{"theme":"Dark","mine":17}"#
+        std.sys.Fs.write(path, std.bytes.of_str(raw))?
+        let s = start_at(dir.path())
+        s.receive(.Theme { name: "Light" })
+        std.sys.Fs.write(path, std.bytes.of_str("{"))?
+        assert s.work() && s.saving is .Unsaved
+        std.sys.Fs.write(path, std.bytes.of_str(raw))?
+        s.receive(.Seen { looked: repo.Seen { at: 42 }, shown: repo.Seen { at: 67 } })
+        assert s.work() && s.saving is .Unsaved && s.theme_problem != "" && s.can_use_saved()
+        assert s.theme == "Light" && s.colors() == look.LIGHT.palette() && start_at(dir.path()).confirmed("Dark")
+        s.receive(.RetryTheme)
+        let changed = std.sys.Fs.read_text(path)?.replace("\"mine\": 17", "\"mine\": 23, \"projects\": [\"shop\"]")
+        std.sys.Fs.write(path, std.bytes.of_str(changed))?
+        assert s.work() && s.confirmed("Light")
+        let again = start_at(dir.path())
+        assert again.confirmed("Light") && again.looked.at == 42 && again.shown.at == 67
+        assert again.folders == ["shop"] && again.file.contains("\"mine\": 23")
+    }
+}
+
+test "a different saved theme stops Retry and stale recovery buttons cannot replace a newer edit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.make_dir_all("${dir.path()}/Themes")?
+        std.sys.Fs.write("${dir.path()}/Themes/Paper.json", std.bytes.of_str(r#"{"base":"light"}"#))?
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"theme":"Dark"}"#))?
+        let s = start_at(dir.path())
+        let other = start_at(dir.path())
+        s.receive(.Theme { name: "Light" })
+        std.sys.Fs.write(path, std.bytes.of_str("{"))?
+        assert s.work() && s.saving is .Unsaved
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"theme":"Dark","mine":29}"#))?
+        s.refresh()
+        s.receive(.RetryTheme)
+        other.receive(.Theme { name: "Paper" })
+        assert other.work() && other.confirmed("Paper")
+        let paper = std.sys.Fs.read_text(path)?
+        assert s.work() && s.theme_conflict && s.saving is .Unsaved && s.theme == "Light"
+        assert s.saved is .Name(name) && name == "Paper" && std.sys.Fs.read_text(path)? == paper
+        s.receive(.RetryTheme)
+        let _ = s.work()
+        assert s.theme_conflict && std.sys.Fs.read_text(path)? == paper
+        s.receive(.Theme { name: "Light" })
+        assert !s.work() && s.theme_conflict && std.sys.Fs.read_text(path)? == paper
+        let expected = s.saved.clone()
+        s.receive(.UseSaved { name: "Paper" })
+        let changed = r#"{"theme":"Dark","mine":31}"#
+        std.sys.Fs.write(path, std.bytes.of_str(changed))?
+        assert s.work() && s.theme == "Light" && s.saving is .Unsaved
+        s.receive(.SaveInstead { name: "Light", expected })
+        let _ = s.work()
+        assert s.saving is .Unsaved && std.sys.Fs.read_text(path)? == changed
+        s.receive(.UseSaved { name: "Dark" })
+        assert s.work() && s.confirmed("Dark") && std.sys.Fs.read_text(path)? == changed
+    }
+}
+
+test "rapid theme choices keep the last request and every unrelated queued edit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"theme":"Dark","mine":17}"#))?
+        let s = start_at(dir.path())
+        s.receive(.Theme { name: "Light" })
+        s.receive(.EndedLine { name: "shop-1", shown: true })
+        s.receive(.Theme { name: "Dark" })
+        s.receive(.Seen { looked: repo.Seen { at: 42 }, shown: repo.Seen {} })
+        s.receive(.Theme { name: "Light" })
+        s.receive(.Theme { name: "Light" })
+        // An obsolete edit out of order is not a new choice.
+        s.wants.push(.Theme { name: "Dark" })
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"theme":"Dark","mine":23}"#))?
+        s.refresh()
+        assert s.saving is .Pending && s.theme == "Light" && s.colors() == look.LIGHT.palette()
+        assert s.work() && s.confirmed("Light") && !s.work()
+        let again = start_at(dir.path())
+        assert again.confirmed("Light") && again.looked.at == 42 && again.ended_lines == ["shop-1"]
+        assert again.file.contains("\"mine\": 23")
+        assert [e.name.clone() for e in std.sys.Fs.list(dir.path())?] == [".workspace-settings.lock", "settings.json"]
+    }
+}
