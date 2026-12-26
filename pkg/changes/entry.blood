@@ -1,5 +1,5 @@
 /// Draws the opened entry: where it is, what its commit says (says.blood), what the rules found in it (must.blood), its commits, what its charts make (charts.blood), its files by folder, and the changed lines of one
-/// file; and says what the keys and the wheel mean in it. Tests: changes_tests.blood.
+/// file; and says what the keys and the wheel mean in it. Tests: changes_tests.blood, focus_tests.blood.
 namespace changes
 
 /// One line of the opened entry. The numbers are places in `State.opened` and in what it holds.
@@ -122,18 +122,21 @@ priv fn State.is_known(c: State) -> bool { c.opened.any(|p| p.entry.sha != "") }
 priv fn State.can_ask(c: State) -> bool { c.is_known() && !c.opened.any(|p| p.round != 0 && !p.ready) }
 
 /// `ready`: the chat is connected, so the AI can be asked.
-priv fn opened(mut v: ui.View<Msg>, c: State, room: ui.Rect, ready: bool) needs { look.Theme } {
+priv fn opened(mut v: ui.View<Msg>, c: State, room: ui.Rect, ready: bool, focus: bool = false) needs { look.Theme } {
     let main = c.newest()
     let who: Vec<str> = []
     let projects: Vec<str> = []
     for p in c.opened { for name in p.entry.who { if !who.contains(name) { who.push(name.clone()) } }; if !projects.contains(p.name) { projects.push(p.name.clone()) } }
     v.row("bar", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-        let back = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(look.active()) })
+        let back = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(look.active()), focus_for: v.scope_id().child("back") })
         v.row("back", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: back }) { mut v =>
             v.on_click(.Back)
             look.icon(mut v, "i", "chevron.left", 12.0, look.soft())
-            look.say(mut v, "t", "Changes", look.SMALL, ui.FACE_REGULAR, look.soft())
+            let destination = if !focus { "Changes" } else if !c.pictured() { "Back to comparison" } else if c.aside { "Back to branches" } else { "Back to timeline" }
+            look.say(mut v, "t", destination, look.SMALL, ui.FACE_REGULAR, look.soft())
+            if focus && room.w >= 640.0 { look.say(mut v, "key", "Esc", look.TINY, ui.FACE_REGULAR, look.quiet()) }
         }
+        v.on_input() { move _e => .Pass }
         v.space()
         if c.newer() is .Some(_) || c.went_on() { look.button(mut v, "newer", "Changed since, read again", true, .Newer); v.spacer("gap2", .Fixed(8.0), .Fixed(1.0)) }
         if ready && c.can_ask() { look.button(mut v, "ask", "Ask", false, .Ask) }
@@ -170,7 +173,7 @@ priv fn opened(mut v: ui.View<Msg>, c: State, room: ui.Rect, ready: bool) needs 
     let all = c.layout(wide)
     let tall = std.num.max(room.h - 48.0 - head, 48.0)
     let high = if all.len() == 0 { 0.0 } else { all[all.len() - 1].y + all[all.len() - 1].h + 24.0 }
-    let top = std.num.clamp(c.down, 0.0, std.num.max(high - tall, 0.0))
+    let top = std.num.clamp(c.after_resize(all, wide, tall), 0.0, std.num.max(high - tall, 0.0))
     v.col("list", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
         if all.len() > 0 {
             let from = line_at(all, top)
@@ -282,33 +285,54 @@ priv fn happened(mut v: ui.View<Msg>, what: repo.Happened, old: str) needs { loo
 
 priv fn can_choose(line: Line) -> bool { line is .File { .. } || line is .Files { .. } || line is .Commits { .. } || line is .Words { .. } || line is .Proof { .. } || line is .Caller { .. } || line is .Object { .. } }
 
-priv fn scroll(c: State, to: f32, most: f32, wide: u64) -> ui.Reply<Msg> { .Send(.Spot { at: c.spot, top: std.num.clamp(to, 0.0, most), wide }) }
+/// An arrow chooses a line. For a wheel or a page key remember the first line in sight instead.
+/// Use the rows already laid out for this frame. A gap has no identity, so keep the line after it.
+priv fn scroll(all: Vec<Placed>, at: Line, to: f32, most: f32, wide: u64, chosen: Option<u64> = .None) -> ui.Reply<Msg> {
+    let top = std.num.clamp(to, 0.0, most)
+    let ix = chosen ?? line_at(all, top)
+    while ix < all.len() && all[ix].line is .Space { ix += 1 }
+    let place: Option<(Line, f32)> = if ix < all.len() { .Some((all[ix].line, all[ix].y - top)) } else { .None }
+    .Send(.Spot { at, top, wide, place })
+}
+
+/// A change of width can rewrap every line above the one being read. Follow its source column.
+fn State.after_resize(c: State, all: Vec<Placed>, wide: u64, tall: f32) -> f32 {
+    if wide == c.wide { return c.down }
+    let .Some(place) = c.place else { return c.down }
+    let line: Line = match place.0 {
+        .Code { line, row } => .Code { line, row: row * c.wide / wide }
+        .Said { part, row } if part < c.opened.len() => .Said { part, row: said_row(c.opened[part].told, row, c.wide, wide) }
+        _ => place.0
+    }
+    let .Some(ix) = all.find_index(|x| x.line == line) else { return c.down }
+    all[ix].y - std.num.min(place.1, std.num.max(tall - all[ix].h, 0.0))
+}
 
 /// Down goes to the next file. While that one is below the window, it scrolls instead, so nothing is jumped over.
 priv fn entry_key(c: State, all: Vec<Placed>, top: f32, tall: f32, high: f32, wide: u64, ready: bool, e: ui.InputEvent) -> ui.Reply<Msg> {
     let most = std.num.max(high - tall, 0.0)
     match e.kind {
-        .Wheel { dx: _, dy, precise: _ } => scroll(c, top + dy, most, wide)
+        .Wheel { dx: _, dy, precise: _ } => scroll(all, c.spot, top + dy, most, wide)
         .Key { key, repeat: _ } => match key {
-            .PageDown | .Space => scroll(c, top + tall - 40.0, most, wide)
-            .PageUp => scroll(c, top - tall + 40.0, most, wide)
-            .Home => scroll(c, 0.0, most, wide)
-            .End => scroll(c, most, most, wide)
+            .PageDown | .Space => scroll(all, c.spot, top + tall - 40.0, most, wide)
+            .PageUp => scroll(all, c.spot, top - tall + 40.0, most, wide)
+            .Home => scroll(all, c.spot, 0.0, most, wide)
+            .End => scroll(all, c.spot, most, most, wide)
             .Down | .Up => {
                 let down = key is .Down
                 // One past the place, so that "before the first" is a number too.
                 let next = if all.find_index(|x| x.line == c.spot) is .Some(ix) { ix + 1 } else { 0 }
                 loop {
-                    if down && next >= all.len() || !down && next <= 1 { return scroll(c, if down { top + 60.0 } else { 0.0 }, most, wide) }
+                    if down && next >= all.len() || !down && next <= 1 { return scroll(all, c.spot, if down { top + 60.0 } else { 0.0 }, most, wide) }
                     next = if down { next + 1 } else { next - 1 }
                     if can_choose(all[next - 1].line) { break }
                 }
                 let to = next - 1
                 let x = all[to]
-                if down && x.y + x.h > top + tall + 60.0 { return scroll(c, top + 60.0, most, wide) }
-                if !down && x.y < top - 60.0 { return scroll(c, top - 60.0, most, wide) }
+                if down && x.y + x.h > top + tall + 60.0 { return scroll(all, c.spot, top + 60.0, most, wide) }
+                if !down && x.y < top - 60.0 { return scroll(all, c.spot, top - 60.0, most, wide) }
                 let goal = if x.y < top { x.y } else if x.y + x.h > top + tall { x.y + x.h - tall } else { top }
-                .Send(.Spot { at: x.line, top: std.num.clamp(goal, 0.0, most), wide })
+                scroll(all, x.line, goal, most, wide, .Some(to))
             }
             .Enter if e.mods.cmd => if ready && c.can_ask() { .Send(.Ask) } else { .Pass }
             .Char { ch } if ch == 'c' && e.mods.cmd => .Send(.CopyLink)
