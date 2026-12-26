@@ -11,12 +11,13 @@ Use Blood 0.0.21 from the repository root with `WORKSPACE_LIVE` unset. Save comm
 | Check | How to repeat it |
 | --- | --- |
 | [Desk](../pkg/desk/desk.blood) | Use the first command below for simulated input and outline text. The [twelve scenes](../app/theme_tests.blood) switch colors directly. [Settings](../app/settings_choice_tests.blood) clicks each visible row, saves and reloads from a temporary folder. Include [interrupted reviews and failed saves](../app/interruption_tests.blood). |
-| Windows offscreen | The second command samples [Allow once](../app/native_palette_tests.blood) and checks [caret positions](../app/caret_tests.blood). These tests return early without the native flag. Check the printed measurements before recording a pass. |
+| Windows offscreen | The second command samples [Allow once](../app/native_palette_tests.blood) and checks [caret positions](../app/caret_tests.blood). The first command can include a test that returns early without the native flag. Count the ten printed Allow once measurements from the second command and inspect the caret results. |
 | Live window | Record physical input, monitor, Windows settings and outcome. Mark skipped or unseen cases **unchecked**. |
 
-Run in a fresh PowerShell session. The Windows checks use offscreen surfaces at 1× and 2×.
+Run in a fresh PowerShell session. The Windows checks use offscreen surfaces at 1× and 2×. Physical input and display scaling need a separate run.
 
 ```powershell
+$env:WORKSPACE_LIVE = $null
 $env:BLOOD_NO_VERDICT_CACHE = '1'
 $env:WORKSPACE_NATIVE = $null
 blood test app -k "a theme keeps" -k "a theme preserves" -k "a theme that cannot be saved" --show-output --engine native --timeout=180
