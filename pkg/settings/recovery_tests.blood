@@ -6,8 +6,6 @@ priv fn redraw(mut d: desk.Desk<Table, Msg>) {
     d.show()
 }
 
-priv fn buttons(page: ui.Id) -> ui.Id { page.child("recovery").child("actions") }
-
 test "Retry and Use saved stay in reach when another page hides both theme rows" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         for retry in [true, false] {
@@ -24,17 +22,17 @@ test "Retry and Use saved stay in reach when another page hides both theme rows"
             d.give(.Resize { width: 380.0, height: 540.0 })
             let page = d.s.s.page_id()
             let rows = page.child("themes")
-            let actions = buttons(page)
             d.give(.Activate { id: rows.child("Light").child("choose") })
             assert d.s.s.saving is .Pending && d.words().contains("Using Light. Saving")
             std.sys.Fs.write(path, std.bytes.of_str("{"))?
             assert d.s.s.work()
             redraw(mut d)
             assert d.words().contains("Couldn’t save Light") && d.words().contains("unknown")
-            assert d.at(actions.child("restore")).h == 0.0
+            assert d.at(d.s.s.recovery_id().child("restore")).h == 0.0
             std.sys.Fs.write(path, std.bytes.of_str(raw))?
             d.s.s.refresh()
             redraw(mut d)
+            let actions = d.s.s.recovery_id()
             assert d.at(rows.child("Dark").child("marks").child("saved")).w > 0.0
             assert d.at(rows.child("Light").child("marks").child("active")).w > 0.0
             d.give(.Activate { id: page.child("pages").child("next") })
@@ -77,7 +75,7 @@ test "a change elsewhere needs a separate click to replace the saved theme" {
         std.sys.Fs.write(path, std.bytes.of_str(external))?
         assert d.s.s.work()
         redraw(mut d)
-        let actions = buttons(d.s.s.page_id())
+        let actions = d.s.s.recovery_id()
         assert d.words().contains("Theme changed elsewhere") && d.words().contains("Save Light instead")
         assert d.at(actions.child("retry")).h == 0.0 && d.at(actions.child("restore")).h > 0.0
         d.give(.Activate { id: actions.child("retry") })
@@ -91,6 +89,50 @@ test "a change elsewhere needs a separate click to replace the saved theme" {
         assert d.s.s.saving is .Confirmed && d.words().contains("Using Light. Saved.")
         let text = std.sys.Fs.read_text(path)?
         assert text.contains("\"theme\": \"Light\"") && text.contains("\"mine\": 23")
+    }
+}
+
+test "a held recovery action cannot accept a different saved choice on release" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.make_dir_all("${dir.path()}/Themes")?
+        for name in ["Paper", "Slate"] { std.sys.Fs.write("${dir.path()}/Themes/${name}.json", std.bytes.of_str("{}"))? }
+        for key in ["replace", "restore", "retry", "missing", "unrelated"] {
+            let dark = r#"{"theme":"Dark"}"#
+            std.sys.Fs.write(path, std.bytes.of_str(dark))?
+            let d = open()
+            d.s.s.folder = dir.path().clone()
+            d.s.s.refresh()
+            d.send(.Theme { name: "Light" })
+            if key == "missing" { std.sys.Fs.remove(path)? }
+            else { std.sys.Fs.write(path, std.bytes.of_str(if key == "retry" { "{" } else { r#"{"theme":"Paper"}"# }))? }
+            assert d.s.s.work() && d.s.s.saving is .Unsaved
+            redraw(mut d)
+            let action = if key == "restore" || key == "retry" { key.clone() } else { "replace" }
+            let before = d.s.s.recovery_id().child(action)
+            let box = d.at(before)
+            assert box.w > 0.0 && box.h > 0.0
+            let (x, y) = (box.x + 8.0, box.y + 8.0)
+            d.give(.Down { x, y })
+            let latest = if key == "retry" { dark.clone() }
+                else if key == "missing" { r#"{"mine":23}"# }
+                else if key == "unrelated" { r#"{"theme":"Paper","mine":23}"# }
+                else { r#"{"theme":"Slate","mine":23}"# }
+            std.sys.Fs.write(path, std.bytes.of_str(latest))?
+            d.s.s.refresh()
+            redraw(mut d)
+            let after = d.s.s.recovery_id().child(action)
+            assert d.at(after) == box && (after == before) == (key == "unrelated")
+            d.give(.Up { x, y })
+            if key == "unrelated" {
+                assert d.s.s.work() && d.s.s.saving is .Confirmed && d.s.s.file.contains("\"mine\": 23")
+            } else {
+                assert !d.s.s.work() && d.s.s.saving is .Unsaved && d.s.s.theme == "Light"
+                assert std.sys.Fs.read_text(path)? == latest
+            }
+        }
     }
 }
 
@@ -113,7 +155,7 @@ test "Use saved rechecks a theme that disappeared after the button was drawn" {
         std.sys.Fs.write(path, std.bytes.of_str(raw))?
         d.s.s.refresh()
         redraw(mut d)
-        let actions = buttons(d.s.s.page_id())
+        let actions = d.s.s.recovery_id()
         assert d.at(actions.child("restore")).w > 0.0
         d.give(.Activate { id: actions.child("restore") })
         std.sys.Fs.remove(file)?
@@ -157,9 +199,15 @@ test "Preview changes one sample, and Escape or file removal ends it without sav
         d.give(.Activate { id: preview })
         d.give(.Activate { id: panel.child("actions").child("next") })
         assert d.s.s.preview == "Paper"
+        // A held Hide preview must not open a fresh sample when this one goes away.
+        let hide = d.at(page.child("h0").child("hide"))
+        let (x, y) = (hide.x + hide.w - 8.0, hide.y + 8.0)
+        d.give(.Down { x, y })
         std.sys.Fs.remove(file)?
         d.s.s.refresh()
         redraw(mut d)
+        assert x > d.at(preview).x && x < d.at(preview).right()
+        d.give(.Up { x, y })
         assert d.s.s.preview == "" && d.at(sample).h == 0.0 && d.s.s.preview_note != ""
         assert d.s.s.typed == "shop" && d.s.s.theme == "Dark" && !d.s.s.work()
         assert !std.sys.Fs.exists("${dir.path()}/settings.json")?
