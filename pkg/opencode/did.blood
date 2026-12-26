@@ -1,0 +1,89 @@
+/// What a command can have done to the files of a project, told from its words: nothing, something, or nobody knows. For the tests of a commit
+/// (`git.proved_by`), which count only when nothing was changed after them. Where it is wrong, it has to be on the careful side: a program that is
+/// not named here counts as one that perhaps writes. The decision: issue #284. Tests: did_tests.blood.
+namespace opencode
+
+/// They only show something, unless what they print goes into a file.
+priv const LOOKERS: [str; 45] = ["pwd", "date", "test", "[", "export", "cat", "echo", "printf", "grep", "egrep", "rg", "tail", "head", "less", "more", "ls", "dir", "tree", "cd", "pushd", "popd", "set-location", "sort", "uniq", "wc", "cut", "tr", "jq", "diff", "type", "which", "findstr", "get-content", "get-childitem", "select-string", "for", "while", "done", "if", "fi", "true", "false", "sleep", "gh", "mkdir"]
+/// These write their words into a file when they are told to, and there is no other way to mean it.
+priv const PRINTERS: [str; 3] = ["cat", "echo", "printf"]
+
+/// Orders to git that leave the files as they are, or only write into git's own folder.
+priv const GIT_LOOKS: [str; 30] = ["status", "diff", "log", "show", "add", "commit", "push", "fetch", "branch", "tag", "remote", "rev-parse", "rev-list", "ls-files", "ls-tree", "ls-remote", "blame", "describe", "config", "cat-file", "shortlog", "for-each-ref", "reflog", "merge-base", "merge-tree", "check-ignore", "symbolic-ref", "grep", "worktree", "name-rev"]
+priv const GIT_WRITES: [str; 14] = ["checkout", "switch", "restore", "reset", "stash", "merge", "rebase", "cherry-pick", "revert", "am", "apply", "pull", "clean", "rm"]
+
+/// All of a command, and what stands in it behind its tests.
+fn does_of(command: str) -> (repo.Does, repo.Does) {
+    let parts = parts_of(without_texts(command))
+    let test_at = parts.find_index(|p| p.names_test()) ?? 0
+    let (all, then) = (repo.Does.Nothing, repo.Does.Nothing)
+    for ix in 0..parts.len() {
+        let one = parts[ix].does()
+        all = worse(all, one)
+        if ix > test_at { then = worse(then, one) }
+    }
+    (all, then)
+}
+
+priv fn worse(a: repo.Does, b: repo.Does) -> repo.Does {
+    if a == repo.Does.Writes || b == repo.Does.Writes { .Writes } else if a == repo.Does.Perhaps || b == repo.Does.Perhaps { .Perhaps } else { .Nothing }
+}
+
+priv fn Piece.does(p: Piece) -> repo.Does {
+    // What tests leave behind are reports, and no part of a commit.
+    if p.names_test() { return .Nothing }
+    let program = p.program()
+    let rest = p.words[p.place() + 1..p.words.len()]
+    if program == "git" { return git_does([bare(w) for w in rest]) }
+    if program == "tee" || program == "rm" || program == "mv" || program == "cp" { return if rest.all(|w| w.starts_with("-") || is_aside(w)) { .Nothing } else { .Writes } }
+    if program == "sed" && rest.any(|w| w.starts_with("-i") || w.starts_with("--in-place")) { return .Writes }
+    let out = p.writes_out()
+    if out && PRINTERS.any(|x| x == program) { return .Writes }
+    // A script of awk can write, but hardly any does; `find` deletes or starts others only with these.
+    let looks = LOOKERS.any(|x| x == program) || program == "sed" || program == "awk" || program == "find" && !rest.any(|w| w == "-delete" || w.starts_with("-exec") || w.starts_with("-ok"))
+    if looks && !out { .Nothing } else { .Perhaps }
+}
+
+/// Whether what it prints goes into a file: `> a.txt`, but not `2>&1`, and not a ">" in quotes.
+priv fn Piece.writes_out(p: Piece) -> bool {
+    for ix in 0..p.words.len() {
+        let w = p.words[ix]
+        let at = w.find(">") ?? continue
+        if (w.find("\"") ?? at) < at || (w.find("'") ?? at) < at { continue }
+        let near = w[at..w.len].replace(">", "").replace("|", "")
+        if !is_aside(if near == "" && ix + 1 < p.words.len() { p.words[ix + 1].clone() } else { near }) { return true }
+    }
+    false
+}
+
+/// No file of a project: nowhere, another output, a log, or something for a moment.
+priv fn is_aside(to: str) -> bool {
+    let name = bare(to).lower()
+    name.starts_with("&") || name.starts_with("/dev/") || name.starts_with("/tmp/") || name == "nul" || name == "$$null" || name.ends_with(".log")
+}
+
+priv fn bare(word: str) -> str { word.replace("\"", "").replace("'", "") }
+
+/// `words`: behind "git".
+priv fn git_does(words: Vec<str>) -> repo.Does {
+    // `-C <folder>` and `-c <name>=<value>` have a word behind them that is no order.
+    let at = 0u64
+    while at < words.len() && words[at].starts_with("-") { at += if words[at] == "-C" || words[at] == "-c" { 2 } else { 1 } }
+    if at >= words.len() { return .Nothing }
+    let order = words[at].clone()
+    let rest = words[at + 1..words.len()]
+    if GIT_LOOKS.any(|x| x == order) { return .Nothing }
+    if !GIT_WRITES.any(|x| x == order) { return .Perhaps }
+    let names = 0u64
+    for w in rest { if !w.starts_with("-") { names += 1 } }
+    let looks = match order {
+        // A new branch where one stands already: `git checkout -b 47-export`.
+        "checkout" | "switch" => names == 1 && rest.any(|w| w == "-b" || w == "-B" || w == "-c" || w == "-C" || w == "--create")
+        "restore" => rest.any(|w| w == "--staged") && !rest.any(|w| w == "--worktree")
+        "reset" => !rest.any(|w| w == "--hard" || w == "--merge" || w == "--keep")
+        "stash" => rest.any(|w| w == "list" || w == "show")
+        "rm" => rest.any(|w| w == "--cached")
+        _ => false
+    }
+    if looks { .Nothing } else { .Writes }
+}

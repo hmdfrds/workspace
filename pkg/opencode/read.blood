@@ -145,31 +145,51 @@ priv fn read_alive(n: std.json.DocNode) -> Option<(str, i64)> { if word(n, "id")
 
 priv fn number_in(n: std.json.DocNode, part: str, key: str) -> Option<i64> { match n.get(part) { .Some(v) => match v.get(key) { .Some(x) => x.as_i64(), .None => .None }, .None => .None } }
 
-/// The tests in some messages, the commands that make commits, and what can have written a file (wrote.blood). A command in the background ends in a message of its own, which knows it
+/// The tests in some messages, every command that ran (`did`), and what can have written a file (wrote.blood). A command in the background ends in a message of its own, which knows it
 /// by the id of its shell; what it was and when it began is in the step. `at`: when the message was made.
-struct Runs { at: i64, all: Vec<talk.Tested> = [], begun: Vec<Begun> = [], ended: Vec<Ended> = [], commits: Vec<talk.Command> = [], wrote: Vec<talk.Wrote> = [] }
+struct Runs { at: i64, all: Vec<repo.Tested> = [], begun: Vec<Begun> = [], ended: Vec<Ended> = [], did: Vec<repo.Run> = [], wrote: Vec<talk.Wrote> = [] }
 struct Begun { shell: str, command: str, folder: str, at: i64 }
-struct Ended { shell: str, exit: Option<i64>, printed: str }
+struct Ended { shell: str, exit: Option<i64>, printed: str, at: i64 }
 
 fn Runs.add(mut r: Runs, more: Runs) {
     for x in more.all { r.all.push(x.clone()) }
     for x in more.ended { r.ended.push(x.clone()) }
     for x in more.begun { r.begun.push(x.clone()) }
-    for x in more.commits { r.commits.push(x.clone()) }
+    for x in more.did { r.did.push(x.clone()) }
     for x in more.wrote { r.wrote.push(x.clone()) }
 }
 
 /// Without its beginning nobody knows whether the files changed after it, so then it does not count.
-fn Runs.whole(r: Runs) -> Vec<talk.Tested> {
+fn Runs.whole(r: Runs) -> Vec<repo.Tested> {
     let all = r.all.clone()
     for e in r.ended { for b in r.begun { if b.shell == e.shell && tested(b.command, e.exit, e.printed, b.at, b.folder) is .Some(t) { all.push(t) } } }
+    all
+}
+
+/// Everything that can have made a commit, changed a file or tested it. One in the background stands there twice: as it began, and with its tests
+/// once it has ended.
+fn Runs.steps(r: Runs) -> Vec<repo.Run> {
+    let all = r.did.clone()
+    for w in r.wrote {
+        if w.path != "" { all.push(repo.Run { path: w.path.clone(), from: w.from, to: w.to, does: .Writes }); continue }
+        // From inside of a script; the others are there.
+        if !r.did.any(|d| d.from == w.from && d.text == w.command) { all.push(repo.Run { text: w.command.clone(), from: w.from, to: w.to, does: does_of(w.command).0 }) }
+    }
+    for e in r.ended {
+        for b in r.begun {
+            if b.shell != e.shell { continue }
+            let .Some(t) = tested(b.command, e.exit, e.printed, b.at, b.folder) else { continue }
+            let (did, then) = does_of(b.command)
+            all.push(repo.Run { text: b.command.clone(), folder: b.folder.clone(), from: b.at, to: e.at, does: did, then, tested: .Some(t) })
+        }
+    }
     all
 }
 
 priv fn read_runs(n: std.json.DocNode) -> Option<Runs> {
     let r = Runs { at: number_in(n, "time", "created") ?? 0 }
     if word(n, "type") == "synthetic" && word_in(n, "metadata", "source") == "shell" {
-        r.ended.push(Ended { shell: word_in(n, "metadata", "shellID"), exit: number_in(n, "metadata", "exit"), printed: word(n, "text") })
+        r.ended.push(Ended { shell: word_in(n, "metadata", "shellID"), exit: number_in(n, "metadata", "exit"), printed: word(n, "text"), at: r.at })
         return .Some(r)
     }
     if n.get("content") is .Some(content) {
@@ -180,13 +200,20 @@ priv fn read_runs(n: std.json.DocNode) -> Option<Runs> {
             let .Some(state) = part.get("state") else { continue }
             let (command, folder) = (word_in(state, "input", "command"), word_in(state, "input", "workdir"))
             // One that somebody refused is kept too, as an error, and never ran. One that was cut off can have made its commit before.
-            if makes_commits(command) && number_in(part, "time", "ran") is .Some(from) { r.commits.push(talk.Command { helper: "", text: command.clone(), folder: folder.clone(), from, to: if word_in(state, "metadata", "status") == "running" { from + NO_END } else { number_in(part, "time", "completed") ?? from + NO_END } }) }
+            let ran = number_in(part, "time", "ran")
+            if ran is .Some(from) {
+                let (did, then) = does_of(command)
+                r.did.push(repo.Run { text: command.clone(), folder: folder.clone(), from, to: if word_in(state, "metadata", "status") == "running" { from + NO_END } else { number_in(part, "time", "completed") ?? from + NO_END }, commits: makes_commits(command), does: did, then })
+            }
             if word(state, "status") != "completed" { continue }
-            let at = number_in(part, "time", "ran") ?? number_in(part, "time", "created") ?? 0
+            let at = ran ?? number_in(part, "time", "created") ?? 0
             if word_in(state, "metadata", "status") == "running" { r.begun.push(Begun { shell: word_in(state, "metadata", "shellID"), command, folder, at }); continue }
             let printed = ""
             if state.get("content") is .Some(some) { let all = some.elems(); while all.next(some) is .Some(x) { printed.push(word(x, "text")); printed.push("\n") } }
-            if tested(command, number_in(state, "metadata", "exit"), printed, at, folder) is .Some(t) { r.all.push(t) }
+            if tested(command, number_in(state, "metadata", "exit"), printed, at, folder) is .Some(t) {
+                if ran is .Some(_) { let last = r.did.len() - 1; r.did[last].tested = .Some(t.clone()) }
+                r.all.push(t)
+            }
         }
     }
     .Some(r)
