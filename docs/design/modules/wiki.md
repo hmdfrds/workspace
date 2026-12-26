@@ -567,6 +567,8 @@ Tests that must fail when it is broken: a title with `\"` and with `)` in it; wo
 
 ## 9. The test that would prove the idea wrong
 
+**Done on 2026-12-26, parts A, B, C and E: the idea holds.** Numbers, limits and what it does not show: [trials/wiki-rules](../trials/wiki-rules/README.md). Three things change in section 7: the two sentences about titles in `checker.md` go; `checker` says whether this change made a sentence false or whether it was wrong before; a decision without a reason is written without one, and nobody is asked for it. Part D waits for the boards.
+
 **The first day, without the program, five parts.** All limits are choices.
 
 *A. Is there anything to keep?* Put section 7 into the three files. Ask the AI for the decisions of the last weeks from the chat: date, decision, your words. Go through them once.
