@@ -38,4 +38,4 @@ Quotes that stand exactly once in the code at the last commit: 49 of 49 on the c
 - Part E was too easy: with 17 of 17 found without quotes there was nothing left to gain.
 - One of the 17 "true" sentences was false from the beginning ("Devices may be claimed unless a profile says no": the code asks an attribute of the device). Both groups found it.
 
-Files: `trial.js` (the script), `result.json` (every page, change and answer), `sentences.json` (the key of part E).
+Files: `trial.js` (the script), [wf_5210530c-b44.json](../../rounds/wiki/wf_5210530c-b44.json) (every page, change and answer), `sentences.json` (the key of part E).
