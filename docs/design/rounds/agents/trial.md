@@ -18,3 +18,26 @@ It is not needed for the terminal.
 
 Not tried: typing and the mouse, copying, changing the size while it runs, opencode inside WSL, long output and speed, a session that waits for an answer,
 the terminal inside our own program.
+
+# Second trial: working in it (2026-12-26)
+
+The same terminal of Blood, driven by a small program of ours (keys, mouse, sizes and pastes as a window would send them) and read as text.
+opencode 2.6.4 on Windows and in a test Linux (WSL 2), each with a home of its own, a stand-in for the AI and made-up sessions.
+
+| Tried | Result |
+|---|---|
+| start on Windows | the screen stands after 0.3 to 0.4 s |
+| first start in the Linux | 7.1 s |
+| typing, a paste of several lines, another size, a click on a tab, the wheel | work |
+| `--session <id>` | opens that session, in a tab |
+| the screen without the keyboard focus | a session that ends there stays "not seen", as wanted |
+| copying in the Linux | opencode copies as soon as something is marked, with the escape code OSC 52. Blood's terminal passes that over, so the program reads it itself (`app/copies.blood`) |
+| the server in the Linux without any window | goes on, and the agents with it |
+
+Changed in the design because of it, and because of reading the source of 2.6.4:
+
+- `--server <address>` is always given, not only when versions differ. With it a screen never replaces a server, and the tabs are the same ones.
+- A running screen cannot be told to show another session: it hears an event for that (`tui.session.select`, `tui/src/app.tsx:1420`), but no route
+  of the server sends it. So a click on another session starts the screen anew. The agents do not notice, they run in the server.
+
+Not tried: a picture in the clipboard, the right mouse button.

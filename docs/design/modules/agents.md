@@ -1,6 +1,8 @@
 # Chat and Agents: the final design
 
 > **Decision after the council (2026-12-26):** Agents opens inside the app from the first version, as Firda asked for. Section 8 puts a window of Windows Terminal first; that stays only as the way out when opencode does not run well inside. The test on the work computer in section 9 is not a condition: "most of the time. i have multiple sessions agent running" is the answer to it.
+>
+> **Changed while building (2026-12-26):** `--server <address>` is always given (section 6 gave it only when versions differ), and a click on another session starts the screen anew, because a running one cannot be told to show it. What was tried: [trial.md](../rounds/agents/trial.md).
 
 2026-12-26, after 10 rounds and two readings that looked for faults.
 
