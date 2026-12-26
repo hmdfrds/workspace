@@ -1,14 +1,13 @@
 # Workspace
 
 One desktop program for the people who build software together with AIs: the page of the day, tasks, a wiki, what changed
-in all projects, a map of the code, and one conversation with the AI. Written in [Blood](https://github.com/anomalyco/blood) 0.0.21.
+in all projects, a map of the code, search, passwords, one conversation with the AI, and a page for sessions of
+[opencode](https://opencode.ai) of your own. Written in [Blood](https://github.com/anomalyco/blood) 0.0.21.
 
 ```
 app/        the program: the window, the menu, the way from one area to another
-pkg/        its parts, one folder each: the areas today, tasks, wiki, search, changes, map, chat, secrets and settings,
-            what they stand on (editor, board, boardview, look, markdown, talk, repo, files, wsl), and the world outside (git, helm, opencode, history,
-            pictures, desktop)
-docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROADMAP
+pkg/        its parts, one folder each: the areas you see, what they stand on, and the world outside (docs/STRUCTURE.md names each)
+docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROADMAP, and the designs
 ```
 
 **Working on it?** Read [docs/STRUCTURE.md](docs/STRUCTURE.md) first. It is one page.
@@ -72,7 +71,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `History` | every change of the pages, the boards and the map, with who made it: a git store of its own, which never leaves this computer |
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
 | `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, and the theme |
-| `chat.json` | the conversation |
+| `chat.json` | which conversation of opencode is the one on the right, and what the AI was last told of its instructions. The words themselves are kept by opencode, in its own folder, so a copy of this folder does not hold them |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
 - **Today**: one page for each day, a new one at 6:30 in the morning. The days before stand below it in the same scroll, the newest first. Click into one, or go there with the arrow keys, and write. "Today" in the menu brings you back to the page of today.
@@ -104,11 +103,14 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   is "another program". "History" above a page of the wiki shows its versions, the newest first, with what was different in each, and "Put this
   version back" writes the old text on the page, where Ctrl+Z takes it away again. Nothing is ever taken out of the store. So a password that stood in a page as plain text, from before Secrets knew it,
   stays in the old versions after it was moved out of the page.
+- **Agents**: opencode itself, with its tabs, for work that you lead. A session in it that waits for you stands in the
+  menu under "Waiting for you", in every place, and a click goes there.
 - **Changes** is a picture. Each branch that lives long (the main one, and the newest releases) is an upright line, and each change a box
   beside them, the newest below. A full dot says on which branch it landed, a small one that the branch had it when it was cut. No
   dot means that no commit there tells of it; the same code can still be there. At the right stands what has not landed: open branches
   on the server, those on this computer, and where you are. The wheel travels, `+` and `-` or Ctrl with the wheel show it from close
-  and from far, a click opens a change beside it, and Esc closes it. A release branch is known by its name (`release`, `support`) or by
+  and from far, a click opens a change beside it, and Esc closes it. "Nothing new" stands there only when all projects were fetched today; otherwise a
+  button asks the AI to fetch, because the program itself never does. A release branch is known by its name (`release`, `support`) or by
   the tag of a release on it.
 - **Projects** are only read, with the installed `git`. It never fetches. A folder can hold several: "Leave out" in Settings takes one
   that does not belong to your work out of Changes and the map, with all its worktrees.
