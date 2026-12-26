@@ -70,8 +70,36 @@ The council considered three levels of change. **Keep the current defaults and f
 
 Compare reading accuracy and preference on unfamiliar notes, and time correct finds on similar titles. Repeat at 100%, 125%, 150% and 200% display scaling, then vary the Windows text-size setting independently. Check keyboard focus, Narrator, old theme files, save failure and reset. Offscreen surface scale alone cannot settle these questions.
 
-### References checked on 26 December 2026
+## Rounds
+
+### Round 1 · First measurements, 26 December 2026
+
+Five proposals studied existing patterns (E1–E5). Five explored alternatives (N1–N5). Separate reviewers checked the claims and tested their scope before comparing the two groups. The [decision table](#how-to-decide-the-next-changes) gives the outcome for each. This topic has its own record, separate from the earlier [theme architecture review](README.md#why-this-design).
+
+| Independent check | Finding | Limit |
+| --- | --- | --- |
+| Would simple size controls isolate reading from code? | [The size trial](typography-probes.md#editor) confirmed that inline code follows reading size. | No reader comparison. Fenced code is a separate case. |
+| Would fixed card dimensions or a taller row guarantee room? | Three title rows and a hint use 78 of 80. [The menu trial](typography-probes.md#sidebar) lost space for tags. | Card arithmetic alone cannot establish glyph fit. |
+| Would existing geometry tests catch a wrong label weight? | [A deliberate change in Light](typography-probes.md#palette-check) passed the old check and failed the proposed assertion. | This tests declared style. Native glyph fallback needs a separate check. |
+| Would a larger checkbox keep the same action? | [Two of six sampled clicks](typography-probes.md#checkbox) changed from opening the task to ticking it. | The trial cannot establish which action a person intended. |
+| Would the caret stay where it was painted? | [Three of six targeted Windows cases](typography-probes.md#today) moved on Down after key input. | The underlying defect and the cost of either correction need a controlled comparison. |
+
+**First test for a proposed fix.** Turn the printed [Today transitions](typography-probes.md#today) into assertions. Run the unchanged control first. Check fresh and repeated draws, both sides of a grapheme, dragging across a wrap, and returning to the same spot after resizing and changing palettes. Test a real keyboard and mouse separately. Include the cost of measuring the longest visible line.
+
+**Open preference.** Once the input checks hold, compare matched notes at reading sizes 16 and 17, then code sizes 14 and 16. Record errors, visible rows and which view the reader prefers. No choice of font family is needed to begin the caret work.
+
+## References checked on 26 December 2026
 
 [Obsidian](https://obsidian.md/help/settings) separates interface, text and monospace fonts. [Zed](https://zed.dev/docs/reference/all-settings) scopes settings to different reading and editing surfaces. [VS Code](https://code.visualstudio.com/docs/terminal/appearance#_text-style) gives terminals their own text controls. These are useful comparisons for a local preference.
 
 [Windows typography](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/typography) pairs size with weight and line height. [Windows spacing](https://learn.microsoft.com/en-us/windows/apps/design/style/spacing) and [text scaling](https://learn.microsoft.com/en-us/windows/apps/develop/input/text-scaling) inform the test plan. [DirectWrite fallback](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_2/nf-dwrite_2-idwritefontfallback-mapcharacters) can vary by text range. Registering a family cannot establish coverage of every character.
+
+<details>
+<summary>Further sources considered and the limits of each comparison</summary>
+
+- [Reading and display size](https://pubmed.ncbi.nlm.nih.gov/33168745/) and [Chinese and English reading](https://pubmed.ncbi.nlm.nih.gov/30793523/) support testing line capacity and mixed scripts. The latter used rapid serial presentation. Neither study picks a default for this editor.
+- [Obsidian typography](https://raw.githubusercontent.com/obsidianmd/obsidian-developer-docs/main/en/Reference/CSS%20variables/Foundations/Typography.md) and [spacing](https://raw.githubusercontent.com/obsidianmd/obsidian-developer-docs/main/en/Reference/CSS%20variables/Foundations/Spacing.md) explain the starting values. [Windows layout](https://learn.microsoft.com/en-us/windows/apps/design/layout/screen-sizes-and-breakpoints-for-responsive-design), [compact controls](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/compact-sizing), [icons](https://learn.microsoft.com/en-us/windows/apps/design/iconography) and [target guidance](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-targeting) help compare density with click safety. The Workspace measurements decide what fits.
+- [Windows Terminal fallback](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance#font-face) supplies a precedent for a known mono fallback. [A VS Code cursor report](https://github.com/microsoft/vscode/issues/128131) illustrates why the terminal needs independent verification. Its cause cannot be assumed here.
+- [Playwright comparisons](https://playwright.dev/docs/test-snapshots) and [LLVM FileCheck](https://llvm.org/docs/CommandGuide/FileCheck.html) informed the choice to pair images with checks of specific values. The tests here run in Blood.
+
+</details>

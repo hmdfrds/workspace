@@ -65,6 +65,19 @@ Use the previous record, issue, new evidence, proposed change and deciding test 
 
 For [#257](https://github.com/hmdfrds/workspace/issues/257), start from [these six cases](typography-probes.md#today). Compare prefix measurements with retaining caret positions from the displayed row. Confirm clicks and selections on a live window, then compare frame time and memory before keeping either approach.
 
+### Inputs for another round
+
+For a second round on text input, use the whole [typography decision record](typography.md#rounds) as `prior_record`. Keep the prior round and its evidence intact. For the separate theme architecture topic use [the original council](README.md#why-this-design) instead. In a fresh application checkout, read these files on the records branch.
+
+| Input | What to provide |
+| --- | --- |
+| `question` and `context` | One decision, the issue, observed failure, alternatives, product constraints and exact source revision. For the caret, ask how to keep drawing and pointer input in agreement without slowing long pages. |
+| `size` | The full review used the high setting, with five proposals per group. Adapt the lenses to a Blood desktop application. |
+| `prior_record` and `new_data` | Earlier decisions and a new measurement made since that round. For example, compare the two candidate fixes on the same six Today cases and a long page. An empty log supplies no evidence. |
+| `start_round` and `record_path` | Continue the same topic at its next round. Preserve the preceding decisions, rejected alternatives and proof in the updated Markdown record. |
+
+The council used the method above with Codex roles. The local Claude Code workflow includes assumptions from another project. Keep its proposal, checking and critique process. Use Workspace’s own toolchain, paths and examples.
+
 ## Recovery check
 
 - The [archived study and notes](https://github.com/hmdfrds/workspace/tree/14d03a25baf8460341d1912aa1519524d4e05def/docs/design/themes) include all 14 pages. The original notes contain the first ten proposals. [Nine study illustrations](https://github.com/hmdfrds/workspace/commit/e01ab87248f680f739eba5537837ea1cf5e0d65d), [twelve theme screenshots](https://github.com/hmdfrds/workspace/commit/50a8a9341dc7a8724b1b3de6661d639728ec8c4d) and [ten typography screenshots](https://github.com/hmdfrds/workspace/commit/dc917f57766b3c898c03fd4e4e4e9e958dd955ce) are versioned separately.
