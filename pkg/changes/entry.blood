@@ -1,10 +1,15 @@
 /// Draws the opened entry: where it is, what its commit says (says.blood), what the rules found in it (must.blood), its commits, what its charts make (charts.blood), its files by folder, and the changed lines of one
-/// file; and says what the keys and the wheel mean in it. Tests: changes_tests.blood.
+/// file; and says what the keys and the wheel mean in it. Tests: changes_tests.blood and review_tests.blood.
 namespace changes
 
 /// One line of the opened entry. The numbers are places in `State.opened` and in what it holds.
 @derive(Copy, Eq)
 pub enum Line {
+    Priority(Finding)
+    Findings
+    Finding(Finding)
+    Evidence(Evidence)
+    Inspected
     Part { part: u64 }
     /// What one of the lines has of it.
     Stand { part: u64, nth: u64 }
@@ -35,7 +40,7 @@ pub enum Line {
     Fact { part: u64, must: u64 }
     Proof { part: u64, must: u64, proof: u64 }
     Quote { part: u64, must: u64, proof: u64, line: u64 }
-    Rest { part: u64, more: u64, files: bool }
+    Rest { part: u64, more: u64, files: bool, must: u64 = 0, proof: u64 = 0, callers: bool = false }
     Blind { part: u64 }
     /// Who still asks for an endpoint that is gone: how many, and one of the files.
     Callers { part: u64 }
@@ -54,13 +59,20 @@ pub struct Placed { line: Line, y: f32, h: f32 }
 pub fn State.layout(c: State, wide: u64) -> Vec<Placed> {
     let all: Vec<Placed> = []
     let y: f32 = 0.0
+    if c.inspect is .Some(_) {
+        put(mut all, mut y, .Inspected, 56.0)
+        put_lines(mut all, mut y, c, wide)
+        return all
+    }
+    put_review(mut all, mut y, c, wide)
+    put_evidence(mut all, mut y, c, wide)
     for p in 0..c.opened.len() {
         let part = c.opened[p]
         if c.opened.len() > 1 || c.heading != "" { put(mut all, mut y, .Part { part: p }, 52.0) }
-        for nth in 0..part.stands.len() { put(mut all, mut y, .Stand { part: p, nth }, 24.0) }
+        for nth in 0..part.stands.len() { put_stand(mut all, mut y, c, p, nth, wide) }
         if part.stands.len() > 0 { put(mut all, mut y, .Space, 8.0) }
         put_words(mut all, mut y, p, part, wide)
-        put_musts(mut all, mut y, p, part)
+        put_musts(mut all, mut y, p, part, c.expanded, wide)
         if part.left != "" { put(mut all, mut y, .Left { part: p }, 32.0) }
         if part.commits.len() > 0 {
             put(mut all, mut y, .Commits { part: p }, 32.0)
@@ -89,7 +101,10 @@ priv fn put(mut all: Vec<Placed>, mut y: f32, line: Line, h: f32) { all.push(Pla
 
 /// The lines of the open file or object.
 priv fn put_lines(mut all: Vec<Placed>, mut y: f32, c: State, wide: u64) {
-    if c.reading || c.note != "" { put(mut all, mut y, .Note, 28.0) }
+    if c.reading || c.note != "" {
+        let rows = if c.inspect is .Some(_) && !c.reading { std.num.max(1u64, (letters(c.note) + wide - 1) / wide) } else { 1u64 }
+        put(mut all, mut y, .Note, 8.0 + rows.to_f32() * 20.0)
+    }
     for l in 0..c.lines.len() { for row in 0..rows_of(c.lines[l], wide) { put(mut all, mut y, .Code { line: l, row }, LINE) } }
     y += 8.0
 }
@@ -121,6 +136,20 @@ priv fn State.is_known(c: State) -> bool { c.opened.any(|p| p.entry.sha != "") }
 /// Whether there is something to ask the AI, and what is needed for it is here (`only_in`).
 priv fn State.can_ask(c: State) -> bool { c.is_known() && !c.opened.any(|p| p.round != 0 && !p.ready) }
 
+fn State.back_label(c: State, otherwise: str) -> str {
+    if c.inspect is .Some(_) { "Back to finding" } else { otherwise.clone() }
+}
+
+/// Keep an inspected line in view after wrapping, and the originating control in view on return.
+fn State.read_top(c: State, all: Vec<Placed>, tall: f32, high: f32) -> f32 {
+    let most = std.num.max(high - tall, 0.0)
+    if c.pin is .Some((line, offset)) && all.find_index(|x| x.line == line) is .Some(ix) {
+        let edge = std.num.clamp(offset, 0.0, std.num.max(tall - all[ix].h, 0.0))
+        return std.num.clamp(all[ix].y - edge, 0.0, most)
+    }
+    std.num.clamp(c.down, 0.0, most)
+}
+
 /// `ready`: the chat is connected, so the AI can be asked.
 priv fn opened(mut v: ui.View<Msg>, c: State, room: ui.Rect, ready: bool) needs { look.Theme } {
     let main = c.newest()
@@ -132,22 +161,34 @@ priv fn opened(mut v: ui.View<Msg>, c: State, room: ui.Rect, ready: bool) needs 
         v.row("back", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: back }) { mut v =>
             v.on_click(.Back)
             look.icon(mut v, "i", "chevron.left", 12.0, look.soft())
-            look.say(mut v, "t", "Changes", look.SMALL, ui.FACE_REGULAR, look.soft())
+            look.say(mut v, "t", c.back_label("Changes"), look.SMALL, ui.FACE_REGULAR, look.soft())
         }
         v.space()
-        if c.newer() is .Some(_) || c.went_on() { look.button(mut v, "newer", "Changed since, read again", true, .Newer); v.spacer("gap2", .Fixed(8.0), .Fixed(1.0)) }
+        if c.inspect is .None && (c.newer() is .Some(_) || c.went_on()) { look.button(mut v, "newer", if room.w < 410.0 { "Read latest" } else { "Changed since, read again" }, true, .Newer); v.spacer("gap2", .Fixed(8.0), .Fixed(1.0)) }
         if ready && c.can_ask() { look.button(mut v, "ask", "Ask", false, .Ask) }
         v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
         if c.is_known() { look.button(mut v, "map", if room.w < SLIM { "Map" } else { "Show on the map" }, false, .Map) }
     }
     // Beside the picture the title needs two rows, and so does what stands below it.
     let slim = room.w < SLIM
-    let title = if c.heading != "" { c.heading.clone() } else { main.title.clone() }
+    let title = if c.inspect is .Some(x) { std.path.file_name(x.file) ?? x.file.clone() } else if c.heading != "" { c.heading.clone() } else { main.title.clone() }
     let rows: Vec<str> = if slim { look.in_rows(mut v, title, room.w - 48.0, 2, ui.Font.sized(look.LARGE, ui.FACE_SEMIBOLD)) } else { [title.clone()] }
     let head = if slim { rows.len().to_f32() * 26.0 + 64.0 } else { 72.0 }
     v.col("head", ui.Box { h: .Fixed(head), gap: if slim { 4.0 } else { 6.0 }, pad: ui.Insets.xy(24.0, 4.0) }) { mut v =>
         v.col("title", ui.Box { h: .Fixed(rows.len().to_f32() * 26.0) }) { mut v =>
             for row in rows { v.text_box(if row == rows[0] { "t" } else { "u" }, row, .Fill, .Fixed(26.0), v.style(ui.Style { font: ui.Font.sized(look.LARGE, ui.FACE_SEMIBOLD), color: .Some(look.ink()) })) }
+        }
+        if c.inspect is .Some(x) {
+            v.row("origin", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                look.say(mut v, "where", x.source.label(), look.SMALL, ui.FACE_SEMIBOLD, look.accent())
+                let path = if !x.source.added && x.previous_name != "" { x.previous_name.clone() } else { x.file.clone() }
+                line_of(mut v, "project", "${x.project}   ·   ${path}", look.SMALL, ui.FACE_REGULAR, look.soft())
+            }
+            return
+        }
+        if c.opened[0].round != 0 {
+            line_of(mut v, "projects", c.scope_of(projects), look.SMALL, ui.FACE_MEDIUM, look.ink())
+            return
         }
         // The clock knows which helper made them, not what they are good for.
         if c.heading != "" { look.say(mut v, "b", "Commits of the helpers the AI started for this line", look.SMALL, ui.FACE_REGULAR, look.soft()); return }
@@ -170,29 +211,36 @@ priv fn opened(mut v: ui.View<Msg>, c: State, room: ui.Rect, ready: bool) needs 
     let all = c.layout(wide)
     let tall = std.num.max(room.h - 48.0 - head, 48.0)
     let high = if all.len() == 0 { 0.0 } else { all[all.len() - 1].y + all[all.len() - 1].h + 24.0 }
-    let top = std.num.clamp(c.down, 0.0, std.num.max(high - tall, 0.0))
+    let top = c.read_top(all, tall, high)
     v.col("list", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
         if all.len() > 0 {
             let from = line_at(all, top)
             let to = line_at(all, top + tall) + 1
             v.list("rows", ui.Box { h: .Fill }, ui.ListAt { first: from, end: to, anchor: from, top: all[from].y - top, sticky: .None, count: all.len() }) { mut v =>
-                for ix in from..to { draw_line(mut v, c, all, ix, wide, ready) }
+                for ix in from..to { draw_line(mut v, c, all, ix, wide, ready, top) }
             }
         }
     }
     v.on_input() { move e => entry_key(c, all, top, tall, high, wide, ready, e) }
 }
 
-priv fn draw_line(mut v: ui.View<Msg>, c: State, all: Vec<Placed>, ix: u64, wide: u64, ready: bool) needs { look.Theme } {
+priv fn draw_line(mut v: ui.View<Msg>, c: State, all: Vec<Placed>, ix: u64, wide: u64, ready: bool, top: f32) needs { look.Theme } {
     let spot = all[ix]
     // The gap below an open file belongs to its last line.
     let h = if ix + 1 < all.len() { all[ix + 1].y - spot.y } else { spot.h }
     let here = spot.line == c.spot
     let base = ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(look.active()), border_w: 1.0, border: .Some(if here { look.accent() } else { look.page() }) }
     match spot.line {
+        .Priority(_) | .Findings | .Finding(_) | .Inspected => draw_review(mut v, c, spot, ix, base, wide, top)
+        .Evidence(e) => draw_evidence(mut v, c, e, ix, wide, base)
         .Part { part } => {
             let p = c.opened[part]
             v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .End, gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                if p.round != 0 {
+                    line_of(mut v, "n", p.name, look.MEDIUM, ui.FACE_SEMIBOLD, look.ink())
+                    if p.files.len() > 0 { look.say(mut v, "count", repo.count(p.files.len(), "file"), look.SMALL, ui.FACE_REGULAR, look.soft()) }
+                    return
+                }
                 look.say(mut v, "n", p.name, look.MEDIUM, ui.FACE_SEMIBOLD, look.ink())
                 look.say(mut v, "t", p.entry.title, look.SMALL, ui.FACE_REGULAR, look.soft())
                 v.space()
@@ -202,7 +250,7 @@ priv fn draw_line(mut v: ui.View<Msg>, c: State, all: Vec<Placed>, ix: u64, wide
                 look.say(mut v, "w", "${if p.entry.draft { "on ${p.entry.branch}" } else { repo.names(p.entry.who) }}, ${when_of(p.entry.when, c.now)}", look.SMALL, ui.FACE_REGULAR, look.quiet())
             }
         }
-        .Stand { part, nth } => v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center, gap: 10.0 }) { mut v => draw_stand(mut v, c.opened[part].stands[nth], .Port { part, nth }, ready) }
+        .Stand { part, nth } => draw_stand(mut v, c.opened[part].stands[nth], .Port { part, nth }, ready, ix, h)
         .Told { .. } | .Said { .. } | .Words { .. } => draw_words(mut v, c, spot, ix, wide, base)
         .Commits { part } => {
             let p = c.opened[part]
@@ -261,12 +309,12 @@ priv fn draw_line(mut v: ui.View<Msg>, c: State, all: Vec<Placed>, ix: u64, wide
             v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center }) { mut v => look.say(mut v, "t", text, look.SMALL, ui.FACE_REGULAR, color) }
         }
         .Left { part } => v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center }) { mut v => look.say(mut v, "t", c.opened[part].left, look.SMALL, ui.FACE_REGULAR, look.yellow()) }
-        .Note => v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center, pad: ui.Insets.xy(26.0, 0.0) }) { mut v =>
-            look.say(mut v, "t", if c.reading { "Reading …" } else { c.note }, look.SMALL, ui.FACE_REGULAR, look.quiet())
+        .Note => v.row_at("row", ix, ui.Box { h: .Fixed(h), align: .Center, pad: ui.Insets.xy(if c.inspect is .Some(_) { 0.0 } else { 26.0 }, 0.0) }) { mut v =>
+            look.tell(mut v, "t", if c.reading { "Reading …" } else { c.note }, look.SMALL, if !c.reading && c.inspect is .Some(_) { look.soft() } else { look.quiet() })
         }
-        .Code { line, row } => code(mut v, c.lines[line], ix, row, wide)
+        .Code { line, row } => code(mut v, c.lines[line], ix, row, wide, here && c.inspect is .Some(_))
         .Charts { .. } | .Chart { .. } | .Object { .. } | .ChartNote { .. } => draw_chart(mut v, c, Placed { h, ..spot }, ix, base)
-        _ => draw_must(mut v, c, spot, ix, base)
+        _ => draw_must(mut v, c, spot, ix, base, top, wide)
     }
 }
 
@@ -280,7 +328,13 @@ priv fn happened(mut v: ui.View<Msg>, what: repo.Happened, old: str) needs { loo
     }
 }
 
-priv fn can_choose(line: Line) -> bool { line is .File { .. } || line is .Files { .. } || line is .Commits { .. } || line is .Words { .. } || line is .Proof { .. } || line is .Caller { .. } || line is .Object { .. } }
+priv fn can_choose(line: Line) -> bool {
+    match line {
+        .File { .. } | .Files { .. } | .Commits { .. } | .Words { .. } | .Proof { .. } | .Caller { .. } | .Object { .. }
+        | .Priority(_) | .Findings | .Finding(_) | .Quote { .. } | .Rest { .. } | .Evidence(.Runs) => true
+        _ => false
+    }
+}
 
 priv fn scroll(c: State, to: f32, most: f32, wide: u64) -> ui.Reply<Msg> { .Send(.Spot { at: c.spot, top: std.num.clamp(to, 0.0, most), wide }) }
 
@@ -296,6 +350,7 @@ priv fn entry_key(c: State, all: Vec<Placed>, top: f32, tall: f32, high: f32, wi
             .End => scroll(c, most, most, wide)
             .Down | .Up => {
                 let down = key is .Down
+                if c.inspect is .Some(_) { return scroll(c, if down { top + LINE } else { top - LINE }, most, wide) }
                 // One past the place, so that "before the first" is a number too.
                 let next = if all.find_index(|x| x.line == c.spot) is .Some(ix) { ix + 1 } else { 0 }
                 loop {
@@ -312,18 +367,22 @@ priv fn entry_key(c: State, all: Vec<Placed>, top: f32, tall: f32, high: f32, wi
             }
             .Enter if e.mods.cmd => if ready && c.can_ask() { .Send(.Ask) } else { .Pass }
             .Char { ch } if ch == 'c' && e.mods.cmd => .Send(.CopyLink)
+            .Right if c.spot is .Priority(_) => .Send(.NextFinding)
             .Enter => match c.spot {
+                .Priority(_) | .Finding(_) | .Proof { .. } | .Quote { .. } => {
+                    let .Some(ix) = all.find_index(|x| x.line == c.spot) else { return .Pass }
+                    .Send(c.inspect_at(all[ix], top, wide))
+                }
+                .Findings => .Send(.Findings)
+                .Rest { .. } => .Send(.Expand(c.spot))
+                .Evidence(.Runs) => .Send(.Runs)
+                .File { .. } if c.inspect is .Some(_) => .Pass
                 .File { part, file } => .Send(.File { part, file })
                 .Commits { part } => .Send(.Commits { part })
                 .Files { part } => .Send(.Files { part })
                 .Words { part } => .Send(.Words { part })
                 .Object { part, chart, object } => .Send(.Object { part, chart, object })
                 .Caller { part, caller } => .Send(.Caller { part, caller })
-                .Proof { part, must, proof } => {
-                    let p = c.opened[part]
-                    let name = p.musts[must].proofs[proof].file.clone()
-                    if p.files.find_index(|f| f.path == name) is .Some(file) { .Send(.Go { part, file }) } else { .Pass }
-                }
                 _ => .Pass
             }
             .Left | .Backspace => .Send(.Back)
