@@ -73,7 +73,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   { "base": "light", "page": "#fdf6e3", "side": "#f3ead3", "active": "#e6dcc0", "accent": "#268bd2" }
   ```
 
-  Names: `page`, `raised`, `side`, `active`, `line`, `quiet`, `soft`, `ink`, `accent`, `red`, `green`, `cyan`, `pink`, `yellow`.
+  Names: `page`, `raised`, `side`, `active`, `line`, `quiet`, `soft`, `ink`, `accent`, `red`, `green`, `cyan`, `pink`, `yellow`, `orange`, `blue`.
   What is missing is as in its `base`, `dark` or `light`. Words that would be hard to read get a stronger shade by themselves.
   The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
   A theme changes colours and never a word.
@@ -84,11 +84,17 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   is "another program". "History" above a page of the wiki shows its versions, the newest first, with what was different in each, and "Put this
   version back" writes the old text on the page, where Ctrl+Z takes it away again. Nothing is ever taken out of the store. So a password that stood in a page as plain text, from before Secrets knew it,
   stays in the old versions after it was moved out of the page.
+- **Changes** is a picture. Each branch that lives long (the main one, and the newest releases) is an upright line, and each change a box
+  beside them, the newest below. A full dot says on which branch it landed, a small one that the branch had it when it was cut. No
+  dot means that no commit there tells of it; the same code can still be there. At the right stands what has not landed: open branches
+  on the server, those on this computer, and where you are. The wheel travels, `+` and `-` or Ctrl with the wheel show it from close
+  and from far, a click opens a change beside it, and Esc closes it. A release branch is known by its name (`release`, `support`) or by
+  the tag of a release on it.
 - **Projects** are only read, with the installed `git`. It never fetches. A folder can hold several: "Leave out" in Settings takes one
   that does not belong to your work out of Changes and the map, with all its worktrees.
 - **Check**: beside "Explain" on an opened change. A second AI that did not do the work reads it (`checker.md`) and says what is not
   as it was asked, and what else is different. It only reads, and it can be wrong. With `model:` in that file it is another model.
-- **Not committed yet**: what you or an AI wrote and nobody has committed stands first in Changes and opens like a commit, with
+- **Not committed yet**: what you or an AI wrote and nobody has committed stands under "You are here" in Changes and opens like a commit, with
   everything that belongs to one. Git makes a commit of it in a temporary folder of the program, and the project stays as it is.
   Files of more than 5 MB are left out, and it says so.
 - **Changed since your message**: when the AI and its helpers have finished, the chat shows below the answer what is different in
@@ -98,8 +104,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   changed after that. It is read from what the commands of the AI and its helpers printed (Maven, Karma, Jest, Vitest), so an AI
   that only says "all tests pass" changes nothing there. Tests that ran in another program are not seen.
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
-  off tests stands above the list in Changes, and says why at the top when it is opened. Fixed rules decide that
-  (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such part.
+  off tests is marked in Changes, "to read" above it goes from one to the next, and it says why at the top when it is opened. Fixed rules decide that
+  (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. With nothing to read there is no such button.
   When a Spring endpoint is gone, it names the files that still ask for it, also in another project, and a click leads there.
   Silence proves nothing: an endpoint of which only one method is gone (`DELETE` beside `GET`), or a commit that only changes a
   constant an address is made of, is not seen. And a named file can still be right, when a gateway answers it.
