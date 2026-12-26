@@ -34,7 +34,13 @@ try {
     Invoke-TrialGit config user.email trial@example.invalid
     Invoke-TrialGit config commit.gpgsign false
     Invoke-TrialGit commit --quiet --allow-empty -m base
+    Invoke-TrialGit worktree add --quiet --detach '.wt/legacy'
     & $check -Install
+    $caught = $false
+    try { & $check } catch { $caught = $_.Exception.Message -like '*misplaced*' }
+    if (!$caught) { throw 'Existing name missing from audit.' }
+    Invoke-TrialGit -C '.wt/legacy' switch --detach --quiet HEAD
+    Invoke-TrialGit worktree remove -- '.wt/legacy'
     & $check -Install
 
     Assert-Blocked '../sibling' @('worktree','add','-b','topic','../sibling','HEAD')

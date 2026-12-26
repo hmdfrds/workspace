@@ -26,9 +26,12 @@ $allowed = '^worktree ' + [regex]::Escape($root) + '/\.wt/[0-9]+-[^/]+$'
 foreach ($line in $trees) {
     if ($line -like 'worktree *') {
         Write-Output $line
-        if ($line -ne "worktree $root" -and $line -notmatch $allowed) {
-            throw 'Move the misplaced worktree from the primary checkout before continuing.'
+        if ($line -eq "worktree $root" -or $line -match $allowed) { continue }
+        if ($Install -and $line -match ('^worktree ' + [regex]::Escape($root) + '/\.wt/[^/]+$')) {
+            Write-Warning "Finish the existing job, then remove or move this checkout to its issue name. $line"
+            continue
         }
+        throw 'Move the misplaced worktree from the primary checkout before continuing.'
     }
 }
 
@@ -41,4 +44,4 @@ if (((Get-Item -Force -LiteralPath $hook).Attributes -band [IO.FileAttributes]::
     (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $hook).Hash) {
     throw 'Existing Git hook differs. Nothing overwritten. Review it manually.'
 }
-Write-Output 'Worktree locations and the installed hook match.'
+Write-Output 'Installed worktree guard matches the reviewed file.'
