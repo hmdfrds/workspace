@@ -547,51 +547,54 @@ Plain Markdown. GitHub shows all of it; the quotes were sent through its public 
 - `pkg/wiki`: head, decisions, the comparing of words and values, the difference. `pkg/git`: the questions above, as a new `repo.Job`. `pkg/chat`: "Login changed" and "Login: picture". `app` hands them on.
 - Each piece with a test beside it that fails when its rule is broken.
 
-## 7. What the AI is asked, word for word
+## 7. What the AI is asked
 
-Few rules on purpose. "even the best frontier models only achieve 68% accuracy at the max density of 500 instructions" with a "bias towards earlier instructions" (arxiv.org/abs/2507.11538, "How Many Instructions Can LLMs Follow at Once?"). We are far below 500, so this only shows the direction. Nine rules became four; another one comes only when a trial shows a miss it would have caught. The extra round adds sentences to rule 3, to `checker` and to the form of a page, and no rule.
+**Built on 2026-12-26.** The words themselves stand in `app/assistant.blood` and nowhere else, so that there is one truth: `ABOUT_FILES` (the form of a page and of a board, for every AI), `ABOUT_LEAD` ("The wiki", four rules for the main AI) and `ABOUT_CHECKER` (the second AI). Here is what each is for. Which words were tried: [trials/wiki-rules](../trials/wiki-rules/README.md).
 
-**In `lead.md`**, a new part before "How work goes". Rule 6 there ("What the next person would have to find out again belongs into the wiki", `app/assistant.blood:144`) goes, because it asks for a retelling of code. In rule 2 "and `Wiki`" goes.
-
-```
-# The wiki
-
-`Wiki/` says what the projects are for, what was decided, and why. The person reads it, so every page is short.
-
-1. Before you hand out work, search `Wiki` for the folders it touches and read "Decided" on these pages. Tell the helper the decisions that apply, word for word, and that a test has to fail when one of them is broken.
-2. When the person decides something that the code alone does not explain, write it under "Decided" at once, on the page that is there: the date, the decision, and their own words in quotes, exactly as they stand in this chat. Without words of theirs, name the commit or the ticket and add `(AI)`. Never change the words of an entry. One that is replaced is moved, indented, below the new one. Make a new page only when they ask for one or when the decision has no page.
-3. When work has changed what a page says, correct the page before you answer, also when the work is still on a branch: only the sentences and steps that are not true any more. `checker` finds them; give it the pages together with the change. Then write the new commit behind each place in `about`, and renew the title of a link only when its sentence was checked. As soon as the code has a decision that is a setting, write `key = value` as the title of the link in its entry. Never change that title later: another value is a new entry.
-4. When a decision was broken, begin your answer with it: the decision, its date, the file and the line. When you are not sure, say "not sure". Never say that all decisions are kept.
-```
-
-In "How you talk", two lines more:
-
-```
-- When you explain a page, link to the box you mean: `[Cards](Wiki/login.md#Cards)`. The program lights it.
-- When an order of steps is easier to see than to read, put one Mermaid diagram into the answer, below a link to its page. The program shows it as one line that opens it large.
+```mermaid
+sequenceDiagram
+  participant P as You
+  participant L as Main AI
+  participant H as Helper
+  participant C as Checker
+  P->>L: an order
+  L->>L: reads "Decided" on the pages of these folders
+  L->>H: the order, and the decisions word for word
+  H-->>L: done, on a branch
+  L->>C: the change, the wish and the pages
+  C-->>L: what broke a decision, what is not true any more, what was wrong before
+  L->>L: corrects the pages
+  L-->>P: first the broken decision, then the answer
 ```
 
-**In `checker.md`**, below the three questions:
+Few rules on purpose. "even the best frontier models only achieve 68% accuracy at the max density of 500 instructions" with a "bias towards earlier instructions" (arxiv.org/abs/2507.11538, "How Many Instructions Can LLMs Follow at Once?"). We are far below 500, so this only shows the direction. Another rule comes only when a trial shows a miss it would have caught.
 
-```
-When you are given pages of the wiki: name every sentence, step and decision on them that the code does not agree with, each with the file and the line, and the commit you read. Say nothing about those that agree. Look first for the title of each link in its file. When it is not there, read the whole method before you judge the sentence. When you are asked to check a page without a change, list the steps from the code first, and open the page after that.
-```
+| The main AI | Why |
+|---|---|
+| reads "Decided" before it hands out work, gives the decisions on, and asks for a test that fails when one is broken | a helper knows nothing of the chat; a test holds a decision also when no AI looks |
+| writes a decision at once: the date, the decision, the person's own words. Never changes an entry; one that is replaced is moved in below the new one | "If a decision is reversed, we will keep the old one around" (section 1) |
+| never asks for a reason | 13 of 20 decisions had none (trial, part A) |
+| gives `checker` the change **together with the pages**, and corrects them before it answers, also on a branch | 0 of 26 sentences false after 20 changes, 5 of 25 without it (part B) |
+| begins its answer with a broken decision. What was wrong on a page before is corrected, and not told as a fault of the work | all three side remarks of part C were of the second kind; mixed together they would look like broken decisions |
+| never says that all decisions are kept | nobody can know it |
 
-The titles come first because they are the cheapest hint: in 8 to 13 of 20 false sentences they are gone (section 3). A title that is still there proves nothing, so all sentences are read. Whether titles help at all is part E of the test.
+| The checker | Why |
+|---|---|
+| a fourth question: what on these pages does the code not agree with, each with file and line, and the commit it read | the main AI needs the commit for `about`, and has no git of its own |
+| says whether **this change** made it false or whether it was wrong before | as above |
+| a page without a change: first from the code what happens there, then the page | so that the page does not lead the reader [guess] |
 
-"The steps first, the page after" is there so that the page does not lead the reader [guess].
+**What went out of the first text:** "Look first for the title of each link in its file" (17 of 17 found with and without, part E). In `lead.md` the rule "What the next person would have to find out again belongs into the wiki", for it asks for a retelling of code, and "look into `Wiki` before you start", which rule 1 says better.
 
-**In `AGENTS.md`**, the line about `Wiki/` becomes:
+**The form of a page** is shown by one example and not described. A test reads that example with the program's own readers, so it cannot say something that the program does not understand (`app/assistant_tests.blood`). In place of the Mermaid of the first text stand boards, and in place of titles on linked words the footnotes of `wiki-proofs.md`. "At most three sentences with a proof" is a [choice].
 
-````
-- `Wiki/`: pages about the projects. `Wiki/SUMMARY.md` holds their order. The form of a page:
+**Told since then too:** a place behind `#` in a link, a board in a box (instead of more than twelve boxes), and what makes a line of a board unreadable.
 
-  (here stands the file of section 6)
+**Folders that are there already.** With every start the program compares each of the three files with the sum of what it wrote there last (`chat.json`, `pkg/opencode/setup.blood`). Is it the same, the new text takes its place. Did the person change it, it stays as it is, with the old rules or none about the wiki.
 
-  `about`: the folders or files the page speaks of, each with the commit at which the code was read. One or two sentences. A diagram only when steps cross projects, or when the person asks for one: `sequenceDiagram` for who asks whom in which order, `flowchart` for a rule or for what consists of what. At most six parties or twelve boxes, else make two. In steps use only `participant`, `->>`, `-->>`, `Note`, `alt`, `else`, `opt`, `loop`, `end`. Numbers only under "Decided". Each decision links to the file it is about. A right, a limit or a refusal that would mislead if it were false links to its code: at most three on a page, besides the decisions. The title of such a link holds the exact words from the file: the whole condition, not the `throw` below it, and so many words that they stand only once in the file; a right together with the head of its method. Write `\"` for a quote sign and a space for a new line. Give no title to a sentence that says what the code does not do, or that speaks about one release; name that release in the sentence.
-````
+The program cannot see whether a sentence was checked before its title was renewed. So words that are found never mean "checked", and nothing on the screen says so.
 
-The number three is a [choice]. The program cannot see whether a sentence was checked before its title was renewed. So words that are found never mean "checked", and nothing on the screen says so.
+**Not shown yet:** that an AI keeps these rules by itself. In the trial a script called the checker each time. It is counted in use (section 9).
 
 **The buttons** give the chat a question, as "Explain" and "Check" do in Changes (`pkg/changes/changes.blood:324`). You click, so you ask:
 
