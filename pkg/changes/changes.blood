@@ -46,8 +46,9 @@ pub struct Part {
     made: Option<repo.Made> = .None
     ready: bool = false
     commits: Vec<repo.Commit> = []
-    /// Its commits are listed.
+    /// Its commits are listed; `every`: also those that wait behind the rest (steps.blood).
     all: bool = false
+    every: bool = false
     /// So are its files.
     listed: bool = false
     files: Vec<repo.File> = []
@@ -165,6 +166,8 @@ pub struct State {
     /// its commits were made for.
     opened: Vec<Part> = []
     heading: str = ""
+    /// The change behind it, while one of its commits is opened (steps.blood).
+    outer: Outer = Outer {}
     /// The address of a change that opens as soon as its project is read, and whether the keys stay where they are (ask.blood).
     linked: Option<(str, bool)> = .None
     spot: Line = Line.Note
@@ -266,6 +269,10 @@ pub enum Msg {
     Newer
     Spot { at: Line, top: f32, wide: u64, place: Option<(Line, f32)> = .None }
     Commits { part: u64 }
+    /// One of its commits, what is not committed on the branch, and all of its commits or the first few.
+    Commit { part: u64, commit: u64 }
+    Draft { part: u64 }
+    Further { part: u64 }
     /// All that the commit says, or its first lines.
     Words { part: u64 }
     Files { part: u64 }
@@ -483,7 +490,11 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Newer => {
             if s.went_on() { let round = s.opened[0].round; s.open_since(round); return .None }
             let .Some(sha) = s.newer() else { return .None }
-            return s.on(.Show { sha }, mut cmds)
+            // It is still the same work of the branch that waits behind it.
+            let outer = s.outer.clone()
+            let out = s.on(.Show { sha }, mut cmds)
+            s.outer = outer
+            return out
         }
         .Spot { at, top, wide, place } => {
             s.spot = at
@@ -502,6 +513,14 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Commits { part } => if s.inspect is .None && part < s.opened.len() {
             s.opened[part].all = !s.opened[part].all
             s.spot = .Commits { part }
+            s.unpin()
+            s.take_keys(mut cmds)
+        }
+        .Commit { part, commit } => if s.inspect is .None { s.open_step(part, commit); s.take_keys(mut cmds) }
+        .Draft { part } => if s.inspect is .None { s.open_draft(part); s.take_keys(mut cmds) }
+        .Further { part } => if s.inspect is .None && part < s.opened.len() {
+            s.opened[part].every = !s.opened[part].every
+            s.spot = .Further { part }
             s.unpin()
             s.take_keys(mut cmds)
         }
@@ -527,6 +546,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         }
         .Back => {
             if s.inspect is .Some(_) { s.back_to_finding(); s.take_keys(mut cmds); return .None }
+            if s.is_inside() { s.go_outside(); s.take_keys(mut cmds); return .None }
             let covered = s.opened.len() > 0
             s.opened = []
             s.close_file()
@@ -676,22 +696,12 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
             s.opened[p].told = told
             s.opened[p].whole = whole
             s.opened[p].rendering = files.any(|f| is_chart_file(f.path) || is_chart_file(f.old))
-            if files.len() > 0 { s.renders.push(repo.Render { path: s.opened[p].path.clone(), sha: s.opened[p].commit(), files: files.clone() }) }
-            if may_be_called(musts) {
-                let touched: Vec<str> = []
-                for f in files { touched.push(f.path.clone()); if f.old != "" { touched.push(f.old.clone()) } }
-                let e = s.opened[p].entry
-                // What is not committed is held against what lies in the other folders.
-                let at = if e.draft || s.opened[p].round != 0 { [] } else { s.others_at(s.opened[p].path, if s.opened[p].against != "" { e.branch } else { "" }) }
-                s.last_lookup += 1
-                s.opened[p].caller_request = s.last_lookup
-                s.lookups.push(repo.Callers { request: s.last_lookup, projects: s.first_projects(), path: s.opened[p].path.clone(), sha: s.opened[p].commit(), files: touched, at })
-            }
             s.opened[p].files = files
             s.opened[p].musts = musts
             s.opened[p].blind = blind
             s.opened[p].wrong = wrong
             s.opened[p].ready = true
+            s.ask_around(p)
         }
         .Lines { sha, file, lines, note, path, old } => {
             if !s.reading { return .None }
@@ -837,18 +847,38 @@ fn State.open_parts(mut s: State, move parts: Vec<Part>) {
     s.expanded = []
     s.show_runs = false
     s.opened = parts
+    s.outer = Outer {}
     s.heading = ""
     s.spot = .Note
     s.down = 0.0
     s.close_file()
+    s.ask_open()
+}
+
+/// Asks git for the opened parts, for all that is not known yet.
+fn State.ask_open(mut s: State) {
     for p in s.opened { if !p.ready { s.jobs.push(.Files { path: p.path.clone(), sha: p.entry.sha.clone(), merged: p.entry.side != "", against: p.against.clone() }) } }
     // After the files, for whoever opens a change reads those first.
     for p in s.opened {
-        if p.ready { continue }
-        if p.against != "" { s.jobs.push(.Merge { path: p.path.clone(), sha: p.entry.sha.clone(), into: p.against.clone() }) }
+        if p.entry.cut { continue }
+        if p.against != "" && p.entry.open { s.jobs.push(.Merge { path: p.path.clone(), sha: p.entry.sha.clone(), into: p.against.clone() }) }
         let ends = [x.end.clone() for x in p.stands if x.share is .None]
         if ends.len() > 0 { s.jobs.push(.Shares { path: p.path.clone(), sha: p.entry.sha.clone(), ends }) }
     }
+}
+
+/// With the files of a part come two more questions: what Helm makes of them, and who still asks for what is gone. Only what is not answered yet.
+fn State.ask_around(mut s: State, p: u64) {
+    let x = s.opened[p].clone()
+    if x.files.len() > 0 && x.charts.len() == 0 { s.renders.push(repo.Render { path: x.path.clone(), sha: x.commit(), files: x.files.clone() }) }
+    if !may_be_called(x.musts) || x.callers.len() > 0 { return }
+    let touched: Vec<str> = []
+    for f in x.files { touched.push(f.path.clone()); if f.old != "" { touched.push(f.old.clone()) } }
+    // What is not committed is held against what lies in the other folders.
+    let at = if x.entry.draft || x.round != 0 { [] } else { s.others_at(x.path, if x.against != "" { x.entry.branch } else { "" }) }
+    s.last_lookup += 1
+    s.opened[p].caller_request = s.last_lookup
+    s.lookups.push(repo.Callers { request: s.last_lookup, projects: s.first_projects(), path: x.path.clone(), sha: x.commit(), files: touched, at })
 }
 
 /// What git is asked about it: of a branch there is a commit that has all of it.
