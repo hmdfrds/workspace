@@ -128,3 +128,94 @@ test "failed reading choices survive an unrelated write and both recovery action
         assert s.theme == "Light" && std.sys.Fs.read_text(path)? == fixed
     }
 }
+
+test "a failed reset leaves newer unrelated fonts alone on Retry and on a later size change" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        let lock = std.sys.Fs.open("${dir.path()}/.workspace-settings.lock", .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move lock)
+        for retry in [true, false] {
+            std.sys.Fs.write(path, std.bytes.of_str(r#"{"code_size":16,"theme":"Dark"}"#))?
+            let s = State { folder: dir.path().clone() }
+            s.refresh()
+            let cmds = ui.Cmds.new<Msg>()
+            std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+            let _ = s.on(.ResetType, mut cmds)
+            assert s.work() && s.letters.failed && !s.letters.conflict
+            std.sys.Fs.lock(lock, .Unlock)?
+            std.sys.Fs.write(path, std.bytes.of_str(r#"{"reading_font":"Arial","code_size":16,"theme":"Light","mine":1.50}"#))?
+            if retry { let _ = s.on(.RetryType, mut cmds) }
+            else { let _ = s.on(.Reading(17), mut cmds) }
+            assert s.work() && !s.letters.failed && !s.letters.conflict
+            let again = State { folder: s.folder.clone() }
+            again.refresh()
+            let size = if retry { 16u64 } else { 17u64 }
+            assert again.reading == look.Preferences { text: size, arial: true }
+            assert again.theme == "Light" && again.file.contains("\"mine\": 1.50") && !again.file.contains("code_size")
+        }
+    }
+}
+
+test "a newer value for the same reading preference stops Retry until Use saved" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        let lock = std.sys.Fs.open("${dir.path()}/.workspace-settings.lock", .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move lock)
+        for newer in [r#"{"reading_font":"System","theme":"Light"}"#, r#"{"reading_font":"Arial","reading_font":"System"}"#] {
+            std.sys.Fs.write(path, std.bytes.of_str(r#"{"reading_font":"Arial"}"#))?
+            let d = open()
+            d.s.s.folder = dir.path().clone()
+            d.s.s.refresh()
+            let group = d.s.s.page_id().child("type")
+            let retry = group.child("recover").child("retry")
+            let saved = group.child("recover").child("saved")
+            std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+            d.send(.ResetType)
+            assert d.s.s.work() && d.s.s.letters.failed
+            std.sys.Fs.lock(lock, .Unlock)?
+            d.scene.invalidate()
+            d.show()
+            d.give(.Activate { id: retry })
+            std.sys.Fs.write(path, std.bytes.of_str(newer))?
+            assert d.s.s.work() && d.s.s.letters.conflict && d.s.s.letters.failed
+            d.scene.invalidate()
+            d.show()
+            assert d.words().contains("Reading preferences changed elsewhere") && d.at(retry).w == 0.0 && d.at(saved).w > 0.0
+            d.send(.RetryType)
+            assert !d.s.s.work()
+            d.send(.Code(16))
+            assert d.s.s.work() && d.s.s.letters.conflict && std.sys.Fs.read_text(path)? == newer
+            d.scene.invalidate()
+            d.show()
+            d.give(.Activate { id: saved })
+            assert d.s.s.work() && !d.s.s.letters.failed && !d.s.s.letters.conflict
+            assert d.s.s.reading == d.s.s.letters.saved && d.s.s.reading.code == 14 && std.sys.Fs.read_text(path)? == newer
+            d.send(.Code(16))
+            assert d.s.s.work() && !d.s.s.letters.failed && d.s.s.reading.code == 16
+            assert d.s.s.file.contains("reading_font")
+        }
+    }
+}
+
+test "a new size does not recreate settings deleted after it was chosen" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"theme":"Dark"}"#))?
+        let s = State { folder: dir.path().clone() }
+        s.refresh()
+        let cmds = ui.Cmds.new<Msg>()
+        let _ = s.on(.Code(16), mut cmds)
+        std.sys.Fs.remove(path)?
+        assert s.work() && s.letters.failed && s.letters.conflict && !std.sys.Fs.exists(path)?
+        let _ = s.on(.UseSavedType, mut cmds)
+        assert s.work() && s.reading.code == 14 && !std.sys.Fs.exists(path)?
+        let _ = s.on(.Code(16), mut cmds)
+        assert s.work() && !s.letters.failed && s.file.contains("\"code_size\": 16")
+    }
+}
