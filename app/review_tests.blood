@@ -1,0 +1,88 @@
+/// From a Git answer to the chat, through the test job and back to Changes.
+/// The HTTP answers below are fictional. No command or server is started.
+namespace workspace
+
+priv fn shell_result(command: str, folder: str, minute: i64, output: str, exit: i64) -> str {
+    let at = 1_728_000_000_000i64 + minute * 60_000
+    "{\"type\":\"tool\",\"name\":\"shell\",\"time\":{\"ran\":${at}},\"state\":{\"status\":\"completed\",\"input\":{\"command\":${std.json.encode(command)},\"workdir\":${std.json.encode(folder)}},\"metadata\":{\"exit\":${exit}},\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(output)}}]}}"
+}
+
+priv fn checkout_files() -> Vec<repo.File> {
+    [repo.File { path: path.clone(), group: repo.Group.of(path) } for path in ["ExpiryTest.java", "Cart.java", "Order.java"]]
+}
+
+/// The existing test ran before the annotation was added at 00:05.
+priv fn switched_off() -> Vec<repo.Must> {
+    repo.musts_of(checkout_files(), [repo.Edit { file: "ExpiryTest.java", added: true, text: "@Disabled", number: 42 }])
+}
+
+priv fn checkout() -> desk.Desk<State, Msg> {
+    let d = window("")
+    d.s.chat.talk.chat = "ses_1"
+    d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+    d.send(.Chat(.Told(.One { said: talk.Said { id: "msg_0", who: .Me } })))
+    d.send(.Chat(.Told(.Round { busy: false, helpers: [], questions: [], sessions: [talk.Session { id: "other", title: "Update", doing: .Works }] })))
+    let api = repo.Draft { entry: repo.Entry { sha: "a1", title: "Changed since 00:00", draft: true }, size: repo.Size.of(checkout_files()), musts: switched_off() }
+    let web = repo.Draft { entry: repo.Entry { sha: "b1", title: "Changed since 00:00", draft: true }, size: repo.Size { files: 1 } }
+    d.send(.Changes(.Git(.Since { round: 1, all: [
+        repo.Changed { name: "API", path: "C:/API", draft: api, newest: 1_728_000_300_000 }
+        repo.Changed { name: "UI", path: "C:/UI", draft: web, newest: 1_728_000_060_000 }
+    ] })))
+    d
+}
+
+test "changing the hidden command time leaves all three earlier failures visible in chat and Changes" {
+    for minute in [4i64, 6] {
+        provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+            let d = checkout()
+            let jobs = [j.clone() for j in d.s.chat.jobs if j is .Ask { what: .Tests { .. }, .. }]
+            assert jobs.len() == 1
+            assert d.words().contains("Test results unknown") && d.words().contains("Another agent worked too") && d.words().contains("test off")
+            // API edited at 00:05. The UI pipeline can provide counts but only the exit of tail.
+            let steps = [shell_result(command, "API", at, "Tests run: 12, Failures: 1, Errors: 0, Skipped: 0", 1) for (command, at) in [("mvn test", 1i64), ("mvn -q test", 2), ("mvn verify", 3)]]
+            steps.push(shell_result("npm test | tail -5", "UI", minute, "Tests: 5 passed", 0))
+            http.ClientStubCtrl.on_get("/api/session/ses_1/message/msg_0", 200, r#"{"data":{"time":{"created":1728000000000}}}"#)
+            http.ClientStubCtrl.on(.Get, .Target { target: "/api/session?parentID=ses_1&limit=100" }, 200, r#"{"data":[]}"#)
+            http.ClientStubCtrl.on_get("/api/session/ses_1/message", 200, "{\"data\":[{\"type\":\"assistant\",\"time\":{\"created\":1728000060000},\"content\":[${std.text.join(steps, ",")}]}]}")
+            let replies: Vec<talk.Told> = []
+            opencode.do_job(jobs[0], opencode.Outside {}, |move told: talk.Told| { replies.push(move told) })
+            assert replies.len() == 1
+            d.send(.Chat(.Told(replies[0].clone())))
+            let words = d.words()
+            assert words.contains("and 1 more · 1 unknown exit") && !words.contains("npm test")
+            for cmd in ["mvn test", "mvn -q test", "mvn verify"] { assert words.contains(cmd) }
+            assert words.contains(if minute == 4 { "Files changed after 4 runs began" } else { "Files changed after 3 runs began" })
+            d.give(.Activate { id: d.s.chat.home.child("chat").child("said").child("rows").child("one").index(1).child("card") })
+            assert d.s.place == Place.Changes && d.s.changes.opened.len() == 2
+            let .Some(seen) = d.s.changes.observed.lookup(1) else { assert false; return }
+            assert seen.others == 1 && seen.edited == "2024-10-04 00:05 UTC"
+            let .Some(runs) = seen.runs else { assert false; return }
+            assert runs.len() == 4 && runs[0].command == "npm test | tail -5 (in UI)"
+            assert runs[0].result == "5 passed, exit unknown" && runs[0].incomplete && !runs[0].failed
+            assert runs[0].at == "00:0${minute} UTC" && runs[0].stale == (minute == 4)
+            for ix in 1..4u64 { assert runs[ix].timed && runs[ix].stale && runs[ix].failed && !runs[ix].incomplete }
+            d.send(.Changes(.Git(.Files { sha: "a1", commits: [], files: checkout_files(), musts: switched_off(), blind: "", wrong: "" })))
+            d.send(.Changes(.Git(.Files { sha: "b1", commits: [], files: [repo.File { path: "cart.ts" }], musts: [], blind: "", wrong: "" })))
+            d.send(.Changes(.Runs))
+            let review = d.words()
+            for fact in ["1 test file changed", "4 test commands observed", "5 passed, exit unknown", "npm test | tail -5 (in UI)", "Later edits"] { assert review.contains(fact) }
+        }
+    }
+}
+
+test "an open review receives only its own evidence and a removed round cannot regain it" {
+    let d = checkout()
+    d.send(.Chat(.Open { round: 1 }))
+    assert d.s.changes.observed.lookup(1) is .Some(before) && before.runs is .None
+    assert d.words().contains("Test commands unknown")
+    d.send(.Chat(.Told(.Tests { round: 1, all: [] })))
+    assert d.s.changes.observed.lookup(1) is .Some(empty) && empty.runs is .Some(none) && none.len() == 0
+    assert d.words().contains("No test command seen in this chat")
+    let tests: Vec<talk.Tested> = [talk.Tested { command: "mvn test", passed: 1, end: .Good, at: 1_727_999_940_000 }]
+    d.send(.Chat(.Told(.Tests { round: 1, all: tests.clone() })))
+    d.send(.Chat(.Told(.Tests { round: 2, all: [] })))
+    assert d.s.changes.observed.lookup(1) is .Some(seen) && seen.runs is .Some(runs) && runs.len() == 1 && runs[0].at == "2024-10-03 23:59 UTC"
+    d.send(.Changes(.Git(.Since { round: 1, all: [] })))
+    d.send(.Chat(.Told(.Tests { round: 1, all: tests })))
+    assert !(d.s.changes.observed.lookup(1) is .Some(after) && after.runs is .Some(_))
+}
