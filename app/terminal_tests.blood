@@ -1,0 +1,102 @@
+/// opencode's screen with another program in its place, in the real terminal of this computer: the command line of Windows, which passes over the
+/// arguments of opencode and can say what they were. How opencode is started in a Linux is in screen_tests.blood of `opencode`.
+namespace workspace
+
+priv fn seen(s: State) -> str {
+    let t = s.agents.pane.term
+    // A long line goes on in the next row.
+    std.text.join([t.row_text(r) for r in 0..t.size().rows], "")
+}
+
+/// Turns until this is so, or for ten seconds.
+priv fn turns(mut s: State, mut shown: Vec<Shown>, room: ui.Rect, done: |State| -> bool) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.tasks.Tasks } {
+    for _ in 0..500 {
+        let _ = s.turn(mut shown, room, std.sys.Clock.now())
+        if done(s) { return true }
+        try { std.tasks.sleep(std.time.millis(20))? } catch { std.tasks.Cancelled { .. } => return false }
+    }
+    false
+}
+
+priv fn until(mut s: State, mut shown: Vec<Shown>, room: ui.Rect, text: str) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.tasks.Tasks } { turns(mut s, mut shown, room) { s => seen(s).contains(text) } }
+
+priv fn said(line: str) -> Vec<ui.terminal.PaneInput> { [.Commit { text: line.clone(), composed: false }, .Key(vt.KeyEvent { key: .Enter })] }
+
+test "the rows of opencode fill the room, and are never lower than a letter" {
+    let m = ui.terminal.CellMetrics { pad_x: 0.0, pad_y: 0.0, ..ui.terminal.CellMetrics.default_mono() }
+    for high in 200u64..1200 {
+        let room = high.to_f32()
+        let own = ui.terminal.CellMetrics { cell_h: filling(17.0, room), ..m }
+        let rows = own.grid_for(800.0, room).rows
+        assert rows == high / 17 && rows.to_f32() * own.cell_h <= room && room - rows.to_f32() * own.cell_h < 1.0
+    }
+    assert filling(16.0, 5.0) == 16.0
+}
+
+test "opencode is started once there are a server and room, gets what is typed, and starts anew for another session or another server" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, std.tasks.PoolTasks } {
+        if !(std.os.target() is .Windows) { return }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let program = "${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32/cmd.exe".replace("/", "\\")
+        let out = opencode.Outside { program }
+        let s = State.of(dir.path().replace("\\", "/"), std.time.civil_from_days(20_000))
+        let shown: Vec<Shown> = []
+        defer end_all(move shown)
+        let room = ui.Rect.new(0.0, 0.0, 900.0, 600.0)
+        s.agents.want = .Some("")
+        s.start(mut shown, out, room)
+        assert shown.len() == 0 && s.agents.want is .Some(_)
+        s.chat.talk.door = .Some(talk.Door { url: "http://127.0.0.1:1", password: "pass" })
+        s.chat.talk.link = .Down
+        s.start(mut shown, out, room)
+        assert shown.len() == 0 && s.agents.want is .Some(_)
+        s.chat.talk.link = .Ready
+        s.start(mut shown, out, ui.Rect.new(0.0, 0.0, 0.0, 0.0))
+        assert shown.len() == 0
+        s.place = .Agents
+        s.agents.keys = true
+        s.start(mut shown, out, room)
+        assert shown.len() == 1 && s.agents.runs && s.agents.want is .None
+        s.agents.inputs = said("echo WITH %OPENCODE_PASSWORD% %CMDCMDLINE%")
+        assert until(mut s, mut shown, room, "WITH pass ") && until(mut s, mut shown, room, "--yolo --server http://127.0.0.1:1")
+        assert s.agents.drawn && s.agents.pane.focused
+        // That it has the keys is said again, for opencode may not have listened yet.
+        let first = s.agents.said
+        assert turns(mut s, mut shown, room) { s => s.agents.said > first }
+        room = ui.Rect.new(0.0, 0.0, 800.0, 400.0)
+        // Several lines need no second yes here. The last one has no Enter, as in every terminal.
+        s.agents.inputs = [.Paste("echo ONE%OS%\r\necho TWO%OS%"), .Key(vt.KeyEvent { key: .Enter })]
+        assert until(mut s, mut shown, room, "ONEWindows_NT") && until(mut s, mut shown, room, "TWOWindows_NT")
+        // The place got another size, and opencode with it.
+        assert turns(mut s, mut shown, room) { s => s.agents.pane.term.size() == s.agents.pane.metrics.grid_for(800.0, 400.0) }
+
+        // Too much at once is said, and does not end it.
+        let much = std.bytes.Bytes.new()
+        for _ in 0..5_000_000 { much.push_byte('a') }
+        s.agents.inputs = [.Paste(std.text.from_utf8_lossy(much.view_of()))]
+        let _ = s.turn(mut shown, room, std.sys.Clock.now())
+        assert s.agents.runs && shown.len() == 1 && s.note.contains("too much")
+
+        // Another session, then the same one on a server that came back with another address.
+        s.agents.want = .Some("ses_2")
+        s.start(mut shown, out, room)
+        assert shown.len() == 1 && !seen(s).contains("ONE")
+        s.agents.inputs = said("echo %CMDCMDLINE%")
+        assert until(mut s, mut shown, room, ":1 --session ses_2")
+        s.chat.talk.door = .Some(talk.Door { url: "http://127.0.0.1:2", password: "new" })
+        s.start(mut shown, out, room)
+        s.agents.inputs = said("echo WITH %OPENCODE_PASSWORD% %CMDCMDLINE%")
+        assert shown.len() == 1 && until(mut s, mut shown, room, "WITH new ") && until(mut s, mut shown, room, ":2 --session ses_2")
+
+        // It ends by itself. Nothing starts it again but the person.
+        s.agents.inputs = said("exit")
+        assert turns(mut s, mut shown, room) { s => !s.agents.runs } && shown.len() == 0
+        s.start(mut shown, out, room)
+        assert shown.len() == 0
+        // It is not there.
+        s.agents.want = .Some("")
+        s.start(mut shown, opencode.Outside { program: "C:/none/none.exe" }, room)
+        assert shown.len() == 0 && s.agents.why.contains("could not be started") && s.agents.want is .None
+    }
+}

@@ -1,0 +1,129 @@
+/// Runs opencode's own screen behind the place Agents: starts it, brings it what was typed, reads what it draws, and ends it. main.blood calls it
+/// between two pictures; nothing here waits. The agents do not run in it but in the server of opencode, so they go on when it ends.
+/// Tests: terminal_tests.blood, with a program that is played.
+namespace workspace
+
+/// The program that runs, and what it wants on the clipboard. It has to be ended (`end_all`).
+struct Shown { session: ui.terminal.LocalSession, copies: Copies = Copies {} }
+
+fn end_all(move all: Vec<Shown>) needs { pty.PtySys, std.os.Libc } { for x in move all { let _ = (move x).session.kill_and_close() } }
+
+/// The letters of the terminal.
+priv const LETTER: f32 = look.SMALL
+/// So many pieces of up to 64 KiB are read between two pictures; the rest waits for the next.
+priv const PIECES: u64 = 16
+
+/// Starts it when it is wanted, there is a server and the place was drawn, `room` large. True when `shown` is another one.
+fn State.start(mut s: State, mut shown: Vec<Shown>, out: opencode.Outside, room: ui.Rect) needs { pty.PtySys, std.os.Libc } {
+    // Without a connection there is an address too, the one of before, and opencode would end at once.
+    if s.chat.talk.link != talk.Link.Ready { return }
+    let .Some(door) = s.chat.talk.door else { return }
+    // The server is another one, and the old screen does not find it by itself.
+    if s.agents.runs && door.url != s.agents.url && s.agents.want is .None { s.agents.want = .Some(s.agents.session.clone()) }
+    let .Some(session) = s.agents.want.clone() else { return }
+    if room.w <= 0.0 { return }
+    s.agents.want = .None
+    s.agents.close(mut shown)
+    s.agents.session = session.clone()
+    s.agents.url = door.url.clone()
+    let folder = s.first_project()
+    let .Some(screen) = opencode.screen_of(out, door, if folder == "" { s.folder } else { folder }, session) else { s.agents.why = "opencode is not installed on this computer"; return }
+    let size = s.agents.pane.metrics.grid_for(room.w, room.h)
+    try {
+        shown.push(Shown { session: ui.terminal.LocalSession.spawn_with_env(screen.program, screen.args, screen.folder, size, screen.env)? })
+        s.agents.renew(size, room)
+        s.agents.runs = true
+    } catch { std.sys.IoError { .. } => { s.agents.why = "opencode could not be started: ${screen.program}" } }
+}
+
+/// An empty screen for the next one.
+fn Agents.renew(mut a: Agents, size: vt.GridSize, room: ui.Rect) {
+    let pane = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, 0, .Other)
+    pane.set_metrics(a.pane.metrics, LETTER)
+    pane.focused = false
+    a.pane = move pane
+    a.wide = room.w
+    a.high = room.h
+    a.drawn = false
+    a.inputs = []
+}
+
+fn Agents.close(mut a: Agents, mut shown: Vec<Shown>) needs { pty.PtySys, std.os.Libc } {
+    end_all(std.mem.replace(mut shown, []))
+    a.runs = false
+}
+
+/// One turn: what was typed goes in, what it drew comes out. True when the place looks another way.
+fn State.turn(mut s: State, mut shown: Vec<Shown>, room: ui.Rect, now: u64) -> bool needs { pty.PtySys, std.os.Libc } {
+    if shown.len() == 0 { return false }
+    let here = s.place == Place.Agents
+    s.agents.dress(s.settings.colors())
+    let actions: Vec<ui.terminal.PaneAction> = []
+    // opencode keeps that a session was seen as soon as it ends on a screen with the focus.
+    let focus = here && s.agents.keys && s.agents.front
+    // Said again every second: whoever says it before opencode listens is not heard, and with it nothing would count as seen.
+    if s.agents.pane.focused != focus || (focus && now - s.agents.said >= 1_000_000_000) { s.agents.said = now; s.agents.pane.handle_input(.Focus(focus), now, mut actions) }
+    if here && room.w > 0.0 && (s.agents.wide != room.w || s.agents.high != room.h) { s.agents.wide = room.w; s.agents.high = room.h; s.agents.pane.handle_input(.Resize { width_pt: room.w, height_pt: room.h }, now, mut actions) }
+    for input in move std.mem.replace(mut s.agents.inputs, []) {
+        s.agents.pane.handle_input(input, now, mut actions)
+        // Blood's terminal asks before it gives several lines to a program, for a shell runs each of them. opencode takes them as one text.
+        if s.agents.pane.overlay is .SafePaste(_) { s.agents.pane.mark_presented(); s.agents.pane.confirm_paste(mut actions) }
+    }
+    let ended = try { s.serve(mut shown[0], move actions, now)? } catch { std.sys.IoError { .. } => true }
+    if ended { s.agents.close(mut shown) }
+    let news = s.agents.pane.dirty || ended
+    s.agents.pane.dirty = false
+    here && news
+}
+
+/// Reads and writes. True when it has ended.
+priv fn State.serve(mut s: State, mut x: Shown, move first: Vec<ui.terminal.PaneAction>, now: u64) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    s.act(mut x, move first)?
+    let ended = false
+    for _ in 0..PIECES {
+        let out = std.bytes.Bytes.new()
+        let got = x.session.poll_read(mut out)?
+        ended = got is .Eof
+        if ended || got is .Pending { break }
+        for text in move x.copies.read(out.view_of()) { s.wants.push(.Copy { text }) }
+        let actions: Vec<ui.terminal.PaneAction> = []
+        s.agents.pane.feed(out, now, mut actions)
+        s.agents.drawn = true
+        s.act(mut x, move actions)?
+    }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    s.agents.pane.tick(now, mut actions)
+    s.act(mut x, move actions)?
+    if x.session.has_pending_tx() { let _ = x.session.flush_tx()? }
+    ended
+}
+
+/// Does what the terminal wants.
+priv fn State.act(mut s: State, mut x: Shown, move all: Vec<ui.terminal.PaneAction>) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    for a in move all {
+        match move a {
+            // More than 4 MiB at once (pkg/ui/terminal/transport.blood:24): opencode stays, and nothing of it is sent.
+            .SendBytes(b) => try { let _ = x.session.send(b)? } catch { std.sys.IoError { kind: .WouldBlock, .. } => s.note = "That is too much to paste at once", e => fail e }
+            .ResizePty { size, pixels } => x.session.resize(size, pixels)?
+            .CopyText(text) => s.wants.push(.Copy { text })
+            // Another kind of address could start a program of this computer.
+            .OpenLink(.Url(url)) => if url.starts_with("https://") || url.starts_with("http://") { s.jobs.push(.Open { what: url }) }
+            _ => {}
+        }
+    }
+}
+
+/// The height of a row, so that whole rows fill this room. A hair less, for otherwise the last row can be lost when they are counted.
+fn filling(row: f32, room: f32) -> f32 { let rows = std.f32.trunc(room / row); if rows >= 1.0 { room / (rows + 0.01) } else { row } }
+
+/// How large a letter is in this window, with rows a little higher so that they fill the room: opencode has colours of its own, and what is left
+/// over would stand around it like a frame. As Blood's own terminal does it (apps/bterm/main.blood:212, v0.0.21).
+fn Agents.measure(mut a: Agents, window: ui.Window, room: ui.Rect) needs { ui.WindowHost } {
+    let usual = ui.terminal.CellMetrics.default_mono()
+    let wide = window.measure_text("MMMMMMMMMM", LETTER, ui.FACE_MONO, "")
+    let scale = match window.window_display() { .Some(d) => if d.scale > 0.0 { d.scale } else { 1.0 }, .None => 1.0 } * window.ui_scale()
+    let own = ui.terminal.CellMetrics { cell_w: if wide >= 20.0 { wide / 10.0 } else { usual.cell_w }, scale_factor: scale, pad_x: 0.0, pad_y: 0.0, ..usual }
+    if window.font_metrics(LETTER, ui.FACE_MONO) is .Some(f) && f.valid() { own = ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..own } }
+    own.cell_h = filling(own.cell_h, room.h)
+    if a.pane.metrics != own { a.pane.set_metrics(own, LETTER); a.wide = 0.0 }
+}
