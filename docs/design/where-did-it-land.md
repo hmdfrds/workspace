@@ -36,3 +36,26 @@ The commit evidence is shown as the reason when there is one ("cherry-picked as 
 - A later edit in the branch lowers the share, so old changes drift towards "Check".
 - The app reads the branches this PC has. It must say when they were last fetched.
 - Comparing patches of 3,800 commits took 66 s once; reading 1,495 files one process at a time took 46 s. Both can be kept, since a commit never changes, and `git cat-file --batch` avoids starting a process per file.
+
+## Checked again on new cases (2026-12-26)
+
+The limits of 85 and 25 percent were chosen on the first 198 cases. Here they met 570 ports they had never seen, one project of them new (Keycloak). The answer is known without anybody's word: right after a port landed the change is on that branch, right before it is not. Script: `evidence/known-ports.mjs`; bare clones of the public projects, fetched on 2026-12-26.
+
+| | | there (85 % and more) | check | not there (under 25 %) | no lines to compare |
+|---|---|---|---|---|---|
+| DSpace, 233 ports | before | 2 | 2 | **223** | 6 |
+| | after | **220** | 7 | 0 | 6 |
+| dspace-angular, 133 ports | before | 2 | 3 | **126** | 2 |
+| | after | **123** | 8 | 0 | 2 |
+| Keycloak, 204 ports | before | 0 | 3 | **200** | 1 |
+| | after | **176** | 18 | 9 | 1 |
+
+```mermaid
+flowchart LR
+  a["there: right in 519 of 523"] --- b["not there: right in 549 of 558"] --- c["check: 41 of 1,122, a person looks"]
+```
+
+- **The limits stay.** "There" was said too early in 4 of 570 cases, two of them for changes of one or two lines.
+- **"Not there" was wrong in 9 of 204 cases of Keycloak, and in none of the 366 of DSpace.** Those ports were written anew for the older branch, for example 8 of 45 lines. So the program always shows the numbers with the word, and a commit that says it is the port outweighs the lines.
+- Lines that a change took away count only where the branch has the file at all, or where the change deleted the file. Otherwise a branch that never had the file would look half ported.
+- Still not measured: projects that merge an older branch forward into a newer one (Spring).
