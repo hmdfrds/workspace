@@ -112,8 +112,10 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   the tag of a release on it.
 - **Projects** are only read, with the installed `git`. It never fetches. A folder can hold several: "Leave out" in Settings takes one
   that does not belong to your work out of Changes and the map, with all its worktrees.
-- **Check**: beside "Explain" on an opened change. A second AI that did not do the work reads it (`checker.md`) and says what is not
-  as it was asked, and what else is different. It only reads, and it can be wrong. With `model:` in that file it is another model.
+- **Ask**: beside what is new in Changes. The AI reads every change that came and says in a few lines what you should know, each with a
+  link that opens the change. On an opened change it explains that one.
+- **A second AI**: when the opened change is your own or that of your AI, "Ask" gives it to one that did not do the work (`checker.md`).
+  It says what is different now, what is not as it was asked, and what else changed. It only reads, and it can be wrong. With `model:` in that file it is another model.
 - **Not committed yet**: what you or an AI wrote and nobody has committed stands under "You are here" in Changes and opens like a commit, with
   everything that belongs to one. Git makes a commit of it in a temporary folder of the program, and the project stays as it is.
   Files of more than 5 MB are left out, and it says so.
