@@ -1,0 +1,230 @@
+/// Files from git and test commands observed in the chat. A round is a time window, and neither a project nor an
+/// author can be inferred from it (#249, #107, #199). Only the program joins these two sources. Tests: evidence_tests.blood.
+namespace changes
+
+/// One command as reported by the chat. `at` is when it started. `timed` needs both a start and an observed edit.
+pub struct Run {
+    command: str
+    result: str
+    at: str = ""
+    failed: bool = false
+    incomplete: bool = false
+    stale: bool = false
+    timed: bool = false
+}
+
+/// No answer and an answer with no commands are different. `others` counts other active sessions.
+pub struct Observed { round: u64, others: u64 = 0, runs: Option<Vec<Run>> = .None, edited: str = "" }
+
+@derive(Copy, Eq)
+pub enum Evidence {
+    Shared
+    Files { tests: u64, partial: bool }
+    Seen
+    Scope
+    Edited
+    Warning { row: u64 }
+    Runs
+    Pair { nth: u64 }
+    Command { nth: u64, row: u64 }
+    Result { nth: u64, row: u64 }
+}
+
+priv const FIRST_RUNS: u64 = 3
+/// Enough columns for the coverage warning and the full date side by side.
+priv const PAIRS: u64 = 70
+
+/// Keep a file in place when test results arrive while it is being read.
+fn State.observe(mut s: State, move x: Observed) {
+    let round = x.round
+    if round == 0 { return }
+    let reading = s.opened.len() > 0 && s.opened[0].round == round && s.inspect is .None
+    let was = if reading { s.after_evidence() } else { 0.0 }
+    s.observed.insert(round, x)
+    if !reading { return }
+    if !s.has_more_runs() {
+        s.show_runs = false
+        if s.spot is .Evidence(.Runs) { s.spot = .Note }
+    }
+    if s.down >= was || s.file is .Some(_) || s.object is .Some(_) {
+        s.down = std.num.max(0.0, s.down + s.after_evidence() - was)
+    }
+}
+
+priv fn State.after_evidence(c: State) -> f32 {
+    let all: Vec<Placed> = []
+    let y = 0.0f32
+    put_review(mut all, mut y, c, c.wide)
+    put_evidence(mut all, mut y, c, c.wide)
+    y
+}
+
+/// Another revision can arrive in the same round. Do not attach its commands to the still-open earlier review.
+priv fn State.same_review(c: State, round: u64) -> bool {
+    if round == 0 { return false }
+    let .Some(all) = c.since.get_view(round) else { return false }
+    if all.len() != c.opened.len() { return false }
+    for ix in 0..all.len() {
+        if all[ix].path != c.opened[ix].path || all[ix].draft.entry.sha != c.opened[ix].entry.sha { return false }
+    }
+    true
+}
+
+fn State.has_more_runs(c: State) -> bool {
+    if c.opened.len() == 0 || c.inspect is .Some(_) { return false }
+    let round = c.opened[0].round
+    c.same_review(round) && c.observed.get_view(round) is .Some(x) && x.runs is .Some(runs) && runs.len() > FIRST_RUNS
+}
+
+fn State.shared(c: State, x: Observed) -> str {
+    if x.round != 0 {
+        if x.others > 0 { return "${repo.count(x.others, "other session")} ${if x.others == 1 { "was" } else { "were" }} active" }
+        return "May include other people’s changes"
+    }
+    if c.opened.len() > 1 {
+        for key in c.opened[0].entry.keys {
+            if !key.starts_with("#") && c.opened.any(|p| p.path != c.opened[0].path && p.entry.keys.contains(key)) { return "Shared issue · ${key}" }
+        }
+    }
+    ""
+}
+
+/// Two commits in the same review can both have touched the same file.
+fn State.test_files(c: State) -> u64 {
+    let seen = std.Map.new<str, bool>()
+    for p in c.opened { for f in p.files { if f.group == repo.Group.Test { seen.insert("${p.path}\n${f.path}", true) } } }
+    seen.len()
+}
+
+priv fn Run.call(r: Run) -> str { if r.at == "" { r.command.clone() } else { "${r.at}  ${r.command}" } }
+
+priv fn Run.timing(r: Run) -> str {
+    if !r.timed { "Timing unknown" } else if r.stale { "Later edits" } else { "At or after edit" }
+}
+
+priv fn Run.tone(r: Run) -> ui.Color needs { look.Theme } {
+    if r.failed { look.red() } else if r.incomplete || r.stale || !r.timed { look.yellow() } else { look.soft() }
+}
+
+/// Preserve spaces within a command. The command reader already joined shell lines.
+fn Run.command_rows(r: Run, wide: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let (end, _) = cut_up(r.call(), wide + 10, mut rows)
+    rows.push(end)
+    rows
+}
+
+fn Run.result_rows(r: Run, wide: u64) -> Vec<str> {
+    rows_of_words(["${r.result} · ${r.timing()}"], wide)
+}
+
+/// Even a hidden failure, unknown exit or later edit is visible before opening the rest.
+priv fn warnings(runs: Vec<Run>, wide: u64) -> Vec<str> {
+    let (failed, incomplete, stale, unknown) = (0u64, 0u64, 0u64, 0u64)
+    for r in runs {
+        if r.failed { failed += 1 }
+        if r.incomplete { incomplete += 1 }
+        if !r.timed { unknown += 1 } else if r.stale { stale += 1 }
+    }
+    let parts: Vec<str> = []
+    if failed > 0 { parts.push("${failed} failed") }
+    if incomplete > 0 { parts.push("${repo.count(incomplete, "exit")} unknown") }
+    if stale > 0 { parts.push("${stale} before last edit") }
+    if unknown > 0 { parts.push("${unknown} with timing unknown") }
+    if parts.len() == 0 { [] } else { rows_of_words([std.text.join(parts, " · ")], wide) }
+}
+
+priv fn Evidence.height(e: Evidence) -> f32 { if e is .Runs || e is .Pair { .. } { 28.0 } else { 22.0 } }
+
+priv fn place_evidence(mut all: Vec<Placed>, mut y: f32, e: Evidence) {
+    put(mut all, mut y, .Evidence(e), e.height())
+}
+
+fn put_evidence(mut all: Vec<Placed>, mut y: f32, c: State, wide: u64) {
+    if c.opened.len() == 0 { return }
+    let round = c.opened[0].round
+    if c.same_review(round) && c.observed.get_view(round) is .Some(x) {
+        put_observed(mut all, mut y, c, x, wide)
+    } else { put_observed(mut all, mut y, c, Observed { round }, wide) }
+}
+
+priv fn put_observed(mut all: Vec<Placed>, mut y: f32, c: State, x: Observed, wide: u64) {
+    if c.shared(x) != "" { place_evidence(mut all, mut y, .Shared) }
+    let tests = c.test_files()
+    if x.round == 0 && tests == 0 { return }
+    let partial = c.opened.any(|p| !p.ready || p.entry.cut || p.wrong != "" || p.left != "")
+    place_evidence(mut all, mut y, .Files { tests, partial })
+    if wide < PAIRS { place_evidence(mut all, mut y, .Seen) }
+    let .Some(runs) = x.runs else { return }
+    if runs.len() == 0 { return }
+    place_evidence(mut all, mut y, .Scope)
+    if x.edited != "" && wide < PAIRS { place_evidence(mut all, mut y, .Edited) }
+    if runs.len() > FIRST_RUNS {
+        for row in 0..warnings(runs, wide).len() { place_evidence(mut all, mut y, .Warning { row }) }
+        place_evidence(mut all, mut y, .Runs)
+    }
+    let n = if c.show_runs { runs.len() } else { std.num.min(FIRST_RUNS, runs.len()) }
+    for nth in 0..n {
+        let r = runs[nth]
+        if wide >= PAIRS && letters(r.call()) + letters(r.result) + letters(r.timing()) + 4 <= wide {
+            place_evidence(mut all, mut y, .Pair { nth })
+        } else {
+            for row in 0..r.command_rows(wide).len() { place_evidence(mut all, mut y, .Command { nth, row }) }
+            for row in 0..r.result_rows(wide).len() { place_evidence(mut all, mut y, .Result { nth, row }) }
+        }
+    }
+    put(mut all, mut y, .Space, 8.0)
+}
+
+priv fn Observed.seen(x: Observed) -> str {
+    let .Some(runs) = x.runs else { return "Test commands unknown" }
+    if runs.len() == 0 { "No test command seen in this chat" } else { "${repo.count(runs.len(), "test command")} observed" }
+}
+
+fn draw_evidence(mut v: ui.View<Msg>, c: State, e: Evidence, ix: u64, wide: u64, base: ui.Style) needs { look.Theme } {
+    let round = c.opened[0].round
+    if c.same_review(round) && c.observed.get_view(round) is .Some(x) {
+        draw_observed(mut v, c, x, e, ix, wide, base)
+    } else { draw_observed(mut v, c, Observed { round }, e, ix, wide, base) }
+}
+
+priv fn draw_observed(mut v: ui.View<Msg>, c: State, x: Observed, e: Evidence, ix: u64, wide: u64, base: ui.Style) needs { look.Theme } {
+    if e is .Runs {
+        let .Some(runs) = x.runs else { return }
+        v.row_at("row", ix, ui.Box { h: .Fixed(e.height()), align: .Center, gap: 8.0, style: v.style(base) }) { mut v =>
+            v.on_click(.Runs)
+            look.icon(mut v, "i", if c.show_runs { "chevron.down" } else { "chevron.right" }, 10.0, look.quiet())
+            look.say(mut v, "t", if c.show_runs { "Fewer commands" } else { "Show all ${runs.len()} commands" }, look.SMALL, ui.FACE_MEDIUM, look.ink())
+        }
+        return
+    }
+    v.row_at("row", ix, ui.Box { h: .Fixed(e.height()), align: .Center, gap: 12.0 }) { mut v =>
+        match e {
+            .Shared => line_of(mut v, "t", c.shared(x), look.SMALL, ui.FACE_REGULAR, look.soft())
+            .Files { tests, partial } => {
+                let text = if partial && tests == 0 { "Test file count unknown" } else { "${if partial { "At least " } else { "" }}${repo.count(tests, "test file")} changed" }
+                line_of(mut v, "t", text, look.SMALL, ui.FACE_SEMIBOLD, look.ink())
+                if wide >= PAIRS { look.say(mut v, "seen", x.seen(), look.SMALL, ui.FACE_MEDIUM, look.ink()) }
+            }
+            .Seen => line_of(mut v, "t", x.seen(), look.SMALL, ui.FACE_MEDIUM, look.ink())
+            .Scope => {
+                line_of(mut v, "t", "Coverage by project is unknown", look.SMALL, ui.FACE_REGULAR, look.soft())
+                if wide >= PAIRS && x.edited != "" { look.say(mut v, "edit", "Last observed edit · ${x.edited}", look.SMALL, ui.FACE_REGULAR, look.soft()) }
+            }
+            .Edited => line_of(mut v, "t", "Last observed edit · ${x.edited}", look.SMALL, ui.FACE_REGULAR, look.soft())
+            .Warning { row } => if x.runs is .Some(runs) { line_of(mut v, "t", warnings(runs, wide)[row], look.SMALL, ui.FACE_MEDIUM, look.yellow()) }
+            .Pair { nth } => if x.runs is .Some(runs) {
+                let r = runs[nth]
+                line_of(mut v, "t", r.call(), look.SMALL, ui.FACE_MONO, look.ink())
+                look.say(mut v, "result", r.result, look.SMALL, ui.FACE_MEDIUM, if r.failed { look.red() } else if r.incomplete { look.yellow() } else { look.ink() })
+                look.say(mut v, "time", r.timing(), look.SMALL, ui.FACE_MEDIUM, if r.stale || !r.timed { look.yellow() } else { look.soft() })
+            }
+            .Command { nth, row } => if x.runs is .Some(runs) { line_of(mut v, "t", runs[nth].command_rows(wide)[row], look.SMALL, ui.FACE_MONO, look.ink()) }
+            .Result { nth, row } => if x.runs is .Some(runs) {
+                let r = runs[nth]
+                line_of(mut v, "t", r.result_rows(wide)[row], look.SMALL, ui.FACE_MEDIUM, r.tone())
+            }
+            .Runs => {}
+        }
+    }
+}

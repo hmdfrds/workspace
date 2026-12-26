@@ -2,7 +2,7 @@
 /// that happened; an opened one shows its files by folder, and a file its changed lines. Here is what it knows and how it
 /// answers. trees.blood, sheet.blood, picture.blood and side.blood make the picture of it; rows.blood, list.blood and must.blood the list for
 /// the comparison of two versions; entry.blood draws what is opened from both, menu.blood the menus.
-/// Tests: changes_tests.blood, and seen_tests.blood for what counts as seen.
+/// Tests: changes_tests.blood, review_tests.blood, and seen_tests.blood for what counts as seen.
 namespace changes
 
 /// What is wanted of it now.
@@ -57,6 +57,7 @@ pub struct Part {
     /// What has to be read, and why nobody could look for it. `callers`: who still asks for an endpoint that is gone.
     musts: Vec<repo.Must> = []
     callers: Vec<repo.Caller> = []
+    caller_request: u64 = 0
     /// The projects in which nobody could look for them.
     unread: Vec<str> = []
     blind: str = ""
@@ -141,6 +142,8 @@ pub struct State {
     /// `rows` (`find_musts`).
     musts: std.Map<str, Vec<repo.Must>> = std.Map.new<str, Vec<repo.Must>>()
     must: Vec<u64> = []
+    /// First affected change on a later page of the comparison.
+    must_page: str = ""
     /// Commits in which nobody could look, and why; `missed` of them are in the list.
     blind: std.Map<str, str> = std.Map.new<str, str>()
     missed: u64 = 0
@@ -161,9 +164,19 @@ pub struct State {
     linked: Option<(str, bool)> = .None
     spot: Line = Line.Note
     down: f32 = 0.0
+    /// A source row and its distance below the viewport edge. The width can change on the way back.
+    pin: Option<(Line, f32)> = .None
+    /// The opened review and any trip from a finding into its source (review.blood).
+    review: u64 = 0
+    finding: Option<Finding> = .None
+    findings: bool = false
+    expanded: Vec<Line> = []
+    inspect: Option<Inspection> = .None
     /// The time since the last message to the AI, and what changed in every such time, by its id (since.blood).
     round: Round = Round {}
     since: std.Map<u64, Vec<repo.Changed>> = std.Map.new<u64, Vec<repo.Changed>>()
+    observed: std.Map<u64, Observed> = std.Map.new<u64, Observed>()
+    show_runs: bool = false
     /// How many letters stood in a line when it was scrolled last (`letters_in`).
     wide: u64 = 1_000
     file: Option<(u64, u64)> = .None
@@ -185,9 +198,9 @@ pub struct State {
     broken: Vec<repo.Broken> = []
     since_of: std.Map<str, str> = std.Map.new<str, str>()
     away: Vec<str> = []
-    /// For a branch on this computer, by its last commit: who would still ask, and against which commits that was looked for.
-    early: std.Map<str, Vec<repo.Caller>> = std.Map.new<str, Vec<repo.Caller>>()
-    asked_early: std.Map<str, str> = std.Map.new<str, str>()
+    /// Opening the same change again gets a new lookup, separate from the branch previews.
+    last_lookup: u64 = 0
+    early: Vec<Early> = []
 }
 
 pub enum Msg {
@@ -198,12 +211,14 @@ pub enum Msg {
     Beside
     /// From outside too: opens what changed in a round.
     Since { round: u64 }
+    Observed(Observed)
+    Runs
     /// It is drawn now, so that it can take the keys.
     Drawn
     /// From outside: what git answered.
     Git(repo.Answer)
     Rendered { sha: str, charts: Vec<repo.Chart> }
-    Callers { sha: str, found: repo.Asking }
+    Callers { request: u64, sha: str, found: repo.Asking }
     Watched(repo.Watched)
     /// From outside: the row of what this commit broke is taken out of the menu.
     TakeAway { sha: str }
@@ -235,6 +250,8 @@ pub enum Msg {
     /// To the next change that has to be read, and to show what has come.
     Next
     More
+    /// Page through changes with findings in a comparison.
+    ReadPage { sha: str }
     Show { sha: str }
     /// What is not committed has changed since it was opened.
     Newer
@@ -245,8 +262,11 @@ pub enum Msg {
     Files { part: u64 }
     File { part: u64, file: u64 }
     Object { part: u64, chart: u64, object: u64 }
-    /// From what has to be read to the lines of that file, and to a file on the map.
-    Go { part: u64, file: u64 }
+    /// More evidence in this change, then the exact line behind a finding.
+    NextFinding
+    Findings
+    Expand(Line)
+    Inspect { review: u64, at: Line, offset: f32, wide: u64 }
     Caller { part: u64, caller: u64 }
     /// From the opened entry to the list.
     Back
@@ -339,6 +359,7 @@ priv fn State.look(mut s: State, now: i64) {
 
 /// The list of projects is another one: answers that git still owes are dropped, and the next `refresh` does not wait.
 pub fn State.forget(mut s: State) {
+    s.forget_callers()
     s.due = true
     s.turn += 1
     s.waiting = 0
@@ -346,6 +367,7 @@ pub fn State.forget(mut s: State) {
 
 /// Another question: what is on the screen does not answer it, so it goes away at once.
 priv fn State.ask_again(mut s: State) {
+    s.forget_callers()
     s.stories = []
     s.rows = []
     s.trees = []
@@ -355,6 +377,7 @@ priv fn State.ask_again(mut s: State) {
     s.lay()
     s.find_musts()
     s.top = 0.0
+    s.must_page = ""
     s.at = ""
     s.waiting = 0
     s.look(s.asked)
@@ -387,12 +410,13 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             return out
         }
         .Rendered { sha, charts } => s.take_charts(sha, move charts)
-        .Callers { sha, found } => s.take_callers(sha, move found)
+        .Callers { request, sha, found } => s.take_callers(request, sha, move found)
         .Watched(w) => return s.take_watched(move w)
         .TakeAway { sha } => return s.take_away(sha)
         .Caller { part, caller } => {
-            if part >= s.opened.len() || caller >= s.opened[part].callers.len() { return .None }
+            if s.inspect is .Some(_) || part >= s.opened.len() || caller >= s.opened[part].callers.len() { return .None }
             s.spot = .Caller { part, caller }
+            s.pin = .None
             let x = s.opened[part].callers[caller]
             return .Some(.Link { address: "Map/${x.project}/${x.file}" })
         }
@@ -425,6 +449,15 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Aside(aside) => { s.aside = aside; s.take_keys(mut cmds) }
         .Next => { s.go_next(); s.aside = false; s.look_up(); s.take_keys(mut cmds) }
         .More => { s.show_more(); s.take_keys(mut cmds); return s.seen() }
+        .ReadPage { sha } => {
+            if s.pictured() || s.opened.len() > 0 { return .None }
+            if s.must.find_index(|ix| s.rows[ix].sha == sha) is .Some(n) {
+                s.must_page = if n == 0 { "" } else { sha.clone() }
+                s.at = sha
+                s.top = s.must[n].to_f32() * ROW
+                s.take_keys(mut cmds)
+            }
+        }
         .Show { sha } => {
             if s.show(sha) { s.take_keys(mut cmds) }
         }
@@ -434,38 +467,59 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.take_keys(mut cmds)
         }
         .Since { round } => { s.open_since(round); s.take_keys(mut cmds) }
+        .Observed(x) => s.observe(move x)
+        .Runs => if s.has_more_runs() { s.show_runs = !s.show_runs; s.spot = .Evidence(.Runs); s.pin = .None; s.take_keys(mut cmds) }
         .Newer => {
             if s.went_on() { let round = s.opened[0].round; s.open_since(round); return .None }
             let .Some(sha) = s.newer() else { return .None }
             return s.on(.Show { sha }, mut cmds)
         }
-        .Spot { at, top, wide } => { s.spot = at; s.down = top; s.wide = wide }
-        .Words { part } => { if part < s.opened.len() { s.opened[part].wordy = !s.opened[part].wordy }; s.spot = .Words { part }; s.take_keys(mut cmds) }
-        .Commits { part } => { if part < s.opened.len() { s.opened[part].all = !s.opened[part].all }; s.spot = .Commits { part }; s.take_keys(mut cmds) }
-        .Files { part } => {
+        .Spot { at, top, wide } => {
+            s.spot = at
+            s.down = top
+            s.wide = wide
+            s.pin = .None
+            match at { .Priority(f) | .Finding(f) => s.finding = .Some(f), _ => {} }
+        }
+        .Words { part } => if s.inspect is .None && part < s.opened.len() {
+            s.opened[part].wordy = !s.opened[part].wordy
+            s.spot = .Words { part }
+            s.pin = .None
             s.take_keys(mut cmds)
-            if part >= s.opened.len() { return .None }
+        }
+        .Commits { part } => if s.inspect is .None && part < s.opened.len() {
+            s.opened[part].all = !s.opened[part].all
+            s.spot = .Commits { part }
+            s.pin = .None
+            s.take_keys(mut cmds)
+        }
+        .Files { part } => {
+            if s.inspect is .Some(_) || part >= s.opened.len() { return .None }
+            s.take_keys(mut cmds)
+            s.pin = .None
             s.opened[part].listed = !s.opened[part].listed
             if s.file is .Some(x) && x.0 == part { s.close_file() }
             s.spot = .Files { part }
         }
         .File { part, file } => {
-            if part >= s.opened.len() || file >= s.opened[part].files.len() { return .None }
+            if s.inspect is .Some(_) || part >= s.opened.len() || file >= s.opened[part].files.len() { return .None }
             s.take_keys(mut cmds)
+            s.pin = .None
             if s.file is .Some(x) && x == (part, file) { s.close_file(); s.spot = .File { part, file } } else { s.open_file(part, file) }
         }
-        .Object { part, chart, object } => { s.take_keys(mut cmds); s.open_object(part, chart, object) }
-        .Go { part, file } => {
-            if part >= s.opened.len() || file >= s.opened[part].files.len() { return .None }
-            s.take_keys(mut cmds)
-            if !(s.file is .Some(x) && x == (part, file)) { s.open_file(part, file) }
-            s.spot = .File { part, file }
-            // Only a long note of Helm above it needs more rows in a narrow window.
-            for x in s.layout(s.wide) { if x.line == s.spot { s.down = x.y; break } }
+        .Object { part, chart, object } => if s.inspect is .None { s.pin = .None; s.take_keys(mut cmds); s.open_object(part, chart, object) }
+        .NextFinding => if s.inspect is .None { s.next_finding(); s.take_keys(mut cmds) }
+        .Findings => if s.inspect is .None && s.to_inspect().len() > 1 { s.findings = !s.findings; s.spot = .Findings; s.pin = .None; s.take_keys(mut cmds) }
+        .Expand(line) => if s.inspect is .None { s.expand(line); s.take_keys(mut cmds) }
+        .Inspect { review, at, offset, wide } => {
+            if review == s.review && s.inspect is .None { s.inspect_line(at, offset, wide); s.take_keys(mut cmds) }
         }
         .Back => {
+            if s.inspect is .Some(_) { s.back_to_finding(); s.take_keys(mut cmds); return .None }
             let covered = s.opened.len() > 0
             s.opened = []
+            s.close_file()
+            s.pin = .None
             s.take_keys(mut cmds)
             if covered && s.settled && s.waiting == 0 { return s.seen() }
         }
@@ -552,7 +606,7 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
             s.take_tree(tree)
             s.measure()
             s.look_up()
-            if s.waiting == 0 { s.settled = true; return s.seen() }
+            if s.waiting == 0 { s.settled = true; s.ask_early(); return s.seen() }
         }
         .Work { turn, work } => {
             if turn != s.turn { return .None }
@@ -593,8 +647,9 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
             for p in 0..s.opened.len() { if s.opened[p].entry.sha == sha { for nth in 0..s.opened[p].stands.len() { if s.share_at(sha, s.opened[p].stands[nth].end) is .Some(x) { s.opened[p].stands[nth].share = .Some(x) } } } }
             s.look_up()
         }
-        .Files { sha, commits, files, musts, blind, wrong, whole, told } => {
-            let .Some(p) = s.opened.find_index(|x| x.entry.sha == sha) else { return .None }
+        .Files { sha, commits, files, musts, blind, wrong, whole, told, path, against } => {
+            // Git returns the project even for a failed lookup. Only a local fixture may leave it out.
+            let .Some(p) = s.opened.find_index(|x| x.entry.sha == sha && x.against == against && (path == "" || x.path == path) && !x.ready) else { return .None }
             files.sort_by(|a, b| folder_of(a.path).cmp(folder_of(b.path)))
             s.opened[p].commits = commits
             s.opened[p].named()
@@ -608,7 +663,9 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
                 let e = s.opened[p].entry
                 // What is not committed is held against what lies in the other folders.
                 let at = if e.draft || s.opened[p].round != 0 { [] } else { s.others_at(s.opened[p].path, if s.opened[p].against != "" { e.branch } else { "" }) }
-                s.lookups.push(repo.Callers { projects: s.first_projects(), path: s.opened[p].path.clone(), sha: s.opened[p].commit(), files: touched, at })
+                s.last_lookup += 1
+                s.opened[p].caller_request = s.last_lookup
+                s.lookups.push(repo.Callers { request: s.last_lookup, projects: s.first_projects(), path: s.opened[p].path.clone(), sha: s.opened[p].commit(), files: touched, at })
             }
             s.opened[p].files = files
             s.opened[p].musts = musts
@@ -616,14 +673,16 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
             s.opened[p].wrong = wrong
             s.opened[p].ready = true
         }
-        .Lines { sha, file, lines, note } => {
+        .Lines { sha, file, lines, note, path, old } => {
+            if !s.reading { return .None }
             let .Some(at) = s.file else { return .None }
-            if at.0 >= s.opened.len() { return .None }
+            if at.0 >= s.opened.len() || at.1 >= s.opened[at.0].files.len() { return .None }
             let part = s.opened[at.0]
-            if part.commit() != sha || part.files[at.1].path != file { return .None }
+            if (path != "" && part.path != path) || part.commit() != sha || part.files[at.1].path != file || part.files[at.1].old != old { return .None }
             s.lines = lines
             s.note = note
             s.reading = false
+            s.locate_proof()
         }
         .People(names) => s.people = names
         // The answer for a folder that was typed in Settings.
@@ -710,7 +769,7 @@ priv fn State.choose(mut s: State, value: str, mut cmds: ui.Cmds<Msg>) -> Option
             s.ask.new = ""
             s.ask_again()
         }
-        .Person => { s.person = value.clone(); s.top = 0.0; s.weave(); return .Some(.Person) }
+        .Person => { s.person = value.clone(); s.top = 0.0; s.must_page = ""; s.weave(); return .Some(.Person) }
         .Old => { s.older = value.clone(); s.menu = .New; s.mark = 0; cmds.after(std.time.millis(20), .Typed("")) }
         .New => { s.ask.old = s.older.clone(); s.ask.new = value.clone(); s.ask_again() }
         .Branch => return s.choose_branch(value, mut cmds)
@@ -741,6 +800,13 @@ pub fn State.moved(mut s: State, all: Vec<repo.Made>) {
 }
 
 fn State.open_parts(mut s: State, move parts: Vec<Part>) {
+    s.review += 1
+    s.inspect = .None
+    s.pin = .None
+    s.finding = .None
+    s.findings = false
+    s.expanded = []
+    s.show_runs = false
     s.opened = parts
     s.heading = ""
     s.spot = .Note
