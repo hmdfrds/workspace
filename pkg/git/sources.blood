@@ -1,72 +1,59 @@
-/// From which code a page was made, asked for each place of its head: the commit, whether the main line has the work of it, and whether the place is still
-/// there (#94; docs/design/modules/wiki.md on the branch `records`, sections 2 and 6). Rules that keep it honest:
-/// a commit is compared by what its place holds and not by its name, for a squash gives the same work another name; and "not in the main line yet" is
-/// only said when nobody has changed the place there since the two went apart.
+/// From which code a page was made, asked for each place of its head: the commit, whether the place is still there, and, for a page that takes no words
+/// out of the project, whether the main line ever held the place as the page read it (#94, #301; docs/design/modules/wiki.md on the branch `records`,
+/// sections 2 and 6). A page with such words is judged by them (holds.blood): a place has other work in it, too, and hardly ever is the same again.
+/// A place is compared by what it holds and not by the name of the commit, for a squash gives the same work another name.
 /// Tests: sources_tests.blood.
 namespace git
 
 /// So many commits since are told one by one [choice]: whoever opens them wants to read them, and each of them asks for its files.
 priv const NEWEST: u64 = 30
 
-/// The places `own` of `about`, which are all of the project `p`. `base`: its main line. `deep`: with the commits since then.
-priv fn sources_in(env: Vec<str>, p: repo.Project, about: Vec<(str, str)>, own: Vec<u64>, mut answers: Vec<repo.Source>, deep: bool, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Process } fails { repo.Error } {
-    let (refs, main) = read_refs(env, p.path)?
-    let mains = main_lines(refs, main)
-    let server = refs.any(|r| r.kind == repo.RefKind.Remote)
-    let base = main_version(env, p.path, refs, mains, server)?
+/// What git is asked for one place: its commit, and the place there and in the main line.
+priv fn place_at(l: Look, about: (str, str)) -> Vec<str> {
+    let dir = about.0[std.num.min(l.p.name.len + 1, about.0.len)..about.0.len].clone()
+    while dir.ends_with("/") { dir = dir[0..dir.len - 1].clone() }
+    if repo.is_sha(about.1) { [about.1.clone(), at_file(about.1, dir), at_file(l.base.sha, dir), dir] } else { ["", "", "", dir] }
+}
+
+/// The places `own` of `about`, which are all of one project. `claims`: the page takes words out of it. `deep`: with the commits since then.
+priv fn sources_in(mut l: Look, about: Vec<(str, str)>, own: Vec<u64>, mut answers: Vec<repo.Source>, claims: bool, deep: bool, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Process } fails { repo.Error } {
+    let base = l.base.clone()
+    l.read([], [about[ix].1.clone() for ix in own])?
     for ix in own {
-        let (place, sha) = about[ix].clone()
-        let dir = place[std.num.min(p.name.len + 1, place.len)..place.len].clone()
-        while dir.ends_with("/") { dir = dir[0..dir.len - 1].clone() }
+        let names = place_at(l, about[ix])
+        let dir = names[3].clone()
         answers[ix].line = base.line.clone()
         answers[ix].line_at = moment(base.at, local)
-        let read = if repo.is_sha(sha) { try { run(env, p.path, ["log", "-1", "--format=%H %ct", "${sha}^{commit}"], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" } } else { "" }
-        let cut = read.find(" ") ?? { answers[ix].reach = .Missing; continue }
-        let full = read[0..cut].clone()
-        answers[ix].seconds = repo.to_number(read[cut + 1..read.len]).to_i64()
+        let full = l.id(names[0])
+        answers[ix].seconds = l.days.lookup(names[0]) ?? { answers[ix].reach = .Missing; continue }
         answers[ix].at = moment(answers[ix].seconds, local)
-        let (then, now) = (held_at(env, p.path, full, dir)?, held_at(env, p.path, base.sha, dir)?)
-        answers[ix].reach = reach_of(env, p.path, full, dir, then, now, base.sha, mains, server)?
-        // A place of work that the main line never had is not gone from there.
-        answers[ix].gone = then != "" && now == "" && answers[ix].reach is .Main
+        let (then, now) = (l.id(names[1]), l.id(names[2]))
+        if then != now && (!claims || now == "") {
+            let has = l.holders(full)
+            let merged = has.contains(l.base_ref)
+            // A whole project is never gone, and what it holds is hardly ever the same twice.
+            let held: Vec<str> = if dir == "" { [] } else if l.held([dir.clone()], full)?.lookup(dir) is .Some(h) { h.ids.clone() } else { [] }
+            // In a clone without all contents "nothing" can also mean that it is not here. Only the history tells the two apart.
+            let left = now == "" && (!l.partial || held.len() > 1 && held[0] == "")
+            answers[ix].gone = left && then != "" && (merged || held.any(|id| id != ""))
+            if !claims && !merged && !answers[ix].gone && !held.contains(then) { answers[ix].reach = .Beside(if l.partial && then == "" { .Part } else if has.len() == 0 { .Loose(full.clone()) } else { l.called(has).0 }) }
+        }
         if !deep { continue }
         let since = "${full}..${base.sha}"
         let only: Vec<str> = if dir == "" { [] } else { ["--", dir.clone()] }
         let args: Vec<str> = ["rev-list", "--count", since.clone()]
         for a in only { args.push(a.clone()) }
-        answers[ix].count = repo.to_number(run(env, p.path, args, 0)?.0.trim())
+        answers[ix].count = repo.to_number(run(l.env, l.p.path, args, 0)?.0.trim())
         if answers[ix].count == 0 { continue }
         let args: Vec<str> = ["log", "--max-count=${NEWEST}", "--encoding=UTF-8", "--format=%H%x00%ct%x00%aN%x00%s%x00", since]
         for a in only { args.push(a.clone()) }
-        let text = run(env, p.path, args, 0)?.0
+        let text = run(l.env, l.p.path, args, 0)?.0
         let at = 0u64
         while at < text.len {
             let own = piece(text, mut at).trim().clone()
             if own == "" { break }
             let (when, who, title) = (repo.to_number(piece(text, mut at)).to_i64(), piece(text, mut at), piece(text, mut at))
-            answers[ix].since.push(placed(repo.Made { number: 0, helper: "", path: p.path.clone(), name: p.name.clone(), sha: own, title, who, at: when, far: .Main, lines: [base.line.clone()] }, moment(when, local)))
+            answers[ix].since.push(placed(repo.Made { number: 0, helper: "", path: l.p.path.clone(), name: l.p.name.clone(), sha: own, title, who, at: when, far: .Main, lines: [base.line.clone()] }, moment(when, local)))
         }
     }
-}
-
-/// How the commit stands to the main line, seen from what the place holds: `then` in the commit, `now` in the main line.
-priv fn reach_of(env: Vec<str>, path: str, sha: str, dir: str, then: str, now: str, base: str, mains: Vec<str>, server: bool) -> repo.Reach needs { std.sys.Process } fails { repo.Error } {
-    let far = far_of(env, path, sha, mains, server)?.0
-    if far == repo.Far.Main || then == now { return .Main }
-    // Where the two went apart. Without such a commit, two histories that have nothing in common, nobody can be sure.
-    let fork = try { run(env, path, ["merge-base", sha.clone(), base.clone()], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" }
-    let before = if fork == "" { "" } else { held_at(env, path, fork, dir)? }
-    // The commit is of another branch, but it did nothing to this place.
-    if fork != "" && before == then { return .Main }
-    if far == repo.Far.Gone { return .Nowhere }
-    .Beside { branch: branch_of(env, path, sha)?, sure: fork != "" && before == now }
-}
-
-/// The number that git gives to what a folder or a file holds in a commit; the same number is the same content. Empty: it is not there.
-priv fn held_at(env: Vec<str>, path: str, sha: str, dir: str) -> str needs { std.sys.Process } fails { repo.Error } {
-    if dir == "" { return run(env, path, ["log", "-1", "--format=%T", sha.clone()], 0)?.0.trim().clone() }
-    // "040000 tree <number>\t<name>"
-    let text = run(env, path, ["ls-tree", "-z", "--full-tree", sha.clone(), "--", dir.clone()], 0)?.0
-    let head = text[0..text.find("\t") ?? return ""].clone()
-    head[(head.rfind(" ") ?? return "") + 1..head.len].clone()
 }
