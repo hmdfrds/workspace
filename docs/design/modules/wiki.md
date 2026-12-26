@@ -86,12 +86,12 @@ Menu left (208 points), tree, page, chat right (336 points, `pkg/chat/panel.bloo
 ```
   Wiki           No pages yet.
   + New page
-                 Tell the AI in the chat what you decide, and why. It keeps it here.
+                 Tell the AI in the chat what you decide: it keeps it here.
 
-                 [Write the first page]
+                 [Write the first page]  [New page]
 ```
 
-The button gives the chat the question of section 7. It makes **one** page. Without a connection to the AI there is no button.
+"Write the first page" gives the chat the question of section 7. It makes **one** page. Without a connection to the AI, and while the AI is at work, that button is not there: the question would only wait behind the other work. "New page" is always there, for pages can be written by hand. "And why" went out of the words, for nobody is asked for a reason (section 7).
 
 ### A good page ("Cards" was clicked and is lit, the rest is dim)
 
@@ -155,7 +155,7 @@ A place opens on the Map. "3 commits since" opens them in Changes. This is the o
 - **"not in develop yet" is only said when git can be sure.** The commit is compared by what its place holds, not by its name: the same content in the main line is the same work, also after a squash. When somebody has changed the place in the main line since the two went apart, the work can have come there in another form. Then the line only names the branch: `AI, from the code of 14 December, with feature/cache`. The same for a page with two places, when one of them leaves a doubt.
 - **A commit that this computer does not have** is a case of its own: `with 4f2c1aa, which is not in library-ui here`.
 - **At most the 30 newest commits are opened in Changes**, because each of them asks for its files. The number in the window is always that of all, and the words above the list say "The newest 30 of 214 commits".
-- "Check this page" is not there yet: it belongs to the rules of the AI, which wait for the trial of section 9.
+- **"Check this page" stands beside "Edit"**, when the AI is connected and not at work, and the page can be written on: not on an old version and not from the chat. In the window of a proof it stands only when the page may be wrong: words are gone, the file is gone, or a value is another one. Under every proof it would be one line too many. A page without a head has no line under its title, so nothing leads to the check there; you ask in the chat.
 
 ### A linked sentence, clicked
 
