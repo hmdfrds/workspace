@@ -22,7 +22,7 @@ pub struct Box {
 
 /// A branch that has not landed. `names`: more than one when the same change was made for several releases. `lines`: which they are.
 /// `from`: the box it was cut from, when that is in the picture, and `cut` the time of it. `on`: the open branch it hangs from.
-/// `against`: where its line stands, to tell what of the branch is its own. `last`: of a branch on this computer the newest commits, the
+/// `entry.sha` is its end. `against`: where its line stands, or the branch it hangs from, to tell what of the branch is its own. `last`: of a branch on this computer the newest commits, the
 /// oldest first, each with its title, its time, and whether only this computer has it.
 pub struct Branched {
     names: Vec<str>
@@ -72,7 +72,8 @@ pub fn Tree.fill(mut t: Tree, h: History, refs: Vec<Ref>, mains: Vec<str>, by: V
     let prints = h.prints()
     let copies: Vec<Copies> = [h.copies(prints, b) for b in long.lines]
     let fresh = h.fresh(by.seen, if by.last > 0 { by.last } else { now - 7 * 86_400 })
-    let rows = h.rows(prints, long.lines, copies, now - REACH, now, |at| day_number(at, when), |ix| fresh[ix])
+    // The clock of somebody else can be ahead, and what is left out here would still count as seen.
+    let rows = h.rows(prints, long.lines, copies, now - REACH, now + 86_400, |at| day_number(at, when), |ix| fresh[ix])
 
     // A branch hangs from the box of the last change its line had when it was cut.
     let box_of = std.Map.new<u64, u64>()
@@ -86,19 +87,21 @@ pub fn Tree.fill(mut t: Tree, h: History, refs: Vec<Ref>, mains: Vec<str>, by: V
     t.boxes = [h.box_from(r, long.lines, names, when) for r in rows]
     t.lines = [l.name.clone() for l in long.lines]
     t.mains = [l.name.clone() for l in long.lines if mains.contains(l.name)].len()
-    t.starts = [start_of(h, long.lines[0], l, box_of, now) for l in long.lines]
+    t.starts = [start_of(h, long.lines, t.mains, l, box_of, now) for l in long.lines]
     t.older = long.older.clone()
     for o in h.open_in(prints, long, tips) {
         let last = h.commits[o.own[o.own.len() - 1]]
         // The branch somebody stands on is never too old to be shown.
-        if last.at <= now - REACH && !o.names.any(|x| by.on.contains(x)) { t.quiet += 1; continue }
+        if last.at <= now - REACH && !o.names.any(|x| by.on.contains(x) || by.heads.any(|sha| loose_name(sha) == x)) { t.quiet += 1; continue }
         let line = long.lines[o.lines[0]]
         let from: Option<u64> = .None
         let cut: Option<Moment> = .None
         if o.left is .Some(left) {
             cut = when(h.commits[left].at)
+            // What came with `git pull` lies beside the first parents of its line.
+            from = box_of.lookup(o.lines[0] * n + left)
             let at = line.on[left]
-            loop {
+            while from is .None {
                 if box_of.lookup(o.lines[0] * n + line.chain[at]) is .Some(r) { from = .Some(r); break }
                 if at == 0 || h.commits[line.chain[at]].at < now - REACH { break }
                 at -= 1
@@ -107,34 +110,35 @@ pub fn Tree.fill(mut t: Tree, h: History, refs: Vec<Ref>, mains: Vec<str>, by: V
         let people: Vec<str> = []
         for ix in o.own { let who = h.commits[ix].who; if !people.contains(who) { people.push(who.clone()) } }
         let entry = Entry {
-            sha: last.sha.clone(), title: if o.own.len() == 1 { unported(last.title()) } else { o.names[0].clone() }, who: people, at: last.at, when: when(last.at)
+            sha: h.commits[o.tip].sha.clone(), title: if o.own.len() == 1 { unported(last.title()) } else { o.names[0].clone() }, who: people, at: last.at, when: when(last.at)
             branch: o.names[0].clone(), open: true, keys: keys_in(o.names[0]), by: last.by.clone()
         }
-        let new = !o.here && fresh[o.own[o.own.len() - 1]]
+        let new = !o.here && o.own.any(|ix| fresh[ix])
         let last: Vec<(str, Option<Moment>, bool)> = []
         if o.here { for nth in o.own.len() - std.num.min(o.own.len(), LAST)..o.own.len() { let c = h.commits[o.own[nth]]; last.push((c.title(), when(c.at), nth + o.only_here >= o.own.len())) } }
-        t.open.push(Branched { names: o.names.clone(), entry, against: h.commits[line.chain[line.chain.len() - 1]].sha.clone(), last, lines: o.lines.clone(), from, cut, behind: o.behind, on: o.on.clone(), here: o.here, server: o.server, only_here: o.only_here, robots: o.robots, new, commits: o.own.len() })
+        t.open.push(Branched { names: o.names.clone(), entry, against: h.commits[o.base ?? line.chain[line.chain.len() - 1]].sha.clone(), last, lines: o.lines.clone(), from, cut, behind: o.behind, on: o.on.clone(), here: o.here, server: o.server, only_here: o.only_here, robots: o.robots, new, commits: o.own.len() })
     }
 }
 
 /// Of a branch on this computer so many commits are told.
 priv const LAST: u64 = 4
 
-/// The box of the change a line was cut from: the last one of the main line at that time.
-priv fn start_of(h: History, main: Branch, l: Branch, box_of: std.Map<u64, u64>, now: i64) -> Option<u64> {
+/// The box of the change a line was cut from: the last one of a main line at that time.
+priv fn start_of(h: History, lines: Vec<Branch>, mains: u64, l: Branch, box_of: std.Map<u64, u64>, now: i64) -> Option<u64> {
     let place = l.born
     while place > 0 {
         place -= 1
         let ix = l.chain[place]
         if h.commits[ix].at < now - REACH { break }
-        if main.on[ix] != NOWHERE && box_of.lookup(ix) is .Some(r) { return .Some(r) }
+        for m in 0..mains { if lines[m].on[ix] != NOWHERE && box_of.lookup(m * h.commits.len() + ix) is .Some(r) { return .Some(r) } }
     }
     .None
 }
 
-/// The commits that nobody has seen: all that those in `seen` do not have, or, of a project that was not there then, what was made after `from`.
+/// The commits that nobody has seen: all that those in `seen` do not have, or what was made after `from` when none of them is left: the project
+/// was not there then, or its only branch was written anew (`git commit --amend`).
 priv fn History.fresh(h: History, seen: str, from: i64) -> Vec<bool> {
-    if seen == "" { return [c.at > from for c in h.commits] }
+    if !seen.split(" ").any(|sha| h.at.lookup(sha) is .Some(_)) { return [c.at > from for c in h.commits] }
     let new = [true for _ in h.commits]
     let todo: Vec<u64> = []
     for sha in seen.split(" ") { if h.at.lookup(sha) is .Some(ix) { todo.push(ix) } }
