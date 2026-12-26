@@ -1,0 +1,363 @@
+/// Changes as a picture: the long-lived branches as upright lines, on them a dot wherever a change landed, beside them a box for each
+/// change, and at the side what has not landed (side.blood). sheet.blood says where everything stands. Only the strips in sight are drawn,
+/// each with its own piece of the lines. The design and what was measured for it: issue #208 and `changes-picture.md` on the branch
+/// `records`. Tests: picture_tests.blood.
+namespace changes
+
+/// The days at the left, the first upright in its column, the way to the next, and from the last to the boxes.
+priv const DAYS: f32 = 118.0
+priv const EDGE: f32 = 12.0
+priv const STEP: f32 = 34.0
+/// A name that needs more than this is cut, or the lines would take the room of the boxes.
+priv const STEP_MOST: f32 = 84.0
+priv const REST: f32 = 26.0
+/// The names of the lines above it.
+priv const NAMES: f32 = 28.0
+priv const BAR: f32 = 48.0
+priv const TITLE: f32 = 14.0
+/// With less room than this the side has a page of its own, for the titles need 400 points.
+priv const BOTH: f32 = 1000.0
+
+/// What is shown as a picture: everything but the comparison of two versions, which is a list, and what the map wants.
+pub fn State.pictured(c: State) -> bool { c.ask.new == "" && c.wanted != Wanted.Stories }
+
+/// A file and its lines need the whole room; everything else of an opened change stands beside the picture.
+priv fn State.is_beside(c: State, room: ui.Rect) -> bool { room.w >= BOTH && c.file is .None && c.object is .None }
+
+/// The page: above it what is new and what can be asked, below the picture and what stands beside it.
+priv fn picture(mut v: ui.View<Msg>, c: State, room: ui.Rect, ready: bool) needs { look.Theme } {
+    let open = c.opened.len() > 0
+    let whole = open && !c.is_beside(room)
+    let head = if whole { [] } else { c.head() }
+    let high = BAR + head.len().to_f32() * 24.0
+    if !whole { bar(mut v, c, room.w); head_lines(mut v, head) }
+    let wide = room.w >= BOTH
+    let side = if wide { std.num.clamp(room.w * 0.3, 300.0, 404.0) + 16.0 } else { room.w }
+    let below = ui.Rect.new(0.0, 0.0, if wide { room.w - side } else { room.w }, room.h - high)
+    v.row("both", ui.Box { h: .Fill }) { mut v =>
+        if whole { v.col("opened", ui.Box { h: .Fill }) { mut v => opened(mut v, c, room, ready) }; return }
+        if c.unreadable() {
+            v.col("picture", ui.Box { h: .Fill }) { mut v =>
+                v.col("list", ui.Box { h: .Fill }) { mut v => none(mut v, c, c.waiting > 0 || (c.turn == 0 && c.folders.len() > 0)) }
+                // It has the keys before the first answer is there, and keeps them.
+                v.on_input() { move e => picture_key(c, 0.0, below.h, e) }
+            }
+            return
+        }
+        if wide || !c.aside { v.col("picture", ui.Box { w: .Fixed(below.w), h: .Fill }) { mut v => landed(mut v, c, below, wide) } }
+        if open { v.col("opened", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(look.side()) }) }) { mut v => opened(mut v, c, ui.Rect.new(0.0, 0.0, side, below.h), ready) } }
+        else if wide || c.aside { v.col("side", ui.Box { h: .Fill }) { mut v => hanging(mut v, c, ui.Rect.new(0.0, 0.0, side, below.h), wide) } }
+    }
+}
+
+priv fn bar(mut v: ui.View<Msg>, c: State, wide: f32) needs { look.Theme } {
+    v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, gap: 8.0, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        look.say(mut v, "t", "Changes", look.MEDIUM, ui.FACE_SEMIBOLD, look.ink())
+        if c.trees.len() > 1 { menu_button(mut v, "project", match c.trees.find_index(|t| t.store == c.only) { .Some(ix) => c.trees[ix].name.clone(), .None => "All projects" }, .Menu(.Project)) }
+        if wide >= BOTH { look.brief(mut v, "fetched", c.fetched(), ui.FACE_REGULAR, look.quiet()) }
+        v.space()
+        let (words, some) = c.news()
+        look.brief(mut v, "news", words, if some { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if some { look.accent() } else { look.quiet() })
+        if c.coming.len() > 0 { look.button(mut v, "more", "More came, show", true, .More) }
+        if c.telling.len() > 0 { look.button(mut v, "next", "${repo.thousands(c.telling.len())} to read", false, .Next) }
+        menu_button(mut v, "compare", "Compare", .Menu(.Old))
+        round_button(mut v, "far", "minus", if c.far { look.quiet() } else { look.ink() }, .Far(true))
+        round_button(mut v, "close", "plus", if c.far { look.ink() } else { look.quiet() }, .Far(false))
+        if c.strip is .Some(_) { look.button(mut v, "now", "Now", false, .Now) }
+    }
+}
+
+priv fn round_button(mut v: ui.View<Msg>, key: str, icon: str, color: ui.Color, move msg: Msg) needs { look.Theme } {
+    v.row(key, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(look.active()) }) }) { mut v =>
+        v.on_click(move msg)
+        look.icon(mut v, "i", icon, 12.0, color)
+    }
+}
+
+/// "6 changes and 2 ports since Fri 9 Oct 17:30", and whether there are any. Ports are told apart: they are news, but no new change.
+fn State.news(c: State) -> (str, bool) {
+    if c.trees.len() == 0 { return ("", false) }
+    let (changes, ports) = (0u64, 0u64)
+    for s in c.sheet.strips { if s.kind == StripKind.Box { let b = c.trees[s.tree].boxes[s.box]; if b.new { if b.kind == repo.RowKind.Change { changes += 1 } else if b.kind == repo.RowKind.Port { ports += 1 } } } }
+    let all: Vec<str> = []
+    if changes > 0 { all.push(repo.count(changes, "change")) }
+    if ports > 0 { all.push(repo.count(ports, "port")) }
+    if all.len() == 0 { ("Nothing new ${c.since_when()}", false) } else { ("${std.text.join(all, " and ")} ${c.since_when()}", true) }
+}
+
+/// Before the first visit there is no other time to count from.
+priv fn State.since_when(c: State) -> str { if c.last is .Some(m) && m.day.year > 1970 { "since ${day_words(m)} ${clock(m)}" } else { "in the last 7 days" } }
+
+/// "Nothing new" is worth only as much as the last fetch, and of several projects as the oldest one.
+fn State.fetched(c: State) -> str {
+    let oldest: Option<repo.Moment> = .None
+    for t in c.trees {
+        if c.only != "" && t.store != c.only { continue }
+        if t.fetched is .Some(m) && !(oldest is .Some(o) && order_of(o) <= order_of(m)) { oldest = .Some(m) }
+    }
+    if oldest is .Some(_) { "fetched ${when_of(oldest, c.now)}" } else { "" }
+}
+
+priv fn order_of(m: repo.Moment) -> i64 { std.time.days_from_civil(m.day) * 1440 + m.hour.to_i64() * 60 + m.minute.to_i64() }
+
+/// "Tue 8 Dec"
+priv fn day_words(m: repo.Moment) -> str { "${std.time.weekday_long(std.time.weekday(m.day))[0..3]} ${day_month(m.day)}" }
+
+/// Main lines are cyan and blue, releases take the others in turn. Yellow is the person, purple what is new, red what is broken.
+priv fn hue_of(main: bool, tone: u64) -> ui.Color needs { look.Theme } {
+    if main { return match tone { 0 => look.cyan(), 1 => look.blue(), _ => look.soft() } }
+    match tone { 0 => look.green(), 1 => look.orange(), 2 => look.pink(), 3 => look.blue(), _ => look.soft() }
+}
+
+fn Upright.hue(l: Upright) -> ui.Color needs { look.Theme } { hue_of(l.main, l.tone) }
+
+/// How far the picture is scrolled in a window so high.
+fn State.top_of(c: State, tall: f32) -> f32 {
+    let most = std.num.max(c.sheet.high - tall, 0.0)
+    match c.strip {
+        .Some((ix, within)) => if ix < c.sheet.strips.len() { let s = c.sheet.strips[ix]; std.num.clamp(s.y + std.num.min(within, s.h), 0.0, most) } else { most }
+        .None => c.sheet.opening(tall)
+    }
+}
+
+/// How far apart the uprights are: their names stand beside each other.
+priv fn step_of(mut v: ui.View<Msg>, c: State) -> f32 {
+    let step = STEP
+    for l in c.sheet.lines { step = std.num.max(step, v.measure_text(l.short, ui.Font.sized(look.SMALL, ui.FACE_SEMIBOLD)) + 10.0) }
+    std.num.min(step, STEP_MOST)
+}
+
+/// Where an upright stands in the column of the lines: the main one at the right, beside the boxes.
+priv fn x_of(c: State, step: f32, line: u64) -> f32 { EDGE + (step - STEP) / 2.0 + (c.sheet.lines.len() - 1 - line).to_f32() * step }
+
+priv fn width_of(c: State, step: f32) -> f32 { if c.sheet.lines.len() == 0 { EDGE } else { x_of(c, step, 0) + REST } }
+
+priv fn mark(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill, radius }) }
+
+/// What landed, with the names of the lines above it. `wide`: the side stands beside it.
+priv fn landed(mut v: ui.View<Msg>, c: State, room: ui.Rect, wide: bool) needs { look.Theme } {
+    let step = step_of(mut v, c)
+    v.row("names", ui.Box { h: .Fixed(NAMES), align: .Center }) { mut v =>
+        for ix in 0..c.sheet.lines.len() {
+            let l = c.sheet.lines[ix]
+            let font = ui.Font { align: .Center, ..ui.Font.sized(look.SMALL, ui.FACE_SEMIBOLD) }
+            let _ = v.paint_text(look.cut_short(mut v, l.short, step - 6.0, font), ui.PaintText { at: ui.Rect.new(DAYS + x_of(c, step, ix) - step / 2.0, 5.0, step, 18.0), color: l.hue(), font })
+        }
+        let older = c.older()
+        v.row("older", ui.Box { w: .Fixed(DAYS + width_of(c, step)), pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => if older > 0 { look.say(mut v, "t", "${repo.thousands(older)} older", look.SMALL, ui.FACE_REGULAR, look.quiet()) } }
+        if wide { look.say(mut v, "t", "Landed", look.SMALL, ui.FACE_SEMIBOLD, look.soft()) } else { sides(mut v, c) }
+    }
+    let tall = std.num.max(room.h - NAMES, BIG)
+    let top = c.top_of(tall)
+    let strips = c.sheet.strips
+    v.col("list", ui.Box { h: .Fixed(tall) }) { mut v =>
+        // A short history hangs at the lower end, where now is. Its lines come from above and go on below.
+        let free = std.num.max(tall - c.sheet.high, 0.0)
+        let foot = c.sheet.high - 12.0 - top + free
+        for ix in 0..c.sheet.lines.len() {
+            let l = c.sheet.lines[ix]
+            let x = DAYS + x_of(c, step, ix) - 1.25
+            if l.from is .None { mark(mut v, x, 0.0, 2.5, free, l.hue()) }
+            if foot < tall { mark(mut v, x, foot, 2.5, tall - foot, l.hue()) }
+        }
+        if strips.len() == 0 { v.space(); v.row("none", ui.Box { h: .Fixed(44.0), pad: ui.Insets { left: DAYS + width_of(c, step), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => look.say(mut v, "t", "Nothing landed in the last 90 days", look.SMALL, ui.FACE_REGULAR, look.quiet()) }; return }
+        let from = c.sheet.strip_at(top)
+        let to = c.sheet.strip_at(top + tall) + 1
+        v.list("rows", ui.Box { h: .Fill }, ui.ListAt { first: from, end: to, anchor: from, top: strips[from].y - top + free, sticky: .None, count: strips.len() }) { mut v =>
+            for ix in from..to { strip_row(mut v, c, ix, room.w, step, if wide { 0.0 } else { 12.0 }) }
+        }
+    }
+    v.on_input() { move e => picture_key(c, top, tall, e) }
+}
+
+/// The two halves of the page, where there is room for one only.
+priv fn sides(mut v: ui.View<Msg>, c: State) needs { look.Theme } {
+    for (key, name, aside) in [("landed", "Landed", false), ("open", "Not landed yet", true)] {
+        let style = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 3.0), hover_bg: .Some(look.active()) })
+        v.row(key, ui.Box { w: .Hug, align: .Center, style }) { mut v =>
+            v.on_click(.Aside(aside))
+            let n = if aside { c.hanging() } else { 0 }
+            look.say(mut v, "t", if n > 0 { "${name}, ${n}" } else { name }, look.SMALL, ui.FACE_SEMIBOLD, if c.aside == aside { look.ink() } else { look.quiet() })
+        }
+    }
+}
+
+priv fn State.older(c: State) -> u64 { let n = 0u64; for t in c.trees { if c.only == "" || t.store == c.only { n += t.older.len() } }; n }
+
+/// `rest`: what stays free at the right.
+priv fn strip_row(mut v: ui.View<Msg>, c: State, ix: u64, wide: f32, step: f32, rest: f32) needs { look.Theme } {
+    let s = c.sheet.strips[ix]
+    let lines = width_of(c, step)
+    v.row_at("row", ix, ui.Box { h: .Fixed(s.h) }) { mut v =>
+        if s.day && ix > 0 && c.sheet.strips[ix - 1].kind != StripKind.New { mark(mut v, 8.0, 1.0, wide - 8.0, 1.0, look.active()) }
+        if s.kind == StripKind.New { mark(mut v, 8.0, s.at + 12.0, wide - 8.0, 1.5, look.accent()) }
+        v.row("day", ui.Box { w: .Fixed(DAYS), h: .Fixed(s.h), align: .Start, gap: 4.0, pad: ui.Insets { left: 8.0, top: s.at + 2.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+            if !s.day { return }
+            if c.trees[s.tree].boxes[s.box].entry.when is .Some(m) { words_of(mut v, "t", day_words(m), ui.FACE_REGULAR, look.quiet()) }
+            v.space()
+            if s.robots > 0 { look.sign(mut v, "i", .Robot, 13.0, look.quiet()); words_of(mut v, "n", repo.thousands(s.robots), ui.FACE_REGULAR, look.quiet()) }
+        }
+        v.col("lines", ui.Box { w: .Fixed(lines), h: .Fixed(s.h) }) { mut v => paint_lines(mut v, c, ix, step, lines) }
+        match s.kind {
+            .Quiet => {}
+            .New => v.row("new", ui.Box { h: .Fixed(s.h), align: .Center, pad: ui.Insets { left: 0.0, top: s.at, right: 14.0, bottom: 0.0 } }) { mut v =>
+                v.space()
+                v.row("back", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(look.page()) }) }) { mut v => words_of(mut v, "t", "New ${c.since_when()}", ui.FACE_SEMIBOLD, look.accent()) }
+            }
+            .Box => v.col("box", ui.Box { h: .Fixed(s.h), pad: ui.Insets { left: 0.0, top: s.at, right: rest, bottom: 0.0 } }) { mut v => box_card(mut v, c, s) }
+        }
+    }
+}
+
+/// The piece of the upright lines beside a box, and its dots.
+priv fn paint_lines(mut v: ui.View<Msg>, c: State, ix: u64, step: f32, wide: f32) needs { look.Theme } {
+    let s = c.sheet.strips[ix]
+    let mid = s.at + s.tall / 2.0
+    let dots: Vec<(u64, f32)> = []
+    if s.kind == StripKind.Box {
+        let b = c.trees[s.tree].boxes[s.box]
+        for n in 0..b.dots.len() {
+            let r = match b.dots[n].0 { .Landed => if b.kind == repo.RowKind.Release { 4.5f32 } else { 7.0 }, .There => 4.5, _ => continue }
+            dots.push((c.sheet.place[s.tree][n], r))
+        }
+        // From the box to the furthest line that has it.
+        let far = wide
+        for (l, _) in dots { far = std.num.min(far, x_of(c, step, l)) }
+        mark(mut v, far, mid - 0.75, wide - far, 1.5, look.line())
+    }
+    let born: Vec<u64> = []
+    for n in 0..c.sheet.lines.len() {
+        let l = c.sheet.lines[n]
+        let x = x_of(c, step, n)
+        match l.from {
+            .Some(from) => {
+                if ix < from { continue }
+                if ix > from { mark(mut v, x - 1.25, 0.0, 2.5, s.h, l.hue()); continue }
+                born.push(n)
+                mark(mut v, x - 1.25, mid + 10.0, 2.5, s.h - mid - 10.0, l.hue())
+                mark(mut v, x + 10.0, mid - 1.25, x_of(c, step, 0) - x - 10.0, 2.5, l.hue())
+            }
+            .None => mark(mut v, x - 1.25, 0.0, 2.5, s.h, l.hue())
+        }
+    }
+    for (l, r) in dots { mark(mut v, x_of(c, step, l) - r, mid - r, 2.0 * r, 2.0 * r, c.sheet.lines[l].hue(), r) }
+    if born.len() == 0 { return }
+    v.canvas_static("born", ui.Size { w: wide, h: s.h }) { mut d =>
+        for n in born {
+            let x = x_of(c, step, n)
+            d.quad_bezier(ui.canvas.Pt.new(x + 10.0, mid), ui.canvas.Pt.new(x, mid), ui.canvas.Pt.new(x, mid + 10.0), ui.canvas.StrokeStyle { width: 2.5, ink: c.sheet.lines[n].hue() })
+        }
+    }
+}
+
+/// How a box looks, here and at the side. `edge`: the colour of its line.
+priv fn card_style(mut v: ui.View<Msg>, chosen: bool) -> ui.StyleId needs { look.Theme } {
+    v.style(ui.Style { bg: .Some(look.raised()), hover_bg: .Some(look.active()), radius: 7.0, border_w: 1.0, border: .Some(if chosen { look.accent() } else { look.line() }), clip_children: true })
+}
+
+fn State.is_chosen(c: State, sha: str) -> bool { sha != "" && if c.opened.len() > 0 { c.opened.any(|p| p.entry.sha == sha) } else { c.at == sha } }
+
+/// "Kim Shepherd +2"
+priv fn first_of(who: Vec<str>) -> str { if who.len() == 0 { "" } else if who.len() == 1 { who[0].clone() } else { "${who[0]} +${who.len() - 1}" } }
+
+/// What must be read of it, once git has said it.
+priv fn facts_about(mut v: ui.View<Msg>, c: State, sha: str) needs { look.Theme } {
+    let .Some(some) = c.musts.lookup(sha) else { return }
+    if some.len() == 0 { return }
+    look.icon(mut v, "f", "exclamationmark.triangle", 12.0, look.ink())
+    words_of(mut v, "fact", repo.areas_of(some), ui.FACE_MEDIUM, look.ink())
+}
+
+/// A few small words that stay in one line.
+priv fn words_of(mut v: ui.View<Msg>, key: str, text: str, face: u8, color: ui.Color) { v.text_box(key, text, .Hug, .Fixed(look.TINY + 6.0), v.style(ui.Style { font: ui.Font.sized(look.TINY, face), color: .Some(color) })) }
+
+/// One line that takes what is left.
+priv fn line_of(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) { v.text_box(key, text, .Fill, .Fixed(size + 6.0), v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })) }
+
+priv fn box_card(mut v: ui.View<Msg>, c: State, s: Strip) needs { look.Theme } {
+    let b = c.trees[s.tree].boxes[s.box]
+    let e = b.entry
+    let change = b.kind == repo.RowKind.Change
+    let big = change && !c.far
+    let several = c.trees.len() > 1 && c.only == ""
+    let edge = c.sheet.edge_of(s, b)
+    let face = if b.new && change { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let color = if change { look.ink() } else { look.soft() }
+    let sign = match b.kind { .Port => look.Sign.Port, .Release => look.Sign.Release, .Robots => look.Sign.Robot, .Change => if e.side != "" { look.Sign.Branch } else { look.Sign.Commit } }
+    v.row("card", ui.Box { h: .Fixed(s.tall), align: .Center, gap: if big { 12.0 } else { 8.0 }, pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 }, style: card_style(mut v, c.is_chosen(e.sha)) }) { mut v =>
+        mark(mut v, 0.0, 0.0, 3.0, s.tall, if b.kind != repo.RowKind.Release && edge < c.sheet.lines.len() { c.sheet.lines[edge].hue() } else { look.line() })
+        v.on_click(.Show { sha: e.sha.clone() })
+        look.sign(mut v, "i", sign, if big { 20.0 } else { 13.0 }, look.soft())
+        if !big {
+            line_of(mut v, "t", e.title, TITLE, face, color)
+            facts_about(mut v, c, e.sha)
+            if several { words_of(mut v, "p", c.trees[s.tree].name, ui.FACE_MEDIUM, look.soft()) }
+            if b.kind == repo.RowKind.Port { words_of(mut v, "o", c.port_words(s, b), ui.FACE_REGULAR, look.quiet()) }
+            else if change { words_of(mut v, "w", first_of(e.who), ui.FACE_REGULAR, look.quiet()) }
+            return
+        }
+        v.col("two", ui.Box {}) { mut v =>
+            v.row("a", ui.Box { align: .Center, gap: 6.0 }) { mut v => line_of(mut v, "t", e.title, TITLE, face, color); facts_about(mut v, c, e.sha) }
+            v.row("b", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                if several { words_of(mut v, "p", c.trees[s.tree].name, ui.FACE_SEMIBOLD, look.soft()) }
+                let words: Vec<str> = [first_of(e.who)]
+                if e.when is .Some(m) { words.push("${day_words(m)} ${clock(m)}") }
+                words.push(if e.side != "" { e.branch.clone() } else if edge < c.sheet.lines.len() { "straight on ${c.sheet.lines[edge].short}" } else { "" })
+                if b.commits > 1 { words.push(repo.count(b.commits, "commit")) }
+                line_of(mut v, "m", std.text.join([w.clone() for w in words if w != ""], "   "), look.TINY, ui.FACE_REGULAR, look.quiet())
+            }
+        }
+    }
+}
+
+/// "port of Fri 4 Dec, now on 9_x, 8_x"
+priv fn State.port_words(c: State, s: Strip, b: repo.Box) -> str {
+    let on: Vec<str> = [c.sheet.lines[c.sheet.place[s.tree][n]].short.clone() for n in 0..b.dots.len() if b.dots[n].0 == repo.Dot.Landed]
+    let first = if b.origin is .Some(o) && b.dots[o].1 is .Some(m) { "port of ${day_words(m)}, " } else { "port, " }
+    "${first}now on ${std.text.join(on, ", ")}"
+}
+
+/// To a height of the sheet. It is kept as a strip and what of it is above the window, so that it stays the same place from far and close.
+priv fn State.go_to(c: State, at: str, y: f32, tall: f32) -> Msg {
+    let to = std.num.clamp(y, 0.0, std.num.max(c.sheet.high - tall, 0.0))
+    // Where the page opens is no place of its own: from there it follows the end when the window gets another size.
+    if c.sheet.strips.len() == 0 || (to - c.sheet.opening(tall)).abs() < 1.0 { return .Travel { at: at.clone(), to: .None } }
+    let ix = c.sheet.strip_at(to)
+    .Travel { at: at.clone(), to: .Some((ix, to - c.sheet.strips[ix].y)) }
+}
+
+/// The wheel travels, and with Ctrl it changes the distance. Up and Down go from box to box, and Enter opens.
+priv fn picture_key(c: State, top: f32, tall: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let strips = c.sheet.strips
+    match e.kind {
+        .Wheel { dx: _, dy, precise: _ } => if e.mods.cmd || e.mods.ctrl { .Send(.Far(dy > 0.0)) } else { .Send(c.go_to(c.at, top + dy, tall)) }
+        .Text { text } => match text { "+" => .Send(.Far(false)), "-" => .Send(.Far(true)), _ => .Pass }
+        .Key { key, repeat: _ } => {
+            let at = strips.find_index(|s| s.kind == StripKind.Box && c.trees[s.tree].boxes[s.box].entry.sha == c.at)
+            match key {
+                .PageDown | .Space => .Send(c.go_to(c.at, top + tall - 80.0, tall))
+                .PageUp => .Send(c.go_to(c.at, top - tall + 80.0, tall))
+                .Home => .Send(c.go_to(c.at, 0.0, tall))
+                .End => .Send(c.go_to(c.at, c.sheet.high, tall))
+                .Enter => if at is .Some(_) { .Send(.Show { sha: c.at.clone() }) } else { .Pass }
+                .Up | .Down => {
+                    let down = key is .Down
+                    // Whoever has chosen nothing begins at the end that is on the screen.
+                    let next = match at { .Some(ix) => if down { ix + 1 } else { ix }, .None => if down { c.sheet.strip_at(top) } else { c.sheet.strip_at(top + tall) + 1 } }
+                    loop {
+                        if down && next >= strips.len() || !down && next == 0 { return .Pass }
+                        let ix = if down { next } else { next - 1 }
+                        if strips[ix].kind == StripKind.Box {
+                            let s = strips[ix]
+                            let goal = if s.y < top { s.y } else if s.y + s.h > top + tall { s.y + s.h - tall } else { top }
+                            return .Send(c.go_to(c.trees[s.tree].boxes[s.box].entry.sha, goal, tall))
+                        }
+                        next = if down { next + 1 } else { next - 1 }
+                    }
+                }
+                _ => .Pass
+            }
+        }
+        _ => .Pass
+    }
+}

@@ -1,0 +1,108 @@
+/// The long-lived branches of a project, and what landed on each of them. Every branch is walked by itself along its first
+/// parents, so a change that two branches have is seen on both. `gather` gives each commit to one branch only, and that loses
+/// landings of release branches (issue #208; `changes-picture.md` on the branch `records`, E11 and M1).
+/// Tests: branch_tests.blood.
+namespace repo
+
+/// No place in `History.commits`, or none on a line.
+priv const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
+
+/// All commits that were read, and where each sha stands among them.
+pub struct History { commits: Vec<Commit>, at: std.Map<str, u64> }
+
+/// What one step on a line brought: a merge with its commits, or one commit made straight on it. All numbers are places in
+/// `History.commits`. `robots`: nobody but programs wrote it. `tool`: what a release tool commits, which is no change.
+pub struct Landing { commit: u64, own: Vec<u64>, merge: bool = false, robots: bool = false, tool: bool = false }
+
+/// One long-lived branch. `chain`: its first parents, the oldest first, and `on` the place of each commit there.
+/// `with`: for each commit the step that brought it. `born`: the first place on `chain` that the main line does not have.
+/// `empty`: merges that changed no file.
+pub struct Branch {
+    name: str
+    chain: Vec<u64> = []
+    on: Vec<u64> = []
+    with: Vec<u64> = []
+    reached: Vec<bool> = []
+    born: u64 = 0
+    landings: Vec<Landing> = []
+    empty: u64 = 0
+}
+
+pub fn history_of(move commits: Vec<Commit>) -> History {
+    let at = std.Map.with_capacity<str, u64>(commits.len())
+    for ix in 0..commits.len() { at.insert(commits[ix].sha.clone(), ix) }
+    History { commits: move commits, at }
+}
+
+/// Nothing where the reading ended before that parent.
+fn History.parent(h: History, ix: u64, nth: u64) -> Option<u64> {
+    if nth >= h.commits[ix].parents.len() { return .None }
+    h.at.lookup(h.commits[ix].parents[nth])
+}
+
+/// Walks one branch from its `tip` down, then takes what landed from the oldest up. `main`: `Branch.on` of the line it was cut
+/// from, empty for the main line itself.
+pub fn History.branch(h: History, name: str, tip: str, main: Vec<u64>) -> Branch {
+    let n = h.commits.len()
+    let l = Branch { name: name.clone(), on: [NOWHERE for _ in 0..n], with: [NOWHERE for _ in 0..n], reached: [false for _ in 0..n] }
+    let next = h.at.lookup(tip)
+    while next is .Some(ix) { l.chain.push(ix); next = h.parent(ix, 0) }
+    l.chain.reverse()
+    for place in 0..l.chain.len() { let c = l.chain[place]; l.on[c] = place }
+    if main.len() > 0 { l.born = l.chain.find_index(|c| main[c] == NOWHERE) ?? l.chain.len() }
+    for place in 0..l.chain.len() { let c = l.chain[place]; h.land(mut l, c) }
+    l
+}
+
+priv fn History.land(h: History, mut l: Branch, c: u64) {
+    let parents = h.commits[c].parents.len()
+    let merge = parents > 1
+    // Git calls everything behind such a merge contained, but its files are those of the first parent: nothing came.
+    let nothing = merge && h.parent(c, 0) is .Some(before) && h.commits[c].tree != "" && h.commits[before].tree == h.commits[c].tree
+    if merge && !nothing && h.commits[c].pulled(l.name) { h.land_pulled(mut l, c) }
+    let side: Vec<u64> = []
+    let todo: Vec<u64> = []
+    if merge { for nth in 1..parents { if h.parent(c, nth) is .Some(p) { todo.push(p) } } }
+    while todo.len() > 0 {
+        let ix = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if l.reached[ix] || l.on[ix] != NOWHERE { continue }
+        l.reached[ix] = true
+        side.push(ix)
+        for nth in 0..h.commits[ix].parents.len() { if h.parent(ix, nth) is .Some(p) { todo.push(p) } }
+    }
+    l.reached[c] = true
+    if nothing { l.empty += 1; return }
+    l.with[c] = c
+    for ix in side { l.with[ix] = c }
+    let own: Vec<u64> = if merge { [ix for ix in side if h.commits[ix].parents.len() < 2] } else { [c] }
+    if own.len() == 0 { return }
+    let robots = !own.any(|ix| !h.commits[ix].by_robot())
+    l.landings.push(Landing { commit: c, own, merge, robots, tool: !merge && h.commits[c].by_tool() })
+}
+
+/// After `git pull` the first parent is the person's own work, and what the others did meanwhile lies behind the second one. Each of it landed by
+/// itself, in the place of the merge.
+priv fn History.land_pulled(h: History, mut l: Branch, c: u64) {
+    let way: Vec<u64> = []
+    let next = h.parent(c, 1)
+    while next is .Some(ix) { if l.reached[ix] || l.on[ix] != NOWHERE { break }; way.push(ix); next = h.parent(ix, 0) }
+    way.reverse()
+    for ix in way { l.on[ix] = l.on[c]; h.land(mut l, ix) }
+}
+
+/// Whether the line has this very commit. A copy of it has another sha.
+pub fn Branch.has(l: Branch, ix: u64) -> bool { l.with[ix] != NOWHERE }
+
+/// Programs that keep the versions of libraries up to date sign with "[bot]" at GitHub.
+pub fn Commit.by_robot(c: Commit) -> bool {
+    let who = c.who.lower()
+    who.contains("[bot]") || who.starts_with("dependabot") || who.starts_with("github-actions") || who.starts_with("renovate")
+}
+
+/// The sentences of the release plugin of Maven and of Spring Boot's release.
+fn Commit.by_tool(c: Commit) -> bool {
+    let line = first_line(c.text)
+    for front in ["[maven-release-plugin]", "Start building against", "Next development version"] { if line.starts_with(front) { return true } }
+    false
+}
