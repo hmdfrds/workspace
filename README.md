@@ -116,6 +116,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   the tag of a release on it.
 - **Projects** are only read, with the installed `git`. It never fetches. A folder can hold several: "Leave out" in Settings takes one
   that does not belong to your work out of Changes and the map, with all its worktrees.
+- **The commits of a change**: "5 commits" unfolds to a row for each, with who made it and when. A click opens that one alone, with its files and
+  lines, and Esc leads back. After seven of them stands "and 3 more commits", and there wait also those that are only called "wip" or "fix". Work on
+  the branch that is not committed yet has the first row.
 - **Ask**: beside what is new in Changes. The AI reads every change that came and says in a few lines what you should know, each with a
   link that opens the change. On an opened change it explains that one.
 - **A second AI**: when the opened change is your own or that of your AI, "Ask" gives it to one that did not do the work (`checker.md`).
