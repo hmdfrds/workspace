@@ -5,6 +5,8 @@ namespace git
 
 /// So many commits of the main line are told [choice].
 priv const TOLD: u64 = 3
+/// They are looked for among so many, for some of them change everything [choice: at all of 20 places of large projects three others were among them, or all there are].
+priv const NEWEST_HERE: u64 = 12
 /// A folder in which nothing was done for so long is forgotten and not in work [choice, map.md 3.1].
 priv const FORGOTTEN: i64 = 7 * 86_400
 
@@ -33,37 +35,59 @@ priv fn look_round(mut x: repo.Spot, env: Vec<str>, p: repo.Project, now: i64, l
     let name = at_file(l.base.sha, x.dir)
     l.ask([name.clone()])?
     x.there = l.id(name) != ""
-    x.last = own_commits(l, x.dir, l.base.sha, TOLD, local)?
+    // In a copy with a cut history (`git clone --depth`) git shows its oldest commits as if they had made every file.
+    let oldest: Vec<str> = if p.shallow { [o.trim().clone() for o in small("${p.store}/shallow").split("\n")] } else { [] }
+    tell(mut x, l, oldest, local)?
     for (path, dir) in checkouts(p) {
         // A worktree whose folder was deleted by hand stays in the list of git.
         if !there(path, ".git") { continue }
         let own = repo.Project { path: path.clone(), dir: dir.clone(), ..p.clone() }
         // What cannot be read in one folder says nothing about the others.
-        let w = try { at_work(l, own, x.dir, local)? } catch { repo.Error { .. } => continue }
+        let w = try { at_work(l, own, x.dir, oldest, local)? } catch { repo.Error { .. } => continue }
         if (w.files > 0 || w.last is .Some(_)) && (w.seconds == 0 || w.seconds > now - FORGOTTEN) && !x.works.any(|o| o.branch == w.branch) { x.works.push(move w) }
     }
     x.works.sort_by(|a, b| b.seconds.cmp(a.seconds))
 }
 
-/// The newest commits of `range` that changed the place. Merges only bring others together, and their titles say nothing.
-priv fn own_commits(l: Look, dir: str, range: str, most: u64, local: |i64| -> Option<std.time.DateTime>) -> Vec<repo.Made> needs { std.sys.Process } fails { repo.Error } {
-    let args: Vec<str> = ["log", "--no-merges", "--max-count=${most}", "--encoding=UTF-8", MADE_FORMAT.clone(), range.clone()]
+/// What the newest commits of the main line did at the place.
+priv fn tell(mut x: repo.Spot, l: Look, oldest: Vec<str>, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Process } fails { repo.Error } {
+    for (made, files) in own_commits(l, x.dir, l.base.sha, NEWEST_HERE, local)? {
+        if x.last.len() == TOLD { break }
+        if oldest.contains(made.sha) { x.begins = moment(made.at, local); break }
+        if files > repo.WIDE { x.wide += 1 } else { x.last.push(made.clone()) }
+    }
+}
+
+/// The newest commits of `range` that changed the place, each with the number of all files that it changed. Merges only bring others together, and their
+/// titles say nothing. Names of files are asked for and not the lines: git then compares no file (0.3 to 0.9 s for 12 commits of ThingsBoard).
+priv fn own_commits(l: Look, dir: str, range: str, most: u64, local: |i64| -> Option<std.time.DateTime>) -> Vec<(repo.Made, u64)> needs { std.sys.Process } fails { repo.Error } {
+    // The first %x00 ends the names of the commit before.
+    let args: Vec<str> = ["log", "--no-merges", "--max-count=${most}", "--full-diff", "--no-renames", "--name-only", "-z", "--encoding=UTF-8", MADE_FORMAT.replace("%H", "%x00%H"), range.clone()]
     if dir != "" { args.push("--"); args.push(dir.clone()) }
-    let all = made_in(l, run(l.env, l.p.path, args, 0)?.0, local)
-    // The same words for a commit as in Changes.
-    for ix in 0..all.len() { all[ix].title = repo.Commit { sha: "", text: all[ix].title.clone() }.title() }
+    let text = run(l.env, l.p.path, args, 0)?.0
+    let all: Vec<(repo.Made, u64)> = []
+    let at = 1u64
+    while at < text.len {
+        let made = next_made(l, text, mut at, local)
+        // The same words for a commit as in Changes.
+        made.title = repo.Commit { sha: "", text: made.title.clone() }.title()
+        // With -z git ends the line of the format with a zero of its own.
+        let _ = piece(text, mut at)
+        let files = 0u64
+        while at < text.len && piece(text, mut at) != "" { files += 1 }
+        all.push((move made, files))
+    }
     all
 }
 
 /// What the folder of `own` has at the place and the main line has not.
-priv fn at_work(l: Look, own: repo.Project, dir: str, local: |i64| -> Option<std.time.DateTime>) -> repo.AtWork needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+priv fn at_work(l: Look, own: repo.Project, dir: str, oldest: Vec<str>, local: |i64| -> Option<std.time.DateTime>) -> repo.AtWork needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
     let head = small("${own.dir}/HEAD")
     let on = head.starts_with("ref: refs/heads/")
     let w = repo.AtWork { branch: if on { head["ref: refs/heads/".len..head.len].clone() } else { head[0..std.num.min(head.len, 7)].clone() } }
     let tip = if on { l.tip(head["ref: ".len..head.len]).0 } else { head }
     if tip != "" {
-        let some = own_commits(l, dir, "${l.base.sha}..${tip}", 1, local)?
-        if some.len() > 0 { w.last = .Some(some[0].clone()); w.seconds = some[0].at }
+        for (made, _) in own_commits(l, dir, "${l.base.sha}..${tip}", 1, local)? { if !oldest.contains(made.sha) { w.seconds = made.at; w.last = .Some(made.clone()) } }
     }
     // A filter of the project itself would be started by git to compare a file (work.blood).
     if !own_filters(own) {
