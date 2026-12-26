@@ -15,6 +15,7 @@ pkg/
   sent/         the lines the AI was given, in the menu      |
   aside/        the small window beside a sentence          /
   git/          asks the installed git about projects       \
+  calls/        who asks which server for what, from the code |
   helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
   opencode/     the server that runs the AI                  |  and `map` reads files with `git`
   history/      keeps every change of a page, and by whom    |
@@ -38,11 +39,11 @@ docs/           what is built and why
 
 Dependencies go downwards only, and `package.blood` names them. The program knows every area. No area knows the program,
 another area, or the world outside. The exceptions: `map` shows what `changes` found, in the same frame, and reads the lines
-of a file with `git`, in its own `do_job`; and `helm` gets the charts of a commit from `git`.
+of a file with `git`, in its own `do_job`; `map` draws who asks whom, which `calls` reads from the code; and `helm` and `calls` read commits with `git`.
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
 data. An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode`, `git` or `helm` does it; who
-still asks for an endpoint that is gone is found by `map`, which knows what an address is. Another AI
+still asks for an endpoint that is gone is found by `calls`, which knows what an address is. Another AI
 server or another version control would be another package beside these, and no area but `map` would notice.
 
 `board` and `boardview` know no page and no file, so that they can move to a repository of their own when a second program

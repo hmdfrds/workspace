@@ -16,10 +16,10 @@
 /// something answers the address that is no Spring controller, a gateway for example, or a project that is not on the map; or when the
 /// controller now has it from a base class that is written without `<`. Tests:
 /// callers_tests.blood.
-namespace map
+namespace calls
 
 /// What one project answers and asks for now. The addresses name their files by the place in `names`.
-priv struct Source { project: repo.Project, names: Vec<str>, offers: Vec<Address>, asks: Vec<Address> }
+priv struct Source { project: repo.Project, names: Vec<str> = [], offers: Vec<Address> = [], asks: Vec<Address> = [] }
 
 /// A project in which git has no answer is named, for there silence would look like "nobody" (issue #262). Slow, so it runs in a worker: 1.4 s for half of 75 commits of ThingsBoard
 /// that took an address away, 23 s for the slowest. Held against these: 27 files were named, and
@@ -36,36 +36,62 @@ pub fn callers(job: repo.Callers, env: Vec<str>) -> repo.Asking needs { std.sys.
 }
 
 priv fn find_callers(job: repo.Callers, env: Vec<str>, mut unread: Vec<str>) -> Vec<repo.Caller> needs { std.sys.Process } fails { repo.Error } {
-    // An address that is now answered in Kotlin or Groovy is not seen. Most such files are scripts that build something.
-    let others = [f.clone() for f in job.files if f.ends_with(".kt") || f.ends_with(".groovy")]
-    if others.len() > 0 && git.grep_at(env, job.path, job.sha, ["@(Request|Get|Post|Put|Delete|Patch)Mapping"], others, [".kt", ".groovy"])? != "" { return [] }
-    let touched: Vec<str> = [f.clone() for f in job.files if f.ends_with(".java")]
     // A merge counts against the line it was merged into, like everywhere in Changes.
-    let (after, now) = calls_at(env, job.path, job.sha, touched)?
-    let (before, old) = calls_at(env, job.path, "${job.sha}^1", touched)?
-    if after.doubts > before.doubts { return [] }
-    let heirs = [now.names[f].clone() for f in after.heirs]
-    let gone = [a.clone() for a in gone_of(before.offers, after.offers) if !heirs.contains(old.names[a.file])]
+    let base = if job.base == "" { "${job.sha}^1" } else { git.run(env, job.path, ["merge-base", job.base.clone(), job.sha.clone()], 0)?.0.trim().clone() }
+    let (gone, _) = gone_between(env, job.path, base, job.sha, if job.files.len() > 0 { job.files.clone() } else { touched_between(env, job.path, base, job.sha)? })?
     if gone.len() == 0 { return [] }
     // A commit that is not in what is checked out: it was fetched and not pulled, or stands on another branch. Then the project
     // counts as that branch has it now, because a later commit there may have brought the address back.
-    let here = try { git.run(env, job.path, ["merge-base", "--is-ancestor", job.sha.clone(), "HEAD"], 0)?; true } catch { repo.Error { .. } => false }
-    let tip = if here { "" } else { git.run(env, job.path, ["for-each-ref", "--contains", job.sha.clone(), "--sort=-committerdate", "--count=1", "--format=%(objectname)", "refs/heads", "refs/remotes"], 0)?.0.trim().clone() }
+    let here = job.base == "" && try { git.run(env, job.path, ["merge-base", "--is-ancestor", job.sha.clone(), "HEAD"], 0)?; true } catch { repo.Error { .. } => false }
+    let tip = if here || job.base != "" { "" } else { git.run(env, job.path, ["for-each-ref", "--contains", job.sha.clone(), "--sort=-committerdate", "--count=1", "--format=%(objectname)", "refs/heads", "refs/remotes"], 0)?.0.trim().clone() }
+    // Of a branch it is asked what it says itself.
     if !here && tip == "" { tip = job.sha.clone() }
-    let words = [known_word(a) for a in gone]
-    words.sort()
-    words.dedup()
+    let words = words_in(gone)
     let sources: Vec<Source> = []
     for p in job.projects {
         // Without the own project everything that has moved inside of it would count as gone. Another one that cannot be read does
         // not hide the rest.
-        let found = if p.path == job.path { if here { git.grep(env, p.path, false, ADDRESSES, KINDS)? } else { git.grep_at(env, p.path, tip, ADDRESSES, [], KINDS)? } }
-            else { try { if is_named_in(env, p.path, words)? { git.grep(env, p.path, false, ADDRESSES, KINDS)? } else { "" } } catch { repo.Error { .. } => { unread.push(p.name.clone()); "" } } }
-        let files = files_in(found)
-        let calls = calls_in(files, found)
-        sources.push(Source { project: p.clone(), names: files.names.clone(), offers: calls.offers, asks: calls.asks })
+        if p.path == job.path { sources.push(source_at(env, p, tip, [])?); continue }
+        let at = if job.at.find_index(|a| a.0 == p.path) is .Some(ix) { job.at[ix].1.clone() } else { "" }
+        sources.push(try { source_at(env, p, at, words)? } catch { repo.Error { .. } => { unread.push(p.name.clone()); Source { project: p.clone() } } })
     }
     still_asked(sources, job.path, gone)
+}
+
+/// The addresses that the project answered in the commit `base` and does not in `sha`, with the names of their files. None when nobody can say it
+/// for sure.
+priv fn gone_between(env: Vec<str>, path: str, base: str, sha: str, files: Vec<str>) -> (Vec<Address>, Vec<str>) needs { std.sys.Process } fails { repo.Error } {
+    // An address that is now answered in Kotlin or Groovy is not seen. Most such files are scripts that build something.
+    let others = [f.clone() for f in files if f.ends_with(".kt") || f.ends_with(".groovy")]
+    if others.len() > 0 && git.grep_at(env, path, sha, ["@(Request|Get|Post|Put|Delete|Patch)Mapping"], others, [".kt", ".groovy"])? != "" { return ([], []) }
+    let touched: Vec<str> = [f.clone() for f in files if f.ends_with(".java")]
+    let (after, now) = calls_at(env, path, sha, touched)?
+    let (before, old) = calls_at(env, path, base, touched)?
+    if after.doubts > before.doubts { return ([], []) }
+    let heirs = [now.names[f].clone() for f in after.heirs]
+    ([a.clone() for a in gone_of(before.offers, after.offers) if !heirs.contains(old.names[a.file])], old.names.clone())
+}
+
+/// The files that can answer an address and are different in these two commits, by both names.
+priv fn touched_between(env: Vec<str>, path: str, base: str, sha: str) -> Vec<str> needs { std.sys.Process } fails { repo.Error } {
+    let (text, _) = git.run(env, path, ["diff", "--name-only", "--no-renames", "-z", base.clone(), sha.clone(), "--"], 0)?
+    [f.clone() for f in text.split("\0") if f.ends_with(".java") || f.ends_with(".kt") || f.ends_with(".groovy")]
+}
+
+priv fn words_in(gone: Vec<Address>) -> Vec<str> {
+    let words = [known_word(a) for a in gone]
+    words.sort()
+    words.dedup()
+    words
+}
+
+/// What a project answers and asks for as the commit `at`, or as it lies in its folder. With `words` only when one of them stands in it at all.
+priv fn source_at(env: Vec<str>, p: repo.Project, at: str, words: Vec<str>) -> Source needs { std.sys.Process } fails { repo.Error } {
+    if words.len() > 0 && !is_named_in(env, p.path, at, words)? { return Source { project: p.clone() } }
+    let found = if at == "" { git.grep(env, p.path, false, ADDRESSES, KINDS)? } else { git.grep_at(env, p.path, at, ADDRESSES, [], KINDS)? }
+    let files = files_in(found)
+    let calls = calls_in(files, found)
+    Source { project: p.clone(), names: files.names.clone(), offers: calls.offers, asks: calls.asks }
 }
 
 /// `server`: the path of the project that answered `gone`.
@@ -146,10 +172,10 @@ priv fn files_in(found: str) -> Files {
 }
 
 /// Whether one of the words stands in the project at all. Takes git a tenth of the time of reading its addresses.
-priv fn is_named_in(env: Vec<str>, path: str, words: Vec<str>) -> bool needs { std.sys.Process } fails { repo.Error } {
+priv fn is_named_in(env: Vec<str>, path: str, at: str, words: Vec<str>) -> bool needs { std.sys.Process } fails { repo.Error } {
     // For git they are patterns: a dot stands for any letter.
     let patterns: Vec<str> = [std.text.join([if is_letter(w.byte(ix)) { w[ix..ix + 1].clone() } else { "." } for ix in 0..w.len], "") for w in words]
-    git.grep(env, path, true, patterns, KINDS)? != ""
+    (if at == "" { git.grep(env, path, true, patterns, KINDS)? } else { git.grep_at(env, path, at, patterns, [], KINDS)? }) != ""
 }
 
 priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' }
