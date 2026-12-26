@@ -45,6 +45,46 @@ Built on 2026-12-26 (#94). It stands on the page "Changed since you last saw it"
 - **"Put back" is for the whole board**: one file, one old text. One box alone would leave arrows that lead nowhere.
 - **It belongs to the pages that show it.** The chat names the page, not the board.
 
+## A picture in an answer
+
+For #94: "the AI explains with a picture in the chat, beside the page as it is now". You ask "what if a cache came in between?", and see it before anything is built.
+
+The AI writes a block of code with the name `board`, the file that it speaks about, and only the lines that it would add there:
+
+````
+```board Wiki/login.board
+cache: Cache
+api -> cache: first
+api -> cards: null
+```
+````
+
+```mermaid
+flowchart LR
+  A[lines in the answer] --> J[file as it is now + lines]
+  F[login.board on the disk] --> J
+  F --> B[old and new in one picture]
+  J --> B
+  B --> C[small in the chat] -->|click| L[large in the middle]
+```
+
+- **The same lines as in the file.** A board is changed by lines at its end, so the AI has nothing new to learn, and a proposal that is accepted is these lines put into the file.
+- **Drawn as "Old and new in one picture"**: green comes, red goes. It is held against the file as it is at this moment. When the file changes, the picture follows.
+- **It is no file, and changes none.** Nothing on it can be pulled, painted or asked about. Large it says what it is: `From the chat (AI), compared with Login as it is now`. It never says "proposed" or "built", for on a later day nobody knows that.
+- **Without a file behind the name** it is a board of its own, without signs: `From the chat (AI)`.
+- **What cannot be shown stays code:** a block that is still being written, one without lines, one that names no board, or a file that is not there.
+
+| Option | Why not |
+|---|---|
+| the AI writes a second file, `login-cache.board` | files that nobody removes, and the program would have to know which two belong together |
+| the whole new board in the answer | thirty lines for one new box, and what changed in the file since then would look like part of the idea |
+| the page that is linked in the same answer is what is compared (the first design) | a page can show several boards, and an answer can link several pages: the program would guess |
+| **the lines, with the name of the file** | chosen |
+
+**How it fits in:** such a block gets an address like every other board, `Wiki/login.board?` and its lines as numbers (`pkg/markdown/drawn.blood`). Windows allows no `?` in the name of a file, so it can never be mistaken for one. Everything that shows boards by their address (chat, page, small window, large view) shows it without a second way. The address holds the lines, so there is nothing beside it that could get out of step.
+
+**What breaks it:** a file that changes between answer and click; a block without its end; a name with `..` that leaves the folder; letters of several bytes; the page that shows the board not being on the screen. Each has a test.
+
 ## A line that cannot be read
 
 Built on 2026-12-26 (#94). An AI writes the file, so a wrong line has to be seen by the person and be easy to name.

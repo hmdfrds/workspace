@@ -257,6 +257,8 @@ One line for each page, three at most, then "2 more" [choice]. The card above it
 
 ### The AI explains with a picture
 
+**Built with boards** in place of Mermaid, as everything drawn here: [wiki-board.md, "A picture in an answer"](wiki-board.md#a-picture-in-an-answer). Other than in the text below, it stands small in the chat like every board (#211), and what it is compared with is the board that the answer names, not whatever page is linked. What follows is the first design.
+
 Any Mermaid in an answer is one line in the chat, never raw text and never a small picture:
 
 ```
