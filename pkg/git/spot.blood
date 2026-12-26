@@ -1,0 +1,79 @@
+/// What happened at one place of the code: the newest commits of the main line there, and the folders in which somebody works at it now (#311;
+/// docs/design/modules/map.md on the branch `records`, section 5). Only folders count as work and not every open branch: fixes are carried to releases,
+/// and then a place would always be "in work" (section 12 there, round 2). Tests: spot_tests.blood.
+namespace git
+
+/// So many commits of the main line are told [choice].
+priv const TOLD: u64 = 3
+/// A folder in which nothing was done for so long is forgotten and not in work [choice, map.md 3.1].
+priv const FORGOTTEN: i64 = 7 * 86_400
+
+/// `asked`: "shop/src/login". `now`: the second it is.
+priv fn spot(env: Vec<str>, folders: Vec<str>, left_out: Vec<str>, asked: str, now: i64, local: |i64| -> Option<std.time.DateTime>) -> repo.Spot needs { std.sys.Fs, std.sys.Process } {
+    let x = repo.Spot {}
+    for f in find_all(folders, left_out) { for p in f.projects { x.projects.push(p.clone()) } }
+    let .Some(n) = project_of(x.projects, asked) else {
+        x.project = asked[0..asked.find("/") ?? asked.len].clone()
+        x.wrong = "it is none of the projects here"
+        return x
+    }
+    let p = x.projects[n].clone()
+    x.project = p.name.clone()
+    x.path = p.path.clone()
+    x.dir = asked[std.num.min(p.name.len + 1, asked.len)..asked.len].clone()
+    try { look_round(mut x, env, p, now, local)? } catch { repo.Error { why, .. } => x.wrong = why }
+    x
+}
+
+priv fn look_round(mut x: repo.Spot, env: Vec<str>, p: repo.Project, now: i64, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let l = look_at(env, p)?
+    x.line = l.base.line.clone()
+    x.line_at = moment(l.base.at, local)
+    x.fetched = l.fetched(local)
+    let name = at_file(l.base.sha, x.dir)
+    l.ask([name.clone()])?
+    x.there = l.id(name) != ""
+    x.last = own_commits(l, x.dir, l.base.sha, TOLD, local)?
+    for (path, dir) in checkouts(p) {
+        // A worktree whose folder was deleted by hand stays in the list of git.
+        if !there(path, ".git") { continue }
+        let own = repo.Project { path: path.clone(), dir: dir.clone(), ..p.clone() }
+        // What cannot be read in one folder says nothing about the others.
+        let w = try { at_work(l, own, x.dir, local)? } catch { repo.Error { .. } => continue }
+        if (w.files > 0 || w.last is .Some(_)) && (w.seconds == 0 || w.seconds > now - FORGOTTEN) && !x.works.any(|o| o.branch == w.branch) { x.works.push(move w) }
+    }
+    x.works.sort_by(|a, b| b.seconds.cmp(a.seconds))
+}
+
+/// The newest commits of `range` that changed the place. Merges only bring others together, and their titles say nothing.
+priv fn own_commits(l: Look, dir: str, range: str, most: u64, local: |i64| -> Option<std.time.DateTime>) -> Vec<repo.Made> needs { std.sys.Process } fails { repo.Error } {
+    let args: Vec<str> = ["log", "--no-merges", "--max-count=${most}", "--encoding=UTF-8", MADE_FORMAT.clone(), range.clone()]
+    if dir != "" { args.push("--"); args.push(dir.clone()) }
+    let all = made_in(l, run(l.env, l.p.path, args, 0)?.0, local)
+    // The same words for a commit as in Changes.
+    for ix in 0..all.len() { all[ix].title = repo.Commit { sha: "", text: all[ix].title.clone() }.title() }
+    all
+}
+
+/// What the folder of `own` has at the place and the main line has not.
+priv fn at_work(l: Look, own: repo.Project, dir: str, local: |i64| -> Option<std.time.DateTime>) -> repo.AtWork needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let head = small("${own.dir}/HEAD")
+    let on = head.starts_with("ref: refs/heads/")
+    let w = repo.AtWork { branch: if on { head["ref: refs/heads/".len..head.len].clone() } else { head[0..std.num.min(head.len, 7)].clone() } }
+    let tip = if on { l.tip(head["ref: ".len..head.len]).0 } else { head }
+    if tip != "" {
+        let some = own_commits(l, dir, "${l.base.sha}..${tip}", 1, local)?
+        if some.len() > 0 { w.last = .Some(some[0].clone()); w.seconds = some[0].at }
+    }
+    // A filter of the project itself would be started by git to compare a file (work.blood).
+    if !own_filters(own) {
+        let files = status(l.env, own.path, dir)?.files
+        // After `git clone --no-checkout` there is no index yet, and git calls every file deleted.
+        if !there(own.dir, "index") { files.retain(|f| !(f.what is .Deleted)) }
+        w.files = files.len()
+        // One that was deleted has no time any more.
+        for f in files { if facts_of("${own.path}/${f.path}") is .Some(s) { w.seconds = std.num.max(w.seconds, s.modified.ns / 1_000_000_000) } }
+    }
+    if w.seconds > 0 { w.at = moment(w.seconds, local) }
+    w
+}

@@ -13,7 +13,8 @@ pkg/
   secrets/      all passwords and keys, by name              |
   settings/     the projects, the theme, settings.json       |
   sent/         the lines the AI was given, in the menu      |
-  aside/        the small window beside a sentence          /
+  aside/        the small window beside a sentence           |
+  card/         what is known of a place in the code        /
   git/          asks the installed git about projects       \
   calls/        who asks which server for what, from the code |
   helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
