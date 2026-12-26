@@ -126,7 +126,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   click opens it like a commit. Git is asked for it, not the AI, so what you or another program changed meanwhile is in it too.
 - **Was it tested**: the same place says how many tests passed or failed after your message, with the command, and in red when files
   changed after that. It is read from what the commands of the AI and its helpers printed (Maven, Karma, Jest, Vitest), so an AI
-  that only says "all tests pass" changes nothing there. Tests that ran in another program are not seen.
+  that only says "all tests pass" changes nothing there. Tests that ran in another program are not seen. An opened change that your AI made says
+  it too: only the tests that ran in its project with no change between them and the commit, and else "No test seen since the last change". When
+  another command ran between the two, it says that files can have changed.
 - **Still calls**: when the main line of a server stopped to answer an address and the main line of another project still calls it, the
   change that did it says so in red, and it stands first under "Waiting for you": "order-list.ts in ui still calls /api/orders/old". It goes
   when it is mended. When the other project was not fetched since, it can be mended there already; then it is not red and says as of when. A branch
