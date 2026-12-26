@@ -59,6 +59,10 @@ by a worker. Whatever that store finds on the disk and nobody said is by somebod
 (`opencode.wrote_since`, `history.by_ai`), or else by another program (#94, #17). `history` also shows the versions of a page, in the
 middle of the window like what is seen large, and an old text goes back through the page itself, so that Ctrl+Z takes it back.
 
+The place Agents is no area but a part of the program (`app/agents.blood`, `app/terminal.blood`), for it runs a program in the
+terminal of Blood and no area may start one. The sessions in it belong to opencode: `opencode/sessions.blood` reads which of them
+ask, work or have ended, `talk` holds that as data, and `sent` makes the rows of the menu from it (#214).
+
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).
 
