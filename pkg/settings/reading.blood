@@ -1,0 +1,152 @@
+/// Reading preferences live in settings.json. Only the choices a person touched are written.
+/// A failed change stays visible until it is saved or the person asks for the file again.
+/// Tests: reading_tests.blood.
+namespace settings
+
+@derive(Copy, Eq)
+struct TypeEdits {
+    text: Option<u64> = .None
+    code: Option<u64> = .None
+    arial: Option<bool> = .None
+    consolas: Option<bool> = .None
+}
+
+/// Preserve absence, explicit defaults, invalid values and duplicate entries separately.
+/// Comparing only the displayed sizes would let a failed Reset erase a newer setting.
+@derive(Eq)
+struct TypeFields {
+    text: Vec<str> = []
+    code: Vec<str> = []
+    arial: Vec<str> = []
+    consolas: Vec<str> = []
+}
+
+struct Letters {
+    saved: look.Preferences = look.Preferences {}
+    changes: TypeEdits = TypeEdits {}
+    observed: TypeFields = TypeFields {}
+    before: TypeFields = TypeFields {}
+    conflict: bool = false
+    had_file: bool = false
+    has_keys: bool = false
+    invalid: bool = false
+    failed: bool = false
+}
+
+priv fn TypeEdits.over(c: TypeEdits, p: look.Preferences) -> look.Preferences {
+    look.Preferences { text: c.text ?? p.text, code: c.code ?? p.code, arial: c.arial ?? p.arial, consolas: c.consolas ?? p.consolas }
+}
+
+fn State.choose_type(mut s: State, changes: TypeEdits) {
+    let next = changes.over(s.reading)
+    if !next.valid() || (next == s.reading && !s.letters.invalid && !s.letters.failed) { return }
+    s.reading = next
+    s.letters.changes = changes
+    s.request_type(false)
+}
+
+fn State.reset_type(mut s: State) {
+    let p = look.Preferences {}
+    if s.reading == p && !s.letters.has_keys && !s.letters.failed { return }
+    s.reading = p
+    // A reset only removes fields that were present. A later addition remains somebody else's.
+    let clear = TypeEdits {}
+    if s.letters.observed.text.len() > 0 { clear.text = .Some(p.text) }
+    if s.letters.observed.code.len() > 0 { clear.code = .Some(p.code) }
+    if s.letters.observed.arial.len() > 0 { clear.arial = .Some(false) }
+    if s.letters.observed.consolas.len() > 0 { clear.consolas = .Some(false) }
+    s.letters.changes = clear
+    s.request_type(false)
+}
+
+/// Several clicks in one frame make one edit. No retry on an unrelated write or a periodic refresh.
+fn State.request_type(mut s: State, restore: bool) {
+    s.letters.failed = false
+    s.wants.retain(|e| !(e is .Reading { .. }))
+    let empty = s.letters.changes == TypeEdits {}
+    s.wants.push(.Reading { changes: s.letters.changes, restore: restore || empty })
+}
+
+/// Keep the observation that authorized each pending edit. Other fields follow the latest file.
+priv fn Letters.observe_type(mut l: Letters, root: std.json.DocNode) {
+    let fields = TypeFields {}
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        match f.key_str() {
+            "reading_size" => fields.text.push(std.text.from_utf8_lossy(f.value.raw_bytes()))
+            "code_size" => fields.code.push(std.text.from_utf8_lossy(f.value.raw_bytes()))
+            "reading_font" => fields.arial.push(std.text.from_utf8_lossy(f.value.raw_bytes()))
+            "code_font" => fields.consolas.push(std.text.from_utf8_lossy(f.value.raw_bytes()))
+            _ => {}
+        }
+    }
+    l.has_keys = fields.text.len() + fields.code.len() + fields.arial.len() + fields.consolas.len() > 0
+    if l.changes.text is .None { l.before.text = fields.text.clone() }
+    if l.changes.code is .None { l.before.code = fields.code.clone() }
+    if l.changes.arial is .None { l.before.arial = fields.arial.clone() }
+    if l.changes.consolas is .None { l.before.consolas = fields.consolas.clone() }
+    l.conflict = fields != l.before
+    l.observed = fields
+}
+
+/// A bad size or face falls back on its own, without changing the other three choices.
+fn State.read_type(mut s: State, root: std.json.DocNode) {
+    let p = look.Preferences {}
+    let (text, a) = size_in(root, "reading_size", p.text, 17)
+    let (code, b) = size_in(root, "code_size", p.code, 16)
+    let (arial, c) = face_in(root, "reading_font", "Arial")
+    let (consolas, d) = face_in(root, "code_font", "Consolas")
+    s.letters.observe_type(root)
+    // Do not recreate a deleted file for a preference that was previously absent.
+    let idle = s.letters.changes == TypeEdits {}
+    if idle || s.file != "" { s.letters.had_file = s.file != "" }
+    else if s.letters.had_file { s.letters.conflict = true }
+    s.letters.invalid = a || b || c || d
+    s.letters.saved = look.Preferences { text, code, arial, consolas }
+    s.reading = s.letters.changes.over(s.letters.saved)
+}
+
+priv fn size_in(root: std.json.DocNode, key: str, normal: u64, larger: u64) -> (u64, bool) {
+    let .Some(x) = root.get(key) else { return (normal, false) }
+    let n = x.as_i64() ?? 0
+    if n == normal.to_i64() || n == larger.to_i64() { (n.to_u64(), false) } else { (normal, true) }
+}
+
+priv fn face_in(root: std.json.DocNode, key: str, family: str) -> (bool, bool) {
+    let .Some(x) = root.get(key) else { return (false, false) }
+    let name = x.as_str() ?? ""
+    (name == family, name != family && name != "System")
+}
+
+fn TypeEdits.owns(c: TypeEdits, key: str) -> bool {
+    (key == "reading_size" && c.text is .Some(_)) || (key == "code_size" && c.code is .Some(_))
+        || (key == "reading_font" && c.arial is .Some(_)) || (key == "code_font" && c.consolas is .Some(_))
+}
+
+/// Absence means the default, so Reset leaves no font keys behind.
+fn TypeEdits.append_to(c: TypeEdits, mut parts: Vec<str>) {
+    let p = look.Preferences {}
+    if c.text is .Some(n) && n != p.text { parts.push("\"reading_size\": ${n}") }
+    if c.code is .Some(n) && n != p.code { parts.push("\"code_size\": ${n}") }
+    if c.arial ?? false { parts.push("\"reading_font\": \"Arial\"") }
+    if c.consolas ?? false { parts.push("\"code_font\": \"Consolas\"") }
+}
+
+/// Re-read on both Retry and Use saved. The latter never writes anything.
+fn State.keep_type(mut s: State, edit: Edit, restore: bool) needs { std.sys.Fs } {
+    s.refresh()
+    if s.wrong != "" { s.letters.failed = true; return }
+    if !restore {
+        if s.letters.conflict { s.letters.failed = true; return }
+        let next = try { edited(s.file, edit)? } catch { std.json.Bad { .. } => { s.letters.failed = true; return } }
+        let written = try { s.write_if_current(next)? } catch { std.sys.IoError { .. } => false }
+        s.refresh()
+        if !written || s.wrong != "" || s.file != next { s.letters.failed = true; return }
+    }
+    s.letters.changes = TypeEdits {}
+    s.letters.before = s.letters.observed.clone()
+    s.letters.had_file = s.file != ""
+    s.letters.conflict = false
+    s.letters.failed = false
+    s.reading = s.letters.saved
+}

@@ -1,6 +1,6 @@
 /// The page of the day: one page for each day, a new one at half past six in the morning, and the days before below it. A box on it is a task
 /// (`tasks`), and can get a page of its own. days.blood knows the files, boxes.blood what stands on all days, scroll.blood draws them.
-/// Tests: today_tests.blood; the writing itself is tested in `editor`.
+/// Tests: today_tests.blood, reading_tests.blood; the writing itself is tested in `editor`.
 namespace today
 
 pub struct State {
@@ -21,6 +21,10 @@ pub struct State {
     unread: look.Notice = look.Notice {}
     /// How far one scrolled. Without it the day that is written on stands on top.
     at: Option<Place> = Option<Place>.None
+    /// Temporary enlargement belongs to this open day. Other days use the window's reading preferences.
+    larger: bool = false
+    /// Before a reflow, what the neighbouring days used. The open page remembers its own type.
+    earlier: Option<look.Reading> = Option<look.Reading>.None
     /// All days as they were read last, the newest first, how many pages were written since the start, and whether an answer is under way and one
     /// more is wanted after it (boxes.blood).
     days: Vec<Day> = []
@@ -39,6 +43,8 @@ pub struct State {
 pub enum Msg {
     /// From outside: Today comes on the screen as it was left, or shows this day, with the caret at the end of `line`.
     Here
+    /// Escape asks for the caret even if a size change kept an offscreen selection in place.
+    Reveal
     /// `beside`: the keys stay where the person writes.
     Open { day: std.time.Date, line: str = "", beside: bool = false }
     /// From outside: puts `to` in place of the line `line` of that day.
@@ -49,6 +55,7 @@ pub enum Msg {
     Page { at: Place, m: editor.Msg }
     Other { day: std.time.Date, m: editor.Msg }
     Scroll(Place)
+    Enlarge { day: std.time.Date, reading: look.Reading, on: bool }
     /// The caret goes to another day. `held`: with the mouse button down at this point of the window.
     Enter { day: std.time.Date, caret: u64, goal: f32, at: Place, held: Option<(f32, f32)> }
     /// Nothing was changed since change number `Keep.0`: a good moment to save.
@@ -66,11 +73,12 @@ pub enum Want {
 
 /// Draws the days into their room. `behind`: what stands behind the lines of a day with this text. `new`: the AI was never given a line.
 pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect, behind: |std.time.Date, str| -> editor.Boxes, new: bool, album: editor.Album) needs { look.Theme } {
-    v.key(.Escape, ui.Mods {}, .Here)
+    v.key(.Escape, ui.Mods {}, .Reveal)
     let said = s.notice()
     let line: f32 = if said.any() { 32.0 } else { 0.0 }
-    if said.any() { v.row("trouble", ui.Box { h: .Fixed(line), justify: .Center }) { mut v => v.row("t", ui.Box { w: .Fixed(editor.WIDE) }) { mut v => said.draw(mut v, "t") } } }
-    days(mut v, s, std.num.max(room.h - line, 48.0), behind, if new { "Write here. Ctrl+Enter gives a line to the AI." } else { "Write here" }, album)
+    let wide = editor.page_width(room.w)
+    if said.any() { v.row("trouble", ui.Box { h: .Fixed(line), justify: .Center }) { mut v => v.row("t", ui.Box { w: .Fixed(wide) }) { mut v => said.draw(mut v, "t") } } }
+    days(mut v, s, wide, std.num.max(room.h - line, 48.0), behind, if new { "Write here. Ctrl+Enter gives a line to the AI." } else { "Write here" }, album)
 }
 
 /// A failure goes first, and what happened last before what could not be read.
@@ -80,7 +88,8 @@ priv fn State.notice(s: State) -> look.Notice { if s.said.trouble != "" || (s.sa
 /// with the day that it was done on.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<(std.time.Date, editor.Out)> {
     match move msg {
-        .Here => { s.page.follow = true; cmds.focus(s.page_id()) }
+        .Here => { if !s.resume() { s.page.follow = true }; cmds.focus(s.page_id()) }
+        .Reveal => { s.page.follow = true; cmds.focus(s.page_id()) }
         .Open { day, line, beside } => {
             if day != s.day { s.wants.push(.Open { day, line }) } else { s.go_to(.None); s.page.follow = true; s.stand_at(line) }
             if !beside { cmds.focus(s.page_id()) }
@@ -88,6 +97,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<(
         .Turned { day, line, to } => if day == s.day { s.turn_here(line, to) } else { s.wants.push(.Turn { day, line, to }) }
         .Read(told) => s.take(told)
         .Scroll(at) => { s.go_to(.Some(at)); s.page.follow = false }
+        .Enlarge { day, reading, on } => if day == s.day && on != s.larger {
+            s.resize(reading, reading, on)
+            cmds.focus(s.page_id())
+        }
         .Enter { day, caret, goal, at, held } => s.wants.push(.Enter { day, caret, goal, at, held })
         .Other { day, m } => match move m {
             .Page { stroke: .Tick { line }, .. } => s.wants.push(.Tick { day, line })
@@ -97,7 +110,9 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<(
         }
         .Keep(change) => if change == s.page.page.changes { s.wants.push(.Keep) }
         .Page { at, m } => {
-            s.go_to(.Some(at))
+            // Refocusing after Settings can reveal Markdown signs. Keep the reference sentence
+            // until a stroke reports the top of that new layout.
+            if !(m is .Keys(_) && s.resume()) { s.go_to(.Some(at)) }
             // The button is up again before the day that was clicked is open.
             if m is .Page { stroke: .Drop, .. } { s.let_go() }
             let before = s.page.page.changes
@@ -113,7 +128,26 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<(
 }
 
 /// The days stand there now, and no longer where they stood before another program wrote.
-priv fn State.go_to(mut s: State, at: Option<Place>) { s.at = at; s.page.before = .None }
+priv fn State.go_to(mut s: State, at: Option<Place>) { s.at = at; s.page.before = .None; s.earlier = .None }
+
+fn enlarged(r: look.Reading) -> look.Reading { look.Reading { text: 17.0, code: 16.0, ..r } }
+
+fn State.sizes(s: State, r: look.Reading) -> look.Reading { if s.larger { enlarged(r) } else { r } }
+
+priv fn State.resize(mut s: State, old: look.Reading, next: look.Reading, larger: bool) {
+    if s.page.previous_reading() is .None { s.earlier = .Some(old) }
+    let before = s.sizes(old)
+    s.larger = larger && enlarged(next) != next
+    let after = s.sizes(next)
+    s.page.reflow(before, after, old != next)
+}
+
+/// An explicit reading preference replaces a temporary enlargement. A colour switch changes neither.
+pub fn State.reflow(mut s: State, old: look.Reading, next: look.Reading) {
+    if old != next { s.resize(old, next, false) }
+}
+
+pub fn State.resume(s: State) -> bool { s.page.previous_reading() is .Some(_) }
 
 priv fn State.let_go(mut s: State) {
     for ix in 0..s.wants.len() {
