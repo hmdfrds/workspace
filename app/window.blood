@@ -4,7 +4,7 @@
 namespace workspace
 
 @derive(Copy, Eq)
-pub enum Place { Today, Tasks, Changes, Map, Wiki, Search, Secrets, Settings }
+pub enum Place { Today, Tasks, Agents, Changes, Map, Wiki, Search, Secrets, Settings }
 
 pub enum Msg {
     /// The window is open.
@@ -38,6 +38,9 @@ pub enum Msg {
     History(history.Msg)
     Aside(aside.Msg)
     Chat(chat.Msg)
+    Agents(AgentsMsg)
+    /// Ctrl+`: to Agents, and from there to where one was.
+    There
 }
 
 pub struct State {
@@ -60,6 +63,8 @@ pub struct State {
     /// The lines of the page that the AI was given, in the menu (menu.blood) and behind the lines themselves.
     sent: sent.State
     chat: chat.State
+    /// opencode's own screen (agents.blood).
+    agents: Agents
     /// Every change of a page, with who made it (pkg/history). `acts`: what the program itself did to files, beside the areas.
     history: history.State
     acts: Vec<files.Act> = []
@@ -135,6 +140,7 @@ pub fn State.of(folder: str, day: std.time.Date) -> State {
         settings: settings.State { folder: folder.clone(), home: middle.child("settings") }
         sent: sent.State { folder: folder.clone() }
         chat: chat.State { folder: folder.clone(), home: root_id().child("side") }
+        agents: Agents { pane: ui.terminal.PaneState.with_scrollback(40, 160, .Dark, 0, .Other) }
         history: history.State { folder: folder.clone() }
         aside: aside.State { home: ui.key("window").child("aside"), middle: middle.child("file") }
     }
@@ -146,6 +152,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) { provide { look.Theme.Of(s.settings.
 priv fn whole(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, if s.place == Place.Wiki { .Wiki(.Add { under: "" }) } else { .NewTask })
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Go(.Search))
+    v.key(.Char { ch: '`' }, ui.Mods { cmd: true }, .There)
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         root(mut v, s)
         // Last, for it lies above everything.
@@ -159,11 +166,14 @@ priv fn root(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
         edge(mut v, "edge1")
         let lines = s.lines()
         let high = lines.len().to_f32() * LINE
-        let room = ui.Rect.new(MENU + 1.0, high, v.width() - MENU - chat.WIDE - 2.0, v.height() - high)
+        // One field to write in at a time: beside opencode stands no chat, and it needs the room.
+        let alone = s.place == Place.Agents
+        let room = ui.Rect.new(MENU + 1.0, high, v.width() - MENU - 1.0 - (if alone { 0.0 } else { chat.WIDE + 1.0 }), v.height() - high)
         v.col("middle", ui.Box { h: .Fill }) { mut v =>
             for ix in 0..lines.len() { line(mut v, ix, lines[ix]) }
             area(mut v, s, room)
         }
+        if alone { return }
         edge(mut v, "edge2")
         v.scope("side", |move m: chat.Msg| -> Msg { .Chat(move m) }) { mut v => chat.draw(mut v, s.chat, ui.Rect.new(v.width() - chat.WIDE, 0.0, chat.WIDE, v.height()), s.album) }
     }
@@ -176,6 +186,7 @@ priv fn area(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } 
     match s.place {
         .Today => v.scope("today", |move m: today.Msg| -> Msg { .Today(move m) }) { mut v => today.draw(mut v, s.today, room, |day, text| s.behind(day, text), s.sent.next == 1, s.album) }
         .Tasks => v.scope("tasks", |move m: tasks.Msg| -> Msg { .Tasks(move m) }) { mut v => tasks.draw(mut v, s.tasks, room, s.album, s.shots) }
+        .Agents => agents(mut v, s)
         .Changes => v.scope("projects", |move m: changes.Msg| -> Msg { .Changes(move m) }) { mut v => changes.draw(mut v, s.changes, room, s.chat.ready()) }
         .Map => v.scope("projects", |move m: map.Msg| -> Msg { .Map(move m) }) { mut v => map.draw(mut v, s.map, room, s.changes, s.chat.ready(), s.chat.answers()) }
         .Wiki => v.scope("wiki", |move m: wiki.Msg| -> Msg { .Wiki(move m) }) { mut v => wiki.draw(mut v, s.wiki, room, s.album) }
@@ -235,6 +246,9 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     match move msg {
         .Start => { cmds.focus(s.today.page_id()); cmds.after(LOOK, .Minute) }
         .Minute => { s.wants.push(.Look); cmds.after(LOOK, .Minute) }
+        .Go(.Agents) => s.show_agents("", mut cmds)
+        .There => if s.place == Place.Agents { s.show(s.agents.before, mut cmds); s.go_on(mut cmds) } else { s.show_agents("", mut cmds) }
+        .Agents(m) => s.agents_on(move m, mut cmds)
         .Go(place) => {
             s.show(place, mut cmds)
             match place {
@@ -246,6 +260,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 .Search => cmds.send(.Search(.Start))
                 .Secrets => cmds.send(.Secrets(.Here))
                 .Settings => cmds.send(.Settings(.Here))
+                .Agents => {}
             }
         }
         .NewTask => s.new_task(mut cmds)
@@ -338,7 +353,9 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.map_out(move out, mut cmds)
         }
         .Sent(m) => {
-            match s.sent.on(move m) { .Some(.Open { line, reply }) => s.open_line(line, reply, mut cmds), .Some(.Task { key, act }) => s.due_task(key, act, mut cmds), .None => {} }
+            match s.sent.on(move m) { .Some(.Open { line, reply }) => s.open_line(line, reply, mut cmds), .Some(.Task { key, act }) => s.due_task(key, act, mut cmds), .Some(.Session { id }) => s.show_agents(id, mut cmds), .None => {} }
+            // A click in the menu took the keys, and nothing else can have them there.
+            if s.place == Place.Agents { cmds.focus(agents_id()) }
             if s.changes.heading != "" { for l in s.sent.lines { s.changes.moved(l.made) } }
             s.tell_tasks()
         }
@@ -397,6 +414,8 @@ fn State.show(mut s: State, place: Place, mut cmds: ui.Cmds<Msg>) {
     s.wants.push(.Look)
     // The map shows what Changes found, and Settings which projects it knows: asked again with every click on it.
     if place != Place.Changes { cmds.send(.Changes(.Elsewhere(match place { .Map => .Stories, .Settings => .Projects, _ => .Nothing }))) }
+    // What is not on the screen is not told that it lost the keys.
+    if place != Place.Agents { s.agents.keys = false }
     if place == s.place { return }
     if s.place == Place.Wiki { cmds.send(.Wiki(.Here(false))) }
     if s.place == Place.Map { s.map.put() }
@@ -424,6 +443,7 @@ fn State.go_on(s: State, mut cmds: ui.Cmds<Msg>) {
         .Secrets => cmds.send(.Secrets(.Here))
         .Settings => cmds.send(.Settings(.Here))
         .Search => cmds.focus(s.search.field_id())
+        .Agents => cmds.focus(agents_id())
     }
 }
 
@@ -487,6 +507,8 @@ priv fn State.sent_hears(mut s: State, m: chat.Msg) {
 /// place on the screen stays. With `reply` the field of the chat gets the keys, for one message about this line.
 priv fn State.open_line(mut s: State, line: sent.Line, reply: bool, mut cmds: ui.Cmds<Msg>) {
     s.chat.show(line.place())
+    // What is said about it stands in the chat, and that is not beside opencode.
+    if s.place == Place.Agents { s.show(.Today, mut cmds) }
     let made = line.counted()
     // What only brings others together shows their work once more.
     let own = [m.clone() for m in made if !m.merge]
@@ -557,6 +579,7 @@ priv fn State.chat_out(mut s: State, move out: Option<chat.Out>, mut cmds: ui.Cm
         .Some(.Board { path, m }) => s.board_on(path, move m, mut cmds)
         .Some(.Large { path }) => s.enlarge(path)
         .Some(.Foot { asked, at }) => s.show_aside(move asked, at, true, mut cmds)
+        .Some(.Session { id }) => s.show_agents(id, mut cmds)
         .Some(.Paged { path }) => { s.show(.Wiki, mut cmds); cmds.send(.Wiki(.Open { path, beside: half, changed: true })); s.keep_writing(half, mut cmds) }
         .Some(.Open { round }) => {
             s.show(.Changes, mut cmds)

@@ -9,6 +9,7 @@
 ///
 /// opencode does not repeat events that were missed. So the stream of events is opened first and the messages are read
 /// second, after every gap; an event only says what has to be read again.
+/// sessions.blood: who is at work and who waits. screen.blood: opencode's own screen.
 /// Tests: opencode_tests.blood for requests, live_tests.blood for a real opencode, which runs only when asked to.
 namespace opencode
 
@@ -110,7 +111,8 @@ priv fn stay(out: Outside, folder: str, chat: str, near: str, tell: |move talk.T
     // Where the AI starts to look, as its system writes it.
     let place = std.json.encode(if door.linux != "" { wsl.inside(folder, door.linux) } else if std.os.target() is .Windows { folder.replace("/", "\\") } else { folder.clone() })
     // Answers with the chat that is there already, if there is one.
-    let _ = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
+    let made = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
+    let since = try { let doc = std.json.Doc.parse(made)?; match doc.root().get("data") { .Some(n) => number_in(n, "time", "created") ?? 0, .None => 0 } } catch { std.json.Bad { .. } => 0 }
     let events = try { http.HttpStream.open(request(door, .Get, "/api/event", "")?.with_timeout(http.ClientTimeout { total_ms: 0, idle_ms: SILENCE }), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch {
         NoAnswer { why, .. } => fail NoAnswer { why }
         e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
@@ -118,13 +120,13 @@ priv fn stay(out: Outside, folder: str, chat: str, near: str, tell: |move talk.T
     defer http.HttpStream.close(move events)
     let (said, mark) = page_of(door, chat, "")?
     tell(.Ready { door: door.clone(), said, mark })
-    tell(look_at(door, chat)?)
+    tell(look_at(door, chat, since)?)
     let parser = http.SseParser.new()
     loop {
         let event = try { events.next_sse(mut parser)? } catch { e => fail NoAnswer { why: "The connection to opencode was lost (${e.describe()})" } }
         match event {
             .None => return
-            .Some(e) => try { heard(door, chat, std.json.Doc.parse(e.data)?, tell)? } catch {
+            .Some(e) => try { heard(door, chat, since, std.json.Doc.parse(e.data)?, tell)? } catch {
                 NoAnswer { why, .. } => fail NoAnswer { why }
                 std.json.Bad { .. } => {}
             }
@@ -132,13 +134,15 @@ priv fn stay(out: Outside, folder: str, chat: str, near: str, tell: |move talk.T
     }
 }
 
+/// What changes who is at work, who waits, or what the person has seen.
+priv const ROUNDS: [str; 8] = ["session.created", "session.viewed", "session.renamed", "session.archived", "session.deleted", "session.execution.", "permission.", "form."]
+
 /// What an event means. Unknown ones mean nothing.
-fn heard(door: talk.Door, chat: str, doc: std.json.Doc, tell: |move talk.Told| -> ()) needs { http.Client } fails { NoAnswer } {
+fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, tell: |move talk.Told| -> ()) needs { http.Client } fails { NoAnswer } {
     let kind = word(doc.root(), "type")
     let session = word_in(doc.root(), "data", "sessionID")
     if kind == "model.updated" || kind.starts_with("integration.") || kind.starts_with("credential.") || (kind == "session.model.selected" && session == chat) { tell(.Account(.Changed)); return }
     let message = word_in(doc.root(), "data", "assistantMessageID")
-    let round = kind.starts_with("session.created") || kind.starts_with("permission.") || kind.starts_with("session.execution.")
     if session == chat {
         if kind == "session.text.delta" {
             tell(.More { id: message, text: word_in(doc.root(), "data", "delta") })
@@ -155,7 +159,7 @@ fn heard(door: talk.Door, chat: str, doc: std.json.Doc, tell: |move talk.Told| -
             tell(.Ready { door: door.clone(), said, mark })
         }
     }
-    if round { tell(look_at(door, chat)?) }
+    if ROUNDS.any(|r| kind.starts_with(r)) { tell(look_at(door, chat, since)?) }
 }
 
 priv fn read_one(text: str) -> Option<talk.Said> {
@@ -176,33 +180,6 @@ priv fn read_active(text: str) -> Vec<str> {
     let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return all }
     if doc.root().get("data") is .Some(data) { let it = data.fields(); while it.next(data) is .Some(f) { all.push(f.key_str()) } }
     all
-}
-
-/// Who works at the moment, and what is left of their questions for the person.
-fn look_at(door: talk.Door, chat: str) -> talk.Told needs { http.Client } fails { NoAnswer } {
-    let active = read_active(ask(door, .Get, "/api/session/active", "")?)
-    let questions: Vec<talk.Question> = []
-    if active.contains(chat) { for q in read_all(ask(door, .Get, "/api/session/${chat}/permission", "")?, read_question) { questions.push(q.clone()) } }
-    // Only a conversation that is at work can wait for an answer. Others that run belong to other chats of the person.
-    let helpers: Vec<talk.Helper> = []
-    for id in active { if id != chat && helper_of(door, chat, id)? is .Some(h) { helpers.push(h) } }
-    helpers.sort_by(|a, b| b.since.cmp(a.since))
-    for h in helpers { for q in read_all(ask(door, .Get, "/api/session/${h.id}/permission", "")?, read_question) { questions.push(q.clone()) } }
-    .Round { busy: active.contains(chat), helpers, questions: let_pass(door, questions), active }
-}
-
-/// A conversation, when it is a helper of this chat, or a helper of one: opencode lets helpers have their own (`CHANGELOG.md:238`, 2.6.4), and the
-/// one between can be quiet meanwhile.
-priv fn helper_of(door: talk.Door, chat: str, id: str) -> Option<talk.Helper> needs { http.Client } fails { NoAnswer } {
-    let found: Option<talk.Helper> = .None
-    let at = id.clone()
-    while at != chat {
-        let text = try { ask(door, .Get, "/api/session/${at}", "")? } catch { NoAnswer { gone: true, .. } => return .None, _ => ? }
-        let .Some(one) = read_child(text) else { return .None }
-        if found is .None { found = .Some(one.0.clone()) }
-        at = one.1.clone()
-    }
-    found
 }
 
 /// What no rule forbids is allowed, for this one time and without a question, as `opencode --yolo` does it: there too it is the window with the
@@ -296,6 +273,7 @@ priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told
     try {
         match what {
             .Say { id, text } => { let _ = ask(door, .Post, "/api/session/${chat}/prompt", "{\"id\":\"${id}\",\"text\":${std.json.encode(if door.linux == "" { text.clone() } else { wsl.told(text, door.linux) })}}")? }
+            .Seen { session, idle } => { let _ = ask(door, .Post, "/api/session/${session}/view", "{\"idle\":${idle}}")? }
             .Stop => { let _ = ask(door, .Post, "/api/session/${chat}/interrupt", "{}")? }
             .Reply { session, question, yes } => reply(door, session, question, yes)?
             .Older { mark } => {
