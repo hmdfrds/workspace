@@ -388,6 +388,12 @@ That a present model writes both forms well is a **[guess]** until trial D of se
 
 Colours in code: TypeScript, JSON, Shell and SQL from Blood (`blood/syntax/README.md`). Java and YAML are missing there and are what this person reads. A small one of our own colours words, strings, numbers and comments, later (section 8).
 
+**Built on 2026-12-26, in another way:**
+- **One painter for all languages, and not the one of Blood.** Boards and the small window of a proof had it already (`pkg/boardview/colors.blood`). A second one would give the same line two looks. Its price: it knows the words of many languages at once, so a word like `end` can be coloured in a language that has no such word.
+- **Only a block with the name of a language is coloured.** One without a name, and `text`, `md`, `log` and their like, are words.
+- **Lists with numbers are counted, and the text is left as it is.** `1.` `1.` `1.` is shown as 1, 2, 3, as GitHub shows it, so an entry can be put in between without touching the others. Enter goes on with the next number. A list goes on over empty lines and over what is moved in below its entry.
+- *Limit:* a line of a paragraph that begins with "2026. " counts as a list. CommonMark lets only a "1." begin one there.
+
 **Order.** `Wiki/SUMMARY.md`, as built (`pkg/wiki/order.blood:1`). The AI puts a page where it belongs, you drag it elsewhere. The program sorts nothing.
 
 | | |
