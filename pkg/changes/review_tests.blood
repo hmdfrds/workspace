@@ -19,9 +19,45 @@ priv fn sixth() -> Finding { Finding { part: 0, must: 0, proof: 5 } }
 test "a finding names its one file and the grouped fact still counts every affected file" {
     let m = repo.Must { what: .TestOff, proofs: [disabled_in(n) for n in 0..8u64] }
     assert m.words() == "Tests were switched off in 8 files"
-    assert m.words(true) == "A test was switched off"
+    assert m.words(.Some(0)) == "A test was switched off"
     let d = checkouts()
-    assert d.words().contains(m.words()) && d.words().contains(m.words(true))
+    assert d.words().contains(m.words()) && d.words().contains(m.words(.Some(0)))
+}
+
+test "the disabled test group separates new files from tests that used to run" {
+    let d = open([story("API", 1)])
+    d.send(.Show { sha: "API0" })
+    let m = repo.Must { what: .TestOff, proofs: [
+        disabled_in(0)
+        repo.Proof { file: "NewTest.java", born: true, new: ["@Disabled"], new_lines: [6] }
+        repo.Proof { file: "MoreTest.java", born: true, new: ["@Ignore"], new_lines: [9] }
+    ] }
+    let files = [repo.File { path: x.file.clone(), group: .Test } for x in m.proofs]
+    git(mut d, .Files { sha: "API0", commits: [], files, musts: [m.clone()], blind: "", wrong: "" })
+    assert d.words().contains("Disabled tests · 1 existing file, 2 new files")
+    assert d.words().contains("A test was switched off") && !d.words().contains("switched off in 3 files")
+    assert d.s.s.to_inspect().len() == 1 && m.words(.Some(1)) == "A new test starts disabled"
+    let introduced = repo.Must { what: .TestOff, proofs: [p.clone() for p in m.proofs if p.born] }
+    assert introduced.words() == "Tests start disabled in 2 new files"
+}
+
+test "two findings at the same filename and line show only the folders that distinguish them" {
+    let d = open([story("API", 1)])
+    d.send(.Show { sha: "API0" })
+    let proofs = [repo.Proof { file: "tests/${area}/RuleTest.java", new: ["@Disabled"], new_lines: [42] } for area in ["cart", "order"]]
+    let files = [repo.File { path: x.file.clone(), group: .Test } for x in proofs]
+    git(mut d, .Files { sha: "API0", commits: [], files, musts: [repo.Must { what: .TestOff, proofs }], blind: "", wrong: "" })
+    assert d.words().contains("API   ·   cart/RuleTest.java")
+    d.send(.Findings)
+    assert d.words().contains("API   ·   order/RuleTest.java")
+    d.key(.Down)
+    d.key(.Down)
+    d.key(.Enter)
+    assert asked(d) is .Lines { file: "tests/order/RuleTest.java", .. }
+    git(mut d, .Lines { sha: "API0", file: "tests/cart/RuleTest.java", lines: [], note: "wrong folder" })
+    assert d.s.s.reading && d.s.s.note == ""
+    git(mut d, .Lines { sha: "API0", file: "tests/order/RuleTest.java", lines: [repo.Line { kind: .Added, new: 42, text: "@Disabled" }], note: "" })
+    assert d.s.s.spot == Line.Code { line: 0, row: 0 }
 }
 
 test "a sixth affected change stays selected after opening and returning" {
@@ -159,6 +195,20 @@ test "a missing file and file-only evidence keep an explicit way back" {
     assert d.words().contains("Finding 2 of 2")
 }
 
+test "another base or project at the same tip cannot supply or hide the open branch's evidence" {
+    let t = forest("API", 3)
+    t.open = [branch_of("checkout", NOW, .Some(1))]
+    let d = come([t])
+    d.send(.Show { sha: "tip of checkout" })
+    assert asked(d) is .Files { path: "C:/API", against: "main0", .. }
+    for (path, against) in [("C:/API", "main1"), ("C:/API", ""), ("C:/copy", "main0")] {
+        git(mut d, .Files { path: path.clone(), against: against.clone(), sha: "tip of checkout", whole: "older", commits: [], files: [repo.File { path: "other.java" }], musts: [], blind: "", wrong: "" })
+        assert !d.s.s.opened[0].ready && d.s.s.opened[0].whole == ""
+    }
+    git(mut d, .Files { path: "C:/API", against: "main0", sha: "tip of checkout", commits: [], files: [], musts: [], blind: "", wrong: "The branch is unavailable" })
+    assert d.s.s.opened[0].ready && d.s.s.opened[0].files.len() == 0 && d.words().contains("The branch is unavailable")
+}
+
 test "an old line of a moved file uses the whole branch and returns to the narrow review" {
     let t = forest("API", 3)
     t.open = [branch_of("checkout", NOW, .Some(1))]
@@ -166,16 +216,19 @@ test "an old line of a moved file uses the whole branch and returns to the narro
     d.send(.Show { sha: "tip of checkout" })
     let proof = repo.Proof { file: "src/New.java", old: ["@PreAuthorize"], old_lines: [22] }
     let file = repo.File { path: "src/New.java", old: "src/Old.java", what: .Moved }
-    git(mut d, .Files { sha: "tip of checkout", whole: "snapshot", commits: [], files: [file], musts: [repo.Must { what: .Rule, proofs: [proof] }], blind: "", wrong: "" })
+    git(mut d, .Files { path: "C:/API", against: "main0", sha: "tip of checkout", whole: "snapshot", commits: [], files: [file], musts: [repo.Must { what: .Rule, proofs: [proof] }], blind: "", wrong: "" })
     let before = d.at(d.s.s.list_id()).w
     d.key(.Down)
     d.key(.Enter)
     assert d.at(d.s.s.list_id()).w > before
     assert asked(d) is .Lines { path: "C:/API", sha: "snapshot", file: "src/New.java", old: "src/Old.java" }
     assert d.s.s.inspect is .Some(x) && x.tip == "tip of checkout" && x.against == "main0" && x.source.number == 22 && !x.source.added
-    git(mut d, .Lines { sha: "tip of checkout", file: "src/New.java", lines: [], note: "" })
-    assert d.s.s.reading
-    git(mut d, .Lines { sha: "snapshot", file: "src/New.java", lines: [repo.Line { kind: .Removed, old: 22, text: "@PreAuthorize" }], note: "" })
+    git(mut d, .Lines { path: "C:/API", sha: "tip of checkout", file: "src/New.java", old: "src/Old.java", lines: [], note: "wrong version" })
+    git(mut d, .Lines { path: "C:/copy", sha: "snapshot", file: "src/New.java", old: "src/Old.java", lines: [], note: "wrong project" })
+    git(mut d, .Lines { path: "C:/API", sha: "snapshot", file: "src/New.java", old: "src/Other.java", lines: [], note: "wrong old name" })
+    assert d.s.s.reading && d.s.s.note == ""
+    git(mut d, .Lines { path: "C:/API", sha: "snapshot", file: "src/New.java", old: "src/Old.java", lines: [repo.Line { kind: .Removed, old: 22, text: "@PreAuthorize" }], note: "" })
+    assert d.s.s.spot == Line.Code { line: 0, row: 0 }
     assert d.words().contains("Old line 22") && d.words().contains("src/Old.java")
     d.key(.Escape)
     assert d.at(d.s.s.list_id()).w == before && d.s.s.spot is .Priority(_)
