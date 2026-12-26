@@ -1,0 +1,127 @@
+/// Saving one theme and returning to a verified choice (#248).
+/// Tests: saving_tests.blood, recovery_tests.blood and themes_tests.blood.
+namespace settings
+
+/// A default palette does not prove there was a name in the file.
+@derive(Eq)
+pub enum Saved { Unknown, NoFile, NoKey, Name(str) }
+@derive(Copy, Eq)
+pub enum Saving { Idle, Pending, Confirmed, Unsaved }
+
+priv const FAILED: str = "Could not save the theme. "
+priv const CHANGED: str = "Check the saved choice before replacing it."
+
+/// A duplicate key has no single value that can safely authorize a replacement.
+fn State.read_theme(mut s: State, doc: std.json.Doc, present: bool) {
+    s.theme_issue = ""
+    if !present { s.observe(.NoFile); return }
+    let root = doc.root()
+    let it = root.fields()
+    let saved: Saved = .NoKey
+    while it.next(root) is .Some(f) {
+        if f.key_str() != "theme" { continue }
+        if !(saved is .NoKey) {
+            s.theme_issue = "There is more than one theme field in settings.json."
+            saved = .Unknown
+            break
+        }
+        if f.value.as_str() is .Some(name) && name.trim() != "" {
+            saved = .Name(name.clone())
+        } else {
+            s.theme_issue = "The theme in settings.json needs a name."
+            saved = .Unknown
+        }
+    }
+    s.observe(saved)
+}
+
+/// The file can change during a failed save, a visit to Changes, or a later refresh.
+/// A fresh observation never grants permission to overwrite a different choice.
+fn State.observe(mut s: State, saved: Saved) {
+    s.saved = saved.clone()
+    if s.saving is .Pending { return }
+    if s.saving is .Unsaved {
+        if saved is .Name(name) && name == s.theme { s.accept(name); return }
+        s.theme_conflict = !(saved is .Unknown) && saved != s.theme_before
+        if s.theme_conflict { s.theme_problem = CHANGED }
+        else if s.theme_problem == CHANGED { s.theme_problem = "Check the file and retry." }
+        if s.said.trouble.starts_with(FAILED) { s.said.trouble = "${FAILED}${s.theme_problem}" }
+        return
+    }
+    match saved {
+        .Name(name) => s.accept(name)
+        .NoKey | .NoFile => { s.theme = DARK; s.saving = .Idle }
+        .Unknown => s.saving = .Idle
+    }
+}
+
+/// Other pages show a short warning. In Settings the full reason already sits by the recovery actions.
+fn State.project_notice(s: State) -> look.Notice {
+    if s.saving is .Unsaved && s.said.trouble.starts_with(FAILED) { look.Notice { note: s.said.note.clone() } } else { s.said.clone() }
+}
+
+priv fn State.clear_failure(mut s: State) {
+    s.theme_conflict = false
+    s.theme_problem = ""
+    if s.said.trouble.starts_with(FAILED) { s.said.trouble = "" }
+}
+
+priv fn State.accept(mut s: State, name: str) {
+    s.clear_failure()
+    s.theme = name.clone()
+    s.saving = .Confirmed
+}
+
+fn State.choose(mut s: State, name: str, before: Saved) {
+    s.close_preview()
+    s.clear_failure()
+    s.restore_theme = ""
+    s.theme_first = .None
+    s.theme = name.clone()
+    s.theme_before = before.clone()
+    s.saving = .Pending
+    s.wants.push(.Theme { name: name.clone() })
+}
+
+priv fn State.unsaved(mut s: State, why: str) {
+    s.saving = .Unsaved
+    s.theme_conflict = !(s.saved is .Unknown) && s.saved != s.theme_before
+    s.theme_problem = if s.theme_conflict { CHANGED } else { why.clone() }
+    s.said.trouble = "${FAILED}${s.theme_problem}"
+}
+
+pub fn State.can_use_saved(s: State) -> bool {
+    s.saving is .Unsaved && s.saved is .Name(name) && s.available(name)
+}
+
+/// Recheck the exact name offered by the button, including whether its file still works.
+fn State.restore(mut s: State, offered: str) needs { std.sys.Fs } {
+    if !(s.saving is .Unsaved) { return }
+    s.refresh()
+    if !(s.saving is .Unsaved) { return }
+    if s.saved is .Name(name) && name == offered && s.available(name) {
+        s.accept(name.clone())
+        s.theme_first = .None
+    } else { s.unsaved("The saved choice is no longer available. Check it again.") }
+}
+
+/// The selected name is already live. Rebase only this field on the newest readable object,
+/// then compare the bytes under the lock and read the result back before reporting success.
+fn State.keep_theme(mut s: State) needs { std.sys.Fs } {
+    s.refresh()
+    if s.saved is .Unknown { s.unsaved("Check settings.json and retry."); return }
+    if !s.available(s.theme) { s.unsaved("The selected theme is unavailable."); return }
+    if s.saved is .Name(name) && name == s.theme { s.accept(name.clone()); return }
+    if s.saved != s.theme_before { s.unsaved(CHANGED); return }
+    let next = try { edited(s.file, .Theme { name: s.theme.clone() })? } catch {
+        std.json.Bad { .. } => { s.unsaved("Check settings.json and retry."); return }
+    }
+    let problem = try {
+        if s.write_if_current(next)? { "" } else { "The file changed during the save. Retry." }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock { "Settings are busy. Retry." } else { "Check write access to settings.json and retry." }
+    }
+    s.refresh()
+    if s.saved is .Name(name) && name == s.theme { s.accept(name.clone()); return }
+    s.unsaved(if problem == "" { "The save could not be verified. Retry." } else { problem })
+}

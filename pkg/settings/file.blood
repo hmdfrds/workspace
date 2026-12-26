@@ -1,5 +1,5 @@
 /// The file `settings.json`. Fields this program does not know stay in it as they are, and a file that cannot be read is
-/// never written over. Tests: file_tests.blood.
+/// never written over. Tests: file_tests.blood, saving_tests.blood.
 namespace settings
 
 priv fn path_in(folder: str) -> str { "${folder}/settings.json" }
@@ -13,32 +13,53 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
 
 priv fn State.read_file(mut s: State) needs { std.sys.Fs } {
     let path = path_in(s.folder)
-    let text = try { if std.sys.Fs.exists(path)? { files.held(path)? } else { Option.Some("") } } catch { std.sys.IoError { path, .. } => { s.wrong = "settings.json could not be read: ${path}"; return } }
-    let .Some(raw) = text else { s.wrong = "settings.json is not plain text, and is left as it is: ${path}"; return }
-    s.take(raw)
+    let text = try {
+        if std.sys.Fs.exists(path)? { Option.Some(std.sys.Fs.read_text(path)?) } else { Option<str>.None }
+    } catch {
+        std.sys.IoError { path, .. } => { s.cannot_read("settings.json could not be read: ${path}"); return }
+        std.Malformed { .. } => { s.cannot_read("settings.json is not plain text, and is left as it is: ${path}"); return }
+    }
+    let .Some(raw) = text else {
+        if !(s.saved is .NoFile) || s.wrong != "" { s.take("", false) }
+        return
+    }
+    if raw == s.file && s.wrong == "" && !(s.saved is .NoFile) && !(s.saved is .Unknown) { return }
+    s.take(raw, true)
 }
 
-priv fn State.take(mut s: State, raw: str) {
-    if raw == s.file && s.wrong == "" { return }
-    s.wrong = try { s.read(raw)?; "" } catch { std.json.Bad { .. } => "settings.json is not valid JSON, and is left as it is until somebody corrects it: ${path_in(s.folder)}" }
+priv fn State.cannot_read(mut s: State, why: str) {
+    s.wrong = why.clone()
+    s.theme_issue = ""
+    s.observe(.Unknown)
 }
 
-priv fn State.read(mut s: State, raw: str) fails { std.json.Bad } {
+priv fn State.take(mut s: State, raw: str, present: bool) {
+    try { s.read(raw, present)? } catch {
+        std.json.Bad { .. } => s.cannot_read("settings.json is not valid JSON, and is left as it is until somebody corrects it: ${path_in(s.folder)}")
+    }
+}
+
+priv fn State.read(mut s: State, raw: str, present: bool) fails { std.json.Bad } {
+    // A file being emptied by another editor is not permission to create a fresh one.
+    if present && raw.replace("\u{feff}", "").trim() == "" { fail std.json.Bad { at: 0, field: .None, expected: "an object", found: .Other } }
     let json = object_of(raw)?
     let doc = std.json.Doc.parse(json)?
+    s.wrong = ""
     s.file = raw.clone()
     s.folders = words_in(doc, "projects")
     s.left_out = words_in(doc, "left_out")
     s.ended_lines = words_in(doc, "ended_lines")
-    s.theme = match doc.root().get("theme") { .Some(x) => x.as_str() ?? as_written(x), .None => DARK }
+    s.read_theme(doc, present)
     s.looked = seen_in(doc, "looked")
     s.shown = seen_in(doc, "shown")
+    s.since_of = tips_in(doc.root(), "compared_from")
+    s.away = words_in(doc, "taken_away")
     s.read_type(doc.root())
 }
 
 /// What stands in the file, when it is an object. An editor may put a mark in front of the text that JSON does not know.
 priv fn object_of(raw: str) -> str fails { std.json.Bad } {
-    let text = raw.replace("\u{feff}", "")
+    let text = if raw.starts_with("\u{feff}") { raw[3..raw.len].clone() } else { raw.clone() }
     if text.trim() == "" { text = "{}" }
     if !std.json.Doc.parse(text)?.root().is_object() { fail std.json.Bad { at: 0, field: .None, expected: "an object", found: .Other } }
     text
@@ -57,18 +78,55 @@ priv fn seen_in(doc: std.json.Doc, name: str) -> repo.Seen {
     let seen = repo.Seen {}
     let .Some(node) = doc.root().get(name) else { return seen }
     if node.get("at") is .Some(at) { seen.at = (std.time.parse_rfc3339(at.as_str() ?? "") ?? std.time.Timestamp { ns: 0 }).ns / 1_000_000_000 }
-    if node.get("tips") is .Some(tips) {
-        let it = tips.fields()
-        while it.next(tips) is .Some(f) { seen.tips.insert(f.key_str(), f.value.as_str() ?? "") }
-    }
+    seen.tips = tips_in(node, "tips")
     seen
+}
+
+/// A commit for each repository.
+priv fn tips_in(node: std.json.DocNode, name: str) -> std.Map<str, str> {
+    let all = std.Map.new<str, str>()
+    if node.get(name) is .Some(tips) {
+        let it = tips.fields()
+        while it.next(tips) is .Some(f) { all.insert(f.key_str(), f.value.as_str() ?? "") }
+    }
+    all
+}
+
+fn tips_of(all: std.Map<str, str>) -> std.Map<str, str> {
+    let same = std.Map.new<str, str>()
+    for store in all.keys() { same.insert(store.clone(), all.lookup(store) ?? "") }
+    same
 }
 
 /// Writes the changes that are waiting. True when there were some, so that something else may be on the screen.
 pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
     let wants = std.mem.replace(mut s.wants, [])
-    for edit in wants { s.keep(edit) }
-    wants.len() > 0
+    let restore = std.mem.replace(mut s.restore_theme, "")
+    if restore != "" { s.restore(restore) }
+    // No worker owns a theme write. Drain the latest choice once, even for a rapid A, B, A.
+    // Write it before an unrelated change can turn a missing settings file into an object.
+    if s.saving is .Pending && wants.any(|edit| edit is .Theme { name } && name == s.theme) { s.keep_theme() }
+    for edit in wants { if !(edit is .Theme { .. }) { s.keep(edit) } }
+    wants.len() > 0 || restore != ""
+}
+
+/// Workspace writers share one stable lock file. Removing it could give another window a different lock.
+/// A competing editor that ignores this lock can still change the file between comparison and replacement.
+fn State.write_if_current(s: State, next: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if s.wrong != "" { return false }
+    std.sys.Fs.make_dir_all(s.folder)?
+    let lock = std.sys.Fs.open("${s.folder}/.workspace-settings.lock", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if !(std.sys.Fs.stat_fd(lock)?.kind is .File) { return false }
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let path = path_in(s.folder)
+    if std.sys.Fs.exists(path)? {
+        if s.saved is .NoFile || !(std.sys.Fs.stat(path)?.kind is .File) { return false }
+        if std.sys.Fs.read(path)? != std.bytes.of_str(s.file) { return false }
+    } else if !(s.saved is .NoFile) { return false }
+    // A stopped process must never leave half a settings file.
+    files.put(path, next)?
+    true
 }
 
 /// Makes one change in the file as it is now, so that what others wrote in it since stays.
@@ -77,18 +135,19 @@ priv fn State.keep(mut s: State, edit: Edit) needs { std.sys.Fs } {
     s.refresh()
     if s.wrong != "" {
         // What was seen is written again at the next visit; a click is not.
-        if !(edit is .Seen { .. }) { s.said = look.Notice { trouble: "Nothing was saved, because settings.json cannot be used" } }
+        if !(edit is .Seen { .. } || edit is .Broken { .. }) { s.said = look.Notice { trouble: "Nothing was saved, because settings.json cannot be used" } }
         return
     }
     let next = try { edited(s.file, edit)? } catch { std.json.Bad { .. } => { s.wrong = "The settings could not be written"; return } }
-    let path = path_in(s.folder)
-    let said = try { std.sys.Fs.make_dir_all(s.folder)?; look.Notice { note: files.aside_note(files.save(path, s.file, next)?) } } catch { std.sys.IoError { path, .. } => look.Notice { trouble: "The settings could not be saved: ${path}" } }
-    if said.trouble == "" { s.take(next) }
+    let said = try {
+        if s.write_if_current(next)? { look.Notice {} } else { look.Notice { trouble: "Settings changed before this edit could be saved. Try again." } }
+    } catch { std.sys.IoError { path, .. } => look.Notice { trouble: "The settings could not be saved: ${path}" } }
+    s.read_file()
     // A note that nobody has read yet stays. What is over is that the last change could not be saved.
     if said.any() || s.said.trouble != "" { s.said = said }
 }
 
-priv fn edited(raw: str, edit: Edit) -> str fails { std.json.Bad } {
+fn edited(raw: str, edit: Edit) -> str fails { std.json.Bad } {
     let json = object_of(raw)?
     let doc = std.json.Doc.parse(json)?
     let root = doc.root()
@@ -100,6 +159,7 @@ priv fn edited(raw: str, edit: Edit) -> str fails { std.json.Bad } {
             .Reading { changes, .. } => changes.owns(key)
             .Seen { .. } => key == "looked" || key == "shown"
             .EndedLine { .. } => key == "ended_lines"
+            .Broken { .. } => key == "compared_from" || key == "taken_away"
             .Theme { .. } => key == "theme"
             .LeaveOut { .. } | .Show { .. } => key == "left_out"
             .Add { .. } | .Remove { .. } => key == "projects"
@@ -109,6 +169,7 @@ priv fn edited(raw: str, edit: Edit) -> str fails { std.json.Bad } {
     match edit {
         .Reading { changes, .. } => changes.append_to(mut parts)
         .Seen { looked, shown } => { parts.push("\"looked\": ${seen_text(looked)}"); parts.push("\"shown\": ${seen_text(shown)}") }
+        .Broken { since, away } => { parts.push("\"compared_from\": ${tips_text(since)}"); parts.push("\"taken_away\": [${std.text.join([std.json.encode(x) for x in away], ", ")}]") }
         .Theme { name } => parts.push("\"theme\": ${std.json.encode(name)}")
         .Add { folder } => parts.push(list_text(doc, "projects", "", folder))
         .Remove { folder } => parts.push(list_text(doc, "projects", folder, ""))
@@ -134,10 +195,14 @@ priv fn list_text(doc: std.json.Doc, name: str, without: str, with: str) -> str 
 /// With its numbers as somebody typed them.
 priv fn as_written(x: std.json.DocNode) -> str { std.text.from_utf8_lossy(x.raw_bytes()) }
 
-priv fn seen_text(seen: repo.Seen) -> str {
+priv fn tips_text(all: std.Map<str, str>) -> str {
     let tips: Vec<str> = []
-    let stores = seen.tips.keys()
+    let stores = all.keys()
     stores.sort()
-    for store in stores { tips.push("${std.json.encode(store)}: ${std.json.encode(seen.tips.lookup(store) ?? "")}") }
-    "{\"at\": \"${std.time.format_rfc3339(std.time.Timestamp { ns: seen.at * 1_000_000_000 })}\", \"tips\": {${std.text.join(tips, ", ")}}}"
+    for store in stores { tips.push("${std.json.encode(store)}: ${std.json.encode(all.lookup(store) ?? "")}") }
+    "{${std.text.join(tips, ", ")}}"
+}
+
+priv fn seen_text(seen: repo.Seen) -> str {
+    "{\"at\": \"${std.time.format_rfc3339(std.time.Timestamp { ns: seen.at * 1_000_000_000 })}\", \"tips\": ${tips_text(seen.tips)}}"
 }

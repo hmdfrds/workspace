@@ -70,7 +70,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Themes/<name>.json` | a theme of your own, see below |
 | `History` | every change of the pages, the boards and the map, with who made it: a git store of its own, which never leaves this computer |
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
-| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, and the theme |
+| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, and the theme |
 | `chat.json` | which conversation of opencode is the one on the right, and what the AI was last told of its instructions. The words themselves are kept by opencode, in its own folder, so a copy of this folder does not hold them |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
@@ -127,6 +127,12 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 - **Was it tested**: the same place says how many tests passed or failed after your message, with the command, and in red when files
   changed after that. It is read from what the commands of the AI and its helpers printed (Maven, Karma, Jest, Vitest), so an AI
   that only says "all tests pass" changes nothing there. Tests that ran in another program are not seen.
+- **Still calls**: when the main line of a server stopped to answer an address and the main line of another project still calls it, the
+  change that did it says so in red, and it stands first under "Waiting for you": "order-list.ts in ui still calls /api/orders/old". It goes
+  when it is mended. When the other project was not fetched since, it can be mended there already; then it is not red and says as of when. A branch
+  on this computer that would do the same says so before it is merged. It is read from the text: the endpoints of Spring, and what
+  TypeScript and Feign clients ask for. An address that is put together only while the program runs is not seen, so silence proves nothing. Compared is the first main
+  line of each project (`develop`, else `main`), not the lines of releases.
 - **Must read**: a change that touches a database migration, an API endpoint, a security rule, or that deletes or switches
   off tests is marked in Changes, "to read" above it goes from one to the next, and it says why, with the lines that prove it, when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. A test that comes switched off in a new file marks nothing, for no check was lost; the opened change has it. With nothing to read there is no such button, and an opened change says that the rules found nothing.
