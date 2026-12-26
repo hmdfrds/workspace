@@ -1,0 +1,308 @@
+/// The real editor, boards and task card on Desk and on Windows (#246, #101).
+/// Set WORKSPACE_NATIVE=1 and BLOOD_NO_VERDICT_CACHE=1 for the offscreen checks.
+namespace workspace
+
+priv const FINISHED: str = "- [x] Filed reports `version` #audit"
+priv const REPORTS: str = "ledger: Ledger { shape: sql_table; style.fill: #ffffff; number: int }\narchive: Archive { shape: sql_table; style.fill: #ffffff; number: int }"
+priv const REPORT_FILE: str = "20241004-090000.md"
+
+priv fn readable_choices() -> Vec<settings.Choice> needs { std.sys.Fs } {
+    let s = settings.State { folder: "examples" }
+    s.refresh()
+    assert [c.name.clone() for c in s.themes] == ["Dark", "Light", "Porcelain", "Shadow Gate", "Slate"]
+    assert s.themes.all(|c| c.wrong == "")
+    let green = look.Tones { green: 0x55ff99, ..look.DARK }
+    let white = look.Tones { active: 0x767676, accent: 0xffffff, ..look.DARK }
+    s.themes.push(settings.Choice { name: "Green", colors: green.palette() })
+    s.themes.push(settings.Choice { name: "White", colors: white.palette() })
+    s.themes.clone()
+}
+
+priv fn reports(c: settings.Choice) -> desk.Desk<State, Msg> {
+    // The changed part continues on the next visual row. The common ending pairs the two lines.
+    let old = "the draft list of payments which went through the old system and have yet to be verified by the accounts team"
+    let new = "the final list of payments received from the new system and verified by the accounts team earlier this month"
+    let end = " before sending the monthly report to the people who check the totals."
+    let text = "${FINISHED}\n```diff\n-Check ${old}${end}\n+Check ${new}${end}\n```\n![](reports.board)\n![](dates.board)"
+    let d = window(text, [tasks.Task.of(REPORT_FILE, "# Check the totals\n#stock")])
+    d.s.settings.themes = [c.clone()]
+    d.s.settings.theme = c.name.clone()
+    d.s.today.page.keys = true
+    d.s.today.page.page.put(FINISHED.len, 6)
+    let b = boardview.State.of(REPORTS)
+    assert b.board.bad.len() == 0 && b.board.scenes[0].nodes[0].color == "#ffffff"
+    assert b.light("Ledger")
+    d.s.album.shown.insert("Today/reports.board", .Board(move b))
+    let was = "dates: Prior { shape: sql_table; number: int }"
+    d.s.album.shown.insert("Today/dates.board", .Board(boardview.State.both(was, was.replace("Prior", "Latest"))))
+    d.scene.invalidate()
+    d.show()
+    d
+}
+
+priv fn report_row(s: State, ix: u64) -> ui.Id {
+    s.today.page_id().child("in").child(std.time.format_date(s.today.day)).child("page").child("in").child("row").index(ix)
+}
+
+priv fn report_card(s: State) -> ui.Id { s.tasks.card_id(REPORT_FILE, 1440.0 - MENU - chat.WIDE - 2.0) }
+
+priv fn bounds_of(sc: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(r) = sc.rect_of(id) else { assert false; return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    assert r.w > 0.0 && r.h > 0.0
+    r
+}
+
+priv fn label_ink(sc: ui.Scene<Msg>, id: ui.Id) -> ui.Color {
+    let .Some(n) = sc.slab.shown.find(id) else { assert false; return ui.Color.clear() }
+    let .Some(c) = sc.slab.shown.style[n].color else { assert false; return ui.Color.clear() }
+    assert c.a == 1.0
+    c
+}
+
+priv fn painted_ratio(ink: ui.Color, bg: ui.Color) -> f32 {
+    let ground = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b
+    let text = (0.2126 * ink.r + 0.7152 * ink.g + 0.0722 * ink.b) * ink.a + ground * (1.0 - ink.a)
+    (std.num.max(text, ground) + 0.05) / (std.num.min(text, ground) + 0.05)
+}
+
+/// A fill that blends into the row needs an edge distinguishable from both sides.
+priv fn cue_ratio(line: ui.Color, fill: ui.Color, edge: ui.Color) -> f32 {
+    std.num.max(painted_ratio(fill, line), std.num.min(painted_ratio(edge, fill), painted_ratio(edge, line)))
+}
+
+/// Windows returns tightly packed BGRA8. Read the flat interior beside the letters.
+priv fn backdrop(pixels: [u8], scale: u64, x: f32, y: f32) -> ui.Color {
+    let px = (x * scale.to_f32()).to_u64()
+    let py = (y * scale.to_f32()).to_u64()
+    let at = (py * 1440 * scale + px) * 4
+    assert px < scale * 1440 && at + 3 < pixels.len && pixels[at + 3] == 255
+    ui.Color.srgb(pixels[at + 2], pixels[at + 1], pixels[at], 1.0)
+}
+
+/// Board labels are paint commands. Desk.weak only covers retained text and icon nodes.
+/// Look up the header under each label and account for the unfocused table's dimmed text.
+priv fn check_headers(sc: ui.Scene<Msg>, theme: str, pixels: [u8], scale: u64) needs { std.test.Asserts } {
+    let decl = sc.slab.v.decl
+    let labels: Vec<str> = []
+    let expected: Vec<str> = ["+ Latest", "Archive", "Ledger", "− Prior"]
+    for t in decl.paint_texts {
+        let at = t.byte_off.to_u64()
+        let name = std.text.from_utf8_lossy(decl.bytes[at..at + t.byte_len.to_u64()])
+        if !expected.contains(name) { continue }
+        let ink = ui.Color.srgb(t.rgb[0], t.rgb[1], t.rgb[2], t.color_a)
+        let parent = sc.slab.shown.presented[t.node.to_u64()]
+        for p in decl.paints {
+            let r = p.mark.at
+            if p.node != t.node || r.h != 32.0 || t.y < r.y || t.y >= r.bottom() || t.x < r.x || t.x >= r.right() { continue }
+            assert p.mark.fill.a == 1.0
+            let bg = if pixels.len == 0 { p.mark.fill } else { backdrop(pixels, scale, parent.x + r.x + r.w / 2.0, parent.y + r.y + 3.0) }
+            let ratio = painted_ratio(ink, bg)
+            std.test.assert_msg(ratio >= 4.5, "${theme} ${name} at ${scale}x: ${ratio}")
+            if name == "Ledger" && theme == "Dark" && pixels.len > 0 {
+                let stripe = backdrop(pixels, scale, parent.x + r.x + 8.0, parent.y + r.y + 16.0)
+                assert stripe == ui.Color.from_rgb(0xffffff, 1.0) && painted_ratio(stripe, bg) >= 3.0
+            }
+            labels.push(name.clone())
+        }
+    }
+    labels.sort()
+    std.test.assert_eq_str(theme, std.text.join(labels, " "), std.text.join(expected, " "))
+}
+
+test "readability of selected completed text, changed words, table headers and hovered task tags" {
+    provide { std.sys.SystemFs } {
+        for c in readable_choices() {
+            let d = reports(c)
+            let first = report_row(d.s, 0)
+            assert d.s.today.page.page.selected() == "Filed reports `version` #audit"
+            let selection = bounds_of(d.scene, first.child("chosen").child("r"))
+            let under = bounds_of(d.scene, first.child("chosen-edge").child("r"))
+            assert under.x == selection.x && under.w == selection.w && under.bottom() == selection.bottom()
+            for ix in [0u64, 2, 5] {
+                let word = bounds_of(d.scene, first.child("text").child("p").index(ix).child("t"))
+                assert word.x + word.w / 2.0 >= selection.x && word.x + word.w / 2.0 <= selection.right()
+            }
+            for ix in [1u64, 2] {
+                let diff = report_row(d.s, ix).child("difference")
+                let _ = bounds_of(d.scene, diff.child("sign").child("t"))
+                let first_mark = bounds_of(d.scene, diff.child("mark0").child("r"))
+                let next = bounds_of(d.scene, diff.child("mark1").child("r"))
+                assert next.y > first_mark.y && next.x < first_mark.x
+                for part in [0u64, 1] {
+                    let mark = bounds_of(d.scene, diff.child("mark${part}").child("r"))
+                    let edge = bounds_of(d.scene, diff.child("edge${part}").child("r"))
+                    assert edge.x == mark.x && edge.w == mark.w && edge.h == 2.0
+                }
+            }
+            std.test.assert_eq_str(c.name, std.text.join(d.weak(), ", "), "")
+            check_headers(d.scene, c.name, [], 1)
+            assert d.s.album.shown.get_view("Today/reports.board") is .Some(.Board(b)) && b.text == REPORTS
+            d.send(.Go(.Tasks))
+            let card = report_card(d.s)
+            let tag = card.child("foot").child("#stock")
+            let before = bounds_of(d.scene, tag.child("t"))
+            std.test.assert_eq_str(c.name, std.text.join(d.weak(), ", "), "")
+            let r = bounds_of(d.scene, card)
+            d.give(.Move { x: r.right() - 20.0, y: r.y + 20.0 })
+            assert d.at(card.child("foot").child("give")).w > 0.0 && before == d.at(tag.child("t"))
+            std.test.assert_eq_str(c.name, std.text.join(d.weak(), ", "), "")
+        }
+    }
+}
+
+test "readability changes with the theme without rewriting an authored board" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "Today/reports.board"
+        let day = today.day_at(std.sys.Clock.wall())?
+        let d = on_disk(dir.path(), [("Today/${std.time.format_date(day)}.md", "Inventory\n![](reports.board)\n"), (path.clone(), REPORTS)])?
+        d.send(.Minute)
+        finish(mut d)
+        std.test.assert_eq_str("Loaded the authored file", state_of(d, path), "a board")
+        for theme in ["Dark", "Light", "Dark"] {
+            d.send(.Settings(.Theme { name: theme.clone() }))
+            finish(mut d)
+            std.test.assert_eq_str("Active theme", d.s.settings.theme, theme)
+            std.test.assert_msg(d.words().contains("Ledger"), "Missing the Ledger header in ${theme}")
+            let stripe = d.scene.slab.v.decl.paints.any(|p| p.mark.at.w == 4.0 && p.mark.at.h == 20.0 && p.mark.fill == ui.Color.from_rgb(0xffffff, 1.0))
+            assert stripe == (theme == "Dark")
+            assert std.sys.Fs.read_text("${dir.path()}/${path}")? == REPORTS
+        }
+    }
+}
+
+priv fn check_page(sc: ui.Scene<Msg>, s: State, c: settings.Choice, pixels: [u8], scale: u64) needs { std.test.Asserts, std.sys.Stdio } {
+    let first = report_row(s, 0)
+    let chosen = bounds_of(sc, first.child("chosen").child("r"))
+    let selected = backdrop(pixels, scale, chosen.x + 12.0, chosen.y + 2.0)
+    let under = bounds_of(sc, first.child("chosen-edge").child("r"))
+    let page = backdrop(pixels, scale, chosen.x + 12.0, chosen.y - 3.0)
+    let rule = backdrop(pixels, scale, under.x + 12.0, under.y + under.h / 2.0)
+    let selection_cue = cue_ratio(page, selected, rule)
+    std.test.assert_msg(selection_cue >= 3.0, "${c.name} selection cue ${selection_cue}")
+    let done = painted_ratio(label_ink(sc, first.child("text").child("p").index(0).child("t")), selected)
+    std.test.assert_msg(done >= 4.5, "${c.name} selected done ${done}")
+    let code = first.child("text").child("p").index(2)
+    let box = bounds_of(sc, code)
+    let bg = backdrop(pixels, scale, box.x + box.w / 2.0, box.y + 1.0)
+    assert painted_ratio(label_ink(sc, code.child("t")), bg) >= 4.5
+    assert painted_ratio(label_ink(sc, first.child("text").child("p").index(5).child("t")), selected) >= 4.5
+    for ix in [1u64, 2] {
+        let diff = report_row(s, ix).child("difference")
+        let turned = bounds_of(sc, diff.child("turned").child("r"))
+        let line = backdrop(pixels, scale, turned.x + 4.0, turned.y + 6.0)
+        assert painted_ratio(label_ink(sc, diff.child("sign").child("t")), line) >= 4.5
+        for part in [0u64, 1] {
+            let mark = bounds_of(sc, diff.child("mark${part}").child("r"))
+            let edge = bounds_of(sc, diff.child("edge${part}").child("r"))
+            let x = mark.x + mark.w / 2.0
+            let word = backdrop(pixels, scale, x, mark.y + 1.0)
+            let stroke = backdrop(pixels, scale, x, edge.y + 1.0)
+            let label = diff.child("words").index(part).child("p").index(0).child("t")
+            let words = bounds_of(sc, label)
+            std.test.assert_msg(edge.x >= words.x - 0.01 && edge.right() <= words.right() + 0.01, "${c.name} row ${part} underline ${edge.x} + ${edge.w}, words ${words.x} + ${words.w}")
+            let ink = label_ink(sc, label)
+            let ratio = painted_ratio(ink, word)
+            let cue = cue_ratio(line, word, stroke)
+            std.test.assert_msg(ratio >= 4.5 && cue >= 3.0, "${c.name} diff ${ix} part ${part} text ${ratio} cue ${cue}")
+            if c.name == "Green" && ix == 2 { assert word == line }
+            if part == 0 && ix == 2 { std.sys.Stdio.eprintln("${c.name} ${scale}x selected done ${done}, cue ${selection_cue}, added word ${ratio}, cue ${cue}") }
+        }
+    }
+    check_headers(sc, c.name, pixels, scale)
+}
+
+priv fn check_card(mut sh: ui.Window, mut s: State, c: settings.Choice, mut pixels: Vec<u8>, scale: u64) needs { ui.WindowHost, std.test.Asserts, std.sys.Stdio } {
+    let sc = ui.Scene.new<Msg>(1440.0, 900.0)
+    let card = report_card(s)
+    let tag = card.child("foot").child("#stock")
+    let _ = sc.step_host_with_deferred(s, mut sh, draw)
+    let r = bounds_of(sc, card)
+    let capsule = bounds_of(sc, tag)
+    sc.input(mut s, .Move { x: r.right() - 20.0, y: r.y + 20.0 })
+    let _ = sc.step_host_with_deferred(s, mut sh, draw)
+    sc.invalidate()
+    let kind = sc.step_host_with(s, mut sh, draw)
+    let _ = sh.present(mut sc, kind, sc.wants_frame())
+    assert sc.rect_of(tag) == .Some(capsule) && sc.rect_of(card.child("foot").child("give")) is .Some(_)
+    assert sh.read_pixels(mut pixels) == pixels.len()
+    let active = backdrop(pixels.view_of(), scale, r.x + 5.0, r.y + 20.0)
+    assert active == ui.Color.from_rgb(c.colors.ink.active, 1.0)
+    let bg = backdrop(pixels.view_of(), scale, capsule.x + 5.0, capsule.y + capsule.h / 2.0)
+    let ratio = painted_ratio(label_ink(sc, tag.child("t")), bg)
+    std.sys.Stdio.eprintln("${c.name} ${scale}x hovered tag ${ratio}")
+    std.test.assert_msg(ratio >= 4.5, "${c.name} hovered tag ${ratio}")
+    if c.name == "White" {
+        assert bg == active
+        let rim = backdrop(pixels.view_of(), scale, capsule.x + 0.5, capsule.y + capsule.h / 2.0)
+        let outline = painted_ratio(rim, active)
+        std.test.assert_msg(outline >= 3.0, "${c.name} hover outline ${outline}")
+    }
+}
+
+test "readability of a hovered Search tag while a different tag has Enter" {
+    let tones = look.theme_in("{\"raised\":\"#767676\",\"accent\":\"#ffffff\"}")?
+    let d = window("Reconcile #audit and #stock")
+    d.s.settings.themes = [settings.Choice { name: "Raised", colors: tones.palette() }]
+    d.s.settings.theme = "Raised"
+    ctrl(mut d, 'k')
+    d.type("#")
+    assert titles(d) == ["#audit", "#stock"]
+    let row = d.s.search.hit_id(1)
+    let tag = row.child("w").child("#stock")
+    let box = bounds_of(d.scene, tag)
+    d.give(.Move { x: box.x + 4.0, y: box.y + box.h / 2.0 })
+    assert d.scene.hovered() == row && d.at(d.s.search.hit_id(0).child("enter")).w > 0.0
+    let .Some(k) = d.scene.slab.shown.find(tag) else { assert false; return }
+    let style = d.scene.slab.shown.style[k]
+    assert style.bg == .Some(ui.Color.clear()) && style.border == .Some(label_ink(d.scene, tag.child("t")))
+    assert style.border_w == 1.0 && d.weak().len() == 0
+    provide { std.sys.SystemEnv, ui.WindowHost, std.sys.SystemStdio } {
+        if (std.sys.Env.var("WORKSPACE_NATIVE") ?? "") != "1" { return }
+        for scale in [1u64, 2u64] {
+            let backing = if scale == 1 { ui.BackingScale.Scale1x } else { ui.BackingScale.Retina2x }
+            let sh = ui.Window.open(1440.0, 900.0, "Search", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: backing })
+            defer sh.close()
+            assert sh.is_open()
+            let sc = ui.Scene.new<Msg>(1440.0, 900.0)
+            let _ = sc.step_host_with_deferred(d.s, mut sh, draw)
+            let r = bounds_of(sc, tag)
+            let y = r.y + r.h / 2.0
+            sc.input(mut d.s, .Move { x: r.x + 4.0, y })
+            let kind = sc.step_host_with(d.s, mut sh, draw)
+            let _ = sh.present(mut sc, kind, sc.wants_frame())
+            assert sc.hovered() == row && d.s.search.chosen == 0
+            let pixels = Vec.filled(scale * scale * 1440 * 900 * 4, 0u8)
+            assert sh.read_pixels(mut pixels) == pixels.len()
+            let bg = backdrop(pixels.view_of(), scale, r.x + 5.0, y)
+            let ratio = painted_ratio(label_ink(sc, tag.child("t")), bg)
+            assert bg == ui.Color.from_rgb(tones.raised, 1.0) && ratio >= 4.5
+            std.sys.Stdio.eprintln("Search ${scale}x hovered tag ${ratio}")
+        }
+    }
+}
+
+test "readability of actual Windows backgrounds under selection, marks, headers and tags" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, ui.WindowHost } {
+        if (std.sys.Env.var("WORKSPACE_NATIVE") ?? "") != "1" { return }
+        let choices = readable_choices()
+        for backing in [ui.BackingScale.Scale1x, ui.BackingScale.Retina2x] {
+            let scale = if backing == ui.BackingScale.Scale1x { 1u64 } else { 2u64 }
+            let sh = ui.Window.open(1440.0, 900.0, "Reports", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: backing })
+            defer sh.close()
+            assert sh.is_open()
+            let pixels = Vec.filled(scale * scale * 1440 * 900 * 4, 0u8)
+            for c in choices {
+                let d = reports(c)
+                let sc = ui.Scene.new<Msg>(1440.0, 900.0)
+                let kind = sc.step_host_with(d.s, mut sh, draw)
+                let _ = sh.present(mut sc, kind, sc.wants_frame())
+                assert sh.read_pixels(mut pixels) == pixels.len()
+                check_page(sc, d.s, c, pixels.view_of(), scale)
+                d.send(.Go(.Tasks))
+                check_card(mut sh, mut d.s, c, mut pixels, scale)
+            }
+        }
+    }
+}
