@@ -90,7 +90,9 @@ The last column matches regular widths in every case. These widths alone do not 
 
 The five strings in `window245_rows` include three long unbroken titles and two short controls. For each width, a new scene calls [in_rows](https://github.com/hmdfrds/workspace/blob/448d942c7ecff33ffba55185e649cc494a26c744/pkg/look/look.blood#L35-L52), measures the first returned row with Window.measure_text and repeats on the same scene twice. Each Windows result below counts 15 cases at each backing scale. Both scales agreed.
 
-| Method | No window | Windows first frame | Second | Third |
+The windowless test calls `cut_short` directly on each full string and prints whole units. The first column counts displayed values above the displayed budget. Fractional overruns cannot be ruled out from that log. The Windows columns count full-precision comparisons of the first row returned by `in_rows`, which can also split at spaces. Compare methods within a column. Differences across the two tests cannot be attributed solely to fonts.
+
+| Method | No window, printed widths | Windows first frame | Second | Third |
 | --- | ---: | ---: | ---: | ---: |
 | Current estimate | 5 over | 9 over | 9 over | 9 over |
 | Remeasure then binary search | 0 over | 1 over | 0 over | 0 over |
@@ -111,6 +113,8 @@ At y 20 relative to the card, send Down and Up on a fresh task for each x. In al
 
 ## Blood snippets
 
+Use the file locations below. An early editor probe in `pkg/editor` was refused because that package lacks the test output capability. Moving the probe to `app` let it call the public editor API without adding permissions. The corrected control ran 11 of 11 tests.
+
 These are disposable measurement tests for [the pinned app](https://github.com/hmdfrds/workspace/tree/448d942c7ecff33ffba55185e649cc494a26c744). Put each snippet at its indicated path in a fresh copy. Use a writable working directory for PNGs. Keep the UTF-8 text unchanged, especially the two encodings of the accent. The Windows family trial expects Consolas to be installed.
 
 ```powershell
@@ -121,7 +125,7 @@ $env:BLOOD_UI_PREFER_WARP = '1'
 blood test --show-output -k "245 Windows arrow"
 blood test --show-output -k "245 Windows editor" -k "245 probe editor"
 blood test --show-output -k "245 Windows waiting" -k "245 probe sidebar" -k "the tags get the room"
-blood test --show-output -k "245 probe active" -k "in place and readable"
+blood test --show-output -k "245 probe navigation identity" -k "245 probe active" -k "in place and readable"
 blood test --show-output -k "245 Windows cut" -k "245 Windows task" -k "245 probe card bounds" -k "245 probe real board" -k "245 probe checkbox"
 ```
 

@@ -25,6 +25,10 @@ The drawing is the original proposal. An issue records what was accepted, what s
 | 11 | Measure overlapping colors on the actual final background. The contrast model still needs a render check. | [#246](https://github.com/hmdfrds/workspace/issues/246) |
 | 12–14 | Comparison protocol, reusable review sheet and research references. | [#251](https://github.com/hmdfrds/workspace/issues/251) · [guide](README.md#our-design-review-guide) |
 
+### Changes baseline
+
+Before comparing PDF pages 1–2, read [the follow-up on #249](https://github.com/hmdfrds/workspace/issues/249#issuecomment-8088590105). Start from the [opened change with facts beside their evidence](../pictures/changes-calm.png?raw=true) and [Ask in both places](../pictures/changes-ask.png?raw=true). Use a previously running test that was later disabled. [#256](https://github.com/hmdfrds/workspace/pull/256) distinguishes that case from a new test which was disabled from the start.
+
 ### Research to retain
 
 - **Architecture.** Use the [original council record](README.md#why-this-design) and the [state and recovery rules](README.md#blood-design). A page uses a shared role. The window provides the live palette. Settings owns discovery and persistence. Keep input, motion, fonts and layout independent of palette names.

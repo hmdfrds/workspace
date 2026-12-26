@@ -74,6 +74,8 @@ Compare reading accuracy and preference on unfamiliar notes, and time correct fi
 
 ### Round 1 · First measurements, 26 December 2026
 
+The typography council used 18 roles. Ten proposed designs, two challenged claims, two checked them independently, two compared the groups, one synthesized the decision and one reviewed it. The original synthesis was revised after critique. The earlier 24-role review covered the wider interface and theme architecture.
+
 Five proposals studied existing patterns (E1–E5). Five explored alternatives (N1–N5). Separate reviewers checked the claims and tested their scope before comparing the two groups. The [decision table](#how-to-decide-the-next-changes) gives the outcome for each. This topic has its own record, separate from the earlier [theme architecture review](README.md#why-this-design).
 
 | Independent check | Finding | Limit |
