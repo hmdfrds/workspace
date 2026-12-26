@@ -70,8 +70,11 @@ flowchart LR
 
 ![What would come is green, what would go is red](../pictures/2026-12-26-answer-with-a-board.png)
 
+![In the chat, beside the page](../pictures/2026-12-26-answer-with-a-board-chat.png)
+
 - **The same lines as in the file.** A board is changed by lines at its end, so the AI has nothing new to learn, and a proposal that is accepted is these lines put into the file.
 - **Drawn as "Old and new in one picture"**: green comes, red goes. It is held against the file as it is at this moment. When the file changes, the picture follows.
+- **The chat is narrow, so a group closes there to a box with its name.** The letters of that name get smaller until it fits, down to 8 points. A name too long even for that is cut.
 - **It is no file, and changes none.** Nothing on it can be pulled, painted or asked about. Large it says what it is: `From the chat (AI), compared with Login as it is now`. It never says "proposed" or "built", for on a later day nobody knows that.
 - **Without a file behind the name** it is a board of its own, without signs: `From the chat (AI)`.
 - **What cannot be shown stays code:** a block that is still being written, one without lines, one that names no board, or a file that is not there.
