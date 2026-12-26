@@ -1,5 +1,9 @@
 # Workspace themes and interface design
 
+> [Start with the current handoff](handoff.md) · [Merged theme selector](https://github.com/hmdfrds/workspace/pull/255) · [Typography review](typography.md) · [Blood tests and measurements](typography-probes.md)
+>
+> The original proposal below predates implementation. [#243](https://github.com/hmdfrds/workspace/issues/243) tracks delivery. [#257](https://github.com/hmdfrds/workspace/issues/257) and [#258](https://github.com/hmdfrds/workspace/issues/258) track the two problems reproduced during the typography review.
+
 **Recommendation for 26 December 2026** · Keep the Blood theme provider. Redesign the change review and the way controls show state. Compare a wider layout before replacing the shell.
 
 [Open the illustrated study](Workspace-design.pdf) · Page 1 shows Shadow Gate. Page 3 compares the palettes. Pages 5 and 8 compare layouts. Page 7 isolates a Search problem. Page 13 is our reusable review sheet.
