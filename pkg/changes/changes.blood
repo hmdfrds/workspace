@@ -179,6 +179,8 @@ pub struct State {
     show_runs: bool = false
     /// How many letters stood in a line when it was scrolled last (`letters_in`).
     wide: u64 = 1_000
+    /// The line being read and its distance from the top, for when the room changes width.
+    place: Option<(Line, f32)> = .None
     file: Option<(u64, u64)> = .None
     object: Option<(u64, u64, u64)> = .None
     reading: bool = false
@@ -255,7 +257,7 @@ pub enum Msg {
     Show { sha: str }
     /// What is not committed has changed since it was opened.
     Newer
-    Spot { at: Line, top: f32, wide: u64 }
+    Spot { at: Line, top: f32, wide: u64, place: Option<(Line, f32)> = .None }
     Commits { part: u64 }
     /// All that the commit says, or its first lines.
     Words { part: u64 }
@@ -367,6 +369,7 @@ pub fn State.forget(mut s: State) {
 
 /// Another question: what is on the screen does not answer it, so it goes away at once.
 priv fn State.ask_again(mut s: State) {
+    s.grab = .None
     s.forget_callers()
     s.stories = []
     s.rows = []
@@ -401,7 +404,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
     match move msg {
         .Here => { s.come_here(); cmds.after(std.time.millis(20), .Drawn) }
         .Beside => s.come_here()
-        .Elsewhere(wanted) => { s.wanted = wanted; s.due = wanted == Wanted.Projects; s.menu = .None }
+        // A timeline that disappears during a drag receives neither Up nor Cancel.
+        .Elsewhere(wanted) => { s.grab = .None; s.wanted = wanted; s.due = wanted == Wanted.Projects; s.menu = .None }
         .Drawn => s.take_keys(mut cmds)
         .Git(answer) => {
             let out = s.take_in(move answer)
@@ -416,7 +420,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Caller { part, caller } => {
             if s.inspect is .Some(_) || part >= s.opened.len() || caller >= s.opened[part].callers.len() { return .None }
             s.spot = .Caller { part, caller }
-            s.pin = .None
+            s.unpin()
             let x = s.opened[part].callers[caller]
             return .Some(.Link { address: "Map/${x.project}/${x.file}" })
         }
@@ -441,12 +445,12 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Grab(y) => { s.grab = y; if y is .Some(_) { s.take_keys(mut cmds) } }
         .Pull { to, y } => { s.grab = .Some(y); s.strip = to; s.look_up() }
         .Compare(line) => { s.older = line; s.menu = .New; s.typed = ""; s.mark = 0; cmds.after(std.time.millis(20), .Typed("")) }
-        .Side { at, up } => { s.at = at; s.up = up; s.aside = true; s.take_keys(mut cmds) }
+        .Side { at, up } => { s.grab = .None; s.at = at; s.up = up; s.aside = true; s.take_keys(mut cmds) }
         .Landed { at, to } => { s.at = at; s.strip = to; s.aside = false; s.look_up(); s.take_keys(mut cmds) }
         .Robots { day, below } => { s.unfold(day, below); s.look_up(); s.take_keys(mut cmds) }
         .Bots => { s.bots = !s.bots; s.take_keys(mut cmds) }
         .Far(far) => { s.go_far(far); s.take_keys(mut cmds) }
-        .Aside(aside) => { s.aside = aside; s.take_keys(mut cmds) }
+        .Aside(aside) => { s.grab = .None; s.aside = aside; s.take_keys(mut cmds) }
         .Next => { s.go_next(); s.aside = false; s.look_up(); s.take_keys(mut cmds) }
         .More => { s.show_more(); s.take_keys(mut cmds); return s.seen() }
         .ReadPage { sha } => {
@@ -468,35 +472,36 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         }
         .Since { round } => { s.open_since(round); s.take_keys(mut cmds) }
         .Observed(x) => s.observe(move x)
-        .Runs => if s.has_more_runs() { s.show_runs = !s.show_runs; s.spot = .Evidence(.Runs); s.pin = .None; s.take_keys(mut cmds) }
+        .Runs => if s.has_more_runs() { s.show_runs = !s.show_runs; s.spot = .Evidence(.Runs); s.unpin(); s.take_keys(mut cmds) }
         .Newer => {
             if s.went_on() { let round = s.opened[0].round; s.open_since(round); return .None }
             let .Some(sha) = s.newer() else { return .None }
             return s.on(.Show { sha }, mut cmds)
         }
-        .Spot { at, top, wide } => {
+        .Spot { at, top, wide, place } => {
             s.spot = at
             s.down = top
             s.wide = wide
             s.pin = .None
+            s.place = place
             match at { .Priority(f) | .Finding(f) => s.finding = .Some(f), _ => {} }
         }
         .Words { part } => if s.inspect is .None && part < s.opened.len() {
             s.opened[part].wordy = !s.opened[part].wordy
             s.spot = .Words { part }
-            s.pin = .None
+            s.unpin()
             s.take_keys(mut cmds)
         }
         .Commits { part } => if s.inspect is .None && part < s.opened.len() {
             s.opened[part].all = !s.opened[part].all
             s.spot = .Commits { part }
-            s.pin = .None
+            s.unpin()
             s.take_keys(mut cmds)
         }
         .Files { part } => {
             if s.inspect is .Some(_) || part >= s.opened.len() { return .None }
             s.take_keys(mut cmds)
-            s.pin = .None
+            s.unpin()
             s.opened[part].listed = !s.opened[part].listed
             if s.file is .Some(x) && x.0 == part { s.close_file() }
             s.spot = .Files { part }
@@ -504,12 +509,11 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .File { part, file } => {
             if s.inspect is .Some(_) || part >= s.opened.len() || file >= s.opened[part].files.len() { return .None }
             s.take_keys(mut cmds)
-            s.pin = .None
             if s.file is .Some(x) && x == (part, file) { s.close_file(); s.spot = .File { part, file } } else { s.open_file(part, file) }
         }
-        .Object { part, chart, object } => if s.inspect is .None { s.pin = .None; s.take_keys(mut cmds); s.open_object(part, chart, object) }
+        .Object { part, chart, object } => if s.inspect is .None { s.take_keys(mut cmds); s.open_object(part, chart, object) }
         .NextFinding => if s.inspect is .None { s.next_finding(); s.take_keys(mut cmds) }
-        .Findings => if s.inspect is .None && s.to_inspect().len() > 1 { s.findings = !s.findings; s.spot = .Findings; s.pin = .None; s.take_keys(mut cmds) }
+        .Findings => if s.inspect is .None && s.to_inspect().len() > 1 { s.findings = !s.findings; s.spot = .Findings; s.unpin(); s.take_keys(mut cmds) }
         .Expand(line) => if s.inspect is .None { s.expand(line); s.take_keys(mut cmds) }
         .Inspect { review, at, offset, wide } => {
             if review == s.review && s.inspect is .None { s.inspect_line(at, offset, wide); s.take_keys(mut cmds) }
@@ -519,7 +523,6 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             let covered = s.opened.len() > 0
             s.opened = []
             s.close_file()
-            s.pin = .None
             s.take_keys(mut cmds)
             if covered && s.settled && s.waiting == 0 { return s.seen() }
         }
@@ -562,7 +565,14 @@ priv fn State.open_file(mut s: State, part: u64, file: u64) {
     s.jobs.push(.Lines { path: p.path.clone(), sha: p.commit(), file: p.files[file].path.clone(), old: p.files[file].old.clone() })
 }
 
+/// Opening a different row releases both the trip to a finding and the scroll position used on resize.
+fn State.unpin(mut s: State) {
+    s.pin = .None
+    s.place = .None
+}
+
 fn State.close_file(mut s: State) {
+    s.unpin()
     s.file = .None
     s.object = .None
     s.reading = false
@@ -800,9 +810,9 @@ pub fn State.moved(mut s: State, all: Vec<repo.Made>) {
 }
 
 fn State.open_parts(mut s: State, move parts: Vec<Part>) {
+    s.grab = .None
     s.review += 1
     s.inspect = .None
-    s.pin = .None
     s.finding = .None
     s.findings = false
     s.expanded = []
