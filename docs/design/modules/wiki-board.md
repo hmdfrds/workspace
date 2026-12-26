@@ -68,6 +68,8 @@ flowchart LR
   B --> C[small in the chat] -->|click| L[large in the middle]
 ```
 
+![What would come is green, what would go is red](../pictures/2026-12-26-answer-with-a-board.png)
+
 - **The same lines as in the file.** A board is changed by lines at its end, so the AI has nothing new to learn, and a proposal that is accepted is these lines put into the file.
 - **Drawn as "Old and new in one picture"**: green comes, red goes. It is held against the file as it is at this moment. When the file changes, the picture follows.
 - **It is no file, and changes none.** Nothing on it can be pulled, painted or asked about. Large it says what it is: `From the chat (AI), compared with Login as it is now`. It never says "proposed" or "built", for on a later day nobody knows that.

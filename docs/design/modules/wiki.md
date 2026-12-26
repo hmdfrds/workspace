@@ -157,6 +157,8 @@ A place opens on the Map. "3 commits since" opens them in Changes. This is the o
 - **At most the 30 newest commits are opened in Changes**, because each of them asks for its files. The number in the window is always that of all, and the words above the list say "The newest 30 of 214 commits".
 - **"Check this page" stands beside "Edit"**, when the AI is connected and not at work, and the page can be written on: not on an old version and not from the chat. In the window of a proof it stands only when the page may be wrong: words are gone, the file is gone, or a value is another one. Under every proof it would be one line too many. A page without a head has no line under its title, so nothing leads to the check there; you ask in the chat.
 
+![Check this page, in the window under the title](../pictures/2026-12-26-check-this-page.png)
+
 ### A linked sentence, clicked
 
 The file opens large in the middle, over the page, at the place of the words. It is the same view that shows a picture from the chat. Nothing opens inside the page.
