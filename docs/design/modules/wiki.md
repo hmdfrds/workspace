@@ -409,6 +409,45 @@ Colours in code: TypeScript, JSON, Shell and SQL from Blood (`blood/syntax/READM
 
 Not there: typing on a lit box does not jump to the chat. "A click never moves the caret into the chat; only "Reply" does" (`today.md`, section 5). `<-` is that Reply.
 
+### Two who write in one page at the same time
+
+You type in a page, and in the same moment an AI writes its file. Until now the file of the AI was put beside the page, as "sign-in (2).md", with a line that says so. Nothing was lost, but somebody had to put both together by hand. Now both are kept in the page when they wrote in different lines. The same holds for a day and for a task.
+
+Three texts are compared: **known** (what the file held when the window read or wrote it last), **disk** (what it holds now) and **window** (what was typed). It is asked only when something typed is not saved yet *and* disk is not known. Else nothing changes: saving writes as before, and a page in which nothing was typed takes over the file as before.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Same: the file was read or written
+  Same --> Typed: a letter
+  Typed --> Same: saved, disk is still known
+  Typed --> Compared: saving finds that disk is another one
+  Compared --> Joined: they wrote in different lines
+  Compared --> Beside: both changed the same line, or the file is empty, cut off or no text
+  Joined --> Same: written, and only then shown in the window
+  Joined --> Typed: it could not be written
+  Beside --> Same: the other version is moved to "sign-in (2).md", and that is said
+  Beside --> Typed: it could not be moved or written
+  Typed --> Same: the file is gone, so the words are written anew
+```
+
+| What happened | What becomes of it |
+|---|---|
+| changed lines that are different ones, also neighbours | both changes |
+| lines put in at the same place | both, first those of the file, then those that were typed. The same lines only once |
+| both wrote in the same empty line | both, in the same order: there was nothing in it that could be lost |
+| both took the same lines away | they are gone |
+| both changed the same line, or one changed what the other took away | not joined. The other version goes beside the page, as before |
+| the file is empty, or only the beginning of what it was | not joined, for a program may be in the middle of writing it. As before |
+| the file was deleted | the page is written again, for its words are only in the window. As before |
+| it cannot be written | the text stays in the window as it was typed, "This page could not be saved" is said, and the next save tries again. Nothing of the file is taken over, or it would count as typed here |
+| the file changes once more between reading and writing | that version goes beside the page, for it was in no comparison |
+
+**Why by lines and not by letters:** two changes in one line can fit as letters and be nonsense as a sentence. Git, too, joins by lines. Unlike git, neighbouring lines are joined: in a page each line is a paragraph or an entry of its own, and an AI writes the entry below the one you type in.
+
+**Why no line says it:** what the AI wrote shows up in the page as it does when nobody types, and the history has both with their names, because the program notes what the file held before it wrote (`pkg/files/acts.blood`).
+
+*Limit:* what could be taken back with Ctrl+Z in this page before is not there any more after a join, as after every change from outside.
+
 ## 6. Where each fact comes from
 
 **The file**
