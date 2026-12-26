@@ -12,6 +12,8 @@ docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROA
 
 **Working on it?** Read [docs/STRUCTURE.md](docs/STRUCTURE.md) first. It is one page.
 
+[Review a screen locally](docs/UI-REVIEW.md) with made-up data and all five themes.
+
 ## Build
 
 ```sh

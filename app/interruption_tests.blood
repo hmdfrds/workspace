@@ -1,0 +1,187 @@
+/// Palette changes while typing in Agents, reviewing a file or recovering a failed save (#251).
+/// Desk runs the window. Only the Settings test writes files, all under a temporary folder.
+namespace workspace
+
+test "a theme keeps the Agents grid, partial wheel step and queued input" {
+    let choices: Vec<settings.Choice> = []
+    provide { std.sys.SystemFs } { choices = theme_choices() }
+    let d = in_agents("Checking the total\r\n\x1b[32mReady\x1b[0m")
+    d.s.settings.themes = choices.clone()
+    d.s.agents.session = "ses_shop"
+    d.s.agents.dress(d.s.settings.colors())
+    d.scene.invalidate()
+    d.show()
+    let room = d.at(agents_id())
+    let grid = d.s.agents.pane.term.size()
+    let m = d.s.agents.pane.metrics
+    let (x, y) = (room.x + m.pad_x + 10.5 * m.cell_w, room.y + m.pad_y + 4.5 * m.cell_h)
+    assert d.scene.focused() == agents_id() && d.scene.rect_of(d.s.chat.field_id()) is .None
+    d.give(.Move { x, y })
+    let _ = typed(mut d)
+    for (start, end) in ordered_themes() {
+        d.type("draft")
+        d.give(.Wheel { x, y, dy: -4.0 })
+        assert d.s.agents.rolled == 0.5 && d.s.agents.inputs.len() == 1
+        let screen = theme_scene(d)
+        theme_pair(mut d, choices, start, end)
+        // Do the colour step of State.turn only. There is no process or server behind this pane.
+        d.s.agents.dress(d.s.settings.colors())
+        d.scene.invalidate()
+        d.show()
+        let label = "Agents ${choices[start].name} to ${choices[end].name}"
+        screen.check(d, label)
+        let a = d.s.agents
+        assert a.keys && a.runs && a.drawn && a.want is .None && a.session == "ses_shop"
+        assert d.at(agents_id()) == room && a.pane.metrics == m && a.pane.term.size() == grid
+        assert a.pane.term.row_text(0).contains("Checking the total") && a.pane.term.row_text(1).contains("Ready")
+        assert a.pane.theme.bg == srgb(choices[end].colors.fill.page) && a.pane.theme.fg == srgb(choices[end].colors.ink.ink)
+        d.give(.Wheel { x, y, dy: -4.0 })
+        d.key(.Enter)
+        std.test.assert_eq_str(label, typed(mut d), "'draft', scroll 1, enter")
+        d.give(.Down { x, y })
+        d.give(.Up { x, y })
+        let pointer = typed(mut d)
+        assert pointer.contains("down 10 4") && pointer.contains("up 10 4")
+    }
+}
+
+/// Keep the first screen of the file out of sight. The question arrives while the chat field has the keys.
+fn reading_totals(choices: Vec<settings.Choice>) -> desk.Desk<State, Msg> {
+    let d = full()
+    d.s.settings.themes = choices.clone()
+    d.s.calm = true
+    d.scene.prefer(.Reduced)
+    d.s.chat.talk.door = .Some(talk.Door { url: "", password: "" })
+    d.s.chat.talk.questions = []
+    d.s.chat.talk.helpers = []
+    d.send(.Changes(.Show { sha: "a1" }))
+    let file = "tests/total.ts"
+    let proof = repo.Proof { file: file.clone(), old: ["test('total')"], new: ["test.skip('total')"] }
+    let risk = repo.Must { what: .TestOff, proofs: [proof] }
+    d.send(.Changes(.Git(.Files { sha: "a1", commits: [], files: [repo.File { path: file.clone(), group: .Test, plus: 1, minus: 1 }], musts: [risk], blind: "", wrong: "" })))
+    d.send(.Changes(.File { part: 0, file: 0 }))
+    let lines = [repo.Line { kind: .Same, old: n, new: n, text: "amount(${n})", wide: 11 } for n in 100u64..180]
+    lines.push(repo.Line { kind: .Removed, old: 180, text: "test('total')", wide: 13 })
+    lines.push(repo.Line { kind: .Added, new: 180, text: "test.skip('total')", wide: 18 })
+    d.send(.Changes(.Git(.Lines { sha: "a1", file, lines, note: "" })))
+    assert d.scene.focused() == d.s.changes.list_id()
+    d.key(.PageDown)
+    assert d.s.changes.down > 0.0 && d.words().contains("amount(")
+    d.send(.Chat(.NoAbout))
+    d.type("Why skip this check?")
+    d.key(.Left, ui.Mods { shift: true })
+    assert d.s.chat.draft.page.selected() == "?" && d.s.chat.jobs.len() == 0
+    d
+}
+
+fn ask_for_test(mut d: desk.Desk<State, Msg>, id: str) {
+    let q = talk.Question { id: id.clone(), session: "helper", action: "shell", about: "npm test" }
+    d.send(.Chat(.Told(.Round { busy: true, helpers: [talk.Helper { id: "helper", title: "Check totals", since: 0 }], questions: [q] })))
+    assert d.words().contains("npm test") && d.scene.focused() == d.s.chat.field_id()
+}
+
+/// Find the button by its displayed label so the test also catches a label attached to the wrong action.
+fn allow_once(sc: ui.Scene<Msg>) -> ui.Id {
+    let decl = sc.slab.v.decl
+    let found = ui.Id.none()
+    for ix in 0..decl.msg.len() {
+        if decl.msg[ix] is .None { continue }
+        let at = decl.text_at[ix].to_u64()
+        if std.text.from_utf8_lossy(decl.bytes[at..at + decl.text_len[ix].to_u64()]) == "Allow once" {
+            assert found == ui.Id.none()
+            found = decl.id[ix]
+        }
+    }
+    assert found != ui.Id.none()
+    found
+}
+
+/// Check the job without giving it to a worker.
+fn reply_to_test(s: State, id: str, before: u64) {
+    assert s.chat.talk.questions.len() == 0 && s.chat.jobs.len() == before + 1
+    match s.chat.jobs[before] {
+        .Ask { chat, what: .Reply { session, question, yes }, .. } => assert chat == "ses_1" && session == "helper" && question == id && yes
+        _ => assert false
+    }
+    assert s.chat.draft.page.text == "Why skip this check?" && !s.wants.any(|w| w is .Say { .. })
+}
+
+test "a theme preserves a scrolled change, an unfinished reply and the helper awaiting approval" {
+    let choices: Vec<settings.Choice> = []
+    provide { std.sys.SystemFs } { choices = theme_choices() }
+    let d = reading_totals(choices)
+    let down = d.s.changes.down
+    let spot = d.s.changes.spot
+    let list = d.at(d.s.changes.list_id())
+    for (start, end) in ordered_themes() {
+        let id = "test-${start}-${end}"
+        let before = d.s.chat.jobs.len()
+        ask_for_test(mut d, id)
+        let screen = theme_scene(d)
+        let button = allow_once(d.scene)
+        theme_pair(mut d, choices, start, end)
+        screen.check(d, "review ${choices[start].name} to ${choices[end].name}")
+        let c = d.s.changes
+        assert c.opened.len() == 1 && c.opened[0].entry.sha == "a1" && c.opened[0].files[0].path == "tests/total.ts"
+        assert c.file == .Some((0, 0)) && c.spot == spot && c.down == down && d.at(c.list_id()) == list
+        assert d.s.chat.draft.page.selected() == "?" && d.s.chat.draft.page.past.len() == 1
+        assert d.s.chat.talk.questions.len() == 1 && d.s.chat.jobs.len() == before
+        assert allow_once(d.scene) == button
+        hit(mut d, button)
+        reply_to_test(d.s, id, before)
+        d.send(.Chat(.NoAbout))
+    }
+    assert d.s.chat.jobs.len() == 25
+    ctrl(mut d, 'z')
+    assert d.s.chat.draft.page.text == "" && d.s.chat.draft.page.future.len() == 1
+}
+
+test "a theme that cannot be saved keeps Retry, the live colours and the project draft" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let choices = theme_choices()
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let path = "${folder}/settings.json"
+        std.sys.Fs.make_dir_all("${folder}/Themes")?
+        for ix in 2..choices.len() {
+            let file = "Themes/${choices[ix].name}.json"
+            let bytes = std.sys.Fs.read("examples/${file}")?
+            std.sys.Fs.write("${folder}/${file}", bytes)?
+        }
+        let good = "{\"theme\":\"Dark\",\"mine\":17}"
+        std.sys.Fs.write(path, std.bytes.of_str(good))?
+        let d: desk.Desk<State, Msg> = desk.of(State.of(folder, std.time.civil_from_days(20_000)))
+        d.s.settings.refresh()
+        d.send(.Go(.Settings))
+        d.type("C:/work/shop")
+        assert d.s.settings.typed == "C:/work/shop"
+        // Another editor leaves an unfinished file. Each request must leave those bytes alone.
+        std.sys.Fs.write(path, std.bytes.of_str("{"))?
+        for (start, end) in ordered_themes() {
+            theme_pair(mut d, choices, start, end)
+            assert d.s.settings.saving is .Pending
+            assert d.s.settings.work()
+            d.scene.invalidate()
+            d.show()
+            settled_settings(mut d)
+            let s = d.s.settings
+            let actions = s.recovery_id()
+            let retry = actions.child("retry")
+            let label = "failed save ${choices[start].name} to ${choices[end].name}"
+            assert s.saving is .Unsaved && s.saved is .Unknown && s.theme_problem != ""
+            assert s.active_theme() == choices[end].name && s.colors() == choices[end].colors
+            assert s.typed == "C:/work/shop" && d.scene.focused() == s.field_id()
+            assert d.words().contains("Using ${s.active_theme()}.") && d.words().contains("saved theme is unknown")
+            let r = d.at(retry)
+            std.test.assert_msg(r.w > 0.0 && r.h > 0.0 && r.y >= 0.0 && r.y + r.h <= 900.0, "${label} Retry")
+            assert d.scene.rect_of(actions.child("restore")) is .None
+            assert std.sys.Fs.read_text(path)? == "{"
+        }
+        let retry = d.s.settings.recovery_id().child("retry")
+        hit(mut d, retry)
+        assert d.s.settings.saving is .Pending
+        assert d.s.settings.work()
+        assert d.s.settings.saving is .Unsaved && std.sys.Fs.read_text(path)? == "{"
+    }
+}

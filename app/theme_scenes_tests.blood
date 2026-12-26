@@ -1,0 +1,239 @@
+/// Interaction checks for #251. Use a real window state on Desk, with fictional answers and no running workers.
+namespace workspace
+
+/// The window checks for news later. That timer must not cause continuous redraws between checks.
+priv fn quiet_frames(mut d: desk.Desk<State, Msg>) {
+    assert !d.scene.wants_frame_now()
+    let before = d.shell.presented
+    for _ in 0..3u64 {
+        d.wait(16)
+        assert !d.scene.wants_frame_now() && d.shell.presented == before
+    }
+}
+
+/// No further disk work or self-sustaining redraw after either outcome of a theme save.
+fn settled_settings(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs } {
+    assert !d.s.settings.work()
+    d.wait(400)
+    quiet_frames(mut d)
+}
+
+priv fn theme_hit(d: desk.Desk<State, Msg>, ix: u64) -> ui.Id { d.s.search.hit_id(ix) }
+
+/// Each activation leaves Search. Replay each ordered choice with the same two results and the same pointer.
+priv fn search_destination(click: bool) needs { std.sys.Fs, std.test.Asserts } {
+    let choices = theme_choices()
+    for (start, end) in ordered_themes() {
+        let d = searching()
+        found(mut d, [])
+        d.s.settings.themes = choices.clone()
+        d.send(.Settings(.Theme { name: choices[start].name.clone() }))
+        d.type("login")
+        d.key(.Down)
+        let ids: Vec<ui.Id> = [d.s.search.field_id(), theme_hit(d, 0), theme_hit(d, 1)]
+        let first = d.at(ids[1])
+        assert first.w > 20.0 && first.h > 10.0 && d.at(ids[2]).h > 0.0
+        let (x, y) = (first.x + 20.0, first.y + 10.0)
+        d.give(.Move { x, y })
+        assert d.scene.focused() == ids[0] && d.scene.hovered() == ids[1]
+        assert titles(d) == ["Try the login", "Read"] && d.s.search.chosen == 1
+        let scene = theme_scene(d)
+        let rects = ui.snapshot_rects(d.scene, ids.view_of())
+        let label = "Search ${choices[start].name} to ${choices[end].name}"
+        theme_pair(mut d, choices, start, end)
+        scene.check(d, label)
+        assert d.s.search.query == "login" && d.s.search.first == 0 && d.s.search.chosen == 1
+        assert ui.snapshot_rects(d.scene, ids.view_of()) == rects
+        if click { d.give(.Down { x, y }); d.give(.Up { x, y }) } else { d.key(.Enter) }
+        assert d.s.place == Place.Tasks
+        std.test.assert_eq_str(label, d.s.tasks.opened, if click { "20240101-090000.md" } else { "20240901-090000.md" })
+    }
+}
+
+test "a theme keeps Enter on the chosen result while another is hovered" { provide { std.sys.SystemFs } { search_destination(false) } }
+test "a theme keeps a click on the hovered result while another is chosen" { provide { std.sys.SystemFs } { search_destination(true) } }
+
+test "a theme keeps the scrolled day, selection and undo history without idle redraws" {
+    let choices: Vec<settings.Choice> = []
+    provide { std.sys.SystemFs } { choices = theme_choices() }
+    let original = std.text.join(["Checking parcel ${n}" for n in 0..90u64], "\n")
+    let d = window(original)
+    d.s.settings.themes = choices.clone()
+    d.type(" shipped")
+    d.key(.Left, ui.Mods { shift: true })
+    d.give(.Wheel { x: 600.0, y: 400.0, dy: -240.0 })
+    d.wait(400)
+    let .Some(at) = d.s.today.at else { assert false; return }
+    let before = d.s.today.page.page.clone()
+    assert d.scene.focused() == d.s.today.page_id() && at.top > 0.0 && !d.s.today.page.follow
+    assert before.text == "${original} shipped" && before.past.len() == 1 && before.selected() == "d"
+    let scene = theme_scene(d)
+    for (start, end) in ordered_themes() {
+        theme_pair(mut d, choices, start, end)
+        scene.check(d, "Today ${choices[start].name} to ${choices[end].name}")
+        let page = d.s.today.page.page
+        assert d.s.today.at == .Some(at) && !d.s.today.page.follow && d.s.today.day == at.day
+        assert page.caret == before.caret && page.anchor == before.anchor && page.text == before.text
+        assert page.past.len() == 1 && page.future.len() == 0 && page.past[0].put == " shipped"
+        quiet_frames(mut d)
+    }
+    ctrl(mut d, 'z')
+    assert d.s.today.page.page.text == original && d.s.today.page.page.future.len() == 1
+}
+
+test "a theme keeps a new task draft and Enter creates exactly that task" {
+    let choices: Vec<settings.Choice> = []
+    provide { std.sys.SystemFs } { choices = theme_choices() }
+    let d = with_tasks("Desk checks")
+    d.s.settings.themes = choices.clone()
+    ctrl(mut d, 'n')
+    d.type("Pack order #shop")
+    assert d.s.tasks.adding && d.scene.focused() == d.s.tasks.line_id()
+    let scene = theme_scene(d)
+    for (start, end) in ordered_themes() {
+        theme_pair(mut d, choices, start, end)
+        scene.check(d, "Task ${choices[start].name} to ${choices[end].name}")
+        assert d.s.tasks.adding && d.s.tasks.draft == "Pack order #shop"
+        assert !d.s.tasks.wants.any(|w| w is .New { .. })
+    }
+    d.key(.Enter)
+    assert d.s.place == Place.Today && d.s.tasks.draft == ""
+    assert [title.clone() for w in d.s.tasks.wants if w is .New { title, .. }] == ["Pack order #shop"]
+}
+
+/// The same fictional name appears on the Secrets page and in a message. No vault or clipboard is needed.
+test "a theme keeps a masked secret in chat and the right Copy button in Secrets" {
+    let choices: Vec<settings.Choice> = []
+    provide { std.sys.SystemFs } { choices = theme_choices() }
+    let name = "orders-db"
+    let value = "fictional-sample-908"
+    let text = "Orders DB ||${value}||"
+    let .Some(secret) = markdown.value_in(text) else { assert false; return }
+    let masked = markdown.with_name(text, secret, name)
+    let d = window(masked)
+    d.s.settings.themes = choices.clone()
+    d.s.chat.talk.link = talk.Link.Ready
+    d.s.chat.talk.said = [talk.Said { id: "1", who: .Ai, bits: [.Words { text: masked.clone() }] }]
+    d.s.secrets.names = ["orders-api", name.clone()]
+    d.send(.Go(.Secrets))
+    // Model hiding a previously revealed value before taking the first picture.
+    d.s.secrets.shown = name.clone()
+    d.s.secrets.value = value.clone()
+    d.send(.Secrets(.Hide))
+    d.type("delivery service")
+    let copy = d.s.secrets.home.child("around").child("page").child("all").child(name).child("top").child("copy")
+    assert d.at(copy).w > 0.0 && d.scene.focused() == d.s.secrets.field_id()
+    let scene = theme_scene(d)
+    assert scene.words.contains("•••• orders-db") && scene.words.contains("Show") && !scene.words.contains(value)
+    for (start, end) in ordered_themes() {
+        theme_pair(mut d, choices, start, end)
+        scene.check(d, "Secrets ${choices[start].name} to ${choices[end].name}")
+        assert d.s.secrets.shown == "" && d.s.secrets.value == "" && d.s.secrets.typed == "delivery service"
+        assert asked(d).len() == 0 && !d.s.secrets.wants.any(|w| w is .Show { .. })
+    }
+    press(mut d, d.at(copy))
+    assert asked(d) == [name] && d.s.secrets.value == ""
+}
+
+/// A board inside an answer asks for frames while its arrow moves. With motion reduced it must settle.
+priv fn chat_board(calm: bool) needs { std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    let choices = theme_choices()
+    let d = window("Packing list")
+    d.s.settings.themes = choices.clone()
+    d.s.calm = calm
+    d.scene.prefer(if calm { ui.MotionPref.Reduced } else { ui.MotionPref.Full })
+    let lines = "a: Shop\nb: Parcel\na -> b { style.animated: true }"
+    let text = "~~~board\n${lines}\n~~~"
+    let path = markdown.shown_in("", text)[0].clone()
+    d.s.chat.talk.chat = "ses_shop"
+    d.s.chat.talk.link = talk.Link.Ready
+    d.s.chat.talk.said = [talk.Said { id: "1", who: .Ai, bits: [.Words { text }] }]
+    d.s.album.shown.insert(path.clone(), .Coming)
+    // Only the inline board above is requested. Its address contains the source.
+    assert d.s.watch()
+    d.send(.Quiet)
+    d.give(.Focus { id: d.s.chat.field_id() })
+    d.type("Confirm the route")
+    d.wait(2000)
+    d.wait(30)
+    let board = d.s.chat.home.child("chat").child("said").child("rows").child("one").index(0).child("b").child("text").index(0).child("t").child("in").child("row").index(0).child("board").child("b").child("board")
+    let target = d.at(board)
+    assert target.w > 0.0 && target.h > 0.0 && d.scene.focused() == d.s.chat.field_id()
+    let scene = theme_scene(d)
+    assert scene.words.contains("Parcel") && d.shell.strokes > 0
+    for (start, end) in ordered_themes() {
+        theme_pair(mut d, choices, start, end)
+        scene.check(d, "Chat board ${choices[start].name} to ${choices[end].name}")
+        assert d.s.chat.talk.chat == "ses_shop" && d.s.chat.draft.page.text == "Confirm the route"
+        assert d.at(board) == target && d.shell.strokes > 0
+        if calm { quiet_frames(mut d) } else { assert d.scene.wants_frame_now() }
+    }
+    press(mut d, target)
+    assert d.s.large.contains(path) && d.words().contains("From the chat (AI)")
+    d.key(.Escape)
+    assert d.s.large == "" && d.s.chat.draft.page.text == "Confirm the route"
+}
+
+test "a theme keeps a board moving in chat with full motion" { provide { std.sys.Host } { chat_board(false) } }
+test "a theme keeps the same chat board still with reduced motion" { provide { std.sys.Host } { chat_board(true) } }
+
+/// Put two files beside each other and point to them in reverse order in the answer.
+priv fn parcel_ground() -> map.Ground {
+    let project = repo.Project { name: "shop", path: "C:/example/shop", store: "s", dir: "" }
+    let g = map.Ground { project, raw: "pack.ts\nship.ts", boxes: [
+        map.Plot { kind: .Project, name: "shop", first: 1, count: 2, files: 2, area: map.Area { w: 1200.0, h: 1000.0 } }
+        map.Plot { kind: .File, name: "pack.ts", path: "pack.ts", files: 1, area: map.Area { x: 40.0, y: 140.0, w: 540.0, h: 140.0 } }
+        map.Plot { kind: .File, name: "ship.ts", path: "ship.ts", files: 1, area: map.Area { x: 620.0, y: 140.0, w: 540.0, h: 140.0 } }
+    ] }
+    g.at.insert("pack.ts", 1)
+    g.at.insert("ship.ts", 2)
+    g
+}
+
+/// Check the numbers painted on the map itself, including their positions and the current palette's ink.
+priv fn map_numbers(d: desk.Desk<State, Msg>) -> Vec<ui.Rect> {
+    let decl = d.scene.slab.v.decl
+    let marks: Vec<ui.Rect> = []
+    for p in decl.paint_texts {
+        if decl.id[p.node.to_u64()] != d.s.map.ground_id() { continue }
+        let at = p.byte_off.to_u64()
+        let words = std.text.from_utf8_lossy(decl.bytes[at..at + p.byte_len.to_u64()])
+        if words != "1" && words != "2" { continue }
+        assert words == "${marks.len() + 1}"
+        let rgb = (p.rgb[0].to_u32() << 16) | (p.rgb[1].to_u32() << 8) | p.rgb[2].to_u32()
+        assert rgb == d.s.settings.colors().ink.page && p.w > 0.0 && p.h > 0.0
+        marks.push(ui.Rect.new(p.x, p.y, p.w, p.h))
+    }
+    marks
+}
+
+test "a theme keeps the numbered map links, hover and keyboard destination distinct" {
+    let choices: Vec<settings.Choice> = []
+    provide { std.sys.SystemFs } { choices = theme_choices() }
+    let d = window("")
+    d.s.settings.themes = choices.clone()
+    d.s.chat.talk.link = talk.Link.Ready
+    d.s.chat.talk.said = [talk.Said { id: "1", who: .Ai, bits: [.Words { text: "[Ship](Map/shop/ship.ts) follows [Pack](Map/shop/pack.ts)." }] }]
+    d.send(.Go(.Map))
+    d.send(.Map(.Ground { turn: d.s.changes.turn, ground: parcel_ground() }))
+    let pack = map.Spot { ground: 0, box: 1 }
+    let ship = map.Spot { ground: 0, box: 2 }
+    d.send(.Map(.Choose(ship)))
+    let area = d.at(d.s.map.ground_id())
+    let glass = map.Glass { view: d.s.map.view, w: area.w.to_f64(), h: area.h.to_f64() }
+    let file = glass.rect(d.s.map.grounds[0].boxes[1].area)
+    d.give(.Move { x: area.x + file.x + file.w / 2.0, y: area.y + file.y + file.h / 2.0 })
+    d.wait(200)
+    let numbers = map_numbers(d)
+    assert numbers.len() == 2 && numbers[0].x > area.w / 2.0 && numbers[1].x < area.w / 2.0
+    assert d.scene.focused() == d.s.map.ground_id() && d.s.map.over == .Some(pack)
+    let scene = theme_scene(d)
+    for (start, end) in ordered_themes() {
+        theme_pair(mut d, choices, start, end)
+        scene.check(d, "Map ${choices[start].name} to ${choices[end].name}")
+        assert d.s.map.lit(d.s.chat.answers()) == [ship, pack] && map_numbers(d) == numbers
+        assert d.s.map.view == glass.view && d.s.map.chosen == .Some(ship) && d.s.map.over == .Some(pack)
+    }
+    d.key(.Enter)
+    assert d.s.map.file is .Some(f) && f.spot == ship && f.path == "ship.ts"
+}
