@@ -45,6 +45,45 @@ Built on 2026-12-26 (#94). It stands on the page "Changed since you last saw it"
 - **"Put back" is for the whole board**: one file, one old text. One box alone would leave arrows that lead nowhere.
 - **It belongs to the pages that show it.** The chat names the page, not the board.
 
+## A line that cannot be read
+
+Built on 2026-12-26 (#94). An AI writes the file, so a wrong line has to be seen by the person and be easy to name.
+
+- **Over the board stand the line, its words and the reason:** `Line 14  api.cards.left: a bit  "left" needs a number`. On a page three of them, large eight, and then "and 4 more". They have a place of their own, so the board is not covered. The rest is drawn.
+- **What is said:** a `{` or `}` without the other one, a name that is missing, an arrow with one side, a block without its end, a place that is no number, a shape that D2 does not have, and `sequence_diagram`, which is not drawn here.
+- **What is not said:** a word that D2 knows and the board does not draw, like `tooltip`. It is no mistake.
+
+## A board inside of a box
+
+Built on 2026-12-26 (#94): `cards: Cards { link: parts/cards.board }`.
+
+![The board in the box "Cards", and what a zoom leads to](../pictures/2026-12-26-board-in-a-box.png)
+
+| Option | Why, why not |
+|---|---|
+| `layers` of D2: all boards in one file | the text grows with each of them, and an AI that corrects one has to read all. The same part cannot stand on two pages |
+| a word of our own | D2 would refuse the file |
+| **`link`, as D2 has it, to a file of its own** | taken. Reading, watching, writing and the history of a file work as they are, and the same board can stand in a page by itself too |
+
+- **The box shows the board small**, one deep: a board in that one is only a box with its name. So two boards that show each other come to an end.
+- **Three ways in:** two clicks, "Zoom in" above, or the wheel until the box fills the room. "Back" and Esc lead one board out, and from the outermost one to the page. What is changed in there goes into its own file.
+- **A box can lead to a page too** (`link: ../login.md`): the button says "Open the page".
+- **At most 24 boards of a page are read** [choice], for each file is looked at four times a second.
+- *Limits:* the page does not say "changed" when only a board in a box is another one; screenshots in the inner board are seen when one is in it, not from outside; nothing glides from the box to the room.
+
+```mermaid
+stateDiagram-v2
+  Page --> Outer: a click on the board
+  Outer --> Inner: two clicks, Zoom in, or the wheel
+  Inner --> Outer: Back, Esc
+  Outer --> Page: Back, Esc
+  Inner --> Page: the menu
+```
+
+## Less movement
+
+Built on 2026-12-26 (#94). When "Animation effects" is off in the settings of Windows, a card stands at its new place at once, and the lights on arrows stand still in the middle of them. Windows is asked in every turn, so it works while the program runs. Blood has the switch for what glides (`ui.Scene.prefer`), but does not ask Windows for it (0.0.21), so `pkg/desktop/calm.blood` does.
+
 ## The options, and why this one
 
 | Option | Why not |
@@ -66,7 +105,8 @@ Built on 2026-12-26 (#94). It stands on the page "Changed since you last saw it"
 1. The AI adds a line, and the person pulls a box in the same moment: both must be in the file.
 2. A box in a page of 100 boxes and 200 arrows: drawing must stay below the time of one picture. Measured on 2026-12-25 (release build, without a window and without real letters): 163 ms as in the trial, 5.6 ms after `near_dots` in `pkg/board/route.blood`.
 3. A line that cannot be read: the rest is still drawn, and the line is named with its reason.
+4. Two boards that show each other: drawing ends, and the way back is as long as the way in.
 
 ## Not in the first version
 
-A board inside of a box; other shapes of D2; numbers and infographics. The repository of its own: `diagram-repo.md`.
+Other shapes of D2; numbers and infographics. The repository of its own: `diagram-repo.md`.
