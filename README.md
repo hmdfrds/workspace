@@ -135,7 +135,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   another command ran between the two, it says that files can have changed.
 - **Still calls**: when the main line of a server stopped to answer an address and the main line of another project still calls it, the
   change that did it says so in red, and it stands first under "Waiting for you": "order-list.ts in ui still calls /api/orders/old". It goes
-  when it is mended. When the other project was not fetched since, it can be mended there already; then it is not red and says as of when. A branch
+  when it is mended. When the other project was not fetched since the change arrived on this computer, it can be mended there already; then it is not red and says as of when. A branch
   on this computer that would do the same says so before it is merged. It is read from the text: the endpoints of Spring, and what
   TypeScript and Feign clients ask for. An address that is put together only while the program runs is not seen, so silence proves nothing. Compared is the first main
   line of each project (`develop`, else `main`), not the lines of releases.
