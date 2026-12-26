@@ -24,6 +24,26 @@ blood build workspace.main -o workspace.exe
 `app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
 `app/pack.ps1` makes `target\Workspace.zip` for another computer.
 
+## Try the themes
+
+Dark and Light come with the program. [examples/Themes](examples/Themes) has three optional themes in
+`Porcelain.json`, `Slate.json` and `Shadow Gate.json`. After the build above, run this in PowerShell from the project folder.
+It opens the new program with a fresh temporary workspace. Only this run uses that folder.
+
+```powershell
+powershell.exe -NoProfile -Command {
+    $ErrorActionPreference = 'Stop'
+    $env:WORKSPACE_FOLDER = Join-Path $env:TEMP "Workspace-$(New-Guid)"
+    $null = New-Item -ItemType Directory -Path $env:WORKSPACE_FOLDER
+    Copy-Item -LiteralPath .\examples\Themes -Destination $env:WORKSPACE_FOLDER -Recurse
+    .\workspace.exe
+}
+```
+
+Open **Settings → Theme** and click a sample. To keep one, copy its file into `Themes` in [your usual workspace](#your-files).
+Create the folder if needed. If that name is taken, give the copy a new name, keeping `.json`. Open your usual workspace
+and choose the theme in Settings. The program remembers your choice.
+
 ## On another computer
 
 Windows 10 or 11, nothing to install first. Unpack `Workspace.zip` anywhere and start `workspace.exe`. Windows does not know who
