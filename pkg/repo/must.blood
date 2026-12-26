@@ -1,7 +1,7 @@
 /// What has to be read before moving on: a change to the database, to an address of the API, to who may do what, or a
 /// test that is gone. Fixed rules decide, so no AI can hide or move one (issue #26). They look at the names of files and
 /// at words in changed lines, and rather say something twice than leave out a lock that is gone.
-/// Tests: must_tests.blood; git's side of it, on a project with planted problems: pkg/git/must_tests.blood.
+/// Tests: must_tests.blood, proof_tests.blood. Git's side of it, on a project with planted problems: pkg/git/must_tests.blood.
 namespace repo
 
 /// In the order in which they are read.
@@ -10,12 +10,20 @@ pub enum What { MigrationChanged, MigrationDeleted, MigrationNew, Address, Contr
 
 /// A file, and the changed lines that make it something to read. Without lines the file itself is it. `born`: a new file with a test that never
 /// ran, so nothing is checked less than before.
-pub struct Proof { file: str, old: Vec<str> = [], new: Vec<str> = [], born: bool = false }
+pub struct Proof {
+    file: str
+    old: Vec<str> = []
+    new: Vec<str> = []
+    /// Source line of each quote on its own side, counting from one. Missing or zero means unknown.
+    old_lines: Vec<u64> = []
+    new_lines: Vec<u64> = []
+    born: bool = false
+}
 
 pub struct Must { what: What, proofs: Vec<Proof> }
 
 /// One changed line that has a word of `WORDS`. `hunk` is the same for lines that stand together.
-pub struct Edit { file: str, added: bool, text: str, hunk: u64 = 0 }
+pub struct Edit { file: str, added: bool, text: str, hunk: u64 = 0, number: u64 = 0 }
 
 @derive(Copy, Eq)
 priv enum Language { Java, Script, Config }
@@ -216,7 +224,8 @@ priv fn said(e: Edit, what: What, language: Language, deleted: bool) -> Said {
 /// belong to a piece stands in its head, so a removed "-- x" is no file name.
 pub fn edits_of(text: str) -> Vec<Edit> {
     let all: Vec<Edit> = []
-    let (left, hunk) = (0u64, 0u64)
+    let (old, new, left_old, left_new) = (0u64, 0u64, 0u64, 0u64)
+    let hunk = 0u64
     let file = ""
     let language: Option<Language> = .None
     let at = 0u64
@@ -224,7 +233,7 @@ pub fn edits_of(text: str) -> Vec<Edit> {
         let end = std.text.find_byte_in(text, at, text.len, '\n')
         let line = text[at..end]
         at = end + 1
-        if left == 0 {
+        if left_old == 0 && left_new == 0 {
             if line.starts_with("--- a/") || line.starts_with("+++ b/") {
                 // Behind a name with a space in it git writes a tab.
                 file = line[6..if line.ends_with("\t") { line.len - 1 } else { line.len }].clone()
@@ -239,16 +248,26 @@ pub fn edits_of(text: str) -> Vec<Edit> {
             let head = line[4..line.len].clone()
             let mid = std.text.find(head, " +") ?? continue
             let rest = head[mid + 2..head.len].clone()
-            left = span_of(head[0..mid]).1 + span_of(rest[0..std.text.find(rest, " ") ?? rest.len]).1
+            let (a, n) = span_of(head[0..mid])
+            let (b, m) = span_of(rest[0..std.text.find(rest, " ") ?? rest.len])
+            old = a
+            new = b
+            left_old = n
+            left_new = m
             hunk += 1
             continue
         }
-        if line.len == 0 || line.starts_with("\\") { continue }
-        left -= 1
+        // Even comments and lines without a rule take a place. A context line takes one on each side.
+        if line.starts_with("\\") { continue }
+        let (added, removed) = (line.starts_with("+"), line.starts_with("-"))
+        let number = if added { new } else { old }
+        if !added && left_old > 0 { old += 1; left_old -= 1 }
+        if !removed && left_new > 0 { new += 1; left_new -= 1 }
+        if !added && !removed { continue }
         let .Some(kind) = language else { continue }
         let body = line[1..line.len].clone().trim().clone()
         if is_comment(body, kind) || !WORDS.any(|w| w.language == kind && has(body, w)) { continue }
-        all.push(Edit { file: file.clone(), added: line.starts_with("+"), text: tidy(body), hunk })
+        all.push(Edit { file: file.clone(), added, text: tidy(body), hunk, number })
     }
     all
 }
@@ -391,7 +410,13 @@ priv fn lines_for(mut all: Vec<Must>, what: What, files: Vec<File>, by: std.Map<
         }
         if !x.counts && !near.contains(e.hunk) { continue }
         let (m, p) = proof_of(mut all, what, e.file)
-        if e.added { all[m].proofs[p].new.push(e.text.clone()) } else { all[m].proofs[p].old.push(e.text.clone()) }
+        if e.added {
+            all[m].proofs[p].new.push(e.text.clone())
+            all[m].proofs[p].new_lines.push(e.number)
+        } else {
+            all[m].proofs[p].old.push(e.text.clone())
+            all[m].proofs[p].old_lines.push(e.number)
+        }
     }
 }
 
@@ -466,9 +491,9 @@ pub fn areas_of(musts: Vec<Must>) -> str {
     std.text.join(all, ", ")
 }
 
-/// Plain facts: what it means is for whoever reads it.
-pub fn Must.words(m: Must) -> str {
-    let n = m.proofs.len()
+/// Plain facts. The review can name one file of a group without repeating the group count.
+pub fn Must.words(m: Must, proof: Option<u64> = .None) -> str {
+    let n = if proof is .Some(_) { 1u64 } else { m.proofs.len() }
     match m.what {
         .MigrationChanged => if n == 1 { "A database migration file was changed" } else { "${n} database migration files were changed" }
         .MigrationDeleted => if n == 1 { "A database migration was deleted" } else { "${n} database migrations were deleted" }
@@ -478,6 +503,13 @@ pub fn Must.words(m: Must) -> str {
         .Rule => if n == 1 { "A security rule was changed" } else { "Security rules were changed in ${n} files" }
         .TestDeleted => if n == 1 { "A test file was deleted" } else { "${n} test files were deleted" }
         .TestLess => if n == 1 { "A test file has fewer tests than before" } else { "${n} test files have fewer tests than before" }
-        .TestOff => if n == 1 { "A test was switched off" } else { "Tests were switched off in ${n} files" }
+        .TestOff => {
+            let born = 0u64
+            if proof is .Some(ix) { if m.proofs[ix].born { born = 1 } }
+            else { for p in m.proofs { if p.born { born += 1 } } }
+            if born == 0 { if n == 1 { "A test was switched off" } else { "Tests were switched off in ${n} files" } }
+            else if born == n { if n == 1 { "A new test starts disabled" } else { "Tests start disabled in ${n} new files" } }
+            else { "Disabled tests · ${count(n - born, "existing file")}, ${count(born, "new file")}" }
+        }
     }
 }
