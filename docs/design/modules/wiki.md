@@ -366,12 +366,30 @@ That a present model writes both forms well is a **[guess]** until trial D of se
 
 **The light** is the answer to "the ai can play around the visualization and highlight it" (wiki/context.md). A click on a box or a step, or on a link in the chat such as `Wiki/login.md#Cards`, lights it, its arrows and their other ends. The rest is dim. Esc puts it out.
 
+**Built on 2026-12-26, with these rules:**
+- **A place stands behind `#`:** `Wiki/login.md#How it works` or `#how-it-works` is a heading, as on GitHub; `Wiki/login.md#Cards` or `Wiki/ui/login.board#Cards` is a box. A heading wins when both have the name. A box is found by its name in the text (`api.cards`), then by the last part of it (`cards`), then by the words on it. Large and small letters are the same.
+- **A heading comes to the top and gets the caret. A box lights up on its board, and the caret stays,** because whoever looks at a picture does not write there.
+- **A name written as code leads to the box too:** `Cards` between two signs of code, on the page that shows the board and in the chat beside it. It has the colour of a link then. Other words do not: a click in a plain word puts the caret there.
+- **One light in the window.** A new one puts the last one out, and Esc does too, before it does anything else in the page.
+- **Lit are the box, what an arrow joins it to, and the boxes around these.** What only stands beside a neighbour in the same box is dim.
+- **The page and its boards may still have to be read.** The place is looked for in every turn, for three seconds [choice]. Then the line below says `There is no "Cards" on this page.`
+
+```mermaid
+stateDiagram-v2
+  [*] --> Asked: a link with a place is clicked
+  Asked --> Found: the page is open, and has the heading or a board with the box
+  Asked --> NotThere: three seconds later
+  Asked --> [*]: somebody goes to another place
+  Found --> [*]: the caret is there, or the box is lit
+  NotThere --> [*]: it is said below
+```
+
 **The difference** is drawn into one picture, not beside it. A study of such pictures: fewer errors when judging how many lines came or went (0.08 against 0.25), no difference over all questions, and liked better (`scratchpad/dm.txt`, lines 6, 140 and 141: "Difference Map Readability for Dynamic Graphs", Archambault, Purchase, Pinaud).
 - Steps: two lists of (from, to, label), compared as lists of lines. Gone rows stay between their neighbours, without a number.
 - Flowcharts: the union of both is laid out as one flowchart. Blood does that work too.
 
 **Changing one.**
-- Click a box, then `<-`: "About: Login, Cards" stands above the chat field, the caret is in it. You say "there is a cache in between". The AI changes only the lines it needs.
+- Click a box, then "Ask the AI" (built on 2026-12-26; the round had a sign, `<-`, which nobody could read): "About: Login, Cards" stands above the chat field, the caret is in it. The message gets a last line with the link to the box, so the AI knows the file and the name, and the box can be lit again from the chat later. You say "there is a cache in between". The AI changes only the lines it needs.
 - Enter or a double click: the text opens below the picture with the caret in that line, and the picture follows. This is how a picture line works today: "The words of a picture come back below it while they are covered" (`pkg/editor/sheet.blood:87`). You add a step by writing a line, take one out by deleting its line, and move one by moving its line.
 - In a flowchart the caret goes to the first line that has the key of the box as a whole word. Blood does not say where a box stands in the text: `FlowNode` has key, label and shape, but no place (`blood/mermaid/types.blood:199`).
 - To give a box another name, use `<-`. The words are not selected for you: in 23 real step diagrams 18 of 73 parties are drawn by their key and stand on several lines [count: `build_parties.py`]. Changing one line would make a second party.
@@ -402,12 +420,12 @@ Colours in code: TypeScript, JSON, Shell and SQL from Blood (`blood/syntax/READM
 | click on a link that has a title, or on the yellow line | opens its code over the page |
 | click on a box or a step | lights it |
 | Enter, or double click on it | opens its text |
-| `<-` on what is lit | "About: Login, Cards" above the chat field, with the caret in it |
+| "Ask the AI" on a chosen box | "About: Login, Cards" above the chat field, with the caret in it |
 | Esc | closes the difference, the code or the picture over the page, else puts the light out. One thing at a time |
 | arrows Up and Down | go through a diagram as through one line |
 | Ctrl+N, Ctrl+L, Ctrl+Z, Ctrl+V | new page, box, undo, picture, as now |
 
-Not there: typing on a lit box does not jump to the chat. "A click never moves the caret into the chat; only "Reply" does" (`today.md`, section 5). `<-` is that Reply.
+Not there: typing on a lit box does not jump to the chat. "A click never moves the caret into the chat; only "Reply" does" (`today.md`, section 5). "Ask the AI" is that Reply.
 
 ### Two who write in one page at the same time
 
