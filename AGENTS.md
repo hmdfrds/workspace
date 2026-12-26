@@ -12,3 +12,9 @@ Read [docs/VISION.md](docs/VISION.md) first, then the issue you are working on.
 - **Clones in `C:\Users\Firda\src` are for reading.** Never edit them, never run their scripts.
 - **Write short and plain**, in the tone the vision describes. No walls of text. That is the problem this program exists to fix.
 - **Before a bigger design**, answer the `design-check` questions and say how existing products solve it.
+
+## Keep one project folder
+
+- Run `git worktree list --porcelain` at the start, after a restart and before finishing. Every session and helper follows the same rule. Reuse a suitable clean checkout. If isolation is needed, use only `.wt/<issue>-<name>` under the **primary** root. Never create a sibling, a separate copy in `Projects`, or a checkout in Git's private `.git/worktrees` directory.
+- Keep the [worktree guard](docs/WORKTREES.md) installed. After verifying a merge, preserve unique files including ignored evidence and check for locks and active users. Remove your clean worktree with `git worktree remove` and retire the merged branch. Never force cleanup. Report unfinished work with its exact path, issue and owner.
+- Keep `main` and `records`. Push only the named task branch. Verify its exact tip is merged and unused before deleting it locally and on GitHub. Prune stale remote-tracking references and verify the remote list.
