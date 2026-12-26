@@ -1,16 +1,7 @@
-/// Looks for the words of a page in the code: in the main line of their project, as the server has it, or, while the page was written from work that
-/// is not in there yet, in the commit that the page names. Otherwise every new proof would be gone on the day it was written.
-///
-/// The files are read as bytes, by the numbers that `ls-tree` gives them. `cat-file --batch` would need one run of git less, but what comes back
-/// through a program that is written to is text in Blood 0.0.21 (`std.sys.PipeChild.close`), and a file in another encoding would shift all sizes.
-/// Rules: docs/design/modules/wiki.md, section 6 and wiki-proofs.md (#94). What became of words that are gone: lost.blood. Tests: quotes_tests.blood.
+/// Looks for the words of a page in the code, project by project. Who has them, and whether a page is old: holds.blood. An old version of a page is
+/// held against its own commit alone. Rules: docs/design/modules/wiki.md, section 6 and wiki-proofs.md on the branch `records` (#94, #301). What became
+/// of words that are gone: lost.blood. Tests: quotes_tests.blood.
 namespace git
-
-/// More than any file that somebody writes by hand [choice].
-priv const WRITTEN: u64 = 1024 * 1024
-
-/// The version of a project in which words are looked for.
-priv struct Version { sha: str, line: str, far: bool, at: i64 }
 
 /// The answers, in the order of the questions and of the places in `about` (sources.blood), and the stamp for the next time (`repo.Job.Quotes`).
 priv fn quotes(env: Vec<str>, folders: Vec<str>, left_out: Vec<str>, all: Vec<repo.Quote>, deep: bool, stamp: str, local: |i64| -> Option<std.time.DateTime>, about: Vec<(str, str)> = []) -> (Vec<repo.Stand>, Vec<repo.Source>, str) needs { std.sys.Fs, std.sys.Process } {
@@ -29,12 +20,29 @@ priv fn quotes(env: Vec<str>, folders: Vec<str>, left_out: Vec<str>, all: Vec<re
     let sources = [repo.Source { place: place.clone(), sha: sha.clone(), wrong: "it is none of the projects here", project: place[0..place.find("/") ?? place.len].clone() } for (place, sha) in about]
     let places: Vec<Vec<u64>> = [[] for _p in projects]
     for ix in 0..about.len() { if project_of(projects, about[ix].0) is .Some(n) { places[n].push(ix); sources[ix].project = projects[n].name.clone(); sources[ix].wrong = "" } }
-    let next = std.text.join(["${projects[n].store} ${moved_at(projects[n].store)}" for n in 0..projects.len() if own[n].len() + places[n].len() > 0], "\n")
+    let next = ""
+    for n in 0..projects.len() {
+        if own[n].len() + places[n].len() == 0 { continue }
+        let files: Vec<str> = []
+        for ix in own[n] { if !all[ix].then && at_file("x", answers[ix].file) != "" && !files.contains(answers[ix].file) { files.push(answers[ix].file.clone()) } }
+        next.push("${projects[n].store} ${moved_at(projects[n].store)} ${heads_of(projects[n], files)}\n")
+    }
     if stamp != "" && stamp == next { return ([], [], next) }
     for n in 0..projects.len() {
-        if places[n].len() > 0 { try { sources_in(env, projects[n], about, places[n], mut sources, deep, local)? } catch { repo.Error { why, .. } => { for ix in places[n] { sources[ix].wrong = why.clone() } } } }
-        if own[n].len() == 0 { continue }
-        try { look_in(env, projects[n], all, own[n], mut answers, deep, local)? } catch { repo.Error { why, .. } => { for ix in own[n] { answers[ix].stands = .Unknown { why: why.clone() } } } }
+        if own[n].len() + places[n].len() == 0 { continue }
+        try {
+            let l = look_at(env, projects[n])?
+            // All names in one go: the two below find their answers there.
+            let names: Vec<str> = []
+            for ix in own[n] { if !all[ix].then { names.push(at_file(l.base.sha, answers[ix].file)); if repo.is_sha(all[ix].sha) { names.push(all[ix].sha.clone()) } } }
+            for ix in places[n] { for name in place_at(l, about[ix]) { names.push(name.clone()) } }
+            l.ask(names)?
+            look_in(mut l, all, own[n], mut answers, deep, local)?
+            sources_in(mut l, about, places[n], mut sources, own[n].any(|ix| !all[ix].then), deep, local)?
+        } catch { repo.Error { why, .. } => {
+            for ix in own[n] { answers[ix].stands = .Unknown { why: why.clone() } }
+            for ix in places[n] { sources[ix].wrong = why.clone() }
+        } }
     }
     (answers, sources, next)
 }
@@ -47,113 +55,38 @@ priv fn project_of(projects: Vec<repo.Project>, path: str) -> Option<u64> {
 }
 
 /// The questions `own` of one project.
-priv fn look_in(env: Vec<str>, p: repo.Project, all: Vec<repo.Quote>, own: Vec<u64>, mut answers: Vec<repo.Stand>, deep: bool, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Process } fails { repo.Error } {
-    let (refs, main) = read_refs(env, p.path)?
-    let mains = main_lines(refs, main)
-    let server = refs.any(|r| r.kind == repo.RefKind.Remote)
-    // Asked for only when a page of now is among them.
-    let base = if own.any(|ix| !all[ix].then) { main_version(env, p.path, refs, mains, server)? } else { Version { sha: "", line: "", far: false, at: 0 } }
+priv fn look_in(mut l: Look, all: Vec<repo.Quote>, own: Vec<u64>, mut answers: Vec<repo.Stand>, deep: bool, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
     // Once for each commit that a page names.
-    let known = std.Map.new<str, Version>()
-    let versions: Vec<Version> = []
-    for ix in own {
-        let sha = all[ix].sha.clone()
-        if all[ix].then { versions.push(version_of(env, p, sha, mut answers[ix])); continue }
-        if known.lookup(sha) is .None { known.insert(sha.clone(), if ahead(env, p.path, sha, mains, server) is .Some(v) { v.clone() } else { base.clone() }) }
-        versions.push(known.lookup(sha) ?? base.clone())
-    }
     let done: Vec<str> = []
-    for v in versions {
-        if done.contains(v.sha) { continue }
-        done.push(v.sha.clone())
-        // Said already, by `version_of`.
-        if v.sha == "" { continue }
-        let mine = [own[n] for n in 0..own.len() if versions[n].sha == v.sha]
-        let texts = texts_at(env, p.path, v.sha, [answers[ix].file.clone() for ix in mine])?
-        for ix in mine {
-            let (stands, text): (repo.Stands, str) = match texts.lookup(answers[ix].file) {
-                .Some(.Text(t)) => (repo.stands_at(answers[ix].file, t, all[ix].words), t.clone())
-                .Some(.Large) => (.Unknown { why: "The file is too large to be read here" }, "")
-                .None => (.NoFile, "")
-            }
-            let was: Option<repo.Was> = if deep && !all[ix].then && (stands is .Gone || stands is .NoFile) { lost_words(env, p.path, all[ix], answers[ix].file, v.sha, local) } else { .None }
-            answers[ix] = repo.Stand { stands, text, was, line: v.line.clone(), far: v.far, at: moment(v.at, local), ..answers[ix].clone() }
+    for first in own {
+        if all[first].then || done.contains(all[first].sha) { continue }
+        done.push(all[first].sha.clone())
+        let mine = [ix for ix in own if !all[ix].then && all[ix].sha == all[first].sha]
+        let sha = if repo.is_sha(all[first].sha) { all[first].sha.clone() } else { "" }
+        let judged = l.judge(sha, [(answers[ix].file.clone(), all[ix].words.clone()) for ix in mine])?
+        for n in 0..mine.len() {
+            let (ix, j) = (mine[n], judged[n].clone())
+            answers[ix] = repo.Stand { stands: j.stands, text: j.text, line: j.line, at: if j.at > 0 { moment(j.at, local) } else { .None }, away: j.away, main: l.base.line.clone(), there: j.there, beside: j.beside, ..answers[ix].clone() }
+            if deep && answers[ix].old() { answers[ix].was = l.lost(sha, (answers[ix].file.clone(), all[ix].words.clone()), local)? }
         }
     }
-}
-
-/// The main line as the server has it, or as it is here when there is no server.
-priv fn main_version(env: Vec<str>, path: str, refs: Vec<repo.Ref>, mains: Vec<str>, server: bool) -> Version needs { std.sys.Process } fails { repo.Error } {
-    for name in mains { for kind in [repo.RefKind.Remote, repo.RefKind.Local] {
-        // A branch that is only here is no main line of a project with a server.
-        if server && kind == repo.RefKind.Local && refs.any(|r| r.kind == repo.RefKind.Remote && mains.contains(r.name)) { continue }
-        for r in refs { if r.kind == kind && r.name == name { return Version { sha: r.sha.clone(), line: name.clone(), far: false, at: r.at } } }
-    } }
-    // Nothing that is called a main line: what is checked out.
-    let text = run(env, path, ["log", "-1", "--format=%H %ct %D", "--decorate=short"], 0)?.0.trim().clone()
-    let words = [w.clone() for w in text.split(" ")]
-    if words.len() < 2 { fail repo.Error { why: "it has no commit yet" } }
-    let line = if words.len() > 4 && words[2] == "HEAD" { words[4].replace(",", "") } else { words[0][0..7].clone() }
-    Version { sha: words[0].clone(), line, far: false, at: repo.to_number(words[1]).to_i64() }
+    for ix in own {
+        if !all[ix].then { continue }
+        let v = version_of(l.env, l.p, all[ix].sha, mut answers[ix])
+        // Said already, by `version_of`.
+        if v.sha == "" { continue }
+        let key = at_file(v.sha, answers[ix].file)
+        l.read([key.clone()], [])?
+        answers[ix] = repo.Stand { stands: l.stands(key, (answers[ix].file.clone(), all[ix].words.clone())), text: l.text(key), line: v.line, at: moment(v.at, local), ..answers[ix].clone() }
+    }
 }
 
 /// The commit that an old version of a page names. When there is none, the answer says why, and its number is empty.
 priv fn version_of(env: Vec<str>, p: repo.Project, sha: str, mut answer: repo.Stand) -> Version needs { std.sys.Process } {
-    let none = Version { sha: "", line: "", far: false, at: 0 }
+    let none = Version {}
     if !repo.is_sha(sha) { answer.stands = .Unknown { why: "This version of the page does not say at which commit its code was read" }; return none }
     let short = sha[0..7].clone()
     let words = try { run(env, p.path, ["log", "-1", "--format=%H %ct", sha.clone()], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" }
     let cut = words.find(" ") ?? { answer.stands = .Unknown { why: "The commit ${short} is not in ${p.name} any more" }; return none }
-    Version { sha: words[0..cut].clone(), line: short, far: false, at: repo.to_number(words[cut + 1..words.len]).to_i64() }
-}
-
-/// The commit that a page names, while it is on a branch and not in the main line. One that no branch has any more is not ahead: after a squash the
-/// main line has the work (docs/design/modules/wiki.md, section 6).
-priv fn ahead(env: Vec<str>, path: str, sha: str, mains: Vec<str>, server: bool) -> Option<Version> needs { std.sys.Process } {
-    if !repo.is_sha(sha) { return .None }
-    try {
-        let (far, _) = far_of(env, path, sha, mains, server)?
-        if far == repo.Far.Main || far == repo.Far.Gone { return .None }
-        let text = run(env, path, ["log", "-1", "--format=%H %ct", sha.clone()], 0)?.0.trim().clone()
-        let cut = text.find(" ") ?? return .None
-        .Some(Version { sha: text[0..cut].clone(), line: branch_of(env, path, sha)?, far: true, at: repo.to_number(text[cut + 1..text.len]).to_i64() })
-    } catch { repo.Error { .. } => .None }
-}
-
-/// The branch that has a commit. Of several the shortest name: that of the work itself, and not one that was built on it [choice].
-priv fn branch_of(env: Vec<str>, path: str, sha: str) -> str needs { std.sys.Process } fails { repo.Error } {
-    let line = ""
-    for full in run(env, path, ["for-each-ref", "--contains", sha.clone(), "--format=%(refname)", "refs/heads", "refs/remotes"], 0)?.0.lines() {
-        if full == "" || full.ends_with("/HEAD") { continue }
-        let name = if full.starts_with("refs/remotes/") { repo.after_remote(full) } else { full[11..full.len].clone() }
-        if line == "" || name.len < line.len { line = name }
-    }
-    line
-}
-
-priv enum Held { Text(str), Large }
-
-/// These files as a commit has them. One that is not there is left out.
-priv fn texts_at(env: Vec<str>, path: str, sha: str, files: Vec<str>) -> std.Map<str, Held> needs { std.sys.Process } fails { repo.Error } {
-    let all = std.Map.new<str, Held>()
-    let wanted: Vec<str> = []
-    for f in files { if f != "" && !wanted.contains(f) { wanted.push(f.clone()) } }
-    let (names, ids, sizes): (Vec<str>, Vec<str>, Vec<u64>) = ([], [], [])
-    for some in batches(wanted) {
-        let args: Vec<str> = ["ls-tree", "-l", "-z", "--full-tree", sha.clone(), "--"]
-        for f in some { args.push(f.clone()) }
-        for entry in run(env, path, args, 0)?.0.split("\0") {
-            let tab = entry.find("\t") ?? continue
-            let head = entry[0..tab].clone()
-            let words = [w.clone() for w in head.split(" ") if w != ""]
-            if words.len() < 4 || words[1] != "blob" { continue }
-            let name = entry[tab + 1..entry.len].clone()
-            let size = std.num.parse_u64(words[3]) ?? continue
-            if size > WRITTEN { all.insert(name, .Large); continue }
-            names.push(name); ids.push(words[2].clone()); sizes.push(size)
-        }
-    }
-    let found = bytes_of(env, path, ids, sizes)?
-    for ix in 0..names.len() { all.insert(names[ix].clone(), .Text(std.text.from_utf8_lossy(found[ix]))) }
-    all
+    Version { sha: words[0..cut].clone(), line: short, at: repo.to_number(words[cut + 1..words.len]).to_i64() }
 }
