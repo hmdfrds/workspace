@@ -41,3 +41,17 @@ Changed in the design because of it, and because of reading the source of 2.6.4:
   of the server sends it. So a click on another session starts the screen anew. The agents do not notice, they run in the server.
 
 Not tried: a picture in the clipboard, the right mouse button.
+
+# Third trial: in our own program (2026-12-26)
+
+The program itself with opencode 2.6.4 on Windows, the made-up AI and four made-up sessions, without a window (`--headless-render`).
+
+![A session that asks, opened from the menu](../../pictures/agents-open.png)
+
+| Tried | Result |
+|---|---|
+| a session that asks | stands under "Waiting for you" with its question; a click opens it, and the question can be answered there |
+| a session that ended | "answered"; opened, it counts as seen in opencode, and the row goes away |
+| opened without saying again that it has the keys | never counted as seen: the first word came before opencode listened. So it is said every second |
+| the light theme | opencode stays dark: the console of Windows says for itself that the background is black, and passes no other answer on |
+| one request to the server | 0.8 to 1.3 ms, so a look at everything with 6 sessions and 18 helpers (92 requests) is about 0.1 s |
