@@ -70,7 +70,7 @@ fn Ruler.width(r: Ruler, c: u32) -> f32 {
 /// for each of `Marks.notes`, whether the words of its first place are not in the code any more. `names`: what the boxes of its boards are called, in
 /// small letters, and the address of each. `lit`: the board on which a box is
 /// lit, here or in the text beside it (blocks.blood).
-pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, marks: markdown.Marks = markdown.Marks {}, high: f32, wide: f32 = 0.0, tall: f32 = TALL, dir: str = "", tight: bool = false, blocks: Vec<Block> = [], gone: Vec<bool> = [], others: Vec<Other> = [], names: Vec<(str, str)> = [], lit: str = "" }
+pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, marks: markdown.Marks = markdown.Marks {}, high: f32, wide: f32 = 0.0, tall: f32 = TALL, dir: str = "", tight: bool = false, blocks: Vec<Block> = [], gone: Vec<bool> = [], others: Vec<Other> = [], names: Vec<(str, str)> = [], lit: str = "", stops: std.Map<u64, Stops> = std.Map.new<u64, Stops>() }
 
 priv const DIGIT: f32 = 9.0       // room for the third digit of a number, and each further one
 priv const EMPTY_ROW: f32 = 8.0   // an empty line of a tight sheet
@@ -184,12 +184,26 @@ fn Sheet.wrap<M>(mut s: Sheet, mut v: ui.View<M>, text: str, line: u64, start: u
     let ix = span          // the piece that `at` is in, and the one that the row begins in
     let ix_row = span
     while at < to {
-        let c = std.text.decode_char(text, at)
-        let code = c.c
+        // A plain letter can have an accent after it. Only break before the whole grapheme.
+        let first = std.text.decode_char(text, at)
         while s.marks.spans[ix].to <= at { ix += 1 }
-        let p = s.marks.spans[ix]
-        let w = if p.hidden { 0.0 } else { s.rulers[ruler_ix(kind, p)].learn(mut v, code) }
-        if x + w > room && code != 32 && at > from {
+        let piece = s.marks.spans[ix]
+        let w = if piece.hidden { 0.0f32 } else { s.rulers[ruler_ix(kind, piece)].learn(mut v, first.c) }
+        let here = at + first.len
+        let end = if first.c < 128 && (here == to || text.byte(here) < 128) { here } else { std.num.min(std.text.next_grapheme(text, at), to) }
+        let space = first.c == 32 && end == here
+        // Keep the rulers usable for unmeasured rows and blocks, even inside a compound grapheme.
+        while here < end {
+            let c = std.text.decode_char(text, here)
+            while s.marks.spans[ix].to <= here { ix += 1 }
+            let p = s.marks.spans[ix]
+            if !p.hidden { w += s.rulers[ruler_ix(kind, p)].learn(mut v, c.c) }
+            here += c.len
+        }
+        if end > at + first.len && end <= piece.to && !piece.hidden {
+            w = wide_of(mut v, text[at..end], kind, piece)
+        }
+        if x + w > room && !space && at > from {
             let cut = if gap > from { gap } else { at }
             x = if gap > from { x - x_gap } else { 0.0 }
             s.add(from, cut, line, kind, from == start, ix_row, if from == start { inset - lead } else { inset })
@@ -198,8 +212,8 @@ fn Sheet.wrap<M>(mut s: Sheet, mut v: ui.View<M>, text: str, line: u64, start: u
             gap = cut
         }
         x += w
-        at += c.len
-        if code == 32 { gap = at; x_gap = x }
+        at = end
+        if space { gap = at; x_gap = x }
     }
     s.add(from, to, line, kind, from == start, ix_row, if from == start { inset - lead } else { inset })
 }
@@ -227,8 +241,14 @@ pub fn Sheet.row_of(s: Sheet, caret: u64) -> u64 {
 pub fn Sheet.x_of(s: Sheet, text: str, row: u64, caret: u64) -> f32 {
     let r = s.rows[row]
     let x: f32 = 0.0
+    let from = r.from
+    if s.stops.lookup(row) is .Some(stops) {
+        for (at, right) in stops.edges { if at >= caret { return x }; x = right }
+        if caret <= stops.end { return x }
+        from = stops.end
+    }
     for p in s.pieces(row) {
-        let at = p.from
+        let at = std.num.max(from, p.from)
         while at < std.num.min(caret, p.to) {
             let c = std.text.decode_char(text, at)
             x += s.rulers[ruler_ix(r.kind, p)].width(c.c)
@@ -240,6 +260,7 @@ pub fn Sheet.x_of(s: Sheet, text: str, row: u64, caret: u64) -> f32 {
 
 /// The same as it is drawn: whole pieces are measured, for letters stand closer beside some others.
 pub fn Sheet.drawn_x<M>(s: Sheet, mut v: ui.View<M>, text: str, row: u64, caret: u64) -> f32 {
+    if s.stops.contains(row) { return s.x_of(text, row, caret) }
     let x: f32 = 0.0
     for p in s.pieces(row) { if caret > p.from { x += wide_of(mut v, text[p.from..std.num.min(caret, p.to)], s.rows[row].kind, p) } }
     x
@@ -251,15 +272,31 @@ pub fn Sheet.place(s: Sheet, text: str, row: u64, x: f32) -> u64 {
     if s.place_in_block(text, row, x) is .Some(at) { return at }
     let left: f32 = 0.0
     let at = r.to
-    for p in s.pieces(row) {
-        if at < r.to { break }
-        let here = p.from
-        while here < p.to {
-            let c = std.text.decode_char(text, here)
-            let w = s.rulers[ruler_ix(r.kind, p)].width(c.c)
-            if x < left + w / 2.0 { at = here; break }
-            left += w
-            here += c.len
+    let from = r.from
+    if s.stops.lookup(row) is .Some(stops) {
+        for (here, right) in stops.edges {
+            if x < (left + right) / 2.0 { at = here; break }
+            left = right
+        }
+        from = stops.end
+    }
+    if at == r.to && from < r.to {
+        for p in s.pieces(row) {
+            if at < r.to { break }
+            let here = std.num.max(from, p.from)
+            while here < p.to {
+                let end = next_stop(text, here, p.to)
+                let right = left
+                let n = here
+                while n < end {
+                    let c = std.text.decode_char(text, n)
+                    right += s.rulers[ruler_ix(r.kind, p)].width(c.c)
+                    n += c.len
+                }
+                if x < (left + right) / 2.0 { at = here; break }
+                left = right
+                here = end
+            }
         }
     }
     // The end of a broken row belongs to the next one: stay before its last space.
