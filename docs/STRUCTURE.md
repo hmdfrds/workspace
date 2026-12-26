@@ -6,7 +6,7 @@ pkg/
   today/        the page of the day                         \
   tasks/        open boxes of all days as cards, their pages |
   wiki/         pages as a tree                              |
-  search/       one field that finds everything              |  areas: what a person sees
+  search/       one field over pages, tasks, days and tags   |  areas: what a person sees
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
