@@ -1,0 +1,205 @@
+/// What became of the settings of a file between two versions, by the value that results and not by its lines (issue #328). The rules came out of 60 changes of
+/// eight public projects, each read by hand; one of the 60 misled (docs/design/evidence/named/truth-settings.json on the branch `records`). What cannot be
+/// read for certain is left out. A value never stands there when its key or the value itself looks like a secret. One setting that a page names is read in
+/// settings.blood. Tests: values_tests.blood.
+namespace repo
+
+/// All settings of a file: the key as it is written, and its value. `at`: the place of a key in `all`, however it is written. `twice`: keys of which nobody can
+/// say which one counts.
+priv struct Values { all: Vec<(str, str)> = [], at: std.Map<str, u64> = std.Map.new<str, u64>(), twice: Vec<str> = [] }
+
+/// The keys of the settings of Spring Boot stand in files with these names. Others were not tried.
+pub fn holds_settings(path: str) -> bool {
+    let name = (std.path.file_name(path) ?? "").lower()
+    Group.of(path) != Group.Test && (name.starts_with("application") || name.starts_with("bootstrap")) && (is_yaml(name) || name.ends_with(".properties"))
+}
+
+priv fn Values.put(mut v: Values, key: str, value: str) {
+    let own = relaxed(key)
+    if v.at.contains(own) { if !v.twice.contains(own) { v.twice.push(own) }; return }
+    v.at.insert(own, v.all.len())
+    v.all.push((key.clone(), value.clone()))
+}
+
+/// None: the file is a template, is broken, or takes a part over from another place.
+priv fn values_of(file: str, text: str) -> Option<Values> {
+    // With `<<` a part is taken over from another place, so a value that does not stand there can count all the same.
+    if text.contains("{{") || text.contains("<<:") { return .None }
+    let v = Values {}
+    if !is_yaml(file.lower()) { return if all_properties(text, mut v) { .Some(v) } else { .None } }
+    let .Some(doc) = yaml_of(text) else { return .None }
+    for ix in 0..doc.doc_count() {
+        let root = doc.resolve(doc.doc_root(ix) ?? continue) ?? continue
+        // A file can hold settings that count only in one place, "[prod] server.port".
+        let own = Values {}
+        flatten(doc, root, "", mut own)
+        let label = if ix == 0 { "" } else if own.at.lookup("spring.config.activate.onprofile") is .Some(p) { "[${own.all[p].1}] " } else { "[${ix + 1}] " }
+        for (key, value) in own.all { v.put("${label}${key}", value) }
+    }
+    .Some(v)
+}
+
+priv fn flatten(doc: yaml.Doc, id: yaml.NodeId, way: str, mut all: Values) {
+    match doc.kind(id) {
+        .Scalar => all.put(way, doc.as_str(id) ?? "")
+        .Map => {
+            let key = doc.first_child(id)
+            if key is .None { all.put(way, "{}") }
+            loop {
+                let .Some(k) = key else { break }
+                let .Some(value) = doc.next_child(id, k) else { break }
+                let name = doc.as_str(k) ?? ""
+                flatten(doc, doc.resolve(value) ?? value, if way == "" { name } else { "${way}.${name}" }, mut all)
+                key = doc.next_child(id, value)
+            }
+        }
+        .Seq => {
+            let parts: Vec<str> = []
+            let one = doc.first_child(id)
+            loop {
+                let .Some(x) = one else { break }
+                let inner = Values {}
+                flatten(doc, doc.resolve(x) ?? x, "", mut inner)
+                parts.push(if inner.all.len() == 1 && inner.all[0].0 == "" { inner.all[0].1.clone() } else { "{${std.text.join(["${p.0}: ${p.1}" for p in inner.all], ", ")}}" })
+                one = doc.next_child(id, x)
+            }
+            all.put(way, "[${std.text.join(parts, ", ")}]")
+        }
+        _ => {}
+    }
+}
+
+/// `key=value`, `key: value`, `key value`; a backslash at the end takes the next line along. False: it holds several documents.
+priv fn all_properties(text: str, mut all: Values) -> bool {
+    let going = ""
+    for line in text.lines() {
+        let own = "${going}${line.trim()}"
+        if own == "#---" || own == "!---" { return false }
+        if going == "" && (own == "" || own.starts_with("#") || own.starts_with("!")) { continue }
+        if own.ends_with("\\") { going = own[0..own.len - 1].clone(); continue }
+        going = ""
+        let to = std.text.find_byte_from(own, 0, |c| c == '=' || c == ':' || c == ' ' || c == '\t') ?? own.len
+        let value = own[to..own.len].trim_start().clone()
+        if value.starts_with("=") || value.starts_with(":") { value = value[1..value.len].trim().clone() }
+        let key = own[0..to].clone()
+        all.put(key, value)
+    }
+    true
+}
+
+priv const HIDDEN: [str; 9] = ["pass", "pwd", "secret", "token", "credential", "private", "webhook", "key:", "key="]
+
+/// Neither the key nor the value may hold what nobody else should read: `api-key`, `jdbc:x://ana:pw@host`, `[{name: a, password: b}]`, `$${API_KEY:abc}`.
+/// It rather hides too much: that it was changed is said all the same.
+priv fn is_shown(key: str, value: str) -> bool {
+    let both = "${key}=${value}".lower()
+    !HIDDEN.any(|w| both.contains(w)) && !value.contains("@")
+}
+
+/// A longer value does not fit beside its key [choice].
+priv const LONG_VALUE: u64 = 60
+
+/// `files`: all of a change that could hold settings, also those without the usual name: a key that goes here and comes there has moved. `before` is empty for a
+/// new file and `text` for one that is gone: both say that by themselves. The second answer: something else changed that cannot be said for certain.
+pub fn settings_between(files: Vec<Written>) -> (Vec<Named>, bool) {
+    let all: Vec<Named> = []
+    let unread = false
+    let sides: Vec<(str, Option<Values>, Option<Values>)> = [(f.file.clone(), values_of(f.file, f.before), values_of(f.file, f.text)) for f in files]
+    for ix in 0..files.len() {
+        if !holds_settings(files[ix].file) || files[ix].before == "" || files[ix].text == "" { continue }
+        let (file, old, new) = sides[ix].clone()
+        let .Some(was) = old else { unread = true; continue }
+        let .Some(now) = new else { unread = true; continue }
+        if was.twice.len() + now.twice.len() > 0 { unread = true }
+        let said = between_values(was, now, sides, ix, mut unread)
+        for words in said { all.push(Named { file: file.clone(), words: words.clone() }) }
+    }
+    (all, unread)
+}
+
+priv fn between_values(was: Values, now: Values, sides: Vec<(str, Option<Values>, Option<Values>)>, own: u64, mut unread: bool) -> Vec<str> {
+    let all: Vec<str> = []
+    let gone = [x.clone() for x in was.all if !now.at.contains(relaxed(x.0)) && !is_doubt(was, now, relaxed(x.0))]
+    let new = [x.clone() for x in now.all if !was.at.contains(relaxed(x.0)) && !is_doubt(was, now, relaxed(x.0))]
+    // Another name for the same value: only where the name is written alike, or the value names where it comes from.
+    for g in gone.clone() {
+        let to = new.find_index(|n| n.1 == g.1 && (relaxed(n.0).replace(".", "") == relaxed(g.0).replace(".", "") || g.1.contains("$${"))) ?? continue
+        all.push("${g.0} is called ${new[to].0} now")
+        let _ = new.remove(to) ?? continue
+        gone.retain(|x| x.0 != g.0)
+    }
+    for (key, value) in now.all {
+        let k = relaxed(key)
+        let .Some(at) = was.at.lookup(k) else { continue }
+        let old = was.all[at].1.clone()
+        if old == value || is_doubt(was, now, k) { continue }
+        let (a, b) = (settled(old), settled(value))
+        // Only the place where it comes from is another one.
+        if a is .Some(x) && b is .Some(y) && x == y { unread = true; continue }
+        if !is_shown(key, old) || !is_shown(key, value) { all.push("${key} was changed (its value is not shown)"); continue }
+        if a is .Some(x) && b is .Some(y) { all.push(both_sides(key, x, y)) } else { unread = true }
+    }
+    for (key, value) in new {
+        let known = settled(value)
+        // An empty value sets nothing: `a: ${A:}` is only a place for one.
+        if known is .Some(x) && (x == "" || x == "{}") { continue }
+        if place_with(sides, own, key, value, false) is .Some(from) && place_with(sides, own, key, value, true) is .None { all.push("${key} was moved here from ${from}"); continue }
+        all.push(if known is .Some(x) && is_shown(key, value) && x.len <= LONG_VALUE { "${key} is set now: ${x}" } else { "${key} is set now" })
+    }
+    for (key, value) in gone {
+        if place_with(sides, own, key, value, true) is .Some(to) { all.push("${key} is set in ${to} now"); continue }
+        // Never "switched off": what counts then is what the program has inside.
+        let known = settled(value)
+        all.push(if known is .Some(x) && is_shown(key, value) && x.len <= LONG_VALUE && x != "" { "${key} is not set here any more (was ${x})" } else { "${key} is not set here any more" })
+    }
+    all
+}
+
+/// It stands more than once in one of the two.
+priv fn is_doubt(was: Values, now: Values, key: str) -> bool { was.twice.any(|x| x == key) || now.twice.any(|x| x == key) }
+
+/// Another file of the change that has this key with this value, after it (`now`) or before. Not one with the same name: that belongs to another service.
+priv fn place_with(sides: Vec<(str, Option<Values>, Option<Values>)>, own: u64, key: str, value: str, now: bool) -> Option<str> {
+    for ix in 0..sides.len() {
+        if ix == own { continue }
+        let (file, old, new) = sides[ix].clone()
+        if (std.path.file_name(file) ?? file) == (std.path.file_name(sides[own].0) ?? "") { continue }
+        let .Some(v) = (if now { new } else { old }) else { continue }
+        if v.at.lookup(relaxed(key)) is .Some(at) && v.all[at].1 == value { return .Some(std.path.file_name(file) ?? file) }
+    }
+    .None
+}
+
+/// "server.port: 8080 → 8081"; of a list only what came and what went, of a long address only the end that is another one.
+priv fn both_sides(key: str, old: str, new: str) -> str {
+    if is_list(old) && is_list(new) {
+        let (a, b) = (items_of(old), items_of(new))
+        let diff = ["+ ${x}" for x in b if !a.contains(x)]
+        for x in a { if !b.contains(x) { diff.push("- ${x}") } }
+        let words = std.text.join(diff, ", ")
+        return if words == "" { "${key}: another order" } else if words.len > LONG_VALUE * 2 { "${key} is another list now" } else { "${key}: ${words}" }
+    }
+    let (a, b) = if old.len > LONG_VALUE || new.len > LONG_VALUE { last_parts(old, new) } else { (old.clone(), new.clone()) }
+    if a.len > LONG_VALUE || b.len > LONG_VALUE { return "${key} has another value now" }
+    "${key}: ${if a == "" { "(empty)" } else { a }} → ${if b == "" { "(empty)" } else { b }}"
+}
+
+/// "…/release-3.4" and "…/release-3.5".
+priv fn last_parts(old: str, new: str) -> (str, str) {
+    let (a, b) = (old.split("/"), new.split("/"))
+    let k = 0u64
+    loop {
+        if k + 1 >= std.num.min(a.len(), b.len()) || a[k] != b[k] { break }
+        k += 1
+    }
+    if k == 0 { return (old.clone(), new.clone()) }
+    let (x, y): (Vec<str>, Vec<str>) = ([a[i].clone() for i in k..a.len()], [b[i].clone() for i in k..b.len()])
+    ("…/${std.text.join(x, "/")}", "…/${std.text.join(y, "/")}")
+}
+
+priv fn is_list(value: str) -> bool { value.contains(",") || value.starts_with("[") }
+
+priv fn items_of(list: str) -> Vec<str> {
+    let own = if list.starts_with("[") && list.ends_with("]") { list[1..list.len - 1].clone() } else { list.clone() }
+    [x.trim().clone() for x in own.split(",") if x.trim() != ""]
+}
