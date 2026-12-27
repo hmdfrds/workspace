@@ -1,0 +1,328 @@
+/// What a database migration does, by name: "drops the column collection_id", where the list only said "migration" (issue #177). SQL is read statement by
+/// statement, because a `DELETE` can have its `FROM` on the next line. What is not understood is never guessed: then `all` is false, and the
+/// plain word stays. changelog.blood reads the files of Liquibase with it. Tests: schema_tests.blood.
+namespace repo
+
+/// The first ones matter most: what is gone, what others still call by its old name, what is different, and what only came.
+@derive(Copy, Eq, Ord)
+pub enum Deed { DropsTable, DropsColumn, EmptiesTable, DeletesRows, RenamesTable, RenamesColumn, ChangesType, Requires, Rebuilds, ChangesRows, AddsTable, AddsColumn, AddsRows }
+
+/// `name`: the column. `to`: the new name. `at`, `end`: where its statement stands in the text.
+pub struct Step { deed: Deed, table: str, name: str = "", to: str = "", at: u64 = 0, end: u64 = 0 }
+
+/// `all`: every statement was understood.
+pub struct Steps { some: Vec<Step> = [], all: bool = true }
+
+@derive(Copy, Eq)
+priv enum PieceKind { Word, Quoted, Text, Sign, Body }
+
+/// `up`: a word in capitals, empty for all that is no word, so that nobody takes a name in quotes for one.
+/// `at`, `end`: its place; of a `Body` that of what is in it.
+priv struct Piece { kind: PieceKind, text: str, up: str = "", at: u64 = 0, end: u64 = 0 }
+
+pub fn steps_of_sql(text: str) -> Steps {
+    let s = Steps {}
+    s.read_sql(text, false, 0)
+    s.settle()
+    s
+}
+
+/// `inside`: the body of a `DO` block, where a statement also begins behind `THEN`. `place`: where `text` begins.
+fn Steps.read_sql(mut s: Steps, text: str, inside: bool, place: u64) {
+    let pieces = pieces_of(text)
+    let from = 0u64
+    // Between `CREATE PROCEDURE ... BEGIN` and its `END` stands what may be done later, or never.
+    let kept = false
+    for ix in 0..pieces.len() + 1 {
+        let ends = ix == pieces.len() || (pieces[ix].kind == PieceKind.Sign && pieces[ix].text == ";") || (inside && one_of(["THEN", "BEGIN", "LOOP", "ELSE"], pieces[ix].up))
+        if !ends { continue }
+        let x: Vec<Piece> = [pieces[n].clone() for n in from..ix]
+        from = ix + 1
+        if x.len() == 0 { continue }
+        if kept { if x[0].up == "END" && (x.len() < 2 || !one_of(["IF", "LOOP", "CASE", "WHILE", "REPEAT"], x[1].up)) { kept = false }; continue }
+        if x[0].up == "CREATE" && x.any(|p| one_of(["FUNCTION", "PROCEDURE", "TRIGGER", "EVENT"], p.up)) {
+            if !x.any(|p| p.kind == PieceKind.Body) && x.any(|p| p.up == "BEGIN") { kept = true }
+            continue
+        }
+        let before = s.some.len()
+        s.read_statement(x, place)
+        // Those in a body have their place already.
+        for n in before..s.some.len() { if s.some[n].end == 0 { s.some[n].at = place + x[0].at; s.some[n].end = place + x[x.len() - 1].end } }
+    }
+}
+
+priv fn Steps.read_statement(mut s: Steps, x: Vec<Piece>, place: u64) {
+    let at = 1u64
+    match x[0].up {
+        "DO" => { s.all = s.all && x.any(|p| p.kind == PieceKind.Body); for p in x { if p.kind == PieceKind.Body { s.read_sql(p.text, true, place + p.at) } } }
+        // Put together while it runs, or kept somewhere else.
+        "EXECUTE" | "EXEC" | "CALL" | "PREPARE" => s.all = false
+        "DROP" => {
+            if !is_at(x, at, "TABLE") { return }
+            at += 1
+            loop {
+                pass(x, mut at, ["IF", "EXISTS"])
+                let table = name_at(x, mut at)
+                if table == "" { return }
+                s.add(.DropsTable, table)
+                if !is_sign(x, at, ",") { return }
+                at += 1
+            }
+        }
+        "TRUNCATE" => { pass(x, mut at, ["TABLE", "ONLY"]); s.add(.EmptiesTable, name_at(x, mut at)) }
+        "DELETE" => { pass(x, mut at, ["FROM", "ONLY"]); s.add(.DeletesRows, name_at(x, mut at)) }
+        "UPDATE" => { pass(x, mut at, ["ONLY"]); s.add(.ChangesRows, name_at(x, mut at)) }
+        "INSERT" | "MERGE" | "REPLACE" => { pass(x, mut at, ["IGNORE", "INTO"]); s.add(.AddsRows, name_at(x, mut at)) }
+        "WITH" => for ix in 1..x.len() {
+            // What it does stands behind the last of its brackets.
+            if depth_at(x, ix) > 0 || !one_of(["DELETE", "UPDATE", "INSERT"], x[ix].up) { continue }
+            s.read_statement([x[n].clone() for n in ix..x.len()], place)
+            return
+        }
+        "RENAME" => {
+            if !is_at(x, at, "TABLE") { return }
+            at += 1
+            loop {
+                let table = name_at(x, mut at)
+                pass(x, mut at, ["TO"])
+                let to = name_at(x, mut at)
+                if table == "" || to == "" { return }
+                s.some.push(Step { deed: .RenamesTable, table, to })
+                if !is_sign(x, at, ",") { return }
+                at += 1
+            }
+        }
+        "CREATE" => {
+            let brief = x.len() > 2 && one_of(["TEMP", "TEMPORARY"], x[at].up)
+            pass(x, mut at, ["GLOBAL", "LOCAL", "UNLOGGED", "CACHED", "MEMORY", "TEMP", "TEMPORARY"])
+            if !is_at(x, at, "TABLE") { return }
+            at += 1
+            pass(x, mut at, ["IF", "NOT", "EXISTS"])
+            let table = name_at(x, mut at)
+            // A table for a while is one that goes again.
+            s.add(.AddsTable, table)
+            if brief { s.add(.DropsTable, table) }
+        }
+        "ALTER" => {
+            if !is_at(x, at, "TABLE") { return }
+            at += 1
+            pass(x, mut at, ["IF", "EXISTS", "ONLY"])
+            let table = name_at(x, mut at)
+            if table == "" { s.all = false; return }
+            let was_drop = false
+            let from = at
+            for ix in at..x.len() + 1 {
+                if ix < x.len() && !(is_sign(x, ix, ",") && depth_at(x, ix) == 0) { continue }
+                let part: Vec<Piece> = [x[n].clone() for n in from..ix]
+                from = ix + 1
+                if part.len() == 0 { continue }
+                // `DROP COLUMN a, b`
+                if was_drop && part.len() == 1 { s.some.push(Step { deed: .DropsColumn, table: table.clone(), name: part[0].text.clone() }); continue }
+                let before = s.some.len()
+                s.alter(table, part)
+                was_drop = s.some.len() > before && s.some[before].deed == Deed.DropsColumn
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Behind `ADD` and `DROP` these begin something else than a column.
+priv const NO_COLUMN: [str; 15] = ["CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "INDEX", "KEY", "CHECK", "FULLTEXT", "SPATIAL", "PARTITION", "EXCLUDE", "DEFAULT", "POLICY", "SYSTEM", "PERIOD"]
+
+/// One part of an `ALTER TABLE`.
+priv fn Steps.alter(mut s: Steps, table: str, x: Vec<Piece>) {
+    let at = 1u64
+    let named = is_at(x, at, "COLUMN")
+    if named { at += 1 }
+    if !named && at < x.len() && one_of(NO_COLUMN, x[at].up) { return }
+    match x[0].up {
+        "DROP" => { pass(x, mut at, ["IF", "EXISTS"]); for name in names_at(x, at) { s.some.push(Step { deed: .DropsColumn, table: table.clone(), name: name.clone() }) } }
+        "ADD" => { pass(x, mut at, ["IF", "NOT", "EXISTS"]); for name in names_at(x, at) { s.some.push(Step { deed: .AddsColumn, table: table.clone(), name: name.clone() }) } }
+        "ALTER" | "MODIFY" => {
+            if at < x.len() && is_sign(x, at, "(") { at += 1 }
+            pass(x, mut at, ["IF", "EXISTS"])
+            let name = name_at(x, mut at)
+            if name == "" || at >= x.len() { return }
+            if is_at(x, at, "RENAME") { at += 1; pass(x, mut at, ["TO"]); s.some.push(Step { deed: .RenamesColumn, table: table.clone(), name, to: name_at(x, mut at) }); return }
+            if is_at(x, at, "NOT") || (is_at(x, at, "SET") && is_at(x, at + 1, "NOT")) { s.some.push(Step { deed: .Requires, table: table.clone(), name }); return }
+            if one_of(["SET", "DROP", "ADD", "RESTART", "NULL", "RESET", "DEFAULT"], x[at].up) && !(is_at(x, at + 1, "DATA") && is_at(x, at + 2, "TYPE")) { return }
+            s.some.push(Step { deed: .ChangesType, table: table.clone(), name })
+        }
+        "CHANGE" => {
+            let name = name_at(x, mut at)
+            let to = name_at(x, mut at)
+            if name.lower() == to.lower() { s.some.push(Step { deed: .ChangesType, table: table.clone(), name }) } else { s.some.push(Step { deed: .RenamesColumn, table: table.clone(), name, to }) }
+        }
+        "RENAME" => {
+            if !named && (is_at(x, at, "TO") || is_at(x, at, "AS")) { at += 1; s.some.push(Step { deed: .RenamesTable, table: table.clone(), to: name_at(x, mut at) }); return }
+            let name = name_at(x, mut at)
+            if !is_at(x, at, "TO") { return }
+            at += 1
+            s.some.push(Step { deed: .RenamesColumn, table: table.clone(), name, to: name_at(x, mut at) })
+        }
+        _ => {}
+    }
+}
+
+fn Steps.add(mut s: Steps, deed: Deed, table: str) { if table == "" { s.all = false } else { s.some.push(Step { deed, table: table.clone() }) } }
+
+/// Takes away what is nothing for others: what comes and goes in the same file, and what is only written anew under its old name.
+fn Steps.settle(mut s: Steps) {
+    let all = move std.mem.replace(mut s.some, [])
+    let n = all.len()
+    for ix in 0..n {
+        let x = all[ix]
+        let made = has_step(all, 0, n, .AddsTable, x.table)
+        let out = x.clone()
+        match x.deed {
+            .DropsTable => {
+                // `DROP TABLE IF EXISTS` before a helper table, which goes again at the end.
+                let comes = false
+                let goes = false
+                for k in ix + 1..n { if same_name(all[k].table, x.table) { if all[k].deed == Deed.AddsTable { comes = true } else if comes && all[k].deed == Deed.DropsTable { goes = true } } }
+                if goes || has_step(all, 0, ix, .AddsTable, x.table) { continue }
+                if has_step(all, ix + 1, n, .AddsTable, x.table) || renamed_to(all, ix + 1, "", x.table) { out.deed = .Rebuilds }
+            }
+            .AddsTable => {
+                // `CREATE x_new`, then `RENAME x_new TO x`: the new table has the last name.
+                for k in ix + 1..n { if all[k].deed == Deed.RenamesTable && same_name(all[k].table, x.table) { out.table = all[k].to.clone() } }
+                if has_step(all, 0, n, .DropsTable, x.table) || has_step(all, 0, n, .DropsTable, out.table) { continue }
+            }
+            .RenamesTable | .EmptiesTable | .DeletesRows | .ChangesRows | .AddsRows => if made { continue }
+            .DropsColumn => {
+                if made || has_step(all, 0, ix, .AddsColumn, x.table, x.name) { continue }
+                // Another column takes its name. One that is only added again comes without the old values.
+                if renamed_to(all, ix + 1, x.table, x.name) { out.deed = .ChangesType }
+            }
+            .AddsColumn => {
+                for k in ix + 1..n { if all[k].deed == Deed.RenamesColumn && same_name(all[k].table, x.table) && same_name(all[k].name, x.name) { out.name = all[k].to.clone() } }
+                if made || has_step(all, 0, n, .DropsColumn, x.table, x.name) || has_step(all, 0, n, .DropsColumn, x.table, out.name) { continue }
+            }
+            .RenamesColumn | .ChangesType | .Requires => if made || has_step(all, 0, ix, .AddsColumn, x.table, x.name) { continue }
+            .Rebuilds => {}
+        }
+        if !s.some.any(|y| y.is_like(out)) { s.some.push(out) }
+    }
+}
+
+priv fn has_step(all: Vec<Step>, from: u64, to: u64, deed: Deed, table: str, name: str = "") -> bool {
+    for ix in from..to { if all[ix].deed == deed && same_name(all[ix].table, table) && (name == "" || same_name(all[ix].name, name)) { return true } }
+    false
+}
+
+/// A table got this name, or with `table` a column of it.
+priv fn renamed_to(all: Vec<Step>, from: u64, table: str, to: str) -> bool {
+    for ix in from..all.len() { if all[ix].deed == (if table == "" { Deed.RenamesTable } else { Deed.RenamesColumn }) && same_name(all[ix].to, to) && (table == "" || same_name(all[ix].table, table)) { return true } }
+    false
+}
+
+/// A project keeps the same migration for each database, and one writes in capitals.
+pub fn Step.is_like(a: Step, b: Step) -> bool { a.deed == b.deed && same_name(a.table, b.table) && same_name(a.name, b.name) && same_name(a.to, b.to) }
+
+priv fn same_name(a: str, b: str) -> bool { a.lower() == b.lower() }
+
+/// "drops the column loans.due". It says what stands in the file, and not what follows from it.
+pub fn Step.words(x: Step) -> str {
+    let column = "${x.table}.${x.name}"
+    match x.deed {
+        .DropsTable => "drops the table ${x.table}"
+        .DropsColumn => "drops the column ${column}"
+        .EmptiesTable => "empties the table ${x.table}"
+        .DeletesRows => "deletes rows of ${x.table}"
+        .RenamesTable => "renames the table ${x.table} to ${x.to}"
+        .RenamesColumn => "renames the column ${column} to ${x.to}"
+        .ChangesType => "changes the type of ${column}"
+        .Requires => "${column} must have a value"
+        .Rebuilds => "writes the table ${x.table} anew"
+        .ChangesRows => "changes rows of ${x.table}"
+        .AddsTable => "adds the table ${x.table}"
+        .AddsColumn => "adds the column ${column}"
+        .AddsRows => "adds rows to ${x.table}"
+    }
+}
+
+priv fn is_at(x: Vec<Piece>, at: u64, word: str) -> bool { at < x.len() && x[at].up == word }
+
+priv fn is_sign(x: Vec<Piece>, at: u64, sign: str) -> bool { at < x.len() && x[at].kind == PieceKind.Sign && x[at].text == sign }
+
+priv fn pass(x: Vec<Piece>, mut at: u64, words: [str]) { while at < x.len() && one_of(words, x[at].up) { at += 1 } }
+
+/// The last part of `schema.table`. Empty where no name stands.
+priv fn name_at(x: Vec<Piece>, mut at: u64) -> str {
+    if at >= x.len() || (x[at].kind != PieceKind.Word && x[at].kind != PieceKind.Quoted) { return "" }
+    let name = x[at].text.clone()
+    at += 1
+    while is_sign(x, at, ".") && at + 1 < x.len() { name = x[at + 1].text.clone(); at += 2 }
+    name
+}
+
+/// One name, or the first of each part in brackets: `ADD (a int, b int)`.
+priv fn names_at(x: Vec<Piece>, from: u64) -> Vec<str> {
+    let at = from
+    let all: Vec<str> = []
+    if !is_sign(x, at, "(") { let name = name_at(x, mut at); if name != "" { all.push(name) }; return all }
+    let deep = 1u64
+    let first = true
+    for ix in from + 1..x.len() {
+        if is_sign(x, ix, "(") { deep += 1 } else if is_sign(x, ix, ")") { deep -= 1; if deep == 0 { break } }
+        else if deep == 1 && is_sign(x, ix, ",") { first = true }
+        else if first { first = false; if !one_of(NO_COLUMN, x[ix].up) { all.push(x[ix].text.clone()) } }
+    }
+    all
+}
+
+/// In how many brackets this piece stands.
+priv fn depth_at(x: Vec<Piece>, ix: u64) -> u64 {
+    let deep = 0u64
+    for n in 0..ix { if is_sign(x, n, "(") { deep += 1 } else if is_sign(x, n, ")") && deep > 0 { deep -= 1 } }
+    deep
+}
+
+/// SQL in pieces, without its comments. `Body`: what stands between `$$` and `$$`.
+priv fn pieces_of(text: str) -> Vec<Piece> {
+    let all: Vec<Piece> = []
+    let b: [u8] = text
+    let at = 0u64
+    while at < b.len {
+        let c = b[at]
+        let next = if at + 1 < b.len { b[at + 1] } else { ' ' }
+        if c <= ' ' { at += 1; continue }
+        if (c == '-' && next == '-') || c == '#' { at = std.text.find_byte_in(text, at, b.len, '\n'); continue }
+        if c == '/' && next == '*' { at = (std.text.find_from(text, "*/", at + 2) ?? b.len) + 2; continue }
+        if c == '\'' || c == '"' || c == '`' || c == '[' {
+            let close = if c == '[' { ']' } else { c }
+            let end = at + 1
+            // A quote inside of the quotes is written twice.
+            while end < b.len && (b[end] != close || (close != ']' && end + 1 < b.len && b[end + 1] == close)) { end += if b[end] == close { 2 } else { 1 } }
+            end = std.num.min(end, b.len)
+            all.push(Piece { kind: if c == '\'' { .Text } else { .Quoted }, text: text[at + 1..end].clone(), at, end: std.num.min(end + 1, b.len) })
+            at = end + 1
+            continue
+        }
+        if c == '$' && (next == '$' || is_letter(next)) {
+            let end = at + 1
+            while end < b.len && is_letter(b[end]) { end += 1 }
+            if end < b.len && b[end] == '$' {
+                let mark = text[at..end + 1]
+                let close = std.text.find_from(text, mark, end + 1) ?? b.len
+                all.push(Piece { kind: .Body, text: text[end + 1..close].clone(), at: end + 1, end: std.num.min(close + mark.len, b.len) })
+                at = close + mark.len
+                continue
+            }
+        }
+        if is_letter(c) {
+            let end = at + 1
+            while end < b.len && (is_letter(b[end]) || b[end] == '$') { end += 1 }
+            all.push(Piece { kind: .Word, text: text[at..end].clone(), up: text[at..end].upper(), at, end })
+            at = end
+            continue
+        }
+        all.push(Piece { kind: .Sign, text: if c < 128 { text[at..at + 1].clone() } else { "?" }, at, end: at + 1 })
+        at += 1
+    }
+    all
+}
+
+/// Every sign beyond ASCII belongs to a name.
+priv fn is_letter(c: u8) -> bool { is_plain(c) || c >= 128 }

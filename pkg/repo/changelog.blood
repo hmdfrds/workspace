@@ -1,0 +1,85 @@
+/// The files of Liquibase, written in XML: each step has a name of its own there, and SQL can stand between them (issue #177, schema.blood).
+/// Tests: changelog_tests.blood.
+namespace repo
+
+priv struct Tag { name: str, text: str, closing: bool, alone: bool }
+
+pub fn steps_of_changelog(text: str) -> Steps {
+    let s = Steps {}
+    let at = 0u64
+    // `dropColumn` and `addColumn` name their columns in tags inside of them.
+    let (table, inside) = ("", "")
+    // What takes a step back, and what is asked before it, is not done.
+    let skip = ""
+    loop {
+        let open = std.text.find_from(text, "<", at) ?? break
+        if text[open..text.len].starts_with("<!--") { at = (std.text.find_from(text, "-->", open) ?? text.len - 3) + 3; continue }
+        let end = std.text.find_from(text, ">", open) ?? break
+        at = end + 1
+        let tag = tag_of(text[open + 1..end])
+        let before = s.some.len()
+        let done = end + 1
+        if skip != "" { if tag.closing && tag.name == skip { skip = "" }; continue }
+        if tag.closing { if tag.name == inside { inside = "" }; continue }
+        let t = tag.value("tableName")
+        match tag.name {
+            "rollback" | "preConditions" => if !tag.alone { skip = tag.name.clone() }
+            "dropTable" => s.add(.DropsTable, t)
+            "createTable" => { s.add(.AddsTable, t); inside = ""; table = "" }
+            "delete" => s.add(.DeletesRows, t)
+            "update" => s.add(.ChangesRows, t)
+            "insert" | "loadData" | "loadUpdateData" => s.add(.AddsRows, t)
+            "renameTable" => s.some.push(Step { deed: .RenamesTable, table: tag.value("oldTableName"), to: tag.value("newTableName") })
+            "renameColumn" => s.some.push(Step { deed: .RenamesColumn, table: t, name: tag.value("oldColumnName"), to: tag.value("newColumnName") })
+            "modifyDataType" => s.some.push(Step { deed: .ChangesType, table: t, name: tag.value("columnName") })
+            "addNotNullConstraint" => s.some.push(Step { deed: .Requires, table: t, name: tag.value("columnName") })
+            "dropColumn" => { let name = tag.value("columnName"); if name != "" { s.some.push(Step { deed: .DropsColumn, table: t.clone(), name }) }; if !tag.alone { table = t; inside = "dropColumn" } }
+            "addColumn" => if !tag.alone { table = t; inside = "addColumn" }
+            "column" => if inside != "" { s.some.push(Step { deed: if inside == "dropColumn" { .DropsColumn } else { .AddsColumn }, table: table.clone(), name: tag.value("name") }) }
+            "sql" => if !tag.alone {
+                let close = std.text.find_from(text, "</sql>", at) ?? std.text.find_from(text, ":sql>", at) ?? text.len
+                s.read_sql(plain_of(text[at..close].clone()), false, 0)
+                at = close
+                done = close
+            }
+            "sqlFile" | "customChange" | "createProcedure" | "mergeColumns" | "executeCommand" => s.all = false
+            _ => {}
+        }
+        for n in before..s.some.len() { s.some[n].at = open; s.some[n].end = done }
+    }
+    s.settle()
+    s
+}
+
+/// What stands between "<" and ">". The name goes without what is in front of its colon.
+priv fn tag_of(inner: str) -> Tag {
+    let closing = inner.starts_with("/")
+    let alone = inner.ends_with("/")
+    let text = inner[if closing { 1 } else { 0 }..inner.len].clone()
+    let bytes: [u8] = text
+    let end = 0u64
+    while end < bytes.len && bytes[end] > ' ' && bytes[end] != '/' { end += 1 }
+    let name = text[0..end].clone()
+    let colon = std.text.find_byte_in(name, 0, name.len, ':')
+    if colon < name.len { name = name[colon + 1..name.len].clone() }
+    Tag { name, text, closing, alone }
+}
+
+/// Of `tableName="loans"`.
+priv fn Tag.value(t: Tag, name: str) -> str {
+    let from = 0u64
+    loop {
+        let at = std.text.find_from(t.text, name, from) ?? return ""
+        from = at + name.len
+        let bytes: [u8] = t.text
+        if at == 0 || bytes[at - 1] > ' ' { continue }
+        let eq = from
+        while eq < bytes.len && (bytes[eq] <= ' ' || bytes[eq] == '=') { eq += 1 }
+        if eq >= bytes.len || (bytes[eq] != '"' && bytes[eq] != '\'') { continue }
+        let quote = if bytes[eq] == '"' { "\"" } else { "'" }
+        return t.text[eq + 1..std.text.find_from(t.text, quote, eq + 1) ?? t.text.len].clone()
+    }
+}
+
+/// SQL between two tags.
+priv fn plain_of(text: str) -> str { text.replace("<![CDATA[", "").replace("]]>", "").replace("&lt;", "<").replace("&gt;", ">").replace("&apos;", "'").replace("&quot;", "\"").replace("&amp;", "&") }
