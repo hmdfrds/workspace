@@ -68,6 +68,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `lines.json` | the lines of the page that the AI was given, and what became of them; only the program writes it |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
 | `written.json` | what the program wrote into the pages in the last minute, by check sums, so that your words stay yours when the power goes; most of the time it is not there |
+| `unsaved.json` | words that could not be saved because another program held the file; the next start saves them and takes this file away. A full disk can refuse this one too |
 | `Tasks/20261224-163012.md` | a task with a page of its own, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
 | `Pictures/…` | the pictures on all pages: `![](../Pictures/name.png)` in a line of its own |
