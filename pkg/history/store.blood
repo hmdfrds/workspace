@@ -83,8 +83,11 @@ priv fn talked(git: Git, folder: str, args: [str], input: Vec<u8>) -> str needs 
 priv fn given(cmd: std.sys.Command, input: Vec<u8>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let child = std.sys.spawn_stdin(cmd)?
     // Git stops reading when it has something to complain about. What it says comes with `close`.
-    try { child.write_all(input)? } catch { std.sys.IoError { .. } => {} }
-    std.sys.PipeChild.close(move child)?
+    let cut = try { child.write_all(input)?; Option<std.sys.IoKind>.None } catch { std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.BrokenPipe { .None } else { .Some(kind) } }
+    let out = std.sys.PipeChild.close(move child)?
+    // It never got all of it, and may not know that: one that was stopped by the end of the program would look as if it had kept everything (#428).
+    if cut is .Some(kind) { fail std.sys.io(kind, "git") }
+    out
 }
 
 /// Only a git that is not there is looked for in the Linux. One that failed has said why, and a second one would fail over the same store.
@@ -94,6 +97,7 @@ priv fn no_start(kind: std.sys.IoKind) -> str {
     match kind {
         .NotFound => "git is not installed on this computer"
         .TimedOut => "git gave no answer for a minute"
+        .Other { code } if code == std.os.EINTR => "git was stopped, for the program is closing"
         _ => "git could not be started: ${kind}"
     }
 }
@@ -117,6 +121,16 @@ fn begin(git: Git, folder: str) needs { std.sys.Fs, std.sys.Process } fails { No
     // A Linux that has its drives in another place would make the store somewhere in itself, where nobody finds it.
     let made = try { std.sys.Fs.exists("${dir}/HEAD")? } catch { std.sys.IoError { .. } => false }
     if !made { fail NoStore { why: "the git in ${git.linux} does not reach ${dir}" } }
+}
+
+/// Longer than any git of ours can run, which is stopped after a minute [choice].
+priv const DEAD: i64 = 600_000
+
+/// A git that was killed, by us or with the power, leaves its lock behind, and every git after it refuses: "the lock file may be stale". One that is so old
+/// belongs to nobody any more (#372). A lock that cannot be looked at or removed is left to git, which says why. `now`: in milliseconds.
+fn unlock(folder: str, now: i64) needs { std.sys.Fs } {
+    let lock = "${place(folder)}/${PAGES}.lock"
+    try { if std.sys.Fs.exists(lock)? && now - std.sys.Fs.stat(lock)?.modified.ns / 1_000_000 >= DEAD { std.sys.Fs.remove(lock)? } } catch { std.sys.IoError { .. } => {} }
 }
 
 /// The newest entry, or nothing in a new store.
