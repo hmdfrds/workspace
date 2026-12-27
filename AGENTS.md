@@ -4,7 +4,8 @@ Read [docs/VISION.md](docs/VISION.md) first, then the issue you are working on.
 
 - **Read [docs/STRUCTURE.md](docs/STRUCTURE.md) before you touch code.** Every area is a package with the same outside; dependencies go downwards only; no prefixes; tests stand beside the code.
 - **One branch from the newest `main` for one piece of work, one pull request, merged as soon as its tests pass.** Then the branch goes. Firda sees a new design before it is built.
-- **Every pull request and issue shows what it is about**, in its text: a picture from the program (before and after when it changes something), a drawing for an idea that is not built, a `mermaid` diagram for what has no screen. Pictures go to `docs/design/pictures/` on the branch `records`, linked with `?raw=true`.
+- **Every pull request and issue shows what it is about**, in its text: a picture from the program (before and after when it changes something), a drawing for an idea that is not built, a `mermaid` diagram for what has no screen. Pictures go to `docs/design/pictures/` in [workspace-evidence](https://github.com/hmdfrds/workspace-evidence), linked with `?raw=true`.
+- **A design changes in the same pull request as its code** (`docs/design/`). Pictures, council rounds, trials and measurements go to workspace-evidence, checked out in the ignored folder `evidence/` of the primary root.
 - **Proof, not claims.** Every claim names its file and line, its command and output, or its link with the date. Say plainly what was not checked.
 - **No attribution** in commits, pull requests, issues or comments: no "Co-Authored-By", no session links, no "generated with".
 - **Never restart or shut down WSL.** Other work runs in it. Starting it is fine ("yeah ok you can start wsl", Firda, 2026-12-24).
@@ -17,4 +18,4 @@ Read [docs/VISION.md](docs/VISION.md) first, then the issue you are working on.
 
 - Run `git worktree list --porcelain` at the start, after a restart and before finishing. Every session and helper follows the same rule. Reuse a suitable clean checkout. If isolation is needed, use only `.wt/<issue>-<name>` under the **primary** root. Never create a sibling, a separate copy in `Projects`, or a checkout in Git's private `.git/worktrees` directory.
 - Keep the [worktree guard](docs/WORKTREES.md) installed. After verifying a merge, preserve unique files including ignored evidence and check for locks and active users. Remove your clean worktree with `git worktree remove` and retire the merged branch. Never force cleanup. Report unfinished work with its exact path, issue and owner.
-- Keep `main` and `records`. Push only the named task branch. Verify its exact tip is merged and unused before deleting it locally and on GitHub. Prune stale remote-tracking references and verify the remote list.
+- Only `main` stays. Push only the named task branch. Verify its exact tip is merged and unused before deleting it locally and on GitHub. Prune stale remote-tracking references and verify the remote list.
