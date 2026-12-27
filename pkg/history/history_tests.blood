@@ -297,3 +297,130 @@ test "of a page with the line ends of Windows only the changed line is shown, an
         assert text_at(here(), s.folder, "Wiki/b.md", versions(here(), s.folder, "Wiki/b.md", hour)?[1])? == .Some(text)
     }
 }
+
+/// #388: both workers were busy, and the page of the person was found on the disk before the history had heard of it.
+test "a page that is written here while the job waits for a worker is never another program's" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        for name in ["a", "c", "d"] { write(s.folder, "Wiki/${name}.md", "one")? }
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        s.look(now + 70_000)
+        let jobs = std.mem.replace(mut s.jobs, [])
+        assert jobs.len() == 1
+        types(mut s, "Wiki/a.md", "one", "two", now + 70_100)?
+        types(mut s, "Wiki/b.md", "", "two", now + 70_100)?
+        let acts: Vec<files.Act> = []
+        files.move_to("${s.folder}/Wiki/c.md", "${s.folder}/Wiki/Deleted/c.md", mut acts)?
+        s.note(move acts, now + 70_100)
+        s.keep_marks()
+        // And one of these is really by somebody else.
+        write(s.folder, "Wiki/d.md", "theirs")?
+        for j in move jobs { let _ = s.on(do_job(move j, here(), |_| [], hour)) }
+        assert s.trouble == "" && lines(s.folder, "Wiki/b.md")? == "" && lines(s.folder, "Wiki/d.md")? == "before: one | other: theirs"
+        keeps_it(mut s, here(), now + 140_000)
+        assert s.trouble == ""
+        std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: one | you: two")
+        std.test.assert_eq_str("b", lines(s.folder, "Wiki/b.md")?, "you: two")
+        std.test.assert_eq_str("c", lines(s.folder, "Wiki/c.md")?, "before: one | you: gone")
+    }
+}
+
+/// #372: one power cut, and nothing was kept any more, for weeks.
+test "a lock that a killed git left behind goes away when it is old, and a young one is left alone" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "one")?
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        types(mut s, "Wiki/a.md", "one", "two", now + 1000)?
+        write(s.folder, "History/${PAGES}.lock", "")?
+        // Five minutes old: another window may be at it.
+        keeps_it(mut s, here(), now + 300_000)
+        assert s.trouble.starts_with("git says: ") && std.sys.Fs.exists("${s.folder}/History/${PAGES}.lock")?
+        keeps_it(mut s, here(), now + 660_000)
+        assert s.trouble == "" && lines(s.folder, "Wiki/a.md")? == "before: one | you: two"
+        assert !std.sys.Fs.exists("${s.folder}/History/${PAGES}.lock")?
+    }
+}
+
+priv fn tried(mut s: State, at: i64, trouble: str) -> str {
+    match s.on(.Kept { at, trouble: trouble.clone(), left: [], hour: "at ${at / 60_000}" }) { .Some(.Say { text }) => text.clone(), _ => "" }
+}
+
+test "a history that does not work is said once, after ten minutes, and not when it works again before that" {
+    let s = State {}
+    for minute in 1i64..10 { assert tried(mut s, minute * 60_000, "no room") == "" }
+    // It worked in between, so it begins anew.
+    assert tried(mut s, 600_000, "") == ""
+    for minute in 11i64..21 { assert tried(mut s, minute * 60_000, "no room") == "" }
+    std.test.assert_eq_str("said", tried(mut s, 21 * 60_000, "no room"), "Old versions of your pages are not kept since at 11: no room. The pages themselves are saved.")
+    for minute in 22i64..60 { assert tried(mut s, minute * 60_000, "no room") == "" }
+}
+
+test "a store that cannot be tidied up is no trouble: the change is kept, once" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "one")?
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        // Only `gc` reads this word, and stops at it.
+        let config = "${s.folder}/History/config"
+        std.sys.Fs.write(config, std.bytes.of_str("${files.held(config)? ?? ""}[gc]\n\tauto = often\n"))?
+        assert try { let _ = asked(here(), s.folder, ["gc", "--auto", "--quiet"])?; false } catch { NoStore { .. } => true }
+        let next = State { folder: s.folder.clone() }
+        types(mut next, "Wiki/a.md", "one", "two", now + 1000)?
+        keeps_it(mut next, here(), now + 70_000)
+        assert next.trouble == "" && next.done.len() == 0
+        keeps_it(mut next, here(), now + 140_000)
+        assert lines(s.folder, "Wiki/a.md")? == "before: one | you: two"
+    }
+}
+
+test "many small files are packed at the first look of a start, also when nothing is new" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        // Git counts the files in one of its 256 folders, 17, and takes that for all (builtin/gc.c, `too_many_loose_objects`).
+        let (made, n) = (0u64, 0u64)
+        while made < 3 { if files.name_of(std.bytes.of_str("${n}")).starts_with("17") { write(s.folder, "Wiki/${n}.md", "${n}")?; made += 1 }; n += 1 }
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        let config = "${s.folder}/History/config"
+        std.sys.Fs.write(config, std.bytes.of_str("${files.held(config)? ?? ""}[gc]\n\tauto = 1\n"))?
+        let packs = "${s.folder}/History/objects/pack"
+        assert std.sys.Fs.list(packs)?.len() == 0
+        // Not at every look of a program that runs.
+        keeps_it(mut s, here(), now + 70_000)
+        assert std.sys.Fs.list(packs)?.len() == 0
+        let next = State { folder: s.folder.clone() }
+        keeps_it(mut next, here(), now + 140_000)
+        assert next.trouble == "" && std.sys.Fs.list(packs)?.any(|e| e.name.ends_with(".pack"))
+    }
+}
+
+/// #428: git got nothing, and nobody was told.
+test "words that cannot be handed to git are not kept, and it is said why" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "one")?
+        keeps_it(mut s, here(), 1_000_000)
+        let more = told([Entry { path: "Wiki/a.md", now: .Some(std.bytes.of_str("two")), who: .You, at: 5 }], newest(here(), s.folder)?, 5)
+        let why = ""
+        scope {
+            std.tasks.scope_token().cancel()
+            why = try { fed(here(), s.folder, ["fast-import", "--quiet", "--done"], more)?; "" } catch { NoStore { why } => why }
+        }
+        std.test.assert_eq_str("why", why, "git was stopped, for the program is closing")
+        assert lines(s.folder, "Wiki/a.md")? == "before: one"
+    }
+}
