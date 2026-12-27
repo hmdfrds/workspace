@@ -68,24 +68,44 @@ priv fn find_door(out: Outside, host: talk.Host, near: str) -> talk.Door needs {
         let state = wsl.answer(linux, "sh", ["-c", "echo \"$${XDG_STATE_HOME:-$$HOME/.local/state}\""]) ?? fail NoAnswer { why: not_there(linux, wsl.names()) }
         wsl.Place { distro: linux.clone(), path: "${state}/opencode/service.json" }.outside()
     }
-    if door_in(file, linux) is .Some(door) {
-        let there = try { let _ = ask(door, .Get, "/api/session/active", "")?; true } catch { NoAnswer { .. } => false }
-        if there { return door }
-    }
-    if linux == "" && out.program == "" { fail NoAnswer { why: not_installed(if std.os.target() is .Windows { "Windows" } else { "" }) } }
-    // Inside a Linux the shell of the person knows where opencode is: its installer writes that into the settings of the
-    // shell, which only an interactive one reads.
-    let command = if linux != "" { wsl.command(linux, "sh", ["-c", "exec \"$$SHELL\" -lic 'opencode service start'"]) } else {
-        let own = std.sys.command(out.program)
-        own.args.push("service")
-        own.args.push("start")
-        own
-    }
-    let ran = try { std.sys.Process.run_status(command)? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started${if linux != "" { " in ${linux}" } else { ": ${out.program}" }}" } }
-    // Every shell ends with 127 when there is no such program. What it says on the way can come from anywhere in its settings.
-    if linux != "" && ran.status is std.sys.Exit.Code { code: 127 } { fail NoAnswer { why: not_installed(linux) } }
+    if standing(file, linux) is .Some(door) { return door }
+    if linux != "" { return start_in(linux, file)? }
+    if out.program == "" { fail NoAnswer { why: not_installed(if std.os.target() is .Windows { "Windows" } else { "" }) } }
+    let command = std.sys.command(out.program)
+    command.args.push("service")
+    command.args.push("start")
+    let ran = try { std.sys.Process.run_status(command)? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started: ${out.program}" } }
     if !(ran.status is std.sys.Exit.Code { code: 0 }) { fail NoAnswer { why: "opencode did not start: ${short(ran.stderr)}" } }
     door_in(file, linux) ?? fail NoAnswer { why: "opencode did not say where it is" }
+}
+
+/// A command for the shell of the person, which knows where opencode is and what its tools need: the installer writes that into the settings that only an
+/// interactive shell reads. Settings that hand over to another shell ("exec zsh", tmux) swallow the command (issue #419). Then a login shell runs it, which does
+/// not read them; the two folders are those where opencode is put by its installer. opencode's own window goes the same way
+/// (packages/desktop/plugins/wsl/runtime.js:249-273, v2.6.4).
+fn in_shell(command: str, login: bool) -> str {
+    if login { "exec \"$$SHELL\" -lc 'export PATH=\"$$HOME/.opencode/bin:$$HOME/.local/bin:$$PATH\"; ${command}'" } else { "exec \"$$SHELL\" -lic '${command}'" }
+}
+
+/// Starts it in a Linux. Only a server that answers counts: the file can be an old one, and a swallowed command ends as if all were well.
+priv fn start_in(linux: str, file: str) -> talk.Door needs { http.Client, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
+    let missing = true
+    let said = ""
+    for login in [false, true] {
+        let ran = try { std.sys.Process.run_status(wsl.command(linux, "sh", ["-c", in_shell("opencode service start", login)]))? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started in ${linux}" } }
+        if standing(file, linux) is .Some(door) { return talk.Door { login, ..door.clone() } }
+        // Every shell ends with 127 when there is no such program. What an interactive one says on the way can come from anywhere in its settings.
+        if !(ran.status is std.sys.Exit.Code { code: 127 }) { missing = false; if login { said = short(ran.stderr) } }
+    }
+    fail NoAnswer { why: if missing { not_installed(linux) } else { by_hand(linux, said) } }
+}
+
+fn by_hand(linux: str, said: str) -> str { "opencode did not start in ${linux}${if said == "" { "" } else { " (${said})" }}. Start it there yourself: opencode service start" }
+
+/// The server that the file names, when it answers.
+fn standing(file: str, linux: str) -> Option<talk.Door> needs { http.Client, std.sys.Fs } {
+    let door = door_in(file, linux) ?? return .None
+    try { let _ = ask(door, .Get, "/api/session/active", "")?; .Some(door) } catch { NoAnswer { .. } => .None }
 }
 
 /// `place`: Windows, or a Linux in it. Empty: this computer has no other place to choose.
@@ -94,7 +114,7 @@ fn not_installed(place: str) -> str { if place == "" { "opencode is not installe
 /// `all`: the Linux systems that this computer has.
 fn not_there(linux: str, all: Vec<str>) -> str { if all.contains(linux) { "${linux} could not be started" } else { "This computer has no Linux with the name ${linux} any more. Choose another place in Settings" } }
 
-priv fn door_in(file: str, linux: str) -> Option<talk.Door> needs { std.sys.Fs } {
+fn door_in(file: str, linux: str) -> Option<talk.Door> needs { std.sys.Fs } {
     try {
         let doc = std.json.Doc.parse(std.sys.Fs.read_text(file)?)?
         let url = word(doc.root(), "url")
