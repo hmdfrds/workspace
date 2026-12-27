@@ -349,6 +349,8 @@ The person asked for it with this line, word for word: export as CSV too, both r
 Fixed rules found: endpoint changed or gone (OrderController.java). They miss most things.
 ```
 
+**What changed since your message is in no commit**, and `git diff HEAD` also shows the lines that were there before. So the program writes the exact difference, the one it shows, into `.changed/<sha>.diff` in the folder of the chat and names that file (#110, 28 December 2026, `pkg/git/exact.blood`): "what was changed since 14:05 in C:/work/ui, committed or not; exactly the lines in `.changed/5d1c0e88c1a2.diff`". Files like `.env` keep only their names in it. A short path, because the chat stands in that folder on Windows and in a Linux alike.
+
 A second AI only here, because only here is there a wish to hold the work against. The line with the wish stands there only when there is one.
 
 **"Ask" on the heading:**
