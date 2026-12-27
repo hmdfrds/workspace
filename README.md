@@ -56,7 +56,8 @@ and [opencode](https://opencode.ai) for the chat.
 
 Everything is a plain file in the folder `Workspace` of your home folder (or the one named in `WORKSPACE_FOLDER`), so any
 other program may read and change it. The program reads it again every 20 seconds; when both changed the same file, it
-keeps both versions. Nothing is ever erased: what is deleted lies in a folder `Deleted`.
+keeps both versions. Nothing is ever erased: what is deleted lies in a folder `Deleted`, and
+"Deleted pages" below the wiki brings a page back, also one that the AI took away.
 
 | File | What it is |
 |---|---|
