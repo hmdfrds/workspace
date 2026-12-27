@@ -30,11 +30,16 @@ pub struct State {
     off: bool = false
     /// The page whose history is on the screen (view.blood).
     view: Option<View> = Option<View>.None
+    /// The deleted pages on the screen, and whether there are any: a worker looks when it kept something (gone.blood).
+    bin: Option<Bin> = Option<Bin>.None
+    some: bool = false
 }
 
 pub enum Msg {
     /// `left`: what could not be kept.
-    Kept { at: i64, trouble: str, left: Vec<Done> }
+    Kept { at: i64, trouble: str, left: Vec<Done>, some: Option<bool> = .None }
+    /// The deleted pages.
+    WereGone { all: Vec<Gone>, today: Option<std.time.Date>, trouble: str }
     /// The versions of a page, and the day it is; and one of them: `text` is what was different (`in_block`), `then` the page after it.
     Listed { path: str, all: Vec<Version>, today: Option<std.time.Date>, trouble: str }
     Seen { path: str, id: str, text: str, then: Option<str>, trouble: str }
@@ -53,6 +58,7 @@ pub enum Msg {
 pub enum Job {
     /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds.
     Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark> = [] }
+    Gone { folder: str, now: i64 }
     List { folder: str, path: str, now: i64 }
     Show { folder: str, path: str, version: Version }
 }
@@ -101,8 +107,10 @@ fn State.ask(mut s: State, now: i64) {
 
 /// What comes out is for the program around.
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
+    if s.bin is .Some(b) && (msg is .Choose { .. } || msg is .Step { .. } || msg is .PutBack || msg is .Close || msg is .Foot { .. }) { return s.on_bin(b.clone(), msg) }
     match move msg {
-        .Kept { at, trouble, left } => {
+        .Kept { at, trouble, left, some } => {
+            if some is .Some(x) { s.some = x }
             s.busy = false
             // Also when it did not work: the next time is in a minute, not at once.
             s.looked = at
@@ -116,7 +124,12 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
                 s.marked = true
             }
             // The history was opened while this was on its way: what came after it is kept first.
-            if s.view is .Some(w) && !w.ready && trouble == "" && s.done.len() > 0 { s.ask(at) } else { s.list(at) }
+            let waits = s.view is .Some(w) && !w.ready || s.bin is .Some(b) && !b.ready
+            if waits && trouble == "" && s.done.len() > 0 { s.ask(at) } else { s.list(at) }
+        }
+        .WereGone { all, today, trouble } => if s.bin is .Some(b) {
+            if trouble == "" { s.some = all.len() > 0 }
+            s.bin = .Some(Bin { chosen: if all.len() > 0 { all[0].path.clone() } else { "" }, all, today, ready: true, trouble: if trouble != "" { trouble } else { s.trouble.clone() } })
         }
         .Listed { path, all, today, trouble } => s.listed(path, all, today, if trouble != "" { trouble } else { s.trouble.clone() })
         .Seen { path, id, text, then, trouble } => if s.view is .Some(w) && w.path == path && w.chosen == id { s.view = .Some(View { shown: id, text, then, trouble: if trouble != "" { trouble } else { w.trouble.clone() }, ..w.clone() }) }
@@ -142,8 +155,14 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
 pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i64| -> Option<std.time.DateTime>) -> Msg needs { std.sys.Fs, std.sys.Process } {
     match move job {
         .Keep { folder, done, since, now, marks } => {
-            let trouble = try { keep(git, folder, done, since, now, marks, who)?; "" } catch { NoStore { why } => why }
-            .Kept { at: now, trouble: trouble.clone(), left: if trouble == "" { [] } else { done } }
+            let some = Option<bool>.None
+            let trouble = try { some = keep(git, folder, done, since, now, marks, who)?; "" } catch { NoStore { why } => why }
+            .Kept { at: now, trouble: trouble.clone(), some, left: if trouble == "" { [] } else { done } }
+        }
+        .Gone { folder, now } => {
+            let trouble = ""
+            let all = try { gone(git, folder, local)? } catch { NoStore { why } => { trouble = why; [] } }
+            .WereGone { all, today: match local(now / 1000) { .Some(t) => .Some(t.date), .None => .None }, trouble }
         }
         .List { folder, path, now } => {
             let trouble = ""
@@ -160,12 +179,13 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
 /// Asked for so much earlier than the change itself, for a step begins before it writes [choice].
 priv const BEFORE: i64 = 600_000
 
-priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark>, who: |i64| -> Vec<talk.Wrote>) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+/// Keeps what is new. Says whether there are deleted pages, when that can be another answer than the last time.
+priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark>, who: |i64| -> Vec<talk.Wrote>) -> Option<bool> needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     let disk = pages(folder)?
     begin(git, folder)?
     let tip = newest(git, folder)?
     let all = plan(held(git, folder, tip)?, done, disk, tip == "", now, marks)
-    if all.len() == 0 { return }
+    if all.len() == 0 { return if since == 0 { .Some(lost(git, folder)?.len() > 0) } else { .None } }
     let theirs = [e.written ?? (if since > 0 { since } else { e.at }) for e in all if e.who == Who.Other]
     if theirs.len() > 0 {
         let from = theirs[0]
@@ -176,6 +196,7 @@ priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks
     fed(git, folder, ["fast-import", "--quiet", "--done"], told(all, tip, now))?
     // Packs the many small files of the store when there are too many of them; mostly it finds nothing to do (14 ms, 2026-12-25).
     if since == 0 { let _ = asked(git, folder, ["gc", "--auto", "--quiet"])? }
+    .Some(lost(git, folder)?.len() > 0)
 }
 
 /// All pages on the disk. When one cannot be read nothing is kept this time, or it would look as if it was gone.
