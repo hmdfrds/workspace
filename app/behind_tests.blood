@@ -110,3 +110,49 @@ test "work for git, for the AI and for files waits in three lines (#319)" {
     assert Job.Wiki(read).queue() == Queue.Files && Job.Open { what: "" }.queue() == Queue.Files
     assert Job.Repo(.Check { folder: "" }).queue() == Queue.Git && Job.Repo(.Marks { round: 1, folders: [], left_out: [] }).queue() == Queue.Ai
 }
+
+/// #428: the workers were told to stop, and the last words were handed to git in the same scope, in which it gets none.
+test "the last words are kept when the window is closed, also when a worker had them and could not" {
+    provide { std.sys.Host, desktop.Shell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let d = window("")
+        d.s.history = history.State { folder: folder.clone() }
+        let acts: Vec<files.Act> = []
+        std.sys.Fs.make_dir_all("${folder}/Wiki")?
+        let _ = files.write("${folder}/Wiki/a.md", "", "mine", mut acts)?
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        d.s.history.note(move acts, now - 100_000)
+        d.s.history.look(now)
+        let jobs = std.sync.Channel.new<Job>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let sink = told.sink()
+        for job in move std.mem.replace(mut d.s.history.jobs, []) { let _ = jobs.try_send(.History { job: move job, door: .None, chat: "" }) }
+        assert d.s.history.done.len() == 0
+        scope {
+            std.tasks.scope_token().cancel()
+            let one = fork { work_behind(jobs, around, sink) }
+            std.sync.Channel.close(jobs)
+            std.tasks.Task.join_ok(move one)
+        }
+        d.s.keep_rest(told, around.env)
+        // Nobody of ours is there any more, and somebody else goes on.
+        std.sys.Fs.write("${folder}/Wiki/a.md", std.bytes.of_str("theirs"))?
+        let next = history.State { folder: folder.clone() }
+        next.look(now + 100_000)
+        for job in move std.mem.replace(mut next.jobs, []) { let _ = next.on(of_history(move job, .None, "", history.Git { env: around.env.clone() })) }
+        let who = match of_history(.List { folder: folder.clone(), path: "Wiki/a.md", now }, .None, "", history.Git { env: around.env.clone() }) { .Listed { all, .. } => [v.who for v in all], _ => [] }
+        assert who == [history.Who.Other, history.Who.You]
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move told)
+    }
+}
+
+test "that old versions are not kept is said in the window (#372)" {
+    let d = window("")
+    for at in [60_000, 660_000] { d.send(.History(.Kept { at, trouble: "git is not installed on this computer", left: [], hour: "14:20" })) }
+    assert d.words().contains("Old versions of your pages are not kept since 14:20: git is not installed on this computer")
+}

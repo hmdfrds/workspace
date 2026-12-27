@@ -23,8 +23,11 @@ pub struct State {
     looked: i64 = 0
     /// A worker is at it. Only one at a time, for they would write the same.
     busy: bool = false
-    /// Why nothing was kept the last time.
+    /// Why nothing was kept the last time; since when that is so, in milliseconds and as the hour, or 0; and whether it was said (`failed`).
     trouble: str = ""
+    since: i64 = 0
+    hour: str = ""
+    told: bool = false
     jobs: Vec<Job> = []
     /// Nothing is kept: for a picture, which must change nothing on the disk.
     off: bool = false
@@ -36,8 +39,8 @@ pub struct State {
 }
 
 pub enum Msg {
-    /// `left`: what could not be kept.
-    Kept { at: i64, trouble: str, left: Vec<Done>, some: Option<bool> = .None }
+    /// `left`: what could not be kept. `hour`: `at` as the clock shows it where the person is.
+    Kept { at: i64, trouble: str, left: Vec<Done>, some: Option<bool> = .None, hour: str = "" }
     /// The deleted pages.
     WereGone { all: Vec<Gone>, today: Option<std.time.Date>, trouble: str }
     /// The versions of a page, and the day it is; and one of them: `text` is what was different (`in_block`), `then` the page after it.
@@ -65,6 +68,9 @@ pub enum Job {
 
 /// So long nobody may have changed anything here, and so often all pages are looked at [choice]: a version for each thought, not for each word.
 priv const QUIET: i64 = 60_000
+
+/// So long it may fail before it is said [choice]: a git of another window, or one that hangs once, is over by then.
+priv const PATIENCE: i64 = 600_000
 
 /// Takes over what the program did to its files. `seen`: the pages in which nothing is news for the person after that.
 pub fn State.note(mut s: State, move acts: Vec<files.Act>, now: i64, seen: Vec<str> = []) {
@@ -105,11 +111,21 @@ fn State.ask(mut s: State, now: i64) {
     s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now, marks: s.found.clone() })
 }
 
+/// Hears whether the last try worked. When none did for some time the person is told, once for each start: else only somebody who opens a history
+/// would ever know that weeks of old versions are missing (#372).
+fn State.failed(mut s: State, at: i64, hour: str) -> Option<Out> {
+    if s.trouble == "" { s.since = 0; return .None }
+    if s.since == 0 { s.since = at; s.hour = hour.clone() }
+    if s.told || at - s.since < PATIENCE { return .None }
+    s.told = true
+    .Some(.Say { text: "Old versions of your pages are not kept since ${s.hour}: ${s.trouble}. The pages themselves are saved." })
+}
+
 /// What comes out is for the program around.
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     if s.bin is .Some(b) && (msg is .Choose { .. } || msg is .Step { .. } || msg is .PutBack || msg is .Close || msg is .Foot { .. }) { return s.on_bin(b.clone(), msg) }
     match move msg {
-        .Kept { at, trouble, left, some } => {
+        .Kept { at, trouble, left, some, hour } => {
             if some is .Some(x) { s.some = x }
             s.busy = false
             // Also when it did not work: the next time is in a minute, not at once.
@@ -126,6 +142,7 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
             // The history was opened while this was on its way: what came after it is kept first.
             let waits = s.view is .Some(w) && !w.ready || s.bin is .Some(b) && !b.ready
             if waits && trouble == "" && s.done.len() > 0 { s.ask(at) } else { s.list(at) }
+            return s.failed(at, hour)
         }
         .WereGone { all, today, trouble } => if s.bin is .Some(b) {
             if trouble == "" { s.some = all.len() > 0 }
@@ -157,7 +174,8 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
         .Keep { folder, done, since, now, marks } => {
             let some = Option<bool>.None
             let trouble = try { some = keep(git, folder, done, since, now, marks, who)?; "" } catch { NoStore { why } => why }
-            .Kept { at: now, trouble: trouble.clone(), some, left: if trouble == "" { [] } else { done } }
+            let hour = match local(now / 1000) { .Some(t) => on_clock(t), .None => "" }
+            .Kept { at: now, trouble: trouble.clone(), some, left: if trouble == "" { [] } else { done }, hour }
         }
         .Gone { folder, now } => {
             let trouble = ""
@@ -179,13 +197,19 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
 /// Asked for so much earlier than the change itself, for a step begins before it writes [choice].
 priv const BEFORE: i64 = 600_000
 
-/// Keeps what is new. Says whether there are deleted pages, when that can be another answer than the last time.
+/// Keeps what is new. Says whether there are deleted pages, when that can be another answer than the last time. A failure is only one of the keeping:
+/// what comes behind it must not have the same changes handed in again, for the store has them already and would hold them for somebody else's (#372).
 priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark>, who: |i64| -> Vec<talk.Wrote>) -> Option<bool> needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     let disk = pages(folder)?
+    // After the pages, so that none of them is newer than this list.
+    let fresh = [m for m in files.marks_in(folder) if !marks.any(|o| o.path == m.path && o.was == m.was && o.now == m.now)]
     begin(git, folder)?
+    unlock(folder, now)
     let tip = newest(git, folder)?
-    let all = plan(held(git, folder, tip)?, done, disk, tip == "", now, marks)
-    if all.len() == 0 { return if since == 0 { .Some(lost(git, folder)?.len() > 0) } else { .None } }
+    let all = plan(held(git, folder, tip)?, done, disk, tip == "", now, marks, fresh)
+    // Packs the many small files of the store when there are too many of them, once for each start; mostly it finds nothing to do (14 ms, 2026-12-25).
+    if since == 0 { let _ = try { asked(git, folder, ["gc", "--auto", "--quiet"])? } catch { NoStore { .. } => [] } }
+    if all.len() == 0 { return if since == 0 { any_lost(git, folder) } else { .None } }
     let theirs = [e.written ?? (if since > 0 { since } else { e.at }) for e in all if e.who == Who.Other]
     if theirs.len() > 0 {
         let from = theirs[0]
@@ -194,10 +218,11 @@ priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks
         for ix in 0..all.len() { if all[ix].who == Who.Other && by_ai(steps, all[ix].path, all[ix].written, all[ix].now is .None) { all[ix].who = .Ai } }
     }
     fed(git, folder, ["fast-import", "--quiet", "--done"], told(all, tip, now))?
-    // Packs the many small files of the store when there are too many of them; mostly it finds nothing to do (14 ms, 2026-12-25).
-    if since == 0 { let _ = asked(git, folder, ["gc", "--auto", "--quiet"])? }
-    .Some(lost(git, folder)?.len() > 0)
+    any_lost(git, folder)
 }
+
+/// Whether there are deleted pages, or nothing when nobody can say it now.
+priv fn any_lost(git: Git, folder: str) -> Option<bool> needs { std.sys.Process } { try { .Some(lost(git, folder)?.len() > 0) } catch { NoStore { .. } => .None } }
 
 /// All pages on the disk. When one cannot be read nothing is kept this time, or it would look as if it was gone.
 priv fn pages(folder: str) -> Vec<Found> needs { std.sys.Fs } fails { NoStore } {
