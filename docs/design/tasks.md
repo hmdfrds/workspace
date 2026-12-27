@@ -63,7 +63,7 @@ The box to tick is always drawn, not only under the mouse as first planned: a ca
 - The word is "for 25 December", also when that day is over. No "late", no red, no count.
 - A task whose date has not come stands last among the cards, the nearest date first.
 
-**One case with two homes.** "Make a page" and the AI both make a file with the words of a line. A file stands for the boxes with its words on its own day and before. They get "in Tasks" behind them and no card, and what becomes of such a line at the AI counts for its page. A box with the same words written later is a new wish: "run the tests" of next week is not hidden by the one of today. The day of a file is in its name; a file with another name stands for all days.
+**One case with two homes.** "Make a page" and the AI both make a file with the words of a line. A file stands for the boxes with its words on its own day and before. They get "in Tasks" behind them, or "done" and "done (AI)" when the file is ticked (#404), and no card, and what becomes of such a line at the AI counts for its page. A box with the same words written later is a new wish: "run the tests" of next week is not hidden by the one of today. The day of a file is in its name; a file with another name stands for all days.
 
 The date is no part of these words: a box and a page with the same words and different dates are still one task. A date typed behind a box that has a page brings the page back, and `x` takes it from both.
 

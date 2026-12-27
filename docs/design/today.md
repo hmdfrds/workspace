@@ -195,7 +195,7 @@ Rows come, go and move only while the mouse is not over the menu.
 - Below today stand the earlier days you wrote on, the newest first. Days without a word are not there. The bar with the arrows and the large weekday go.
 - Only the day with the caret is an editor. The others are drawn as text, and only those in sight. A click saves the first and puts the caret into the other. Selecting, Ctrl+A and undo end at the border of a day. Arrow down at the end of a day goes to the next one. Boxes can be ticked in every day, and the caret stays where it is. "Today" in the menu goes to the page of today, Esc back to the caret. Where one is, is kept as the day at the upper edge of the window, so nothing moves when days above it are read or change. Why: the whole page is broken into rows for every picture, 0.9 ms for 1,000 lines and 8.2 ms for 10,000 (`pkg/editor/sheet.blood:2`), and the editor holds one text (`pkg/editor/editor.blood`, `State`).
 - The program and the AI add nothing to the text.
-- A line shows its word as long as the day and the words are those that were sent. A changed line is a new line. The sent words stay the wish. The comparison is the one that finds "in Tasks" today (`pkg/editor/editor.blood:211`).
+- A line shows its word as long as the day and the words are those that were sent. A date is not one of the words, so a line that gets one, or another one, stays the same (#404). A line that was changed in any other way is a new line. The sent words stay the wish. The comparison is the one that finds "in Tasks" today (`pkg/editor/editor.blood:211`).
 - "in Tasks" now stands behind a plain line too, when a task with a page has its words. So the tasks the AI made from your page show at once.
 - A box is a task: it stands in Tasks until it is ticked, here or there ([tasks.md](tasks.md)). "Make a page" behind it, where "Add to Tasks" stood, gives it a page of its own.
 
@@ -321,7 +321,7 @@ Count in the same week: how often a row was opened; how many rows stood there at
 - A pushed branch has no dot: at work it waits for a colleague.
 - Gone: your boxes in the menu, the second entry with its own "Must read" and map, the 300 points, the automatic check message, the plugin, git's trace log, the shared file, fetching, the waiting queue after a limit, merging alone, pushing without a yes, the caret that jumps, the manual on the empty page, the false "Must read: new endpoint".
 - "Never from an AI's opinion" is no longer said. The entry says "Commits of the helpers the AI started for this line". One order can name several lines.
-- "Ctrl+Enter again" is gone. A changed line is a new line.
+- "Ctrl+Enter again" is gone. A changed line is a new line, unless only its date changed (#404).
 
 **Refused:**
 - *"Opened is settled" must go for every word.* Not for "answered". Reading is the whole move there, and an `x` after each answer would be a second confirming.
