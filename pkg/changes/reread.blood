@@ -1,0 +1,106 @@
+/// Who opens a branch again is told what is new since the time before: one row above the change, and a click shows only that. The whole change stays
+/// below it, so nothing is ever hidden. git finds it (pkg/git/reread.blood). The decision: issue #201. Tests: reread_tests.blood.
+namespace changes
+
+/// Where a branch stood when it was opened last (`to`), and the time before it had moved (`from`, empty for the first time). As long as it does not
+/// move, opening it again changes nothing, so the row is not lost by a click too many.
+@derive(Eq)
+pub struct Visit { from: str = "", from_at: i64 = 0, to: str, to_at: i64 }
+
+/// What the row says. `when`: that of the visit it is compared with.
+pub struct Later { from: str, when: Option<repo.Moment>, what: repo.Reread }
+
+/// In the settings: "<from> <when> <to> <when>", with "-" for none.
+fn Visit.text(v: Visit) -> str { "${if v.from == "" { "-" } else { v.from.clone() }} ${v.from_at} ${v.to} ${v.to_at}" }
+
+/// Somebody can have written something else there.
+fn visit_of(text: str) -> Option<Visit> {
+    let words = [w.clone() for w in std.text.split_whitespace(text)]
+    if words.len() != 4 { return .None }
+    let from_at = std.num.parse_u64(words[1]) ?? return .None
+    let to_at = std.num.parse_u64(words[3]) ?? return .None
+    .Some(Visit { from: if words[0] == "-" { "" } else { words[0].clone() }, from_at: from_at.to_i64(), to: words[2].clone(), to_at: to_at.to_i64() })
+}
+
+/// A branch has no space in its name (git-check-ref-format(1)), so the last one ends the project.
+priv fn visit_key(store: str, branch: str) -> str { "${store} ${branch}" }
+
+pub fn State.know_visits(mut s: State, visits: std.Map<str, str>) { s.visits = copy_of(visits) }
+
+priv fn State.store_of(s: State, path: str) -> str { for t in s.trees { if t.path == path { return t.store.clone() } } ; "" }
+
+/// Asked for each opened branch. The first time only the clock is missing, which git's side has.
+fn State.ask_reread(mut s: State, p: Part) {
+    if !p.is_branch() { return }
+    let store = s.store_of(p.path)
+    if store == "" { return }
+    let was = visit_of(s.visits.lookup(visit_key(store, p.entry.branch)) ?? "")
+    let (from, at) = match was { .None => ("", 0i64), .Some(v) => if v.to != p.entry.sha { (v.to.clone(), v.to_at) } else if v.from == "" { return } else { (v.from.clone(), v.from_at) } }
+    s.jobs.push(.Reread { path: p.path.clone(), branch: p.entry.branch.clone(), sha: p.entry.sha.clone(), against: p.against.clone(), from, at })
+}
+
+/// Not a merge with lines of its own, and nothing that lies only in here.
+priv fn Part.is_branch(p: Part) -> bool { p.against != "" && p.against != repo.BY_HAND && p.entry.open && !p.entry.draft && p.entry.branch != "" }
+
+/// Shows it, and keeps that the branch was opened as it is now.
+fn State.take_reread(mut s: State, path: str, branch: str, sha: str, from: str, now: i64, when: Option<repo.Moment>, what: Option<repo.Reread>) -> Option<Out> {
+    if what is .Some(x) && s.opened.find_index(|p| p.path == path && p.entry.sha == sha && p.is_branch()) is .Some(ix) {
+        let before = end_of_layout(s.layout(s.wide))
+        s.opened[ix].later = .Some(Later { from: from.clone(), when, what: x.clone() })
+        let all = s.layout(s.wide)
+        // It comes above the rest, which stays where it is for whoever has scrolled on.
+        if all.find_index(|l| l.line is .Reread { part } && part == ix || l.line is .Still { part } && part == ix) is .Some(at) && s.down > all[at].y { s.down += end_of_layout(all) - before }
+    }
+    let store = s.store_of(path)
+    if store == "" { return .None }
+    let key = visit_key(store, branch)
+    let was = visit_of(s.visits.lookup(key) ?? "")
+    if was is .Some(v) && v.to == sha { return .None }
+    s.drop_visits(store)
+    s.visits.insert(key, match was { .Some(v) => Visit { from: v.to.clone(), from_at: v.to_at, to: sha.clone(), to_at: now }, .None => Visit { to: sha.clone(), to_at: now } }.text())
+    .Some(.Visits(copy_of(s.visits)))
+}
+
+priv fn end_of_layout(all: Vec<Placed>) -> f32 { if all.len() == 0 { 0.0 } else { all[all.len() - 1].y + all[all.len() - 1].h } }
+
+/// Of branches that are gone or have landed nothing is kept.
+priv fn State.drop_visits(mut s: State, store: str) {
+    let there: Vec<str> = []
+    for t in s.trees { if t.store == store { for o in t.open { for n in o.names { there.push(visit_key(store, n)) } }; for o in t.asleep { for n in o.names { there.push(visit_key(store, n)) } } } }
+    for key in s.visits.keys() { if key.starts_with("${store} ") && !key[store.len + 1..key.len].contains(" ") && !there.contains(key) { let _ = s.visits.remove(key) } }
+}
+
+/// Above everything else, for whoever comes back reads this first. `Reread` can be opened, `Still` only says something.
+priv fn put_reread(mut all: Vec<Placed>, mut y: f32, c: State, wide: u64) {
+    for part in 0..c.opened.len() {
+        let .Some(x) = c.opened[part].later else { continue }
+        put(mut all, mut y, if x.what is .Piece { .. } { .Reread { part } } else { .Still { part } }, if wide < ONE_ROW { 44.0 } else { 32.0 })
+    }
+    if all.len() > 0 { put(mut all, mut y, .Space, 8.0) }
+}
+
+priv fn draw_reread(mut v: ui.View<Msg>, c: State, part: u64, ix: u64, high: f32, wide: u64, base: ui.Style) needs { look.Theme } {
+    let .Some(x) = c.opened[part].later else { return }
+    let when = when_of(x.when, c.now)
+    // Above all parts it does not say by itself which one it is about.
+    let name = if c.opened.len() > 1 { c.opened[part].name.clone() } else { "" }
+    let front = if name == "" { "" } else { "${name}: " }
+    match x.what {
+        .Nothing => step(mut v, ix, high, wide, base, .None, "Nothing new since you read it", look.soft(), when, name)
+        .Unclear => step(mut v, ix, high, wide, base, .None, "Changed since you read it", look.ink(), when, "${front}what is new cannot be told apart")
+        .Piece { sha: _, files, plus, minus, must } => step(mut v, ix, high, wide, base, .Some(.Reread { part }), "New since you read it", look.accent(), when, "${front}${repo.count(files, "file")} +${plus} −${minus}${if must { ", must read" } else { "" }}")
+    }
+}
+
+/// Only what is new, as a change inside of this one, so that the way back leads to the whole.
+fn State.open_reread(mut s: State, part: u64) {
+    if part >= s.opened.len() { return }
+    let p = s.opened[part].clone()
+    let .Some(x) = p.later else { return }
+    let .Piece { sha, files: _, plus: _, minus: _, must: _ } = x.what else { return }
+    let entry = repo.Entry { sha: sha.clone(), title: "New since ${when_of(x.when, s.now)}", at: p.entry.at, when: p.entry.when, branch: p.entry.branch.clone(), open: true, draft: true }
+    s.go_inside(Part { listed: true, entry, name: p.name.clone(), path: p.path.clone(), piece: .Some((x.from.clone(), p.entry.sha.clone())) }, .Reread { part })
+}
+
+/// For the AI, which cannot see the commit that lies outside of the project.
+fn piece_words(branch: str, path: str, ends: (str, str)) -> str { "- what is new on the branch ${branch} in ${path}: from commit ${twelve(ends.0)} to ${twelve(ends.1)}, without what its line brought meanwhile" }
