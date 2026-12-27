@@ -1,0 +1,97 @@
+/// What a controller or a Feign client has from the classes and interfaces that it stands on (issue #113). Spring looks for a mapping in all that
+/// a class extends and implements and takes the first one, for the method and for the class (`SearchStrategy.TYPE_HIERARCHY`,
+/// RequestMappingHandlerMapping.java:257 in Spring 7.1.1). Those that lie in the project are found by their names and read. Of 538 controllers of
+/// six open servers none has an endpoint from a class of its own project, and seven have theirs from an interface that is generated while it is
+/// built (2026-12-28). So what lies outside of the project matters most, and callers.blood decides what is said then. Tests: above_tests.blood.
+namespace calls
+
+/// A name behind `extends` or `implements` whose type is not in the project, or twice. `open`: endpoints are likely there: it is an interface, which
+/// may be generated (OpenAPI), or a class that is made for several kinds of things (`extends CrudController<Shop>`). Any other class mostly helps
+/// with errors and rights.
+pub struct Above { file: u64 = 0, name: str, open: bool = false }
+
+/// `at`: in which files of the code a type of this name stands. `lent`: the types that a controller or a client stands on.
+struct Kin { at: std.Map<str, Vec<u64>> = std.Map.new<str, Vec<u64>>(), lent: std.Map<str, bool> = std.Map.new<str, bool>() }
+
+fn is_server(t: repo.JavaType) -> bool { t.notes.any(|n| n.name == "RestController" || n.name == "Controller") }
+
+fn is_client(t: repo.JavaType) -> bool { t.notes.any(|n| n.name == "FeignClient") }
+
+fn kin_of(code: Code) -> Kin {
+    let k = Kin {}
+    for ix in 0..code.java.len() {
+        if !counts(code.java[ix].0) { continue }
+        for t in code.java[ix].1.types {
+            let all = k.at.remove(t.name) ?? []
+            if !all.contains(ix) { all.push(ix) }
+            k.at.insert(t.name.clone(), all)
+        }
+    }
+    for j in code.java { for t in j.1.types { if is_server(t) || is_client(t) { for a in ancestors(code, k, t.over).0 { k.lent.insert(a.1.clone(), true) } } } }
+    k
+}
+
+/// So many steps upwards are looked for [choice]; most have one.
+priv const STEPS_UP: u64 = 5
+
+/// Reads the types that the controllers and clients of the code stand on, as the commit `at` has them. Most have no mapping, so nothing else has read
+/// them. One search of git takes 0.2 s in Artemis.
+fn Code.read_above(mut c: Code, env: Vec<str>, path: str, at: str) needs { std.sys.Process } fails { repo.Error } {
+    let asked: Vec<str> = []
+    for _ in 0..STEPS_UP {
+        let k = kin_of(c)
+        let names: Vec<str> = []
+        for j in c.java { for t in j.1.types { if is_server(t) || is_client(t) { for a in ancestors(c, k, t.over).1 { if !asked.contains(a.name) { asked.push(a.name.clone()); names.push(a.name.clone()) } } } } }
+        if names.len() == 0 { return }
+        let found = searched(env, path, at, ["(class|interface) +(${std.text.join(names, "|")})([^A-Za-z0-9_]|$$)"], [], [".java"])?
+        let files = Files {}
+        let here = 0u64
+        while here < found.len { let (name, _) = next_line(found, mut here); if counts(name) && !c.java.any(|j| j.0 == name) { let _ = files.add(name) } }
+        for j in move whole_files(env, path, at, files.names)? { c.java.push(move j) }
+    }
+}
+
+/// The types that one stands on, the nearest first, each with its file in the code; and those that nobody read. Two of one name are not told apart, so
+/// neither counts as read.
+fn ancestors(code: Code, k: Kin, over: str) -> (Vec<(u64, str)>, Vec<Above>) {
+    let found: Vec<(u64, str)> = []
+    let unread: Vec<Above> = []
+    let todo = names_over(over)
+    let next = 0u64
+    while next < todo.len() {
+        let a = todo[next].clone()
+        next += 1
+        let files = k.at.lookup(a.name) ?? []
+        if files.len() != 1 { unread.push(Above { name: a.name.clone(), open: a.open || files.len() > 1 }); continue }
+        found.push((files[0], a.name.clone()))
+        for t in code.java[files[0]].1.types { if t.name == a.name { for b in names_over(t.over) { if !todo.any(|x| x.name == b.name) { todo.push(b.clone()) } } } }
+    }
+    (found, unread)
+}
+
+/// `Crud` and `SetApi` of "extends base.Crud<Shop, Id> implements SetApi".
+priv fn names_over(over: str) -> Vec<Above> {
+    let all: Vec<Above> = []
+    let (from, deep, brings) = (0u64, 0u64, false)
+    for ix in 0..over.len + 1 {
+        let c: u8 = if ix < over.len { over.byte(ix) } else { ' ' }
+        if deep == 0 && is_word(c) { continue }
+        if deep == 0 && ix > from {
+            let word = over[from..ix].clone()
+            if word == "extends" { brings = false } else if word == "implements" { brings = true } else { all.push(Above { name: word[(std.text.rfind(word, ".") ?? 0)..word.len].clone().replace(".", ""), open: brings || c == '<' }) }
+        }
+        if c == '<' { deep += 1 }
+        if c == '>' && deep > 0 { deep -= 1 }
+        from = ix + 1
+    }
+    all
+}
+
+priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' }
+
+/// Whether a class may have left an endpoint to a type above it: a method lost its mapping and is still there, or it said `@Override` and is away.
+fn left_above(old: repo.Java, new: repo.Java) -> bool {
+    old.methods.any(|m| is_mapped(m) && !new.methods.any(|n| n.name == m.name && is_mapped(n)) && (m.notes.any(|n| n.name == "Override") || new.methods.any(|n| n.name == m.name)))
+}
+
+fn is_mapped(m: repo.Method) -> bool { m.notes.any(|n| n.name.ends_with("Mapping")) }
