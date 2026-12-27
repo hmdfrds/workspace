@@ -25,14 +25,16 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
             // What was typed until now belongs to it.
             .Gone { path } => { s.keep_all(); s.gather_acts(); s.history.open_gone(std.sys.Clock.wall().ns / 1_000_000, path) }
             .History { path, title } => { s.keep_all(); s.gather_acts(); s.history.open(path, title, std.sys.Clock.wall().ns / 1_000_000) }
-            .Copy { text } => { let _ = ui.engine.host_clipboard_write(window, text) }
+            .Copy { text, what } => { let said = put_words(window, text, what); if what != "" || said == NOT_COPIED { s.note = said } }
             .Paste { chat } => {
-                let text = ui.engine.host_clipboard_read(window) ?? ""
-                if text != "" || !chat && s.place == Place.Agents { s.paste(chat, text) } else { s.paste_held(desktop.held(), chat) }
+                match take_words(window) {
+                    .Some(text) => if text != "" || !chat && s.place == Place.Agents { s.paste(chat, text) } else { match take_held() { .Some(all) => s.paste_held(all, chat), .None => s.note = NOT_READ } }
+                    .None => s.note = NOT_READ
+                }
             }
-            .Secret => s.chat.secret(ui.engine.host_clipboard_read(window) ?? "")
-            .CopySecret { name } => s.note = try { let _ = ui.engine.host_clipboard_write(window, vault.value(s.folder, name)?); "${COPIED}${name}" } catch { vault.NotKept { why } => why }
-            .Fill { name } => s.secrets.fill(name, ui.engine.host_clipboard_read(window) ?? "")
+            .Secret => match take_words(window) { .Some(text) => s.chat.secret(text), .None => s.note = NOT_READ }
+            .CopySecret { name } => s.note = try { put_words(window, vault.value(s.folder, name)?, name) } catch { vault.NotKept { why } => why }
+            .Fill { name } => match take_words(window) { .Some(text) => s.secrets.fill(name, text), .None => s.note = NOT_READ }
             // The notes are changed, so what was typed has to be in them, and they are read again at once.
             .Move(old) => { s.keep_all(); s.secrets.move_old(old); s.look() }
             // The files are changed, so what was typed has to be in them.
@@ -43,17 +45,18 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
             .Connect => try { s.join_chat(opencode.set_up(s.folder, papers(s.command))?) } catch { opencode.NotSetUp { why } => s.chat.not_joined(why) }
             // Only when it could not be kept (`State.seal`): the AI gets no password.
             .Say { text, .. } if markdown.value_in(text) is .Some(_) => { s.chat.take_back(text); s.note = "Not sent, for a password stands in it. ${s.unkept}" }
-            .Say { text, line } => {
-                let id = opencode.new_id("msg")
+            .Say { text, line, given } => {
+                let id = s.chat.id_of(text) ?? opencode.new_id("msg")
                 if line != 0 {
                     s.sent.told(line, id)
                     if !s.warned && !knows_lines(s.folder) { s.warned = true; s.note = "You changed ${LEAD}, so it is not renewed, and the AI was not told what a line from the page is. Move your version aside and start the program again to get the new one" }
                 }
-                s.chat.say(id, text, s.pictures_of(text))
+                s.chat.say(id, text, s.pictures_of(text), given)
                 s.tell_changes()
             }
         }
     }
+    let observed = s.tell_observed(|at: i64| -> Option<std.time.DateTime> { local_time(at) })
     if some { s.tell_tasks(); s.gather(); s.gather_acts() }
     s.history.keep_marks()
     // After the changes of a hand, so that these are in the files. A board that was just read may have pictures.
@@ -64,7 +67,7 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     // Nothing comes from a git that is silent, so nothing else would draw the page again.
     let silent = s.aside.tick(std.sys.Clock.now())
     if silent { s.gather() }
-    some || boards || there || silent
+    some || observed || boards || there || silent
 }
 
 /// What the program did to the pages since the last time, for the history. An area that writes pages has a line here; that no page is written in
@@ -94,7 +97,7 @@ fn State.seal(mut s: State) -> bool needs { std.sys.Fs, vault.Vault } {
             .Tasks => s.tasks.named(v, name)
             .Wiki => s.wiki.named(v, name)
             .Chat => s.chat.named(v, name)
-            .Say(ix) => if s.wants[ix] is .Say { text, line } { s.wants[ix] = .Say { text: markdown.with_name(text, v, name), line } }
+            .Say(ix) => if s.wants[ix] is .Say { text, line, given } { s.wants[ix] = .Say { text: markdown.with_name(text, v, name), line, given } }
         }
         some = true
     }
@@ -120,6 +123,16 @@ fn State.linux(s: State) -> str {
 }
 
 fn State.first_project(s: State) -> str { if s.settings.folders.len() > 0 { s.settings.folders[0].clone() } else { "" } }
+
+/// Another window was in front, and what was written there is on the disk (issue #396). Whoever types at once would type onto the old text. Not again for each
+/// change between two windows: within this time nobody writes and saves a line [choice].
+priv const BACK: u64 = 2_000_000_000
+
+fn State.come_back(mut s: State, now: u64) {
+    if s.back_at != 0 && now < s.back_at + BACK { return }
+    s.back_at = now
+    s.wants.push(.Look)
+}
 
 /// The clock and all files, as they are now. What was typed is saved first.
 fn State.look(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
