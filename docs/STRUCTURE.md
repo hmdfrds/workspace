@@ -33,7 +33,7 @@ pkg/
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only
-docs/           what is built and why
+docs/           what is built and why; docs/design has the agreed design of each area, and it changes in the same pull request as the code
 ```
 
 Dependencies go downwards only, and `package.blood` names them. The program knows every area. No area knows the program,

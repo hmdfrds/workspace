@@ -8,7 +8,7 @@ git branch -vv
 git fetch --prune origin
 ```
 
-The first checkout is the primary root. Keep it in place even when it is on `records`.
+The first checkout is the primary root. It stays on `main`.
 Use its ignored `.wt/` for separate working files. [Git stores the links and indexes](https://git-scm.com/docs/git-worktree#_details) in `.git/worktrees/`. Leave that directory alone.
 
 ## Install once per clone
@@ -38,7 +38,7 @@ If the branch already exists, inspect it. To resume it, omit both `-b` and the s
 
 ## Finish or recover
 
-1. Check the PR's merge and fetch the destination. Confirm the task tip is included with `git merge-base --is-ancestor <tip> origin/main` (exit 0). Compare the remote branch tip too. Keep `main`, `records`, active PRs, new commits and work owned by others.
+1. Check the PR's merge and fetch the destination. Confirm the task tip is included with `git merge-base --is-ancestor <tip> origin/main` (exit 0). Compare the remote branch tip too. Keep `main`, active PRs, new commits and work owned by others.
 2. Check the worktree list, locks, running processes and `git -C .wt/123-topic status --short --ignored`. Preserve unique files, including ignored proof. Wait for the owner's jobs to finish. Report anything unresolved with the path, issue and reason.
 3. From the primary root remove only the verified clean checkout with `git worktree remove -- .wt/123-topic`. Remove the merged task branch locally and on GitHub. Verify the exact remote tip at deletion and stop if it changed. Push named branches only.
 4. Run `git fetch --prune origin`, `git worktree list --porcelain` and `git ls-remote --heads origin` again. A merged PR alone does not remove local folders. Never force cleanup.

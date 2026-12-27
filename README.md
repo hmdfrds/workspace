@@ -8,6 +8,7 @@ in all projects, a map of the code, search, passwords, one conversation with the
 app/        the program: the window, the menu, the way from one area to another
 pkg/        its parts, one folder each: the areas you see, what they stand on, and the world outside (docs/STRUCTURE.md names each)
 docs/       why it is built this way: STRUCTURE (how the parts fit), VISION, ROADMAP, and the designs
+evidence/   not part of this repository: a checkout of hmdfrds/workspace-evidence with pictures, council rounds, trials and measurements
 ```
 
 **Working on it?** Read [docs/STRUCTURE.md](docs/STRUCTURE.md) first. It is one page.

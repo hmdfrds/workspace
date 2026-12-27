@@ -6,7 +6,7 @@ Keep opencode disconnected. Check pictures and logs for private paths or text. N
 
 ## Label the evidence
 
-For a first impression, open the [screen comparison](https://github.com/hmdfrds/workspace/blob/decd1e09d4241d1aaf39647e07bcdca6f762eb13/docs/design/themes/review.html) from a local copy of `records`.
+For a first impression, open the [screen comparison](https://github.com/hmdfrds/workspace-evidence/blob/decd1e09d4241d1aaf39647e07bcdca6f762eb13/docs/design/themes/review.html) from a local copy of workspace-evidence.
 Keep `pictures` beside `themes`. Append `#first-read` to the file address before looking at any examples.
 Ask the reviewer for their first choice and confidence before showing the answer. Record their notes before resetting the tab.
 For untimed review, open the file without the suffix.
@@ -54,6 +54,6 @@ Recheck both a replacement and a refresh that keeps the same result. A static pi
 - First mistake, consequence, smallest fix, recheck and gaps. Compare an independent review.
 - Decide **Keep**, **Revise**, **Drop** or **Need evidence**.
 
-[Review guide](https://github.com/hmdfrds/workspace/blob/records/docs/design/themes/README.md#our-design-review-guide) ·
-[Interaction examples](https://github.com/hmdfrds/workspace/blob/records/docs/design/themes/interaction.md) ·
+[Review guide](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/themes/README.md#our-design-review-guide) ·
+[Interaction examples](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/themes/interaction.md) ·
 [Live checks #105](https://github.com/hmdfrds/workspace/issues/105)
