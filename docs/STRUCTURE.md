@@ -24,8 +24,6 @@ pkg/
   desktop/      the clipboard, and opening files            /
   editor/       a text on the screen, to read and to write  \
   vault/        keeps passwords, encrypted by Windows        |
-  boardview/    a diagram on the screen, with mouse and keys |
-  board/        the text of a diagram, and the place of each box  |
   look/         themes, letter sizes, buttons, notices       |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
   talk/         the conversation with the AI, its models and accounts, as data  |
@@ -47,8 +45,9 @@ data (`talk` knows `repo`, for a helper works in a project). An area asks with a
 still asks for an endpoint that is gone is found by `calls`, which knows what an address is. Another AI
 server or another version control would be another package beside these, and no area but `map` would notice.
 
-`board` and `boardview` know no page and no file, so that they can move to a repository of their own when a second program
-wants them. `app/boards.blood` reads and writes the files (#94).
+A diagram is read, placed and drawn by `board` and `boardview` of [glideboard](https://github.com/hmdfrds/glideboard), a repository of its own
+(#335). They know no page, no file and no theme: `app/boards.blood` reads and writes the files, and `board_style` in `pkg/editor/blocks.blood` hands
+in the colours and letter sizes. Every `package.blood` that names them names the same tag, and a fault of theirs is mended there.
 
 Every text on the screen goes through `editor`: `Sheet.of` breaks it into rows and `show` draws those in sight, for a page, for the
 chat, and for a picture or a board seen large. What stands in a text and is drawn (a table, a difference, code from a place, a footnote, a picture, a board) is a block:

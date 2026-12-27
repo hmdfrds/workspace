@@ -22,6 +22,9 @@ blood check && blood test
 blood build workspace.main -o workspace.exe
 ```
 
+The diagrams come from [glideboard](https://github.com/hmdfrds/glideboard), which is private like this repository: git needs the right to read
+it, for example after `gh auth setup-git`.
+
 `app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
 `app/pack.ps1` makes `target\Workspace.zip` for another computer.
 
