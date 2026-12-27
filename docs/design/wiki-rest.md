@@ -68,7 +68,7 @@ Many lines are the same fault seen from different places:
 
 - **Changes and Map show the page that speaks about this commit or this part.** From the places in the head of each page and from its proofs; nothing new is written down. **In Changes built on 2026-12-28 (#486, PR #490)**; beside a name on the Map it belongs to the new drawing (#312). ![The pages of a change](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/486-pages-after.png?raw=true)
 - **"Change the code"** beside "8, not 12", for when the page is right: it asks the AI. **Built on 2026-12-28 (#432, PR #476)**; not tried with a real AI yet.
-- **A value that another profile sets:** after the click, the window names the other files that set the same key.
+- **A value that another profile sets:** after the click, the window names the other files that set the same key. **Built on 2026-12-28 (#492)**; the rule for which files: `wiki-proofs.md`, "Known limits". ![Also set in](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/492-also-set-in-after.png?raw=true)
 
 ## 5. For a colleague
 
