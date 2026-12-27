@@ -138,6 +138,9 @@ pub struct State {
     grab: Option<f32> = .None
     /// The strips with something new that has to be read.
     telling: Vec<u64> = []
+    /// The same for older ones that nobody has opened (unread.blood), and whether the settings do not know yet what waits.
+    older_telling: Vec<u64> = []
+    noted: bool = false
     works: Vec<repo.Work> = []
     rows: Vec<Row> = []
     /// The tests that were seen, by commit. The program tells it (`State.prove`).
@@ -281,6 +284,7 @@ pub enum Msg {
     Aside(bool)
     /// To the next change that has to be read, and to show what has come.
     Next
+    NextOlder
     More
     /// Page through changes with findings in a comparison.
     ReadPage { sha: str }
@@ -404,7 +408,10 @@ priv fn State.look(mut s: State, now: i64) {
     if s.waiting > 0 && now - s.asked < 120 { return }
     // While something waits to be shown, the time of the last look stands still, however long the page is open. After a pause with the page open
     // everything is counted from the new time, or the date above it would not be the one it was counted from (issue #261).
-    if s.shown.at != 0 && now - std.num.max(s.shown.at, s.stayed) > VISIT && s.coming.len() == 0 { s.looked = s.shown.clone(); s.settled = false }
+    if s.shown.at != 0 && now - std.num.max(s.shown.at, s.stayed) > VISIT && s.coming.len() == 0 {
+        s.looked = repo.Seen { to_read: std.Map.new<str, str>(), ..s.shown.clone() }
+        s.settled = false
+    }
     if s.wanted == Wanted.Here { s.stayed = now }
     s.turn += 1
     s.asked = now
@@ -509,7 +516,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Bots => { s.bots = !s.bots; s.take_keys(mut cmds) }
         .Far(far) => { s.go_far(far); s.take_keys(mut cmds) }
         .Aside(aside) => { s.grab = .None; s.aside = aside; s.take_keys(mut cmds) }
-        .Next => { s.go_next(); s.aside = false; s.look_up(); s.take_keys(mut cmds) }
+        .Next => { s.go_next(s.telling.clone()); s.aside = false; s.look_up(); s.take_keys(mut cmds) }
+        .NextOlder => { s.go_next(s.older_telling.clone()); s.aside = false; s.look_up(); s.take_keys(mut cmds) }
         .More => { s.show_more(); s.take_keys(mut cmds); return s.seen() }
         .ReadPage { sha } => {
             if s.pictured() || s.opened.len() > 0 { return .None }
@@ -717,17 +725,20 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer) -> Option<Out> {
         }
         .Marks { round, began, at, marks } => s.take_marks(round, began, at, move marks)
         .Since { round, all, came } => return s.take_since(round, move all, came)
-        .Sizes { shas, sizes, musts, blind } => {
+        .Sizes { shas, against, sizes, musts, blind } => {
             for ix in 0..shas.len() {
-                s.sizes.insert(shas[ix].clone(), sizes[ix])
+                let key = measured_as(shas[ix], if ix < against.len() { against[ix] } else { "" })
+                s.sizes.insert(key.clone(), sizes[ix])
                 let some = repo.to_read(musts[ix])
-                if some.len() > 0 { s.musts.insert(shas[ix].clone(), some) }
+                if some.len() > 0 { s.musts.insert(key.clone(), some) }
+                if blind.find(|b| b.sha == shas[ix]) is .Some(b) { s.blind.insert(key, b.why.clone()) }
             }
-            for b in blind { s.blind.insert(b.sha.clone(), b.why.clone()) }
             s.find_musts()
             s.sizing = false
             s.measure()
             s.ask_early()
+            // What has to be read is known only now, and is kept with the visit.
+            if s.noted && s.settled && s.waiting == 0 { return s.seen() }
         }
         .Reread { path, branch, sha, from, now, when, what } => return s.take_reread(path, branch, sha, from, now, when, what)
         .Merge { sha, into, files } => s.take_merge(sha, into, files ?? [])
@@ -836,14 +847,15 @@ fn State.viewer(s: State, p: repo.Project) -> repo.Viewer {
 priv fn State.seen(mut s: State) -> Option<Out> {
     if s.wanted != Wanted.Here || !s.pictured() || s.coming.len() > 0 || s.opened.len() > 0 { return .None }
     let tips = s.shown.tips.clone()
-    let news = s.shown.at == 0 || s.shown.at == s.looked.at
+    let news = s.noted || s.shown.at == 0 || s.shown.at == s.looked.at
     for x in s.trees {
         if s.only != "" && x.store != s.only { continue }
         if x.wrong != "" || x.tips == "" || (tips.lookup(x.store) ?? "") == x.tips { continue }
         tips.insert(x.store.clone(), x.tips.clone())
         news = true
     }
-    s.shown = repo.Seen { at: s.asked, tips }
+    s.shown = repo.Seen { at: s.asked, tips, to_read: s.still_kept() }
+    s.noted = false
     if news { .Some(.Seen { looked: s.looked.clone(), shown: s.shown.clone() }) } else { .None }
 }
 
@@ -915,6 +927,7 @@ fn State.open_parts(mut s: State, move parts: Vec<Part>) {
     s.down = 0.0
     s.close_file()
     s.ask_open()
+    if s.pictured() { s.find_telling() }
 }
 
 /// Asks git for the opened parts, for all that is not known yet.
