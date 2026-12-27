@@ -140,28 +140,53 @@ priv fn Turn.add_steps(mut b: Turn, mut v: ui.View<Msg>, steps: Vec<str>, failed
 
 priv fn Turn.add_about(mut b: Turn, line: str) { b.add_row(Part { text: "", sheet: editor.Sheet { rows: [], rulers: [], high: STEP_ROW }, about: line.clone() }) }
 
-/// The conversation. Only what is in sight is drawn; it stands on its end and grows upwards.
-priv fn conversation(mut v: ui.View<Msg>, s: State, tall: f32, album: editor.Album) needs { look.Theme } {
-    let turns: Vec<Turn> = []
-    let high = GAP
-    // Of a turn that failed opencode gives the reason twice: with the answer, and with the end of the turn.
-    let why = ""
+/// Whether a message has something to show.
+priv fn has_words(said: talk.Said, waits: str) -> bool {
+    if waits != "" || said.who == talk.Who.Me || said.who is .Helper { .. } || said.changed is .Some(_) || said.pages.len() > 0 || said.trouble != "" || (said.open && said.bits.len() == 0) { return true }
+    said.bits.any(|bit| match bit { .Words { text } => text.trim() != "", .Step { .. } => true })
+}
+
+/// The last messages, each as it stands on the screen, the oldest of them first. `from` of all `count` that have something to show stand before
+/// them and are not laid out. `sought`: how far up the message begins that is looked for.
+struct Laid { turns: Vec<Turn>, from: u64, count: u64, high: f32, sought: Option<f32> }
+
+/// Lays the conversation out from its end upwards, until the window and one more above it are filled: that is as far as one turn of the wheel goes. So
+/// a key costs the same in a chat of a week and in one of months (issue #425: with 2,000 messages it took 99 ms, with 100 of them 4.7).
+fn laid(mut v: ui.View<Msg>, s: State, tall: f32, album: editor.Album) -> Laid needs { look.Theme } {
     let last = ""
     for said in s.talk.said { if !said.is_own() { last = said.id.clone() } }
-    for said in s.talk.said {
-        let again = said.cut && said.bits.len() == 0 && said.trouble != "" && said.trouble == why
-        why = said.trouble.clone()
-        if again { continue }
+    let shown: Vec<(u64, str)> = []
+    let seek = false
+    for ix in 0..s.talk.said.len() {
+        let said = s.talk.said[ix]
+        // Of a turn that failed opencode gives the reason twice: with the answer, and with the end of the turn.
+        if said.cut && said.bits.len() == 0 && said.trouble != "" && ix > 0 && said.trouble == s.talk.said[ix - 1].trouble { continue }
         let waits = match said.again { .Some(a) => if said.id == last { a.words(s.now) } else { "" }, .None => "" }
-        let b = Turn.of(mut v, said, waits, s.open.contains(said.id), s.lines, album)
-        if b.high > 0.0 { high += b.high + GAP; turns.push(b) }
+        if !has_words(said, waits) { continue }
+        if s.seek != "" && said.id == s.seek { seek = true }
+        shown.push((ix, waits))
     }
+    let l = Laid { turns: [], from: shown.len(), count: shown.len(), high: GAP, sought: .None }
+    while l.from > 0 && ((seek && l.sought is .None) || l.high < std.num.max(l.sought ?? s.up, 0.0) + 2.0 * tall) {
+        l.from -= 1
+        let (ix, waits) = shown[l.from].clone()
+        let said = s.talk.said[ix]
+        let b = Turn.of(mut v, said, waits, s.open.contains(said.id), s.lines, album)
+        l.high += b.high + GAP
+        // What is looked for stands at the top, as far as there is enough below it.
+        if seek && l.sought is .None && b.id == s.seek { l.sought = .Some(l.high - tall) }
+        l.turns.push(b)
+    }
+    l.turns.reverse()
+    l
+}
+
+/// The conversation. Only what is in sight is drawn; it stands on its end and grows upwards.
+priv fn conversation(mut v: ui.View<Msg>, s: State, tall: f32, album: editor.Album) needs { look.Theme } {
+    let l = laid(mut v, s, tall, album)
+    let (turns, from, count, high) = (l.turns, l.from, l.count, l.high)
     let most = std.num.max(high - tall, 0.0)
-    // What is looked for stands at the top, as far as there is enough below it.
-    let below = GAP
-    let sought: Option<f32> = .None
-    for back in 1..turns.len() + 1 { let b = turns[turns.len() - back]; below += b.high + GAP; if s.seek != "" && b.id == s.seek { sought = .Some(below - tall); break } }
-    let up = std.num.clamp(sought ?? s.up, 0.0, most)
+    let up = std.num.clamp(l.sought ?? s.up, 0.0, most)
     v.col("said", ui.Box { h: .Fixed(tall), pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
         if turns.len() == 0 { v.col("none", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v => look.say(mut v, "t", "Nothing said yet", look.SMALL, ui.FACE_REGULAR, look.quiet()) }; return }
         // Where the first one stands: above the window by what is hidden, or lower when there is little.
@@ -171,13 +196,13 @@ priv fn conversation(mut v: ui.View<Msg>, s: State, tall: f32, album: editor.Alb
         let end = first
         let low = y
         while end < turns.len() && low < tall { low += turns[end].high + GAP; end += 1 }
-        v.list("rows", ui.Box { w: .Fixed(WORDS), h: .Fill }, ui.ListAt { first, end, anchor: first, top: y, sticky: .None, count: turns.len() }) { mut v =>
+        v.list("rows", ui.Box { w: .Fixed(WORDS), h: .Fill }, ui.ListAt { first: from + first, end: from + end, anchor: from + first, top: y, sticky: .None, count }) { mut v =>
             let at = y
-            for ix in first..end { turns[ix].draw(mut v, ix, at, tall, album); at += turns[ix].high + GAP }
+            for ix in first..end { turns[ix].draw(mut v, from + ix, at, tall, album); at += turns[ix].high + GAP }
         }
     }
     v.on_input() { move e => match e.kind {
-        .Wheel { dx: _, dy, precise: _ } => { let to = std.num.max(std.num.min(up - dy, most), 0.0); .Send(.Scroll { up: to, end: to >= most }) }
+        .Wheel { dx: _, dy, precise: _ } => { let to = std.num.max(std.num.min(up - dy, most), 0.0); .Send(.Scroll { up: to, end: from == 0 && to >= most }) }
         _ => .Pass
     } }
 }
