@@ -74,6 +74,15 @@ Many lines are the same fault seen from different places:
 
 A page is copied so that it can be pasted into a mail or a chat: words, tables, and boards as pictures.
 
+**Built on 2026-12-28 (#495).** "Copy" above a page puts it on the clipboard twice, formatted (`HTML Format`) and as plain words; the program that it is pasted into takes the one it can use. "Copy as picture" below a large board puts only that there.
+
+- **Both come from one cleaned text** (`for_others`, `pkg/markdown/others.blood`), so what is left out of one is left out of the other. Out go the head, addresses into the wiki, the tasks and the code (their words stay), and footnotes that only prove a sentence. A password that stands on the page stops the copy; a name of one goes out as its dots and its name. The HTML (`pkg/markdown/html.blood`) asks the same functions as the page on the screen what a line is, and has no fonts and colours of its own.
+- **Pictures stand inside of the HTML**, as `data:` addresses. A board gives one picture for each of its scenes, for a button on a picture does nothing. One that cannot be drawn, or in which a password stands, is there by its name, and that is said.
+- **A board is drawn by a window that nobody sees** (`ui.SurfaceMode.Headless` of Blood, `pkg/editor/prints.blood`), in the light theme, as on a page. First planned was a second process of the program; it is not needed. A worker cannot do it, for Blood's functions of a window are not declared safe for several threads and the compiler refuses that. So the window does it itself: 29 to 32 ms for one board [own run]. Packing the PNG and writing the HTML is the worker's.
+- **Who may write.** Windows takes a format only from the owner of the clipboard, and that is the window that wrote last. Blood writes the plain words and is the owner then; `pkg/desktop/clipboard.blood` adds the HTML for that owner, when it belongs to this process. Whatever somebody copies between the button and the end stays.
+- **Not tried:** Word, Outlook and Teams, which are not on this computer. That Word takes pictures given in this way is what others say (Telerik, "Copying Images from RadFixedDocument to Windows Clipboard"; the table in Ameyanagi/ReShiki#1146). For Outlook with Word inside of it nothing certain was found. #105 has it for the laptop.
+- **Not in it:** Ctrl+C of a part of a page stays plain Markdown, for that is how words are moved between pages.
+
 ## 6. Trials first
 
 Four ideas are only worth it when a trial says so. The bar is set before the trial: a page of commands for work across projects; a flow drawn from a recorded test; real screens of the program with their date; "what if this fails?" for calls between projects.
