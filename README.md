@@ -162,8 +162,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   off tests is marked in Changes, "to read" above it goes from one to the next, and it says why, with the lines that prove it, when it is opened. Fixed rules decide that
   (`pkg/repo/must.blood`), no AI. They know Spring, Flyway, Liquibase and Angular. A test that comes switched off in a new file marks nothing, for no check was lost; the opened change has it. With nothing to read there is no such button, and an opened change says that the rules found nothing.
   When a Spring endpoint is gone, it names the files that still ask for it, also in another project, and a click leads there.
-  Silence proves nothing: an endpoint of which only one method is gone (`DELETE` beside `GET`), or a commit that only changes a
-  constant an address is made of, is not seen. And a named file can still be right, when a gateway answers it.
+  It knows the method too: when `DELETE` goes and `GET` stays, only who sends `DELETE` is named. Silence proves nothing, for an address can be put together in ways
+  that nobody can read from the text. And a named file can still be right, when a gateway answers it.
 - **From a UI to its server**: the map joins an Angular file to the Spring controller that answers it, also when they are two
   projects. An open file names what it uses and what uses it; a click leads there. It is read from the text, so a missing line
   proves nothing: addresses from generated interfaces (OpenAPI), or that the server hands out while it runs, are not seen. And
