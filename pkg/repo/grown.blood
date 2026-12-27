@@ -1,0 +1,133 @@
+/// Whether a migration that was changed is still the one that ran (issue #115). Liquibase runs each step once and compares it alone, so a file that only got new
+/// steps is the normal way to work with it: 486 of 605 changed files of Liquibase in Artemis and Fineract. Flyway compares the whole file of a migration in SQL,
+/// comments too, and nothing of one in Java. In 2,400 changes of the two "migration changed" stands 17 times instead of 218, each of the 17 read by hand. Tests: grown_tests.blood, and with git: pkg/git/named_tests.blood.
+namespace repo
+
+/// The text of a migration, now and before. A new one has nothing before.
+pub struct Written { file: str, text: str, before: str = "" }
+
+/// Changed: what may have run is another one now, or nobody can tell. Grown: all of it is there as it was, and there is more. Same: only words beside it changed.
+@derive(Copy, Eq)
+priv enum Still { Changed, Grown, Same }
+
+/// The steps of a file, each as one line, and everything around them.
+priv struct Parts { some: Vec<str> = [], rest: str = "" }
+
+/// Whether more than its name is needed to say what happened to a changed migration.
+pub fn may_be_grown(path: str) -> bool { let low = path.lower(); for x in [".xml", ".sql", ".yaml", ".yml", ".java", ".kt"] { if low.ends_with(x) { return true } }; false }
+
+/// Puts each changed migration where it belongs, and names what those do whose text is known.
+pub fn with_texts(move musts: Vec<Must>, texts: Vec<Written>) -> Vec<Must> {
+    let all: Vec<Must> = []
+    let came: Vec<Proof> = []
+    // A list of files that got another one says nothing beside that new file.
+    let listed: Vec<Proof> = []
+    for m in musts {
+        if m.what != What.MigrationChanged { all.push(m.clone()); continue }
+        let proofs: Vec<Proof> = []
+        for p in m.proofs {
+            let t = texts.find(|x| x.file == p.file)
+            match if t is .Some(x) { still_of(x) } else { Still.Changed } {
+                .Changed => proofs.push(p.clone())
+                .Grown => if t is .Some(x) && only_lists(x) { listed.push(p.clone()) } else { came.push(p.clone()) }
+                .Same => {}
+            }
+        }
+        if proofs.len() > 0 { all.push(Must { what: m.what, proofs }) }
+    }
+    let new = all.find_index(|m| m.what == What.MigrationNew)
+    if new is .None && came.len() == 0 { came = listed }
+    if came.len() > 0 {
+        if new is .Some(ix) { for p in came { all[ix].proofs.push(p.clone()) } }
+        else { all.push(Must { what: .MigrationNew, proofs: came }); all.sort_by(|a, b| a.what.cmp(b.what)) }
+    }
+    for m in 0..all.len() {
+        if all[m].what != What.MigrationChanged && all[m].what != What.MigrationNew { continue }
+        for p in 0..all[m].proofs.len() { if texts.find(|x| x.file == all[m].proofs[p].file) is .Some(x) && holds_steps(x.file) { all[m].name(p, x.text, x.before) } }
+    }
+    all
+}
+
+priv fn still_of(w: Written) -> Still {
+    let low = w.file.lower()
+    if low.ends_with(".java") || low.ends_with(".kt") { return if code_of(w.text) == code_of(w.before) { .Same } else { .Changed } }
+    let (was, now) = (parts_of(low, w.before), parts_of(low, w.text))
+    if was.some.len() == 0 || was.rest != now.rest || was.some.any(|x| !now.some.contains(x)) { return .Changed }
+    if now.some.len() > was.some.len() { .Grown } else { .Same }
+}
+
+/// What is new in it are only names of other files.
+priv fn only_lists(w: Written) -> bool {
+    let low = w.file.lower()
+    let was = parts_of(low, w.before).some
+    parts_of(low, w.text).some.all(|x| was.contains(x) || x.starts_with("<include") || x.starts_with("- include"))
+}
+
+priv fn parts_of(low: str, text: str) -> Parts {
+    if low.ends_with(".xml") { return in_tags(text) }
+    if low.ends_with(".sql") { return if text.trim().lower().starts_with("--liquibase formatted sql") { in_lines(text, ["--changeset"]) } else { Parts {} } }
+    if text.trim().starts_with("databaseChangeLog") { in_lines(text, ["- changeSet:", "- include:", "- includeAll:"]) } else { Parts {} }
+}
+
+/// Each step begins with a line that begins with one of `heads`, and goes on to the next.
+priv fn in_lines(text: str, heads: [str]) -> Parts {
+    let p = Parts {}
+    for line in text.lines() {
+        let own = line.trim()
+        if own == "" { continue }
+        if heads.any(|h| own.starts_with(h)) { p.some.push(own.clone()); continue }
+        let n = p.some.len()
+        if n == 0 { p.rest.push("${own}\n") } else { p.some[n - 1].push("\n${line}") }
+    }
+    p
+}
+
+/// Of a file in XML, however its lines are broken, and without its comments: Liquibase compares neither.
+priv fn in_tags(text: str) -> Parts {
+    let p = Parts {}
+    let plain = ""
+    let at = 0u64
+    while at < text.len {
+        let open = std.text.find_from(text, "<!--", at) ?? text.len
+        plain.push(text[at..open])
+        at = if open == text.len { open } else { (std.text.find_from(text, "-->", open) ?? text.len - 3) + 3 }
+    }
+    plain = std.text.join([w.clone() for w in std.text.split_whitespace(plain)], " ").replace(" />", "/>")
+    let from = 0u64
+    loop {
+        let open = plain.len
+        for tag in ["<changeSet", "<include", "<property"] { open = std.num.min(open, std.text.find_from(plain, tag, from) ?? plain.len) }
+        p.rest.push(plain[from..open].trim())
+        if open == plain.len { return p }
+        let end = std.text.find_from(plain, ">", open) ?? return Parts {}
+        let end = if plain[open..end].starts_with("<changeSet") && !plain[open..end].ends_with("/") { (std.text.find_from(plain, "</changeSet>", end) ?? return Parts {}) + 11 } else { end }
+        p.some.push(plain[open..end + 1].clone())
+        from = end + 1
+    }
+}
+
+/// A text in Java or Kotlin without its comments and without what only stands between its words.
+priv fn code_of(text: str) -> str {
+    let out = ""
+    let all: [u8] = text
+    let (at, from) = (0u64, 0u64)
+    let quoted = false
+    while at < all.len() {
+        let b = all[at]
+        if quoted {
+            if b == '\\' { at += 2; continue }
+            if b == '"' || b == '\n' { quoted = false }
+        } else if b == '"' { quoted = true }
+        else if b == '/' && at + 1 < all.len() && (all[at + 1] == '/' || all[at + 1] == '*') {
+            out.push(text[from..at])
+            out.push(" ")
+            let end = if all[at + 1] == '/' { std.text.find_from(text, "\n", at) ?? text.len } else { (std.text.find_from(text, "*/", at) ?? text.len - 2) + 2 }
+            at = end
+            from = end
+            continue
+        }
+        at += 1
+    }
+    out.push(text[std.num.min(from, text.len)..text.len])
+    std.text.join([w.clone() for w in std.text.split_whitespace(out)], " ")
+}
