@@ -27,6 +27,8 @@ pub enum Job {
     /// Looks who asks a place in the code for something, and whom it asks.
     Asks(repo.Asks)
     Map(map.Job)
+    /// Which Linux systems this computer has, for Settings.
+    Linuxes
     /// Looks for old passwords in the notes of a folder.
     Secrets(secrets.Job)
     Talk(talk.Job)
@@ -36,31 +38,33 @@ pub enum Job {
 }
 
 /// What waits together. A git that hangs takes up to a minute for each question, and an AI as long as it likes; the pages are plain files and need neither of
-/// them, so none of these ever waits for another one (#319).
+/// them, so none of these ever waits for another one (#319). To stay with opencode never ends by itself, so it has a line for itself.
 @derive(Copy, Eq)
-pub enum Queue { Files, Git, Ai }
+pub enum Queue { Files, Git, Ai, Follow }
 
 /// `.Marks` asks git, and is with the AI all the same: a message to it carries what lies in the projects now.
 pub fn Job.queue(j: Job) -> Queue {
     match j {
+        .Talk(.Follow { .. }) => .Follow
         .Talk(_) | .Repo(.Marks { .. }) => .Ai
         .Open { .. } | .Show { .. } | .Find { .. } | .Rename { .. } | .Picture(_) | .Today(_) | .Tasks(_) | .Wiki(_) | .Secrets(_) => .Files
-        .Repo(_) | .Render(_) | .Callers(_) | .Watch(_) | .Asks(_) | .Map(_) | .History { .. } => .Git
+        .Repo(_) | .Render(_) | .Callers(_) | .Watch(_) | .Asks(_) | .Map(_) | .Linuxes | .History { .. } => .Git
     }
 }
 
 /// The work that waits, a line for each `Queue`.
-pub struct Queues { files: std.sync.Channel<Job>, git: std.sync.Channel<Job>, ai: std.sync.Channel<Job> }
+pub struct Queues { files: std.sync.Channel<Job>, git: std.sync.Channel<Job>, ai: std.sync.Channel<Job>, follow: std.sync.Channel<Job> }
 
-pub fn Queues.new() -> Queues { Queues { files: std.sync.Channel.new<Job>(0), git: std.sync.Channel.new<Job>(0), ai: std.sync.Channel.new<Job>(0) } }
-pub fn Queues.give(q: Queues, move job: Job) { let _ = match job.queue() { .Files => q.files.try_send(move job), .Git => q.git.try_send(move job), .Ai => q.ai.try_send(move job) } }
+pub fn Queues.new() -> Queues { Queues { files: std.sync.Channel.new<Job>(0), git: std.sync.Channel.new<Job>(0), ai: std.sync.Channel.new<Job>(0), follow: std.sync.Channel.new<Job>(0) } }
+pub fn Queues.give(q: Queues, move job: Job) { let _ = match job.queue() { .Files => q.files.try_send(move job), .Git => q.git.try_send(move job), .Ai => q.ai.try_send(move job), .Follow => q.follow.try_send(move job) } }
 /// Nothing more is taken; the workers end when they have looked through what is left.
-pub fn Queues.close(q: Queues) { std.sync.Channel.close(q.files); std.sync.Channel.close(q.git); std.sync.Channel.close(q.ai) }
+pub fn Queues.close(q: Queues) { std.sync.Channel.close(q.files); std.sync.Channel.close(q.git); std.sync.Channel.close(q.ai); std.sync.Channel.close(q.follow) }
 pub fn Queues.release(move q: Queues) {
-    let Queues { files, git, ai } = move q
+    let Queues { files, git, ai, follow } = move q
     std.sync.Channel.release(move files)
     std.sync.Channel.release(move git)
     std.sync.Channel.release(move ai)
+    std.sync.Channel.release(move follow)
 }
 
 /// What a worker knows about this computer: what git is started with, and where opencode is.
@@ -75,6 +79,26 @@ pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.S
         do_job(move job, around, tell)
     }
 }
+
+/// The worker that stays with opencode, with one at a time: the next one that is given ends the one before and waits for its end, so that nothing
+/// of it is told after the first word of the next (issue #348). Test: host_tests.blood.
+pub fn follow_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
+    let next = taken(jobs)
+    loop {
+        let .Some(.Talk(job)) = move std.mem.replace(mut next, .None) else { return }
+        scope {
+            let one = fork { talk_behind(job, around, tell) }
+            next = taken(jobs)
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+    }
+}
+
+priv fn talk_behind(job: talk.Job, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } { opencode.do_job(job, around.out) { move told => let _ = tell.try_send(.Chat(.Told(move told))) } }
+
+/// Waits for the next one. None when the window closes.
+priv fn taken(jobs: std.sync.Channel<Job>) -> Option<Job> needs { std.tasks.Tasks } { try { .Some(jobs.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
 
 /// Does one piece of work and tells the window. A failure is told too, in words for the person at the screen.
 priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
@@ -100,8 +124,9 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Asks(j) => { let _ = tell.try_send(.Card(.Asked(calls.around(j, around.env)))) }
         .Map(j) => { let _ = tell.try_send(.Map(map.do_job(j, around.env))) }
         .History { job, door, chat, linux } => { let _ = tell.try_send(.History(of_history(move job, door, chat, history.Git { env: around.env.clone(), linux }))) }
+        .Linuxes => { let _ = tell.try_send(.Settings(.Linuxes(wsl.names()))) }
         .Secrets(j) => { let _ = tell.try_send(.Secrets(.Read(secrets.do_job(j)))) }
-        .Talk(j) => opencode.do_job(j, around.out) { move told => let _ = tell.try_send(.Chat(.Told(move told))) }
+        .Talk(j) => talk_behind(j, around, tell)
     }
 }
 
