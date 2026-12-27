@@ -31,10 +31,12 @@ pub struct Page {
 pub fn kind_of(line: str) -> (Kind, u64) {
     if line.starts_with("- [ ] ") { return (Kind.Open, 6) }
     if line.starts_with("- [x] ") || line.starts_with("- [X] ") { return (Kind.Done, 6) }
-    if line.starts_with("- ") { return (Kind.Bullet, 2) }
+    // The three signs of a list (CommonMark, "List items"). An AI writes each of them (#374).
+    if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ") { return (Kind.Bullet, 2) }
     if line.starts_with("# ") { return (Kind.Title, 2) }
     if line.starts_with("## ") { return (Kind.Section, 3) }
-    if line.starts_with("### ") { return (Kind.Small, 4) }
+    // Three sizes are enough to tell headings apart: the ones from four signs to six look like the third.
+    for mark in ["### ", "#### ", "##### ", "###### "] { if line.starts_with(mark) { return (Kind.Small, mark.len) } }
     if line.starts_with("> ") { return (Kind.Quote, 2) }
     if line == ">" { return (Kind.Quote, 1) }
     if number_of(line) is .Some((_, mark)) { return (Kind.Number, mark) }
@@ -83,6 +85,39 @@ pub fn Page.now(p: Page, move text: str) -> Page {
 }
 
 pub fn Page.selected(p: Page) -> str { p.text[p.first()..p.last()].clone() }
+
+/// What is taken when the selection is copied, cut or deleted. The caret stands behind the sign of a line, so whole lines would leave out the first sign and
+/// take the one behind their end: a task lost its box, and the next line got another one (#407). Words of one line are only words, and a line of which a part
+/// remains keeps its sign.
+fn Page.whole(p: Page) -> (u64, u64) {
+    let (a, z) = (p.first(), p.last())
+    let from = p.line(a).0
+    let (low, high) = p.line(z)
+    if low == from || a > p.begin(a) || (a == 0 && z == p.text.len) { return (a, z) }
+    if z <= p.begin(z) { (from, low) } else if z == high { (from, z) } else { (a, z) }
+}
+
+/// The words that are copied.
+pub fn Page.taken(p: Page) -> str { let (from, to) = p.whole(); p.text[from..to].clone() }
+
+/// The lines that the caret or the selection covers. One that it only reaches does not look chosen and is not among them: Shift+Down ends behind its sign.
+pub fn Page.lines(p: Page) -> (u64, u64) {
+    let from = p.line(p.first()).0
+    let (low, high) = p.line(p.last())
+    if low > from && p.last() <= p.begin(p.last()) { (from, low - 1) } else { (from, high) }
+}
+
+/// Whether the line at `at` is in a block of code or is one of the two around it: there a sign of a list is only a sign.
+fn Page.in_code(p: Page, at: u64) -> bool {
+    let fence = Fence {}
+    let from = 0u64
+    for line in p.text.split("\n") {
+        let place = fence.next(line)
+        if at <= from + line.len { return place != Place.Outside }
+        from += line.len + 1
+    }
+    false
+}
 
 /// Selects everything, with the sign of the first line: whoever types then has only what was typed (#216).
 pub fn Page.all(mut p: Page) { p.caret = p.text.len; p.anchor = 0 }
@@ -137,11 +172,26 @@ priv fn Change.joined(c: Change, next: Change) -> Option<Change> {
     .None
 }
 
-/// Text from the keyboard takes the place of the selection.
-pub fn Page.write(mut p: Page, text: str) { p.take(text, p.caret == p.anchor) }
+/// Text from the keyboard takes the place of the selection. A backtick is put around it (`around.blood`).
+pub fn Page.write(mut p: Page, text: str) { if text != "`" || !p.as_code() { p.take(text, p.caret == p.anchor) } }
 
-/// Text from the clipboard, or from another part of the program, does too, and is a step of its own.
-pub fn Page.paste(mut p: Page, text: str) { p.take(text, false) }
+/// Text from the clipboard, or from another part of the program, does too, and is a step of its own. An address is put behind the words that it
+/// is for (`around.blood`). On a line that holds only a sign, a text with one of its own takes its place, so that no `- [ ] - [ ] x` comes out.
+pub fn Page.paste(mut p: Page, text: str) {
+    if p.as_link(text) { return }
+    let (from, to) = p.line(p.caret)
+    let mark = kind_of(p.text[from..to]).1
+    if mark > 0 && from + mark == to && p.caret == p.anchor && kind_of(text[0..text.find("\n") ?? text.len]).1 > 0 { p.anchor = from }
+    p.take(text, false)
+}
+
+/// Takes the selection away: cut, Delete and Backspace.
+pub fn Page.remove(mut p: Page) {
+    let (from, to) = p.whole()
+    if from == to { return }
+    p.replace(from, to, "")
+    p.put(p.caret, p.caret)
+}
 
 priv fn Page.take(mut p: Page, text: str, letter: bool) {
     let clean = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -163,24 +213,40 @@ pub fn Page.put_all(mut p: Page, text: str) {
     p.put(start, start)
 }
 
-/// A new line. A list or a quote goes on by itself; Enter on an empty line of it ends it.
+/// A new line. A list or a quote goes on by itself, also a list that is moved in; Enter on an empty line of it ends it. In code nothing goes on: there
+/// `- name: a` is a word of it (#374).
 pub fn Page.enter(mut p: Page) {
     let (from, to) = p.line(p.caret)
+    if p.in_code(from) { p.write("\n"); return }
     let (kind, mark) = kind_of(p.text[from..to])
+    if kind == Kind.Plain && p.enter_inside(from, to) { return }
     let listed = kind == Kind.Bullet || kind == Kind.Number || kind == Kind.Open || kind == Kind.Done || kind == Kind.Quote
     if listed && p.caret == p.anchor && to == from + mark {
         p.replace(from, to, "")
     } else if listed {
         let next = if number_of(p.text[from..to]) is .Some((n, _)) { "\n${n + 1}${p.text[from + mark - 2..from + mark]}" } else { "" }
-        p.write(match kind { .Bullet => "\n- ", .Number => next, .Quote => "\n> ", _ => "\n- [ ] " })
+        p.write(match kind { .Bullet => "\n${p.text[from..from + mark]}", .Number => next, .Quote => "\n> ", _ => "\n- [ ] " })
     } else {
         p.write("\n")
     }
 }
 
+/// Enter in an entry that is moved in below another one: the next one stands as deep and has the same sign. False: this line, or the place in it, is none.
+priv fn Page.enter_inside(mut p: Page, from: u64, to: u64) -> bool {
+    let line = p.text[from..to].clone()
+    let deep = line.len - line.trim_start().len
+    let own = line[deep..line.len].clone()
+    let (kind, mark) = kind_of(own)
+    if deep == 0 || !(kind == Kind.Bullet || kind == Kind.Number || kind == Kind.Open || kind == Kind.Done) || p.first() < from + deep + mark { return false }
+    if p.caret == p.anchor && own.len == mark { p.replace(from, to, ""); return true }
+    let sign = if number_of(own) is .Some((n, _)) { "${n + 1}${own[mark - 2..mark]}" } else if kind == Kind.Bullet { own[0..mark].clone() } else { "- [ ] " }
+    p.write("\n${line[0..deep]}${sign}")
+    true
+}
+
 /// Backspace and Delete. At the start of a line, Backspace first takes the box, dot or size away.
 pub fn Page.erase(mut p: Page, right: bool, unit: ui.CaretUnit) {
-    if p.caret != p.anchor { p.write(""); return }
+    if p.caret != p.anchor { p.remove(); return }
     let (from, _) = p.line(p.caret)
     if !right && p.caret == p.begin(p.caret) && p.caret > from {
         p.replace(from, p.caret, "")
