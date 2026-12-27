@@ -5,8 +5,8 @@
 ///     nothing to keep ──note──▶ waiting ──a minute of quiet, or the end of the program──▶ a worker keeps it ──▶ nothing to keep
 ///                                  ▲────────────── it did not work: everything waits for the next minute ─────────┘
 ///
-/// Writing a page never waits for any of this, and never fails because of it. A program that is killed loses names, not words: what it did in
-/// its last minute is found at the next start, and is then by "another program".
+/// Writing a page never waits for any of this, and never fails because of it. A program that is killed loses nothing: what it did in its last minute is
+/// found at the next start, and files/marks.blood says that it was written here.
 /// Tests: history_tests.blood, view_tests.blood.
 namespace history
 
@@ -14,6 +14,10 @@ pub struct State {
     folder: str = ""
     /// What the program did and is not kept yet.
     done: Vec<Done> = []
+    /// The same by names, on the disk, and whether the file has to be written anew (`keep_marks`). `found`: those of a program that was killed.
+    marks: Vec<files.Mark> = []
+    marked: bool = false
+    found: Vec<files.Mark> = []
     /// When it did the last of it, and when a worker looked at all pages last; both in milliseconds.
     last: i64 = 0
     looked: i64 = 0
@@ -48,7 +52,7 @@ pub enum Msg {
 
 pub enum Job {
     /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds.
-    Keep { folder: str, done: Vec<Done>, since: i64, now: i64 }
+    Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark> = [] }
     List { folder: str, path: str, now: i64 }
     Show { folder: str, path: str, version: Version }
 }
@@ -56,16 +60,28 @@ pub enum Job {
 /// So long nobody may have changed anything here, and so often all pages are looked at [choice]: a version for each thought, not for each word.
 priv const QUIET: i64 = 60_000
 
-/// Takes over what the program did to its files.
-pub fn State.note(mut s: State, move acts: Vec<files.Act>, now: i64) {
+/// Takes over what the program did to its files. `seen`: the pages in which nothing is news for the person after that.
+pub fn State.note(mut s: State, move acts: Vec<files.Act>, now: i64, seen: Vec<str> = []) {
     let start = "${s.folder}/"
     for a in acts {
         if !a.path.starts_with(start) { continue }
         let path = a.path[start.len..a.path.len].clone()
         if !keeps(path) { continue }
+        files.mark(mut s.marks, files.Mark { path: path.clone(), was: files.name_in(a.was), now: files.name_in(a.now), seen: seen.contains(path) })
+        s.marked = true
         put(mut s.done, Done { path, was: a.was.clone(), now: a.now.clone(), at: now })
         s.last = now
     }
+}
+
+/// Reads the marks of a program that was killed, before the first page is written.
+pub fn State.look_back(mut s: State) needs { std.sys.Fs } { if !s.off { s.found = files.marks_in(s.folder) } }
+
+/// Writes the marks when they are other ones. After every save, and nothing else.
+pub fn State.keep_marks(mut s: State) needs { std.sys.Fs } {
+    if !s.marked || s.off { return }
+    s.marked = false
+    files.put_marks(s.folder, s.marks)
 }
 
 /// Gives a worker something to do when it is time for that. The clock of the computer can be set back.
@@ -80,7 +96,7 @@ pub fn State.close(mut s: State, now: i64) { if s.done.len() > 0 { s.ask(now) } 
 fn State.ask(mut s: State, now: i64) {
     if s.off { return }
     s.busy = true
-    s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now })
+    s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now, marks: s.found.clone() })
 }
 
 /// What comes out is for the program around.
@@ -93,6 +109,12 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
             s.trouble = trouble.clone()
             let later = std.mem.replace(mut s.done, left)
             for d in later { put(mut s.done, d.clone()) }
+            if trouble == "" {
+                s.found = []
+                // What was written while the worker was at it is not kept yet.
+                s.marks.retain(|m| s.done.any(|d| d.path == m.path))
+                s.marked = true
+            }
             // The history was opened while this was on its way: what came after it is kept first.
             if s.view is .Some(w) && !w.ready && trouble == "" && s.done.len() > 0 { s.ask(at) } else { s.list(at) }
         }
@@ -119,8 +141,8 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
 /// `local`: seconds as the day and hour where the person is.
 pub fn do_job(move job: Job, env: Vec<str>, who: |i64| -> Vec<talk.Wrote>, local: |i64| -> Option<std.time.DateTime>) -> Msg needs { std.sys.Fs, std.sys.Process } {
     match move job {
-        .Keep { folder, done, since, now } => {
-            let trouble = try { keep(env, folder, done, since, now, who)?; "" } catch { NoStore { why } => why }
+        .Keep { folder, done, since, now, marks } => {
+            let trouble = try { keep(env, folder, done, since, now, marks, who)?; "" } catch { NoStore { why } => why }
             .Kept { at: now, trouble: trouble.clone(), left: if trouble == "" { [] } else { done } }
         }
         .List { folder, path, now } => {
@@ -138,11 +160,11 @@ pub fn do_job(move job: Job, env: Vec<str>, who: |i64| -> Vec<talk.Wrote>, local
 /// Asked for so much earlier than the change itself, for a step begins before it writes [choice].
 priv const BEFORE: i64 = 600_000
 
-priv fn keep(env: Vec<str>, folder: str, done: Vec<Done>, since: i64, now: i64, who: |i64| -> Vec<talk.Wrote>) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+priv fn keep(env: Vec<str>, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark>, who: |i64| -> Vec<talk.Wrote>) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     let disk = pages(folder)?
     begin(env, folder)?
     let tip = newest(env, folder)?
-    let all = plan(held(env, folder, tip)?, done, disk, tip == "", now)
+    let all = plan(held(env, folder, tip)?, done, disk, tip == "", now, marks)
     if all.len() == 0 { return }
     let theirs = [e.written ?? (if since > 0 { since } else { e.at }) for e in all if e.who == Who.Other]
     if theirs.len() > 0 {
