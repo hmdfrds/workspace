@@ -1,6 +1,6 @@
 /// The one chat, on the right of every place (docs/VISION.md): what was said, who works at the moment, what waits
-/// for a yes, and the field to write in. Here is what it knows and how it answers; panel.blood and said.blood draw it.
-/// What is said and what opencode tells is `talk`. Tests: chat_tests.blood.
+/// for a yes, and the field to write in. Here is what it knows and how it answers; panel.blood and said.blood draw it, and posted.blood has
+/// what is not known to have arrived. What is said and what opencode tells is `talk`. Tests: chat_tests.blood.
 namespace chat
 
 pub struct State {
@@ -11,6 +11,8 @@ pub struct State {
     draft: editor.State = editor.State { field: true }
     /// The line of the page that the next message belongs to ("Reply"), for one message only.
     about: Option<About> = .None
+    /// Messages that opencode has not told of yet (posted.blood).
+    posted: Vec<Posted> = []
     /// How far the conversation is scrolled up from its end. At 0 new words stay in sight.
     up: f32 = 0.0
     /// This message stands at the top instead, until somebody scrolls (`State.show`). It may still have to be asked for.
@@ -52,6 +54,8 @@ pub enum Msg {
     /// Something in the field, or a click on a link or a tag in what was said.
     Page(editor.Msg)
     Send
+    /// A click on a message that could not be sent and stands above the field.
+    Unsent { act: Pick, text: str }
     Stop
     Reply { session: str, question: str, yes: bool }
     /// Open a question that needs words in its parent conversation.
@@ -69,6 +73,10 @@ pub enum Msg {
     Came
     Models(ModelsMsg)
 }
+
+/// Edit: into the field, when nothing stands there. Drop: away with it.
+@derive(Copy, Eq)
+pub enum Pick { Again, Edit, Drop }
 
 /// What only the program can do.
 pub enum Out {
@@ -161,6 +169,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             .None => .None
         }
         .Send => return s.send_draft()
+        .Unsent { act, text } => return s.pick(act, text)
         .Stop => s.ask(.Stop)
         .Reply { session, question, yes } => s.reply(session, question, yes)
         .Answer { session, question } => {
@@ -210,26 +219,34 @@ priv fn State.models_out(mut s: State, move outs: Vec<ModelsOut>, mut cmds: ui.C
 /// The field to write in.
 pub fn State.field_id(s: State) -> ui.Id { editor.keys_id(s.home.child("chat").child("write").child("field").child("writing")) }
 
-priv fn State.send(mut s: State, move text: str, line: u64) -> Option<Out> {
+fn State.send(mut s: State, move text: str, line: u64) -> Option<Out> {
     s.talk.why = ""
     s.models.said()
     .Some(.Say { text, line })
 }
 
 priv fn State.send_draft(mut s: State) -> Option<Out> {
-    let text = s.draft.page.text.trim().clone()
     // Without a connection the words stay in the field.
-    if text == "" || s.talk.link != talk.Link.Ready { return .None }
-    s.draft = editor.State { field: true, keys: s.draft.keys }
+    if s.draft.page.text.trim() == "" || s.talk.link != talk.Link.Ready { return .None }
+    let whole = s.whole()
     let line = match s.about { .Some(a) => a.line, .None => 0 }
-    // A link, which leads the reader there and tells the AI the file and the name in it.
-    if s.about is .Some(a) && a.place != "" { text = "${text}\n\n(about [${a.words.replace("[", "").replace("]", "")}](${a.place.replace(" ", "%20")}))" }
-    s.about = .None
+    // The program puts the number of the line behind the words itself.
+    let text = if line != 0 { s.draft.page.text.trim().clone() } else { whole.clone() }
+    // Changed words are another message, and what they were before is over.
+    s.posted.retain(|p| p.stand != Post.Field || p.text == whole)
+    s.clear_field()
     s.send(text, line)
 }
 
 priv fn State.hear(mut s: State, move told: talk.Told) {
-    if told is .Failed { what: .Say { text, .. }, .. } { s.take_back(text) }
+    s.arrived(told)
+    if told is .Failed { what: .Say { id, .. }, .. } {
+        // opencode told of it already, so only its answer was lost.
+        let ix = s.posted.find_index(|p| p.stand == Post.Way && p.id == id) ?? return
+        let p = s.posted[ix].clone()
+        s.posted.retain(|x| x.id != id)
+        s.put_back(p)
+    }
     // What cannot be had is not asked for again at once, and without end.
     if told is .Failed { what: .Older { .. }, .. } { s.seek = "" }
     if told is .Failed { what: .Reply { session, question, .. }, .. } {
@@ -275,19 +292,8 @@ priv fn State.reply(mut s: State, session: str, question: str, yes: bool) {
     s.talk.questions.retain(|one| one.session != session || one.id != question)
 }
 
-/// What could not be sent goes back into the field, before anything typed since. A line of the page still stands there.
-pub fn State.take_back(mut s: State, text: str) {
-    let back = text.clone()
-    let (words, number) = talk.line_of(text)
-    if s.lines.lookup(number) is .Some(line) {
-        if talk.is_the_line(words, line) { return }
-        if s.about is .None { s.about = .Some(About { line: number, words: line.clone() }) }
-        back = words
-    }
-    let since = s.draft.page.text.clone()
-    let all = if since == "" { back } else { "${back}\n${since}" }
-    s.draft.page = markdown.Page { caret: all.len, anchor: all.len, text: all }
-}
+/// The program did not send it.
+pub fn State.take_back(mut s: State, text: str) { s.put_back(Posted { id: "", text: text.clone() }) }
 
 priv fn State.ask(mut s: State, move what: talk.Ask) { if s.talk.ask(move what) is .Some(job) { s.jobs.push(job.clone()) } }
 
@@ -306,10 +312,12 @@ pub fn State.not_joined(mut s: State, why: str) {
     s.talk.why = why.clone()
 }
 
-/// Shows what the person said at once, and sends it with the pictures in it.
-pub fn State.say(mut s: State, id: str, text: str, files: Vec<str> = []) {
+/// Shows what the person said at once, and sends it with the pictures in it. `id`: that of `State.id_of`, or a new one. `given`: it is a line
+/// of the page itself, and no reply to one.
+pub fn State.say(mut s: State, id: str, text: str, files: Vec<str> = [], given: bool = false) {
     s.up = 0.0
     s.seek = ""
+    s.post(id, text, given)
     s.talk.put(talk.Said { id: id.clone(), who: .Me, bits: [.Words { text: text.clone() }] })
     s.ask(.Say { id: id.clone(), text: text.clone(), files: files.clone() })
 }
