@@ -116,4 +116,4 @@ Measured on the page of 2,000 lines with 200 proved sentences and 40 yellow line
 **Known limits**
 - On Today only the day that is written on is asked for, so only its numbers change their colour. In the chat none does; the window says it there too.
 - Words that stand several times in their file do not colour the number, for nobody can say that they are gone.
-- A value that a profile, a server or the surroundings set is not seen. Therefore the yellow line names the file.
+- A value that a profile sets does not change what is yellow: the page names one file, and that one decides. A click names the other files that set the same key (#492): those in the same folder that are called alike up to a "-", as Spring Boot and Helm keep them, and each part of a file with several. Which of them counts depends on how the program is started, so the window does not say it. A file in another folder (`env/prod/application.yml`), and what a server or the surroundings set, are not seen.
