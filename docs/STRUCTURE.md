@@ -21,7 +21,7 @@ pkg/
   opencode/     the server that runs the AI                  |  and `map` reads files with `git`
   history/      keeps every change of a page, and by whom    |
   pictures/     picture files, and their pixels              |
-  desktop/      the clipboard, and opening files            /
+  desktop/      the clipboard, opening files, and crashes   /
   editor/       a text on the screen, to read and to write  \
   vault/        keeps passwords, encrypted by Windows        |
   look/         themes, letter sizes, buttons, notices       |
