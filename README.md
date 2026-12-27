@@ -99,7 +99,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   What is missing is as in its `base`, `dark` or `light`. Words that would be hard to read get a stronger shade by themselves.
   The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
   A theme changes colours and never a word.
-- **History**: every change of a page, a board, a day, a task and the map is kept, with who made it, by the installed `git` in a store of its own
+- **History**: every change of a page, a board, a day, a task and the map is kept, with who made it, by the installed `git` (the one in WSL where Windows has none) in a store of its own
   (`History` in the folder of the workspace). A minute after the last letter, and when the program closes, a worker keeps what is new; writing
   never waits for it, and without git everything else works as before. "The AI" stands there only when a step of the AI or of a helper
   shows it: a tool that named the page, or a command that named it and ran in that moment. A script that changes pages without naming them
