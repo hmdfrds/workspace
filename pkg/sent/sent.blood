@@ -18,15 +18,15 @@ pub struct State {
     next: u64 = 1
     /// Commits that two helpers of different lines can have made. They count for nobody.
     torn: Vec<str> = []
-    /// Lines that could not be sent: their day and their words.
-    missed: Vec<(str, str)> = []
+    /// Lines that could not be sent. One that was tried keeps its number and its message: sent again it is the same (issue #356). Else the number is 0.
+    missed: Vec<Line> = []
     /// Those of them that were just taken away, for the way back. They go with the mouse, as the rows do.
-    unsent: Vec<(str, str)> = []
+    unsent: Vec<Line> = []
     /// The newest message that was read, by its id, and whether some between it and those that the chat has now are missing (hear.blood).
     seen: str = ""
     gap: bool = false
-    /// The last reply, by its id, with the answer that its line had before, and whether that was opened.
-    replied: Option<(str, str, bool)> = .None
+    /// Replies that no answer has followed yet, in their order, each with what its line had before.
+    replied: Vec<Replied> = []
     /// The time in milliseconds. The program sets it.
     now: i64 = 0
 
@@ -79,6 +79,9 @@ pub struct State {
     unsaved: bool = false
     said: look.Notice = look.Notice {}
 }
+
+/// A reply by its id, the number of its line, the answer that this had before, and whether that was opened.
+struct Replied { id: str, number: u64, answer: str, opened: bool }
 
 /// A line as it stands in the menu, a task whose date has come, which has the key `task` and neither a number nor a word, a session by its
 /// id, or what does not work any more by the commit that did it, `broken`. `gone`: what was
@@ -145,8 +148,8 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
             s.lines[ix].away = true
             // Tried once more without a connection, it would say "not sent" now.
             let (day, words) = (s.lines[ix].day.clone(), s.lines[ix].words.clone())
-            for m in s.missed { if same(m.0, m.1, day, words) { s.unsent.push(m.clone()) } }
-            s.missed.retain(|m| !same(m.0, m.1, day, words))
+            for m in s.missed { if m.is_at(day, words) { s.unsent.push(m.clone()) } }
+            s.missed.retain(|m| !m.is_at(day, words))
             s.changed = true
             // Under the mouse nothing moves: the second click of a double click would take the next row away.
             s.mark(|r| r.number == number, AWAY)
@@ -156,8 +159,8 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
             let ix = s.at(number) ?? return .None
             s.lines[ix].away = false
             let (day, words) = (s.lines[ix].day.clone(), s.lines[ix].words.clone())
-            for m in s.unsent { if same(m.0, m.1, day, words) { s.missed.push(m.clone()) } }
-            s.unsent.retain(|m| !same(m.0, m.1, day, words))
+            for m in s.unsent { if m.is_at(day, words) { s.missed.push(m.clone()) } }
+            s.unsent.retain(|m| !m.is_at(day, words))
             s.changed = true
             s.mark(|r| r.number == number, "")
             // Its word stood still while it was away.
@@ -197,14 +200,15 @@ priv fn State.open(mut s: State, number: u64, reply: bool) -> Option<Out> {
 }
 
 /// A line of the page of `day` for the AI, or a task with a page (`Line.day`). Gives back its number, or 0 when there is nothing to send: it was
-/// given already, or the AI cannot be reached. Nothing is kept for later: what is sent hours after it was meant can be wrong by then.
+/// given already, or the AI cannot be reached. Nothing is sent later by itself: hours after it was meant it can be wrong.
 pub fn State.give(mut s: State, day: str, words: str) -> u64 {
     let given = s.lines.find_index(|l| !l.away && l.is_at(day, words))
     if given is .Some(ix) && s.sees(s.lines[ix]) { return 0 }
-    s.missed.retain(|m| !same(m.0, m.1, day, words))
-    if given is .Some(_) || !s.ready || s.wrong != "" { s.missed.push((day.clone(), words.clone())); return 0 }
-    let number = s.next
-    s.next += 1
+    let before = match s.missed.find_index(|m| m.is_at(day, words)) { .Some(ix) => s.missed[ix].clone(), .None => Line { number: 0, day: day.clone(), words: words.clone() } }
+    s.missed.retain(|m| !m.is_at(day, words))
+    if given is .Some(_) || !s.ready || s.wrong != "" { s.missed.push(before); return 0 }
+    let number = if before.number != 0 { before.number } else { s.next }
+    if number == s.next { s.next += 1 }
     s.quiet = 0
     s.lines.push(Line { number, day: day.clone(), words: words.clone(), since: s.now })
     s.changed = true
@@ -216,7 +220,7 @@ pub fn State.give(mut s: State, day: str, words: str) -> u64 {
 pub fn State.told(mut s: State, number: u64, id: str) {
     let ix = s.at(number) ?? return
     if s.lines[ix].messages.len() == 0 { s.lines[ix].messages.push(id.clone()); s.changed = true; return }
-    s.replied = .Some((id.clone(), s.lines[ix].answer.clone(), s.lines[ix].opened))
+    s.replied.push(Replied { id: id.clone(), number, answer: s.lines[ix].answer.clone(), opened: s.lines[ix].opened })
     s.asked(number, id)
     s.show_rows()
 }
@@ -226,15 +230,37 @@ pub fn State.not_told(mut s: State, id: str) {
     let ix = s.lines.find_index(|l| l.messages.contains(id)) ?? return
     if s.lines[ix].messages[0] != id {
         s.lines[ix].messages.retain(|m| m != id)
-        if s.replied is .Some((reply, answer, opened)) && reply == id { s.lines[ix].answer = answer.clone(); s.lines[ix].opened = opened }
+        s.take_reply(ix, id)
         s.changed = true
         s.settle()
         return
     }
-    s.missed.push((s.lines[ix].day.clone(), s.lines[ix].words.clone()))
+    s.missed.push(s.lines[ix].clone())
     let _ = try { s.lines.remove(ix)? } catch { std.NotFound { .. } => return }
     s.changed = true
     s.show_rows()
+}
+
+/// The answer before a reply that was never said counts again. Two can fail in any order: when a later one is still on its way, that one has it to give back.
+priv fn State.take_reply(mut s: State, ix: u64, id: str) {
+    let number = s.lines[ix].number
+    let at = s.replied.find_index(|r| r.id == id) ?? return
+    let (answer, opened) = (s.replied[at].answer.clone(), s.replied[at].opened)
+    s.replied.retain(|r| r.id != id)
+    for later in at..s.replied.len() {
+        if s.replied[later].number == number { s.replied[later].answer = answer.clone(); s.replied[later].opened = opened; return }
+    }
+    s.lines[ix].answer = answer
+    s.lines[ix].opened = opened
+}
+
+/// opencode has a line after all: only its answer was lost.
+fn State.find_missed(mut s: State, said: Vec<talk.Said>) {
+    let come = [m.clone() for m in s.missed if m.messages.any(|id| said.any(|x| x.id == id))]
+    if come.len() == 0 { return }
+    s.missed.retain(|m| !come.any(|c| c.number == m.number))
+    for line in come { s.lines.push(line.clone()) }
+    s.changed = true
 }
 
 fn State.at(s: State, number: u64) -> Option<u64> { s.lines.find_index(|l| l.number == number) }
@@ -245,7 +271,7 @@ fn State.sees(s: State, line: Line) -> bool { !line.away && (s.ready || !line.wo
 /// What stands behind the lines of the page of `day`.
 pub fn State.tails(s: State, day: str) -> Vec<Tail> {
     let all = [Tail { words: l.words.clone(), say: l.say(), loud: l.word.waits() && s.in_menu(l), number: l.number } for l in s.lines if l.day == day && s.sees(l)]
-    for m in s.missed { if m.0 == day && !s.is_seen(m.0, m.1) { all.push(Tail { words: m.1.clone(), say: "not sent", loud: true, number: 0 }) } }
+    for m in s.missed { if m.day == day && !s.is_seen(m.day, m.words) { all.push(Tail { words: m.words.clone(), say: "not sent", loud: true, number: 0 }) } }
     all
 }
 
@@ -259,7 +285,7 @@ pub struct Fate { day: str, words: str, stand: Stand, say: str, number: u64 }
 
 pub fn State.fates(s: State) -> Vec<Fate> {
     let all = [Fate { day: l.day.clone(), words: l.words.clone(), stand: if s.in_menu(l) { .Menu } else if l.word == Word.Landed { .Over } else { .Read }, say: l.say(), number: l.number } for l in s.lines if s.sees(l)]
-    for m in s.missed { if !s.is_seen(m.0, m.1) { all.push(Fate { day: m.0.clone(), words: m.1.clone(), stand: .Read, say: "not sent", number: 0 }) } }
+    for m in s.missed { if !s.is_seen(m.day, m.words) { all.push(Fate { day: m.day.clone(), words: m.words.clone(), stand: .Read, say: "not sent", number: 0 }) } }
     all
 }
 
@@ -273,7 +299,12 @@ pub fn State.asker(s: State, line: Line) -> str {
 }
 
 /// The numbers of all lines and their words, for the chat.
-pub fn State.sentences(s: State) -> Vec<(u64, str)> { [(l.number, l.words.clone()) for l in s.lines] }
+pub fn State.sentences(s: State) -> Vec<(u64, str)> {
+    let all = [(l.number, l.words.clone()) for l in s.lines]
+    // A reply to one can wait above the field of the chat.
+    for m in s.missed { if m.number != 0 { all.push((m.number, m.words.clone())) } }
+    all
+}
 
 /// Finds the word of every line again, after something is known that was not before.
 fn State.settle(mut s: State) {

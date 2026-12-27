@@ -2,7 +2,7 @@
 /// stand-in for the AI (docs/design/trials/wiki-history/who.mjs on the branch `records`): in all five ways that were possible (`write`, `edit`,
 /// a command of the shell, `write` inside of a script, `write` by a helper) the time of the file lay between `ran` and `completed` of the step.
 /// Whether a step wrote a certain page is decided by `history.by_ai`.
-/// Not seen: sessions of opencode that do not belong to this chat, and a step that failed half way. Tests: wrote_tests.blood.
+/// Not seen: sessions of opencode that do not belong to this chat, a step that failed half way, and what a script writes. Tests: wrote_tests.blood.
 namespace opencode
 
 /// The tools of opencode that write the file in `path` (`packages/core/src/tool/plugin`, v2.6.4). `patch` names its files only in what it reports.
@@ -16,26 +16,28 @@ fn writes_of(step: std.json.DocNode) -> Vec<talk.Wrote> {
     let .Some(from) = number_in(step, "time", "ran") else { return all }
     let to = number_in(step, "time", "completed") ?? from
     let name = word(step, "name")
-    let paths: Vec<str> = []
-    let commands: Vec<str> = []
-    if WRITERS.any(|w| w == name) { paths.push(word_in(state, "input", "path")) }
-    if name == "shell" { commands.push(word_in(state, "input", "command")) }
+    let paths: Vec<(str, bool)> = []
+    let commands: Vec<(str, str)> = []
+    if WRITERS.any(|w| w == name) { paths.push((word_in(state, "input", "path"), false)) }
+    if name == "shell" { commands.push((word_in(state, "input", "command"), word_in(state, "input", "workdir"))) }
     // One that went on in the background ends in a message of its own; so long it counts as running.
     let end = if name == "shell" && word_in(state, "metadata", "status") == "running" { from + NO_END } else { to }
     if state.get("metadata") is .Some(report) {
-        if report.get("files") is .Some(files) { let it = files.elems(); while it.next(files) is .Some(f) { paths.push(word(f, "file")) } }
+        if report.get("files") is .Some(files) { let it = files.elems(); while it.next(files) is .Some(f) { paths.push((word(f, "file"), word(f, "status") == "deleted")) } }
         // A script (`execute`) uses the other tools.
         if report.get("toolCalls") is .Some(calls) {
             let it = calls.elems()
             while it.next(calls) is .Some(c) {
+                // The script goes on after a call that failed (`ExecuteCall`, packages/core/src/codemode/tool.ts:57).
+                if word(c, "status") != "completed" { continue }
                 let tool = word(c, "tool")
-                if WRITERS.any(|w| w == tool) { paths.push(word_in(c, "input", "path")) }
-                if tool == "shell" { commands.push(word_in(c, "input", "command")) }
+                if WRITERS.any(|w| w == tool) { paths.push((word_in(c, "input", "path"), false)) }
+                if tool == "shell" { commands.push((word_in(c, "input", "command"), word_in(c, "input", "workdir"))) }
             }
         }
     }
-    for path in paths { if path != "" { all.push(talk.Wrote { path: path.clone(), from, to: end }) } }
-    for command in commands { if command != "" { all.push(talk.Wrote { command: command.clone(), from, to: end }) } }
+    for (path, gone) in paths { if path != "" { all.push(talk.Wrote { path: path.clone(), gone, from, to: end }) } }
+    for (command, folder) in commands { if command != "" { all.push(talk.Wrote { command: command.clone(), folder: folder.clone(), from, to: end }) } }
     all
 }
 
@@ -49,6 +51,17 @@ fn below(home: str, path: str, workspace: str) -> Option<str> {
     if low.len > start.len && low.starts_with(start) { .Some(whole[root.len..whole.len].clone()) } else { .None }
 }
 
+/// What some steps in the folder `home` changed in the workspace `own`. A command counts with the files that it surely changed (touched.blood).
+fn reached(home: str, own: str, steps: Vec<talk.Wrote>) -> Vec<talk.Wrote> {
+    let all: Vec<talk.Wrote> = []
+    for w in steps {
+        let files: Vec<Touched> = if w.path != "" { [Touched { path: w.path.clone(), gone: w.gone }] } else { touched_by(w.command) }
+        let place = from_home(home, if w.path == "" && w.folder != "" { w.folder.clone() } else { "." })
+        for f in files { if below(place, f.path, own) is .Some(path) { all.push(talk.Wrote { path, gone: f.gone, from: w.from, to: w.to }) } }
+    }
+    all
+}
+
 /// Everything since a time (in milliseconds) that the AI of this chat and its helpers did and that can have written a page of the workspace in
 /// `folder`. Empty when opencode does not answer: then nobody can say that it was the AI.
 pub fn wrote_since(door: talk.Door, chat: str, folder: str, begin: i64) -> Vec<talk.Wrote> needs { http.Client, std.sys.Process } {
@@ -57,11 +70,7 @@ pub fn wrote_since(door: talk.Door, chat: str, folder: str, begin: i64) -> Vec<t
     try {
         for (id, runs) in runs_since(door, chat, begin)? {
             if runs.wrote.len() == 0 { continue }
-            let home = if runs.wrote.any(|w| w.path != "") { folder_in(ask(door, .Get, "/api/session/${id}", "")?) } else { "" }
-            for w in runs.wrote {
-                if w.path == "" { all.push(w.clone()); continue }
-                if below(home, w.path, own) is .Some(path) { all.push(talk.Wrote { path, from: w.from, to: w.to }) }
-            }
+            for w in reached(folder_in(ask(door, .Get, "/api/session/${id}", "")?), own, runs.wrote) { all.push(w.clone()) }
         }
     } catch { NoAnswer { .. } => {} }
     all
