@@ -1,0 +1,212 @@
+/// A lock that is lost although no line with the lock went: a method is pasted between `@PreAuthorize` and its own method, a lock is put into a comment, or a
+/// class is written anew under another name without it. So this reads which lock stands over which method, before and after, instead of single lines (issue
+/// #114). With deep.blood it made 5 more of 13,800 changes of eight real projects something to read, and each of the 5 was one.
+/// Tests: locks_tests.blood, and with git: pkg/git/silent_tests.blood.
+namespace repo
+
+/// What a method lost, in words, and the changed line that shows it.
+pub struct Bare { file: str, words: str, lock: str = "", text: str, number: u64 }
+
+/// A method or a class as one side of a file has it: the locks over it, its address, and the last line above it that came.
+priv struct Held { name: str, text: str, class: bool, locks: Vec<str>, address: str, number: u64, came: bool, near: str, near_at: u64 }
+
+/// One side of a file, taken line by line. `open`: so many brackets of an annotation are not closed yet, and `going` is what it says so far.
+priv struct Side { held: Vec<Held> = [], locks: Vec<str> = [], address: str = "", going: str = "", open: u64 = 0, noted: bool = false, near: str = "", near_at: u64 = 0 }
+
+priv const LOCKS: [str; 7] = ["@PreAuthorize", "@PostAuthorize", "@PreFilter", "@PostFilter", "@Secured", "@RolesAllowed", "@DenyAll"]
+priv const DOORS: [str; 6] = ["@RequestMapping", "@GetMapping", "@PostMapping", "@PutMapping", "@DeleteMapping", "@PatchMapping"]
+/// What begins a line that calls something, and makes nothing.
+priv const NO_TYPE: [str; 16] = ["return", "new", "if", "for", "while", "else", "throw", "catch", "try", "switch", "case", "super", "this", "assert", "import", "package"]
+priv const TYPES: [str; 6] = ["class", "interface", "@interface", "record", "enum", "object"]
+
+/// Whether the locks of a file with this name can be read here.
+pub fn holds_locks(path: str) -> bool { language_of(path) is .Some(.Java) && Group.of(path) == Group.Real }
+
+/// A new piece: what stands above it is not shown, so nothing is known of the next line.
+priv fn Side.cut(mut s: Side) { s.locks = []; s.address = ""; s.going = ""; s.open = 0; s.noted = false; s.near = ""; s.near_at = 0 }
+
+priv fn Side.take(mut s: Side, line: str, number: u64, came: bool) {
+    let left = line.trim().clone()
+    if came && left != "" { s.near = tidy(left); s.near_at = number }
+    loop {
+        if s.noted || left.starts_with("/*") {
+            let end = std.text.find(left, "*/") ?? left.len
+            s.noted = end == left.len
+            if s.noted { return }
+            left = left[end + 2..left.len].trim().clone()
+            continue
+        }
+        if left == "" || left.starts_with("//") || left.starts_with("*") { return }
+        if s.open == 0 && (!left.starts_with("@") || left.starts_with("@interface")) { break }
+        let end = s.through(left)
+        s.going.push(left[0..end])
+        if s.open == 0 { s.close() }
+        left = left[end..left.len].trim().clone()
+    }
+    if named_in(left) is .Some((name, class)) {
+        s.held.push(Held { name, text: tidy(left), class, locks: s.locks.clone(), address: s.address.clone(), number, came, near: s.near.clone(), near_at: s.near_at })
+    }
+    s.locks = []
+    s.address = ""
+}
+
+/// Where the annotation ends that `text` begins with or goes on with. Brackets in quotes count for nothing.
+priv fn Side.through(mut s: Side, text: str) -> u64 {
+    let all: [u8] = text
+    let at = 0u64
+    if s.open == 0 {
+        at = 1
+        while at < all.len() && (is_plain(all[at]) || all[at] == '.' || all[at] == ':') { at += 1 }
+        let next = at
+        while next < all.len() && all[next] == ' ' { next += 1 }
+        if next == all.len() || all[next] != '(' { return at }
+        at = next
+    }
+    let quoted = false
+    while at < all.len() {
+        let b = all[at]
+        if b == '\\' { at += 2; continue }
+        if b == '"' { quoted = !quoted }
+        if !quoted && b == '(' { s.open += 1 }
+        if !quoted && b == ')' { s.open -= 1; if s.open == 0 { return at + 1 } }
+        at += 1
+    }
+    all.len()
+}
+
+/// The annotation is read to its end.
+priv fn Side.close(mut s: Side) {
+    let whole = std.mem.replace(mut s.going, "").replace(" ", "")
+    let name = whole[0..std.text.find(whole, "(") ?? whole.len].clone()
+    if one_of(LOCKS, name) { s.locks.push(whole) }
+    else if one_of(DOORS, name) {
+        // Written as `value = "/x"` or without it, it is the same address; a method of HTTP makes it another one.
+        let at = std.text.find(whole, "RequestMethod.") ?? whole.len
+        let how = whole[at..std.num.min(at + 17, whole.len)].clone()
+        s.address = "${name} ${how} ${first_quoted(whole)}"
+    }
+}
+
+priv fn first_quoted(text: str) -> str {
+    let from = (std.text.find(text, "\"") ?? return "") + 1
+    text[from..std.text.find_from(text, "\"", from) ?? return ""].clone()
+}
+
+/// The name of the method or the class (true) that a line begins.
+priv fn named_in(line: str) -> Option<(str, bool)> {
+    let front = line[0..std.text.find(line, "(") ?? line.len].trim().clone()
+    let words = [w.clone() for w in front.split(" ") if w != ""]
+    if words.len() < 2 || one_of(NO_TYPE, words[0]) { return .None }
+    for ix in 0..words.len() - 1 { if one_of(TYPES, words[ix]) { let name = plain_part(words[ix + 1]); return if name == "" { .None } else { .Some((name, true)) } } }
+    if front.len == line.trim().len { return .None }
+    // `int due = days(3)` and `a + b(c)` call something.
+    let all: [u8] = front
+    for b in all { if b == '=' || b == '"' || b == '+' || b == '-' || b == '|' || b == ';' || b == '{' || b == '!' || b == ':' { return .None } }
+    let last = words[words.len() - 1].clone()
+    if last != "" && plain_part(last) == last { .Some((last, false)) } else { .None }
+}
+
+priv fn plain_part(word: str) -> str {
+    let all: [u8] = word
+    let end = 0u64
+    while end < all.len() && is_plain(all[end]) { end += 1 }
+    word[0..end].clone()
+}
+
+priv fn Held.word(h: Held) -> str { if h.class { h.name.clone() } else { "${h.name}()" } }
+
+/// `@PreAuthorize("hasAuthority('ADMIN')")`, not longer than a line.
+priv fn short_lock(lock: str) -> str {
+    if lock.len <= 60 { return lock.clone() }
+    let end = 0u64
+    loop { let next = std.text.next_grapheme(lock, end); if next > 56 { break }; end = next }
+    "${lock[0..end]} …"
+}
+
+/// Out of what `git log -p` says about one commit, with enough lines around: the methods that are still there, and lack a lock that they had.
+pub fn bares_of(text: str) -> Vec<Bare> {
+    let all: Vec<Bare> = []
+    for x in sides_of(text) { compare(mut all, x) }
+    all
+}
+
+/// Out of the whole text of files that went and came: an address that has no lock anymore, although its class came under another name.
+pub fn bares_across(text: str, files: Vec<File>) -> Vec<Bare> {
+    let (went, came): (Vec<(str, Held)>, Vec<(str, Held)>) = ([], [])
+    if !files.any(|f| f.what == Happened.Deleted && holds_locks(f.path)) || !files.any(|f| f.what == Happened.New && holds_locks(f.path)) { return [] }
+    let kinds = std.Map.new<str, Happened>()
+    for f in files { kinds.insert(f.path.clone(), f.what) }
+    for x in sides_of(text) {
+        let kind = kinds.lookup(x.file)
+        if kind is .Some(.Deleted) { doors_of(mut went, x.file, x.old) }
+        if kind is .Some(.New) { doors_of(mut came, x.file, x.new) }
+    }
+    let all: Vec<Bare> = []
+    for (_, was) in went {
+        if was.locks.len() == 0 || came.any(|x| x.1.address == was.address && x.1.locks.len() > 0) { continue }
+        for (file, now) in came { if now.address == was.address { all.push(Bare { file: file.clone(), words: "${now.word()} lost ${short_lock(was.locks[0])}", text: now.text.clone(), number: now.number }) } }
+    }
+    all
+}
+
+/// The methods of a whole file that answer an address, each with the locks and the address of its class.
+priv fn doors_of(mut all: Vec<(str, Held)>, file: str, side: Side) {
+    let first = side.held.find_index(|h| h.class)
+    for h in side.held {
+        if h.class || h.address == "" { continue }
+        let x = h.clone()
+        if first is .Some(ix) {
+            for lock in side.held[ix].locks { x.locks.push(lock.clone()) }
+            x.address = "${side.held[ix].address} ${h.address}"
+        }
+        all.push((file.clone(), x))
+    }
+}
+
+priv struct Sides { file: str, old: Side, new: Side }
+
+/// Both sides of each file of which locks can be read.
+priv fn sides_of(text: str) -> Vec<Sides> {
+    let all: Vec<Sides> = []
+    let p = Patch {}
+    let (old, new, file, hunk) = (Side {}, Side {}, "", 0u64)
+    loop {
+        let row = p.next(text)
+        if row is .None || p.file != file {
+            if file != "" && holds_locks(file) { all.push(Sides { file: file.clone(), old: old.clone(), new: new.clone() }) }
+            old = Side {}
+            new = Side {}
+            file = p.file.clone()
+        }
+        let .Some(r) = row else { return all }
+        if !holds_locks(file) { continue }
+        if hunk != p.hunk { old.cut(); new.cut(); hunk = p.hunk }
+        let line = text[r.from..r.to].clone()
+        if !r.added { old.take(line, r.before, r.removed) }
+        if !r.removed { new.take(line, r.number, r.added) }
+    }
+}
+
+priv fn compare(mut all: Vec<Bare>, x: Sides) {
+    let (old, new) = (x.old.clone(), x.new.clone())
+    for was in old.held {
+        if was.locks.len() == 0 { continue }
+        // One of several methods with the same name is known by its whole line. That can be cut before what tells them apart, and then the one that has the locks
+        // of another one is that one.
+        let alone = count_of(old, was) == 1 && count_of(new, was) == 1
+        if !alone && new.held.any(|h| h.name == was.name && h.locks == was.locks) { continue }
+        let now = [h.clone() for h in new.held if h.name == was.name && h.class == was.class && (alone || (h.text == was.text && !old.held.any(|o| o.name == h.name && o.locks == h.locks)))]
+        for lock in was.locks {
+            if now.len() == 0 || now.any(|h| h.locks.contains(lock)) { continue }
+            let kind = lock[0..std.text.find(lock, "(") ?? lock.len].clone()
+            let other = now[0].locks.any(|l| l == kind || l.starts_with("${kind}("))
+            // Whoever has the lock now, and had it not.
+            let taker = if other { Option<u64>.None } else { new.held.find_index(|h| h.locks.contains(lock) && !old.held.any(|o| o.name == h.name && o.locks.contains(lock))) }
+            let words = if other { "${was.word()} has another ${kind}" } else { "${was.word()} lost ${short_lock(lock)}${if taker is .Some(ix) { " to ${new.held[ix].word()}" } else { "" }}" }
+            let (text, number) = if taker is .Some(ix) && new.held[ix].came { (new.held[ix].text.clone(), new.held[ix].number) } else if now[0].came { (now[0].text.clone(), now[0].number) } else { (now[0].near.clone(), now[0].near_at) }
+            all.push(Bare { file: x.file.clone(), words, lock: lock.clone(), text, number })
+        }
+    }
+}
+
+priv fn count_of(s: Side, h: Held) -> u64 { let n = 0u64; for x in s.held { if x.name == h.name && x.class == h.class { n += 1 } }; n }
