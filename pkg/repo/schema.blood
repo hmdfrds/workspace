@@ -18,7 +18,8 @@ priv enum PieceKind { Word, Quoted, Text, Sign, Body }
 
 /// `up`: a word in capitals, empty for all that is no word, so that nobody takes a name in quotes for one.
 /// `at`, `end`: its place; of a `Body` that of what is in it.
-priv struct Piece { kind: PieceKind, text: str, up: str = "", at: u64 = 0, end: u64 = 0 }
+/// `doubt`: nobody can say where this text ends, for only some databases take a backslash before a quote for a sign (issue #424).
+priv struct Piece { kind: PieceKind, text: str, up: str = "", at: u64 = 0, end: u64 = 0, doubt: bool = false }
 
 pub fn steps_of_sql(text: str) -> Steps {
     let s = Steps {}
@@ -39,6 +40,7 @@ pub fn steps_since(file: str, text: str, before: str) -> Steps {
 /// `inside`: the body of a `DO` block, where a statement also begins behind `THEN`. `place`: where `text` begins.
 fn Steps.read_sql(mut s: Steps, text: str, inside: bool, place: u64) {
     let pieces = pieces_of(text)
+    if pieces.any(|p| p.doubt) { s.all = false }
     let from = 0u64
     // Between `CREATE PROCEDURE ... BEGIN` and its `END` stands what may be done later, or never.
     let kept = false
@@ -297,15 +299,25 @@ priv fn pieces_of(text: str) -> Vec<Piece> {
         let c = b[at]
         let next = if at + 1 < b.len { b[at + 1] } else { ' ' }
         if c <= ' ' { at += 1; continue }
-        if (c == '-' && next == '-') || c == '#' { at = std.text.find_byte_in(text, at, b.len, '\n'); continue }
+        if (c == '-' && next == '-') || (c == '#' && !is_path_sign(text, at)) { at = std.text.find_byte_in(text, at, b.len, '\n'); continue }
         if c == '/' && next == '*' { at = (std.text.find_from(text, "*/", at + 2) ?? b.len) + 2; continue }
         if c == '\'' || c == '"' || c == '`' || c == '[' {
             let close = if c == '[' { ']' } else { c }
             let end = at + 1
-            // A quote inside of the quotes is written twice.
-            while end < b.len && (b[end] != close || (close != ']' && end + 1 < b.len && b[end + 1] == close)) { end += if b[end] == close { 2 } else { 1 } }
+            let doubt = false
+            while end < b.len {
+                if b[end] != close { end += 1; continue }
+                let letter = end + 1 < b.len && is_letter(b[end + 1])
+                // Alone between two quotes it is the sign that ESCAPE names.
+                let slash = c == '\'' && end > at + 1 && b[end - 1] == '\\' && (end != at + 2 || letter)
+                if slash { doubt = true }
+                // A quote inside of the quotes is written twice.
+                if close != ']' && end + 1 < b.len && b[end + 1] == close { end += 2; continue }
+                if slash && letter { end += 1; continue }
+                break
+            }
             end = std.num.min(end, b.len)
-            all.push(Piece { kind: if c == '\'' { .Text } else { .Quoted }, text: text[at + 1..end].clone(), at, end: std.num.min(end + 1, b.len) })
+            all.push(Piece { kind: if c == '\'' { .Text } else { .Quoted }, text: text[at + 1..end].clone(), at, end: std.num.min(end + 1, b.len), doubt })
             at = end + 1
             continue
         }
@@ -331,6 +343,20 @@ priv fn pieces_of(text: str) -> Vec<Piece> {
         at += 1
     }
     all
+}
+
+/// "#>", "#>>" and "#-" lead into a value of Postgres, and begin no comment as "#" does in MySQL (issue #424). "#-" only behind something in its line and before a
+/// quote: "#-----" is a line that somebody drew.
+priv fn is_path_sign(text: str, at: u64) -> bool {
+    let b: [u8] = text
+    if at + 1 >= b.len { return false }
+    if b[at + 1] == '>' { return true }
+    if b[at + 1] != '-' { return false }
+    let next = at + 2
+    while next < b.len && b[next] == ' ' { next += 1 }
+    let from = at
+    while from > 0 && b[from - 1] != '\n' { from -= 1 }
+    next < b.len && b[next] == '\'' && text[from..at].trim() != ""
 }
 
 /// Every sign beyond ASCII belongs to a name.
