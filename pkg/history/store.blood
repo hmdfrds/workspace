@@ -19,40 +19,70 @@ const PAGES: str = "refs/heads/pages"
 
 priv fn place(folder: str) -> str { "${folder.replace("\\", "/")}/History" }
 
+/// How git is started: the one of this computer, or where that one is missing the one inside of the Linux `linux` ("" for none), as on a computer whose
+/// projects all lie in there (#338). Each command tries them in this order, so with git here no Linux is ever woken up, and nothing has to be remembered:
+/// both write the same store, and one goes on where the other one stopped. `program`: another name than `git`, for the tests.
+pub struct Git { env: Vec<str>, linux: str = "", program: str = "git" }
+
+/// Nothing of the person's git, on both sides.
+priv const OWN: [str; 3] = ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ATTR_NOSYSTEM=1"]
+
 /// The environment without a word of the person's git.
 priv fn bare_env(env: Vec<str>) -> Vec<str> {
     let own = [e.clone() for e in env if !std.text.ascii_lower_str(e).starts_with("git_")]
-    for e in ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ATTR_NOSYSTEM=1"] { own.push(e.clone()) }
+    for e in OWN { own.push(e.clone()) }
     own
 }
 
-priv fn command(env: Vec<str>, folder: str, args: [str]) -> std.sys.Command {
-    let cmd = std.sys.command("git")
-    for a in ["--git-dir=${place(folder)}", "--no-pager", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "gc.autoDetach=false"] { std.sys.arg(mut cmd, a) }
+/// `inside`: the git in the Linux. A folder of Windows lies below `/mnt` there; where the settings of that Linux name another place, `begin` says so.
+priv fn command(git: Git, folder: str, args: [str], inside: bool) -> std.sys.Command {
+    let env = bare_env(git.env)
+    let (cmd, dir) = if inside {
+        let first: Vec<str> = [e.clone() for e in OWN]
+        // What git complains about is shown, and the program speaks English.
+        for word in ["LC_ALL=C", "git"] { first.push(word.clone()) }
+        let store = match wsl.place_of(place(folder)) { .Some(p) => p.path.clone(), .None => wsl.drive(place(folder)) }
+        (wsl.command(git.linux, "env", first, .Some(env)), store)
+    } else {
+        let own = std.sys.command(git.program)
+        own.env = .Some(env)
+        (own, place(folder))
+    }
+    for a in ["--git-dir=${dir}", "--no-pager", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "gc.autoDetach=false"] { std.sys.arg(mut cmd, a) }
     for a in args { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, 60_000_000_000)
-    cmd.env = .Some(bare_env(env))
     cmd
 }
 
 /// What git answers. `quiet`: it has nothing to complain about either; a store with a broken mark answers with nothing and says so beside it.
-fn asked(env: Vec<str>, folder: str, args: [str], quiet: bool = false) -> Vec<u8> needs { std.sys.Process } fails { NoStore } {
-    let out = try { std.sys.run_bytes(command(env, folder, args), 0)? } catch { std.sys.IoError { kind, .. } => fail NoStore { why: no_start(kind) } }
+fn asked(git: Git, folder: str, args: [str], quiet: bool = false) -> Vec<u8> needs { std.sys.Process } fails { NoStore } {
+    let out = try { std.sys.run_bytes(command(git, folder, args, false), 0)? } catch { std.sys.IoError { kind, .. } => {
+        if !elsewhere(git, kind) { fail NoStore { why: no_start(kind) } }
+        try { std.sys.run_bytes(command(git, folder, args, true), 0)? } catch { std.sys.IoError { kind, .. } => fail NoStore { why: no_start(kind) } }
+    } }
     let said = std.text.from_utf8_lossy(out.stderr)
-    if !(out.status is .Code(0)) || (quiet && said.trim() != "") { fail NoStore { why: complaint(said) } }
+    if !(out.status is .Code(0)) || (quiet && said.trim() != "") { fail NoStore { why: complaint(said, out.status) } }
     out.stdout
 }
 
 /// Gives git its input. For `fast-import`.
-fn fed(env: Vec<str>, folder: str, args: [str], input: Vec<u8>) needs { std.sys.Process } fails { NoStore } {
-    let out = try {
-        let child = std.sys.spawn_stdin(command(env, folder, args))?
-        // Git stops reading when it has something to complain about. What it says comes with `close`.
-        try { child.write_all(input)? } catch { std.sys.IoError { .. } => {} }
-        std.sys.PipeChild.close(move child)?
-    } catch { std.sys.IoError { kind, .. } => fail NoStore { why: no_start(kind) } }
-    if !(out.status is .Code(0)) { fail NoStore { why: complaint(out.stderr) } }
+fn fed(git: Git, folder: str, args: [str], input: Vec<u8>) needs { std.sys.Process } fails { NoStore } {
+    let out = try { given(command(git, folder, args, false), input)? } catch { std.sys.IoError { kind, .. } => {
+        if !elsewhere(git, kind) { fail NoStore { why: no_start(kind) } }
+        try { given(command(git, folder, args, true), input)? } catch { std.sys.IoError { kind, .. } => fail NoStore { why: no_start(kind) } }
+    } }
+    if !(out.status is .Code(0)) { fail NoStore { why: complaint(out.stderr, out.status) } }
 }
+
+priv fn given(cmd: std.sys.Command, input: Vec<u8>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_stdin(cmd)?
+    // Git stops reading when it has something to complain about. What it says comes with `close`.
+    try { child.write_all(input)? } catch { std.sys.IoError { .. } => {} }
+    std.sys.PipeChild.close(move child)?
+}
+
+/// Only a git that is not there is looked for in the Linux. One that failed has said why, and a second one would fail over the same store.
+priv fn elsewhere(git: Git, kind: std.sys.IoKind) -> bool { kind == std.sys.IoKind.NotFound && git.linux != "" }
 
 priv fn no_start(kind: std.sys.IoKind) -> str {
     match kind {
@@ -62,33 +92,38 @@ priv fn no_start(kind: std.sys.IoKind) -> str {
     }
 }
 
-priv fn complaint(text: str) -> str {
+priv fn complaint(text: str, end: std.sys.Exit) -> str {
+    // `env` in the Linux, in whatever language: "127 if COMMAND cannot be found" (env(1)).
+    if end is .Code(127) { return "git is not installed on this computer, and not in its Linux either" }
     for line in text.lines() { if line.trim() != "" { return "git says: ${line.trim().replace("fatal: ", "")}" } }
     "git stopped without saying why"
 }
 
 /// Makes the store when there is none. A folder with this name that holds something else is left alone.
-fn begin(env: Vec<str>, folder: str) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+fn begin(git: Git, folder: str) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     let dir = place(folder)
     let there = try { std.sys.Fs.exists("${dir}/HEAD")? } catch { std.sys.IoError { .. } => fail NoStore { why: "${dir} cannot be read" } }
     if there { return }
     let used = try { std.sys.Fs.exists(dir)? && std.sys.Fs.list(dir)?.len() > 0 } catch { std.sys.IoError { .. } => true }
     if used { fail NoStore { why: "${dir} holds something else" } }
     // `--template=`: a template of the person can bring hooks. The kind of the names is written out, for another one is announced for git 3.0.
-    let _ = asked(env, folder, ["init", "--quiet", "--bare", "--template=", "--object-format=sha1", dir])?
+    let _ = asked(git, folder, ["init", "--quiet", "--bare", "--template=", "--object-format=sha1"])?
+    // A Linux that has its drives in another place would make the store somewhere in itself, where nobody finds it.
+    let made = try { std.sys.Fs.exists("${dir}/HEAD")? } catch { std.sys.IoError { .. } => false }
+    if !made { fail NoStore { why: "the git in ${git.linux} does not reach ${dir}" } }
 }
 
 /// The newest entry, or nothing in a new store.
-fn newest(env: Vec<str>, folder: str) -> str needs { std.sys.Process } fails { NoStore } {
-    std.text.from_utf8_lossy(asked(env, folder, ["for-each-ref", "--format=%(objectname)", PAGES], true)?).trim().clone()
+fn newest(git: Git, folder: str) -> str needs { std.sys.Process } fails { NoStore } {
+    std.text.from_utf8_lossy(asked(git, folder, ["for-each-ref", "--format=%(objectname)", PAGES], true)?).trim().clone()
 }
 
 /// What the store holds of every page: its path and the name of its bytes.
-fn held(env: Vec<str>, folder: str, at: str) -> std.Map<str, str> needs { std.sys.Process } fails { NoStore } {
+fn held(git: Git, folder: str, at: str) -> std.Map<str, str> needs { std.sys.Process } fails { NoStore } {
     let all = std.Map.new<str, str>()
     if at == "" { return all }
     // "100644 blob <40 letters>", a tab, the path.
-    for line in std.text.from_utf8_lossy(asked(env, folder, ["ls-tree", "-r", "-z", at.clone()])?).split("\0") {
+    for line in std.text.from_utf8_lossy(asked(git, folder, ["ls-tree", "-r", "-z", at.clone()])?).split("\0") {
         let tab = line.find("\t") ?? continue
         if tab > 40 { all.insert(line[tab + 1..line.len].clone(), line[tab - 40..tab].clone()) }
     }
