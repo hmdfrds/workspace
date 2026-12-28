@@ -66,11 +66,12 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Themes/<name>.json` | a theme of your own, see below |
 | `History` | every change of the pages, the boards and the map, with who made it: a git store of its own, which never leaves this computer |
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
-| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, and the theme |
+| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, the theme, and whether the menu is folded |
 | `.changed` | the exact lines of what changed since your message, for the second AI that checks them. Emptied at each start |
 | `chat.json` | which conversation of opencode is the one on the right, and what the AI was last told of its instructions. The words themselves are kept by opencode, in its own folder, so a copy of this folder does not hold them |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
+- **The menu** folds to a strip of icons with the button at its lower end or Ctrl+Shift+B. A number there says how much waits for you. A click on it brings the words back.
 - **Today**: one page for each day, a new one at 6:30 in the morning. The days before stand below it in the same scroll, the newest first. Click into one, or go there with the arrow keys, and write. "Today" in the menu brings you back to the page of today.
 - **Tasks**: a box (`- [ ] `) on any day is a task, and stands in Tasks until you tick it, here or there. Ctrl+L makes one of a line, Ctrl+N writes a new one from everywhere and brings you back. One that needs more words or a picture gets a page: "Make a page" behind the box. Ctrl+Enter on a card, or on its page, gives the task to the AI, with all that stands on its page. What the AI is at stands in the menu and not in Tasks. Type `@friday` behind it, and it stands under "Waiting for you" from that day on; until then it is the last among the cards.
 - **Tables and quotes**: a Markdown table on a page is drawn as a table, and `> ` starts a quote. Put the caret into a table and its lines are there to
