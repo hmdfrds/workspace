@@ -1,3 +1,5 @@
+<img src="pkg/logo/logo.svg" width="96" alt="The logo: a W drawn as one line, whose last stroke branches off in blue and ends in a point">
+
 # Workspace
 
 One desktop program for the people who build software together with AIs: the page of the day, tasks, a wiki, what changed
@@ -30,6 +32,8 @@ GitHub runs every test and builds the program for each pull request and for `mai
 
 `app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
 `app/pack.ps1` makes `target\Workspace.zip` for another computer.
+
+The logo is drawn in `pkg/logo`. After a change there, `blood run logo.main` makes the icon of the program, `app/workspace.ico`, again.
 
 ## On another computer
 
@@ -73,6 +77,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   write on. `*slanted*`, `**bold**`, `~~struck~~`. A quote whose first line is `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is a coloured note, as on GitHub.
 - **Tags**: a word like `#login` on a page, in a task, in the wiki or in a note on the map. A click on it shows everything that has
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
+- **Search**: Ctrl+Shift+F, or "Search" on top of the menu, opens a window above whatever you do, with your marked words in it. Enter opens what was found at its line. Esc closes it, and your caret is where it was.
 - **A line for the AI**: Ctrl+Enter on the page of the day gives the line to the AI, word for word. Behind it stands where the work is: with the AI, asks you, not pushed, pushed, in develop, answered or no answer. When the next move is yours, the line stands in the menu under "Waiting for you", in every place. A click shows its commits, and the chat goes to the answer. What the small cross or a tick took away there comes back with "Undo", which stands in the row until the mouse leaves the menu. The sign beside it is "Reply": what you write next, such as "push it", belongs to that line. The program adds nothing to the page.
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
 - **Diagrams**: ask the AI for one, on a page of the wiki or of a day. It is a small text file that the AI changes by one line, and
