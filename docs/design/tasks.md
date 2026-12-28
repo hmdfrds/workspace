@@ -122,6 +122,8 @@ Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/
 
 The form of a task and of `Pictures/` stands in `AGENTS.md`, rules 1 and 3 of "How work goes" in `lead.md` (`app/assistant.blood`). In short: it makes, changes, joins or ticks tasks when it is asked to in the chat, never unasked, and never begins one because it is there. It never writes on the page of a day.
 
+**What it can do without a screen** (#528). Tick, untick, delete and bring back a task with a page, by its address (`pkg/tasks/act.blood`; [architecture.md](architecture.md)). It is as if another program had written the file: the head says `done: yes (AI)`, the pages of the days stay as they are, and so do the caret and the keys. The answer is what the disk says. A task that somebody has open is not deleted. No button and no command leads there yet.
+
 ## 8. The order
 
 1. Cards of all open boxes and files, tick, Delete, Undo, Ctrl+L, "Make a page", Ctrl+N with the way back, "Done", one folder for pictures. The stages go. **Built.**
