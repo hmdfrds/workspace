@@ -204,7 +204,7 @@ One bar for every part that scrolls (`pkg/look/bar.blood`). It gets three number
 - The wheel, the keys and the bar go one way (`Bar.turn`, `Bar.key`), so none of them can go further than another.
 - One `Hand` in each area knows which of its bars the mouse has.
 
-Who has it: the chat and its field, the small window and the file at the side, a file on the map, the board, the results of Search, every part of Changes, every page of the editor, Today with all its days, and in the wiki the pages, the outline and what is another one since it was seen. The lists that the toolkit scrolls by itself (`v.scroll`: Settings, Secrets, History, the choice of models, what was sent) do not have it yet.
+Who has it: the chat and its field, the small window and the file at the side, a file on the map, the board, the results of Search, every part of Changes, every page of the editor, Today with all its days, in the wiki the pages, the outline and what is another one since it was seen, Settings, and both lists of Secrets. The lists that the toolkit still scrolls by itself (`v.scroll`: History, the choice of models, what was sent) do not have it yet.
 
 In Today only the days in sight are broken into lines. The others are guessed from their lines and letters, as in the conversation, so the handle can grow or shrink a little on the way.
 
@@ -229,6 +229,20 @@ So after every picture, before the next key, one look (`State.let_go` in `app/na
 - What the AI shows above a page is asked too, for it begins as a copy of what lies below.
 - A result of Search that is pressed is left out: it stays there until its button comes up, and hears it.
 - When nothing was left behind, nothing is drawn.
+
+**A part whose height nobody knows before it is drawn** (`look.Roll`, `pkg/look/roll.blood`). The cards of Settings are as high as their texts, so nobody can add up their heights while drawing. The program looks at the finished picture (`Roll.measure`): how high all of it is, and how much is in sight. When that is new, it is drawn once more before anybody sees it, so nothing jumps, and there is no picture without a bar in between. When nothing was drawn, nothing is measured.
+
+- **Tab goes to every control, also out of sight.** The toolkit goes only through what is in sight (Blood 0.0.25, `pkg/ui/step.blood:3776`): with 30 projects Tab came to the first five and began again at the top. The picture says which control is next and where it lies. When it is not all in sight, Tab scrolls just as far as needed and gives it the keys. It makes no difference how far away it is, and Shift+Tab does the same upwards.
+- A click scrolls nothing, also on a button that is half in sight.
+- The part is a stop for Tab itself, before its first control. There the arrows, Page Up, Page Down, Home and End scroll it.
+- The field keeps the keys while the bar is pulled.
+- From below, Shift+Tab comes back to the last control in sight, not to the very last one.
+- Settings begins at its top when it is opened, for its field takes the keys.
+- In a narrow window the buttons of a secret stand below its name, so the name stays readable.
+
+The toolkit has `Scene.scroll_of` (`pkg/ui/step.blood:423`) and `Ephemera.scroll_by` (`pkg/ui/routing/ephemera.blood:570`), but nothing that brings what has the keys into sight, and a view cannot ask for the position while it draws. A bar on top of its scrolling would need a copy of the position, and two places would own one number. So the part keeps its own position, as every other list here.
+
+What it costs, measured on 2026-12-29 with 200 rows, a wheel step at a time: a picture takes 5.0 ms in Secrets and 3.6 ms in Settings. With the scrolling of the toolkit, which moves a finished picture, it was 2.0 and 0.9 ms. Looking at the picture is 0.004 ms of it. At 60 pictures a second there are 16.7 ms for each.
 
 Everything else in the chat stays.
 

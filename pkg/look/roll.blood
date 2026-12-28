@@ -1,0 +1,106 @@
+/// A part whose height is known only once it is drawn, as a page of buttons and texts, with our scroll bar and wheel (#507). The area keeps a `Roll` for
+/// it, draws it with `roll` and gives what comes back to `Roll.take`. `Roll.measure` looks at the finished picture: how high all of it is, and whether
+/// the control that Tab goes to is out of sight. The toolkit's own `View.scroll` has no bar, and its Tab goes only through what is in sight
+/// (Blood 0.0.25, pkg/ui/step.blood:3776). Why it is made like this: docs/design/agents.md, "The scroll bar". Tests: bars_tests.blood of pkg/settings
+/// and pkg/secrets, app/holding_tests.blood.
+namespace look
+
+/// So `far` is scrolled. `high` and `tall`, all of it and what is in sight, are from the last picture.
+pub struct Roll {
+    far: f32 = 0.0
+    high: f32 = 0.0
+    tall: f32 = 0.0
+    hand: Hand = Hand {}
+    /// Who had the keys in the last picture.
+    keys: ui.Id = ui.Id.none()
+    /// Where Shift+Tab and Tab go to when that is not all in sight.
+    before: Option<Goal> = .None
+    after: Option<Goal> = .None
+}
+
+/// A control, and how far one scrolls to have all of it in sight.
+@derive(Copy, Eq)
+priv struct Goal { id: ui.Id, far: f32 }
+
+/// What happened to it. `keys`: who gets them, if anybody.
+pub struct Rolled { hand: Hand, far: f32, keys: ui.Id = ui.Id.none() }
+
+/// For an arrow, as in the other parts that only scroll.
+priv const LINE: f32 = 40.0
+/// The ring around what has the keys lies outside of it.
+priv const RING: f32 = 4.0
+
+/// Draws it, `w` wide and as high as there is room. `inside`: how its contents stand. They keep `REACH` free at the right for the bar.
+pub fn roll<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, inside: ui.Box, r: Roll, send: |move Rolled| -> Msg, body: |mut ui.View<Msg>| -> ()) needs { Theme } {
+    let bar = Bar { name: key.clone(), far: r.far, high: r.high, tall: r.tall }
+    let part = v.scope_id().child(key)
+    v.stack(key, ui.Box { w, h: .Fill }) { mut v =>
+        if r.before is .Some(g) { v.key(.Tab, ui.Mods { shift: true }, send(Rolled { hand: r.hand.clone(), far: g.far, keys: g.id })) }
+        if r.after is .Some(g) { v.key(.Tab, ui.Mods {}, send(Rolled { hand: r.hand.clone(), far: g.far, keys: g.id })) }
+        v.list("in", ui.Box { w: .Fill, h: .Fill }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -r.far, sticky: .None, count: 1 }) { mut v => v.col("all", inside, body) }
+        edge(mut v, bar, r.hand, .Fill)
+    }
+    v.on_input() { move e =>
+        if e.kind is .Key { key, repeat: _ } && bar.key(key, LINE) is .Some(far) { return .Send(send(Rolled { hand: r.hand.clone(), far })) }
+        let .Some((hand, to)) = bar.turn(r.hand, e) else { return .Pass }
+        // The toolkit gives the keys to whatever is pressed. Whoever writes keeps them while the bar is pulled.
+        let keys = if e.kind is .Down { .. } && r.keys != part { r.keys } else { ui.Id.none() }
+        .Send(send(Rolled { hand, far: to ?? r.far, keys }))
+    }
+}
+
+/// All that is in the part `part`, for the names of what lies there.
+pub fn inside_of(part: ui.Id) -> ui.Id { part.child("in").child("all") }
+
+pub fn Roll.take<Msg>(mut r: Roll, e: Rolled, mut cmds: ui.Cmds<Msg>) {
+    r.hand = e.hand.clone()
+    r.far = e.far
+    if !e.keys.is_none() { cmds.focus(e.keys) }
+}
+
+/// Looks at the picture of the part `part`. True when it has to be drawn once more: more or less of it is there, or Tab leads out of sight.
+pub fn Roll.measure<Msg>(mut r: Roll, scene: ui.Scene<Msg>, part: ui.Id) -> bool {
+    let .Some(room) = scene.rect_of(part) else { r.keys = ui.Id.none(); return false }
+    let .Some(all) = scene.rect_of(inside_of(part)) else { return false }
+    let next = Roll { high: all.h, tall: room.h, before: .None, after: .None, ..r.clone() }
+    next.keys = scene.focused()
+    let d = scene.slab.v.decl
+    let .Some(first) = d.find(inside_of(part)) else { return false }
+    let (from, end) = (first.to_u64() + 1, d.end[first.to_u64()].to_u64())
+    let at = match d.find(next.keys) { .Some(n) => n.to_u64(), .None => end }
+    let inside = at >= from && at < end
+    // By the keys alone: what is clicked is under the mouse already.
+    if inside && next.keys != r.keys && scene.focus_visible() { let c = scene.slab.shown.presented[at]; next.far = next.shows(c.y - all.y, c.h) }
+    next.far = std.num.clamp(next.far, 0.0, next.most())
+    if inside || next.keys == part {
+        // From the part itself Tab goes to its first control.
+        next.after = next.goal(scene, all.y, if inside { at + 1 } else { from }, end, true)
+        if inside { next.before = next.goal(scene, all.y, from, at, false) }
+    }
+    let again = next.far != r.far || next.high != r.high || next.tall != r.tall || next.before != r.before || next.after != r.after
+    r = next
+    again
+}
+
+priv fn Roll.most(r: Roll) -> f32 { std.num.max(r.high - r.tall, 0.0) }
+
+/// How far one scrolls so that `h` points from `y` on are in sight: no further than needed, and to its upper end when it is too high.
+priv fn Roll.shows(r: Roll, y: f32, h: f32) -> f32 { std.num.clamp(std.num.min(std.num.max(r.far, y + h + RING - r.tall), y - RING), 0.0, r.most()) }
+
+/// The first control of `from..end`, or the last one, when it is not all in sight. `top`: where the contents begin in the picture.
+priv fn Roll.goal<Msg>(r: Roll, scene: ui.Scene<Msg>, top: f32, from: u64, end: u64, first: bool) -> Option<Goal> {
+    let d = scene.slab.v.decl
+    for step in 0..end - from {
+        let n = if first { from + step } else { end - 1 - step }
+        let c = scene.slab.shown.presented[n]
+        if c.w <= 0.0 || c.h <= 0.0 { continue }
+        let .Some(right) = scene.authority.right(d.id[n].bits) else { continue }
+        if !right.enabled || !(right.target.action == ui.engine.Action.Press.to_u32() || right.target.action == ui.engine.Action.Field.to_u32()) { continue }
+        let far = r.shows(c.y - top, c.h)
+        return if far == r.far { .None } else { .Some(Goal { id: d.id[n], far }) }
+    }
+    .None
+}
+
+pub fn Roll.holds(r: Roll) -> bool { r.hand.holds() }
+pub fn Roll.let_go(mut r: Roll) { r.hand.let_go() }
