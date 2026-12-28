@@ -261,9 +261,13 @@ When a rebase writes a commit anew, a change still waiting for its files follows
 
 **No fetching.** The program promises "It never fetches" (README.md:66), and it stays so. "Pushed" is as old as the last fetch somebody made. That is the weaker word again.
 
-**What is kept.** One file, `lines.json` beside `chat.json`. Only the program writes it: number, day, words, the ids of the messages, orders and helpers, the commits, whether it is through, opened, taken away. The AI cannot write there; the lead is denied everything but four folders (`app/assistant.blood`, `ABOUT_LEAD`).
+**What is kept.** The history of a line lives in `lines.json` beside `chat.json`. Only Workspace writes this file. It holds the number, day, words, message IDs, orders, helpers, commits and whether the line is finished, opened or taken away. The lead can write in only four folders (`app/assistant.blood`, `ABOUT_LEAD`).
 
-**What is still open** (#138). Only when you ask, the lead reads the start of `lines.json` again, even after the chat was summarised. The first line says how many rows to read. They have the words of the menu for lines from Today. This leaves out tasks with pages of their own, due dates, sessions, issues and failed tests. The list is made from the lines every time they are saved. It also follows a tick or a lost connection. The program ignores that copy when it reads the file. Nothing is added to your messages.
+**What is still open** (#138, #568). When you ask, the lead reads `open-today.json` once, even after a summary. It holds the number, day, words and status of each open Today line in the saved menu. Tasks with pages of their own, reminders, sessions, issues and failed tests stay out. Nothing is added to an ordinary message.
+
+Workspace makes this list from the saved lines. It checks the list at startup, every 20 seconds and whenever a tick or a connection changes the menu. It never restores a line from this copy. A failed save marks the list unavailable when the disk allows it. If only the list fails to save, Workspace keeps the history and retries the list.
+
+The count at the end belongs to the same save. A missing or incomplete list, or one too large for one read, gives no answer. Even an empty list describes only the save the lead could read. A later save may have failed.
 
 **One window for one folder** (#97). Two would each write what they know over what the other one knows. So the first window holds `open.lock` in the folder, and a second start brings that window to the front and ends, as VS Code and Obsidian do it. Windows gives the file free when the program ends, also after a crash (`pkg/desktop/alone.blood`). Another folder (`WORKSPACE_FOLDER`) has a window of its own.
 
