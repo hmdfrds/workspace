@@ -200,6 +200,7 @@ Rows come, go and move only while the mouse is not over the menu.
 - A line shows its word as long as the day and the words are those that were sent. A date is not one of the words, so a line that gets one, or another one, stays the same (#404). A line that was changed in any other way is a new line. The sent words stay the wish. The comparison is the one that finds "in Tasks" today (`pkg/editor/editor.blood:211`).
 - "in Tasks" now stands behind a plain line too, when a task with a page has its words. So the tasks the AI made from your page show at once.
 - A box is a task: it stands in Tasks until it is ticked, here or there ([tasks.md](tasks.md)). "Make a page" behind it, where "Add to Tasks" stood, gives it a page of its own.
+- When the task has several pages, **3 not there yet** opens the parts still missing. Ctrl+Enter opens the same list so you can choose one. A part without a current result from git says **not checked** ([Tasks](tasks.md), #133).
 
 ## 5. Keys and clicks
 
@@ -316,7 +317,7 @@ Rules 4 and 5 stay as they are: "Nobody pushes or merges without a clear yes of 
 - "conflicts" behind a pushed line. 12 of 57 left branches conflict [earlier]. It needs git 2.38 and writes objects, so into the folder outside the project (`pkg/git/draft.blood`).
 - A squash that landed, by the share of lines. The limit of 85 % was "chosen on this same data, not on a fresh set".
 - Reviews and merges of colleagues, when Bitbucket is connected.
-- A task that is started gets a number, so that it comes back the same way.
+- A task made from a box keeps its number through a change of title. **Built** (#133).
 
 ## 9. The test that would prove the idea wrong
 

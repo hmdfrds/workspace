@@ -1,0 +1,168 @@
+/// A box can have several pages. Their first number stays in the head of each file. The chat still answers
+/// each page separately. Only the last result from git says whether the work is there (issue #133).
+/// Tests: parts_tests.blood and app/boxes_tests.blood.
+namespace tasks
+
+@derive(std.Json, Eq)
+pub struct Source { id: str, day: str, words: str }
+
+/// Keep the header line itself in Task.rest, including spaces and fields written by another program.
+fn Task.source(t: Task) -> Option<Source> {
+    let heads = [line.clone() for line in t.rest if line.starts_with("from: ")]
+    if heads.len() != 1 { return .None }
+    let head = heads[0]
+    let link = try { std.json.decode<Source>(head[6..head.len])? } catch { std.json.Bad { .. } => return .None }
+    let day = std.time.parse_date(link.day) ?? return .None
+    if std.time.format_date(day) != link.day || !number_of_page(link.id) { return .None }
+    if link.words.trim() == "" || link.words.contains("\n") || link.words.contains("\r") || markdown.value_in(link.words) is .Some(_) { return .None }
+    .Some(link)
+}
+
+/// A file name without ".md", also when several were made within the same second.
+priv fn number_of_page(id: str) -> bool {
+    let bits = id.split("-")
+    if bits.len() < 2 || bits.len() > 3 || bits[0].len != 8 || bits[1].len != 6 { return false }
+    for bit in bits { if !std.slice.all(std.bytes.of_str(bit), |c| c >= '0' && c <= '9') { return false } }
+    bits.len() == 2 || (std.num.parse_u64(bits[2]) ?? 0) >= 2
+}
+
+pub struct Request {
+    source: Source
+    files: Vec<str> = []
+    conflict: bool = false
+    missing: u64 = 0
+    landed: u64 = 0
+}
+
+fn Source.box_key(source: Source) -> str { known_by(source.day, source.words) }
+
+/// Reusing a number for another box must not show its previous draft.
+fn Source.draft_key(source: Source) -> str { "${source.id} ${source.box_key()}" }
+
+/// If two numbers claim one box, or the same number claims two boxes, neither one can speak for it.
+fn Homes.add_source(mut h: Homes, t: Task, source: Source) {
+    let key = source.box_key()
+    let id = source.id.clone()
+    let old = h.claims.lookup(key) ?? id.clone()
+    h.claims.insert(key, if old == id { id.clone() } else { "" })
+    let r = h.requests.lookup(id) ?? Request { source: source.clone() }
+    if r.source != source { r.conflict = true }
+    r.files.push(t.file.clone())
+    h.requests.insert(id.clone(), r)
+    h.numbers.insert(t.file.clone(), id.clone())
+}
+
+fn Homes.request(h: Homes, id: str) -> Option<Request> {
+    let r = h.requests.lookup(id) ?? return .None
+    if r.conflict || h.claims.lookup(r.source.box_key()) != .Some(id.clone()) { .None } else { .Some(r) }
+}
+
+fn Homes.of_page(h: Homes, file: str) -> Option<Request> {
+    let id = h.numbers.lookup(file) ?? return .None
+    h.request(id)
+}
+
+/// Only a single page and its box follow one another's tick and delete.
+fn Homes.single(h: Homes, day: str, wish: str) -> Option<str> {
+    let file = h.file(day, wish) ?? return .None
+    if h.of_page(file) is .Some(r) && r.files.len() > 1 { .None } else { .Some(file) }
+}
+
+fn Request.first(r: Request) -> str {
+    let name = "${r.source.id}.md"
+    if r.files.contains(name) { name } else { r.files[0].clone() }
+}
+
+/// Work sent from the day before the split belonged to the first page. Withdrawing it
+/// must never give another page its reply, its reminder or credit for its commits.
+fn Homes.original(h: Homes, day: str, words: str) -> Option<str> {
+    let wish = markdown.known_by(words)
+    if h.claims.lookup("${day} ${wish}") is .Some(id) {
+        let r = h.request(id) ?? return .None
+        let file = "${id}.md"
+        return if r.files.contains(file) { .Some(file) } else { .None }
+    }
+    h.file(day, wish)
+}
+
+fn Request.say(r: Request) -> str {
+    let unknown = r.files.len() - r.landed - r.missing
+    if r.missing == 0 { return if unknown == 0 { "all landed" } else { "${unknown} not checked" } }
+    if unknown == 0 { "${r.missing} not there yet" } else { "${r.missing} not there yet · ${unknown} not checked" }
+}
+
+/// Each page can count once, even when several of them have the same commit.
+fn State.count_parts(mut s: State) {
+    s.titles = []
+    for (file, g) in s.became {
+        let r = s.homes.of_page(file) ?? continue
+        if g.number != 0 && g.day.starts_with("Tasks/") {
+            s.titles.push((g.number, r.source.words.clone()))
+        }
+        if r.files.len() == 1 {
+            if s.stands.lookup(file) == .Some("in Tasks") || g.menu { s.stands.insert(file.clone(), g.say.clone()) }
+        } else if g.landed is .Some(there) {
+            if there { r.landed += 1 } else { r.missing += 1 }
+            s.homes.requests.insert(r.source.id.clone(), r)
+        }
+    }
+}
+
+pub fn State.parts_for(s: State, day: str, words: str) -> Option<Msg> {
+    let id = s.homes.claims.lookup(known_by(day, words)) ?? return .None
+    let r = s.homes.request(id) ?? return .None
+    if r.files.len() > 1 { .Some(.Parts { file: r.first() }) } else { .None }
+}
+
+/// A view on one request. Leaving it returns to the ordinary list and its own draft.
+@derive(Copy, Eq)
+pub enum Which { All, Missing, Unknown }
+
+pub struct Selection { source: Source, which: Which }
+
+fn Request.which(r: Request) -> Which {
+    if r.missing != 0 { .Missing } else if r.files.len() != r.landed { .Unknown } else { .All }
+}
+
+fn State.select_parts(mut s: State, file: str, all: bool, mut cmds: ui.Cmds<Msg>) {
+    let request = s.homes.of_page(file) ?? return
+    s.kept = []
+    s.tag = ""
+    s.selection = .Some(Selection { source: request.source.clone(), which: if all { .All } else { request.which() } })
+    s.leave()
+    s.at = if !all && s.cards.len() > 0 { s.cards[0].key.clone() } else { "" }
+    s.top = 0.0
+    cmds.focus(if s.at == "" { s.line_id() } else { s.list_id() })
+}
+
+/// Use the ordinary cards, even if a particular one would stand in the menu or under Done.
+fn State.only_parts(mut s: State) {
+    let .Some(at) = s.selection else { return }
+    let request = s.homes.request(at.source.id) ?? { s.selection = .None; return }
+    if request.source != at.source { s.selection = .None; return }
+    let cards: Vec<Card> = []
+    for file in request.files {
+        let i = s.task_at(file) ?? continue
+        let g = if s.became.find_index(|b| b.0 == file) is .Some(p) { s.became[p].1.clone() } else { Given { day: "", words: "", say: "" } }
+        if at.which == Which.Missing && g.landed != .Some(false) || at.which == Which.Unknown && g.landed is .Some(_) { continue }
+        let c = Card.of_task(s.tasks[i])
+        c.say = if g.say == "" { "not checked" } else { g.say.clone() }
+        c.number = g.number
+        cards.push(c)
+    }
+    // A deleted part stays in its place with Undo, also between the click and the disk write.
+    for k in s.kept {
+        if k.card.now != Now.Deleted { continue }
+        let file = k.card.file.clone()
+        if !request.files.contains(file) && !s.dropped.any(|t| t.file == file && t.source() == .Some(at.source.clone())) { continue }
+        cards.retain(|c| c.file != file)
+        cards.push(k.card.clone())
+    }
+    cards.sort_by(|a, b| b.rank.cmp(a.rank))
+    s.cards = cards
+    s.over = []
+}
+
+fn State.drafting(s: State) -> str {
+    if s.selection is .Some(at) { s.drafts.lookup(at.source.draft_key()) ?? "" } else { s.draft.clone() }
+}
