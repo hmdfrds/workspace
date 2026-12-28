@@ -708,7 +708,7 @@ Tests that must fail when it is broken: a title with `\"` and with `)` in it; wo
 - **Not needed any more since #301**, because the words themselves are looked for in `develop`: **A squash that landed.** When the files of the commit are the same in the main line, it is there, whatever git says about the commit. In merges of 2026, where the answer is known, the changed files were the same right after the merge in 178 of 195 (ThingsBoard), 92 of 136 (DSpace) and 111 of 215 (DSpace Angular) [own run: `landed.py`]. So it helps in half to nine of ten cases. Only if the person's projects squash. Until then a squashed branch that was not deleted keeps its page "not in develop yet", and its values are not compared.
 - **A row in "Waiting for you" for a decided value that was lost.** See section 10.
 - **Boxes of a flowchart changed by a click, and flowcharts that glide.** Section 4. After its own trial.
-- **Pages of commands** for work across repositories ("start both with test data"). The gain is unmeasured. Trial: ten orders that need the software running, five with such a page. If the commands until it runs fall by a third [choice], one sentence in `AGENTS.md` allows them.
+- **Pages of commands** for work across repositories ("start both with test data"): the trial passed on 2026-12-28, 4 commands with the page and 10 without until it ran, and one point in `AGENTS.md` allows them (#510). See `wiki-rest.md`, section 6.
 
 ## 9. The test that would prove the idea wrong
 

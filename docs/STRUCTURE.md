@@ -17,9 +17,8 @@ pkg/
   card/         what is known of a place in the code        /
   git/          asks the installed git about projects       \
   calls/        who asks which server for what, from the code |
-  helm/         asks the installed Helm what charts make     |  the world outside: only the program uses them,
-  opencode/     the server that runs the AI                  |  and `map` reads files with `git`
-  history/      keeps every change of a page, and by whom    |
+  opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
+  history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, opening files, and crashes   /
   editor/       a text on the screen, to read and to write  \
@@ -38,10 +37,10 @@ docs/           what is built and why; docs/design has the agreed design of each
 
 Dependencies go downwards only, and `package.blood` names them. The program knows every area. No area knows the program,
 another area, or the world outside. The exceptions: `map` shows what `changes` found, in the same frame, and reads the lines
-of a file with `git`, in its own `do_job`; `map` draws who asks whom, which `calls` reads from the code; and `helm` and `calls` read commits with `git`.
+of a file with `git`, in its own `do_job`; `map` draws who asks whom, which `calls` reads from the code; and `calls` reads commits with `git`.
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
-data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode`, `git` or `helm` does it; who
+data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it; who
 still asks for an endpoint that is gone is found by `calls`, which knows what an address is. Another AI
 server or another version control would be another package beside these, and no area but `map` would notice.
 
@@ -90,7 +89,7 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
 ## Rules
 
 1. **One reason to change.** What changes together stands together: the drawing, the answers, the files and the tests of
-   the wiki are in `pkg/wiki`. What another system decides (git, Helm, opencode, the disk) has a package of its own.
+   the wiki are in `pkg/wiki`. What another system decides (git, opencode, the disk) has a package of its own.
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
    (`app/menu.blood`), and in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `area`, `on`, `.Go` and
    `go_on`. The compiler names every arm that is missing. It does not name these: if the area works on the disk, a line in
