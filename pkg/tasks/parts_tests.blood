@@ -1,0 +1,259 @@
+/// The number of the request stays. The answer belongs to just one page.
+namespace tasks
+
+priv const FIRST: str = "20260307-120201.md"
+priv const LATER: str = "20260307-120201-2.md"
+priv const ASKED: str = "from: {\"id\":\"20260307-120201\",\"day\":\"2026-03-05\",\"words\":\"Explain the changes\"}"
+
+priv fn part(file: str, title: str, source: str = ASKED) -> Task {
+    Task.of(file, "---\n${source}\nstage: later\n---\n# ${title}\n")
+}
+
+test "a renamed task keeps its own box, reminder and reply, even when the new title is another box (#133)" {
+    let day = "2026-03-05"
+    let b = box(day, "- [ ] Explain the changes @2026-03-12")
+    let reply = Given { day: "Tasks/${FIRST}", words: "Before", say: "answered", number: 41 }
+    let s = with([part(FIRST, "Other")], [b, box(day, "- [ ] Other"), box("2026-03-06", "- [ ] Explain the changes")], [reply])
+    assert s.page_for(day, "Explain the changes") == .Some(FIRST.clone())
+    assert s.page_for(day, "Other") is .None && s.page_for("2026-03-06", "Explain the changes") is .None
+    assert s.cards.len() == 3 && s.cards.any(|c| c.file == FIRST && c.number == 41 && c.dated is .Some(_))
+    assert s.on(.Give { key: FIRST.clone() }, mut ui.Cmds.new<Msg>()) is .Some(.Reply { number }) && number == 41
+    assert act(mut s, .Tick { key: FIRST.clone() }) == "2026-03-05: - [ ] Explain the changes @2026-03-12 > - [x] Explain the changes @2026-03-12"
+    assert s.tasks[0].raw().contains("${ASKED}\nstage: later\n")
+}
+
+test "one part never ticks or deletes the shared box, nor answers for the other part (#133)" {
+    let b = box("2026-03-05", "- [ ] Explain the changes")
+    let s = with([part(LATER, "Changes in May"), part(FIRST, "Explain the changes")], [b], [
+        Given { day: "Tasks/${LATER}", words: "A", say: "answered", number: 41 },
+        Given { day: "Tasks/${FIRST}", words: "B", say: "answered", number: 42 }
+    ])
+    for (file, wanted) in [(LATER, 41u64), (FIRST, 42u64)] {
+        assert s.on(.Give { key: file.clone() }, mut ui.Cmds.new<Msg>()) is .Some(.Reply { number }) && number == wanted
+    }
+    assert s.page_says("2026-03-05", "Explain the changes") == .Some("2 not checked")
+    assert act(mut s, .Tick { key: FIRST.clone() }) == ""
+    assert act(mut s, .Delete { key: FIRST.clone() }) == ""
+}
+
+test "two requests for the same box or the same number for two days leave the boxes apart (#133)" {
+    for other in [ASKED.replace("120201", "120202"), ASKED.replace("03-05", "03-04")] {
+        let s = with([part(FIRST, "Explain the changes"), part(LATER, "Different", other)], [box("2026-03-05", "- [ ] Explain the changes")])
+        assert s.page_for("2026-03-05", "Explain the changes") is .None
+        assert s.page_for("2026-03-04", "Explain the changes") is .None
+        assert s.cards.len() == 3 && act(mut s, .Tick { key: FIRST.clone() }) == ""
+    }
+}
+
+test "a commit counts for each page it delivered, and a tick says nothing about it (#133)" {
+    let first = Given { day: "Tasks/${FIRST}", words: "A", say: "in main", number: 1, over: true, landed: .Some(true) }
+    let later = Given { day: "Tasks/${LATER}", words: "B", say: "not pushed", number: 2, menu: true, landed: .Some(false) }
+    let s = with([part(LATER, "B"), part(FIRST, "A")], [], [first.clone(), later.clone()])
+    let line = "Explain the changes"
+    assert s.page_says("2026-03-05", line) == .Some("1 not there yet")
+    assert s.cards.len() == 0 && s.over.len() == 1
+    let .Some(msg) = s.parts_for("2026-03-05", line) else { assert false; return }
+    say(mut s, msg)
+    assert keys(s.cards) == LATER && s.over.len() == 0 && s.cards[0].number == 2
+    say(mut s, .Tick { key: LATER.clone() })
+    assert s.page_says("2026-03-05", line) == .Some("1 not there yet")
+    tell(mut s, [], [first.clone(), Given { landed: .Some(true), over: true, menu: false, ..later.clone() }])
+    assert s.page_says("2026-03-05", line) == .Some("all landed")
+    tell(mut s, [], [first, Given { landed: .None, ..later }])
+    assert s.page_says("2026-03-05", line) == .Some("1 not checked")
+}
+
+test "delete and undo a part, change the heading outside, then reopen both pages (#133)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        say(mut s, .New { title: "Explain the changes", open: true, day: "2026-03-05" })
+        settle(mut s)
+        let first = s.opened.clone()
+        let head = s.tasks[0].rest[0].clone()
+        say(mut s, .Draft { title: "An ordinary draft" })
+        say(mut s, .Parts { file: first.clone(), all: true })
+        say(mut s, .Draft { title: "Explain a bus route" })
+        say(mut s, .Create)
+        settle(mut s)
+        assert s.tasks.len() == 2 && s.tasks[1].rest == [head.clone()]
+        let later = s.tasks[1].file.clone()
+        assert later != first && s.draft == "An ordinary draft"
+        assert s.act(.Delete, "Tasks/${later}") == Answer.Done { already: false }
+        assert s.parts_for("2026-03-05", "Explain the changes") is .None
+        assert s.act(.Undo, "Tasks/${later}") == Answer.Done { already: false }
+        let text = "---\n${head}\nstage: changed\n---\n# Names of stops\n"
+        std.sys.Fs.write("${s.folder}/Tasks/${first}", std.bytes.of_str(text))?
+        let back = on_folder(dir.path())
+        back.refresh()
+        settle(mut back)
+        assert back.tasks.len() == 2 && back.page_says("2026-03-05", "Explain the changes") == .Some("2 not checked")
+        assert back.act(.Tick, "Tasks/${first}") == Answer.Done { already: false }
+        assert back.act(.Untick, "Tasks/${first}") == Answer.Done { already: false }
+        assert std.sys.Fs.read_text("${s.folder}/Tasks/${first}")? == text
+    }
+}
+
+test "a broken or repeated link never gives a new box to that page by its heading (#133)" {
+    for head in [ASKED.replace("03-05", "13-40"), ASKED.replace("120201", "12/201"), "from: {", "${ASKED}\n${ASKED}", ASKED.replace("Explain the changes", "One\\nTwo")] {
+        let t = part(FIRST, "Different", head)
+        let s = with([t.clone()], [box("2026-03-05", "- [ ] Different")])
+        assert s.page_for("2026-03-05", "Different") is .None && s.page_for("2026-03-05", "Explain the changes") is .None
+        assert s.cards.len() == 2 && t.raw().contains(head)
+    }
+}
+
+test "the original box can be ticked without declaring that any single part is done (#133)" {
+    let s = with([part(FIRST, "A"), part(LATER, "B")], [box("2026-03-05", "- [ ] Explain the changes")])
+    tell(mut s, [box("2026-03-05", "- [x] Explain the changes")], [])
+    assert s.wants.len() == 0 && s.tasks.all(|t| t.done == "")
+    assert s.page_says("2026-03-05", "Explain the changes") == .Some("2 not checked")
+}
+
+test "requests and ordinary tasks keep their own titles when moving between them (#133)" {
+    let d = table([part(FIRST, "A"), part(LATER, "B")], [])
+    d.type("Ordinary note")
+    d.send(.Open { file: FIRST.clone() })
+    let home = d.s.tasks.home
+    click(mut d, home.child("bar").child("part"))
+    assert d.s.tasks.selection is .Some(_) && d.s.tasks.opened == ""
+    d.type("Third change")
+    assert d.s.tasks.drafting() == "Third change"
+    d.key(.Escape)
+    assert d.s.tasks.selection is .None && d.s.tasks.draft == "Ordinary note"
+    d.send(.Open { file: LATER.clone() })
+    click(mut d, home.child("bar").child("part"))
+    assert d.s.tasks.drafting() == "Third change"
+    d.key(.Enter)
+    assert d.s.tasks.wants.any(|w| w is .New { title, part, .. } && title == "Third change" && part is .Some(_))
+}
+
+test "read a request and its file name in any language without cutting a letter (#133)" {
+    let head = ASKED.replace("Explain the changes", "東京")
+    let raw = "---\n${head}\n作者: 李\n---\n# 🚌\n"
+    let t = Task.of("東京駅.md", raw)
+    assert t.raw() == raw && t.source() is .Some(source) && source.words == "東京"
+    assert t.day() == "" && Task.of("20260307-東京.md", raw).day() == "2026-03-07"
+}
+
+test "another title typed before the save stays, and pressing Enter twice makes one part (#133)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        say(mut s, .New { title: "Explain the changes", day: "2026-03-05" })
+        settle(mut s)
+        say(mut s, .Parts { file: s.tasks[0].file.clone(), all: true })
+        say(mut s, .Draft { title: "Explain the first change" })
+        say(mut s, .Create)
+        say(mut s, .Create)
+        say(mut s, .Draft { title: "Write a letter" })
+        settle(mut s)
+        assert s.drafting() == "Write a letter" && s.tasks.len() == 2
+        let file = s.tasks[1].file.clone()
+        say(mut s, .Delete { key: file.clone() })
+        settle(mut s)
+        assert s.cards.any(|c| c.file == file && c.now == Now.Deleted)
+        say(mut s, .Undo { key: file.clone() })
+        settle(mut s)
+        assert s.tasks.len() == 2 && s.cards.any(|c| c.file == file && c.now == Now.Open)
+    }
+}
+
+test "the undo of a deleted part stays on the board that deleted it (#133)" {
+    let s = with([part(FIRST, "A"), part(LATER, "B")], [])
+    say(mut s, .Parts { file: FIRST.clone(), all: true })
+    say(mut s, .Delete { key: LATER.clone() })
+    assert s.cards.any(|c| c.file == LATER && c.now == Now.Deleted)
+}
+
+test "a running part still says where it is before its first check (#133)" {
+    let running = Given { day: "Tasks/${LATER}", words: "B", menu: true, number: 2, say: "with the AI" }
+    let s = with([part(FIRST, "A"), part(LATER, "B")], [], [running])
+    say(mut s, .Parts { file: FIRST.clone() })
+    assert s.cards.any(|c| c.file == LATER && c.say == "with the AI" && c.number == 2)
+    assert s.cards.any(|c| c.file == FIRST && c.say == "not checked")
+}
+
+test "a box with just a date does not split from its page (#133)" {
+    let words = "@2026-03-12"
+    let s = with([part(FIRST, "Only a date", ASKED.replace("Explain the changes", words))], [box("2026-03-05", "- [ ] ${words}")])
+    assert s.page_for("2026-03-05", words) == .Some(FIRST.clone()) && s.cards.len() + s.due.len() == 1
+}
+
+test "two requests for a page before the next save still make just one (#133)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        for title in ["Look at the map", "Look at the map @2026-04-06"] {
+            say(mut s, .New { title: title.clone(), day: "2026-03-05", open: true })
+        }
+        settle(mut s)
+        assert s.tasks.len() == 1 && s.page_for("2026-03-05", "Look at the map") == .Some(s.opened.clone())
+        say(mut s, .New { title: "Look at the map", day: "2026-03-06" })
+        settle(mut s)
+        assert s.tasks.len() == 2
+    }
+}
+
+test "an answer on the original box cannot move to a different part when the first is withdrawn (#133)" {
+    let given = Given { day: "2026-03-05", words: "Explain the changes", number: 11, say: "in main", over: true, landed: .Some(true) }
+    let s = with([part(FIRST, "A"), part(LATER, "B")], [], [given.clone()])
+    assert s.page_says("2026-03-05", "Explain the changes") == .Some("1 not checked")
+    assert s.became.len() == 1 && s.became[0].0 == FIRST
+    s.tasks = [part(LATER, "B"), part("20260307-120201-3.md", "C")]
+    s.arrange()
+    assert s.page_says("2026-03-05", "Explain the changes") == .Some("2 not checked")
+    assert s.became.len() == 0 && s.ended.len() == 0
+}
+
+test "a part awaiting its save cannot move to a new request with a reused number (#133)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        s.tasks = [part(FIRST, "A")]
+        s.arrange()
+        say(mut s, .Parts { file: FIRST.clone(), all: true })
+        say(mut s, .Draft { title: "First part" })
+        say(mut s, .Create)
+        s.tasks = [part(FIRST, "Other", ASKED.replace("03-05", "03-06"))]
+        s.arrange()
+        settle(mut s)
+        assert s.tasks.len() == 1 && s.said.trouble != "" && s.selection is .None
+        say(mut s, .Parts { file: FIRST.clone(), all: true })
+        assert s.drafting() == ""
+        s.tasks = [part(FIRST, "A")]
+        s.arrange()
+        say(mut s, .Parts { file: FIRST.clone(), all: true })
+        assert s.drafting() == "First part"
+    }
+}
+
+test "a password leaves only its name in the request and in a new part (#133)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        say(mut s, .New { title: "Check ||fictional-first||", day: "2026-03-05" })
+        let .Some(first) = s.value() else { assert false; return }
+        s.named(first, "bus")
+        settle(mut s)
+        let file = s.tasks[0].file.clone()
+        let .Some(source) = s.tasks[0].source() else { assert false; return }
+        assert source.words.contains("bus") && !source.words.contains("fictional")
+        say(mut s, .Parts { file, all: true })
+        say(mut s, .Draft { title: "Check ||fictional-later||" })
+        say(mut s, .Create)
+        let .Some(next) = s.value() else { assert false; return }
+        s.named(next, "train")
+        settle(mut s)
+        assert s.tasks.len() == 2 && s.tasks[1].source() == .Some(source) && s.tasks[1].words().contains("train")
+        for t in s.tasks {
+            let raw = std.sys.Fs.read_text("${s.folder}/Tasks/${t.file}")?
+            assert !raw.contains("fictional")
+        }
+    }
+}

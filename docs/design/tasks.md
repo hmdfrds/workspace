@@ -63,9 +63,17 @@ The box to tick is always drawn, not only under the mouse as first planned: a ca
 - The word is "for 25 December", also when that day is over. No "late", no red, no count.
 - A task whose date has not come stands last among the cards, the nearest date first.
 
-**One case with two homes.** "Make a page" and the AI both make a file with the words of a line. A file stands for the boxes with its words on its own day and before. They get "in Tasks" behind them, or "done" and "done (AI)" when the file is ticked (#404), and no card, and what becomes of such a line at the AI counts for its page. A box with the same words written later is a new wish: "run the tests" of next week is not hidden by the one of today. The day of a file is in its name; a file with another name stands for all days. Of two files with the same words each line has one: that of its own day, or the next one after it (#357).
+**A page made from a box** (#133). The day and the original words still lead to it after a change of title. The same words on a different day start a different task. The menu shows the original request when work begins. A different page title has its own line below it. Reply stays with that page.
 
-The date is no part of these words: a box and a page with the same words and different dates are still one task. A date typed behind a box that has a page brings the page back, and `x` takes it from both.
+**Add part** on a linked page opens the cards of this request. Write a title and press Enter to give another part its own page. Each has its own reply. While several pages share a box, ticking or deleting one leaves the box alone. The first page keeps the original reply even if the other pages came later. Withdrawing it never moves that reply to a sibling.
+
+- **3 not there yet** on Today opens the three pages whose linked work git last saw outside the main lines. A tick says nothing about delivery. Two pages can share a commit.
+- **Not checked** means there is no current result with a surviving commit. A new order can put a page back here. With both kinds present the first click shows the missing ones. **Show all** includes unchecked and landed pages.
+- **All landed** needs evidence for every remaining page. Delete withdraws a part and Undo brings it back. No total is kept.
+
+**Older pages and tasks made without a link.** A file stands for boxes with its title on its own day and before. Of two pages with the same title the nearer one on or after the day wins (#357). A file whose name gives no day stands for all days. A tick says "done" or "done (AI)" (#404).
+
+A date can change without breaking the link. A date typed behind a linked box brings back its first page, and `x` takes the date from both. When the date is the only word, it identifies the box.
 
 Two equal boxes on one day are one card, and the first open one is ticked.
 
@@ -89,7 +97,7 @@ Two equal boxes on one day are one card, and the first open one is ticked.
 | Enter on a card | opens it: the page of the task, or the day with the caret at the end of the line |
 | Space on a card | ticks it, or takes the tick away |
 | Delete on a card | a file goes to `Tasks/Deleted`. Of a box only the box goes, the words stay |
-| Esc | from the page of a task to its card, from the cards to the line on top |
+| Esc | from the page of a task to its card, from the parts to all tasks, from the cards to the line on top |
 | Ctrl+Enter on a card or on the page of a task, or a click on the arrow of the card | gives it to the AI. What it has already gets a reply |
 
 Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/shortcut-for-checkbox/47335).
@@ -106,7 +114,16 @@ Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/
 
 **What is given.** A box is given as Ctrl+Enter on its day gives it: its words. A task with a page is given whole: its title, and below it `The page: Tasks/20261224-163012.md`. In `lines.json` that address stands in place of the day, so the task is still the same one when its title changes. A line on a day whose task has a page takes the page along.
 
-**The file of a task** has no head until it is ticked. Lines of the head that the program does not know are kept, also `stage:` of older versions.
+**The file of a task.** An ordinary task needs no head until it is ticked. Make a page records where the request began. Each part carries the first page's number, including the suffix if two files were made in one second.
+
+```md
+---
+from: {"id":"20260307-120201","day":"2026-03-05","words":"Explain the changes"}
+---
+# Show a call to a removed address
+```
+
+The number comes from Workspace and works offline. The chat assigns a separate number only when a page is given. Keep `from:` and unknown lines like `stage:` when editing the head. Two numbers claiming one box, or one number claiming different requests, leave the box separate. [Ten examples](https://github.com/hmdfrds/workspace-evidence/blob/baa29e2d557bed7080c2dcdd3fe1e64a45e5ce7f/docs/design/trials/133-ten-orders/links.md) show what can and cannot be inferred.
 
 **Reading** happens in a worker. All files once at the start, then only those whose time or length changed (`pkg/files/changed.blood`). 1,000 files of 40 lines take about 60 ms to read, listing them with their times 2 ms (measured with Python on the PC of this project, 2026-12-25). An answer that is older than what the program wrote meanwhile is thrown away and asked for again.
 
@@ -116,7 +133,7 @@ Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/
 
 **Pictures on cards.** The window holds 256 at most (`app/pictures.blood`), so the first 60 cards with a picture have theirs [choice], in the size of a card.
 
-**Where the code goes.** `pkg/tasks` has the rules (`card.blood`), the cards (`board.blood`), the page (`page.blood`) and the files. `pkg/today` reads the boxes of the days, `pkg/sent` says what became of them, and `app/boxes.blood` brings the three together. No area knows another one.
+**Where the code goes.** `pkg/tasks` has the rules (`card.blood`), the linked requests (`parts.blood`), the cards (`board.blood`), the page (`page.blood`) and the files. `pkg/today` reads the boxes of the days, `pkg/sent` says what became of them, and `app/boxes.blood` brings the three together. No area knows another one.
 
 ## 7. What the AI is told
 
@@ -129,6 +146,7 @@ The form of a task and of `Pictures/` stands in `AGENTS.md`, rules 1 and 3 of "H
 1. Cards of all open boxes and files, tick, Delete, Undo, Ctrl+L, "Make a page", Ctrl+N with the way back, "Done", one folder for pictures. The stages go. **Built.**
 2. Dates, and their rows in "Waiting for you". **Built.**
 3. Giving from a card and from the page of a task, the answered ones with "Reply". **Built.**
+4. A task made from a box keeps its number. A request can have several parts (#133). **Built.**
 
 Later, each only after its own trial: a date drawn as "25 December"; the AI knows the open tasks; tickets of Jira.
 
@@ -144,5 +162,5 @@ Later, each only after its own trial: a date drawn as "25 December"; the AI know
 
 - Correct a word of a box after it was given to the AI, and the box stands here without its word while the menu goes on with the old words.
 - Two boxes with the same words on two days are two cards.
-- A new title of a page that was made from a box makes the box appear again beside it.
-- A task that landed counts as done, also when a part of it is missing. "Reply", or a new box, brings the rest back.
+- Changing the words of the box itself can still break the link. An older page without a link can lose its box on a rename.
+- Git can show where a commit landed. It cannot say whether the work met the request. Reply or a new part can keep the rest in view.
