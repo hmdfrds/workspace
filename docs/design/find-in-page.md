@@ -27,7 +27,7 @@ It works on a day, on the page of a task and on a page of the wiki. In the field
 
 - **The state is the words in the bar, and nothing else.** Where they stand is found anew for every picture (`markdown.found`). The place that one is at is the selection of the page. So nothing can be out of date while the page changes below the bar, by the person or by another program.
 - **VS Code does it so:** the place found becomes the selection of the editor (`_setCurrentFindMatch` in [findModel.ts](https://github.com/microsoft/vscode/blob/1.107.0/src/vs/editor/contrib/find/browser/findModel.ts), 1.107.0). When the selection is no place, because somebody clicked on the page, the number is "?".
-- The jump is the one of a link to a heading (`State.look_at`).
+- The jump is the one of a link to a heading (`State.look_at`). But one is where the words are, also when the page did not have to move: in the wiki the outline marks the heading above them.
 - The bar has a row of its own above the page. A bar over the text would hide a place in the first lines, where a page cannot be scrolled any further. When the page was scrolled, its text stays where it is while the bar comes and goes.
 - An area does nothing for it but pass its `cmds` to `editor.State.on`. Only Today says more: which day follows (`pkg/today/find.blood`).
 
