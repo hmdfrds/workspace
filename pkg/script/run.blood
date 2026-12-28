@@ -1,0 +1,218 @@
+/// Runs the scripts of pages and owns everything that they start (#528, step 4; docs/design/pages-by-ai.md). One worker of the program has the `Owner`, gives it
+/// orders (`take`) and lets it look (`turn`) many times a second; nothing here waits.
+///
+///     a word:   not started ──take(.Start)──▶ runs ──it ends by itself, take(.Stop), the program ends──▶ ended, with everything it has started
+///     a print:  not started ──take(.Show)───▶ runs, 10 s and 256 KB at most ──▶ ended
+///
+/// **Nothing outlives its script, and nothing outlives the program.** On Windows a script and all it starts lie in a job object that ends with its last handle, also
+/// when the program crashes (std/sys/process.blood, `spawn_io`). In a Linux they have a namespace of processes of their own, which the kernel ends with its first
+/// one (trial: workspace-evidence, docs/design/trials/architecture/linux-end). So there is no server of a page of which nobody knows whether it is up.
+///
+/// **What runs is what was allowed**: the bytes are compared, written into a folder of their own and run from there. Beside them lies nothing else, so another file
+/// cannot be brought in without a word: `import "./more"` finds none. This keeps mistakes away and is no wall: a script may do what the person may do.
+/// Tests: run_tests.blood, with programs that are played; live_tests.blood with the engine itself.
+namespace script
+
+/// Where scripts run. `program`: the engine, on Windows. `linux`: the Linux in Windows, or nothing, and `path` where programs are found there. `env`: what
+/// programs on Windows are started with. `room`: a folder for what runs. `flags`: how the engine is told to load no settings, no `.env` and nothing from the internet.
+pub struct From { program: str, linux: str = "", path: str = "", env: Vec<str> = [], room: str, flags: Vec<str> = ["--no-env-file", "--no-install", "--no-macros"] }
+
+/// `path`: how the program calls the file, "Wiki/server.ts". `file`: where it lies. `allowed`: the sums of what the person has allowed for it.
+pub enum Job {
+    Show { path: str, file: str, allowed: Vec<str>, running: Vec<Run> }
+    Start { path: str, file: str, allowed: Vec<str>, words: Vec<str> }
+    Stop { key: str }
+}
+
+pub enum Told {
+    Missing { path: str }
+    /// Nobody has allowed it as it is now.
+    Asks { path: str, sum: str, code: str }
+    Printed { path: str, code: str, text: str, why: str }
+    Began { key: str, at: i64 }
+    Says { key: str, lines: Vec<str> }
+    Ended { key: str, at: i64, why: str }
+}
+
+/// A print is a part of a page: what takes longer or is more is a mistake in the script [choice].
+priv const SHOW_MS: i64 = 10_000
+priv const SHOW_MOST: u64 = 262_144
+/// So much of what a server says is kept, and so many lines of it are shown.
+priv const KEPT: u64 = 65_536
+priv const LINES: u64 = 40
+/// So often its last lines are told.
+priv const SAYS_MS: i64 = 500
+
+/// One that runs. It has to be ended (`IoChild.abort`). `key`: "" for a print.
+struct Live { child: std.sys.IoChild, path: str, code: str, key: str, out: std.bytes.Bytes, from: i64, told: i64 = 0, news: bool = false }
+
+pub struct Owner { live: Vec<Live> = [] }
+
+pub fn Owner.busy(o: Owner) -> bool { o.live.len() > 0 }
+
+pub fn Owner.take(mut o: Owner, job: Job, from: From, now: i64, tell: |move Told| -> ()) needs { std.sys.Fs, std.sys.Process } {
+    match job {
+        .Show { path, file, allowed, running } => {
+            let code = o.checked(path, file, allowed, tell) ?? return
+            match started(from, path, file, code, [], running) {
+                .Ok(child) => o.live.push(Live { child: move child, path: path.clone(), code, key: "", out: std.bytes.Bytes.new(), from: now })
+                .Err(why) => tell(.Printed { path: path.clone(), code, text: "", why })
+            }
+        }
+        .Start { path, file, allowed, words } => {
+            let key = key_of(path, words)
+            // The button was pressed twice.
+            if o.live.any(|l| l.key == key) { return }
+            let code = o.checked(path, file, allowed, tell) ?? return
+            if !offers(words_of(code), words) { tell(.Ended { key, at: now, why: "The script does not offer this any more" }); return }
+            match started(from, path, file, code, words, []) {
+                .Ok(child) => { o.live.push(Live { child: move child, path: path.clone(), code, key: key.clone(), out: std.bytes.Bytes.new(), from: now }); tell(.Began { key, at: now }) }
+                .Err(why) => tell(.Ended { key, at: now, why })
+            }
+        }
+        // `turn` tells it, as with every end.
+        .Stop { key } => for ix in 0..o.live.len() { if o.live[ix].key == key && key != "" { o.live[ix].from = STOPPED } }
+    }
+}
+
+/// In place of the time at which it began.
+priv const STOPPED: i64 = -1
+
+/// Reads what they say, and ends what is over. True when there was something to read.
+pub fn Owner.turn(mut o: Owner, now: i64, tell: |move Told| -> ()) -> bool needs { std.sys.Process } {
+    let some = false
+    let stay: Vec<Live> = []
+    for one in move std.mem.replace(mut o.live, []) {
+        let l = move one
+        // First whether it is over, and then what it said: the other way round the last words could come in between.
+        let end: Option<str> = if l.from == STOPPED { .Some("") } else { try { match l.child.try_wait()? { .Some(exit) => .Some(end_of(exit)), .None => .None } } catch { std.sys.IoError { .. } => .Some("Nobody knows how it ended") } }
+        if l.read() { some = true }
+        if end is .None && l.key == "" {
+            if l.out.len() > SHOW_MOST { end = .Some("It printed more than 256 KB") } else if now - l.from > SHOW_MS { end = .Some("It did not end within 10 seconds") }
+        }
+        if l.key != "" && l.news && (end is .Some(_) || now - l.told >= SAYS_MS) { l.told = now; l.news = false; tell(.Says { key: l.key.clone(), lines: last_lines(l.out) }) }
+        let .Some(why) = end else { stay.push(move l); continue }
+        some = true
+        tell(if l.key == "" { .Printed { path: l.path.clone(), code: l.code.clone(), text: std.text.from_utf8_lossy(l.out.view_of()), why: why.clone() } } else { .Ended { key: l.key.clone(), at: now, why: why.clone() } })
+        // Also when it has ended: what it has left behind goes too.
+        (move l).child.abort()
+    }
+    for l in move stay { o.live.push(move l) }
+    some
+}
+
+/// The program ends, and so does everything that a page has started.
+pub fn Owner.end(move o: Owner) needs { std.sys.Process } { for l in move o.live { (move l).child.abort() } }
+
+/// The script as text, when it may run as it is now.
+priv fn Owner.checked(o: Owner, path: str, file: str, allowed: Vec<str>, tell: |move Told| -> ()) -> Option<str> needs { std.sys.Fs } {
+    let code = try { std.text.from_utf8_lossy(std.sys.Fs.read(file)?) } catch { std.sys.IoError { .. } => { tell(.Missing { path: path.clone() }); return .None } }
+    let sum = sum_of(code)
+    if allowed.contains(sum) { return .Some(code) }
+    tell(.Asks { path: path.clone(), sum, code })
+    .None
+}
+
+/// SHA-256 in the usual letters.
+pub fn sum_of(text: str) -> str {
+    let signs = "0123456789abcdef"
+    let bytes: [u8] = text
+    let sum: [u8; 32] = std.crypto.sha256(bytes)
+    let all = ""
+    for b in sum { let n = b.to_u64(); all.push(signs[n / 16..n / 16 + 1]); all.push(signs[n % 16..n % 16 + 1]) }
+    all
+}
+
+/// Starts it, or says why not.
+priv fn started(from: From, path: str, file: str, code: str, words: Vec<str>, running: Vec<Run>) -> std.Result<std.sys.IoChild, str> needs { std.sys.Fs, std.sys.Process } {
+    if from.program == "" && from.linux == "" { return .Err("opencode is not on this computer, and it brings the engine for scripts") }
+    try {
+        let own = "${from.room}/${sum_of(code)}"
+        let copy = "${own}/${name_of(path)}"
+        std.sys.Fs.make_dir_all(own)?
+        std.sys.Fs.write(copy, std.bytes.of_str(code))?
+        .Ok(std.sys.spawn_io(command(from, copy, folder_of(file), words, running), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: false })?)
+    } catch { std.sys.IoError { .. } => .Err("${name_of(path)} could not be started") }
+}
+
+/// No shell stands between a value and the script.
+fn command(from: From, copy: str, folder: str, words: Vec<str>, running: Vec<Run>) -> std.sys.Command {
+    let up = "RUNNING=${running_text(running)}"
+    if from.linux == "" {
+        let cmd = std.sys.command(from.program)
+        for a in from.flags { std.sys.arg(mut cmd, a) }
+        std.sys.arg(mut cmd, copy)
+        for w in words { std.sys.arg(mut cmd, w) }
+        cmd.cwd = folder.clone()
+        let env = [e.clone() for e in from.env if !e.starts_with("BUN_BE_BUN=") && !e.starts_with("RUNNING=")]
+        env.push("BUN_BE_BUN=1")
+        env.push(up)
+        cmd.env = .Some(env)
+        return cmd
+    }
+    let args: Vec<str> = ["PATH=${from.path}", "BUN_BE_BUN=1", up]
+    for a in ["unshare", "--user", "--map-current-user", "--pid", "--fork", "--kill-child", "--mount-proc", "--wd", there(folder), "opencode"] { args.push(a.clone()) }
+    for a in from.flags { args.push(a.clone()) }
+    args.push(there(copy))
+    for w in words { args.push(w.clone()) }
+    let cmd = wsl.command(from.linux, "env", args)
+    // A server is up for as long as it likes.
+    cmd.timeout_ns = 0
+    cmd
+}
+
+priv fn there(path: str) -> str { match wsl.place_of(path) { .Some(p) => p.path.clone(), .None => wsl.drive(path) } }
+priv fn folder_of(file: str) -> str { let at = std.text.rfind(file, "/") ?? return "."; file[0..at].clone() }
+priv fn name_of(path: str) -> str { let at = std.text.rfind(path, "/") ?? return path.clone(); path[at + 1..path.len].clone() }
+
+/// [{"words":["start","backend"],"since":1767000000000}]
+fn running_text(running: Vec<Run>) -> str {
+    let all: Vec<str> = []
+    for r in running {
+        if r.ended != 0 { continue }
+        let said = said_in(r.key)
+        all.push("{\"words\":[${std.text.join([quoted(w) for w in said[1..said.len()]], ",")}],\"since\":${r.since}}")
+    }
+    "[${std.text.join(all, ",")}]"
+}
+
+priv fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+priv fn end_of(exit: std.sys.Exit) -> str { match exit { .Code(0) => "", .Code(n) => "It ended with error ${n}", .Signal(n) => "It was ended by signal ${n}", .Unknown => "Nobody knows how it ended" } }
+
+/// Everything that is there by now. Of a server only the end is kept.
+priv fn Live.read(mut l: Live) -> bool {
+    let some = false
+    for _ in 0..64 {
+        let got = try { l.child.read_stdout_within(mut l.out, 0)? } catch { std.sys.IoError { .. } => 0 }
+        if got == 0 { break }
+        some = true
+        l.news = true
+        if l.key == "" && l.out.len() > SHOW_MOST { break }
+        if l.key != "" && l.out.len() > 2 * KEPT { l.out.consume(l.out.len() - KEPT) }
+    }
+    some
+}
+
+/// Without the colours for a terminal.
+fn last_lines(out: std.bytes.Bytes) -> Vec<str> {
+    let text = std.text.from_utf8_lossy(out.view_of())
+    let all = [plain(line).trim_end().clone() for line in text.split("\n")]
+    let to = all.len()
+    while to > 0 && all[to - 1] == "" { to -= 1 }
+    [l.clone() for l in all[if to > LINES { to - LINES } else { 0 }..to]]
+}
+
+priv fn plain(line: str) -> str {
+    if !line.contains("\u{1b}") { return line.clone() }
+    let b: [u8] = line
+    let out: Vec<u8> = []
+    let at = 0u64
+    while at < b.len {
+        if b[at] != 27 { out.push(b[at]); at += 1; continue }
+        at += 1
+        if at < b.len && b[at] == '[' { at += 1; while at < b.len && !(b[at] >= 64 && b[at] <= 126) { at += 1 } }
+        at += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
