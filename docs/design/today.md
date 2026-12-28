@@ -214,6 +214,7 @@ Rows come, go and move only while the mouse is not over the menu.
 | F6 | from the page to the chat field and back. Both keep the selection and the draft stays unsent |
 | Esc | from a change opened from a line back to the page, from an ordinary change to the list. On Today back to your letter |
 | Alt+Left | back one jump after following a link, opening a search result or going somewhere from the chat |
+| Ctrl+F | searches all days that stand here ([find-in-page.md](find-in-page.md)) |
 | Ctrl+L | puts a box before the line, or takes it away |
 | `[]` then Space at the start of a line | puts an empty box there. Code and pasted text stay as written |
 | Ctrl+V, tags, links | as now |
