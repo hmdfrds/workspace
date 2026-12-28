@@ -33,7 +33,6 @@ For each module many agents first look for the best idea there is, for up to ten
 | **Must read** | A change that touches a database migration, an API endpoint, a security rule or deleted tests says so first; with nothing to say it says nothing (#26). Of an endpoint that is gone it names who still asks for it (#80). |
 | **UI to server** | The map joins an Angular call to the Spring endpoint that answers it, also in another project; an open file names what uses it (#44). |
 | **Not committed** | What an AI has just written opens like a commit, before anybody commits it, and the chat shows what changed since your message and which tests ran after it (#34). |
-| **Helm** | A change to a chart shows what differs in the rendered manifests (#45). |
 | **Tags** | `#` in Search lists all tags, and one can get another name everywhere at once (#41). |
 | **Check** | A second AI reads a change that the first one made, when it is asked to (#83). |
 | **Today and Tasks, made new** | Ctrl+Enter gives a line to the AI, and the line says what became of it; a box on any day is a task (#90, #91). |

@@ -164,7 +164,7 @@ The place for these words is always kept free, so nothing moves.
     > 9 files
 ```
 
-A chart shows its result above the files, as now: `Deployment shop    replicas 2 -> 3`.
+A chart shows its lines like any other file. What Helm makes of it was shown until 28 December 2026 and comes back as a plugin (#520, #50).
 
 ### 2.9 Compare
 
@@ -299,7 +299,7 @@ One page, one click away. Nothing unfolds in the list itself.
 1. **Heading:** your sentence, or the title. Below it the project, who, when, where it is, the commit.
 2. **The commit says:** the first five lines of its text, without the trailers. It is a claim, and the words above it say whose. It is the cheapest answer to "why".
 3. **Facts with their proof:** the file and the changed line, as `pkg/changes/must.blood` draws them now, in grey. Without a fact: "The rules found nothing in it."
-4. Results of Helm, as now (`pkg/changes/charts.blood`). Then **"Also different"** (`pkg/changes/also.blood`): what is no finding and still has a name, in grey, with its file. Settings with both values and new addresses (#328), and first of all the **fields that a UI still has** (#103, 28 December 2026):
+4. **"Also different"** (`pkg/changes/also.blood`): what is no finding and still has a name, in grey, with its file. Settings with both values and new addresses (#328), and first of all the **fields that a UI still has** (#103, 28 December 2026):
 
    > OrderDTO no longer has total, but order.model.ts in ui still does
 
@@ -307,13 +307,6 @@ One page, one click away. Nothing unfolds in the list itself.
    - It goes by names (`pkg/repo/fields.blood`, `pkg/calls/fields.blood`). `OrderDTO`, `OrderResponse` and `IOrder` are one thing. In doubt nothing is said: when the field moved into a class above, when another type for the same thing has it, when `@JsonIgnore` hid it anyway, or when the type of the UI has less than half of the other fields. When both sides were changed together nothing is said either.
    - It is no "Must read": 13 of the 139 found in Artemis and ThingsBoard are still in the UI today, so nobody was hurt by them. In 126 (91 %) the people took the field out of the UI too, 18 times only later.
    - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
-
-   **Values for Helm outside of every chart** (#103, 28 December 2026) stand there with both values, like the settings of Spring: "image.tag: 1.2.0 → 1.3.0", and `deploy/values-prod.yml` below it. Nothing in git says for which chart such a file is, so Helm is not asked. Of a file inside a chart Helm itself says what comes out, and it is not said twice.
-
-   - Held against PyYAML in 292 changes of such files (hiero-mirror-node and podinfo, since 2024): 1,667 changed keys the same, none made up. 109 are left out: new ones that are empty.
-   - A file that has to be filled in before Helm can read it (`values.yaml.gotmpl`) is only listed with its lines.
-
-   **Kustomize is left out.** Of the three projects measured (podinfo, Artemis, hiero-mirror-node) one has it today. There 44 commits since 2024 touched its folders, and 40 of them changed only plain Kubernetes files: those are no templates, so the lines of the file have the old and the new value already. Only 4 changed what is put together, and just for that `kustomize build` would be needed, which may fetch its bases from the network. This program fetches nothing.
 5. "3 commits" and "14 files", both folded. A file opens to its lines, as now. Since 2026-12-27 (#185) each commit is a row with who made it and when, and a click opens that one alone, with its files; Esc leads back to the row. Seven stand there; the rest, and those that are only called "wip" or "fix", wait behind "and 3 more commits". What is not committed on the branch has the first row. A merge that only brought the branch up to date has none.
 
    ![The commits of a branch, and one of them opened](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/app-commits-of-a-change-2026-12-27.png?raw=true)
