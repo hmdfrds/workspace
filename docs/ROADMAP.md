@@ -29,7 +29,7 @@ For each module many agents first look for the best idea there is, for up to ten
 | **Structure** | Every area in a package of its own (docs/STRUCTURE.md, #68). |
 | **Pictures** | Pictures in tasks and pages (#40). |
 | **Drawing** | Notes and arrows on the map, by the person and by the AI; they go with a file that moves (#36). |
-| **Themes** | Dark, Light, and any other as a file; the words stay the same (#43). |
+| **Themes** | Five with the program, and any other as a file; the words stay the same (#43, #385). |
 | **Must read** | A change that touches a database migration, an API endpoint, a security rule or deleted tests says so first; with nothing to say it says nothing (#26). Of an endpoint that is gone it names who still asks for it (#80). |
 | **UI to server** | The map joins an Angular call to the Spring endpoint that answers it, also in another project; an open file names what uses it (#44). |
 | **Not committed** | What an AI has just written opens like a commit, before anybody commits it, and the chat shows what changed since your message and which tests ran after it (#34). |

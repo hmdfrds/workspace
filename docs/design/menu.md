@@ -29,7 +29,7 @@ stateDiagram-v2
 | One list of entries | Both forms draw it, so a new place cannot be missing in one of them. |
 | One value, `settings.State.menu` | `State.menu_width` makes the points of it, and everything that counts with the width asks there. |
 | A page remembers how wide its lines were when it was scrolled | With other lines the same distance is another place in the text. So the first line in sight stays, also when the window is resized. Before, it moved then too. |
-| After a click on the button the keys go back to the chat or the page | A click takes them, and a letter typed next must not be lost. |
+| After a click on the button the keys go back to whoever had them | A click takes them, and a letter typed next must not be lost. `app/front.blood` knows whom to give them. |
 | The key waits while something is pulled with the mouse | The page would move away under it. |
 
 ## Limits

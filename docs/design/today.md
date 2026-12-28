@@ -216,11 +216,12 @@ Rows come, go and move only while the mouse is not over the menu.
 | Alt+Left | back one jump after following a link, opening a search result or going somewhere from the chat |
 | Ctrl+L | puts a box before the line, or takes it away |
 | `[]` then Space at the start of a line | puts an empty box there. Code and pasted text stay as written |
-| Ctrl+V, tags, links, Search | as now |
+| Ctrl+V, tags, links | as now |
+| Ctrl+Shift+F | Search, above the page ([search.md](search.md)) |
 
 Ctrl+Enter is "Send" in software people know: "Send: ⌘/Ctrl + Enter" (support.google.com/mail/answer/6594, "Keyboard shortcuts for Gmail"). In the page it is free: Enter ignores Ctrl now (`pkg/editor/editor.blood:288`).
 
-Alt+Left remembers the page, the selection and the scroll. It skips pages that are gone. Search keeps its words and its chosen row. In a search opened from a tag, Alt+Left goes back to the page. In the field opened with Ctrl+K it still moves by a word. The menu shows the key when the mouse is over the place it would lead to. A click in the menu leaves no step. Agents keeps both keys for the terminal (#140).
+Alt+Left remembers the page, the selection and the scroll. It skips pages that are gone. Search is no place, so there is nothing to go back to: it keeps its words and its chosen row until it is opened again. In its field Alt+Left moves by a word. The menu shows the key when the mouse is over the place it would lead to. A click in the menu leaves no step. Agents keeps both keys for the terminal (#140).
 
 A click never moves the caret into the chat; only "Reply" does, and only for one message. Why: "Same input, different results", and slips happen when "the user is not aware of the currently active mode" (nngroup.com/articles/modes, "Modes in User Interfaces", 14 April 2019).
 
@@ -260,6 +261,8 @@ When a rebase writes a commit anew, a change still waiting for its files follows
 **No fetching.** The program promises "It never fetches" (README.md:66), and it stays so. "Pushed" is as old as the last fetch somebody made. That is the weaker word again.
 
 **What is kept.** One file, `lines.json` beside `chat.json`. Only the program writes it: number, day, words, the ids of the messages, orders and helpers, the commits, whether it is through, opened, taken away. The AI cannot write there; the lead is denied everything but four folders (`app/assistant.blood`, `ABOUT_LEAD`).
+
+**What is still open** (#138). Only when you ask, the lead reads the start of `lines.json` again, even after the chat was summarised. The first line says how many rows to read. They have the words of the menu for lines from Today. This leaves out tasks with pages of their own, due dates, sessions, issues and failed tests. The list is made from the lines every time they are saved. It also follows a tick or a lost connection. The program ignores that copy when it reads the file. Nothing is added to your messages.
 
 **One window for one folder** (#97). Two would each write what they know over what the other one knows. So the first window holds `open.lock` in the folder, and a second start brings that window to the front and ends, as VS Code and Obsidian do it. Windows gives the file free when the program ends, also after a crash (`pkg/desktop/alone.blood`). Another folder (`WORKSPACE_FOLDER`) has a window of its own.
 
