@@ -174,7 +174,9 @@ A project without a server says "not merged" instead of "not pushed". It has lan
 1. a paragraph of the lead's answer begins with the number of the line, outside a block of code (#98), or
 2. the lead is quiet, it wrote something after your message, and no other message of yours lies between.
 
-While a command that a helper started still runs in the background, a long test run for example, the helper is quiet, but the work is not done: then only the first of the two counts. Not "nothing counts", because what was left running can be a server that never ends.
+While a command that a helper started still runs in the background, only an answer with the number counts. A server can run for ever.
+
+After two quiet looks the program checks one such helper per look. If opencode finds no running command and no activity in the helper or its children, the wait ends. An earlier “Tests started” still leaves the line at “no answer”. If the check fails, the word stays. A helper cut off before it reported holds no line once it is quiet.
 
 A new message with the number, by "Reply", opens the line again: it is "with the AI" until the next such answer.
 
@@ -247,6 +249,8 @@ Tried on every commit command in the store [own run]:
 So at worst 8 of 93 are missed. A line then says "answered" where "not pushed" would be right; the answer in the chat is still there. 106 of 107 found commits belonged to one conversation only. Reading the commit from what the command printed fails: 0 of 118, for they all commit quietly [own run].
 
 **Where a commit is.** `git for-each-ref --contains <sha>` for branches here and on the server: 0.06 to 0.08 s each in three clones [own run]. Asked at the start, when the AI is through with a line, when Today opens, and in the look every 20 seconds (`app/window.blood:264`) when the branches of that project have changed. Only for lines that have commits and have not landed. A commit that no branch holds any more does not count, except when it was seen on the server before: then the word stays "pushed" (a squash that removed the branch).
+
+When a rebase writes a commit anew, a change still waiting for its files follows the new commit. Whoever is already reading keeps the file and their place. “Written anew” beside the old commit tells them to open the line again.
 
 **No fetching.** The program promises "It never fetches" (README.md:66), and it stays so. "Pushed" is as old as the last fetch somebody made. That is the weaker word again.
 
