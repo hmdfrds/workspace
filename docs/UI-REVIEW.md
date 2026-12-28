@@ -11,7 +11,7 @@ Keep `pictures` beside `themes`. Append `#first-read` to the file address before
 Ask the reviewer for their first choice and confidence before showing the answer. Record their notes before resetting the tab.
 For untimed review, open the file without the suffix.
 
-Use Blood 0.0.21 from the repository root with `WORKSPACE_LIVE` unset. Save commands, test names and output.
+Use Blood 0.0.25 from the repository root with `WORKSPACE_LIVE` unset. Save commands, test names and output.
 
 | Check | How to repeat it |
 | --- | --- |
