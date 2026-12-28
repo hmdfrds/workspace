@@ -1,0 +1,169 @@
+/// The answer to a command is what the disk says (issue #528, step 2).
+namespace tasks
+
+/// What the two folders hold: "1.md: words", and the deleted ones behind a line.
+priv fn held_in(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    for dir in ["Tasks", "Tasks/Deleted"] {
+        all.push("|")
+        if !std.sys.Fs.exists("${folder}/${dir}")? { continue }
+        for e in std.sys.Fs.list("${folder}/${dir}")? { if !(e.kind is .Dir) { all.push("${e.name}: ${files.held("${folder}/${dir}/${e.name}")? ?? ""}") } }
+    }
+    std.text.join(all, " ")
+}
+
+priv const ONE: str = "# One"
+priv const TICKED: str = "---\ndone: yes (AI)\n---\n# One"
+
+priv fn done(a: Answer) -> bool { a is .Done { .. } }
+priv fn already(a: Answer) -> bool { a == Answer.Done { already: true } }
+priv fn why_not(a: Answer) -> str { match a { .No { why } => why.clone(), .Done { .. } => "" } }
+
+/// One command while the disk stops for good before its step `at`, or right after it when `late`. Then the disk works again and the same is said once more,
+/// as somebody does who got no answer. True when there was such a step.
+priv fn stopped_at(what: Do, before: str, deleted: bool, after: str, at: u64, late: bool) -> bool needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError } {
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    std.sys.Fs.make_dir_all("/w/Tasks/Deleted")?
+    std.sys.Fs.write("/w/Tasks${if deleted { "/Deleted" } else { "" }}/1.md", std.bytes.of_str(before))?
+    let s = on_folder("/w")
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: !late })?
+    let first = s.act(what, "Tasks/1.md")
+    let hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
+    let name = "${what}, step ${at}${if late { " done and not told" } else { "" }}"
+    if done(first) { std.test.assert_eq_str("${name}: said to be done", held_in("/w")?, after) }
+    else { std.test.assert_eq_str("${name}: a reason, and nothing waits", "${why_not(first) != ""} ${s.tasks.any(|t| t.unsaved)} ${s.stuck.say()}", "true false ") }
+    let again = s.act(what, "Tasks/1.md")
+    std.test.assert_eq_str("${name}: said again", "${done(again)} ${held_in("/w")?}", "true ${after}")
+    // Here it is as in the file.
+    std.test.assert_eq_str("${name}: here", std.text.join([t.raw() for t in s.tasks], ","), if what == Do.Delete { "" } else { after["| 1.md: ".len..after.len - 2].clone() })
+    hit
+}
+
+test "whatever step of the disk fails, no command says done when it is not so, and said again it is done once" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let steps = 0u64
+        for (what, before, deleted, after) in [(Do.Tick, ONE, false, "| 1.md: ${TICKED} |"), (Do.Untick, TICKED, false, "| 1.md: ${ONE} |"), (Do.Delete, ONE, false, "| | 1.md: ${ONE}"), (Do.Undo, ONE, true, "| 1.md: ${ONE} |")] {
+            for late in [false, true] {
+                let at = 1u64
+                while stopped_at(what, before, deleted, after, at, late)? { at += 1 }
+                steps += at - 1
+            }
+        }
+        // Each of the four writes at least once, and is stopped on both sides of that.
+        assert steps >= 8
+    }
+}
+
+/// A folder with these files, and nothing read yet.
+priv fn with_files(folder: str, all: [(str, str)]) -> State needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${folder}/Tasks/Deleted")?
+    for (name, text) in all { std.sys.Fs.write("${folder}/Tasks/${name}", std.bytes.of_str(text))? }
+    on_folder(folder)
+}
+
+test "a command says how it shall be, so the second one undoes nothing" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = with_files(dir.path(), [("1.md", ONE)])?
+        for (what, after) in [(Do.Untick, ONE), (Do.Tick, TICKED), (Do.Untick, ONE)] {
+            let _ = s.act(what, "Tasks/1.md")
+            assert already(s.act(what, "Tasks/1.md")) && std.sys.Fs.read_text("${s.folder}/Tasks/1.md")? == after
+        }
+        assert s.act(.Delete, "Tasks/1.md") == Answer.Done { already: false } && already(s.act(.Delete, "Tasks/1.md"))
+        assert why_not(s.act(.Tick, "Tasks/1.md")) == "This task is deleted: Tasks/1.md"
+        assert s.act(.Undo, "Tasks/1.md") == Answer.Done { already: false } && already(s.act(.Undo, "Tasks/1.md"))
+        // A tick of the person is one too, and stays theirs.
+        std.sys.Fs.write("${s.folder}/Tasks/2.md", std.bytes.of_str("---\ndone: yes\n---\n# Two"))?
+        assert already(s.act(.Tick, "Tasks/2.md")) && std.sys.Fs.read_text("${s.folder}/Tasks/2.md")? == "---\ndone: yes\n---\n# Two"
+    }
+}
+
+test "a deleted task comes back after Tasks was opened anew, and after the program was started anew" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = with_files(dir.path(), [("1.md", ONE)])?
+        assert done(s.act(.Delete, "Tasks/1.md"))
+        say(mut s, .Board)
+        settle(mut s)
+        assert done(s.act(.Undo, "Tasks/1.md")) && keys(s.cards) == "1.md"
+        assert done(s.act(.Delete, "Tasks/1.md"))
+        let next = on_folder(s.folder)
+        assert already(next.act(.Delete, "Tasks/1.md")) && done(next.act(.Undo, "Tasks/1.md")) && keys(next.cards) == "1.md"
+        // Another one took its place meanwhile: this one stays where it is, and nothing is lost.
+        assert done(next.act(.Delete, "Tasks/1.md"))
+        std.sys.Fs.write("${s.folder}/Tasks/1.md", std.bytes.of_str("# Newer"))?
+        assert already(next.act(.Undo, "Tasks/1.md"))
+        std.test.assert_eq_str("both", held_in(s.folder)?, "| 1.md: # Newer | 1.md: ${ONE}")
+    }
+}
+
+test "words from outside reach no other file, and what is not there is said" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = with_files(dir.path(), [("1.md", ONE)])?
+        std.sys.Fs.write("${s.folder}/Other.md", std.bytes.of_str("# Other"))?
+        for task in ["1.md", "", "Tasks/", "Tasks/../Other.md", "Tasks/..\\Other.md", "Tasks/Deleted/1.md", "Tasks/C:x.md", "Today/2026-12-24.md", "Tasks/1"] {
+            for what in [Do.Tick, Do.Untick, Do.Delete, Do.Undo] { assert why_not(s.act(what, task)).contains("this is none") }
+        }
+        for what in [Do.Tick, Do.Untick, Do.Delete, Do.Undo] { std.test.assert_eq_str("${what}", why_not(s.act(what, "Tasks/9.md")), "There is no task Tasks/9.md") }
+        std.test.assert_eq_str("nothing changed", held_in(s.folder)?, "| 1.md: ${ONE} |")
+        assert std.sys.Fs.read_text("${s.folder}/Other.md")? == "# Other" && s.acts.len() == 0
+    }
+}
+
+test "who writes on a task keeps the words, the caret and the page, and the history knows whose is what" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = with_files(dir.path(), [("1.md", ONE)])?
+        s.refresh()
+        settle(mut s)
+        say(mut s, .Open { file: "1.md" })
+        say(mut s, .Page(.Page { top: 0.0, stroke: .Write { text: " more" } }))
+        let caret = s.page.page.caret
+        assert s.act(.Tick, "Tasks/1.md") == Answer.Done { already: false }
+        assert s.opened == "1.md" && s.page.page.text == "# One more" && s.page.page.caret == caret && s.wants.len() == 0
+        assert std.sys.Fs.read_text("${s.folder}/Tasks/1.md")? == "${TICKED} more"
+        assert [a.ai for a in s.acts] == [false, true]
+        // Nobody takes away the page under the hands of somebody.
+        assert why_not(s.act(.Delete, "Tasks/1.md")) == "Somebody has this task open: Tasks/1.md" && s.opened == "1.md"
+        say(mut s, .Leave)
+        settle(mut s)
+        assert done(s.act(.Delete, "Tasks/1.md")) && [a.ai for a in s.acts] == [false, true, true, true]
+    }
+}
+
+test "words of the person that the disk did not take are not touched, and are said to be the reason" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = with_files(dir.path(), [("1.md", ONE)])?
+        s.refresh()
+        settle(mut s)
+        say(mut s, .Open { file: "1.md" })
+        say(mut s, .Page(.Page { top: 0.0, stroke: .Write { text: " more" } }))
+        // A folder of that name stands for a file that cannot be written.
+        std.sys.Fs.remove("${s.folder}/Tasks/1.md")?
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks/1.md")?
+        for what in [Do.Tick, Do.Untick] { assert why_not(s.act(what, "Tasks/1.md")).starts_with("This task could not be saved") }
+        assert s.tasks[0].text == "# One more" && s.tasks[0].done == "" && s.tasks[0].unsaved
+    }
+}
+
+test "a task that the AI was given can be ticked by it, and its card goes under Done" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = with_files(dir.path(), [("1.md", ONE)])?
+        s.refresh()
+        settle(mut s)
+        s.gave("1.md")
+        tell(mut s, [], [Given { day: "Tasks/1.md", words: "One", say: "with the AI", menu: true, number: 4 }])
+        assert keys(s.cards) == "1.md Given"
+        assert done(s.act(.Tick, "Tasks/1.md")) && s.cards.len() == 0 && s.over.len() == 1 && s.over[0].say == "done (AI)"
+    }
+}
