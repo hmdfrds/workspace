@@ -75,6 +75,21 @@ its `Dep`, its row in `app/borders_tests.blood`, its line in the menu, its messa
 touched. It built, and 15 of the 18 tests of the menu, the pages and the order passed as they were; three that go through all pages by name or by the
 height of the menu had to know it.
 
+## The tool of the leading AI
+
+One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It hands two words to `ws.exe`, *what* and *address*, and gives back the answer word for word:
+
+```mermaid
+flowchart LR
+  P[you, in the chat] -->|"what is due?"| L[the leading AI] -->|"workspace: due"| J[workspace.js, inside of opencode] --> E[ws.exe] --> W[the open window]
+  H[helpers] -. "do not see it" .- J
+```
+
+- **No shell and no server.** The leading AI still runs no command; this tool is all that it has more.
+- The agents that opencode brings along are not offered the tool. One that you made yourself sees it and is refused.
+- The program writes the file whole at each start. Its rules (`lead.md`) are yours to change, and are joined with what you changed.
+- Refused: a server for tools (MCP) that would run beside the window, and a shell that may only start `ws.exe`: what a shell takes is hard to fence in.
+
 ## What the leading AI may do
 
 Everything the program offers, through the same three doors, and it stands in the history. Changes to code go to helpers. The page of the day is only read, by every AI.
@@ -87,6 +102,7 @@ Everything the program offers, through the same three doors, and it stands in th
 | | Show and back (`app/shown.blood`) | built |
 | 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
-| | "What came in, and why" (#202); the narrow tool of the leading AI (#516) | |
+| | The tool of the leading AI (`app/lead_tool.blood`) | built |
+| | "What came in, and why" (#202) | being tried |
 | 4 | Pages that the AI makes: text, values and known buttons, then scripts of their own on Windows and Linux | |
 | 5 | The other areas, one at a time, what is really used first | |
