@@ -24,7 +24,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 
 - **What the AI shows covers the page and does not touch it.** It is a second window with the same pages (`app/shown.blood`): it saves nothing, marks
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
-- **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you something".
+- **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
 - An address that leads nowhere covers nothing, and whoever asked hears why.
 
