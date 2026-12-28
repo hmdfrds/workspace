@@ -2,7 +2,7 @@
 
 One desktop program for the people who build software together with AIs: the page of the day, tasks, a wiki, what changed
 in all projects, a map of the code, search, passwords, one conversation with the AI, and a page for sessions of
-[opencode](https://opencode.ai) of your own. Written in [Blood](https://github.com/anomalyco/blood) 0.0.21.
+[opencode](https://opencode.ai) of your own. Written in [Blood](https://github.com/anomalyco/blood) 0.0.25.
 
 ```
 app/        the program: the window, the menu, the way from one area to another
