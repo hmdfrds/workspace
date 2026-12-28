@@ -242,6 +242,8 @@ So after every picture, before the next key, one look (`State.let_go` in `app/na
 
 The toolkit has `Scene.scroll_of` (`pkg/ui/step.blood:423`) and `Ephemera.scroll_by` (`pkg/ui/routing/ephemera.blood:570`), but nothing that brings what has the keys into sight, and a view cannot ask for the position while it draws. A bar on top of its scrolling would need a copy of the position, and two places would own one number. So the part keeps its own position, as every other list here.
 
+What it costs, measured on 2026-12-29 with 200 rows, a wheel step at a time: a picture takes 5.0 ms in Secrets and 3.6 ms in Settings. With the scrolling of the toolkit, which moves a finished picture, it was 2.0 and 0.9 ms. Looking at the picture is 0.004 ms of it. At 60 pictures a second there are 16.7 ms for each.
+
 Everything else in the chat stays.
 
 ### 3.9 The place Agents, second step
