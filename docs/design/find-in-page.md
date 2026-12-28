@@ -4,7 +4,7 @@
 
 ## What one sees
 
-Ctrl+F opens a small bar in the upper right corner of the page: the words, "2 of 3", two arrows and a cross. Every place is marked, and the one that one is at looks like a selection.
+Ctrl+F opens a small bar in the upper right corner of the page: the words, "2 of 3", two arrows and a cross. Every place is marked, and the one that one is at looks like a selection with a line above and below it.
 
 | Key | |
 |---|---|
@@ -33,12 +33,16 @@ It works on a day, on the page of a task and on a page of the wiki. In the field
 
 ## How long it takes
 
-Measured on 2026-12-29 with the bar open and the words in every line, which is the worst case. One letter typed, with the picture that shows it, in a release build. The limit is 16 ms, one picture of a screen with 60 of them in a second.
+Measured on 2026-12-29 in a release build, with the words in every line, which is the worst case. One letter typed, with the picture that shows it. The limit is 16 ms, one picture of a screen with 60 of them in a second.
 
 | | in the middle | the slowest 5 % begin at |
 |---|---|---|
-| a page of 2,000 lines, without the bar (`blood bench -k typing pkg/editor`, `typing_pieces`) | 7.1 ms | 8.7 ms |
-| the same with the bar (`typing_searched`) | 11.5 ms | 15.3 ms |
-| 1,000 days of 20 lines with the bar (`blood bench -k searched_days pkg/today`) | 14.4 ms | 18.5 ms |
+| a page of 2,000 lines, a letter on the page, without the bar (`blood bench -k typing pkg/editor`, `typing_pieces`) | 6.1 ms | 9.7 ms |
+| the same with the bar (`typing_searched`) | 11.9 ms | 15.2 ms |
+| 1,000 days of 20 lines, a letter on the day, without the bar (`blood bench -k bench_days pkg/today`) | 0.3 ms | 0.3 ms |
+| the same with the bar | 0.4 ms | 0.4 ms |
+| 1,000 days, a letter in the bar | 24.5 ms | 24.7 ms |
 
-Without the bar nothing is searched. After about three years of days one letter in twenty takes a little more than one picture while the bar is open. That is left so: remembering places for each day would be a second truth.
+At first a letter on the day took 14.4 ms with the bar, because all days were searched for every picture. Now each day keeps its number beside its text (`Day.found`): a changed text is a new `Day`, so the number cannot be out of date.
+
+A letter in the bar has to search all days once. That is one picture late after 1,000 full days, and by calculation 2.5 ms after 100. It is left so.
