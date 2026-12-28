@@ -6,7 +6,7 @@ pkg/
   today/        the page of the day                         \
   tasks/        open boxes of all days as cards, their pages |
   wiki/         pages as a tree                              |
-  search/       one field over pages, tasks, days and tags   |  areas: what a person sees
+  search/       a window: one field over all pages and tags  |  areas: what a person sees
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
@@ -72,6 +72,9 @@ every theme.
 
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).
+
+What lies above the page has one fixed order, and `app/front.blood` knows it: the small window beside a sentence, and Search above that (#521). It
+also decides who has the keys, for every message, so an area just asks for them ([design/search.md](design/search.md)).
 
 ## An area
 
