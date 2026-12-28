@@ -81,6 +81,6 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 | Choice | Why | What could still change it |
 |---|---|---|
-| Blood 0.0.21, and its own toolkit draws the screen | "can we write it with blood_lang", "use blood from the start" (2026-12). It replaces Rust and gpui-fast, which were chosen before. One language for the window, the files and the server, and a compiler that holds the borders between the parts (docs/STRUCTURE.md). | The language is young: the version is pinned, and what is missing is worked around in one place each. |
+| Blood 0.0.25, and its own toolkit draws the screen | "can we write it with blood_lang", "use blood from the start" (2026-12). It replaces Rust and gpui-fast, which were chosen before. One language for the window, the files and the server, and a compiler that holds the borders between the parts (docs/STRUCTURE.md). | The language is young: the version is pinned, and what is missing is worked around in one place each. |
 | A window on Windows, and the git inside WSL | Reading the DSpace UI's TypeScript files took 70 ms inside WSL and over 23 seconds from Windows (measured 2026-12-23). So the program runs the git in there; a helper of its own is not needed (#72). | Windows does not notice a file that was changed inside WSL, so the program looks again every 20 seconds: #105, #111 |
 | The program keeps its own data | "no obsidian. this app should store it's own stuff" | Plain files, so that any other program can read them (README, "Your files"). Undo and backup are open: #17, #18 |
