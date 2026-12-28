@@ -170,6 +170,8 @@ It stands there from sending until the answer is finished, also between two step
 | none of these, and it is not finished | Thinking |
 
 - Without a connection there is no line: the red one says it already.
+- A step is named here only. In the conversation stands how many there were: "4 steps, 1 failed". Unfolded, every one has its line (#507).
+- A command that is too long is cut. Then the dots that move are the only ones (#507).
 - The dots change twice a second, and only while something is at work (#405). Where Windows has its animations turned off they stand still, and only the time counts.
 - The time comes after 5 seconds. When the AI writes or thinks and nothing came for 10 seconds, it turns yellow. A command and a helper say nothing until they are done, so there it stays grey.
 
@@ -195,7 +197,16 @@ When the end is out of sight, a button stands at the right of the line above: "T
 
 #### The scroll bar (#507)
 
-`look.bar` (`pkg/look/bar.blood`) gets three numbers (how far, how high, how much is in sight) and says where to go. It is there only when not everything is in sight, gets thicker under the mouse and can be pulled. The field of the chat, the conversation and every page of the editor have it. In the conversation the messages that are not laid out are guessed from their length, for measuring thousands of them would make every key slow (#425).
+One bar for every part that scrolls (`pkg/look/bar.blood`). It gets three numbers (how far, how high, how much is in sight) and says where to go. Only the part knows how it remembers its place: a height, a row, a letter.
+
+- It is there only when not everything is in sight, gets thicker under the mouse and can be pulled. The keys stay where they were.
+- At rest it is quieter than under the mouse, and still 3 to 1 against its ground in every theme (WCAG 2.2, 1.4.11).
+- The wheel, the keys and the bar go one way (`Bar.turn`, `Bar.key`), so none of them can go further than another. The editor and the field of the chat still have a way of their own.
+- One `Hand` in each area knows which of its bars the mouse has.
+
+Who has it: the chat and its field, the small window and the file at the side, a file on the map, the board, the results of Search, every part of Changes, and the pages of the editor. Today, the pages of the wiki, and the lists that the toolkit scrolls by itself (`v.scroll`) do not have it yet.
+
+In the conversation the messages that are not laid out are guessed from their length, for measuring thousands of them would make every key slow (#425). A thin line at its lower end shows that it goes on below.
 
 Everything else in the chat stays.
 
