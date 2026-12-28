@@ -1,0 +1,274 @@
+/// The menu as a strip of icons (docs/design/menu.md, #502): what it shows, how it is worked, and that nobody loses the line that is read.
+namespace workspace
+
+priv fn fold_key(mut d: desk.Desk<State, Msg>) { d.key(.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true }) }
+priv fn in_strip(key: str) -> ui.Id { if key == "settings" { gear_id() } else if key == "fold" { root_id().child("places").child("end").child("fold") } else { root_id().child("places").child(key) } }
+priv const ALL: [str; 9] = ["search", "today", "tasks", "agents", "changes", "map", "wiki", "secrets", "settings"]
+
+/// What the screen reader says of it.
+priv fn name_of(d: desk.Desk<State, Msg>, id: ui.Id) -> str {
+    let .Some(n) = d.scene.a11y.node(id) else { return "" }
+    std.text.from_utf8_lossy(d.scene.a11y.curr.name_bytes()[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()])
+}
+
+/// Paragraphs of words that stand nowhere else, longer than one line of the page.
+priv fn long_page() -> str { std.text.join([std.text.join(["s${i}n${j}" for j in 0..24 + i % 9], " ") for i in 0..80u64], "\n") }
+
+priv struct Seen { word: str, y: f32 }
+
+priv fn rows_of(d: desk.Desk<State, Msg>) -> (ui.Id, ui.Id) {
+    match d.s.place {
+        .Tasks => (d.s.tasks.page_id(), d.s.tasks.page_id().child("in").child("row"))
+        .Wiki => (d.s.wiki.page_id(), d.s.wiki.page_id().child("in").child("row"))
+        _ => (d.s.today.page_id(), d.s.today.page_id().child("in").child(std.time.format_date(d.s.today.day)).child("page").child("in").child("row"))
+    }
+}
+
+priv fn words_in(d: desk.Desk<State, Msg>, row: ui.Id) -> str { d.says(row.child("text").child("p").index(0).child("t")) }
+
+/// The first word of the uppermost line in sight, and the height at which that line stands.
+priv fn uppermost(d: desk.Desk<State, Msg>) -> Seen {
+    let (view, rows) = rows_of(d)
+    let top = d.at(view).y
+    for ix in 0..500u64 {
+        let r = d.scene.rect_of(rows.index(ix)) ?? continue
+        if r.y + r.h > top + 1.0 { return Seen { word: words_in(d, rows.index(ix)).split(" ")[0].clone(), y: r.y } }
+    }
+    assert false
+    Seen { word: "", y: 0.0 }
+}
+
+/// The height of the line with this word now.
+priv fn height_of(d: desk.Desk<State, Msg>, word: str) -> f32 {
+    let (_, rows) = rows_of(d)
+    for ix in 0..500u64 { if words_in(d, rows.index(ix)).split(" ").any(|w| w == word) { return d.at(rows.index(ix)).y } }
+    -1000.0
+}
+
+/// Every line of the picture with its height, for a test that fails.
+priv fn seen_rows(d: desk.Desk<State, Msg>) -> str {
+    let (view, rows) = rows_of(d)
+    let all: Vec<str> = ["page at ${d.at(view).y}"]
+    for ix in 0..500u64 { if d.scene.rect_of(rows.index(ix)) is .Some(r) { all.push("${words_in(d, rows.index(ix)).split(" ")[0]} ${r.y}+${r.h}") } }
+    std.text.join(all, ", ")
+}
+
+priv fn stays(d: desk.Desk<State, Msg>, was: Seen) needs { std.test.Asserts } {
+    let now = height_of(d, was.word)
+    std.test.assert_msg((now - was.y).abs() < 0.6, "${place_name(d.s.place)}, ${d.at(root_id().child("places")).w}: ${was.word} stood at ${was.y} and stands at ${now}: ${seen_rows(d)}")
+}
+
+test "folding beside a half-written page keeps every word, the selection and the line that is read, also after a restart (#502)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let tags = std.text.join(["#shelf${n}" for n in 10..22], " ")
+        let d = on_disk(dir.path(), [
+            ("settings.json", "{\"projects\": [], \"mine\": 1}")
+            ("Wiki/SUMMARY.md", "- [Steps](steps.md)"), ("Wiki/steps.md", long_page())
+            ("Tasks/20240901-090000.md", "# Return the books @2024-10-04"), ("Tasks/20240902-090000.md", "# Sort the shelves\n${tags}")
+        ])?
+        d.give(.Resize { width: 1366.0, height: 768.0 })
+        d.s.wiki.refresh()
+        d.send(.Minute)
+        done(mut d)
+        look_there(mut d)
+        goes(mut d, "Wiki/steps.md")
+        d.send(.Chat(.Told(.Round { busy: true, helpers: [], sessions: [talk.Session { id: "labels", title: "Print the labels", doing: .Asks }], questions: [talk.Question { session: "labels", id: "q", action: "edit", about: "labels.md" }] })))
+        d.wait(100)
+        d.s.wiki.page.go_to(long_page().find("s40n3") ?? 0)
+        d.show()
+        d.type("half-written ")
+        for _ in 0..4u64 { d.key(.Left, ui.Mods { shift: true }) }
+        std.test.assert_msg(d.s.tasks.tags.len() == 12 && d.s.sent.waiting.len() == 2, "${d.s.tasks.tasks.len()} tasks, ${d.s.tasks.tags.len()} tags, ${d.s.sent.waiting.len()} waiting")
+        let at = d.at(d.s.wiki.page_id())
+        // Once with the selection in sight, and once with it far above.
+        for dy in [-150.0f32, 1400.0] {
+            d.give(.Wheel { x: at.x + 300.0, y: at.y + 200.0, dy })
+            let (page, top, seen, keys) = (d.s.wiki.page.page.clone(), d.s.wiki.page.top, uppermost(d), d.scene.focused())
+            assert top > 0.0 && page.selected() == "ten " && keys == d.s.wiki.page_id()
+            for by_mouse in [false, true] {
+                for menu in [settings.Menu.Icons, settings.Menu.Wide] {
+                    if by_mouse { hit(mut d, in_strip("fold")) } else { fold_key(mut d) }
+                    assert d.s.settings.menu == menu && d.at(root_id().child("places")).w == (if menu == settings.Menu.Icons { 44.0 } else { 208.0 })
+                    stays(d, seen)
+                    let now = d.s.wiki.page.page
+                    assert now.text == page.text && now.caret == page.caret && now.anchor == page.anchor && d.scene.focused() == keys
+                }
+            }
+            assert uppermost(d).word == seen.word && d.s.wiki.page.top == top
+        }
+        fold_key(mut d)
+        let badge = in_strip("waiting")
+        assert name_of(d, badge) == "2 waiting for you" && d.says(badge.child("badge").child("n")) == "2"
+        for keys in [false, true] {
+            for name in ALL {
+                d.send(.Go(if name == "search" { .Secrets } else { .Search }))
+                if keys { tab_to(mut d, in_strip(name)); d.key(.Enter) } else { hit(mut d, in_strip(name)) }
+                assert name_of(d, in_strip(name)) == place_name(d.s.place) && std.text.lower(place_name(d.s.place)) == name
+            }
+        }
+        done(mut d)
+        assert std.sys.Fs.read_text("${dir.path()}/settings.json")?.contains("\"mine\": 1")
+        let next = on_disk(dir.path(), [])?
+        next.s.look()
+        next.scene.invalidate()
+        next.show()
+        assert next.s.settings.menu == settings.Menu.Icons && next.at(root_id().child("places")).w == 44.0
+        // The number leads to the words behind it.
+        hit(mut d, badge)
+        assert d.s.settings.menu == settings.Menu.Wide && d.words().contains("Return the books") && d.words().contains("#shelf10")
+    }
+}
+
+priv fn place_name(place: Place) -> str {
+    match place { .Search => "Search", .Today => "Today", .Tasks => "Tasks", .Agents => "Agents", .Changes => "Changes", .Map => "Map", .Wiki => "Wiki", .Secrets => "Secrets", .Settings => "Settings" }
+}
+
+priv fn tab_to(mut d: desk.Desk<State, Msg>, id: ui.Id) {
+    for _ in 0..d.scene.node_count() { if d.scene.focused() == id { return }; d.key(.Tab, ui.Mods { shift: true }) }
+    assert false
+}
+
+test "the line that is read stays on every page when its lines get wider, by the menu or by the window (#502)" {
+    let file = "20241004-100000.md"
+    for place in ["today", "tasks", "wiki"] {
+        for menu in [true, false] {
+            let d = window(long_page(), [tasks.Task.of(file, long_page())])
+            d.give(.Resize { width: 1100.0, height: 700.0 })
+            press_menu(mut d, place)
+            if place == "tasks" { d.send(.Tasks(.Open { file: file.clone() })) }
+            if place == "wiki" {
+                d.send(.Wiki(.Found { turn: d.s.wiki.turn, files: wiki.Files { pages: [wiki.Page.of("Chapter.md", .Some(long_page()))] } }))
+                d.send(.Wiki(.Write))
+            }
+            d.key(.Home, ui.Mods { cmd: true })
+            let (view, _) = rows_of(d)
+            let at = d.at(view)
+            d.give(.Wheel { x: at.x + 200.0, y: at.y + 200.0, dy: 1207.0 })
+            let was = uppermost(d)
+            assert was.word != "s0n0"
+            let before = seen_rows(d)
+            if menu { fold_key(mut d) } else { d.give(.Resize { width: 1264.0, height: 700.0 }) }
+            std.test.assert_msg((height_of(d, was.word) - was.y).abs() < 0.6, "BEFORE ${was.word} ${before} AFTER ${seen_rows(d)}")
+            // The wheel goes on from there.
+            d.give(.Wheel { x: at.x + 200.0, y: at.y + 200.0, dy: 10.0 })
+            stays(d, Seen { word: was.word.clone(), y: was.y - 10.0 })
+            let wide = uppermost(d)
+            if menu { fold_key(mut d) } else { d.give(.Resize { width: 1100.0, height: 700.0 }) }
+            stays(d, wide)
+        }
+    }
+}
+
+test "both forms of the menu have the same entries with the same names, in Changes too (#502)" {
+    let d = review_window()
+    for step in ["", "focus", "question"] {
+        if step == "focus" { d.key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }) }
+        if step == "question" { d.send(.Chat(.Told(.Round { busy: true, helpers: [], questions: [talk.Question { session: "cart", id: "q1", action: "edit", about: "cart.md" }] }))) }
+        let extra = if step == "" { "focus" } else if step == "focus" { "resume" } else { d.s.chat.question_key() }
+        let keys = [k.clone() for k in ALL]
+        keys.push(extra.clone())
+        let names = [name_of(d, in_strip(k)) for k in keys]
+        std.test.assert_msg(names.all(|n| n != ""), "${step}: ${std.text.join(names, "|")}")
+        fold_key(mut d)
+        assert [name_of(d, in_strip(k)) for k in keys] == names
+        if step == "question" { assert names.any(|n| n == "Question waiting") && d.says(in_strip(extra).child("badge").child("n")) == "?" }
+        fold_key(mut d)
+    }
+    // The question is reached with one click from the strip.
+    fold_key(mut d)
+    hit(mut d, in_strip(d.s.chat.question_key()))
+    assert !d.s.focus && d.s.settings.menu == settings.Menu.Icons
+}
+
+test "the name stands beside an icon under the mouse and under the keys, and takes no click (#502)" {
+    let d = window("Words")
+    fold_key(mut d)
+    let (tasks, label) = (d.at(in_strip("tasks")), in_strip("tasks").child("name"))
+    assert d.scene.rect_of(label) is .None
+    d.give(.Move { x: tasks.x + 10.0, y: tasks.y + 10.0 })
+    d.show()
+    let r = d.at(label)
+    assert r.x >= 44.0 && r.w > 40.0 && (r.y + r.h / 2.0 - tasks.y - tasks.h / 2.0).abs() < 0.6 && d.scene.rect_of(in_strip("wiki").child("name")) is .None
+    d.give(.Move { x: 400.0, y: 400.0 })
+    d.show()
+    assert d.scene.rect_of(label) is .None
+    d.give(.Focus { id: in_strip("wiki") })
+    d.show()
+    assert d.at(in_strip("wiki").child("name")).x >= 44.0
+    d.key(.Tab, ui.Mods { shift: true })
+    d.show()
+    assert d.scene.rect_of(in_strip("wiki").child("name")) is .None && d.scene.rect_of(in_strip("map").child("name")) is .Some(_)
+    // On the button it also says the key.
+    let fold = d.at(in_strip("fold"))
+    d.give(.Move { x: fold.x + 10.0, y: fold.y + 10.0 })
+    d.show()
+    assert d.at(in_strip("fold").child("name").child("hint")).w > 0.0 && name_of(d, in_strip("fold")) == "Unfold the menu Ctrl+Shift+B"
+}
+
+test "after a click on the button one goes on writing where one was, in the chat or on the page (#502)" {
+    let d = window("Words")
+    d.s.chat.talk.chat = "shop"
+    d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+    d.type("A")
+    hit(mut d, in_strip("fold"))
+    d.type("B")
+    assert d.s.today.page.page.text == "WordsAB"
+    d.key(.F { n: 6 })
+    d.type("C")
+    hit(mut d, in_strip("fold"))
+    d.type("D")
+    assert d.s.chat.draft.page.text == "CD" && d.s.today.page.page.text == "WordsAB" && d.s.settings.menu == settings.Menu.Wide
+    d.key(.F { n: 6 })
+    hit(mut d, in_strip("fold"))
+    d.type("E")
+    assert d.s.today.page.page.text == "WordsABE"
+}
+
+test "the key of the menu works beside opencode, and waits for the end of a drag (#502)" {
+    let d = in_agents("hello")
+    let wide = d.at(agents_id()).w
+    fold_key(mut d)
+    assert d.s.settings.menu == settings.Menu.Icons && d.at(agents_id()).w == wide + 164.0 && d.s.agents.inputs.len() == 0 && d.s.agents.keys
+    let d = window("Words to select")
+    let r = d.at(rows_of(d).1.index(0).child("text").child("p").index(0))
+    d.give(.Down { x: r.x + 1.0, y: r.y + 8.0 })
+    d.give(.Move { x: r.x + 60.0, y: r.y + 8.0 })
+    fold_key(mut d)
+    assert d.s.settings.menu == settings.Menu.Wide
+    d.give(.Up { x: r.x + 60.0, y: r.y + 8.0 })
+    fold_key(mut d)
+    assert d.s.settings.menu == settings.Menu.Icons && d.s.today.page.page.selected() != ""
+}
+
+test "the strip fits into a short window, and is readable in every theme (#502)" {
+    let s = settings.State { folder: "examples" }
+    provide { std.sys.SystemFs } { s.refresh() }
+    assert s.themes.len() == 5
+    let d = review_window()
+    d.s.settings.themes = s.themes.clone()
+    d.s.sent.lines = [sent.Line { number: 1, day: "2024-10-04", words: "Check the cart", answer: "a", word: .Answered }]
+    d.s.sent.next = 2
+    d.send(.Sent(.Over(false)))
+    d.give(.Resize { width: 1280.0, height: 340.0 })
+    fold_key(mut d)
+    let last = 0.0f32
+    for key in ["search", "today", "tasks", "agents", "changes", "map", "wiki", "secrets", "focus", "waiting", "settings", "fold"] {
+        let r = d.at(in_strip(key))
+        assert r.w == 28.0 && r.h >= 24.0 && r.y >= last && r.y + r.h <= 332.0
+        last = r.y + r.h
+    }
+    for broken in [false, true] {
+        if broken { d.send(.Sent(.Over(false))); d.s.sent.know_broken([sent.Row { broken: "a1", words: "The build", say: "broken" }]) }
+        for choice in s.themes {
+            d.send(.Settings(.Theme { name: choice.name.clone() }))
+            d.give(.Focus { id: in_strip("waiting") })
+            d.show()
+            let badge = d.scene.slab.shown.find(in_strip("waiting").child("badge")) ?? 0
+            assert d.scene.slab.shown.style[badge].bg == .Some(ui.Color.from_rgb(if broken { choice.colors.ink.red } else { choice.colors.ink.yellow }, 1.0))
+            let weak = d.weak()
+            std.test.assert_eq_str(choice.name, std.text.join(weak, "; "), "")
+        }
+    }
+}
