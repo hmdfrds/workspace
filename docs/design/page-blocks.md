@@ -76,6 +76,8 @@ Lines of words keep the editor that is there: caret, selection and breaking of l
 - **The chat asks for the 20 newest pictures and boards**; older ones are links. The window holds 256 pictures at most.
 - **The fourth kind, the difference, was work in one place**, as promised: one word in `Block`, one arm in five answers, and a file for its lines (`pkg/editor/differences.blood`). It is written like everywhere, as a block of code named `diff`, so an AI can show one in an answer too. Outside of that file one thing had to change: `Sheet.of` now asks for a block also at a line that opens a fence. The view of the history is only a list beside such a text.
 
+- **An answer of the program is a block, too** (`pkg/editor/live.blood`, [pages-by-ai.md](pages-by-ai.md)): one more word in `Block`, and its own text inside is shown by the same `show`.
+
 ## The order
 
 1. Measure the time now (test 3). 2. `show` for the page, with table, picture and board as blocks. 3. The chat uses it, and its own loop goes. 4. The small window and the large view as shells. After that the history begins.

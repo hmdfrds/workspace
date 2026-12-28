@@ -7,6 +7,7 @@ Issue #502, the half about the menu. Code: `app/menu.blood`. Tests: `app/fold_te
 - The menu has 208 points, or 44 when it is folded. Ctrl+Shift+B and the button at its lower end change that, in every place.
 - Folded, each entry is its icon, where it stood before. The name stands beside it while the mouse or the keys are on it.
 - What waits for you is a number, red when something broke. A click on it unfolds the menu, where the words are. The tags are one click away in the same way.
+- Pages that the AI made have entries of their own below the places ([pages-by-ai.md](pages-by-ai.md)).
 - It never folds by itself, and is after a start as it was left: `"menu": "icons"` in `settings.json`.
 
 ```mermaid
