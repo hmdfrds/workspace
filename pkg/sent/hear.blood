@@ -18,12 +18,16 @@ pub fn State.hear(mut s: State, t: talk.State) {
     if !s.ready || t.busy || t.active != s.active { s.checking = .None }
     if !s.ready || t.busy { s.quiet = 0 }
     if s.ready {
-        s.busy = t.busy
-        s.active = t.active.clone()
+        let previous = std.mem.replace(mut s.active, t.active.clone())
         s.asking = [(if q.via == "" { q.session.clone() } else { q.via.clone() }, q.session.clone()) for q in t.questions]
         let was = s.gap
         s.gap = s.is_behind(t)
-        if !s.gap { s.read_chat(t.said) }
+        if !s.gap {
+            s.read_chat(t.said)
+            if previous != s.active { s.helpers_changed(previous) }
+        }
+        // The active list also contains unrelated conversations. Only this chat's helpers can wake its lead.
+        s.busy = t.busy || t.helpers.len() > 0 || s.lines.any(|l| s.at_work(l))
         // Otherwise the next start would ask for the same messages again.
         if was && !s.gap { s.changed = true }
     }
@@ -35,12 +39,16 @@ pub fn State.hear(mut s: State, t: talk.State) {
 priv fn State.is_behind(s: State, t: talk.State) -> bool {
     // With no lines file, even an old page can hold the highest number. A recent reply can have a lower one.
     if s.next == 1 && s.lines.len() == 0 && s.file.trim() == "" { return t.mark != "" }
-    s.seen != "" && t.mark != "" && s.lines.any(|l| !l.away && l.word != Word.Landed) && !t.said.any(|x| x.id == s.seen)
+    if t.mark == "" { return false }
+    // A line was sent but no finished message has been saved as a starting point yet.
+    if s.seen == "" { return s.lines.any(|l| !l.away && l.answer == "" && l.messages.len() > 0 && !t.said.any(|x| x.id == l.messages[l.messages.len() - 1])) }
+    s.lines.any(|l| !l.away && l.word != Word.Landed) && !t.said.any(|x| x.id == s.seen)
 }
 
 /// Every 20 seconds.
-pub fn State.look(mut s: State, t: talk.State, now: i64) {
+pub fn State.look(mut s: State, t: talk.State, now: i64, zone: i64 = 0) {
     s.now = now
+    s.zone = zone
     // Nobody tells when the mouse leaves the window from the menu. A mouse that did not move for so long aims at nothing.
     if s.over { if s.rests == 0 { s.rests = now } else if now - s.rests >= STILL { s.over = false } }
     if t.link == talk.Link.Ready && !t.busy && s.quiet == 0 { s.quiet = now }
@@ -59,7 +67,7 @@ priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
     let later: Vec<u64> = []
     for x in said { if firsts.lookup(x.id) is .Some(n) { later.push(n) } }
     // The last answer with the number of a line. One before its last message says nothing any more.
-    let answers = std.Map.new<u64, str>()
+    let answers = std.Map.new<u64, u64>()
     let mine: Option<u64> = .None
     // What the AI still has to do for the person; 0 is a message for no line. A line whose messages are not among these is still open too.
     let open = [l.number for l in s.lines if l.answer == "" && l.messages.len() > 0 && !said.any(|x| l.messages.contains(x.id))]
@@ -95,7 +103,7 @@ priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
                     }
                 }
                 // One that was cut off names a line, but the AI is not through with it.
-                if !x.open && x.trouble == "" { for n in x.numbers() { answers.insert(n, x.id.clone()); open.retain(|o| o != n) } }
+                if !x.open && x.trouble == "" { for n in x.numbers() { answers.insert(n, at); open.retain(|o| o != n) } }
                 // Only words end the turn. What was asked for no line is through then, and so is a line whose answer came without its number.
                 if !x.open && x.words() != "" && !x.bits.any(|b| b is .Step { .. }) { open.retain(|o| o != 0) }
                 for l in s.lines { if l.answer == x.id { open.retain(|o| o != l.number) } }
@@ -104,7 +112,15 @@ priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
             .Note => {}
         }
     }
-    for n in answers.keys() { if s.at(n) is .Some(ix) { s.answered(ix, answers.lookup(n) ?? "") } }
+    for n in answers.keys() {
+        let ix = s.at(n) ?? continue
+        let at = answers.lookup(n) ?? continue
+        let x = said[at]
+        if s.lines[ix].answer == x.id || s.lines[ix].before == x.id { continue }
+        let request = x.request(n)
+        if request is .Some(_) && !s.lines[ix].current(said, at) { continue }
+        s.answered(ix, x.id, request)
+    }
     if !loose_after && s.is_still() && mine is .Some(at) { s.answered_last(said, at) }
     let last = finished(said)
     if last != "" { s.seen = last }
@@ -125,6 +141,9 @@ fn State.asked(mut s: State, number: u64, id: str) {
     if s.lines[ix].messages.contains(id) { return }
     s.lines[ix].messages.push(id.clone())
     s.lines[ix].answer = ""
+    s.lines[ix].request = .None
+    // Until the send succeeds only this copy of the clock advances.
+    if s.now > s.lines[ix].last.at { s.lines[ix].last = Activity { at: s.now, zone: s.zone } }
     s.lines[ix].opened = false
     // At once: until the AI begins with it, nothing else would say so.
     if s.lines[ix].word != Word.Working { s.lines[ix].word = .Working; s.lines[ix].since = s.now }
@@ -144,6 +163,8 @@ priv fn State.ordered(mut s: State, o: talk.Order, numbers: Vec<u64>, later: Vec
         if !numbers.contains(number) || later.contains(number) || s.lines[ix].orders.any(|g| g.id == o.id) { continue }
         // The AI can give the next order while still writing. Its message is not in `seen` yet.
         if s.checking is .Some(p) && p.helper == o.helper { s.checking = .None }
+        s.resumed(ix)
+        s.worked(ix, if o.at == 0 { s.now } else { o.at })
         s.lines[ix].orders.push(Given { id: o.id.clone(), helper: o.helper.clone(), from: o.at })
         s.changed = true
     }
@@ -156,6 +177,7 @@ priv fn State.reported(mut s: State, helper: str, at: i64, left: bool) {
             let given = s.lines[ix].orders[g].clone()
             if given.helper != helper || given.from >= at || given.rest != 0 && (!given.left || given.rest >= at) { continue }
             // If it left work running, remember when that work ended. Its next order can have come in between.
+            s.worked(ix, at)
             s.lines[ix].orders[g].rest = at
             s.lines[ix].orders[g].left = left
             s.changed = true
@@ -163,12 +185,13 @@ priv fn State.reported(mut s: State, helper: str, at: i64, left: bool) {
     }
 }
 
-priv fn State.answered(mut s: State, ix: u64, id: str) {
-    if s.lines[ix].answer == id { return }
+priv fn State.answered(mut s: State, ix: u64, id: str, request: Option<talk.Request> = .None) {
+    if s.lines[ix].answer == id || s.lines[ix].request is .Some(_) { return }
     // An answer that came later is not given up for the one before it.
     let number = s.lines[ix].number
     s.replied.retain(|r| r.number != number)
     s.lines[ix].answer = id.clone()
+    s.lines[ix].request = request.clone()
     s.lines[ix].opened = false
     s.changed = true
 }
@@ -186,6 +209,7 @@ priv fn State.answered_last(mut s: State, said: Vec<talk.Said>, mine: u64) {
         if x.changed is .Some(_) || x.who is .Helper { .. } || x.who == talk.Who.Note && !x.cut { continue }
         if x.who != talk.Who.Ai || x.open || x.trouble != "" { return }
         if x.words() == "" || x.numbers().any(|n| n != number && s.at(n) is .Some(_)) { continue }
+        if x.request(number) is .Some(_) { return }
         s.answered(ix, x.id)
         return
     }

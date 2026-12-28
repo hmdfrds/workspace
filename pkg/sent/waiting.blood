@@ -1,0 +1,96 @@
+/// Reading an answer, the last work on a line and the life of a request are different clocks.
+/// Tests in waiting_tests.blood.
+namespace sent
+
+priv const HOUR: i64 = 3_600_000
+
+/// Last activity of this line in milliseconds and the offset of the local clock in seconds.
+@derive(std.Json)
+pub struct Activity { at: i64 = 0, zone: i64 = 0 }
+
+fn Activity.hour(a: Activity) -> str {
+    let t = std.time.Timestamp { ns: a.at * 1_000_000 }
+    std.time.format_civil(std.time.at_offset(t, a.zone), "%H:%M")
+}
+
+fn State.worked(mut s: State, ix: u64, at: i64) {
+    // A failed reply must not roll back work that actually happened while it was in flight.
+    let number = s.lines[ix].number
+    for j in 0..s.replied.len() {
+        if s.replied[j].number == number && at > s.replied[j].last.at { s.replied[j].last = Activity { at, zone: s.zone } }
+    }
+    if at <= s.lines[ix].last.at { return }
+    s.lines[ix].last = Activity { at, zone: s.zone }
+    s.changed = true
+}
+
+/// A local row can exist before the message gets an id. Its age alone proves nothing.
+priv fn Line.started(l: Line) -> bool { l.messages.len() > 0 || l.orders.len() > 0 }
+
+/// Older files carry no separate activity time.
+fn State.first_time(mut s: State, ix: u64) {
+    if s.lines[ix].last.at != 0 || s.lines[ix].answer != "" || s.lines[ix].away || s.now == 0 || !s.lines[ix].started() { return }
+    // Older files date only the last change of word. Use the latest fact we do have.
+    let at = s.lines[ix].since
+    for o in s.lines[ix].orders { at = std.num.max(at, std.num.max(o.from, o.rest)) }
+    s.worked(ix, if at > 0 { at } else { s.now })
+}
+
+fn State.an_hour(s: State, l: Line) -> bool {
+    l.started() && l.last.at > 0 && s.now >= l.last.at && s.now - l.last.at >= HOUR && !s.loose && !l.goes_on()
+}
+
+/// The session can go quiet without a final report. Update the time on the transition only.
+/// A new report already has its own time.
+fn State.helpers_changed(mut s: State, previous: Vec<str>) {
+    for ix in 0..s.lines.len() {
+        let was = s.lines[ix].orders.any(|o| o.to == 0 && previous.contains(o.helper))
+        let active = s.at_work(s.lines[ix])
+        let last = s.lines[ix].last.at
+        if active == was { continue }
+        // A final answer may arrive one event before a report disappears from the active list.
+        // Only a fresh start on this order can cancel a request that was already there.
+        if active {
+            if s.lines[ix].word == Word.Needs || s.lines[ix].request is .None { s.resumed(ix) }
+            if s.lines[ix].answer == "" { s.worked(ix, s.now) }
+        } else if s.lines[ix].answer == "" && s.lines[ix].orders.any(|o| o.to == 0 && previous.contains(o.helper) && (o.rest == 0 || o.rest < last)) {
+            s.worked(ix, s.now)
+        }
+    }
+}
+
+/// A new assignment or an active helper replaces an earlier request. Reading the chat again
+/// must not bring it back. A reply that is still on its way can hold the earlier request too.
+fn State.resumed(mut s: State, ix: u64) {
+    let number = s.lines[ix].number
+    for j in 0..s.replied.len() {
+        if s.replied[j].number != number || s.replied[j].request is .None { continue }
+        s.lines[ix].before = s.replied[j].answer.clone()
+        s.replied[j].request = .None
+        s.replied[j].answer = ""
+        s.changed = true
+    }
+    if s.lines[ix].request is .None { return }
+    s.lines[ix].before = s.lines[ix].answer.clone()
+    s.lines[ix].answer = ""
+    s.lines[ix].request = .None
+    s.lines[ix].opened = false
+    s.lines[ix].word = .Working
+    s.lines[ix].since = s.now
+    s.changed = true
+}
+
+/// A reason must follow the line's own most recent message. If an order already followed that
+/// answer, it belongs to an earlier assignment. Check the order also on the first read after a restart.
+fn Line.current(l: Line, said: Vec<talk.Said>, at: u64) -> bool {
+    if l.messages.len() == 0 || said[at].id == l.before { return false }
+    let last = l.messages[l.messages.len() - 1]
+    let message = said.find_index(|x| x.id == last) ?? return false
+    if message >= at || said[message].who != talk.Who.Me || talk.line_of(said[message].words()).1 != l.number { return false }
+    for i in at + 1..said.len() {
+        if said[i].orders.any(|o| l.orders.any(|g| g.id == o.id)) { return false }
+    }
+    true
+}
+
+fn request_label(r: talk.Request) -> str { if r.put_off { "put off" } else { "needs you" } }

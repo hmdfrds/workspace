@@ -1,9 +1,16 @@
 /// What somebody asks of the open window without being at it: a terminal, and the leading AI (issue #528, step 3; docs/design/architecture.md, "The door"). The words come
 /// through pkg/door, and pkg/ws hands them on as they were typed.
 ///
-///     ask     tasks | tasks due                                     tells something, and changes nothing
+///     ask     tasks | tasks due | about ADDRESS                     tells something, and changes nothing
 ///     show    show ADDRESS                                          a way back, and nobody's keys (shown.blood)
 ///     change  tasks tick|untick|delete|undo ADDRESS                 the answer is the one of the disk (pkg/tasks/act.blood)
+///
+/// A call to show something, from its question to its answer. Only the newest one is alive (`State.showing`): an older one that still looks must not cover what came after it.
+///
+///     looks for the page ──it is there──▶ on the screen ──git has it, or nothing has to be asked──▶ 0
+///       ├── for 2 s in vain ──▶ 1           ├── there is no such change or place ──▶ 1, and what lay below is back
+///       ├── somebody writes ──▶ 1, offered  ├── git does not answer for 20 s ──▶ 3
+///       └── a newer one ──▶ 1               └── the person went back, or a newer one ──▶ 1
 ///
 /// Only `show` gets `cmds`. Every function that brings a place on the screen or gives the keys to a field wants one, so the compiler holds that a question and a change do neither.
 /// The first letter of an answer is the number with which ws.exe ends: 0 so it is, 1 refused.
@@ -13,6 +20,7 @@ namespace workspace
 const HELP: str = "ws tasks              every open task, with its address
 ws tasks due          those whose day has come
 ws tasks tick ADDRESS          untick, delete and undo go the same way
+ws about ADDRESS      what is known of a place in the code: who asks it, whom it asks, who works there, its pages
 ws show ADDRESS       shows a page or a change to the person at the screen, who comes back with Esc
 An address: Tasks/20261224-163012.md, Wiki/login.md#Decided, Today/2026-12-24.md, Changes/PROJECT/COMMIT, Map/PROJECT/FILE
 It ends with 0 when it is so, 1 when it was refused, 2 when no window is open and 3 when nobody knows."
@@ -20,13 +28,15 @@ It ends with 0 when it is so, 1 when it was refused, 2 when no window is open an
 /// A page that was written a moment ago is not known here yet. So often it is looked for again, and so long between two times.
 priv const LOOKS: u64 = 10
 priv const BETWEEN_MS: i64 = 200
+/// And so often git is waited for. ws.exe waits longer (pkg/door/ask.blood).
+priv const READS: u64 = 100
 
-/// `number`: whom to answer. `looks`: how often the address was looked for already.
-struct Asked { number: u64, said: str, looks: u64 = 0 }
+/// `number`: whom to answer. `looks`: how often the address was looked for already, and since `open` how often what it means was.
+struct Asked { number: u64, said: str, looks: u64 = 0, open: bool = false }
 
 priv fn Asked.words(a: Asked) -> Vec<str> { [w.clone() for w in a.said.split("\0")] }
 
-priv fn State.reply(mut s: State, number: u64, code: u64, text: str) { s.answers.push((number, cut("${code}${text}"))) }
+fn State.reply(mut s: State, number: u64, code: u64, text: str) { s.answers.push((number, cut("${code}${text}"))) }
 
 /// Another one at each start, so nobody can wait at it beforehand.
 fn door_name() -> str needs { std.sys.Random } {
@@ -48,16 +58,45 @@ fn cut(text: str) -> str {
 /// What needs no disk is answered at once; everything else waits for `State.work`.
 fn State.asked(mut s: State, a: Asked, mut cmds: ui.Cmds<Msg>) {
     let words = a.words()
+    if words.len() == 2 && words[0] == "about" && words[1].starts_with("Map/") {
+        let path = place_in(words[1])
+        s.jobs.push(.About(About { number: a.number, open: card.Open { path: path.clone(), now: s.today.now, pages: s.pages_about(path) }, folders: s.card.folders.clone(), left_out: s.card.left_out.clone() }))
+        return
+    }
     if words.len() != 2 || words[0] != "show" { s.wants.push(.Asked { number: a.number, said: a.said.clone() }); return }
-    match s.show_for(words[1], mut cmds) {
-        .Now => s.reply(a.number, 0, "On the screen: ${s.known_as(words[1])}")
+    let address = words[1]
+    if a.looks == 0 && !a.open { s.showing = a.number }
+    if s.showing != a.number || a.open && (s.shown.len() == 0 || s.shown[0].address != address) { s.reply(a.number, 1, "Not on the screen any more: the person went back, or something else was shown since."); return }
+    if a.open {
+        match s.shown_came() {
+            .None => if a.looks >= READS { s.reply(a.number, 3, "On the screen, but git has not answered yet whether it exists: ${address}") } else { cmds.after(std.time.millis(BETWEEN_MS), .Asked(Asked { looks: a.looks + 1, ..a.clone() })) }
+            .Some("") => s.reply(a.number, 0, "On the screen: ${s.known_as(address)}")
+            .Some(why) => { s.hide_shown(mut cmds); s.reply(a.number, 1, why) }
+        }
+        return
+    }
+    match s.show_for(address, mut cmds) {
+        .Now => cmds.after(std.time.millis(BETWEEN_MS), .Asked(Asked { open: true, looks: 0, ..a.clone() }))
         .Offered => s.reply(a.number, 1, "Not on the screen yet. A line above the page offers it, so that nobody loses what they are typing.")
         .Nowhere { why } => {
             if a.looks >= LOOKS { s.reply(a.number, 1, why); return }
             if a.looks == 0 { s.wants.push(.Look) }
-            cmds.after(std.time.millis(BETWEEN_MS), .Asked(Asked { number: a.number, said: a.said.clone(), looks: a.looks + 1 }))
+            cmds.after(std.time.millis(BETWEEN_MS), .Asked(Asked { looks: a.looks + 1, ..a.clone() }))
         }
     }
+}
+
+/// The question what is known of a place. Everything it needs travels with it, so what the person has open is not touched.
+pub struct About { number: u64, open: card.Open, folders: Vec<str>, left_out: Vec<str> }
+
+/// In a worker: the same as the small window beside a sentence says (pkg/card), in one piece.
+fn known_about(move a: About, env: Vec<str>) -> Msg needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let job = repo.Job.Spot { turn: a.number, folders: a.folders.clone(), left_out: a.left_out.clone(), path: a.open.path.clone() }
+    let .Spot { place, .. } = git.do_job(job, env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) }) else { return .Answered { number: a.number, code: 1, text: "Git gave no answer." } }
+    let code = if place.wrong == "" { 0u64 } else { 1u64 }
+    if code == 0 { a.open.asked = .Some(calls.around(repo.Asks { turn: a.number, projects: place.projects.clone(), path: place.path.clone(), dir: place.dir.clone() }, env)) }
+    a.open.place = .Some(place)
+    .Answered { number: a.number, code, text: a.open.told() }
 }
 
 /// Between two pictures, for it reads and writes files.

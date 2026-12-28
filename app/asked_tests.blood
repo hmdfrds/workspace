@@ -80,6 +80,8 @@ test "show does not take the page from somebody who writes on it" {
         d.type("a")
         looked(mut d)
         assert outside(mut d, "show ${FIRST}").starts_with("1Not on the screen yet") && d.s.middle() == Middle.Page
+        // One that leads nowhere takes nothing away from the one that waits.
+        assert outside(mut d, "show Tasks/nowhere.md").starts_with("1There is no") && d.s.offered == FIRST
     }
 }
 
@@ -107,4 +109,99 @@ test "a call that comes while the button on Search is down does not finish what 
     assert d.s.front() == Front.Search
     escape(mut d)
     assert d.s.today.page.page.text.ends_with("\n@friday")
+}
+
+/// Two calls, and only time goes by between them. What each hears, by its number.
+priv fn heard_after(mut d: desk.Desk<State, Msg>, ms: u64) -> str {
+    for _ in 0..ms / 100 { d.wait(100) }
+    let all = std.mem.replace(mut d.s.answers, [])
+    std.text.join(["${n} ${t}" for (n, t) in all], " | ")
+}
+
+priv const GONE: str = "1Not on the screen any more: the person went back, or something else was shown since."
+
+test "an older call that still looks for its page covers nothing that came after it" {
+    // The person writes, so the newer one is offered, and the offer stays.
+    let d = in_the_middle("@friday")
+    looked(mut d)
+    d.send(.Asked(Asked { number: 7, said: "show\0Tasks/none.md" }))
+    d.send(.Asked(Asked { number: 8, said: "show\0Tasks/orders.md" }))
+    std.test.assert_eq_str("offered", heard_after(mut d, 300), "8 1Not on the screen yet. A line above the page offers it, so that nobody loses what they are typing. | 7 ${GONE}")
+    assert d.s.offered == "Tasks/orders.md"
+    // Nobody writes there, so the newer one stands on the screen and stays when the page of the older one appears.
+    let d = in_the_middle("chat")
+    looked(mut d)
+    d.send(.Asked(Asked { number: 7, said: "show\0Tasks/late.md" }))
+    d.send(.Asked(Asked { number: 8, said: "show\0Tasks/orders.md" }))
+    d.s.tasks.tasks.push(tasks.Task.of("late.md", "# Late"))
+    std.test.assert_eq_str("shown", heard_after(mut d, 500), "7 ${GONE} | 8 0On the screen: Parcel 1")
+    assert d.s.shown[0].address == "Tasks/orders.md"
+    // Whoever goes back before it was read is not shown it again.
+    d.send(.Asked(Asked { number: 9, said: "show\0Tasks/orders.md" }))
+    escape(mut d)
+    std.test.assert_eq_str("back", heard_after(mut d, 500), "9 ${GONE}")
+    assert d.s.shown.len() == 0
+}
+
+priv fn of_git(wrong: str) -> Msg { .Changes(.Git(.Files { sha: "abcdef123456", commits: [], files: [], musts: [], blind: "", wrong: wrong.clone() })) }
+
+test "a change is on the screen when git has it, and one that is not there covers nothing" {
+    let d = review_window()
+    d.send(.Go(.Today))
+    d.key(.F { n: 6 })
+    looked(mut d)
+    d.send(.Asked(Asked { number: 1, said: "show\0Changes/shop/abcdef123456" }))
+    std.test.assert_eq_str("git was not heard yet", heard_after(mut d, 1_000), "")
+    assert d.s.middle() == Middle.Shown
+    d.send(of_git(""))
+    assert heard_after(mut d, 300).starts_with("1 0On the screen: ")
+    escape(mut d)
+    d.send(.Asked(Asked { number: 2, said: "show\0Changes/shop/abcdef123456" }))
+    d.wait(300)
+    d.send(of_git("This project has no commit abcdef123456"))
+    std.test.assert_eq_str("git has it not", heard_after(mut d, 300), "2 1shop: This project has no commit abcdef123456")
+    assert d.s.middle() == Middle.Page
+    d.send(.Asked(Asked { number: 3, said: "show\0Changes/nowhere/abcdef123456" }))
+    std.test.assert_eq_str("no such project", heard_after(mut d, 500), "3 1There is no such change in your projects.")
+    assert d.s.middle() == Middle.Page
+    // Git hangs.
+    d.send(.Asked(Asked { number: 4, said: "show\0Changes/shop/abcdef123456" }))
+    std.test.assert_eq_str("nobody knows", heard_after(mut d, 21_000), "4 3On the screen, but git has not answered yet whether it exists: Changes/shop/abcdef123456")
+}
+
+test "who asks a place in the code is told from outside, with real projects, and nothing on the screen moves" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let own = trial.at(dir.path(), around.env)?
+        own.start("work/shop")?
+        own.start("work/api")?
+        for n in 0..5 { own.write("work/shop/src/login/l${n}.ts", "this.http.get('/api/users');\nthis.http.get('/api/users/me');")? }
+        let _ = own.commit("work/shop", "Keep the user", "a.txt", "Ben")?
+        let _ = own.commit("work/api", "@RequestMapping(\"/api/users\")\npublic class Users {\n  @GetMapping(\"\") void m();\n  @GetMapping(\"/me\") void m();\n}", "Users.java")?
+        let d: desk.Desk<State, Msg> = desk.of(State.of("${dir.path()}/Workspace", std.time.civil_from_days(20_000)))
+        d.send(.Go(.Settings))
+        d.type("${dir.path()}/work")
+        d.key(.Enter)
+        settle(mut d, around)
+        press_menu(mut d, "tasks")
+        settle(mut d, around)
+        d.type("Hel")
+        let before = hands(d)
+        d.send(.Asked(Asked { number: 7, said: "about\0Map/api/Users.java" }))
+        settle(mut d, around)
+        assert d.s.answers.len() == 1 && d.s.answers[0].0 == 7
+        let text = d.s.answers[0].1.clone()
+        // All five of them, and no link that only the small window follows.
+        for w in ["0**Users.java**", "**Asked by**"] { std.test.assert_eq_str("it says ${w}", if text.contains(w) { w } else { text }, w) }
+        for w in ["own:", " more", "Nobody"] { std.test.assert_eq_str("it does not say ${w}", if text.contains(w) { text } else { "" }, "") }
+        for n in 0..5 { assert text.contains("[l${n}.ts](Map/shop/src/login/l${n}.ts)") }
+        d.s.answers = []
+        d.send(.Asked(Asked { number: 8, said: "about\0Map/nowhere/x" }))
+        settle(mut d, around)
+        assert d.s.answers.len() == 1 && d.s.answers[0].1.starts_with("1")
+        std.test.assert_eq_str("the hands", hands(d), before)
+        assert d.s.card.open is .None && d.s.aside.open is .None
+    }
 }
