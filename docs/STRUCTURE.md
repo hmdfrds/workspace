@@ -20,7 +20,8 @@ pkg/
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
   pictures/     picture files, and their pixels              |
-  desktop/      the clipboard, files and folders, crashes   /
+  desktop/      the clipboard, files and folders, crashes    |
+  script/       runs the scripts of pages, and ends them    /
   editor/       a text on the screen, to read and to write  \
   vault/        keeps passwords, encrypted by Windows        |
   look/         themes, letter sizes, buttons, notices       |
