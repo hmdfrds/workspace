@@ -1,0 +1,137 @@
+/// A page that asks the program, on real files (#528, step 4; docs/design/pages-by-ai.md).
+namespace workspace
+
+priv const ASKS_PAGE: str = "---\nmenu: yes\n---\n# Morning\n```live\ntasks due\n```\n[Write the notes](<ask:Write the notes, #1>)\n```live\nsing\n```\n"
+
+priv fn morning(dir: str, page: str = ASKS_PAGE) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let d = on_day(dir, "words", [(FIRST, "# Try the login @2020-01-01"), (SECOND, "# Read about it @2020-01-02"), ("Wiki/SUMMARY.md", "- [Morning](morning.md)\n- [Other](other.md)\n"), ("Wiki/morning.md", page.clone()), ("Wiki/other.md", "# Other\nwords")])?
+    read_wiki(mut d)
+    d
+}
+
+/// What the worker of the wiki does.
+priv fn read_wiki(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    for j in std.mem.replace(mut d.s.wiki.jobs, []) { d.send(.Wiki(wiki.do_job(j))) }
+    done(mut d)
+}
+
+priv fn page_words(d: desk.Desk<State, Msg>) -> str { d.says(root_id().child("middle").child("file")) }
+priv fn made_entry(path: str) -> ui.Id { root_id().child("places").child("made ${path}") }
+
+test "a page shows what is due as it is now, says what it does not know, and asks nothing once it is left (#528)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = morning(dir.path())?
+        assert d.s.album.answers.len() == 0
+        d.give(.Activate { id: made_entry("morning.md") })
+        read_wiki(mut d)
+        assert d.s.address_here() == "Wiki/morning.md"
+        assert d.words().contains("Try the login") && d.words().contains("Read about it") && d.words().contains("does not know this question")
+        // Somebody else ticks one, and the page says it with the next look.
+        assert outside(mut d, "tasks tick ${FIRST}") == "0Done."
+        assert !d.words().contains("Try the login") && d.words().contains("Read about it")
+        std.sys.Fs.write("${dir.path()}/Tasks/20240902-090000.md", std.bytes.of_str("# Just written @2020-01-03"))?
+        d.s.wants.push(.Look)
+        done(mut d)
+        assert d.words().contains("Just written")
+        // Nothing of that is written into the page.
+        assert std.sys.Fs.read_text("${dir.path()}/Wiki/morning.md")? == ASKS_PAGE
+        d.send(.Go(.Tasks))
+        assert d.s.album.answers.len() == 0
+    }
+}
+
+test "a button puts its words into the chat, below what is typed there, and sends nothing" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        for (typed, want) in [("", "Write the notes, #1"), ("And now", "And now\nWrite the notes, #1")] {
+            let d = morning(dir.path())?
+            d.s.join_chat("ses_1")
+            d.send(.Made("morning.md"))
+            read_wiki(mut d)
+            if typed != "" { d.give(.Focus { id: d.s.chat.field_id() }); d.type(typed) }
+            // Head, title, answer, button.
+            let r = d.at(d.s.wiki.page_id().child("in").child("row").index(3).child("text").child("p").index(0))
+            assert r.w > 60.0
+            press_and_release(mut d, r.x + 4.0, r.y + r.h / 2.0)
+            std.test.assert_eq_str("the field", d.s.chat.draft.page.text, want)
+            assert d.scene.focused() == d.s.chat.field_id() && d.s.place == Place.Wiki
+            assert !d.s.wants.any(|w| w is .Say { .. })
+        }
+    }
+}
+
+test "a button never cuts what is typed, and never replaces it" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        for (caret, anchor) in [(0u64, 0u64), (3, 3), (7, 0)] {
+            let d = morning(dir.path())?
+            d.s.join_chat("ses_1")
+            d.s.chat.paste("And now")
+            d.s.chat.draft.page.put(caret, anchor)
+            d.send(.Wiki(.Page(.Link { address: "<ask:Write the notes>" })))
+            std.test.assert_eq_str("the field", d.s.chat.draft.page.text, "And now\nWrite the notes")
+        }
+    }
+}
+
+test "on a page that the AI shows a button does the same, and its answers are there" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = morning(dir.path())?
+        d.s.join_chat("ses_1")
+        assert outside(mut d, "show Wiki/morning.md") == "0On the screen: Morning"
+        assert d.s.middle() == Middle.Shown && d.words().contains("Try the login")
+        d.send(.Shown([.Wiki(.Page(.Link { address: "<ask:Write the notes>" }))]))
+        std.test.assert_eq_str("the field", d.s.chat.draft.page.text, "Write the notes")
+    }
+}
+
+/// The files that the worker of git is asked about at this moment.
+priv fn sent(mut s: State, at: i64) -> str { s.ask_places(at); std.text.join([j.open.path.clone() for j in std.mem.replace(mut s.live.jobs, [])], " ") }
+
+test "a place in the code is asked one at a time, again only after a while, and an answer for a page that was left is dropped" {
+    let d = window("")
+    let asks = "# Places\n```live\nabout Map/shop/a.ts\n```\n```live\nabout Map/shop/b.ts\n```"
+    d.send(.Wiki(.Found { turn: d.s.wiki.turn, files: wiki.Files { order: "- [a](a.md)\n", pages: [wiki.Page.of("a.md", .Some(asks))] } }))
+    d.send(.Go(.Wiki))
+    assert d.s.album.answers.len() == 2 && d.words().contains("Asking …")
+    std.test.assert_eq_str("first", sent(mut d.s, 100_000), "shop/a.ts")
+    std.test.assert_eq_str("one at a time", sent(mut d.s, 200_000), "")
+    d.send(.Told { question: "about Map/shop/a.ts", text: "Ben works there" })
+    assert d.words().contains("Ben works there")
+    std.test.assert_eq_str("the other one", sent(mut d.s, 201_000), "shop/b.ts")
+    d.send(.Told { question: "about Map/shop/b.ts", text: "Nobody" })
+    std.test.assert_eq_str("not yet", sent(mut d.s, 229_999), "")
+    std.test.assert_eq_str("after its answer and a while", sent(mut d.s, 230_000), "shop/a.ts")
+    d.send(.Go(.Tasks))
+    d.send(.Told { question: "about Map/shop/a.ts", text: "late" })
+    assert d.s.album.answers.len() == 0 && d.s.live.waits == ""
+    // Whoever comes back does not wait for the while to end.
+    d.send(.Go(.Wiki))
+    std.test.assert_eq_str("back", sent(mut d.s, 230_100), "shop/a.ts")
+    d.send(.Told { question: "about Map/shop/a.ts", text: "Ben" })
+    std.test.assert_eq_str("the other one, back", sent(mut d.s, 230_200), "shop/b.ts")
+    d.send(.Told { question: "about Map/shop/b.ts", text: "Nobody" })
+    // While the person works in another program, seldom. With the first look after coming back, at once.
+    d.s.ask_places(530_099, false)
+    assert d.s.live.jobs.len() == 0
+    std.test.assert_eq_str("in front again", sent(mut d.s, 530_099), "shop/a.ts")
+    d.send(.Told { question: "about Map/shop/a.ts", text: "Ben" })
+    d.s.ask_places(530_200, false)
+    assert d.s.live.jobs.len() == 1
+}
+
+test "a long answer is a part of the page, and says how much more there is" {
+    let many = std.text.join(["- ${n}" for n in 1..101], "\n")
+    let d = window("")
+    d.send(.Wiki(.Found { turn: d.s.wiki.turn, files: wiki.Files { order: "- [a](a.md)\n", pages: [wiki.Page.of("a.md", .Some("# a\n```live\nabout Map/shop/a.ts\n```"))] } }))
+    d.send(.Go(.Wiki))
+    d.send(.Told { question: "about Map/shop/a.ts", text: many })
+    let said = d.s.album.answers.lookup("about Map/shop/a.ts") ?? ""
+    assert said.contains("- 40\n") && !said.contains("- 41") && said.ends_with("And 60 more lines.")
+}

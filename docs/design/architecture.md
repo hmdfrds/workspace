@@ -104,5 +104,6 @@ Everything the program offers, through the same three doors, and it stands in th
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
 | | "What came in, and why" (#202) | being tried |
-| 4 | Pages that the AI makes: text, values and known buttons, then scripts of their own on Windows and Linux | |
+| 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
+| | Scripts of their own, on Windows and Linux | |
 | 5 | The other areas, one at a time, what is really used first | |
