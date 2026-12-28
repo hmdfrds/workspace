@@ -221,13 +221,17 @@ A click never moves the caret into the chat; only "Reply" does, and only for one
 
 **The number.** The program counts the lines it sent. It is the only counter, because only lines from the page are wishes. The message to the AI is your words, an empty line, and `(line 47)`. The person sees the number only in the terminal; the chat here shows the sentence in its place. A field that only the program reads does not help: "Stored on the message. The model doesn't see it." (`opencode/protocol/src/groups/session.ts`, `session.prompt`, `metadata`).
 
+If `lines.json` is lost, the program reads back to the start of the chat before giving out a number. An old line can have a higher number than the newest reply. Until then a line says “not sent” and waits for another Ctrl+Enter.
+
 **Which helper works on it.** The lead's order says so. Its short label begins with the number, and opencode keeps the helper's conversation beside it (`opencode/core/src/tool/plugin/subagent.ts:41`, `:165` and `:217`). In the store 243 of 250 orders name that conversation, the other 7 failed [own run]. Read the order, not the title of the helper: 30 orders went to a helper that was there already, under its old title. Ask for exactly these conversations whether they run. The present list ends at 30 (`pkg/opencode/opencode.blood:181`).
+
+When a helper of a helper asks, the order tells which line says “asks you”. The answer goes to the helper that asked. When an order named no line and can mean several, a test it left running keeps them open too.
 
 **Which commits it made.** The clock says so. No plugin, no log of its own.
 1. When a helper of the line is quiet, read its shell commands. The program does this for the tests already (`pkg/opencode/read.blood:142`, `read_runs`; `pkg/opencode/opencode.blood:196`).
 2. Take each command that commits, merges, cherry-picks, rebases or reverts, with its start and end.
 3. In git's own log of the projects (`logs/HEAD`, read already in `pkg/git/since.blood:113`) take the lines of these seconds, when the command, its folder or the folder of the conversation names that project.
-4. When two helpers or two projects fit, leave the commit out.
+4. When two helpers fit, leave the commit out. If a single `git commit` fits two commits, even in one folder, leave both out. When a helper takes a new order while tests for another line still run, leave out commits that could be for either line.
 
 Tried on every commit command in the store [own run]:
 
