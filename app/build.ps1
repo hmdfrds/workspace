@@ -18,6 +18,9 @@ $tool = (Get-Command rust-objcopy, llvm-objcopy -ErrorAction SilentlyContinue | 
 # refuses linker flags (docs/guide/ffi.md), so the finished file is changed.
 & $tool --subsystem=windows (Join-Path $target 'workspace.exe') (Join-Path $to 'workspace.exe')
 if ($LASTEXITCODE -ne 0) { throw 'The finished file could not be written.' }
+# The logo (`windows` in app/package.blood) is asked for in the finished file, as Windows does it: a missing icon stops nothing and nobody would hear of it.
+$shell = Add-Type -PassThru -Namespace Workspace -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconExW(string file, int index, IntPtr large, IntPtr small, uint count);'
+if ($shell::ExtractIconExW((Join-Path $to 'workspace.exe'), -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) { throw 'The finished program has no icon.' }
 # The one library that is no part of Windows: Blood links the C runtime of Visual Studio as a DLL (`-lvcruntime`,
 # compiler/drive_core/link_policy.blood:1287). Next to the program it is found on every computer (learn.microsoft.com,
 # "Deployment in Visual C++", "Local deployment"). The newest one is taken, for it has to be at least as new as the linker

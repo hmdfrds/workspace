@@ -1,3 +1,5 @@
+<img src="pkg/logo/logo.svg" width="96" alt="The logo: a W drawn as one line, whose last stroke branches off in blue and ends in a point">
+
 # Workspace
 
 One desktop program for the people who build software together with AIs: the page of the day, tasks, a wiki, what changed
@@ -31,25 +33,7 @@ GitHub runs every test and builds the program for each pull request and for `mai
 `app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
 `app/pack.ps1` makes `target\Workspace.zip` for another computer.
 
-## Try the themes
-
-Dark and Light come with the program. [examples/Themes](examples/Themes) has three optional themes in
-`Porcelain.json`, `Slate.json` and `Shadow Gate.json`. After the build above, run this in PowerShell from the project folder.
-It opens the new program with a fresh temporary workspace. Only this run uses that folder.
-
-```powershell
-powershell.exe -NoProfile -Command {
-    $ErrorActionPreference = 'Stop'
-    $env:WORKSPACE_FOLDER = Join-Path $env:TEMP "Workspace-$(New-Guid)"
-    $null = New-Item -ItemType Directory -Path $env:WORKSPACE_FOLDER
-    Copy-Item -LiteralPath .\examples\Themes -Destination $env:WORKSPACE_FOLDER -Recurse
-    .\workspace.exe
-}
-```
-
-Open **Settings → Theme** and click a sample. To keep one, copy its file into `Themes` in [your usual workspace](#your-files).
-Create the folder if needed. If that name is taken, give the copy a new name, keeping `.json`. Open your usual workspace
-and choose the theme in Settings. The program remembers your choice.
+The logo is drawn in `pkg/logo`. After a change there, `blood run logo.main` makes the icon of the program, `app/workspace.ico`, again.
 
 ## On another computer
 
@@ -99,7 +83,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   the diagram on the screen follows at once. A click opens it large: there you pull boxes, colour and rename them. Boxes can hold
   code, tables and pictures, and the buttons above it show other cases of the same diagram.
 - **Secrets**: write `password ||hunter2||` on any page or in the chat. With the second `||` the password goes into `secrets.json`, encrypted, and the text keeps `||•••• password||`, named after the words before it. No file holds it while you write in its line. With Enter, another line or another page it is saved as it stands until the second `||` comes, and the line says so: "not closed, not hidden". A click on the name copies the password. "Secrets" in the menu shows them all, and takes a new one from the clipboard, a key with many lines too. "Find old passwords in notes" there looks through the `.md` and `.txt` files of any folder, for example an Obsidian vault, for what looks like a password, a key or a token. It shows each line with dots, and a note changes only when you press "Move". It does not find a password without a word like `password` or `token` near it, and old versions of a note (git, a sync service, a backup) still hold what was moved. The AI reads names only, and may use every one: `secret.exe`, beside the program, runs a command with the password in it and shows dots where the command prints it. Other programs that run under your login can ask Windows for them as well, and after a move to another computer they have to be written once more: keep the ones you cannot get again in a second place.
-- **Themes**: Settings has Dark and Light. A file `Themes/Paper.json` adds "Paper", at the latest 20 seconds later:
+- **Themes**: Settings has Dark, Light, Porcelain, Slate and Shadow Gate. A file `Themes/Paper.json` adds "Paper", at the latest 20 seconds later:
 
   ```json
   { "base": "light", "page": "#fdf6e3", "side": "#f3ead3", "active": "#e6dcc0", "accent": "#268bd2" }
@@ -108,7 +92,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   Names: `page`, `raised`, `side`, `active`, `line`, `quiet`, `soft`, `ink`, `accent`, `red`, `green`, `cyan`, `pink`, `yellow`, `orange`, `blue`.
   What is missing is as in its `base`, `dark` or `light`. Words that would be hard to read get a stronger shade by themselves.
   The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
-  A theme changes colours and never a word.
+  A file named like one of the five, such as `Themes/Slate.json`, takes its place. A theme changes colours and never a word.
 - **History**: every change of a page, a board, a day, a task and the map is kept, with who made it, by the installed `git` (the one in WSL where Windows has none) in a store of its own
   (`History` in the folder of the workspace). A minute after the last letter, and when the program closes, a worker keeps what is new; writing
   never waits for it, and without git everything else works as before. "The AI" stands there only when a step of the AI or of a helper

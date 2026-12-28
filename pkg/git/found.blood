@@ -11,6 +11,8 @@ priv struct Found { edits: Vec<repo.Edit> = [], bares: Vec<repo.Bare> = [] }
 @derive(Copy, Eq)
 priv enum Ask { Words, Methods, Settings }
 
+priv const ASKS: [Ask; 3] = [Ask.Words, Ask.Methods, Ask.Settings]
+
 priv fn Ask.around(a: Ask) -> u64 { match a { .Words => 0, .Methods => 20, .Settings => 1_000_000 } }
 
 /// The names of these files, before and now. A new file has no lock that it lost, and none of a deleted one is there anymore.
@@ -24,23 +26,36 @@ priv fn Ask.names(a: Ask, files: Vec<repo.File>) -> Vec<str> {
     all
 }
 
+/// One of the three questions for some of the commits, by their places.
+priv struct Part { ask: Ask, some: Vec<u64> }
+
 /// For each commit that has something. Where the answer is too large, each half of the commits is asked for alone, so that one huge change does not hide the others.
 priv fn read_found(env: Vec<str>, path: str, all: Vec<(str, Vec<repo.File>)>, own: Vec<str>, mut blind: Vec<repo.Blind>) -> std.Map<str, Found> needs { std.sys.Process } {
-    let found = std.Map.new<str, Found>()
-    for ask in [Ask.Words, Ask.Methods, Ask.Settings] {
-        let open: Vec<Vec<u64>> = [[ix for ix in 0..all.len() if ask == Ask.Words || ask.names(all[ix].1).len() > 0]]
-        while open.len() > 0 {
-            let some = open.pop() ?? []
-            if some.len() == 0 { continue }
-            try { ask_for(env, path, ask, [all[ix].clone() for ix in some], own, mut found)? } catch { repo.Error { why, big } => {
-                let half = some.len() / 2
-                if big && half > 0 {
-                    open.push([some[ix] for ix in half..some.len()])
-                    open.push([some[ix] for ix in 0..half])
-                } else { for ix in some { if !blind.any(|b| b.sha == all[ix].0) { blind.push(repo.Blind { sha: all[ix].0.clone(), why: why.clone() }) } } }
-            } }
+    let open: Vec<Part> = []
+    for ask in ASKS { open.push(Part { ask, some: [ix for ix in 0..all.len() if ask == Ask.Words || ask.names(all[ix].1).len() > 0] }) }
+    open.retain(|p| p.some.len() > 0)
+    let got: Vec<(Ask, str, Found)> = []
+    while open.len() > 0 {
+        let now = std.mem.replace(mut open, [])
+        let told = ask_all(env, path, [question_of(p.ask, [all[ix].clone() for ix in p.some], own) for p in now])
+        for nth in 0..now.len() {
+            let some = now[nth].some.clone()
+            if told[nth].why == "" { read_told(now[nth].ask, told[nth].said, all, own, mut got); continue }
+            let half = some.len() / 2
+            if told[nth].big && half > 0 {
+                open.push(Part { ask: now[nth].ask, some: [some[ix] for ix in 0..half] })
+                open.push(Part { ask: now[nth].ask, some: [some[ix] for ix in half..some.len()] })
+            } else { for ix in some { if !blind.any(|b| b.sha == all[ix].0) { blind.push(repo.Blind { sha: all[ix].0.clone(), why: told[nth].why.clone() }) } } }
         }
     }
+    // In the order of the questions, whichever was answered first.
+    let found = std.Map.new<str, Found>()
+    for ask in ASKS { for g in got { if g.0 == ask {
+        let mine = found.remove(g.1) ?? Found {}
+        for e in g.2.edits { mine.edits.push(e.clone()) }
+        for b in g.2.bares { mine.bares.push(b.clone()) }
+        found.insert(g.1.clone(), mine)
+    } } }
     for (sha, files) in all {
         for f in files {
             // Git shows no line of a file that only got another name.
@@ -54,45 +69,51 @@ priv fn read_found(env: Vec<str>, path: str, all: Vec<(str, Vec<repo.File>)>, ow
     found
 }
 
-/// The names that the project has made for its locks, "@OnlyAdmin", and for parts of its addresses, "USERS".
+/// The names that the project has made for its locks, "@OnlyAdmin", and for parts of its addresses, "USERS": the constants that these are made of, and what the
+/// constants are made of themselves. Git takes 0.2 s for a search in each of six real servers, 0.4 s in Artemis (2026-12-28), so nothing is kept.
 priv fn own_names(env: Vec<str>, path: str, all: Vec<(str, Vec<repo.File>)>) -> Vec<str> needs { std.sys.Process } {
-    let names = own_locks(env, path, all)
-    for t in own_texts(env, path, all) { names.push(t.clone()) }
+    // 40 lines before an `@interface` hold its annotations [choice].
+    let got = in_both(env, path, all, [Search { what: ["-B40", "-e", "@interface +[A-Za-z]"], names: ["*.java", "*.kt"] }, Search { what: ["-e", "@(Request|Get|Post|Put|Delete|Patch)Mapping\\(.*[A-Z][A-Z0-9_]+"], names: ["*.java"] }, Search { what: ["-e", ANY_TEXT], names: ["*.java"] }])
+    let names = repo.own_locks(got[0])
+    let texts = repo.address_texts(got[1])
+    for t in texts { names.push(t.clone()) }
+    for n in repo.address_texts(got[2], texts) { if !texts.contains(n) { names.push(n.clone()) } }
     names
 }
 
-/// The constants that addresses are made of, and what these are made of themselves. Git takes 0.2 s in each of six real servers (2026-12-28).
-priv fn own_texts(env: Vec<str>, path: str, all: Vec<(str, Vec<repo.File>)>) -> Vec<str> needs { std.sys.Process } {
-    let names = repo.address_texts(in_both(env, path, all, ["-e", "@(Request|Get|Post|Put|Delete|Patch)Mapping\\(.*[A-Z][A-Z0-9_]+"], ["*.java"]))
-    if names.len() == 0 { return names }
-    for n in repo.address_texts(in_both(env, path, all, ["-e", "String +(${std.text.join(names, "|")}) *="], ["*.java"])) { if !names.contains(n) { names.push(n.clone()) } }
-    names
+/// Every constant with a text. To ask for all of them takes git as long as to ask for one, and then nobody waits to hear first which ones are needed: in
+/// DSpace 3,550 lines in 0.32 s, and two of them by name in 0.31 s (issue #515).
+priv const ANY_TEXT: str = "String +[A-Z][A-Z0-9_]* *="
+
+/// `what`: how git searches; `names`: in which files.
+priv struct Search { what: Vec<str>, names: Vec<str> }
+
+priv fn Search.question(s: Search, trees: Vec<str>) -> Question {
+    let args: Vec<str> = ["grep", "-h", "-E"]
+    for w in s.what { args.push(w.clone()) }
+    for tree in trees { args.push(tree.clone()) }
+    args.push("--")
+    for name in s.names { args.push(name.clone()) }
+    Question { args }
 }
 
-/// The locks that the project has made itself. 40 lines before an `@interface` hold its annotations [choice]. 0.4 s in Artemis (2026-12-27), so nothing is kept.
-priv fn own_locks(env: Vec<str>, path: str, all: Vec<(str, Vec<repo.File>)>) -> Vec<str> needs { std.sys.Process } {
-    repo.own_locks(in_both(env, path, all, ["-B40", "-e", "@interface +[A-Za-z]"], ["*.java", "*.kt"]))
-}
-
-/// What git finds in the project as the first of these commits has it and as it was before the last one: the change that takes a lock out of the project takes
-/// its name along. Nothing when none of them has a file in Java.
-priv fn in_both(env: Vec<str>, path: str, all: Vec<(str, Vec<repo.File>)>, what: [str], names: [str]) -> str needs { std.sys.Process } {
-    if !all.any(|x| x.1.any(|f| repo.holds_locks(f.path) || repo.holds_locks(f.old))) { return "" }
-    let trees: Vec<str> = [all[0].0.clone(), "${all[all.len() - 1].0}^1"]
-    // The first commit of a project has none before it.
-    while trees.len() > 0 {
-        let args: Vec<str> = ["grep", "-h", "-E"]
-        for w in what { args.push(w.clone()) }
-        for tree in trees { args.push(tree.clone()) }
-        args.push("--")
-        for name in names { args.push(name.clone()) }
-        try { return run(env, path, args, 0)?.0 } catch { repo.Error { .. } => { let _ = trees.pop() ?? "" } }
+/// What each search finds in the project as the first of these commits has it and as it was before the last one: the change that takes a lock out of the project
+/// takes its name along. Nothing when none of them has a file in Java.
+priv fn in_both(env: Vec<str>, path: str, all: Vec<(str, Vec<repo.File>)>, searches: Vec<Search>) -> Vec<str> needs { std.sys.Process } {
+    if all.any(|x| x.1.any(|f| repo.holds_locks(f.path) || repo.holds_locks(f.old))) {
+        let trees: Vec<str> = [all[0].0.clone(), "${all[all.len() - 1].0}^1"]
+        // The first commit of a project has none before it.
+        while trees.len() > 0 {
+            let told = ask_all(env, path, [s.question(trees) for s in searches])
+            if told.all(|r| r.why == "") { return [r.said.clone() for r in told] }
+            let _ = trees.pop() ?? ""
+        }
     }
-    ""
+    ["" for _ in searches]
 }
 
 /// The names begin as `repo.edits_of` wants them, whatever the settings of git say. Asked for words, git leaves out every other file (`-G`).
-priv fn ask_for(env: Vec<str>, path: str, ask: Ask, some: Vec<(str, Vec<repo.File>)>, own: Vec<str>, mut found: std.Map<str, Found>) needs { std.sys.Process } fails { repo.Error } {
+priv fn question_of(ask: Ask, some: Vec<(str, Vec<repo.File>)>, own: Vec<str>) -> Question {
     let args: Vec<str> = [
         "log", "--no-walk=unsorted", "--format=tformat:%x01%H", "-p", "-U${ask.around()}", "--inter-hunk-context=0", "--diff-merges=first-parent", "-M"
         "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=all", "--ignore-missing", "--stdin"
@@ -104,17 +125,21 @@ priv fn ask_for(env: Vec<str>, path: str, ask: Ask, some: Vec<(str, Vec<repo.Fil
         for x in some { for name in ask.names(x.1) { names.push(name.clone()) } }
         input.push("--\n${std.text.join(names, "\n")}\n")
     }
-    let text = feed(env, path, args, input)?
+    Question { args, input }
+}
+
+/// What git said to one of the three questions, for each commit in it.
+priv fn read_told(ask: Ask, text: str, all: Vec<(str, Vec<repo.File>)>, own: Vec<str>, mut got: Vec<(Ask, str, Found)>) {
     // Every line of a file has a sign before it, so this can only be the head of a commit.
     for one in "\n${text}".split("\n\u{1}") {
         let end = std.text.find(one, "\n") ?? continue
         let sha = one[0..end].clone()
-        let mine = found.remove(sha) ?? Found {}
+        let mine = Found {}
         let said = one[end..one.len].clone()
         match ask {
             .Words => {
                 mine.edits = repo.edits_of(said, own)
-                if some.find(|x| x.0 == sha) is .Some(x) { mine.bares = repo.bares_across(said, x.1, own) }
+                if all.find(|x| x.0 == sha) is .Some(x) { mine.bares = repo.bares_across(said, x.1, own) }
             }
             .Methods => {
                 for b in repo.bares_of(said, own) { mine.bares.push(b.clone()) }
@@ -122,7 +147,7 @@ priv fn ask_for(env: Vec<str>, path: str, ask: Ask, some: Vec<(str, Vec<repo.Fil
             }
             .Settings => for e in repo.deep_edits(said) { mine.edits.push(e.clone()) }
         }
-        found.insert(sha, mine)
+        got.push((ask, sha, mine))
     }
 }
 

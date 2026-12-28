@@ -1,6 +1,7 @@
-/// Fetches the files in Java of an opened change, whole, before and after, so that its facts can name the addresses and the access rules that are others now (issue
-/// #328; what is read out of them: repo/addresses.blood, repo/guards.blood). Only of a change that is opened: a box has its plain word, and the
-/// list stays as fast as it was. Tests: java_tests.blood.
+/// Fetches the files in Java of an opened change, whole, before and after, so that its facts can name the addresses and the access rules that are others now, and
+/// what is answered now (issue #328; what is read out of them: repo/addresses.blood, repo/guards.blood). Both sides at once and one time for both readers: a
+/// search in all files of a commit takes git 0.2 to 0.3 s, and each question 0.1 s more where the project lies in a Linux (issue #515). Only of a change that
+/// is opened: a box has its plain word, and the list stays as fast as it was. Tests: java_tests.blood, also_tests.blood.
 namespace git
 
 /// More are read at once only when a project is moved or formatted anew [choice].
@@ -10,47 +11,117 @@ priv const ROUNDS: u64 = 3
 /// Git answers a name that nothing can have with this name again, which ends the text before it.
 priv const NOTHING: str = "workspace-no-such-thing"
 
-/// `own`: the locks that the project has made (found.blood).
-priv fn name_java(env: Vec<str>, path: str, sha: str, files: Vec<repo.File>, own: Vec<str>, move musts: Vec<repo.Must>) -> Vec<repo.Must> needs { std.sys.Process } {
-    if !musts.any(|m| m.what == repo.What.Rule || m.what == repo.What.Address) { return musts }
-    let some = [f.clone() for f in files if repo.holds_locks(f.path) || (f.old != "" && repo.holds_locks(f.old))]
-    // In Kotlin nothing is read yet, and what moved there would look gone.
-    if some.len() == 0 || some.len() > MOST_JAVA || some.any(|f| !f.path.ends_with(".java") || (f.old != "" && !f.old.ends_with(".java"))) { return musts }
-    let olds = [if f.old == "" { f.path.clone() } else { f.old.clone() } for f in some]
-    try {
-        let was = java_side(env, path, "${sha}^1", olds)?
-        let now = java_side(env, path, sha, [f.path.clone() for f in some])?
-        repo.with_names(move musts, was, now, own)
-    } catch { repo.Error { .. } => musts }
+/// The files in Java of one change, before and after it. `answering`: those that have an address now, by their names.
+struct JavaSides { was: repo.JavaSide = repo.JavaSide {}, now: repo.JavaSide = repo.JavaSide {}, answering: Vec<str> = [] }
+
+/// `musts`: when a rule or an address has to be read, all these files count, else only those with an address now: where one went, a fact names all of it.
+/// Empty when there are too many or git has no answer.
+fn read_java(env: Vec<str>, path: str, sha: str, files: Vec<repo.File>, musts: Vec<repo.Must>) -> JavaSides needs { std.sys.Process } {
+    let some = [f.clone() for f in files if (f.path.ends_with(".java") && f.group != repo.Group.Test) || (f.old.ends_with(".java") && repo.holds_locks(f.old))]
+    if some.len() == 0 || some.len() > MOST_JAVA { return JavaSides {} }
+    try { sides_of(env, path, sha, some, names_java(musts))? } catch { repo.Error { .. } => JavaSides {} }
 }
 
-/// The text of each file at a commit, empty where it has none.
-priv fn texts_of(env: Vec<str>, path: str, at: str, files: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { repo.Error } {
+priv fn names_java(musts: Vec<repo.Must>) -> bool { musts.any(|m| m.what == repo.What.Rule || m.what == repo.What.Address) }
+
+priv fn sides_of(env: Vec<str>, path: str, sha: str, files: Vec<repo.File>, all: bool) -> JavaSides needs { std.sys.Process } fails { repo.Error } {
+    let j = JavaSides {}
+    let (was, now) = texts_between(env, path, sha, files)?
+    for ix in 0..files.len() {
+        let answers = has_address(now[ix])
+        if answers { j.answering.push(files[ix].path.clone()) }
+        if !all && !answers { continue }
+        if was[ix] != "" { j.was.add(files[ix].before(), was[ix]) }
+        if now[ix] != "" { j.now.add(files[ix].path, now[ix]) }
+    }
+    let (first, second) = ("${sha}^1", sha.clone())
+    let looked: Vec<str> = []
+    // What git found so far in each of the two. The first search brings every constant that is written as constants are, so that no other has to follow.
+    let (then, here) = ("", "")
+    for _ in 0..ROUNDS {
+        j.was.look()
+        j.now.look()
+        let wants: Vec<str> = []
+        for side in [j.was.wants.clone(), j.now.wants.clone()] { for w in side { if !looked.contains(w) && !wants.contains(w) { wants.push(w.clone()) } } }
+        if wants.len() == 0 { break }
+        // What it is made of may stand on the next lines. Git has nothing to show where it is written nowhere.
+        let args: Vec<str> = ["grep", "--heading", "--break", "--no-line-number", "--no-column", "--no-color", "-A2", "-E"]
+        if looked.len() == 0 { args.push("-e"); args.push(ANY_TEXT.clone()) }
+        let others = [w.clone() for w in wants if !is_constant(w)]
+        if others.len() > 0 { args.push("-e"); args.push("String +(${std.text.join(others, "|")}) *=") }
+        if looked.len() == 0 || others.len() > 0 {
+            // The first commit of a project has none before it.
+            if j.was.files.len() > 0 { args.push(first.clone()) }
+            for a in [second.clone(), "--", "*.java"] { args.push(a.clone()) }
+            let (old, new) = parted(run(env, path, args, 0)?.0, first, second)
+            then.push(old)
+            here.push(new)
+        }
+        j.was.more.read(then, wants)
+        j.now.more.read(here, wants)
+        for w in wants { looked.push(w.clone()) }
+    }
+    j
+}
+
+/// `USERS_V1`, which `ANY_TEXT` finds.
+priv fn is_constant(name: str) -> bool {
+    for ix in 0..name.len {
+        let c = name.byte(ix)
+        if !((c >= 'A' && c <= 'Z') || (ix > 0 && ((c >= '0' && c <= '9') || c == '_'))) { return false }
+    }
+    name != ""
+}
+
+/// What git found in each of two commits. The name of the commit stands before the name of every file.
+fn parted(found: str, first: str, second: str) -> (str, str) {
+    let (was, now) = ("", "")
+    let old = false
+    for line in found.split("\n") {
+        if line.starts_with("${first}:") { old = true; continue }
+        if line.starts_with("${second}:") { old = false; continue }
+        if old { was.push("${line}\n") } else { now.push("${line}\n") }
+    }
+    (was, now)
+}
+
+/// Whether a method in this text can answer an address: `@GetMapping`, `@RequestMapping`, `@Path`, and not `@PathVariable`.
+fn has_address(text: str) -> bool {
+    for word in ["Get", "Post", "Put", "Delete", "Patch", "Request"] { if stands_in(text, "@${word}Mapping") { return true } }
+    stands_in(text, "@Path")
+}
+
+priv fn stands_in(text: str, word: str) -> bool {
+    let parts = text.split(word)
+    for ix in 1..parts.len() { if parts[ix] == "" || !is_letter_of_name(parts[ix].byte(0)) { return true } }
+    false
+}
+
+priv fn is_letter_of_name(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
+/// `own`: the locks that the project has made (found.blood).
+priv fn name_java(files: Vec<repo.File>, own: Vec<str>, java: JavaSides, move musts: Vec<repo.Must>) -> Vec<repo.Must> {
+    if !names_java(musts) { return musts }
+    let some = [f.clone() for f in files if repo.holds_locks(f.path) || (f.old != "" && repo.holds_locks(f.old))]
+    // In Kotlin nothing is read yet, and what moved there would look gone.
+    if some.len() == 0 || some.any(|f| !f.path.ends_with(".java") || (f.old != "" && !f.old.ends_with(".java"))) { return musts }
+    if java.was.files.len() + java.now.files.len() == 0 { return musts }
+    repo.with_names(move musts, java.was, java.now, own)
+}
+
+/// The text of each file before and after a commit, empty where it has none.
+priv fn texts_between(env: Vec<str>, path: str, sha: str, files: Vec<repo.File>) -> (Vec<str>, Vec<str>) needs { std.sys.Process } fails { repo.Error } {
+    let names = ["${sha}^1:${f.before()}" for f in files]
+    for f in files { names.push("${sha}:${f.path}") }
     let input = ""
-    for f in files { input.push("${at}:${f}\n${NOTHING}\n") }
+    for n in names { input.push("${n}\n${NOTHING}\n") }
     // "<id> blob <size>", the text, and an empty line; or "<name> missing".
     let texts = feed(env, path, ["cat-file", "--batch"], input)?.split("${NOTHING} missing\n")
     let all: Vec<str> = []
-    for ix in 0..files.len() {
+    for ix in 0..names.len() {
         let own = if ix < texts.len() { texts[ix].clone() } else { "" }
         let head = std.text.find(own, "\n") ?? own.len
         all.push(if head < own.len { own[head + 1..own.len].clone() } else { "" })
     }
-    all
-}
-
-priv fn java_side(env: Vec<str>, path: str, at: str, files: Vec<str>) -> repo.JavaSide needs { std.sys.Process } fails { repo.Error } {
-    let side = repo.JavaSide {}
-    let texts = texts_of(env, path, at, files)?
-    for ix in 0..files.len() { if texts[ix] != "" { side.add(files[ix], texts[ix]) } }
-    let looked: Vec<str> = []
-    for _ in 0..ROUNDS {
-        side.look()
-        let wants = [w.clone() for w in side.wants if !looked.contains(w)]
-        if wants.len() == 0 { break }
-        // What it is made of may stand on the next lines. Git has nothing to show where it is written nowhere.
-        side.more.read(run(env, path, ["grep", "-h", "-A2", "-E", "-e", "String +(${std.text.join(wants, "|")}) *=", at.clone(), "--", "*.java"], 0)?.0, wants)
-        for w in wants { looked.push(w.clone()) }
-    }
-    side
+    ([all[ix].clone() for ix in 0..files.len()], [all[files.len() + ix].clone() for ix in 0..files.len()])
 }
