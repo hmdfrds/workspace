@@ -1,6 +1,6 @@
 # Search in the open page (Ctrl+F)
 
-2026-12-28, the second half of issue #521. The search over everything (Ctrl+Shift+F) is the first half.
+2026-12-28, the second half of issue #521. The search over everything (Ctrl+Shift+F, [search.md](search.md)) is the first half.
 
 ## What one sees
 
@@ -8,7 +8,7 @@ Ctrl+F opens a small bar in the upper right corner of the page: the words, "2 of
 
 | Key | |
 |---|---|
-| Ctrl+F | opens the bar. Words that are marked stand in it at once. When it is open, the keys go back to it |
+| Ctrl+F | opens the bar. Words that are marked stand in it at once. When it is open, the keys go back to it, and its words are marked, so that the next letter begins anew |
 | Enter, Shift+Enter | the next place, the one before. After the last one comes the first |
 | Esc | closes the bar, from the page too. The words that were found stay marked, with the caret behind them |
 
