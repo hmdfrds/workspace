@@ -85,7 +85,16 @@ A page is copied so that it can be pasted into a mail or a chat: words, tables, 
 
 ## 6. Trials first
 
-Four ideas are only worth it when a trial says so. The bar is set before the trial: a page of commands for work across projects; a flow drawn from a recorded test; real screens of the program with their date; "what if this fails?" for calls between projects.
+Four ideas were only worth it when a trial says so. The bars stood in #499 before the first run; all four were tried on 2026-12-28. One passed. [Numbers, how, and what the trials do not show](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-last-four/README.md)
+
+| Idea | Bar | Measured | |
+|---|---|---|---|
+| a page of commands for work across projects | a third fewer commands until UI and server run, and no order ends worse | 4 with, 10 without (median of five orders); all ten answers right | **built, #510** |
+| "what if this fails?" for a new call between projects | 5 of 20 calls were mended later for just that | 2 of 20 | not built |
+| a flow drawn from a recorded test | 2 of 10 drawn from reading are wrong | 1 of 10 | not built: reading is enough |
+| real screens of the program, with a word when they are old | silent for half of the commits that change nothing to see | silent for none of 28 | not built: the word would come nearly always |
+
+**A page of commands stays true without new machinery.** `about` names the files that the commands depend on, so the page gets the yellow line of every page when one of them changes. Its last command shows that it works and the page says what it prints, so every use checks it. What fails is corrected. It is only for test data on this computer, because the AI runs the commands without asking. Not tried: a page that has gone stale.
 
 ## From the study of 42 wiki projects (#353)
 
