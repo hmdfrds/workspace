@@ -208,7 +208,7 @@ Only a complete answer by the lead, with one explicit number at the start of its
 
 A helper on the first line can wake the lead, so a second line does not immediately ask for attention. An unrelated chat has no say. After an hour without activity on the second line, **idle since 15:34** gives its own last time. It sits with the grey rows, without a dot, even while the lead works elsewhere. When the turn is quiet, the usual two looks can still show **no answer** before the hour.
 
-Giving the line, replying, a new assignment and a helper starting or finishing count. Opening, rereading and the 20-second checks leave that time alone. An active helper or work left running prevents an idle label. With a helper, the program first checks for its commits. It retries a failed check. A surviving commit, a missing connection or a gap in the chat cannot establish an idle line.
+The first message getting an id, replying, a new assignment and a helper starting or finishing count. An old label alone cannot establish that the line was sent. Opening, rereading and the 20-second checks leave that time alone. An active helper or work left running prevents an idle label. With a helper, the program first checks for its commits. It retries a failed check. A surviving commit, a missing connection or a gap in the chat cannot establish an idle line.
 
 The program saves the time separately from the date of the current label. An older file starts from the latest recorded order, report or change of label. With none of these, the clock begins at the first look.
 
