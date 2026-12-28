@@ -31,6 +31,13 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 Refused: *going to the page and back again.* Leaving a page finishes what is written on it (a half typed `@friday` becomes a date, a password is
 sealed) and marks changes as seen, and each page would have to put all of that back.
 
+## What a new page costs
+
+Counted on 29 December 2026 with a page made for it and thrown away (a number and a button): its own folder, and 20 lines in five files of the program:
+its `Dep`, its row in `app/borders_tests.blood`, its line in the menu, its message and state, and its answers in `app/pages.blood`. No other page was
+touched. It built, and 15 of the 18 tests of the menu, the pages and the order passed as they were; three that go through all pages by name or by the
+height of the menu had to know it.
+
 ## What the leading AI may do
 
 Everything the program offers, through the same three doors, and it stands in the history. Changes to code go to helpers. The page of the day is only read, by every AI.
