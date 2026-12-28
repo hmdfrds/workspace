@@ -66,17 +66,19 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Themes/<name>.json` | a theme of your own, see below |
 | `History` | every change of the pages, the boards and the map, with who made it: a git store of its own, which never leaves this computer |
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
-| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, and the theme |
+| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, the theme, and whether the menu is folded |
 | `.changed` | the exact lines of what changed since your message, for the second AI that checks them. Emptied at each start |
 | `chat.json` | which conversation of opencode is the one on the right, and what the AI was last told of its instructions. The words themselves are kept by opencode, in its own folder, so a copy of this folder does not hold them |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
+- **The menu** folds to a strip of icons with the button at its lower end or Ctrl+Shift+B. A number there says how much waits for you. A click on it brings the words back.
 - **Today**: one page for each day, a new one at 6:30 in the morning. The days before stand below it in the same scroll, the newest first. Click into one, or go there with the arrow keys, and write. "Today" in the menu brings you back to the page of today.
 - **Tasks**: a box (`- [ ] `) on any day is a task, and stands in Tasks until you tick it, here or there. Ctrl+L makes one of a line, Ctrl+N writes a new one from everywhere and brings you back. One that needs more words or a picture gets a page: "Make a page" behind the box. Ctrl+Enter on a card, or on its page, gives the task to the AI, with all that stands on its page. What the AI is at stands in the menu and not in Tasks. Type `@friday` behind it, and it stands under "Waiting for you" from that day on; until then it is the last among the cards.
 - **Tables and quotes**: a Markdown table on a page is drawn as a table, and `> ` starts a quote. Put the caret into a table and its lines are there to
   write on. `*slanted*`, `**bold**`, `~~struck~~`. A quote whose first line is `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is a coloured note, as on GitHub.
 - **Tags**: a word like `#login` on a page, in a task, in the wiki or in a note on the map. A click on it shows everything that has
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
+- **Search**: Ctrl+Shift+F, or "Search" on top of the menu, opens a window above whatever you do, with your marked words in it. Enter opens what was found at its line. Esc closes it, and your caret is where it was.
 - **A line for the AI**: Ctrl+Enter on the page of the day gives the line to the AI, word for word. Behind it stands where the work is: with the AI, asks you, not pushed, pushed, in develop, answered or no answer. When the next move is yours, the line stands in the menu under "Waiting for you", in every place. A click shows its commits, and the chat goes to the answer. What the small cross or a tick took away there comes back with "Undo", which stands in the row until the mouse leaves the menu. The sign beside it is "Reply": what you write next, such as "push it", belongs to that line. The program adds nothing to the page.
 - **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
 - **Diagrams**: ask the AI for one, on a page of the wiki or of a day. It is a small text file that the AI changes by one line, and
@@ -155,7 +157,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   projects. An open file names what it uses and what uses it; a click leads there. It is read from the text, so a missing line
   proves nothing: addresses from generated interfaces (OpenAPI), or that the server hands out while it runs, are not seen. And
   where two servers have the same addresses, a line can lead to the wrong one.
-- **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
+- **Projects in WSL**: "Choose in Ubuntu" in Settings opens the folder window of Windows in your home folder there. Typing `~/work` or
+  `\\wsl.localhost\Ubuntu\home\ana\work` does the same. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
   on "Connect opencode". The main AI may write tasks, wiki pages, the map and themes, never the page of a day. It gets

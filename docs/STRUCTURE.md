@@ -6,7 +6,7 @@ pkg/
   today/        the page of the day                         \
   tasks/        open boxes of all days as cards, their pages |
   wiki/         pages as a tree                              |
-  search/       one field over pages, tasks, days and tags   |  areas: what a person sees
+  search/       a window: one field over all pages and tags  |  areas: what a person sees
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
@@ -20,7 +20,7 @@ pkg/
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
   pictures/     picture files, and their pixels              |
-  desktop/      the clipboard, opening files, and crashes   /
+  desktop/      the clipboard, files and folders, crashes   /
   editor/       a text on the screen, to read and to write  \
   vault/        keeps passwords, encrypted by Windows        |
   look/         themes, letter sizes, buttons, notices       |
@@ -64,8 +64,17 @@ The place Agents is no area but a part of the program (`app/agents.blood`, `app/
 terminal of Blood and no area may start one. The sessions in it belong to opencode: `opencode/sessions.blood` reads which of them
 ask, work or have ended, `talk` holds that as data, and `sent` makes the rows of the menu from it (#214).
 
+The mouse gets its shape from one rule, `shape` in `app/cursor.blood` (#504): a hand where a click does something, a beam where one writes, an arrow
+everywhere else. It reads that from what `v.on_click` and a field say anyway, so a new button needs no word about it. Only a control with many
+things in it says more, with `look.opens` or `look.writes`: a page, the tree of the wiki, the map. `app/cursor_tests.blood` points at every
+part of every place, clicks it and compares. What is under the mouse gets `look.pointed`, the ink of the theme over what lies below, as strong in
+every theme.
+
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).
+
+What lies above the page has one fixed order, and `app/front.blood` knows it: the small window beside a sentence, and Search above that (#521). It
+also decides who has the keys, for every message, so an area just asks for them ([design/search.md](design/search.md)).
 
 ## An area
 

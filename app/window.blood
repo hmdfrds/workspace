@@ -4,7 +4,7 @@
 namespace workspace
 
 @derive(Copy, Eq)
-pub enum Place { Today, Tasks, Agents, Changes, Map, Wiki, Search, Secrets, Settings }
+pub enum Place { Today, Tasks, Agents, Changes, Map, Wiki, Secrets, Settings }
 
 pub enum Msg {
     /// The window is open.
@@ -13,6 +13,8 @@ pub enum Msg {
     Go(Place)
     SwitchPane
     Previous
+    /// Ctrl+Shift+F, everywhere: Search, above what is on the screen (front.blood).
+    Find
     /// Ctrl+N, everywhere but in the wiki.
     NewTask
     /// A tag of the menu: the tasks with it.
@@ -52,19 +54,22 @@ pub enum Msg {
     /// Give Changes the whole middle, or show the same chat beside it again (focus_tests.blood).
     Focus
     Resume { session: str, question: str }
+    /// The button of the menu, and the entry of the narrow one that the keys came to (menu.blood).
+    Fold(settings.Menu)
+    Named(str)
 }
 
 struct Copied { text: str = "", dir: str = "" }
 
 pub struct State {
     place: Place = Place.Today
-    /// Where one goes back to from Search.
-    before: Place = Place.Today
     /// When changing the type in Settings, return to the page that was being read.
     settings_from: Place = Place.Settings
     changed_type: bool = false
-    /// Where one goes back to after Ctrl+N, and what `before` was there (boxes.blood).
-    from: Option<(Place, Place)> = Option<(Place, Place)>.None
+    /// Where one goes back to after Ctrl+N (boxes.blood).
+    from: Option<Place> = Option<Place>.None
+    /// What lies above the page, and who had the keys before (front.blood).
+    above: Above = Above {}
     /// For a picture of real files: answers to nothing.
     still: bool = false
     folder: str
@@ -81,6 +86,8 @@ pub struct State {
     chat: chat.State
     /// Only for this visit to Changes. The chat keeps receiving messages while out of sight.
     focus: bool = false
+    /// The entry of the narrow menu that shows its name, for the keys came to it (menu.blood).
+    named: str = ""
     /// opencode's own screen (agents.blood).
     agents: Agents
     /// Every change of a page, with who made it (pkg/history). `acts`: what the program itself did to files, beside the areas.
@@ -182,7 +189,7 @@ pub fn State.of(folder: str, day: std.time.Date) -> State {
         changes: changes.State { home: middle.child("projects"), room: folder.clone() }
         map: map.State { folder: folder.clone(), home: middle.child("projects") }
         wiki: wiki.State { folder: folder.clone(), home: middle.child("wiki") }
-        search: search.State { home: middle.child("search") }
+        search: search.State { home: ui.key("window").child("search") }
         secrets: secrets.State { folder: folder.clone(), home: middle.child("secrets") }
         settings: settings.State { folder: folder.clone(), home: middle.child("settings") }
         sent: sent.State { folder: folder.clone() }
@@ -214,12 +221,13 @@ fn State.reflow(mut s: State, old: look.Reading) {
 priv fn whole(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
     navigation_keys(mut v, s)
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, if s.place == Place.Wiki { .Wiki(.Add { under: "" }) } else { .NewTask })
-    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Go(.Search))
     v.key(.Char { ch: '`' }, ui.Mods { cmd: true }, .There)
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         root(mut v, s)
-        // Last, for it lies above everything.
+        // What comes later lies above (`Front`).
         v.scope("aside", |move m: aside.Msg| -> Msg { .Aside(move m) }) { mut v => aside.draw(mut v, s.aside, s.album) }
+        v.scope("search", |move m: search.Msg| -> Msg { .Search(move m) }) { mut v => search.draw(mut v, s.search) }
+        front_keys(mut v, s)
     }
 }
 
@@ -231,7 +239,8 @@ priv fn root(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
         let high = lines.len().to_f32() * LINE
         // One field to write in at a time: beside opencode stands no chat, and it needs the room.
         let alone = s.place == Place.Agents || (s.place == Place.Changes && s.focus)
-        let room = ui.Rect.new(MENU + 1.0, high, v.width() - MENU - 1.0 - (if alone { 0.0 } else { chat.WIDE + 1.0 }), v.height() - high)
+        let left = s.menu_width() + 1.0
+        let room = ui.Rect.new(left, high, v.width() - left - (if alone { 0.0 } else { chat.WIDE + 1.0 }), v.height() - high)
         v.col("middle", ui.Box { h: .Fill }) { mut v =>
             for ix in 0..lines.len() { line(mut v, ix, lines[ix]) }
             area(mut v, s, room)
@@ -258,7 +267,6 @@ priv fn area(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } 
         .Changes => v.scope("projects", |move m: changes.Msg| -> Msg { .Changes(move m) }) { mut v => changes.draw(mut v, s.changes, room, s.chat.ready(), s.focus) }
         .Map => v.scope("projects", |move m: map.Msg| -> Msg { .Map(move m) }) { mut v => map.draw(mut v, s.map, room, s.changes, s.chat.ready(), s.chat.answers()) }
         .Wiki => v.scope("wiki", |move m: wiki.Msg| -> Msg { .Wiki(move m) }) { mut v => wiki.draw(mut v, s.wiki, room, s.ai_free(), s.album, s.history.some) }
-        .Search => v.scope("search", |move m: search.Msg| -> Msg { .Search(move m) }) { mut v => search.draw(mut v, s.search, room, s.came_by(.Tag)) }
         .Secrets => v.scope("secrets", |move m: secrets.Msg| -> Msg { .Secrets(move m) }) { mut v => secrets.draw(mut v, s.secrets, room) }
         .Settings => v.scope("settings", |move m: settings.Msg| -> Msg { .Settings(move m) }) { mut v => settings.draw(mut v, s.settings, room, s.changes.found) }
     }
@@ -319,8 +327,8 @@ priv fn edge(mut v: ui.View<Msg>, key: str) needs { look.Theme } {
     v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.line()) }) })
 }
 
-/// Answers. A message of an area goes to that area; what comes out of it is done here or handed to another area.
-pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+/// Answers. A message of an area goes to that area; what comes out of it is done here or handed to another area. `on` in front.blood calls it.
+priv fn answer(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.still { return move cmds }
     match move msg {
         .Start => { cmds.focus(s.today.page_id()); cmds.after(LOOK, .Minute) }
@@ -329,8 +337,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .There => if s.place == Place.Agents { s.show(s.agents.before, mut cmds); s.go_on(mut cmds) } else { s.show_agents("", mut cmds) }
         .SwitchPane => s.switch_pane(mut cmds)
         .Previous => s.previous(mut cmds)
+        .Find => s.find(s.marked(), mut cmds)
         .Focus => s.review_focus(true, mut cmds)
         .Resume { session, question } => if s.chat.waiting_for(session, question) { s.review_focus(false, mut cmds) }
+        .Fold(menu) => s.fold(menu, mut cmds)
+        .Named(key) => s.named = key
         .Agents(m) => s.agents_on(move m, mut cmds)
         .Go(place) => {
             let back = s.place == Place.Settings && s.changed_type && s.settings_from == place
@@ -343,7 +354,6 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 .Changes => cmds.send(.Changes(.Here))
                 .Map => cmds.send(.Map(.Here))
                 .Wiki => cmds.send(.Wiki(.Here(true)))
-                .Search => cmds.send(.Search(.Start))
                 .Secrets => cmds.send(.Secrets(.Here))
                 .Settings => cmds.send(.Settings(.Here))
                 .Agents => {}
@@ -412,8 +422,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Search(m) => {
             // What is in memory is newer than its file, so Search gets it from here.
             if m is .Start || m is .Files { .. } { s.search.mine = s.finds_here(); s.search.newer = [day_address(s.today.day)] }
+            let begins = m is .Start || m is .For { .. }
             let own = ui.Cmds.new<search.Msg>()
             let out = s.search.on(move m, mut own)
+            if begins { s.mark_words() }
             pass(mut cmds, move own, |move m: search.Msg| -> Msg { .Search(move m) })
             s.search_out(move out, mut cmds)
         }
@@ -465,8 +477,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // What is clicked in it is gone when it shows something else, so the keys have to be brought back to it.
             let quiet = m is .Told { .. } || m is .Scroll { .. }
             match s.aside.on(move m) {
-                .Some(.Closed { chat }) => if chat { cmds.focus(s.chat.field_id()) } else { s.write_on(mut cmds) }
-                // From one card to the next: the keys go back to where the first one was opened.
+                .Some(.Closed) => s.give_back(s.above.beside.clone(), mut cmds)
                 .Some(.Page(.Place { address, at })) => s.show_place(address, at, if s.aside.open is .Some(o) { o.chat } else { false }, mut cmds)
                 .Some(.Page(o)) => s.page_out(.Some(move o), mut cmds)
                 .Some(.Own { name, chat }) => s.card_out(name, chat, mut cmds)
@@ -550,19 +561,10 @@ fn State.show(mut s: State, place: Place, mut cmds: ui.Cmds<Msg>) {
     if s.place == Place.Settings { s.settings.close_preview() }
     if s.place == Place.Wiki { cmds.send(.Wiki(.Here(false))) }
     if s.place == Place.Map { s.map.put() }
-    if place == Place.Search { s.before = s.place }
     if place == Place.Settings { s.settings_from = s.place; s.changed_type = false }
     s.place = place
     s.from = .None
     s.note = ""
-}
-
-/// From Search to where one was before, as it was left.
-priv fn State.back(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.came_by(.Tag) { s.previous(mut cmds); return }
-    let place = s.before
-    s.show(place, mut cmds)
-    s.go_on(mut cmds)
 }
 
 /// The place on the screen gets the keys again, and stays as it was left.
@@ -575,7 +577,6 @@ fn State.go_on(s: State, mut cmds: ui.Cmds<Msg>) {
         .Map => cmds.send(.Map(.Here))
         .Secrets => cmds.send(.Secrets(.Here))
         .Settings => cmds.send(.Settings(.Here))
-        .Search => cmds.focus(s.search.field_id())
         .Agents => cmds.focus(agents_id())
     }
 }
@@ -597,6 +598,7 @@ fn State.leave_large(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 /// Opens the small window for the sign at `at`. `chat`: the sign stands in the chat. `then`: on an old version of a page.
 priv fn State.show_aside(mut s: State, move asked: editor.Asked, at: ui.Rect, chat: bool, mut cmds: ui.Cmds<Msg>, then: bool = false) {
+    s.lend_keys(chat)
     // Only of the page in the middle is it known which one it is.
     s.aside.show(move asked, at, s.today.now, chat, then, !chat && !then && s.place == Place.Wiki && s.ai_free())
     cmds.focus(s.aside.keys_id())
@@ -686,16 +688,25 @@ priv fn State.broken_row(mut s: State, sha: str, act: sent.Act, mut cmds: ui.Cmd
 priv fn State.search_out(mut s: State, move out: Option<search.Out>, mut cmds: ui.Cmds<Msg>) {
     match move out {
         .Some(.Read { round }) => s.jobs.push(.Find { folder: s.folder.clone(), now: s.today.now, round })
-        .Some(.Open { address, line }) => s.open_at(address, line, mut cmds)
+        .Some(.Open { address, line }) => {
+            // What is on the screen is not opened again, and the keys were perhaps in the chat.
+            let here = address == s.address_here()
+            s.open_at(address, line, mut cmds)
+            if here { s.page_keys(mut cmds) }
+        }
         .Some(.Rename { old, new }) => s.wants.push(.Rename { old, new })
-        .Some(.Back) => s.back(mut cmds)
+        .Some(.Back) => s.give_back(s.above.search.clone(), mut cmds)
         .None => {}
     }
 }
 
-/// Another list of projects: Changes begins again, once the list is on the disk.
+/// With another list of projects Changes begins again, once the list is on the disk.
 priv fn State.settings_out(mut s: State, move out: Option<settings.Out>) {
-    if out is .Some(.Projects) { s.changes.forget(); s.wants.push(.Look) }
+    match move out {
+        .Some(.Projects) => { s.changes.forget(); s.wants.push(.Look) }
+        .Some(.Choose { linux }) => s.jobs.push(.Choose { linux })
+        .None => {}
+    }
 }
 
 priv fn State.changes_out(mut s: State, move out: Option<changes.Out>, mut cmds: ui.Cmds<Msg>) {
@@ -784,10 +795,3 @@ fn State.tell_changes(mut s: State) { if s.chat.ready() { s.changes.follow(s.cha
 
 /// The AI can be asked for something and is not at work: a button that asks it would only put its words behind that work.
 fn State.ai_free(s: State) -> bool { s.chat.ready() && !s.chat.working() }
-
-/// Opens Search on these words.
-priv fn State.find(mut s: State, move query: str, mut cmds: ui.Cmds<Msg>) {
-    s.jump(.Search, mut cmds, .Tag)
-    cmds.send(.Search(.Start))
-    cmds.send(.Search(.For { query }))
-}

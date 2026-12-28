@@ -150,6 +150,53 @@ The same rows. What asked before the computer was shut down does not ask any mor
 2. **The card says when others worked too.** The card shows what is different in the projects, "whoever changed it" (`pkg/talk/talk.blood:30`). Beside three working sessions it reads as if the chat had done all of it. One line repairs that. It does not try to sort the files: which session changed what by a shell command nobody can read for sure.
 3. **A question of a helper is seen.** Today the program reads only requests for a yes, never forms (`pkg/opencode/opencode.blood:185`, `:190`). opencode's own helpers may not ask (`opencode/core/src/plugin/agent.ts:75`), but a helper that the person has written may, for the default allows everything (`opencode/schema/src/agent.ts:56`). It would then wait unseen.
 
+#### What the AI is at (#505)
+
+One line between the conversation and the field, always 28 points high, so that nothing jumps:
+
+```
+  Running npm test  o o o                              40 s
+```
+
+It stands there from sending until the answer is finished, also between two steps. One pure function computes it from what the chat knows (`State.doing`, `pkg/chat/doing.blood`), so no second state can say something else. The first of these that is true counts:
+
+| It is | The line says |
+|---|---|
+| a yes or an answer is wanted | Waiting for you (yellow, without dots) |
+| the provider failed, and opencode tries again | Trying again in 4 min: ... |
+| a step runs | Running npm test, Reading orders.ts, Changing orders.ts, Searching orders |
+| helpers are at work | A helper is at work, 2 helpers are at work |
+| words come | Writing |
+| none of these, and it is not finished | Thinking |
+
+- Without a connection there is no line: the red one says it already.
+- The dots change twice a second, and only while something is at work (#405). Where Windows has its animations turned off they stand still, and only the time counts.
+- The time comes after 5 seconds. When the AI writes or thinks and nothing came for 10 seconds, it turns yellow. A command and a helper say nothing until they are done, so there it stays grey.
+
+#### The place where one reads (#512)
+
+The chat keeps "this message, this letter of it, so far below the edge", and no height (`Place`, `pkg/chat/place.blood`). So nothing that comes above or below moves the words, and no other width.
+
+```mermaid
+stateDiagram-v2
+  [*] --> End
+  End --> Here: the wheel up
+  Here --> End: down to the end, or the button
+  End --> First: a message is sent, or one is looked for
+  Here --> First: the same
+  First --> Here: the wheel
+```
+
+- **End**: new words stay in sight.
+- **First**: the message stands at the top and the answer grows below it. When it is longer than the window it goes on out of sight, so it can be read from its first line.
+- **Here**: nothing moves.
+
+When the end is out of sight, a button stands at the right of the line above: "To the end", or in colour "New below" when something came since.
+
+#### The scroll bar (#507)
+
+`look.bar` (`pkg/look/bar.blood`) gets three numbers (how far, how high, how much is in sight) and says where to go. It is there only when not everything is in sight, gets thicker under the mouse and can be pulled. The field of the chat, the conversation and every page of the editor have it. In the conversation the messages that are not laid out are guessed from their length, for measuring thousands of them would make every key slow (#425).
+
 Everything else in the chat stays.
 
 ### 3.9 The place Agents, second step
@@ -187,7 +234,7 @@ First version:
 
 No new key. The rows of today have none either, and no key leads into the menu.
 
-Second step, only in the place Agents: every key and the mouse go to opencode, also Ctrl+C, Ctrl+V, Ctrl+N and Ctrl+K. The one exception is Ctrl+` , which goes there and back, as VS Code does with its terminal; opencode 2.6.4 does not use it (`opencode/tui/src/config/keybind.ts`, searched).
+Second step, only in the place Agents: every key and the mouse go to opencode, also Ctrl+C, Ctrl+V, Ctrl+N and Ctrl+K. Two exceptions: Ctrl+Shift+F opens Search above it ([search.md](search.md)), and Ctrl+` goes there and back, as VS Code does with its terminal; opencode 2.6.4 does not use it (`opencode/tui/src/config/keybind.ts`, searched).
 
 Ctrl+C is passed on. On Windows opencode copies with it what is marked (`opencode/tui/src/app.tsx:606` and below). With an empty field it may close opencode (`keybind.ts:48`; read, not tried). Then the one line of 3.9 stands there. The agents go on, for they run in the server.
 
