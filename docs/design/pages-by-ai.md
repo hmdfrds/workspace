@@ -53,11 +53,11 @@ stateDiagram-v2
   Runs --> [*]: Workspace is closed
 ```
 
-- **You allow each script once, and again after every change.** The whole script stands on the page until then. "Allow" counts only for the text that you read; the AI cannot press it. What you allowed is kept sealed for you on this computer (`scripts.allowed`), so a workspace that somebody gives you brings no permission along.
+- **You allow each script once, and again after every change.** The whole script stands on the page until then, with the button below its last line and a warning when it has signs that hide or turn text. One longer than 64 KB is refused: nobody reads that. "Allow" counts only for the text that you read; the AI cannot press it. What you allowed is kept sealed for you on this computer (`scripts.allowed`), so a workspace that somebody gives you brings no permission along.
 - **It prints Markdown.** 10 seconds and 256 KB at most, anew every 30 seconds while the page is open, 5 minutes while you work in another program, and at once when something began or ended.
 - **It says what it can do** in its first lines, `// start <name>: Start a server`. A printed link `[Start](run:start shop)` becomes a button. A word that is not said there is no button.
 - **A server is up for as long as its word runs.** So the program knows what is up without asking, shows "Stop" and "Log" in place of "Start", and ends the server with everything it has started: at "Stop", when Workspace is closed, and when it crashes. On Windows that is a job object. In a Linux it is a namespace of processes ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/architecture/linux-end): without it, a child stayed alive 2 times of 2).
-- **It runs where opencode runs**, on Windows or in your Linux, with the engine that opencode has in it (Bun). So nothing has to be installed.
+- **It runs where opencode runs**, on Windows or in your Linux, with the engine that opencode has in it (Bun). So nothing has to be installed. It runs from a folder in which nothing else lies: a settings file of the engine beside the page, `bunfig.toml`, once ran code that nobody had allowed (found in the review of #607).
 - Only a button that the program wrote does something. Its address has a word in it that is new with every start, so no page, task or print can bring a button of its own.
 
 What it is not: **a wall.** A script that you allowed can do everything that you can do. The permission keeps away what you have not read.
