@@ -145,7 +145,7 @@ Ctrl+Enter: behind the line stands "not sent", and the chat says why, as it does
 
 - **The menu keeps 208 points**, or is folded to a strip of icons ([menu.md](menu.md)). A sentence gets two lines of 160 points, then "…". Drawn at real size: six rows, the grey line and five tags end at 788 of 900 points; "Settings" stands at 868 [own run]. That is why the limit is six.
 - **The word stands 12 points behind the end of the line**, exactly where "in Tasks" stands today (`pkg/editor/editor.blood:209`, `box_words`). No new column.
-- **Your move is bright, the rest is grey**, on the page as well.
+- **Your move is bright.** The lead’s reason uses the accent colour. Other information is grey.
 
 ## 3. The words
 
@@ -154,10 +154,12 @@ A line you gave away has exactly one word.
 | Word | Means | From |
 |---|---|---|
 | **asks you** (dot) | a helper of this line needs a yes. Since #150 only where the rules of a company want a person, or where the yes of the program did not arrive | `talk.Question.session` (`pkg/talk/talk.blood:59`) |
+| **needs you** or **put off** (dot) | the lead says why it cannot go on or chose to wait | the numbered answer |
 | **not pushed** (dot) | the AI is through, and commits are only on this computer | git |
 | **answered** (dot) | the AI is through, no commits; the answer is in the chat | the chat |
 | **no answer** (dot) | the AI is quiet, and nothing came for this line: cut off, failed, forgotten, never begun | the chat |
 | with the AI | the AI works, and is not through with this line | the chat |
+| idle since 15:34 | this line has no answer, active work or known commit after an hour | this line’s own activity |
 | pushed | all of it is on the server, not yet in a main line | git |
 | in develop | landed; names the main lines that have all of it: "in develop, main" | git |
 
@@ -168,6 +170,7 @@ A project without a server says "not merged" instead of "not pushed". It has lan
 **When does a row leave?**
 - "asks you", "not pushed", "no answer": when that is no longer so, or by `x`. Opening changes nothing. The move is still yours.
 - "answered": when you open it. Here reading **is** the move.
+- “needs you” and “put off” stay until a helper resumes, a reply goes through or you take the line away.
 - By `x`: the row and the word go, and the line is plain text again. Under the mouse the row says "taken away" and keeps its place until the mouse leaves the menu, so that a second click does not hit the next one. The commits stay, and Changes shows them as "not merged, on …" (`pkg/changes/list.blood:126`). A "pushed" line has an `x` too, in the list behind the grey line: a branch that nobody will merge must not stay for ever. A line the AI is working on has none; there the chat has "Stop".
 
 **The AI is through with a line** when one of these holds, and no helper of the line runs:
@@ -190,6 +193,24 @@ So the AI says when it is through, and nothing more. Where the work is, git says
 **A main line** is what the program calls so already: develop, dev, the server's main one, main, master, trunk (`pkg/git/story.blood:96`). The branch an AI cut from is never one. Work that is only for a release branch stays "pushed" until `x`. That is the weaker word, and it is true.
 
 Rows come, go and move only while the mouse is not over the menu.
+
+### A request can outlast its answer
+
+[See the same lines before and after opening them](https://github.com/hmdfrds/workspace-evidence/blob/34ce0ccf36019d6a85a9634f5134ec7a51550dc9/docs/design/trials/136-waiting/results.md).
+
+**Needs you** means that the person has to do something. **Put off** means that the lead set the work aside. Both use the same yellow dot. The words of the lead appear in the AI's colour, with the action above a reason of up to six words. The page shows them together. When both lists are open, each gets room for a whole row. In a shorter window the compact menu names the action and Next reaches the other rows. Open the row for the full answer.
+
+Opening or preparing a reply keeps the row. A reply takes the reason away. If sending fails it comes back. A helper taking up the work ends the request. The person can take it away and use Undo. A real question still comes first. A few words from a model cannot grant permission, create a task or prove a commit.
+
+Only a complete answer by the lead, with one explicit number at the start of its own paragraph, can give a reason. It has to follow that line's last message and belong to the current assignment. The fallback for an answer without a number never supplies a reason. Code examples and ambiguous paragraphs stay in the chat. [Ten requests](https://github.com/hmdfrds/workspace-evidence/blob/73c62546af21501ba578e8636488e9d62eb2f6db/docs/design/trials/136-waiting/README.md) tested the wording before the change. [The proposal](https://github.com/hmdfrds/workspace-evidence/blob/73c62546af21501ba578e8636488e9d62eb2f6db/docs/design/trials/136-waiting/proposal.md) compares it with other programs.
+
+### One quiet line
+
+A helper on the first line can wake the lead, so a second line does not immediately ask for attention. An unrelated chat has no say. After an hour without activity on the second line, **idle since 15:34** gives its own last time. It sits with the grey rows, without a dot, even while the lead works elsewhere. When the turn is quiet, the usual two looks can still show **no answer** before the hour.
+
+The first message getting an id, replying, a new assignment and a helper starting or finishing count. An old label alone cannot establish that the line was sent. Opening, rereading and the 20-second checks leave that time alone. An active helper or work left running prevents an idle label. With a helper, the program first checks for its commits. It retries a failed check. A surviving commit, a missing connection or a gap in the chat cannot establish an idle line.
+
+The program saves the time separately from the date of the current label. An older file starts from the latest recorded order, report or change of label. With none of these, the clock begins at the first look.
 
 ## 4. The page
 
@@ -284,7 +305,8 @@ New part of `lead.md`:
 A message that ends with `(line 47)` is a line the person gave you from their page. A later message with the same number is about the same line.
 
 1. The short label (`description`) of every order to a helper for it begins with the number: `47: csv export`. One helper for two lines: `47, 48: csv export`. Do the same when you write again to a helper that is there already.
-2. When the work for the line is done, or when you cannot go on without the person, write one answer that begins with the number: `47: Both lists have an export button now.` As long as a helper works on it, write nothing that begins with the number.
+2. When the work is done, begin the answer with the number, for example `47: Both lists have an export button now.` As long as a helper works on it, write nothing that begins with the number.
+   If only the person can take the next step, give the line its own paragraph, for example `47: Needs you — Log in to the server`. If you set it aside yourself, use `47: Put off — Waiting for local test results`. Use the actual number and a plain reason in six words at most. One line, no link, code or secret. Neither form replaces a permission request.
 3. Before that answer, hold the commits against the words of the line and of every later message with its number. What is missing is finished first, or it is the first thing you say. Then say what you decided yourself. Three sentences at most.
 4. The number stays in this chat. It is never in a branch name, a commit, a file or a pull request.
 ```
@@ -340,7 +362,7 @@ Count in the same week: how often a row was opened; how many rows stood there at
 - Sentences typed in the chat are no wishes. 193 of 250 orders followed one steering message [earlier].
 - "The whole AI is quiet" is gone.
 - "Landed" means a main line, never the branch it was cut from. 23 of 26 open branches of this program lie whole inside another open one [earlier].
-- "idle" is now "no answer", with a dot.
+- The first version replaced “idle” with “no answer”. [#136](https://github.com/hmdfrds/workspace/issues/136) distinguishes an hour without work on one line.
 - What landed stands behind your sentence on the page, not in a count.
 - A pushed branch has no dot: at work it waits for a colleague.
 - Gone: your boxes in the menu, the second entry with its own "Must read" and map, the 300 points, the automatic check message, the plugin, git's trace log, the shared file, fetching, the waiting queue after a limit, merging alone, pushing without a yes, the caret that jumps, the manual on the empty page, the false "Must read: new endpoint".
@@ -363,7 +385,7 @@ Count in the same week: how often a row was opened; how many rows stood there at
 - Going on by itself after a limit: a real need, but it concerns the whole chat, not this page.
 - Dates, priorities, "later", percent done, age: deciding and guilt.
 - A key from other programs: not proven on Windows here.
-- An AI's note or picture beside a line: an opinion among facts.
+- A general note or picture from the AI beside a line. Only the short request in section 3 has a place there.
 
 ## 12. What is not known
 

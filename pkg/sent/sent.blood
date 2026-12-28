@@ -31,6 +31,8 @@ pub struct State {
     replied: Vec<Replied> = []
     /// The time in milliseconds. The program sets it.
     now: i64 = 0
+    /// Offset of the clock here from UTC in seconds.
+    zone: i64 = 0
 
     /// What the chat said last: it is connected, the AI is at work, who else is, and which helpers wait for a yes.
     ready: bool = false
@@ -93,13 +95,13 @@ pub struct State {
 }
 
 /// A reply by its id, the number of its line, the answer that this had before, and whether that was opened.
-struct Replied { id: str, number: u64, answer: str, opened: bool }
+struct Replied { id: str, number: u64, answer: str, opened: bool, request: Option<talk.Request>, last: Activity }
 
 /// A line as it stands in the menu, a task whose date has come, which has the key `task` and neither a number nor a word, a session by its
 /// id, or what does not work any more by the commit that did it, `broken`. `gone`: what was
 /// done with it, once something was. Then it keeps its place until the mouse leaves the menu.
 @derive(Eq)
-pub struct Row { number: u64 = 0, task: str = "", session: str = "", broken: str = "", words: str, part: str = "", word: Option<Word> = Option<Word>.None, say: str, gone: str = "" }
+pub struct Row { number: u64 = 0, task: str = "", session: str = "", broken: str = "", words: str, part: str = "", word: Option<Word> = Option<Word>.None, say: str, request: Option<talk.Request> = .None, gone: str = "" }
 
 /// The next move is the person's.
 fn Row.waits(r: Row) -> bool { match r.word { .Some(word) => word.waits(), .None => true } }
@@ -144,8 +146,8 @@ pub enum Out {
     Session { id: str }
 }
 
-/// What stands behind a line of a page. `number` is 0 when it was not sent. `loud`: the next move is the person's.
-pub struct Tail { words: str, say: str, loud: bool, number: u64 }
+/// What stands behind a line of a page. `number` is 0 when it was not sent. `hue`: the person's move in yellow, a request in the AI's colour, quiet otherwise.
+pub struct Tail { words: str, say: str, hue: Option<look.Hue>, number: u64 }
 
 priv const AWAY: str = "taken away"
 
@@ -233,8 +235,13 @@ pub fn State.give(mut s: State, day: str, words: str) -> u64 {
 /// The message with this line, or a reply to it, got an id and is on its way.
 pub fn State.told(mut s: State, number: u64, id: str) {
     let ix = s.at(number) ?? return
-    if s.lines[ix].messages.len() == 0 { s.lines[ix].messages.push(id.clone()); s.changed = true; return }
-    s.replied.push(Replied { id: id.clone(), number, answer: s.lines[ix].answer.clone(), opened: s.lines[ix].opened })
+    if s.lines[ix].messages.len() == 0 {
+        s.lines[ix].messages.push(id.clone())
+        s.worked(ix, s.now)
+        s.changed = true
+        return
+    }
+    s.replied.push(Replied { id: id.clone(), number, answer: s.lines[ix].answer.clone(), opened: s.lines[ix].opened, request: s.lines[ix].request.clone(), last: s.lines[ix].last.clone() })
     s.asked(number, id)
     s.show_rows()
 }
@@ -259,13 +266,15 @@ pub fn State.not_told(mut s: State, id: str) {
 priv fn State.take_reply(mut s: State, ix: u64, id: str) {
     let number = s.lines[ix].number
     let at = s.replied.find_index(|r| r.id == id) ?? return
-    let (answer, opened) = (s.replied[at].answer.clone(), s.replied[at].opened)
+    let old = s.replied[at].clone()
     s.replied.retain(|r| r.id != id)
     for later in at..s.replied.len() {
-        if s.replied[later].number == number { s.replied[later].answer = answer.clone(); s.replied[later].opened = opened; return }
+        if s.replied[later].number == number { s.replied[later] = Replied { id: s.replied[later].id.clone(), ..old.clone() }; return }
     }
-    s.lines[ix].answer = answer
-    s.lines[ix].opened = opened
+    s.lines[ix].answer = old.answer.clone()
+    s.lines[ix].opened = old.opened
+    s.lines[ix].request = old.request.clone()
+    s.lines[ix].last = old.last.clone()
 }
 
 /// opencode has a line after all: only its answer was lost.
@@ -280,12 +289,12 @@ fn State.find_missed(mut s: State, said: Vec<talk.Said>) {
 fn State.at(s: State, number: u64) -> Option<u64> { s.lines.find_index(|l| l.number == number) }
 
 /// The word of a line, when it can be seen now.
-fn State.sees(s: State, line: Line) -> bool { !line.away && (s.ready || !line.word.of_chat()) }
+fn State.sees(s: State, line: Line) -> bool { !line.away && (s.ready || !line.word.of_chat()) && !(s.gap && line.word == Word.Idle) }
 
 /// What stands behind the lines of the page of `day`.
 pub fn State.tails(s: State, day: str) -> Vec<Tail> {
-    let all = [Tail { words: l.words.clone(), say: l.say(), loud: l.word.waits() && s.in_menu(l), number: l.number } for l in s.lines if l.day == day && s.sees(l)]
-    for m in s.missed { if m.day == day && !s.is_seen(m.day, m.words) { all.push(Tail { words: m.words.clone(), say: "not sent", loud: true, number: 0 }) } }
+    let all = [Tail { words: l.words.clone(), say: l.say(), hue: if l.word == Word.Needs { .Some(.Accent) } else if l.word.waits() && s.in_menu(l) { .Some(.Yellow) } else { .None }, number: l.number } for l in s.lines if l.day == day && s.sees(l)]
+    for m in s.missed { if m.day == day && !s.is_seen(m.day, m.words) { all.push(Tail { words: m.words.clone(), say: "not sent", hue: .Some(.Yellow), number: 0 }) } }
     all
 }
 
@@ -310,7 +319,7 @@ pub fn State.fates(s: State) -> Vec<Fate> {
 }
 
 /// It is waiting for the person, or on its way. A tick ends a task, whatever git says; only what the AI is still at, or asks, stays.
-fn State.in_menu(s: State, l: Line) -> bool { s.sees(l) && l.word != Word.Landed && !(l.word == Word.Answered && l.opened) && (l.word == Word.Working || l.word == Word.Asks || !s.ended.contains(l.number)) }
+fn State.in_menu(s: State, l: Line) -> bool { s.sees(l) && l.word != Word.Landed && !(l.word == Word.Answered && l.opened) && (l.word == Word.Working || l.word == Word.Asks || l.word == Word.Needs || !s.ended.contains(l.number)) }
 
 /// The helper that waits for an answer about this line, or nothing.
 pub fn State.asker(s: State, line: Line) -> str {
@@ -329,7 +338,10 @@ pub fn State.sentences(s: State) -> Vec<(u64, str)> {
 /// Finds the word of every line again, after something is known that was not before.
 fn State.settle(mut s: State) {
     for ix in 0..s.lines.len() {
-        if s.ready && s.at_work(s.lines[ix]) { s.look_again(ix) }
+        if s.ready && !s.gap {
+            s.first_time(ix)
+            if s.at_work(s.lines[ix]) { s.look_again(ix) }
+        }
         if s.lines[ix].away || s.lines[ix].word == Word.Landed && s.lines[ix].looked == s.lines[ix].point() { continue }
         let word = s.word_of(s.lines[ix]) ?? continue
         if word == s.lines[ix].word { continue }
@@ -343,11 +355,17 @@ fn State.settle(mut s: State) {
 
 /// None when nobody can say yet: then the word stays as it was.
 priv fn State.word_of(s: State, line: Line) -> Option<Word> {
-    if !s.ready { return if line.answer == "" || line.looked != line.point() { .None } else { .Some(line.far()) } }
+    if !s.ready { return if line.request is .Some(_) { .Some(.Needs) } else if line.answer == "" || line.looked != line.point() { .None } else { .Some(line.far()) } }
     if s.gap { return .None }
     if s.asker(line) != "" { return .Some(.Asks) }
     if s.at_work(line) { return .Some(.Working) }
-    if line.answer == "" { return if s.busy || s.loose || line.goes_on() { .Some(.Working) } else if s.is_still() { .Some(.Silent) } else { .None } }
+    if line.request is .Some(_) { return .Some(.Needs) }
+    if line.answer == "" {
+        // An empty list can mean that the commits have not been checked yet.
+        if s.an_hour(line) && (line.orders.len() == 0 || line.looked == line.point()) && line.counted().len() == 0 { return .Some(.Idle) }
+        // Another helper can still wake the lead. It cannot keep this line busy for an hour.
+        return if s.busy || s.loose || line.goes_on() { .Some(.Working) } else if s.is_still() { .Some(.Silent) } else { .None }
+    }
     // Its commits are being looked for. When that is not possible, what is known counts, and it is tried again.
     if line.orders.len() > 0 && line.looked != line.point() && !s.unread.contains(line.number) { return .None }
     .Some(line.far())
@@ -408,5 +426,5 @@ fn State.show_rows(mut s: State) {
 priv fn row_of(l: Line, titles: std.Map<u64, str>) -> Row {
     let words = titles.lookup(l.number) ?? l.words.clone()
     let part = if words == l.words { "" } else { l.words.clone() }
-    Row { number: l.number, words, part, word: .Some(l.word), say: l.say() }
+    Row { number: l.number, words, part, word: .Some(l.word), say: l.say(), request: if l.word == Word.Needs { l.request.clone() } else { .None } }
 }
