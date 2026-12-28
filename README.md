@@ -171,7 +171,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   projects. An open file names what it uses and what uses it; a click leads there. It is read from the text, so a missing line
   proves nothing: addresses from generated interfaces (OpenAPI), or that the server hands out while it runs, are not seen. And
   where two servers have the same addresses, a line can lead to the wrong one.
-- **Projects in WSL**: type `~/work` or `\\wsl.localhost\Ubuntu\home\ana\work` in Settings. The program stays in Windows and
+- **Projects in WSL**: "Choose in Ubuntu" in Settings opens the folder window of Windows in your home folder there. Typing `~/work` or
+  `\\wsl.localhost\Ubuntu\home\ana\work` does the same. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
   on "Connect opencode". The main AI may write tasks, wiki pages, the map and themes, never the page of a day. It gets
