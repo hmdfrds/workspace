@@ -41,8 +41,8 @@ Measured on 2026-12-29 in a release build, with the words in every line, which i
 | the same with the bar (`typing_searched`) | 11.9 ms | 15.2 ms |
 | 1,000 days of 20 lines, a letter on the day, without the bar (`blood bench -k bench_days pkg/today`) | 0.3 ms | 0.3 ms |
 | the same with the bar | 0.4 ms | 0.4 ms |
-| 1,000 days, a letter in the bar | 24.5 ms | 24.7 ms |
+| 1,000 days, a letter in the bar | 14 to 25 ms | 18 to 28 ms |
 
 At first a letter on the day took 14.4 ms with the bar, because all days were searched for every picture. Now each day keeps its number beside its text (`Day.found`): a changed text is a new `Day`, so the number cannot be out of date.
 
-A letter in the bar has to search all days once. That is one picture late after 1,000 full days, and by calculation 2.5 ms after 100. It is left so.
+A letter in the bar has to search all days once. Three runs on a computer that was used for other things too differ by almost half. At worst that is one picture late after 1,000 full days, and by calculation 2.5 ms after 100. It is left so.
