@@ -23,7 +23,7 @@ flowchart LR
 `tasks`, `tasks due` and `about Map/PROJECT/PATH`, as at the [door](architecture.md). They only ask: a page that is looked at changes nothing.
 
 - **An answer is never written into the page.** So it cannot go stale there, and the history has no change that nobody made.
-- **Tasks** are said anew when a file changed. **A place in the code** is asked again 30 seconds after its last answer, one at a time, and only while the page is open.
+- **Tasks** are said anew when a file changed. **A place in the code** is asked again 30 seconds after its last answer, one at a time, and only while the page is open. While you work in another program it is 5 minutes, and at once when you come back.
 - An answer has 40 lines at most, and says how many more there are.
 - With the caret in the block you see the question, as with a table. A question that the program does not know says so, with the ones it knows.
 - When an answer above the line you read gets longer, that line stays where it is (`pkg/editor/still.blood`).
