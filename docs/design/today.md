@@ -143,7 +143,7 @@ Ctrl+Enter: behind the line stands "not sent", and the chat says why, as it does
 
 ### Sizes that carry the idea
 
-- **The menu keeps 208 points.** A sentence gets two lines of 160 points, then "…". Drawn at real size: six rows, the grey line and five tags end at 788 of 900 points; "Settings" stands at 868 [own run]. That is why the limit is six.
+- **The menu keeps 208 points**, or is folded to a strip of icons ([menu.md](menu.md)). A sentence gets two lines of 160 points, then "…". Drawn at real size: six rows, the grey line and five tags end at 788 of 900 points; "Settings" stands at 868 [own run]. That is why the limit is six.
 - **The word stands 12 points behind the end of the line**, exactly where "in Tasks" stands today (`pkg/editor/editor.blood:209`, `box_words`). No new column.
 - **Your move is bright, the rest is grey**, on the page as well.
 

@@ -31,8 +31,10 @@ pub enum Stroke {
 }
 
 pub enum Msg {
-    /// Something was done while the page was scrolled to `top`.
-    Page { top: f32, stroke: Stroke }
+    /// Something was done while the page was scrolled to `top` and its lines were `wide`.
+    Page { top: f32, wide: f32 = 0.0, stroke: Stroke }
+    /// The mouse is at the scroll bar. `to`: it wants the page, whose lines are `wide`, to be scrolled that far.
+    Bar { grip: look.Grip, to: Option<f32>, wide: f32 }
     /// The keyboard came here, or left.
     Keys(bool)
     /// A click on a link or a tag. `address` is what stands in the text.
@@ -58,7 +60,7 @@ pub enum Msg {
     Place { address: str, at: ui.Rect }
     /// Something was done with the search (find.blood) while the page was scrolled to `top`. `at`: the key that `draw` was given, below which the parts lie that
     /// take the keys.
-    Find { at: ui.Id, top: f32, seek: Seek }
+    Find { at: ui.Id, top: f32, wide: f32 = 0.0, seek: Seek }
 }
 
 /// What only the place around can do. `address` is a web address or a path from the folder of the workspace.
@@ -85,8 +87,11 @@ pub struct State {
     page: markdown.Page = markdown.Page {}
     /// The folder the page lies in, for the links and pictures on it: "Wiki/ui".
     dir: str = ""
-    /// How much of the page is scrolled away above the window.
+    /// How much of the page is scrolled away above the window, and how wide its lines were then: in wider lines the same words stand higher
+    /// (still.blood). 0: nothing was done here yet.
     top: f32 = 0.0
+    wide: f32 = 0.0
+    grip: look.Grip = look.Grip.Away
     /// The caret has to be in sight: after everything but scrolling and the mouse. If a click moved the page, the second one
     /// would hit other words.
     follow: bool = true
@@ -126,14 +131,16 @@ pub fn State.of(dir: str, move text: str) -> State { State { page: markdown.Page
 /// `cmds`: those of the place around, for the keys go from the page to the bar of the search and back.
 pub fn State.on<M>(mut s: State, move msg: Msg, mut cmds: ui.Cmds<M>) -> Option<Out> {
     match move msg {
-        .Page { top, stroke } => {
+        .Page { top, wide, stroke } => {
             s.before = .None
+            s.wide = wide
             s.seek = .None
             // Cutting takes the words away, so they are kept first.
             let out: Option<Out> = match stroke { .Copy => .Some(.Copy { text: s.page.taken() }), .Cut => .Some(.Copy { text: s.page.taken() }), .Paste => .Some(.Paste), _ => .None }
             s.stroke(stroke, top)
             if out is .Some(.Copy { text }) && text == "" { .None } else { out }
         }
+        .Bar { grip, to, wide } => { s.grip = grip; if to is .Some(top) { return s.on(.Page { top, wide, stroke: .Scroll }, mut cmds) }; .None }
         .Keys(here) => { s.keys = here; if !here { s.rest() }; .None }
         .Link { address } => .Some(.Link { address: markdown.from_folder(s.dir, address) })
         .Tag { name } => .Some(.Tag { name })
@@ -148,8 +155,9 @@ pub fn State.on<M>(mut s: State, move msg: Msg, mut cmds: ui.Cmds<M>) -> Option<
         .Close => .None
         .Foot { asked, at } => .Some(.Foot { asked, at })
         .Place { address, at } => .Some(.Place { address, at })
-        .Find { at, top, seek } => {
+        .Find { at, top, wide, seek } => {
             s.before = .None
+            s.wide = wide
             s.seek = .None
             s.look_for(seek, top)
             match seek {
@@ -266,7 +274,9 @@ pub fn State.lay<M>(w: State, mut v: ui.View<M>, wide: f32, album: Album, max_ro
 }
 
 /// What a key or the mouse means on a page that was drawn by `show`. `top`: how far it begins above the window, which is `tall`.
-pub fn State.hears(w: State, s: Sheet, top: f32, tall: f32, move e: ui.InputEvent) -> ui.Reply<Msg> { answer(w, s, s.row_of(w.page.caret), top, tall, s.wide, move e) }
+pub fn State.hears(w: State, s: Sheet, top: f32, tall: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match answer(w, s, s.row_of(w.page.caret), top, tall, s.wide, move e) { .Send(.Page { top, stroke, .. }) => .Send(.Page { top, wide: s.wide, stroke }), other => other }
+}
 
 /// The place in the text that is nearest to this point of the page.
 pub fn State.spot(w: State, s: Sheet, x: f32, y: f32) -> u64 { spot(w.page, s, x, y) }
@@ -279,7 +289,7 @@ pub fn State.goal_x(w: State, s: Sheet) -> f32 {
 
 priv fn sheet(mut v: ui.View<Msg>, w: State, room: f32, wide: f32, move around: Around, album: Album) needs { look.Theme } {
     let tall = std.num.max(room - w.over(), 24.0)
-    let reflow = w.previous_reading() is .Some(_)
+    let reflow = w.previous_reading() is .Some(_) || w.turned(wide)
     let sheet = w.lay(mut v, wide, album, if reflow { 0 } else { 9 }, look.reading())
     let at = sheet.row_of(w.page.caret)
     let top = seen(sheet, w, at, w.still(mut v, sheet, tall, wide, album), tall)
@@ -290,19 +300,25 @@ priv fn sheet(mut v: ui.View<Msg>, w: State, room: f32, wide: f32, move around: 
         sheet.prepare_stops(mut v, w.page.text, w.page.caret, w.page.anchor, 9, visible)
     }
     if !w.field { finder(mut v, w, top, sheet.here, sheet.found.len(), wide, |move m: Msg| -> Msg { move m }) }
-    v.col("rows", ui.Box { h: .Fixed(tall), align: .Center }) { mut v =>
+    // The page itself ends lower than its last line.
+    let bar = look.Bar { far: top, high: if sheet.high > tall || top > 0.0 { w.whole(sheet, tall) } else { 0.0 }, tall }
+    v.row("rows", ui.Box { h: .Fixed(tall) }) { mut v =>
+        v.space()
         v.list("in", ui.Box { w: .Fixed(wide), h: .Fill }, ui.ListAt { first, end, anchor: first, top: sheet.rows[first].y - top, sticky: .None, count: sheet.rows.len() }) { mut v =>
             for ix in first..end { row(mut v, w, sheet, ix, at, top, around, album) }
         }
+        v.row("side", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => look.bar(mut v, "bar", bar, w.grip) }
     }
-    v.on_input() { move e => answer(w, sheet, at, top, tall, wide, move e) }
+    v.on_input() { move e => if bar.hear(w.grip, e) is .Some(held) { .Send(.Bar { grip: held.0, to: held.1, wide }) } else { w.hears(sheet, top, tall, move e) } }
     look.writes(mut v)
 }
 
+/// How high everything is that can be scrolled: a page until its last line stands in the middle. The field of the chat ends with its text.
+priv fn State.whole(w: State, s: Sheet, tall: f32) -> f32 { s.high + (if w.field { 0.0 } else { tall / 2.0 }) }
+
 /// How far the page is scrolled, when that was `was`, the caret was brought into sight and the ends of the page were respected.
 fn seen(s: Sheet, w: State, at: u64, was: f32, tall: f32) -> f32 {
-    // A page can be scrolled until its last line stands in the middle. The field of the chat ends with its text.
-    let most = std.num.max(s.high + (if w.field { 0.0 } else { tall / 2.0 }) - tall, 0.0)
+    let most = std.num.max(w.whole(s, tall) - tall, 0.0)
     let r = s.rows[at]
     let top = was
     if w.seek is .Some(place) {
@@ -377,7 +393,7 @@ priv fn pressed(w: State, s: Sheet, at: u64, top: f32, tall: f32, key: ui.KeyIn,
         .Escape => {
             if s.lit != "" { return .Send(.Board { path: s.lit.clone(), m: .Leave }) }
             // The page has the keys and keeps them.
-            if w.find is .Some(_) { return .Send(.Find { at: ui.Id.none(), top, seek: .Close }) }
+            if w.find is .Some(_) { return .Send(.Find { at: ui.Id.none(), top, wide: s.wide, seek: .Close }) }
         }
         .Up => return rise(w, s, at, top, here - 1, mods.shift)
         .Down => return rise(w, s, at, top, here + 1, mods.shift)
