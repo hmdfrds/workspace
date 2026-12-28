@@ -500,6 +500,7 @@ Colours in code: TypeScript, JSON, Shell and SQL from Blood (`blood/syntax/READM
 | "Ask the AI" on a chosen box | "About: Login, Cards" above the chat field, with the caret in it |
 | Esc | closes the difference, the code or the picture over the page, else puts the light out. One thing at a time |
 | arrows Up and Down | go through a diagram as through one line |
+| Ctrl+F | searches the open page ([find-in-page.md](find-in-page.md)) |
 | Ctrl+N, Ctrl+L, Ctrl+Z, Ctrl+V | new page, box, undo, picture, as now |
 
 Not there: typing on a lit box does not jump to the chat. "A click never moves the caret into the chat; only "Reply" does" (`today.md`, section 5). "Ask the AI" is that Reply.
