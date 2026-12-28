@@ -223,6 +223,12 @@ The program saves the time separately from the date of the current label. An old
 - A box is a task: it stands in Tasks until it is ticked, here or there ([tasks.md](tasks.md)). "Make a page" behind it, where "Add to Tasks" stood, gives it a page of its own.
 - When the task has several pages, **3 not there yet** opens the parts still missing. Ctrl+Enter opens the same list so you can choose one. A part without a current result from git says **not checked** ([Tasks](tasks.md), #133).
 
+### A picture of the result ([#122](https://github.com/hmdfrds/workspace/issues/122))
+
+Open the line, then **See result · taken by the AI** in its answer. The computer opens the local PNG. It shows one checked moment. A change made later needs a fresh picture. When the helper cannot get a safe, checked picture the answer stands on its own.
+
+[Ten requests on Workspace](https://github.com/hmdfrds/workspace-evidence/blob/d2646327254e935fc0c124d1832e3be5d22f0bcc/docs/design/trials/122-result-picture/README.md) gave ten first pictures with the intended state. Saving took 35 ms at the median. The trial chose the views in advance. The person judging an answer needs to see what the helper chose, so the link stays with that answer. The page gets no extra sign.
+
 ## 5. Keys and clicks
 
 | | |
@@ -309,6 +315,9 @@ A message that ends with `(line 47)` is a line the person gave you from their pa
    If only the person can take the next step, give the line its own paragraph, for example `47: Needs you — Log in to the server`. If you set it aside yourself, use `47: Put off — Waiting for local test results`. Use the actual number and a plain reason in six words at most. One line, no link, code or secret. Neither form replaces a permission request.
 3. Before that answer, hold the commits against the words of the line and of every later message with its number. What is missing is finished first, or it is the first thing you say. Then say what you decided yourself. Three sentences at most.
 4. The number stays in this chat. It is never in a branch name, a commit, a file or a pull request.
+5. `The page: Tasks/20261224-163012.md` below the line: read that page first, with its pictures. All of it belongs to the wish. A helper cannot see it: tell it what the page says, and the full paths of the pictures.
+6. For a visible change, ask the helper testing it for one picture. Give it the full path to an unused name under `Pictures/` in this workspace. Use only a separate test window with made-up data. Never capture the desktop, private data or secrets. Never upload the picture.
+   Have the helper check the exact checkout, the running build and the state this line asked for before saving a fresh PNG. A branch name alone is not enough. Check again after any change. Look at the picture. Only if it passes those checks, put a link on the next line of the numbered answer, for example `[See result · taken by the AI](Pictures/export-7fa31b2-example.png)`. Otherwise leave it out without comment.
 ```
 
 Rule 1 of "How work goes" (`app/assistant.blood:124`) becomes:
