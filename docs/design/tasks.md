@@ -38,6 +38,7 @@ It does not claim that something without a date comes back by itself, nor that a
 - A card is at least 264 points wide and at most four stand side by side [choice]: 2 in a window of 1280, 3 at 1440 and 1600, 4 at 1920.
 - Rows with one upper edge. The order is read like text, and the arrow keys mean what one sees.
 - Title at most three lines, title and first line together at most four, the first picture of the page at most 150 high [choice].
+- On a blocked task the reason takes the place of that first line. The card grows until the whole reason fits. Block and Go on stand beside the title so the date, tags and Reply have their usual space below.
 - A card with a day is a box on that day. A card without one has a page of its own.
 - Newest day first. On one day the pages stand before the boxes, and the boxes stand as on their page.
 - What was ticked, deleted or given to the AI stays grey in its place until one leaves Tasks, the first two with "Undo". So nothing moves under the mouse.
@@ -71,7 +72,7 @@ The reader checks a failed file again even if its timestamp stayed the same. A p
 - It has a row of its own there, above the other rows, the oldest date first. A click opens it where it stands. With the mouse on it there is a box to tick, and `x`, which takes the date out of the line.
 - As long as the menu shows it, it is no card. After `x` it is one again.
 - The word is "for 25 December", also when that day is over. No "late", no red, no count.
-- A task whose date has not come stands last among the cards, the nearest date first.
+- Tasks that can go ahead stand first, then those with a reason to wait. Within each group the undated tasks come before the future ones, the nearest date first.
 
 **A page made from a box** (#133). The day and the original words still lead to it after a change of title. The same words on a different day start a different task. The menu shows the original request when work begins. A different page title has its own line below it. Reply stays with that page.
 
@@ -86,6 +87,25 @@ The reader checks a failed file again even if its timestamp stayed the same. A p
 A date can change without breaking the link. A date typed behind a linked box brings back its first page, and `x` takes the date from both. When the date is the only word, it identifies the box.
 
 Two equal boxes on one day are one card, and the first open one is ticked.
+
+### When you have to wait
+
+[Why a separate field](https://github.com/hmdfrds/workspace-evidence/blob/b730d5ee0c3c2da83caad86f8f470cdf9219341b/docs/design/rounds/tasks/552-blocked.md) · [Try it in a note](https://github.com/hmdfrds/workspace-evidence/tree/b730d5ee0c3c2da83caad86f8f470cdf9219341b/docs/design/trials/552-blocked)
+
+Press **Block** on an open card. Type one line and press Enter. **Esc** leaves it alone. The card says **Blocked · Waiting for test data**. Click the reason to edit it. **Go on** removes it. You can also type the field in a box or in the first line of a task page.
+
+```md
+- [ ] Check the table #orders @blocked(Waiting for test data) @friday
+```
+
+A reason is the whole mark. There is no second switch to keep in step. A tag such as `#blocked` is an ordinary tag. A date in the reason is just a word. The Friday outside it still brings this task back. Ticking hides the reason. Taking the tick away brings it back.
+
+- Leave a space on either side, or end the line there. Parentheses can be nested. Write `\)` for a lone closing parenthesis, `\(` for a lone opening one and `\\` for a backslash. The card writes those signs for you. Keep passwords in Secrets.
+- Code, links and words under the title cannot block the task. A blank or unfinished field, two fields on one line or a field with no task name needs a correction on the page. Go on cannot guess which words to erase.
+- A new reason goes on the page title when the task has a page. Otherwise it goes on its box. **Make a page** leaves the original reason in its box. A task with reasons in more than one place shows each with its source. Go on changes just that source. The first part of a split request keeps the reason of the original box.
+- Each click checks the page, box and task again before writing. A newer title or a box that belongs to another task now needs a fresh click. A refused save leaves the draft in the field. **Undo** on the board restores the previous spelling.
+
+[The comparison and typing trial](https://github.com/hmdfrds/workspace-evidence/blob/b730d5ee0c3c2da83caad86f8f470cdf9219341b/docs/design/rounds/tasks/552-blocked.md) led to [#552](https://github.com/hmdfrds/workspace/issues/552). The reader and edit are in `pkg/markdown/blocked.blood`. The board finds the sources in `pkg/tasks/blocked.blood`. The owner of each page saves it and keeps its undo history.
 
 ## 4. Dates
 
@@ -106,6 +126,8 @@ Two equal boxes on one day are one card, and the first open one is ticked.
 | arrow keys, Home, End, Page up, Page down | between the cards; from the first row up to the line on top |
 | Enter on a card | opens it: the page of the task, or the day with the caret at the end of the line |
 | Space on a card | ticks it, or takes the tick away |
+| B on a card | write or edit the reason. Enter saves and Esc cancels |
+| Ctrl+Z on the cards | undo the last change of reason |
 | Delete on a card | a file goes to `Tasks/Deleted`. Of a box only the box goes, the words stay |
 | Esc | from the page of a task to its card, from the parts to all tasks, from the cards to the line on top |
 | Ctrl+Enter on a card or on the page of a task, or a click on the arrow of the card | gives it to the AI. What it has already gets a reply |
@@ -119,6 +141,7 @@ Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/
 | open boxes of all days | the files `Today/*.md`; the page on the screen comes from memory, for it is newer |
 | tasks with a page | the files `Tasks/*.md` |
 | done | `- [x]` on the day; `done: yes` in the head of a file, `done: yes (AI)` when the AI ticked it |
+| reason for waiting | `@blocked(reason)` on the open box or task title |
 | when written | the date of the page, the name of the file |
 | the word (with the AI, not pushed, in develop …) | `sent`, from the chat and git ([today.md](today.md), section 6) |
 

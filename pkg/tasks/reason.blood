@@ -1,0 +1,112 @@
+/// An edit on a card. The owner of the file changes its page and Undo history only after the save succeeds.
+/// The window passes a change on a day to Today. Tests in blocked_tests.blood and app/blocked_tests.blood.
+namespace tasks
+
+pub struct Writing { target: Target, words: str }
+pub struct Putting { target: Target, edit: markdown.ReasonEdit, undo: bool = false }
+
+priv const CHANGED: str = "This task changed. Check its reason again."
+
+/// A task that moved while its reason was open must not leave an invisible input on the board.
+fn State.check_reason(mut s: State) {
+    if s.changing is .None && s.reason is .Some(r) && !s.current(r.target) {
+        s.reason = .None
+        s.said.trouble = CHANGED.clone()
+    }
+}
+
+fn State.begin_reason(mut s: State, target: Target, field: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.changing is .Some(_) || s.reason is .Some(_) { return }
+    if !s.current(target) { s.said.trouble = CHANGED.clone(); return }
+    s.at = target.key.clone()
+    s.reason = .Some(Writing { target: target.clone(), words: target.source.words.clone() })
+    if field != ui.Id.none() { cmds.focus(field) }
+}
+
+fn State.save_reason(mut s: State, target: Target, words: str, mut cmds: ui.Cmds<Msg>) {
+    if s.changing is .Some(_) { return }
+    if !s.current(target) { s.said.trouble = CHANGED.clone(); return }
+    if words != "" && words == target.source.words.trim() {
+        s.reason = .None
+        cmds.focus(s.list_id())
+        return
+    }
+    let edit = markdown.reason_edit(target.source.line, words) ?? {
+        s.said.trouble = "Use one line for the reason. Keep passwords in Secrets."
+        return
+    }
+    s.at = target.key.clone()
+    s.changing = .Some(Putting { target: target.clone(), edit })
+    cmds.focus(s.list_id())
+}
+
+/// Undo may need a box that now has no reason of its own, even when its task still has another one.
+priv fn State.can_restore(s: State, target: Target) -> bool {
+    let b = target.source
+    if !s.cards.any(|c| c.key == target.key && c.now == Now.Open) { return false }
+    if b.day == "" { return s.task_at(target.key) is .Some(ix) && s.tasks[ix].line() == b.line }
+    let at = 0u64
+    for x in s.boxes {
+        if x.day != b.day { continue }
+        if at == b.at {
+            return x.line == b.line && s.homes.box_key(b.day, x.line) == target.key
+        }
+        at += 1
+    }
+    false
+}
+
+/// Look for a nearer page too. A box can have changed owners while its own text stayed byte for byte the same.
+pub fn State.apply_reason(mut s: State) -> Option<Putting> needs { std.sys.Fs } {
+    let plan = s.changing ?? return .None
+    let seen = files.changed("${s.folder}/Tasks", [x.clone() for x in s.stamps if x.name != plan.target.key])
+    s.learn(seen)
+    s.writes += 1
+    if seen.wrong || seen.bad.len() > 0 { s.reason_saved(s.unread.trouble); return .None }
+    if !(if plan.undo { s.can_restore(plan.target) } else { s.current(plan.target) }) {
+        s.reason_saved(CHANGED)
+        return .None
+    }
+    if plan.target.source.day != "" { return .Some(plan.clone()) }
+    let why = s.on_title(plan)
+    s.reason_saved(why)
+    .None
+}
+
+priv fn State.on_title(mut s: State, plan: Putting) -> str needs { std.sys.Fs } {
+    let file = plan.target.key
+    let ix = s.task_at(file) ?? return CHANGED.clone()
+    let next = s.tasks[ix].clone()
+    if next.unsaved || s.halfway(file) { return "Save the task first. Its reason is unchanged." }
+    let page = if s.opened == file { s.page.page.clone() } else { s.left.take(file, next.text) }
+    if !page.apply_reason(plan.edit, .None) { return CHANGED.clone() }
+    next.text = page.text.clone()
+    let now = try { keep_task(s.folder, next, mut s.acts)? } catch {
+        std.sys.IoError { path, .. } => return "This reason could not be saved: ${path}"
+    }
+    s.tasks[ix] = next
+    if s.opened == file { s.page.page = page.clone() } else { s.left.put(file, page) }
+    s.wrote(ix, now)
+    ""
+}
+
+/// Keep the draft if the disk refused the write. A successful change can be taken back exactly once.
+pub fn State.reason_saved(mut s: State, why: str) {
+    let plan = std.mem.replace(mut s.changing, .None) ?? return
+    if why != "" {
+        s.said.trouble = why.clone()
+        if !s.current(plan.target) { s.reason = .None }
+        if plan.undo && !s.can_restore(plan.target) { s.last_reason = .None }
+        return
+    }
+    s.reason = .None
+    s.said.trouble = s.stuck.say()
+    s.kept.retain(|k| k.card.key != plan.target.key)
+    if plan.undo { s.last_reason = .None } else {
+        let back = plan.edit.back()
+        let words = if markdown.reason_in(back.line) is .Some(r) { r.words.clone() } else { "" }
+        let source = Block { line: back.line.clone(), words, ..plan.target.source.clone() }
+        s.last_reason = .Some(Putting { target: Target { key: plan.target.key.clone(), source }, edit: back, undo: true })
+    }
+    s.arrange()
+}
