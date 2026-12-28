@@ -1,0 +1,116 @@
+/// Which UI still has a field that a commit took out of Java, with a real git (issue #103).
+namespace calls
+
+const ORDER: str = "@Data\npublic class OrderDTO {\n  private int id;\n  private String name;\n  private String city;\n  private int total;\n}"
+const SCREEN: str = "export interface Order {\n  id: number;\n  name: string;\n  total?: number;\n}"
+const SHORTER: str = "@Data\npublic class OrderDTO {\n  private int id;\n  private String name;\n  private String city;\n}"
+
+/// What is said of the commit `sha` in `shop`. `missing`: beside a project that is not there.
+fn told_of(t: trial.Trial, sha: str, files: Vec<str>, missing: bool = false) -> str needs { std.sys.Process } {
+    let projects = [repo.Project { name: n.clone(), path: "${t.folder}/${n}", store: n.clone(), dir: "" } for n in ["none", "shop", "ui"] if n != "none" || missing]
+    let found = callers(repo.Callers { projects, path: "${t.folder}/shop", sha: sha.clone(), files: files.clone(), calls: false, fields: true }, t.env, || true).fields
+    std.text.join(["${f.file}: ${f.words}" for f in found if f.words.replace("src/", "").replace("web/", "") == f.short], " | ")
+}
+
+fn shop_and_ui(folder: str) -> trial.Trial needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let t = trial.at(folder, git.env_of(std.sys.Env.vars_bytes()))?
+    t.start("shop")?
+    t.start("ui")?
+    let _ = t.commit("ui", SCREEN, "src/order.model.ts")?
+    let _ = t.commit("shop", ORDER, "OrderDTO.java")?
+    t
+}
+
+const SAID: str = "OrderDTO.java: OrderDTO no longer has total, but src/order.model.ts in ui still does"
+
+test "a field that a UI still has is told, until one of the two sides is mended" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = shop_and_ui(dir.path())?
+        let gone = t.commit("shop", SHORTER, "OrderDTO.java")?
+        std.test.assert_eq_str("gone", told_of(t, gone, ["OrderDTO.java"]), SAID)
+        // A project that is not there hides nothing.
+        std.test.assert_eq_str("with none", told_of(t, gone, ["OrderDTO.java"], true), SAID)
+        // Nobody asked for it, or nobody waits any more.
+        let job = repo.Callers { projects: [repo.Project { name: "ui", path: "${t.folder}/ui", store: "ui", dir: "" }], path: "${t.folder}/shop", sha: gone.clone(), files: ["OrderDTO.java"], calls: false }
+        assert callers(job, t.env, || true).fields.len() == 0
+        job.fields = true
+        assert callers(job, t.env, || true).fields.len() == 1 && callers(job, t.env, || false).fields.len() == 0
+        // The server has it again, later and in a file that this commit did not touch.
+        let _ = t.commit("shop", "public record OrderInfo(int id, int total) {}", "OrderInfo.java")?
+        std.test.assert_eq_str("another type for it", told_of(t, gone, ["OrderDTO.java"]), "")
+        let _ = t.commit("shop", "nothing", "OrderInfo.java")?
+        std.test.assert_eq_str("away again", told_of(t, gone, ["OrderDTO.java"]), SAID)
+        let _ = t.commit("ui", SCREEN.replace("  total?: number;\n", ""), "src/order.model.ts")?
+        std.test.assert_eq_str("the UI has it no more", told_of(t, gone, ["OrderDTO.java"]), "")
+    }
+}
+
+test "a field that moved into a type above counts as there, at any height" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = shop_and_ui(dir.path())?
+        t.write("shop/Base.java", "@Getter\nclass Base extends Sum<Order> { int a; }")?
+        t.write("shop/Sum.java", "class Sum<T> { public int getTotal() { return 1; } }")?
+        let up = t.commit("shop", SHORTER.replace("OrderDTO {", "OrderDTO extends Base {"), "OrderDTO.java")?
+        std.test.assert_eq_str("two above", told_of(t, up, ["OrderDTO.java", "Base.java", "Sum.java"]), "")
+        let _ = t.commit("shop", "class Sum<T> { }", "Sum.java")?
+        std.test.assert_eq_str("gone there", told_of(t, up, ["OrderDTO.java", "Base.java", "Sum.java"]), SAID)
+    }
+}
+
+test "a type of the UI that only has the same name says nothing, and every one that is alike is counted" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = shop_and_ui(dir.path())?
+        // The UI in the same project counts too, a test of it does not.
+        t.write("shop/web/order.ts", "export class IOrder {\n  constructor(public id: number, public name: string, public total: number) {}\n}")?
+        t.write("shop/web/order.spec.ts", SCREEN)?
+        t.write("shop/web/place.ts", "export interface OrderView { id: number; width: number; total: number }")?
+        let gone = t.commit("shop", SHORTER, "OrderDTO.java")?
+        std.test.assert_eq_str("both", told_of(t, gone, ["OrderDTO.java"]), "OrderDTO.java: OrderDTO no longer has total, but web/order.ts in shop and 1 more file still do")
+        // Without its type nobody can say what the UI asks now.
+        let _ = t.run("shop", ["rm", "-q", "OrderDTO.java"])
+        let _ = t.commit("shop", "x", "read.md")?
+        std.test.assert_eq_str("type away", told_of(t, gone, ["OrderDTO.java"]), "")
+    }
+}
+
+test "a commit that only stands on another branch counts as that branch has it" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = shop_and_ui(dir.path())?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "later"])
+        t.write("shop/web/order.ts", SCREEN)?
+        let gone = t.commit("shop", SHORTER, "OrderDTO.java")?
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        // On `main` the type still has it, and its own UI is not there.
+        std.test.assert_eq_str("on a branch", told_of(t, gone, ["OrderDTO.java"]), "OrderDTO.java: OrderDTO no longer has total, but web/order.ts in shop and 1 more file still do")
+    }
+}
+
+/// Writes into the file WORKSPACE_GONE_TO what is said of each commit in the file WORKSPACE_GONE_AT, for the project in WORKSPACE_GONE: against its UI as it
+/// is now, and with "before" as it was right before the commit.
+test "live: which UI still has what a commit took out of Java" {
+    provide { std.sys.Host } {
+        let path = std.sys.Env.var("WORKSPACE_GONE") ?? ""
+        if path == "" { return }
+        let env = git.env_of(std.sys.Env.vars_bytes())
+        let lines: Vec<str> = []
+        for sha in std.text.split_whitespace(std.sys.Fs.read_text(std.sys.Env.var("WORKSPACE_GONE_AT") ?? "")?) {
+            let from = std.sys.Clock.now()
+            let now = callers(repo.Callers { projects: [repo.Project { name: "own", path: path.clone(), store: "own", dir: "" }], path: path.clone(), sha: sha.clone(), calls: false, fields: true }, env, || true)
+            lines.push("# ${sha} ${(std.sys.Clock.now() - from) / 1_000_000} ms")
+            for f in now.fields { lines.push("now\t${sha}\t${f.words}") }
+            // With a base the commit counts as it says itself, and the same folder by another path counts as it was before.
+            let early = "${path}/."
+            let then = callers(repo.Callers { projects: [repo.Project { name: "own", path: early.clone(), store: "own", dir: "" }], path: path.clone(), sha: sha.clone(), base: "-", at: [(early, "${sha}^1")], calls: false, fields: true }, env, || true)
+            for f in then.fields { lines.push("before\t${sha}\t${f.words}") }
+        }
+        std.sys.Fs.write(std.sys.Env.var("WORKSPACE_GONE_TO") ?? "fields.txt", std.bytes.of_str("${std.text.join(lines, "\n")}\n"))?
+    }
+}
