@@ -15,7 +15,7 @@ Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), wit
 | **7 Chat and Agents** | The one conversation with the AI and its helpers, and a page for sessions of your own (#96). |
 | **8 Tools of work** | Jira, Bitbucket, Jenkins, plugins, and the AI at the controls of the whole program. |
 | **Look and themes** | Text sizes, spacing and the themes, beside the other steps (#243). |
-| **9 Last** | Security, hardening, builds by a server, other systems, and what is needed before others use it. Last, as Firda decided on 2026-12-24. |
+| **9 Last** | Security, hardening, other systems, and what is needed before others use it. Last, as Firda decided on 2026-12-24. |
 
 For each module many agents first look for the best idea there is, for up to ten rounds; then it is shown, and what Firda accepts is built at once ("after we get the accepted upgrade for the module. straight away implement it", 2026-12-25). The order is a plan, not a promise. If something from a later step turns out to be missed every day, it moves up.
 
