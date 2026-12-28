@@ -32,6 +32,38 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 Refused: *going to the page and back again.* Leaving a page finishes what is written on it (a half typed `@friday` becomes a date, a password is
 sealed) and marks changes as seen, and each page would have to put all of that back.
 
+## The door
+
+`ws.exe` stands beside the program. It hands its words to the open window and prints the answer, from cmd, PowerShell and a Linux in Windows (WSL):
+
+```mermaid
+sequenceDiagram
+    participant T as ws.exe (terminal, AI)
+    participant W as the open window
+    participant D as the files
+    T->>W: tasks tick Tasks/20261224-163012.md
+    Note over W: looks at the door once per turn, every 16 ms
+    W->>D: between two pictures
+    D-->>W: written
+    W-->>T: 0 Done.
+```
+
+| Word | Answer |
+|---|---|
+| `ws tasks`, `ws tasks due` | the open tasks, each with its address |
+| `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
+| `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds |
+| `ws help` | the words. They stand in the window (`app/asked.blood`), so `ws.exe` is never too old for it |
+
+It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at once, and nothing was said. 3: it was said and no answer came within 30 seconds, so nobody knows.
+
+- **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
+  `open.lock`, the file that the window holds as long as it runs.
+- **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
+- An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
+- Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
+- Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
+
 ## What a new page costs
 
 Counted on 29 December 2026 with a page made for it and thrown away (a number and a button): its own folder, and 20 lines in five files of the program:
@@ -48,8 +80,9 @@ Everything the program offers, through the same three doors, and it stands in th
 | Step | What | State |
 |---|---|---|
 | 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
-| | Show and back (`app/shown.blood`). Nothing asks for it yet: the door for the AI is step 3 | built |
+| | Show and back (`app/shown.blood`) | built |
 | 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
-| 3 | "What came in, and why" (#202), "who calls this"; the narrow tool of the leading AI (#516); `ws.exe` for a terminal | |
+| 3 | The door and `ws.exe` for a terminal: tasks and show (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
+| | "What came in, and why" (#202), "who calls this"; the narrow tool of the leading AI (#516) | |
 | 4 | Pages that the AI makes: text, values and known buttons, then scripts of their own on Windows and Linux | |
 | 5 | The other areas, one at a time, what is really used first | |

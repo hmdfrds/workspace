@@ -1,0 +1,110 @@
+/// Somebody who is not at the window asks, shows and changes something (#528, step 3).
+namespace workspace
+
+const FIRST: str = "Tasks/20240101-090000.md"
+const SECOND: str = "Tasks/20240901-090000.md"
+
+/// What the person has in hand: the place, the control with the keys and where it stands, every caret and scroll, and what is being typed.
+fn hands(d: desk.Desk<State, Msg>) -> str {
+    let id = d.scene.focused()
+    let at = d.at(id)
+    "${d.s.address_here()} | ${id.bits} ${at.x} ${at.y} ${at.h} | chat ${d.s.chat.draft.page.caret} ${d.s.chat.draft.page.anchor} ${d.s.chat.draft.page.text} | wiki ${d.s.wiki.page.page.caret} ${d.s.wiki.page.top} | tasks ${d.s.tasks.at} ${d.s.tasks.top} ${d.s.tasks.opened} ${d.s.tasks.page.page.caret} ${d.s.tasks.draft} | today ${d.s.today.page.page.caret} | visits ${d.s.visits.len()}"
+}
+
+/// Says one thing from outside, and gives everything that comes later its time. "" is no answer.
+fn outside(mut d: desk.Desk<State, Msg>, words: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    d.send(.Asked(Asked { number: 7, said: words.replace(" ", "\0") }))
+    for _ in 0..12 { done(mut d); d.wait(300) }
+    let all = std.mem.replace(mut d.s.answers, [])
+    std.text.join([if n == 7 { t.clone() } else { "for somebody else" } for (n, t) in all], " and ")
+}
+
+test "whatever is asked or changed from outside, the person goes on typing where they are (#528)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for place in ["chat", "line"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = on_day(dir.path(), "- [ ] Call the bank\nwords of the person", [(FIRST, "# Try the login\non a phone"), (SECOND, "# Read about it")])?
+            let page = "${dir.path()}/Today/${std.time.format_date(d.s.today.day)}.md"
+            let words = std.sys.Fs.read_text(page)?
+            d.s.join_chat("ses_1")
+            press_menu(mut d, "tasks")
+            done(mut d)
+            d.give(.Focus { id: if place == "chat" { d.s.chat.field_id() } else { d.s.tasks.line_id() } })
+            d.type("Hel")
+            let before = hands(d)
+            for (said, answer) in [
+                ("tasks tick ${FIRST}", "0Done."), ("tasks tick ${FIRST}", "0It was so already."), ("tasks untick ${FIRST}", "0Done."),
+                ("tasks delete ${SECOND}", "0Done."), ("tasks tick ${SECOND}", "1This task is deleted: ${SECOND}"), ("tasks undo ${SECOND}", "0Done."),
+            ] {
+                std.test.assert_eq_str(said, outside(mut d, said), answer)
+                std.test.assert_eq_str("the hands after ${said}", hands(d), before)
+            }
+            let told = outside(mut d, "tasks")
+            assert told.starts_with("03 open") && told.contains("- [Try the login](${FIRST})") && told.contains("[Call the bank](Today/")
+            assert outside(mut d, "help") == "0${HELP}"
+            for said in ["sing", "tasks sing ${FIRST}", "tasks tick", "show", ""] { std.test.assert_msg(outside(mut d, said).starts_with("1Not understood"), said) }
+            std.test.assert_eq_str("the hands after the questions", hands(d), before)
+            d.type("lo")
+            assert (if place == "chat" { d.s.chat.draft.page.text } else { d.s.tasks.draft }) == "Hello"
+            // The page of the day is the same letter for letter, and a tick says who made it.
+            assert std.sys.Fs.read_text(page)? == words
+            assert outside(mut d, "tasks tick ${FIRST}") == "0Done." && std.sys.Fs.read_text("${dir.path()}/${FIRST}")?.contains("done: yes (AI)")
+        }
+    }
+}
+
+test "show answers what the person sees, also for a page that was written a moment ago" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "words", [(FIRST, "# Try the login")])?
+        d.key(.F { n: 6 })
+        assert outside(mut d, "show ${FIRST}") == "0On the screen: Try the login" && d.s.middle() == Middle.Shown
+        escape(mut d)
+        std.sys.Fs.write("${dir.path()}/${SECOND}", std.bytes.of_str("# Just written"))?
+        assert outside(mut d, "show ${SECOND}") == "0On the screen: Just written" && d.s.middle() == Middle.Shown
+        escape(mut d)
+        // What is not there is said once, and covers nothing.
+        let none = outside(mut d, "show Tasks/none.md")
+        assert none.starts_with("1") && !none.contains(" and 1") && d.s.middle() == Middle.Page
+    }
+}
+
+test "show does not take the page from somebody who writes on it" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "words", [(FIRST, "# Try the login")])?
+        d.give(.Focus { id: d.s.today.page_id() })
+        d.type("a")
+        looked(mut d)
+        assert outside(mut d, "show ${FIRST}").starts_with("1Not on the screen yet") && d.s.middle() == Middle.Page
+    }
+}
+
+test "an answer that is too long says that it is not all, and breaks no letter" {
+    assert cut("0short") == "0short"
+    for before in ["0", "0a", "0ab"] {
+        let text = cut("${before}${std.text.repeat("日", 30_000)}")
+        assert text.len <= door.ROOM && text.len > door.ROOM - 4 && text.ends_with("日\nThis is not all: the rest did not fit.")
+    }
+}
+
+test "a call that comes while the button on Search is down does not finish what is being written" {
+    let d = connected_page()
+    d.s.today.page.dates = .Lines(d.s.today.now)
+    d.key(.End, ui.Mods { cmd: true })
+    d.key(.Enter)
+    d.type("@friday")
+    looked(mut d)
+    let row = d.at(root_id().child("places").child("search"))
+    d.give(.Down { x: row.x + 20.0, y: row.y + 10.0 })
+    looked(mut d, true)
+    d.send(.Asked(Asked { number: 7, said: "tasks" }))
+    d.give(.Up { x: row.x + 20.0, y: row.y + 10.0 })
+    looked(mut d)
+    assert d.s.front() == Front.Search
+    escape(mut d)
+    assert d.s.today.page.page.text.ends_with("\n@friday")
+}

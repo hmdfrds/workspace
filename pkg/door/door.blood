@@ -1,0 +1,127 @@
+/// One thread, four places, and nobody sleeps at the pipe: the loop of the window turns every 16 ms anyway (`run`, app/main.blood) and looks at each place. A thread
+/// that sleeps there would hold one of Blood's places for running work as long as the program runs, and with one place eight callers waited up to 1.6 s. Tried
+/// before it was built: workspace-evidence, docs/design/trials/architecture, trials M, V and W. Built like Microsoft's "Named Pipe Server Using Overlapped I/O".
+///
+///     free ──somebody comes──▶ silent ──words──▶ asked ──`tell`──▶ told ──the caller closes──▶ free
+///                                └── says nothing for 2 s ──▶ free    └── (asked) 32 s without an answer, or the caller closes ──▶ free
+///
+/// Windows only, for the program runs nowhere else yet (#121). Tests: door_tests.blood.
+namespace door
+
+pub shareable extern service Pipe {
+    @target(os = "windows")
+    priv fn create(@ptr name: [u16], open: u32, mode: u32, most: u32, out: u32, into: u32, wait: u32, @ptr security: [u64]) -> u64 = "CreateNamedPipeW";
+    @target(os = "windows")
+    priv fn go_in(@ptr name: [u16], rights: u32, share: u32, security: u64, how: u32, flags: u32, like: u64) -> u64 = "CreateFileW";
+    @target(os = "windows")
+    priv fn peek(pipe: u64, into: u64, room: u32, read: u64, @ptr mut waiting: [u32], left: u64) -> i32 = "PeekNamedPipe";
+    @target(os = "windows")
+    priv fn read(pipe: u64, @ptr mut to: [u8], room: u32, @ptr mut read: [u32], overlapped: u64) -> i32 = "ReadFile";
+    @target(os = "windows")
+    priv fn write(pipe: u64, @ptr from: [u8], size: u32, @ptr mut wrote: [u32], overlapped: u64) -> i32 = "WriteFile";
+    @target(os = "windows")
+    priv fn close(handle: u64) -> i32 = "CloseHandle";
+    @target(os = "windows")
+    priv fn error() -> u32 = "GetLastError";
+    @target(os = "windows")
+    priv fn rights(@ptr text: [u16], revision: u32, @ptr mut descriptor: [u64], size: u64) -> i32 = "ConvertStringSecurityDescriptorToSecurityDescriptorW";
+    @target(os = "windows")
+    priv fn free(memory: u64) -> u64 = "LocalFree";
+}
+
+priv const PLACES: u64 = 4
+/// The longest question and the longest answer. As much fits into the pipe, so a caller who does not read never holds up the window.
+pub const ROOM: u64 = 65_536
+/// ERROR_BAD_PIPE: nobody has come to this place yet.
+priv const NOBODY: u32 = 230
+priv const SILENT_NS: u64 = 2_000_000_000
+/// Longer than a caller waits (`PATIENCE_NS`).
+priv const LONG_NS: u64 = 32_000_000_000
+
+/// `order`: the number of what its caller wants, 0 before it has said anything.
+struct Place { pipe: u64, order: u64 = 0, since: u64 = 0 }
+
+/// What somebody said. The answer goes to the same number.
+pub struct Order { number: u64, said: str }
+
+pub struct Door { name: str, security: Vec<u64> = [], places: Vec<Place> = [], orders: u64 = 0 }
+
+priv fn on_windows() -> bool { std.os.target_os() == 2 }
+
+/// `name`: "\\.\pipe\…". Only for its owner, for nobody on another computer, and only when nobody else has this name. Else, and elsewhere than on Windows, it has no
+/// places and nobody is heard: the program goes on without it.
+pub fn open(name: str) -> Door needs { Pipe } {
+    let d = Door { name: name.clone() }
+    if !on_windows() { return d }
+    let descriptor = Vec.filled(1, 0u64)
+    // "D:P": only what stands here counts. "A;;GA;;;OW": everything, for the owner.
+    if Pipe.rights(std.sys.utf8_to_utf16_nul("D:P(A;;GA;;;OW)"), 1, mut descriptor, 0) == 0 { return d }
+    // SECURITY_ATTRIBUTES: its length, the descriptor, and that no started program inherits it.
+    d.security = [24, descriptor[0], 0]
+    for ix in 0..PLACES {
+        // PIPE_ACCESS_DUPLEX, for the first one with FILE_FLAG_FIRST_PIPE_INSTANCE.
+        let pipe = d.place(if ix == 0 { 0x8_0003 } else { 0x3 })
+        if pipe == 0 { break }
+        d.places.push(Place { pipe })
+    }
+    d
+}
+
+pub fn Door.is_open(d: Door) -> bool { d.places.len() > 0 }
+
+fn Door.place(d: Door, how: u32) -> u64 needs { Pipe } {
+    // PIPE_REJECT_REMOTE_CLIENTS | PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE.
+    let pipe = Pipe.create(std.sys.utf8_to_utf16_nul(d.name), how, 0xE, PLACES.to_u32(), ROOM.to_u32(), ROOM.to_u32(), 0, d.security)
+    if pipe == u64.MAX { 0 } else { pipe }
+}
+
+/// The place is free for the next caller. The other three keep the name meanwhile.
+priv fn Door.again(mut d: Door, ix: u64) needs { Pipe } {
+    let _ = Pipe.close(d.places[ix].pipe)
+    let pipe = d.place(0x3)
+    d.places[ix] = Place { pipe }
+}
+
+/// One look at each place. Nothing in here waits: `peek` says first whether somebody is there and whether words have come.
+pub fn Door.look(mut d: Door, now: u64) -> Vec<Order> needs { Pipe } {
+    let all: Vec<Order> = []
+    let n = Vec.filled(1, 0u32)
+    for ix in 0..d.places.len() {
+        let pipe = d.places[ix].pipe
+        if Pipe.peek(pipe, 0, 0, 0, mut n, 0) == 0 {
+            // Its caller has closed: it has its answer, or it has given up.
+            if Pipe.error() != NOBODY { d.again(ix) }
+            continue
+        }
+        if d.places[ix].since == 0 { d.places[ix].since = now }
+        let waits = now - d.places[ix].since
+        if d.places[ix].order != 0 { if waits > LONG_NS { d.again(ix) }; continue }
+        if n[0] == 0 { if waits > SILENT_NS { d.again(ix) }; continue }
+        let bytes = Vec.filled(ROOM, 0u8)
+        // Also when it was longer than the room: half an order is none.
+        if Pipe.read(pipe, mut bytes, ROOM.to_u32(), mut n, 0) == 0 { d.again(ix); continue }
+        let said = std.text.from_utf8_lossy(bytes[0..n[0].to_u64()])
+        // Words can still be read when their caller has gone. Without this second look 20 of 20 orders were carried out for nobody (trial V).
+        if Pipe.peek(pipe, 0, 0, 0, mut n, 0) == 0 { d.again(ix); continue }
+        d.orders += 1
+        d.places[ix].order = d.orders
+        all.push(Order { number: d.orders, said })
+    }
+    all
+}
+
+/// The answer to an order. When its caller has gone the place has another number by now, and nobody gets it.
+pub fn Door.tell(mut d: Door, number: u64, answer: str) needs { Pipe } {
+    let ix = d.places.find_index(|p| p.order == number) ?? return
+    let n = Vec.filled(1, 0u32)
+    let bytes = std.bytes.of_str(answer)
+    let size = std.num.min(bytes.len(), ROOM)
+    let _ = Pipe.write(d.places[ix].pipe, bytes[0..size], size.to_u32(), mut n, 0)
+}
+
+/// Whoever still waits hears at once that nobody is there any more.
+pub fn Door.shut(mut d: Door) needs { Pipe } {
+    for p in d.places { let _ = Pipe.close(p.pipe) }
+    d.places = []
+    if d.security.len() > 0 { let _ = Pipe.free(d.security[1]); d.security = [] }
+}

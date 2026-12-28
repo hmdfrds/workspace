@@ -29,7 +29,9 @@ pkg/
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
+  door/         the way into the open window for a terminal and an AI, both ends of it
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
+  ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
