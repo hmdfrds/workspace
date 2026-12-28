@@ -12,6 +12,9 @@ try {
     # The command with which the AI uses a secret (pkg/command). It stays a console program, so that a shell waits for it.
     blood build command.main --release -o target/Workspace/secret.exe
     if ($LASTEXITCODE -ne 0) { throw 'The build of secret.exe failed.' }
+    # The command with which a terminal and the AI ask the open window (pkg/ws).
+    blood build ws.main --release -o target/Workspace/ws.exe
+    if ($LASTEXITCODE -ne 0) { throw 'The build of ws.exe failed.' }
 } finally { Pop-Location }
 $tool = (Get-Command rust-objcopy, llvm-objcopy -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 # A window program. Without this, Windows opens a black console window next to it; the package file of Blood 0.0.21
