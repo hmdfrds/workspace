@@ -41,12 +41,13 @@ One order, from below: the page with the menu and the chat, the small window bes
 - **Who asks for the keys from below does not get them now**, but when what lies above is closed. Every message passes one function (`on`), so no area
   has to know of Search. Before, each news about a line gave the keys to opencode.
 - **Who loses the keys to something above is not told**, for they come back. A page takes it for the end of the writing: a half typed `@friday` became
-  a date and a half typed password was sealed.
+  a date and a half typed password was sealed. A click on a button takes the keys before anybody knows what it opens, so a page hears it only when the
+  button of the mouse is up again and the keys did not come back.
 - **The keys go back to the control that had them**, and the caret in a field of one line to its letter. Nothing is opened, read or scrolled again.
   With the mouse it is what had them before the button went down, for the sign that is pressed takes them. A sign in the chat gives them to its field.
 
-Another window, such as one for the AI, is one more word in `Front`, between the small window and Search, and one line in each of the functions that
-ask for it.
+Another window is one more word in `Front`, between the small window and Search, and one line in each of the functions that ask for it. What the AI
+shows is none: it covers the middle ([architecture.md](architecture.md), "Show, and back").
 
 Refused: *a list of windows that anything can push itself on.* There are two, and the order would depend on what came last. *Going back through the
 place* (`go_on`), as before #521: it opens the page again and scrolls to the caret.
