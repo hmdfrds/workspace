@@ -151,6 +151,10 @@ The form of a task and of `Pictures/` stands in `AGENTS.md`, rules 1 and 3 of "H
 
 **What it can do without a screen** (#528). Tick, untick, delete and bring back a task with a page, by its address (`pkg/tasks/act.blood`; [architecture.md](architecture.md)). It is as if another program had written the file: the head says `done: yes (AI)`, the pages of the days stay as they are, and so do the caret and the keys. The answer is what the disk says. A task that somebody has open is not deleted. No button and no command leads there yet.
 
+**A lesson on request** ([#148](https://github.com/hmdfrds/workspace/issues/148)). Ask about a finished task in the chat. The answer gives the problem, the fix and a check for next time in up to three sentences. Open its change to see what happened then. Open a file link to see what the [Map](map.md) knows about that place now. The code may have changed since.
+
+A tick alone cannot identify a change. If the title fits two tasks, the lead asks which one. It says what it could not verify. The lesson stays in the answer. [Three finished tasks and nine sentences checked](https://github.com/hmdfrds/workspace-evidence/blob/f53176119e1a91de649049545aab48f9fa67c77a/docs/design/trials/148-lessons/README.md).
+
 ## 8. The order
 
 1. Cards of all open boxes and files, tick, Delete, Undo, Ctrl+L, "Make a page", Ctrl+N with the way back, "Done", one folder for pictures. The stages go. **Built.**
