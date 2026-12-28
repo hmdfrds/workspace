@@ -82,6 +82,7 @@ Two equal boxes on one day are one card, and the first open one is ticked.
 | | |
 |---|---|
 | Ctrl+N, everywhere but in the Wiki | the line on top of Tasks. After Enter or Esc one is back where one was. On Tasks the line stays for the next one |
+| Ctrl+F on a page | searches it ([find-in-page.md](find-in-page.md)) |
 | Ctrl+L on a page | puts a box before the line, or takes it away. It never ticks: a key with two results is guessed wrong |
 | `[]` then Space at the start of a line | makes an empty box on a day, task or wiki page. Only the boxes on days become cards |
 | arrow keys, Home, End, Page up, Page down | between the cards; from the first row up to the line on top |
