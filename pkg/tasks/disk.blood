@@ -26,7 +26,11 @@ fn State.take(mut s: State, told: Told) {
     s.asked = false
     if s.again || told.writes != s.writes { s.refresh() }
     if told.writes != s.writes { return }
-    let seen = told.seen
+    s.learn(told.seen)
+}
+
+/// Holds the tasks against what the files say. `State.act` asks the disk itself, for it has to give a true answer.
+fn State.learn(mut s: State, seen: files.Seen) {
     if seen.wrong || seen.bad.len() > 0 { s.unread = look.Notice { trouble: "The tasks could not be read: ${s.folder}/Tasks${if seen.wrong { "" } else { "/${seen.bad[0]}" }}" } }
     else { s.unread = look.Notice { note: if seen.odd.len() == 0 { "" } else { "This task is not plain text and is left out: ${seen.odd[0]}" } } }
     if seen.wrong { return }
@@ -64,8 +68,18 @@ pub fn State.work(mut s: State) -> bool needs { std.sys.Clock, std.sys.Fs } {
                 if open { s.open_page(file) }
             }
             .Keep { file } => if !s.halfway(file) { s.keep(file) }
-            .Drop { file } => s.drop(file)
-            .Return { file } => s.bring_back(file)
+            .Drop { file } => {
+                s.said = look.Notice {}
+                let why = s.drop(file)
+                s.said.trouble = if why != "" { why.clone() } else { s.stuck.say() }
+                // Then its card is again what it was.
+                if why != "" { s.kept.retain(|k| k.card.key != file) }
+            }
+            .Return { file } => {
+                let why = s.bring_back(file)
+                s.said = look.Notice { trouble: if why != "" { why.clone() } else { s.stuck.say() } }
+                if why != "" { for ix in 0..s.kept.len() { if s.kept[ix].card.key == file { s.kept[ix].card.now = .Deleted } } }
+            }
         }
     }
     if wants.len() > 0 { s.arrange() }
@@ -80,13 +94,13 @@ priv fn State.free_name(s: State, time: str) -> str {
     name
 }
 
-priv fn keep_task(folder: str, t: Task, mut acts: Vec<files.Act>) -> files.Kept needs { std.sys.Fs } fails { std.sys.IoError } {
+fn keep_task(folder: str, t: Task, mut acts: Vec<files.Act>) -> files.Kept needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("${folder}/Tasks")?
     files.keep("${folder}/Tasks/${t.file}", t.known, t.raw(), mut acts)?
 }
 
 /// Saves one task. When that fails, its text stays here and a red line says why.
-priv fn State.keep(mut s: State, file: str) needs { std.sys.Fs } {
+fn State.keep(mut s: State, file: str) needs { std.sys.Fs } {
     let .Some(ix) = s.task_at(file) else { return }
     if !s.tasks[ix].unsaved { return }
     let now = try { keep_task(s.folder, s.tasks[ix], mut s.acts)? } catch { std.sys.IoError { path, .. } => {
@@ -94,9 +108,15 @@ priv fn State.keep(mut s: State, file: str) needs { std.sys.Fs } {
         s.stuck.hold(s.folder, files.Unsaved { path: "Tasks/${file}", known: s.tasks[ix].known.clone(), text: s.tasks[ix].raw() }, s.said.trouble)
         return
     } }
-    s.writes += 1
     s.stuck.free(s.folder, "Tasks/${file}")
     s.said.trouble = s.stuck.say()
+    s.wrote(ix, now)
+}
+
+/// The file of this task holds this now.
+fn State.wrote(mut s: State, ix: u64, now: files.Kept) {
+    let file = s.tasks[ix].file.clone()
+    s.writes += 1
     if now.aside != "" { s.said.note = files.aside_note(now.aside) }
     if now.text != s.tasks[ix].raw() {
         // Somebody else wrote in other lines of it.
@@ -110,30 +130,25 @@ priv fn State.keep(mut s: State, file: str) needs { std.sys.Fs } {
 
 /// Everything that is not on the disk yet.
 pub fn State.keep_all(mut s: State) needs { std.sys.Fs } {
+    s.stuck.clear(s.folder)
     for file in [t.file.clone() for t in s.tasks if t.unsaved] { if !s.halfway(file) { s.keep(file) } }
 }
 
 /// Somebody is typing a password into this task at the moment (`editor.State.halfway`).
-priv fn State.halfway(s: State, file: str) -> bool { s.opened == file && s.page.halfway() }
+fn State.halfway(s: State, file: str) -> bool { s.opened == file && s.page.halfway() }
 
-/// A deleted task goes into `Tasks/Deleted` and can come back from there. Nothing is ever erased by this program.
-priv fn State.drop(mut s: State, file: str) needs { std.sys.Fs } {
-    s.said = look.Notice {}
+/// A deleted task goes into `Tasks/Deleted` and can come back from there. Nothing is ever erased by this program. Gives back why it is still there, or "".
+fn State.drop(mut s: State, file: str) -> str needs { std.sys.Fs } {
     s.keep(file)
-    let ix = s.task_at(file) ?? return
+    let ix = s.task_at(file) ?? return ""
     // Words that are only here must not go away with an older file.
-    if !s.tasks[ix].unsaved {
-        let bin = "${s.folder}/Tasks/Deleted"
-        s.said.trouble = try {
-            // An older one of the same name stays too.
-            if std.sys.Fs.exists("${bin}/${file}")? { files.move_to("${bin}/${file}", files.free_beside("${bin}/${file}")?, mut s.acts)? }
-            files.move_to("${s.folder}/Tasks/${file}", "${bin}/${file}", mut s.acts)?
-            ""
-        } catch { std.sys.IoError { path, .. } => "This task could not be deleted: ${path}" }
-    }
-    // Then its card is again what it was.
-    if s.said.trouble != "" { s.kept.retain(|k| k.card.key != file); return }
-    s.said.trouble = s.stuck.say()
+    if s.tasks[ix].unsaved { return s.said.trouble.clone() }
+    let bin = "${s.folder}/Tasks/Deleted"
+    try {
+        // An older one of the same name stays too.
+        if std.sys.Fs.exists("${bin}/${file}")? { files.move_to("${bin}/${file}", files.free_beside("${bin}/${file}")?, mut s.acts)? }
+        files.move_to("${s.folder}/Tasks/${file}", "${bin}/${file}", mut s.acts)?
+    } catch { std.sys.IoError { path, .. } => return "This task could not be deleted: ${path}" }
     s.writes += 1
     // A file that somebody puts there again is read, also when it looks the same.
     s.stamps.retain(|x| x.name != file)
@@ -141,18 +156,22 @@ priv fn State.drop(mut s: State, file: str) needs { std.sys.Fs } {
     s.dropped.push(s.tasks[ix].clone())
     s.tasks.retain(|t| t.file != file)
     if s.opened == file { s.opened = "" }
+    ""
 }
 
-priv fn State.bring_back(mut s: State, file: str) needs { std.sys.Fs } {
+/// Gives back why it is not here again, or "".
+fn State.bring_back(mut s: State, file: str) -> str needs { std.sys.Fs } {
     let to = "${s.folder}/Tasks/${file}"
-    let trouble = try {
+    let why = try {
         if std.sys.Fs.exists(to)? { "This task could not come back, because there is another one by now: ${to}" }
         else { files.move_to("${s.folder}/Tasks/Deleted/${file}", to, mut s.acts)?; "" }
     } catch { std.sys.IoError { path, .. } => "This task could not come back: ${path}" }
-    s.said = look.Notice { trouble }
-    if s.said.trouble != "" { for ix in 0..s.kept.len() { if s.kept[ix].card.key == file { s.kept[ix].card.now = .Deleted } }; return }
-    s.said.trouble = s.stuck.say()
+    if why != "" { return why }
     s.writes += 1
-    if s.dropped.find_index(|t| t.file == file) is .Some(ix) { s.tasks.push(s.dropped[ix].clone()); s.dropped.retain(|t| t.file != file) }
-    s.tasks.sort_by(|a, b| a.file.cmp(b.file))
+    match s.dropped.find_index(|t| t.file == file) {
+        .Some(ix) => { s.tasks.push(s.dropped[ix].clone()); s.dropped.retain(|t| t.file != file); s.tasks.sort_by(|a, b| a.file.cmp(b.file)) }
+        // Deleted before this program was started.
+        .None => s.learn(files.changed("${s.folder}/Tasks", s.stamps))
+    }
+    ""
 }
