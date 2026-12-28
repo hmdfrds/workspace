@@ -213,6 +213,7 @@ Rows come, go and move only while the mouse is not over the menu.
 | `x` on a row | takes it away |
 | Esc | on Today back to your letter, as now. It does nothing else |
 | Ctrl+L | puts a box before the line, or takes it away |
+| `[]` then Space at the start of a line | puts an empty box there. Code and pasted text stay as written |
 | Ctrl+V, tags, links, Search | as now |
 
 Ctrl+Enter is "Send" in software people know: "Send: ⌘/Ctrl + Enter" (support.google.com/mail/answer/6594, "Keyboard shortcuts for Gmail"). In the page it is free: Enter ignores Ctrl now (`pkg/editor/editor.blood:288`).
