@@ -1,7 +1,7 @@
 # Review a screen locally
 
 What must the person get right? Compare one change with the same data, window and starting state.
-Use [a temporary workspace](../README.md#try-the-themes), fictional projects and simulated messages.
+Use a temporary workspace (name an empty folder in `WORKSPACE_FOLDER`), fictional projects and simulated messages.
 Keep opencode disconnected. Check pictures and logs for private paths or text. No upload or plugin needed.
 
 ## Label the evidence
@@ -32,7 +32,7 @@ blood test app -k "a theme keeps Allow once" -k "clicking the caret in Today" --
 
 ## Repeat on the affected screen
 
-- [ ] Start in Dark, Light, Porcelain, Shadow Gate and Slate in turn. Choose all five from each, including repeats. Record pairs checked out of 25 per scene. Compare words, font, geometry, targets, focus, draft, scroll, undo and motion preference.
+- [ ] Start in Dark, Light, Porcelain, Slate and Shadow Gate in turn. Choose all five from each, including repeats. Record pairs checked out of 25 per scene. Compare words, font, geometry, targets, focus, draft, scroll, undo and motion preference.
 - [ ] Use the [Search example](https://github.com/hmdfrds/workspace/blob/decd1e09d4241d1aaf39647e07bcdca6f762eb13/docs/design/themes/replay/247-after.blood). Type **checkout**, press Down and hover **Checkout copy**. With the query focused, Enter should open **Checkout review**. Repeat and click to open **Checkout copy**. Verify file and line. Replace the pressed row before release. Its replacement must stay closed.
 - [ ] In **Settings**, simulate a blocked save. Compare active and saved themes. Edit another field externally, restore write access, retry and restart in the same temporary folder. Verify both fields.
 - [ ] Show each **Changes** view for five seconds. Ask what changed, what is risky and what ran. Count missed risks and false confidence. Time the trip to the sixth finding and back. Interrupt with a question. Check session, draft, focus and folds.
