@@ -187,7 +187,7 @@ First version:
 
 No new key. The rows of today have none either, and no key leads into the menu.
 
-Second step, only in the place Agents: every key and the mouse go to opencode, also Ctrl+C, Ctrl+V, Ctrl+N and Ctrl+K. The one exception is Ctrl+` , which goes there and back, as VS Code does with its terminal; opencode 2.6.4 does not use it (`opencode/tui/src/config/keybind.ts`, searched).
+Second step, only in the place Agents: every key and the mouse go to opencode, also Ctrl+C, Ctrl+V, Ctrl+N and Ctrl+K. Two exceptions: Ctrl+Shift+F opens Search above it ([search.md](search.md)), and Ctrl+` goes there and back, as VS Code does with its terminal; opencode 2.6.4 does not use it (`opencode/tui/src/config/keybind.ts`, searched).
 
 Ctrl+C is passed on. On Windows opencode copies with it what is marked (`opencode/tui/src/app.tsx:606` and below). With an empty field it may close opencode (`keybind.ts:48`; read, not tried). Then the one line of 3.9 stands there. The agents go on, for they run in the server.
 

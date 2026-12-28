@@ -1,0 +1,56 @@
+# Search
+
+One field over daily pages, tasks, wiki pages, notes on the map and tags (#67, #41). Since #521 it is no place but a window above everything: Firda
+wants to look something up without leaving what she is writing.
+
+```
+  Today      | Friday 25 December                          | (chat)
+  Tasks   +--------------------------------------------------+
+  Agents  |  [ paid                                       ]  |
+  Changes |  3 found                                         |
+  Map     |  How an order is paid                      Wiki  |
+  Wiki    |  so nothing is paid twice                        |
+          |  Orders that were paid twice               Task  |
+          |  ----------------------------------------------- |
+          |  ↑↓ choose   Enter open   Esc close              |
+          +--------------------------------------------------+
+```
+
+## Keys and clicks
+
+| | |
+|---|---|
+| Ctrl+Shift+F, or "Search" on top of the menu | opens it, in every place, also over the small window beside a sentence and over opencode in Agents |
+| marked words of one line | stand in the field at once, as in VS Code |
+| without marked words | the last words, the list and the chosen row are there again (#398). The words are marked, so the next letter begins anew |
+| a click on a tag, "Find" in Secrets | opens it with these words |
+| Enter, or a click on a result | closes it and opens the result at its line. Alt+Left leads back |
+| Esc, or a click beside it | closes it. Below nothing has moved: words, caret, marked words, scrolling and keys |
+| Ctrl+K | nothing. Ctrl+F alone is for the open page |
+
+The keys that lead from one part of the window to another stand in Settings, under "Keys" (`pkg/settings/keys.blood`).
+
+## What lies in front
+
+One order, from below: the page with the menu and the chat, the small window beside a sentence, Search. It is written once
+(`Front` in `app/front.blood`) and answers for everything.
+
+- **At most one of each, and the order is fixed.** What comes later in time does not come to the front. A small window that opens below Search waits
+  there. Esc closes the uppermost.
+- **Keys and clicks stop at the uppermost.** Blood's toolkit does that (`pkg/ui/step.blood:3843-3892`, 0.0.25).
+- **Who asks for the keys from below does not get them now**, but when what lies above is closed. Every message passes one function (`on`), so no area
+  has to know of Search. Before, each news about a line gave the keys to opencode.
+- **Who loses the keys to something above is not told**, for they come back. A page takes it for the end of the writing: a half typed `@friday` became
+  a date and a half typed password was sealed.
+- **The keys go back to the control that had them**, and the caret in a field of one line to its letter. Nothing is opened, read or scrolled again.
+
+Another window, such as one for the AI, is one more word in `Front`, between the small window and Search, and one line in each of the functions that
+ask for it.
+
+Refused: *a list of windows that anything can push itself on.* There are two, and the order would depend on what came last. *Going back through the
+place* (`go_on`), as before #521: it opens the page again and scrolls to the caret.
+
+## Not in it
+
+The words of the chat, changes and diagrams, and more than one line of a page (#95). A tag that is part of a longer one (#362). The last word and the
+date behind an old line, and two lines of the same day (#126).
