@@ -211,12 +211,16 @@ Rows come, go and move only while the mouse is not over the menu.
 | click on a row, or on a word on the page | opens it: commits in the middle, the answer in the chat |
 | `<-` on a row | the same, and "About: …" stands above the chat field with the caret in it |
 | `x` on a row | takes it away |
-| Esc | on Today back to your letter, as now. It does nothing else |
+| F6 | from the page to the chat field and back. Both keep the selection and the draft stays unsent |
+| Esc | from a change opened from a line back to the page, from an ordinary change to the list. On Today back to your letter |
+| Alt+Left | back one jump after following a link, opening a search result or going somewhere from the chat |
 | Ctrl+L | puts a box before the line, or takes it away |
 | `[]` then Space at the start of a line | puts an empty box there. Code and pasted text stay as written |
 | Ctrl+V, tags, links, Search | as now |
 
 Ctrl+Enter is "Send" in software people know: "Send: ⌘/Ctrl + Enter" (support.google.com/mail/answer/6594, "Keyboard shortcuts for Gmail"). In the page it is free: Enter ignores Ctrl now (`pkg/editor/editor.blood:288`).
+
+Alt+Left remembers the page, the selection and the scroll. It skips pages that are gone. Search keeps its words and its chosen row. In a search opened from a tag, Alt+Left goes back to the page. In the field opened with Ctrl+K it still moves by a word. The menu shows the key when the mouse is over the place it would lead to. A click in the menu leaves no step. Agents keeps both keys for the terminal (#140).
 
 A click never moves the caret into the chat; only "Reply" does, and only for one message. Why: "Same input, different results", and slips happen when "the user is not aware of the currently active mode" (nngroup.com/articles/modes, "Modes in User Interfaces", 14 April 2019).
 
