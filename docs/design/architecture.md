@@ -28,7 +28,8 @@ Everything the program offers, through the same three doors, and it stands in th
 
 | Step | What | State |
 |---|---|---|
-| 1 | The window: one value for what fills the middle, the same questions to every page, show and back | next |
+| 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
+| | Show and back: a page that is left for a moment and comes back is as it was | next |
 | 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
 | 3 | "What came in, and why" (#202), "who calls this"; the narrow tool of the leading AI (#516); `ws.exe` for a terminal | |
 | 4 | Pages that the AI makes: text, values and known buttons, then scripts of their own on Windows and Linux | |

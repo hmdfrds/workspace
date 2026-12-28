@@ -73,8 +73,13 @@ every theme.
 `app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
 circle (tried in #68).
 
-What lies above the page has one fixed order, and `app/front.blood` knows it: the small window beside a sentence, and Search above that (#521). It
-also decides who has the keys, for every message, so an area just asks for them ([design/search.md](design/search.md)).
+What covers the page has one fixed order, and `State.middle` in `app/middle.blood` knows it (#528): the older words of a page, a picture or a board
+seen large, a file of a project. Whoever goes somewhere else calls `State.uncover`. What floats above all that and leaves the page in sight is in
+`app/front.blood`: the small window beside a sentence, and Search above it (#521). It also decides who has the keys, for every message, so an area
+just asks for them ([design/search.md](design/search.md)).
+
+What the window asks every page (draw yourself, take the keys again, which text is open, where do pasted words go, what is wrong with you) stands in
+`app/pages.blood`, one function for each question, without a `_`. So a page that lacks an answer does not build.
 
 ## An area
 
@@ -101,10 +106,10 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
 1. **One reason to change.** What changes together stands together: the drawing, the answers, the files and the tests of
    the wiki are in `pkg/wiki`. What another system decides (git, opencode, the disk) has a package of its own.
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
-   (`app/menu.blood`), and in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `area`, `on`, `.Go` and
-   `go_on`. The compiler names every arm that is missing. It does not name these: if the area works on the disk, a line in
-   `State.work`, `look` and `keep_all` of `app/work.blood` and one in `State.lines`; if it writes pages, one in
-   `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
+   (`app/menu.blood`), in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `answer`, and an answer to every
+   question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, but not a place
+   that `PAGES` lacks. It does not name these either: if the area works on the disk, a line in `State.work`, `look` and `keep_all` of
+   `app/work.blood`; if it writes pages, one in `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.
