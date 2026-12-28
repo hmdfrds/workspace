@@ -26,7 +26,8 @@ Whoever wants something from the program, a person, the leading AI or a terminal
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
-- An address that leads nowhere covers nothing, and whoever asked hears why.
+- An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it.
+- It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
 
 Refused: *going to the page and back again.* Leaving a page finishes what is written on it (a half typed `@friday` becomes a date, a password is
 sealed) and marks changes as seen, and each page would have to put all of that back.
