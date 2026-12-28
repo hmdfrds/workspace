@@ -43,6 +43,7 @@ One order, from below: the page with the menu and the chat, the small window bes
 - **Who loses the keys to something above is not told**, for they come back. A page takes it for the end of the writing: a half typed `@friday` became
   a date and a half typed password was sealed.
 - **The keys go back to the control that had them**, and the caret in a field of one line to its letter. Nothing is opened, read or scrolled again.
+  With the mouse it is what had them before the button went down, for the sign that is pressed takes them. A sign in the chat gives them to its field.
 
 Another window, such as one for the AI, is one more word in `Front`, between the small window and Search, and one line in each of the functions that
 ask for it.
