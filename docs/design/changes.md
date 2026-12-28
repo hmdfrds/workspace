@@ -299,7 +299,14 @@ One page, one click away. Nothing unfolds in the list itself.
 1. **Heading:** your sentence, or the title. Below it the project, who, when, where it is, the commit.
 2. **The commit says:** the first five lines of its text, without the trailers. It is a claim, and the words above it say whose. It is the cheapest answer to "why".
 3. **Facts with their proof:** the file and the changed line, as `pkg/changes/must.blood` draws them now, in grey. Without a fact: "The rules found nothing in it."
-4. Results of Helm, as now (`pkg/changes/charts.blood`).
+4. Results of Helm, as now (`pkg/changes/charts.blood`). Then **"Also different"** (`pkg/changes/also.blood`): what is no finding and still has a name, in grey, with its file. Settings with both values and new addresses (#328), and first of all the **fields that a UI still has** (#103, 28 December 2026):
+
+   > OrderDTO no longer has total, but order.model.ts in ui still does
+
+   - No compiler sees it, for the two sides lie in two languages, often in two projects: the screen just shows nothing there.
+   - It goes by names (`pkg/repo/fields.blood`, `pkg/calls/fields.blood`). `OrderDTO`, `OrderResponse` and `IOrder` are one thing. In doubt nothing is said: when the field moved into a class above, when another type for the same thing has it, when `@JsonIgnore` hid it anyway, or when the type of the UI has less than half of the other fields. When both sides were changed together nothing is said either.
+   - It is no "Must read": 13 of the 139 found in Artemis and ThingsBoard are still in the UI today, so nobody was hurt by them. In 126 (91 %) the people took the field out of the UI too, 18 times only later.
+   - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
 5. "3 commits" and "14 files", both folded. A file opens to its lines, as now. Since 2026-12-27 (#185) each commit is a row with who made it and when, and a click opens that one alone, with its files; Esc leads back to the row. Seven stand there; the rest, and those that are only called "wip" or "fix", wait behind "and 3 more commits". What is not committed on the branch has the first row. A merge that only brought the branch up to date has none.
 
    ![The commits of a branch, and one of them opened](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/app-commits-of-a-change-2026-12-27.png?raw=true)
