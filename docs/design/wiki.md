@@ -79,7 +79,7 @@ What it does not claim:
 
 ## 2. The screen
 
-Menu left (208 points), tree, page, chat right (336 points, `pkg/chat/panel.blood:6`), as now. No new column and no new panel.
+Menu left (208 points), tree, page, chat right (336 points, `pkg/chat/panel.blood:6`), as now. No new column and no new panel. Below the tree stands a small list: how the page is built, and who links to it (see "The outline").
 
 ### Empty
 
@@ -116,13 +116,43 @@ Menu left (208 points), tree, page, chat right (336 points, `pkg/chat/panel.bloo
                                                      ~~~~~~~~~~~~
                      "Night shift lost their work."
                      1 earlier
-
-                     Linked from  Sign-in
 ```
 
 - "AI, from the code of 14 December" is small and grey. A click on it opens the lines below it, another click closes them.
 - "1 earlier" unfolds the decision that was replaced.
 - `~~~` is the colour that every link has. It is not a new sign. Nothing says "verified".
+
+### The outline, and who links here
+
+Built in #517, after a council ([round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/wiki-outline/round-1.md)). One list below the pages, with two words above it. The strip below the text is gone, so the text goes to the bottom of the window.
+
+```
+  Payments                |   Payments
+  Accounts                |
+  Login                   |   With the number ...
+  + New page      Ctrl N  |
+  ----------------------- |   How an order is paid
+  Contents  Linked from 7 |
+  Payments                |   ...
+  What it is for          |
+ |How an order is paid    |
+    The page asks         |
+```
+
+| | |
+|---|---|
+| Rows | the lines that the page itself draws as headings (`markdown.headings_in`), in at most two lines each. A `#` in a block of code is none. The same size always stands equally far in, counted from the largest below the title |
+| A click | the heading comes to the top, or as high as the end of the page allows. The caret stands in it, and the page has the keys |
+| The mark, one row | while one writes: the heading at or above the caret. After the wheel: the last one at or above a line 48 points below the top, and at the end of the page the last one. It is worked out from the layout of the same picture (`editor.State.place`) |
+| `Linked from 7` | the pages that link here, one on a row. A click opens one at its link. Without links the word is not there. Another page begins with `Contents` again |
+| Room | the pages get what they need, at most half of the column; the list has the rest. This is the same for every page, so a click on a page never moves the row below the mouse |
+| Closing | a click on the word of the open list. The pages have the whole column, also on the next page, while the program runs |
+| Keys | Ctrl+Shift+O goes to the headings. Up and Down take the page along, Enter and Esc give the keys back to it |
+| While versions are compared | no rows, for another text stands in the window |
+
+Nothing about it is kept but which list is open, how far it is scrolled, and in the editor whether one reads or writes (`State.reads`): a click in the text and a turn of the wheel look the same without that.
+
+Not built: the list in the free margin of a window from 1,840 on. The person has not chosen it.
 
 ### The line under the title, clicked
 
@@ -501,6 +531,7 @@ Colours in code: TypeScript, JSON, Shell and SQL from Blood (`blood/syntax/READM
 | Esc | closes the difference, the code or the picture over the page, else puts the light out. One thing at a time |
 | arrows Up and Down | go through a diagram as through one line |
 | Ctrl+N, Ctrl+L, Ctrl+Z, Ctrl+V | new page, box, undo, picture, as now |
+| Ctrl+Shift+O | the outline gets the keys (section 2) |
 
 Not there: typing on a lit box does not jump to the chat. "A click never moves the caret into the chat; only "Reply" does" (`today.md`, section 5). "Ask the AI" is that Reply.
 
@@ -600,7 +631,7 @@ Plain Markdown. GitHub shows all of it; the quotes were sent through its public 
 | whether the words are there | the file in the main line, and when it has them not, the seven lines above |
 | "last commit 17 December" | the date of the commit at the head of the main line, as it is on this computer |
 | a page changed | the text you last saw, kept in the program's own folder beside `chat.json`. Without the head. Above "Decided" without addresses and titles, below it with them |
-| "Linked from" | as now |
+| "Linked from" | the links of all pages, as they were read last |
 
 - **`${SESSION_HOURS:12}` counts as 12.** This one form is needed: 987 of 1,357 values in ThingsBoard's settings file are written so [own run: `yml.py`]. A server can still have another value, and that is why the yellow line names the file.
 - **The program never fetches** (`README.md:70`). So it says "develop", and with it the date of its last commit here. The day of the fetch is not used: git keeps `FETCH_HEAD` for each worktree ("all pseudo refs are per-worktree", `git help worktree`, "REFS", git 2.54), and with AIs that work in worktrees the file in the main folder can be old or missing.
