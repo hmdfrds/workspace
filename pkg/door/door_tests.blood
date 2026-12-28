@@ -1,0 +1,112 @@
+/// Both ends of the door, with real pipes of Windows.
+namespace door
+
+priv fn new_name() -> str needs { std.sys.Clock } { "\\\\.\\pipe\\workspace-door-test-${std.sys.Clock.now()}" }
+
+/// Looks until somebody has said something.
+priv fn next_order(mut d: Door) -> Vec<Order> needs { Pipe, std.sys.Clock } {
+    for _ in 0..2_000 {
+        let all = d.look(std.sys.Clock.now())
+        if all.len() > 0 { return all }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    []
+}
+
+priv fn raw(name: str) -> u64 needs { Pipe } { Pipe.go_in(std.sys.utf8_to_utf16_nul(name), 0xC000_0000, 0, 0, 3, 0x11_0000, 0) }
+
+test "what is said comes in once and letter for letter, and the answer goes to whoever asked" {
+    if !on_windows() { return }
+    provide { std.sys.Host, Pipe, std.tasks.PoolTasks } {
+        let name = new_name()
+        let d = open(name)
+        assert d.is_open() && d.places.len() == PLACES
+        for (said, answer) in [("tasks\0due", "0one\ntwo"), ("Süße Grüße 日本", "1nö"), ("${std.text.repeat("x", ROOM)}", std.text.repeat("y", ROOM))] {
+            let (heard, came) = scope {
+                let caller = fork { ask(name, said) }
+                let all = next_order(mut d)
+                if all.len() == 1 { d.tell(all[0].number, answer) }
+                (std.tasks.Task.join_ok(move caller), all)
+            }
+            assert came.len() == 1 && came[0].said == said
+            assert heard == Heard.Answer { text: answer.clone() }
+        }
+        d.shut()
+        assert !d.is_open() && ask(name, "tasks") == Heard.Nobody
+    }
+}
+
+test "more callers than places all get their own answer" {
+    if !on_windows() { return }
+    provide { std.sys.Host, Pipe, std.tasks.PoolTasks } {
+        let name = new_name()
+        let d = open(name)
+        let heard = std.sync.Channel.new<(u64, Heard)>(0)
+        let hear = heard.sink()
+        let all: Vec<(u64, Heard)> = []
+        scope {
+            let callers = [fork { let _ = hear.try_send((n, ask(name, "${n}"))) } for n in 0..8]
+            for _ in 0..5_000 {
+                for o in d.look(std.sys.Clock.now()) { d.tell(o.number, "0for ${o.said}") }
+                while heard.try_recv() is .Ok(one) { all.push(one) }
+                if all.len() == 8 { break }
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            for c in move callers { std.tasks.Task.join_ok(move c) }
+        }
+        std.sync.Sink.release(move hear)
+        std.sync.Channel.release(move heard)
+        assert all.len() == 8
+        for (n, h) in all { assert h == Heard.Answer { text: "0for ${n}" } }
+        d.shut()
+    }
+}
+
+test "who comes and says nothing, or leaves before it is looked at, holds no place and gives no order" {
+    if !on_windows() { return }
+    provide { std.sys.Host, Pipe } {
+        let name = new_name()
+        let d = open(name)
+        let silent = [raw(name) for _ in 0..PLACES]
+        assert !silent.contains(u64.MAX) && raw(name) == u64.MAX
+        assert d.look(1).len() == 0 && d.look(1 + SILENT_NS).len() == 0 && raw(name) == u64.MAX
+        assert d.look(2 + SILENT_NS).len() == 0
+        let next = raw(name)
+        assert next != u64.MAX
+        // It says something and goes at once: nobody would hear the answer.
+        let n = Vec.filled(1, 0u32)
+        assert Pipe.write(next, std.bytes.of_str("tasks"), 5, mut n, 0) != 0
+        let _ = Pipe.close(next)
+        assert d.look(3 + SILENT_NS).len() == 0
+        for p in silent { let _ = Pipe.close(p) }
+        d.shut()
+    }
+}
+
+test "a window that closes or does not answer is told apart from none at all" {
+    if !on_windows() { return }
+    provide { std.sys.Host, Pipe, std.tasks.PoolTasks } {
+        let name = new_name()
+        assert ask(name, "tasks") == Heard.Nobody
+        let d = open(name)
+        let late = ask(name, "tasks", 50_000_000)
+        assert late == Heard.Lost
+        let lost = scope {
+            let caller = fork { ask(name, "tasks") }
+            let _ = next_order(mut d)
+            d.shut()
+            std.tasks.Task.join_ok(move caller)
+        }
+        assert lost == Heard.Lost
+    }
+}
+
+test "nobody else can stand behind the same name" {
+    if !on_windows() { return }
+    provide { std.sys.Host, Pipe } {
+        let name = new_name()
+        let d = open(name)
+        assert d.is_open() && !open(name).is_open()
+        d.shut()
+    }
+}
