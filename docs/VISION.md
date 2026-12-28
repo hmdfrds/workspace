@@ -52,7 +52,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 | Idea | Where it comes from | Issues |
 |---|---|---|
 | Follow an Angular call to the Spring code that answers it | "i work as software engineer, in spring boot and angular" | #44 |
-| Show Helm, Kubernetes and containers | "sometimes i need to setup deployment like helm k8s container and more" | #45 |
+| Show Helm, Kubernetes and containers | "sometimes i need to setup deployment like helm k8s container and more" | later, as a plugin: #50. It was built (#45) and taken out on 28 December 2026 (#520): "i don't think we need to put it in the workspace" |
 | Start an AI on a task from inside the program | "we allow multiple ai integrations" | #46 |
 
 ## What never changes without asking Firda
