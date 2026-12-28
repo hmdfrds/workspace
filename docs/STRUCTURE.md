@@ -74,12 +74,15 @@ every theme.
 circle (tried in #68).
 
 What covers the page has one fixed order, and `State.middle` in `app/middle.blood` knows it (#528): the older words of a page, a picture or a board
-seen large, a file of a project. Whoever goes somewhere else calls `State.uncover`. What floats above all that and leaves the page in sight is in
+seen large, a file of a project, what the AI shows. Whoever goes somewhere else calls `State.uncover`. What floats above all that and leaves the page in sight is in
 `app/front.blood`: the small window beside a sentence, and Search above it (#521). It also decides who has the keys, for every message, so an area
 just asks for them ([design/search.md](design/search.md)).
 
 What the window asks every page (draw yourself, take the keys again, which text is open, where do pasted words go, what is wrong with you) stands in
 `app/pages.blood`, one function for each question, without a `_`. So a page that lacks an answer does not build.
+
+What the AI shows is a second window state with the same pages, made for that one look (`app/shown.blood`), so no area has to know that it is shown.
+An area whose `State` can save or mark something as seen says in `to_show` how a copy of it looks that does neither.
 
 ## An area
 

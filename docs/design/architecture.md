@@ -20,6 +20,17 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
 
+## Show, and back
+
+- **What the AI shows covers the page and does not touch it.** It is a second window with the same pages (`app/shown.blood`): it saves nothing, marks
+  nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
+- **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you something".
+- Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
+- An address that leads nowhere covers nothing, and whoever asked hears why.
+
+Refused: *going to the page and back again.* Leaving a page finishes what is written on it (a half typed `@friday` becomes a date, a password is
+sealed) and marks changes as seen, and each page would have to put all of that back.
+
 ## What the leading AI may do
 
 Everything the program offers, through the same three doors, and it stands in the history. Changes to code go to helpers. The page of the day is only read, by every AI.
@@ -29,7 +40,7 @@ Everything the program offers, through the same three doors, and it stands in th
 | Step | What | State |
 |---|---|---|
 | 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
-| | Show and back: a page that is left for a moment and comes back is as it was | next |
+| | Show and back (`app/shown.blood`). Nothing asks for it yet: the door for the AI is step 3 | built |
 | 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
 | 3 | "What came in, and why" (#202), "who calls this"; the narrow tool of the leading AI (#516); `ws.exe` for a terminal | |
 | 4 | Pages that the AI makes: text, values and known buttons, then scripts of their own on Windows and Linux | |
