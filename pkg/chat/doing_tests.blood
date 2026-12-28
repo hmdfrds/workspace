@@ -1,0 +1,188 @@
+/// The line that says what the AI is at (issue #505), over whole turns as opencode tells them.
+namespace chat
+
+fn line_id() -> ui.Id { ui.key("root").child("chat").child("now").child("doing") }
+
+/// The time goes on, as the program lets it (`State.tick`).
+fn passes(mut d: desk.Desk<Table, Msg>, ms: i64) -> bool {
+    let changed = d.s.chat.tick(d.s.chat.now + ms)
+    if changed { d.scene.invalidate() }
+    d.show()
+    changed
+}
+
+/// What stands in the line. It is there when, and only when, there is something to say.
+fn line_of(d: desk.Desk<Table, Msg>) -> str {
+    let words = d.s.chat.doing().words(d.s.chat.now)
+    assert (words != "") == (d.scene.rect_of(line_id().child("t")) is .Some(_))
+    assert words == "" || d.words().contains(words)
+    assert d.at(line_id()).h == DOING
+    words
+}
+
+fn answer(id: str, open: bool, bits: Vec<talk.Bit>) -> Msg { .Told(.One { said: talk.Said { id: id.clone(), who: .Ai, open, bits: bits.clone() } }) }
+fn step(tool: str, about: str, state: talk.StepState) -> talk.Bit { .Step { tool: tool.clone(), about: about.clone(), state } }
+fn round(busy: bool, helpers: u64 = 0, asks: bool = false) -> Msg {
+    let questions: Vec<talk.Question> = if asks { [talk.Question { id: "q", session: "ses_1", action: "edit", about: "a.md" }] } else { [] }
+    .Told(.Round { busy, helpers: [talk.Helper { id: "h${n}", title: "Look", since: 0 } for n in 0..helpers], questions })
+}
+
+test "from sending to the end there is no moment without the line, and it says what goes on (#505)" {
+    let d = talking()
+    let _ = passes(mut d, 1_000_000)
+    assert line_of(d) == ""
+    d.s.chat.say("m", "Does the test pass?")
+    let words = talk.Bit.Words { text: "I look at the test first." }
+    let mine = talk.Said { id: "m", who: .Me, bits: [.Words { text: "Does the test pass?" }] }
+    let turn: Vec<(Msg, str)> = [
+        // Another session began meanwhile: that says nothing about this message.
+        (round(false), "Thinking")
+        (.Told(.One { said: mine }), "Thinking")
+        (round(true), "Thinking")
+        (.Told(.More { id: "a", text: "" }), "Thinking")
+        (.Told(.More { id: "a", text: "I look at the " }), "Writing")
+        (.Told(.More { id: "a", text: "test first." }), "Writing")
+        (answer("a", true, [words.clone(), step("", "", .Running)]), "Working")
+        (answer("a", true, [words.clone(), step("read", "C:\\shop\\src\\orders.ts", .Running)]), "Reading orders.ts")
+        (answer("a", true, [words.clone(), step("read", "src/orders.ts", .Done), step("shell", "npm test", .Running)]), "Running npm test")
+        // The gap between two steps, and between two answers of one turn.
+        (answer("a", true, [words.clone(), step("read", "src/orders.ts", .Done), step("shell", "npm test", .Failed)]), "Thinking")
+        (answer("a", false, [words.clone(), step("read", "src/orders.ts", .Done), step("shell", "npm test", .Failed)]), "Thinking")
+        (answer("b", true, [step("edit", "src/orders.ts", .Running)]), "Changing orders.ts")
+        (round(true, 0, true), "Waiting for you")
+        (round(true), "Changing orders.ts")
+        (answer("b", true, [step("edit", "src/orders.ts", .Done), step("subagent", "Look for others", .Running)]), "A helper is at work")
+        (round(true, 2), "2 helpers are at work")
+        (answer("b", false, [step("edit", "src/orders.ts", .Done), step("subagent", "Look for others", .Done)]), "2 helpers are at work")
+        (.Told(.More { id: "c", text: "It passes now." }), "2 helpers are at work")
+        (round(true), "Writing")
+        (answer("c", false, [.Words { text: "It passes now." }]), "Thinking")
+        (round(false), "")
+    ]
+    for (msg, said) in turn {
+        std.test.assert_eq_str("before", if d.s.chat.working() { "there" } else { "" }, if d.s.chat.working() && line_of(d) != "" { "there" } else { "" })
+        d.send(msg.clone())
+        std.test.assert_eq_str("line", line_of(d), said)
+        let _ = passes(mut d, 100)
+        std.test.assert_eq_str("later", line_of(d), said)
+    }
+}
+
+test "the line goes when the connection is lost, when the message did not go out and when the AI is stopped (#505)" {
+    let d = talking()
+    d.send(round(true, 1))
+    d.send(answer("a", true, [step("shell", "npm test", .Running)]))
+    assert line_of(d) == "Running npm test"
+    d.send(.Told(.Down { why: "opencode does not answer" }))
+    assert line_of(d) == "" && d.words().contains("Trying again.")
+    // It is back, and tells who is at work: the step that was seen last still runs.
+    d.send(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: d.s.chat.talk.said.clone(), mark: "" }))
+    assert line_of(d) == ""
+    d.send(round(true))
+    assert line_of(d) == "Running npm test"
+    d.send(answer("a", false, [step("shell", "npm test", .Failed)]))
+    d.send(.Told(.One { said: talk.Said { id: "z", who: .Note, bits: [.Words { text: "Stopped." }], cut: true } }))
+    d.send(round(false))
+    assert line_of(d) == ""
+    d.s.chat.say("m", "again")
+    let _ = passes(mut d, 100)
+    assert line_of(d) == "Thinking"
+    d.send(.Told(.Failed { what: .Say { id: "m", text: "again" }, why: "no" }))
+    assert line_of(d) == ""
+}
+
+test "the same words sent twice in a row are two messages (#505)" {
+    let d = talking()
+    d.s.chat.say("m", "go on")
+    d.send(.Told(.One { said: talk.Said { id: "m", who: .Me, bits: [.Words { text: "go on" }] } }))
+    assert d.s.chat.id_of("go on") is .None && !d.s.chat.on_way("m")
+    d.send(round(true))
+    assert d.s.chat.posted.len() == 0
+}
+
+test "when the provider failed the line says when it goes on (#505)" {
+    let d = talking()
+    let _ = passes(mut d, 60_000)
+    d.send(round(true))
+    d.send(.Told(.One { said: talk.Said { id: "a", who: .Ai, open: true, again: .Some(talk.Again { at: 300_000, why: "Overloaded" }) } }))
+    assert line_of(d) == "Trying again in 4 min"
+}
+
+/// Which of the three dots are bright.
+fn bright(d: desk.Desk<Table, Msg>) -> str {
+    let decl = d.scene.slab.v.decl
+    let all = ""
+    for n in 0..3u64 {
+        let id = line_id().child("dots").child("dot").index(n)
+        let at = decl.id.find_index(|x| x == id) ?? continue
+        all.push(if decl.styles[decl.style[at].to_u64()].bg == .Some(ui.Color.from_rgb(look.DARK.palette().ink.accent, 1.0)) { "o" } else { "." })
+    }
+    all
+}
+
+test "the dots move twice a second while the AI is at work, and an idle chat asks for no picture (#505, #405)" {
+    let d = talking()
+    let _ = passes(mut d, 1_000_000)
+    for _ in 0..200 { assert !passes(mut d, 300) }
+    d.send(round(true))
+    let _ = passes(mut d, 500)
+    let seen: Vec<str> = []
+    let pictures = 0u64
+    for n in 1..121u64 { if passes(mut d, 50) { pictures += 1 }; if n % 10 == 0 && n <= 40 { seen.push(bright(d)) } }
+    std.test.assert_eq_str("pictures in six seconds", "${pictures}", "12")
+    assert seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2] && seen[0] == seen[3] && seen.all(|x| x.replace(".", "") == "o")
+    // It waits for the person: nothing moves.
+    d.send(round(true, 0, true))
+    let _ = passes(mut d, 500)
+    assert bright(d) == "" && !passes(mut d, 500)
+    // With animations turned off only the seconds count.
+    d.s.calm = true
+    d.send(round(true))
+    let still = [{ let _ = passes(mut d, 500); bright(d) } for _ in 0..3u64]
+    assert still.all(|x| x == "ooo")
+    let _ = passes(mut d, 5_000)
+    let before = d.words()
+    let _ = passes(mut d, 1_000)
+    assert d.words() != before
+}
+
+/// The colour of the time in the line, and the time.
+fn time_seen(d: desk.Desk<Table, Msg>) -> str {
+    let decl = d.scene.slab.v.decl
+    let at = decl.id.find_index(|x| x == line_id().child("time")) ?? return ""
+    let from = decl.text_at[at].to_u64()
+    "${std.text.from_utf8_lossy(decl.bytes[from..from + decl.text_len[at].to_u64()])}${if decl.styles[decl.style[at].to_u64()].color == .Some(ui.Color.from_rgb(look.DARK.palette().ink.yellow, 1.0)) { "!" } else { "" }}"
+}
+
+test "after a while the time stands there, and it is yellow when the AI itself has been silent for ten seconds (#505)" {
+    let d = talking()
+    let _ = passes(mut d, 1_000_000)
+    d.send(round(true))
+    let _ = passes(mut d, 16)
+    let _ = passes(mut d, 4_000)
+    assert time_seen(d) == ""
+    let _ = passes(mut d, 4_000)
+    assert time_seen(d) == "8 s"
+    let _ = passes(mut d, 4_000)
+    assert time_seen(d) == "12 s!"
+    // Each word is a sign, and the time goes on for the whole of the writing.
+    d.send(.Told(.More { id: "a", text: "One" }))
+    let _ = passes(mut d, 16)
+    for _ in 0..4u64 { let _ = passes(mut d, 8_000); d.send(.Told(.More { id: "a", text: " more" })) }
+    assert time_seen(d) == "32 s"
+    // A command says nothing until it is done.
+    d.send(answer("a", true, [step("shell", "npm test", .Running)]))
+    let _ = passes(mut d, 16)
+    let _ = passes(mut d, 125_000)
+    assert time_seen(d) == "2 min 5 s"
+}
+
+test "a long command ends in dots, and the line stays one line of its width (#505)" {
+    let d = talking()
+    d.send(round(true))
+    d.send(answer("a", true, [step("shell", std.text.join(["word" for _ in 0..60], " "), .Running)]))
+    let _ = passes(mut d, 16)
+    let _ = passes(mut d, 125_000)
+    let (all, dots, time) = (d.at(line_id()), d.at(line_id().child("dots")), d.at(line_id().child("time")))
+    assert d.words().contains("…") && dots.x + dots.w <= time.x && time.x + time.w <= all.x + all.w + 0.5 && d.at(line_id().child("t")).h < DOING
+}
