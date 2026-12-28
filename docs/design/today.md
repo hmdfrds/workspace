@@ -252,6 +252,8 @@ So at worst 8 of 93 are missed. A line then says "answered" where "not pushed" w
 
 **What is kept.** One file, `lines.json` beside `chat.json`. Only the program writes it: number, day, words, the ids of the messages, orders and helpers, the commits, whether it is through, opened, taken away. The AI cannot write there; the lead is denied everything but four folders (`app/assistant.blood`, `ABOUT_LEAD`).
 
+**One window for one folder** (#97). Two would each write what they know over what the other one knows. So the first window holds `open.lock` in the folder, and a second start brings that window to the front and ends, as VS Code and Obsidian do it. Windows gives the file free when the program ends, also after a crash (`pkg/desktop/alone.blood`). Another folder (`WORKSPACE_FOLDER`) has a window of its own.
+
 **Where the code goes.** A package `pkg/sent` without rights, beside `talk` and `repo`: the lines, the rules of section 3, no disk, no network. `opencode` brings orders, answers and commands; `git` brings commits and where they are; `app/menu.blood` draws the rows; `today` gets the words like the titles of tasks today. "No area knows the program, another area, or the world outside" (`docs/STRUCTURE.md:31`). The entry is opened with `State.open_parts` (`pkg/changes/changes.blood:503`), one part for each commit, as for commits that share an issue.
 
 ## 7. What the AI is asked, word for word
