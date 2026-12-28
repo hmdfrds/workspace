@@ -1,0 +1,204 @@
+/// Scripts on a page of the wiki (#528, step 4; docs/design/pages-by-ai.md): what the block `run servers.ts` shows in its place, and what its buttons do.
+/// The file lies beside the page. A worker runs it and owns everything it starts (`scripts_behind`, pkg/script).
+///
+///     not known ──▶ asks: the whole script, and "Allow" ──allowed──▶ printed ──30 s later (5 minutes, behind another window), or something began or ended──▶ printed again
+///                    ▲                                                │
+///                    └────────────── the file was changed ────────────┘
+///
+/// **Only a button that this program wrote does something.** A page can come from anybody, and so can the words of a task or the print of a script. So each address
+/// carries `sign`, a word that is made anew with every start and stands nowhere else: `do:SIGN allow SUM PATH`. "Allow" is bound to the text that was read.
+/// Tests: scripts_tests.blood.
+namespace workspace
+
+/// `sum`: SHA-256 of the text that was allowed.
+struct Allowed { path: str, sum: str }
+
+enum Script { Missing, Asks { sum: str, code: str }, Printed { code: str, text: str, why: str } }
+
+/// `seen` and `asked` by the path of a script, "Wiki/servers.ts"; `asked`: when, in ms. `waits`: with the worker now. `open`: the runs whose last lines are shown.
+/// `unsaved`: `allowed` is newer than its file. `away`: this is the window of what the AI shows, in which nothing is done (shown.blood).
+pub struct Scripts {
+    sign: str = ""
+    seen: std.Map<str, Script> = std.Map.new<str, Script>()
+    asked: std.Map<str, i64> = std.Map.new<str, i64>()
+    waits: Vec<str> = []
+    runs: Vec<script.Run> = []
+    open: Vec<str> = []
+    allowed: Vec<Allowed> = []
+    unsaved: bool = false
+    away: bool = false
+    jobs: Vec<script.Job> = []
+}
+
+priv const RUN: str = "run "
+priv const ENDS: [str; 3] = [".ts", ".mjs", ".js"]
+priv const NO_BUTTON: str = "This button was not made by the program, so it does nothing."
+
+/// The script that this question is about: "Wiki/servers.ts" for `run servers.ts` on a page of the folder `dir`. None: it is another question.
+fn script_asked(dir: str, question: str) -> Option<str> {
+    if !question.starts_with(RUN) { return .None }
+    let name = question[RUN.len..question.len].trim().clone()
+    if ["/", "\\", ":"].any(|c| name.contains(c)) || name.starts_with(".") || !ENDS.any(|e| name.ends_with(e)) { return .None }
+    .Some("${dir}/${name}")
+}
+
+/// What stands on the page in the place of the question.
+fn State.script_says(s: State, path: str) -> str {
+    let name = std.path.file_name(path) ?? path
+    if s.scripts.away { return "`${name}` runs on the page itself. Press \"Open\" above." }
+    let x = s.scripts
+    let known = x.allowed.any(|a| a.path == path)
+    let (text, up) = match x.seen.lookup(path) {
+        .None => (if s.chat.talk.door is .None { "`${name}` waits for opencode, which brings what runs it." } else { "" }, "")
+        .Some(.Missing) => ("There is no `${name}` beside this page.", "")
+        .Some(.Asks { sum, code }) => {
+            let first = if known { "`${name}` **was changed** since you allowed it. Read it again before it runs." } else { "This page wants to run `${name}`. It can do everything that you can do, so read it first." }
+            let hidden = script.hidden_in(code)
+            let warns = if hidden.len() == 0 { "" } else { "\n\n**There are signs in it that hide or turn text**, in line ${std.text.join(["${n}" for n in hidden], ", ")}. What runs can be another thing than what you read." }
+            // The button stands below, so that whoever presses it has come to the end.
+            ("${first} It has ${code.trim_end().split("\n").len()} lines, and the button is below them.${warns}\n\n${block(code, "ts")}\n\n[Allow this script](<do:${script.key_of(x.sign, ["allow", sum.clone(), path.clone()])}>)", "")
+        }
+        .Some(.Printed { text, why, .. }) if why != "" => ("`${name}` did not work. ${why}.${if text.trim() == "" { "" } else { "\n\n${block(text, "")}" }}", "")
+        .Some(.Printed { code, text, .. }) => { let page = script.page_of(path, code, text, x.runs, x.sign); (page.trim_end().clone(), page) }
+    }
+    let all: Vec<str> = if text == "" { [] } else { [text] }
+    for r in x.runs {
+        let words = script.said_in(r.key)
+        if words[0] != path { continue }
+        let title = "`${std.text.join([w.clone() for w in words[1..words.len()]], " ")}`"
+        // Also while the script asks again, or prints no button for it: what runs can always be stopped here.
+        if r.ended == 0 && !up.contains("do:${x.sign} stop ${r.key}>") { all.push("${title} runs. ${script.up_buttons(r.key, x.sign)}") }
+        if !x.open.contains(r.key) { continue }
+        all.push("${title} ${if r.ended == 0 { "runs" } else if r.why == "" { "has ended" } else { "has ended: ${r.why}" }}. [Close](<do:${x.sign} log ${r.key}>)\n\n${block(if r.lines.len() == 0 { "It has said nothing." } else { std.text.join(r.lines, "\n") }, "")}")
+    }
+    std.text.join(all, "\n\n")
+}
+
+/// As a block of code, with a fence that is longer than any in it: nothing in a script can end the block and hide what comes after it.
+priv fn block(code: str, name: str) -> str {
+    let fence = "```"
+    while code.contains(fence) { fence.push("`") }
+    "${fence}${name}\n${code.trim_end()}\n${fence}"
+}
+
+/// A click on a button that this program wrote into an answer. `words`: "SIGN run Wiki/servers.ts start backend".
+fn State.press_script(mut s: State, words: str) {
+    let said = script.said_in(words)
+    if s.scripts.sign == "" || said.len() < 4 || said[0] != s.scripts.sign { s.note = NO_BUTTON.clone(); return }
+    let (path, key) = (said[2].clone(), script.key_of(said[2], said[3..said.len()]))
+    if said[1] == "allow" { s.allow_script(said[3], said[2]) }
+    else if said[1] == "run" && s.chat.talk.door is .None { s.note = "opencode is not there, and it brings what runs a script." }
+    else if said[1] == "run" { s.scripts.open.retain(|k| k != key); s.scripts.jobs.push(.Start { path: path.clone(), file: "${s.folder}/${path}", allowed: s.scripts.sums(path), words: [w.clone() for w in said[3..said.len()]] }) }
+    else if said[1] == "stop" { s.scripts.jobs.push(.Stop { key }) }
+    else if s.scripts.open.contains(key) { s.scripts.open.retain(|k| k != key) }
+    else { s.scripts.open.push(key) }
+    s.ask_live()
+}
+
+/// Only as it was when it was read.
+priv fn State.allow_script(mut s: State, path: str, sum: str) {
+    if !(s.scripts.seen.lookup(path) is .Some(.Asks { sum: now, .. }) && now == sum) { return }
+    s.scripts.allowed.retain(|a| a.path != path)
+    s.scripts.allowed.push(Allowed { path: path.clone(), sum: sum.clone() })
+    s.scripts.unsaved = true
+    let _ = s.scripts.seen.remove(path)
+    let _ = s.scripts.asked.remove(path)
+}
+
+priv fn Scripts.sums(x: Scripts, path: str) -> Vec<str> { [a.sum.clone() for a in x.allowed if a.path == path] }
+
+/// The worker tells something.
+fn State.script_told(mut s: State, told: script.Told) {
+    match told {
+        .Missing { path } => s.scripts.know(path, .Missing)
+        .Asks { path, sum, code } => s.scripts.know(path, .Asks { sum: sum.clone(), code: code.clone() })
+        .Printed { path, code, text, why } => s.scripts.know(path, .Printed { code: code.clone(), text: text.clone(), why: why.clone() })
+        .Began { key, at } => { s.scripts.runs.retain(|r| r.key != key); s.scripts.runs.push(script.Run { key: key.clone(), since: at }); s.scripts.anew(key) }
+        .Says { key, lines } => for ix in 0..s.scripts.runs.len() { if s.scripts.runs[ix].key == key { s.scripts.runs[ix].lines = lines.clone() } }
+        .Ended { key, at, why } => {
+            if !s.scripts.runs.any(|r| r.key == key) { s.scripts.runs.push(script.Run { key: key.clone(), since: at }) }
+            for ix in 0..s.scripts.runs.len() { if s.scripts.runs[ix].key == key { s.scripts.runs[ix].ended = at; s.scripts.runs[ix].why = why.clone() } }
+            // Nobody has to look for the reason.
+            if why != "" && !s.scripts.open.contains(key) { s.scripts.open.push(key.clone()) }
+            s.scripts.anew(key)
+        }
+    }
+    s.ask_live()
+}
+
+priv fn Scripts.know(mut x: Scripts, path: str, move seen: Script) { x.waits.retain(|p| p != path); x.seen.insert(path.clone(), move seen) }
+
+/// Something of it began or ended, so its page says something else now. One that is with the worker already was asked before that, and is asked once more.
+priv fn Scripts.anew(mut x: Scripts, key: str) { let _ = x.asked.remove(script.said_in(key)[0]) }
+
+/// Gives the worker the scripts of the open page whose time has come. `now`: in ms. `front`: the person is in this window.
+fn State.ask_scripts(mut s: State, now: i64, front: bool) {
+    let dir = s.wiki.page.dir.clone()
+    let here: Vec<str> = []
+    for q in s.album.answers.keys() { if script_asked(dir, q) is .Some(path) { here.push(path) } }
+    for path in s.scripts.asked.keys() { if !here.contains(path) { let _ = s.scripts.asked.remove(path) } }
+    if s.scripts.away || s.chat.talk.door is .None { return }
+    for path in here {
+        let due = match s.scripts.asked.lookup(path) { .Some(at) => now - at >= (if front { AGAIN_MS } else { BEHIND_MS }), .None => true }
+        if !due || s.scripts.waits.contains(path) { continue }
+        s.scripts.asked.insert(path.clone(), now)
+        s.scripts.waits.push(path.clone())
+        s.scripts.jobs.push(.Show { path: path.clone(), file: "${s.folder}/${path}", allowed: s.scripts.sums(path), running: [r.clone() for r in s.scripts.runs if r.ended == 0 && script.said_in(r.key)[0] == path] })
+    }
+}
+
+/// At the start: what was allowed before. The file can only be opened by this person on this computer, so a workspace that was copied from somebody brings
+/// no permission along. One that cannot be opened allows nothing.
+fn State.begin_scripts(mut s: State) needs { std.sys.Fs, std.sys.Random, vault.Vault } {
+    s.scripts.sign = try { script.sum_of(std.enc.base64_str(std.sys.Random.bytes(24)?, .Standard))[0..32].clone() } catch { _ => "" }
+    let text = vault.held(s.allowed_file()) ?? ""
+    for line in text.split("\n") {
+        let at = line.find(" ") ?? continue
+        s.scripts.allowed.push(Allowed { sum: line[0..at].clone(), path: line[at + 1..line.len].clone() })
+    }
+}
+
+priv fn State.allowed_file(s: State) -> str { "${s.folder}/scripts.allowed" }
+
+fn State.keep_scripts(mut s: State) needs { std.sys.Fs, vault.Vault } {
+    if !s.scripts.unsaved { return }
+    s.scripts.unsaved = false
+    try { vault.hold(s.allowed_file(), std.text.join(["${a.sum} ${a.path}" for a in s.scripts.allowed], "\n"))? } catch { vault.NotKept { why } => s.note = "The script is allowed until the program ends. ${why}" }
+}
+
+/// The worker that runs the scripts, with everything they start. When the window closes, all of that ends with it. While something runs it looks ten times a
+/// second, and otherwise it sleeps.
+fn scripts_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let owner = script.Owner {}
+    let there = Reached {}
+    loop {
+        if !owner.busy() {
+            let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+            if std.tasks.scope_cancelled() { break }
+            order(mut owner, mut there, move job, around, tell)
+        }
+        while jobs.try_recv() is .Ok(job) { order(mut owner, mut there, move job, around, tell) }
+        let some = owner.turn(std.sys.Clock.wall().ns / 1_000_000) { move t => let _ = tell.try_send(.Script(move t)) }
+        if some || !owner.busy() { continue }
+        try { std.tasks.sleep(std.time.millis(100))? } catch { std.tasks.Cancelled { .. } => break }
+    }
+    (move owner).end()
+}
+
+/// The Linux that was asked last, and where its programs are.
+struct Reached { linux: str = "", path: str = "" }
+
+/// One that did not answer, for it was just starting, is asked again.
+fn Reached.has(there: Reached, linux: str) -> bool { linux == "" || (linux == there.linux && there.path != "") }
+
+priv fn order(mut owner: script.Owner, mut there: Reached, move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match move job {
+        .Script { job, linux, login } => {
+            if !there.has(linux) { there = Reached { linux: linux.clone(), path: opencode.path_in(linux, login) } }
+            let from = script.From { program: around.out.program.clone(), linux: linux.clone(), path: there.path.clone(), env: around.own.clone(), room: if around.room == "" { "" } else { "${around.room}/scripts" } }
+            owner.take(job, from, std.sys.Clock.wall().ns / 1_000_000) { move t => let _ = tell.try_send(.Script(move t)) }
+        }
+        // No other job has its queue.
+        _ => {}
+    }
+}

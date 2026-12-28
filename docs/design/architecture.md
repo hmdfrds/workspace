@@ -105,5 +105,5 @@ Everything the program offers, through the same three doors, and it stands in th
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
 | | "What came in, and why" (#202) | being tried |
 | 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
-| | Scripts of their own, on Windows and Linux | |
+| | Scripts of their own, on Windows and Linux (`pkg/script`, `app/scripts.blood`) | built |
 | 5 | The other areas, one at a time, what is really used first | |
