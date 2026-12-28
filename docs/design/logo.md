@@ -5,7 +5,7 @@ The decision for issue #506. "Branches" was chosen on 2026-12-28: a W drawn as o
 ![The logo](../../pkg/logo/logo.svg)
 
 **Two drawings are the source**, both in `pkg/logo`: `logo.svg`, and `small.svg` below 30 pixels, with a thicker line, a larger point and less
-empty space. The large one is grey and thin there. The tile has a lighter edge, because its own dark blue disappears on a dark taskbar.
+empty space. The edge of the large one would be thinner than a pixel there, and grey. The tile has a lighter edge, because its own dark blue disappears on a dark taskbar.
 
 **The icon is made of them and kept in git.** `blood run logo.main` writes `app/workspace.ico`, and a test fails when it does not show the drawings any
 more. It is not made at each build, because Blood reads it from the package while it builds: `windows: Windows { icon: "workspace.ico" }` in
