@@ -238,6 +238,7 @@ So after every picture, before the next key, one look (`State.let_go` in `app/na
 - The field keeps the keys while the bar is pulled.
 - From below, Shift+Tab comes back to the last control in sight, not to the very last one.
 - Settings begins at its top when it is opened, for its field takes the keys.
+- In a narrow window the buttons of a secret stand below its name, so the name stays readable.
 
 The toolkit has `Scene.scroll_of` (`pkg/ui/step.blood:423`) and `Ephemera.scroll_by` (`pkg/ui/routing/ephemera.blood:570`), but nothing that brings what has the keys into sight, and a view cannot ask for the position while it draws. A bar on top of its scrolling would need a copy of the position, and two places would own one number. So the part keeps its own position, as every other list here.
 
