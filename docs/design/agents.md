@@ -221,6 +221,15 @@ In the conversation the messages that are not laid out are guessed from their le
 
 Blood 0.0.25 never says on Windows that something comes from a touchpad (`precise`). What a touchpad sends are small parts of a notch, so it goes three times as far as before too, as in Chromium. It was not tried on a real touchpad.
 
+**What the mouse holds is let go when its page goes away.** Press the bar or mark words, go to another page with a key, and let the button go there: the page that was left never hears of it. The toolkit takes the mouse from a part that goes away and tells nobody (Blood 0.0.25, `pkg/ui/routing/authority.blood:623`). Back on that page it would scroll, mark or pull with no button down, in every place that was tried.
+
+So after every picture, before the next key, one look (`State.let_go` in `app/navigation.blood`): when a part believes that it holds something and the toolkit knows of nothing, all let go. It goes by what is true at that moment and not by which page was left, so no way of leaving can be forgotten.
+
+- Every area says what it holds and lets go of it in two functions that stand side by side, `State.holds` and `State.let_go`. A new thing that can be pulled goes into both.
+- What the AI shows above a page is asked too, for it begins as a copy of what lies below.
+- A result of Search that is pressed is left out: it stays there until its button comes up, and hears it.
+- When nothing was left behind, nothing is drawn.
+
 Everything else in the chat stays.
 
 ### 3.9 The place Agents, second step

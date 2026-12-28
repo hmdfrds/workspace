@@ -46,6 +46,16 @@ It does not claim that something without a date comes back by itself, nor that a
 
 The box to tick is always drawn, not only under the mouse as first planned: a card shows what it is, and the keys can use it.
 
+### While Tasks reads
+
+| View | Empty | Waiting for a read | Failed read |
+|---|---|---|---|
+| Cards | [The title field is ready](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-board-empty.png?raw=true) | [At first](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-board-first.png?raw=true), then [the previous cards](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-board-wait.png?raw=true) | [Keep the cards and name the folder or file](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-folder.png?raw=true) |
+| Open page | [Write here](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-blank.png?raw=true) | [Keep the text and the caret](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-open-wait.png?raw=true) | [Warn above this page](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-after.png?raw=true) |
+| Parts of a request | [No more missing parts](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-parts-empty.png?raw=true) | [Keep the last result](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-parts-wait.png?raw=true) | [Keep the filter and show the error](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-parts-error.png?raw=true) |
+
+The reader checks a failed file again even if its timestamp stayed the same. A page shows a warning only for its own file or the whole folder. A [save error](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/pictures/91-unsaved.png?raw=true) comes first. A current successful read clears the read warning. [Pictures and checks](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/trials/91-task-states/after.md) · [Where the 72 ideas from the review went](https://github.com/hmdfrds/workspace-evidence/blob/4ea53679fa390bf2679a8444d81e204973894b71/docs/design/trials/91-task-states/ideas.md)
+
 ## 3. The rules
 
 **1. What is a task.** An open box at the start of a line on the page of a day, or a file in `Tasks` that is not done. One line is one task. What stands below a box is not part of it.
