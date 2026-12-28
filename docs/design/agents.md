@@ -199,14 +199,27 @@ When the end is out of sight, a button stands at the right of the line above: "T
 
 One bar for every part that scrolls (`pkg/look/bar.blood`). It gets three numbers (how far, how high, how much is in sight) and says where to go. Only the part knows how it remembers its place: a height, a row, a letter.
 
-- It is there only when not everything is in sight, gets thicker under the mouse and can be pulled. The keys stay where they were.
+- It is there only when not everything is in sight, gets thicker under the mouse and can be pulled. In a field and on a page the keys stay where they were.
 - At rest it is quieter than under the mouse, and still 3 to 1 against its ground in every theme (WCAG 2.2, 1.4.11).
-- The wheel, the keys and the bar go one way (`Bar.turn`, `Bar.key`), so none of them can go further than another. The editor and the field of the chat still have a way of their own.
+- The wheel, the keys and the bar go one way (`Bar.turn`, `Bar.key`), so none of them can go further than another.
 - One `Hand` in each area knows which of its bars the mouse has.
 
-Who has it: the chat and its field, the small window and the file at the side, a file on the map, the board, the results of Search, every part of Changes, and the pages of the editor. Today, the pages of the wiki, and the lists that the toolkit scrolls by itself (`v.scroll`) do not have it yet.
+Who has it: the chat and its field, the small window and the file at the side, a file on the map, the board, the results of Search, every part of Changes, every page of the editor, Today with all its days, and in the wiki the pages, the outline and what is another one since it was seen. The lists that the toolkit scrolls by itself (`v.scroll`: Settings, Secrets, History, the choice of models, what was sent) do not have it yet.
+
+In Today only the days in sight are broken into lines. The others are guessed from their lines and letters, as in the conversation, so the handle can grow or shrink a little on the way.
 
 In the conversation the messages that are not laid out are guessed from their length, for measuring thousands of them would make every key slow (#425). A thin line at its lower end shows that it goes on below.
+
+**How far the wheel goes** (`look.wheel`): a line of the setting in Windows is a line of text, 24 points. With the usual three lines that is 72 points for a notch, and never more than what is in sight. The toolkit alone takes a line for 8 points (Blood 0.0.25, `pkg/ui/win/shell_win.c:1808`), so three lines moved the text by one.
+
+| | one notch, with three lines set | source, read on 2026-12-29 |
+|---|---|---|
+| Here | 72 points, three lines | `pkg/look/bar.blood` |
+| Chromium 162 | 100 px, 33 for each line that is set | `ui/events/blink/web_input_event_builders_win.cc:331` |
+| VS Code 1.151.1 | 50 px, 2.6 of its lines | `src/vs/base/browser/ui/scrollbar/scrollableElement.ts:23` |
+| Firefox | three times the height of the line | a comment in the same file of Chromium, not its own source |
+
+Blood 0.0.25 never says on Windows that something comes from a touchpad (`precise`). What a touchpad sends are small parts of a notch, so it goes three times as far as before too, as in Chromium. It was not tried on a real touchpad.
 
 Everything else in the chat stays.
 
