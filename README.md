@@ -1,3 +1,5 @@
+<img src="pkg/logo/logo.svg" width="96" alt="The logo: a W drawn as one line, whose last stroke branches off in blue and ends in a point">
+
 # Workspace
 
 One desktop program for the people who build software together with AIs: the page of the day, tasks, a wiki, what changed
@@ -30,6 +32,8 @@ GitHub runs every test and builds the program for each pull request and for `mai
 
 `app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
 `app/pack.ps1` makes `target\Workspace.zip` for another computer.
+
+The logo is drawn in `pkg/logo`. After a change there, `blood run logo.main` makes the icon of the program, `app/workspace.ico`, again.
 
 ## Try the themes
 
