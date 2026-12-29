@@ -10,7 +10,8 @@ function New-Folder([int]$Lines, [int]$Tasks) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) "quick-$PID-$Lines-$Tasks"
     $null = New-Item -ItemType Directory "$folder/Today", "$folder/Wiki", "$folder/Tasks"
     $words = 'plain words about the shop and how it is paid', 'a line with **bold** words and `code` in it', 'see [the page](../Wiki/a.md) for the #shop', '- [ ] a box that is still open'
-    [IO.File]::WriteAllLines("$folder/Today/$(Get-Day).md", [string[]]@(0..($Lines - 1) | ForEach-Object { $words[$_ % 4] }))
+    # With the line ends that the program writes, so that the file grows by the letters alone.
+    [IO.File]::WriteAllText("$folder/Today/$(Get-Day).md", ((0..($Lines - 1) | ForEach-Object { $words[$_ % 4] }) -join "`n") + "`n")
     for ($n = 0; $n -lt $Tasks; $n++) {
         [IO.File]::WriteAllText("$folder/Tasks/$([datetime]::new(2026, 6, 1).AddMinutes($n).ToString('yyyyMMdd-HHmmss')).md", "# Task $n`n`nwhat has to be done`n")
     }
