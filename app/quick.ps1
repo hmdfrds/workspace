@@ -1,7 +1,7 @@
 # How soon the built program can be written in, and what a letter costs on a long page: the three limits of its speed (#20). It starts it with a made-up
 # folder, clicks into the day and types, with messages to that window only. Red when it takes more than the limits. GitHub runs it for every pull request.
 # The limits are for GitHub's machine, which draws with the processor. Where they come from stands in docs/design/architecture.md, "How quick it is".
-param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Letters = 60, [double]$MostStart = 10, [double]$MostLetter = 1000)
+param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Letters = 30, [double]$MostStart = 2, [double]$MostLetter = 75)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
 
@@ -25,8 +25,9 @@ function Send-Message([IntPtr]$Window, [int]$Code, [int]$W, [int]$L) {
 
 function Send-Letter([IntPtr]$Window, [char]$Letter) { Send-Message $Window 0x102 $Letter 1 }   # WM_CHAR
 
-# Starts the program, writes a letter as soon as its window is there, and waits until that is in the file. With `Typing` also what a letter costs the
-# processor, when somebody types ten in a second. The work for a letter is done by one thread, so that is how long nobody sees it.
+# Starts the program, writes a letter as soon as its window is there, and waits until that is in the file. With `Typing` also how long
+# the thread of the window works for a letter: it alone lays the page out, and other threads draw where there is no graphics chip. Each letter has the time to
+# be drawn. When they come quicker than that, a slow program leaves pictures out and looks as cheap as a quick one (tried on 29 December 2026, #720).
 function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
     $folder = New-Folder $Lines $Tasks
     $env:WORKSPACE_FOLDER = $folder
@@ -53,14 +54,15 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
         $written = $watch.Elapsed.TotalSeconds
         $letter = 0.0
         if ($Typing) {
-            $spent = { $process.Refresh(); $process.TotalProcessorTime.TotalMilliseconds }
+            # The first thread of the program is that of its window.
+            $spent = { $process.Refresh(); ($process.Threads | Sort-Object StartTime | Select-Object -First 1).TotalProcessorTime.TotalMilliseconds }
             Start-Sleep 8
             $from = & $spent
             Start-Sleep 3
             $rest = ((& $spent) - $from) / 3000
             $from = & $spent
             $typed = [Diagnostics.Stopwatch]::StartNew()
-            for ($n = 0; $n -lt $Letters; $n++) { Send-Letter $window ([char](97 + $n % 26)); Start-Sleep -Milliseconds 100 }
+            for ($n = 0; $n -lt $Letters; $n++) { Send-Letter $window ([char](97 + $n % 26)); Start-Sleep -Milliseconds 500 }
             $letter = ((& $spent) - $from - $rest * $typed.ElapsedMilliseconds) / $Letters
             Start-Sleep 2
             if ((Get-Item $file).Length -ne $before + 1 + $Letters) { throw 'Not every letter came into the file' }
@@ -75,11 +77,11 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
 $short = Measure-Program 100 0 -Typing
 $tasks = Measure-Program 100 1000
 $long = Measure-Program 10000 0 -Typing
-# Drawing a picture costs the processor of GitHub's machine a lot, on a short page as on a long one. So the limit is for what the length adds.
+# The first thread draws a part of each picture too, on a short page as on a long one. So the limit is for what the length adds.
 $more = $long.Letter - $short.Letter
 foreach ($one in @('100 lines', $short), @('1,000 tasks', $tasks), @('10,000 lines', $long)) {
     '{0,-13} window after {1:n2} s, a letter in the file after {2:n2} s, at most {3}' -f $one[0], $one[1].Shown, $one[1].Written, $MostStart
 }
-'A letter      {0:n1} ms of the processor on 100 lines, {1:n1} ms more on 10,000, at most {2}' -f $short.Letter, $more, $MostLetter
+'A letter      {0:n1} ms of work on 100 lines, {1:n1} ms more on 10,000, at most {2}' -f $short.Letter, $more, $MostLetter
 $slowest = ($short, $tasks, $long | Measure-Object Written -Maximum).Maximum
 if ($slowest -gt $MostStart -or $more -gt $MostLetter) { throw 'The program is slower than it may be' }

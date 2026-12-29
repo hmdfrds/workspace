@@ -52,7 +52,7 @@ CodeMirror 6 does it this way: a piece of the text is replaced by a widget with 
 
 1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width (`pkg/editor/blocks_tests.blood`).
 2. A search in the code: outside of the one file, nobody asks whether something is a table, a picture or a board (`app/blocks_tests.blood`).
-3. A page of 2,000 lines with 50 blocks: a letter typed takes 3.9 ms (`pkg/editor/typing_tests.blood`).
+3. A page of 2,000 lines with 50 blocks: a letter typed takes 3.5 ms (`pkg/editor/typing_tests.blood`).
 
 ## Limits
 
