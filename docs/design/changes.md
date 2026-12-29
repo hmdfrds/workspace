@@ -191,6 +191,7 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 | waits for P | `pkg/calls/ahead.blood` | #191 |
 
 - **"Test off" only when the test was on.** The only fact of the two busy weeks was a test that came switched off in a new file (`74c0e88c`, `AuthorizationCacheIT.java`, one `@Ignore`; in half a year no other test was switched off in these two projects [own run, `days.py`]). No check was lost. In the opened change it still stands.
+- **A test that is skipped under a condition is not off** (#648): `test.skip(browserName === 'webkit', …)` runs everywhere else, so nothing is said. With a title, or with nothing in the brackets, it is off. Not seen: a `test.skip()` that stands inside an `if` is said all the same.
 - **No exceptions for "harmless" ones.** A new migration always says "migration", a rule that changed always "access rule". Whether a rule is stricter is a judgement, and an index can stop writing: "a standard index build locks out writes (but not reads) on the table until it's done" (postgresql.org/docs/current/sql-createindex.html, "CREATE INDEX").
 - **No order of rank among the kinds.** Most rows have none or one.
 - **The method stands in the sentence about a caller** (since #112, 28 December 2026): "still calls DELETE /orders/7". Before, an address was known without its method, so when `DELETE` went and `GET` stayed nobody was named. Where the code does not say with which method it asks (`const url = …`), only the address stands there, and nobody is accused as long as one method of it is left.
