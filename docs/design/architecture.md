@@ -16,6 +16,9 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 | **change** | does something, and says whether it is so now | say "done" when it is not so, show a page, take the keys |
 
 - **A change names its thing and how it shall be afterwards**: `Tick Tasks/20261224-163012.md`, never "turn the third one round". So whoever says it twice undoes nothing.
+  When the person changed it back in between, the same word is refused until `tasks` was asked: whoever says it again may only have lost the first answer (#639).
+  The window remembers this only while it is open.
+- **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
 - **The disk comes first.** What did not get into the file is not so on the screen either, and nothing waits to be saved. The answer is the one of the disk. Whoever got no answer says the same again and hears "already".
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
@@ -26,7 +29,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
-- An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it.
+- An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
 
 Refused: *going to the page and back again.* Leaving a page finishes what is written on it (a half typed `@friday` becomes a date, a password is
