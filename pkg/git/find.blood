@@ -1,8 +1,44 @@
 /// Which projects a folder holds. Tests: find_tests.blood.
 namespace git
 
+/// What the folder `asked` holds. While the files of a Linux do not answer, each of them looks as if it were not there (pkg/shares). So the folder is asked
+/// before and after the look, and what was seen counts only when it answers both times (#111). `before`: what the last look has found, which is kept then.
+pub fn find(asked: str, before: Vec<repo.Found> = []) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
+    let silent = silent_at(asked)
+    if silent is .None {
+        let found = look_into(asked)
+        silent = silent_at(asked)
+        if silent is .None { return found }
+    }
+    let found = repo.Found { folder: asked.clone(), projects: [p.clone() for p in read_before(before, asked) if !p.beside] }
+    if silent is .Some(linux) { hush(mut found, linux) }
+    found
+}
+
+/// The Linux that holds this folder, when its files do not answer.
+priv fn silent_at(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let place = wsl.place_of(folder) ?? return .None
+    try { let _ = std.sys.Fs.exists(folder)?; .None } catch { std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.TimedOut { .Some(place.distro.clone()) } else { .None } }
+}
+
+/// Named as `project_at` names them: whether one needs more of its path in front is decided anew.
+priv fn read_before(before: Vec<repo.Found>, folder: str) -> Vec<repo.Project> {
+    let all: Vec<repo.Project> = []
+    for f in before {
+        if f.folder != folder { continue }
+        for some in [f.projects.clone(), f.left_out.clone()] { for p in some { all.push(repo.Project { name: std.path.file_name(p.path) ?? p.path.clone(), ..p.clone() }) } }
+    }
+    all
+}
+
+priv fn hush(mut found: repo.Found, linux: str) {
+    found.silent = true
+    found.wrong = "The files of ${linux} do not answer${if found.projects.len() > 0 { ". This was read before" } else { "" }}"
+    found.unread = [repo.Unread { path: found.folder.clone(), why: found.wrong.clone(), what: .Folder }]
+}
+
 /// Reads only names and small files, so that a folder with a hundred projects takes no hundred runs of git.
-pub fn find(asked: str) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
+priv fn look_into(asked: str) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
     let found = repo.Found { folder: asked.clone() }
     let linux = wsl.place_of(asked)
     // `//wsl$/` and `//wsl.localhost/` are one place, and get one name.
@@ -114,7 +150,7 @@ priv fn one_spelling(store: str, mut known: Vec<(std.sys.FileId, str)>) -> str n
 
 /// All folders together, each project once. One with a name that is taken gets the folders above it in front, until it has one of its own (repo/called.blood finds it by any of them). What is left out is known by its store,
 /// so all its worktrees go with it, also one that is made tomorrow. `beside`: with the worktrees that lie in none of the folders.
-priv fn find_all(folders: Vec<str>, left_out: Vec<str> = [], beside: bool = false) -> Vec<repo.Found> needs { std.sys.Fs, std.sys.Process } {
+priv fn find_all(folders: Vec<str>, left_out: Vec<str> = [], beside: bool = false, before: Vec<repo.Found> = []) -> Vec<repo.Found> needs { std.sys.Fs, std.sys.Process } {
     let all: Vec<repo.Found> = []
     let paths: Vec<str> = []
     let stores: Vec<str> = []
@@ -122,7 +158,7 @@ priv fn find_all(folders: Vec<str>, left_out: Vec<str> = [], beside: bool = fals
     let known: Vec<(std.sys.FileId, str)> = []
     for store in left_out { let _ = one_spelling(store, mut known) }
     for folder in folders {
-        let f = find(folder)
+        let f = find(folder, before)
         for ix in 0..f.projects.len() { f.projects[ix].store = one_spelling(f.projects[ix].store, mut known) }
         f.projects.retain(|p| !paths.contains(p.path.lower()))
         f.left_out = [p.clone() for p in f.projects if left_out.contains(p.store)]
@@ -136,7 +172,7 @@ priv fn find_all(folders: Vec<str>, left_out: Vec<str> = [], beside: bool = fals
         }
         all.push(move f)
     }
-    if beside { add_beside(mut all, mut names, mut known) }
+    if beside { add_beside(mut all, mut names, mut known, before) }
     all
 }
 
@@ -153,11 +189,12 @@ priv fn name_beside(p: repo.Project, mut names: Vec<str>) -> str {
 
 /// An AI makes its worktree where its tool wants it, so git's own list is asked for the others (issue #196). They stand behind the first folder of their
 /// project, and the one that git wrote into last comes first.
-priv fn add_beside(mut all: Vec<repo.Found>, mut names: Vec<str>, mut known: Vec<(std.sys.FileId, str)>) needs { std.sys.Fs } {
+priv fn add_beside(mut all: Vec<repo.Found>, mut names: Vec<str>, mut known: Vec<(std.sys.FileId, str)>, before: Vec<repo.Found>) needs { std.sys.Fs } {
     let had: Vec<str> = []
     for f in all { for p in f.projects { had.push("${p.store} ${tree_id(p.dir)}") } }
     for at in 0..all.len() {
         let firsts = [p.clone() for p in all[at].projects if p.first]
+        let came: Vec<repo.Project> = []
         for p in firsts {
             let more: Vec<(i64, repo.Project)> = []
             for (path, dir) in checkouts(p) {
@@ -173,8 +210,15 @@ priv fn add_beside(mut all: Vec<repo.Found>, mut names: Vec<str>, mut known: Vec
                 more.push((if facts_of("${dir}/index") is .Some(i) { i.modified.ns } else { 0 }, x.clone()))
             }
             more.sort_by(|a, b| b.0.cmp(a.0))
-            for (_, x) in more { let one = x.clone(); one.name = name_beside(one, mut names); all[at].projects.push(one) }
+            for (_, x) in more { came.push(x.clone()) }
         }
+        // Where they lie is read from files too.
+        if silent_at(all[at].folder) is .Some(linux) {
+            came = [p.clone() for p in read_before(before, all[at].folder) if p.beside && firsts.any(|f| f.store == p.store)]
+            came.retain(|p| !all.any(|f| f.projects.any(|q| q.path == p.path)))
+            hush(mut all[at], linux)
+        }
+        for x in came { let one = x.clone(); one.name = name_beside(one, mut names); all[at].projects.push(one) }
     }
 }
 

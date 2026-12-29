@@ -174,7 +174,7 @@ The memory grew by 59 MB with Blood 0.0.25 (#556): 50 of them are a second store
 
 ## When files do not answer
 
-The files of a Linux come to Windows through a small server in that Linux. When it stops, Windows gives every call up by itself, but only after 10 s, one file after the other (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
+The files of a Linux come to Windows through a small server in that Linux. When it stops, Windows gives every call up by itself, but only after 10 s (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). A look at a project reads hundreds of files one after the other. So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
 
 ```mermaid
 stateDiagram-v2
@@ -186,8 +186,9 @@ stateDiagram-v2
 ```
 
 - **While it is silent, every other call fails at once.** Other Linux systems and the files of Windows are read as always. "Not there" is an answer like any other.
-- **It is one layer in front of all files**, for the workers and the window. No area knows of it.
+- **It is one layer in front of all files**, for the workers and the window. An area only sees a call that failed with `TimedOut`.
 - **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
+- **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
 - **The program ends without a worker that never comes back** (`app/crew.blood`). A read in a file that was open before has no end in Windows. After the window is closed the workers have 75 seconds, for a program that one of them has started may take a minute; then the last words are kept, and the program ends.
 
 ## Where the window stands
