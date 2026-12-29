@@ -1,0 +1,99 @@
+/// Putting an older task back changes only its words, through the same checked save as another edit.
+namespace tasks
+
+test "the current head wins even when the old version names another day and another tick (#699)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let path = "Tasks/20240101-090000.md"
+        let file = "20240101-090000.md"
+        let disk = "${s.folder}/${path}"
+        let head = "---\nteam:  shop\nfrom: {\"id\":\"20240101-090000\",\"day\":\"2024-01-04\",\"words\":\"Check sign-in\"}\n---\n"
+        let first = "# Check sign-in\n"
+        let now = "${first}New"
+        let old = "# Try again @blocked(awaiting data)\nEarlier"
+        let raw = "---\ndone: yes (AI)\nfrom: {\"id\":\"20240101-090000\",\"day\":\"2024-01-03\",\"words\":\"Other\"}\n---\n${old}"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write(disk, std.bytes.of_str("${head}${first}"))?
+        s.take_page(file, "${head}${first}")
+        s.open_page(file)
+        s.page.page.put(first.len, first.len)
+        s.paste("New")
+        settle(mut s)
+        assert std.sys.Fs.read_text(disk)? == "${head}${now}"
+        s.acts = []
+        s.page.page.put(now.len, now.len - 3)
+        let at = Observed { task: path.clone(), version: s.history_version(path) ?? "" }
+        assert at.version != "" && s.restore_words(at, "password ||fiction||") is .No { .. }
+        assert s.restore_words(at, raw) == Answer.Done { already: false }
+        assert s.page.page.text == old && s.tasks[0].done == "" && s.tasks[0].text == old
+        assert std.sys.Fs.read_text(disk)? == "${head}${old}" && s.acts.len() == 1 && !s.acts[0].ai
+        assert s.restore_words(at, "# Other") is .No { .. }
+        s.page.page.undo()
+        // As on the wiki, Undo restores the caret. The edit before History still has its own step.
+        assert s.page.page.text == now && s.page.page.caret == now.len && s.page.page.anchor == now.len
+        s.page.page.undo()
+        assert s.page.page.text == first
+        s.page.page.redo()
+        s.page.page.redo()
+        assert s.page.page.text == old
+    }
+}
+
+test "a restore cannot run on a different page, over a draft or after a change on disk (#699)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let path = "Tasks/a.md"
+        let disk = "${s.folder}/${path}"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write(disk, std.bytes.of_str("# A"))?
+        std.sys.Fs.write("${s.folder}/Tasks/b.md", std.bytes.of_str("# B"))?
+        s.refresh()
+        settle(mut s)
+        s.open_page("a.md")
+        let at = Observed { task: path.clone(), version: s.history_version(path) ?? "" }
+        assert at.version != "" && s.history_version("Tasks/b.md") is .None
+        s.open_page("b.md")
+        assert s.restore_words(at, "Earlier") is .No { .. } && s.page.page.text == "# B"
+        s.open_page("a.md")
+        std.sys.Fs.write(disk, std.bytes.of_str("# C"))?
+        assert s.restore_words(at, "Earlier") is .No { .. }
+        assert s.history_version(path) is .None && s.page.page.text == "# A"
+        s.take_page("a.md", "# C")
+        let seen = Observed { task: path.clone(), version: s.history_version(path) ?? "" }
+        assert seen.version != "" && seen.version != at.version
+        assert s.restore_words(at, "Earlier") is .No { .. } && s.page.page.text == "# C"
+        s.paste("draft")
+        let words = s.page.page.text.clone()
+        assert words.contains("draft") && s.history_version(path) is .None
+        assert s.restore_words(seen, "Earlier") is .No { .. } && s.page.page.text == words
+        assert std.sys.Fs.read_text(disk)? == "# C" && s.acts.len() == 0
+    }
+}
+
+test "a failed or unconfirmed save never publishes a restore to the editor (#699)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        for before in [true, false] {
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            std.sys.Fs.make_dir_all("/w/Tasks")?
+            std.sys.Fs.write("/w/Tasks/a.md", std.bytes.of_str("# Current"))?
+            let s = on_folder("/w")
+            s.take_page("a.md", "# Current")
+            s.open_page("a.md")
+            s.page.page.put(9, 2)
+            let at = Observed { task: "Tasks/a.md", version: "one" }
+            assert s.inspect_as(at.task, at.version) is .Found { .. }
+            let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before })?
+            let answer = s.restore_words(at, "# Older")
+            assert std.sim.Disk.run(std.sim.SimOp.CutState)? is .Cut { hit, .. } && hit
+            assert s.page.page.text == "# Current" && s.tasks[0].text == "# Current"
+            assert s.page.page.caret == 9 && s.page.page.anchor == 2
+            let actual = std.sys.Fs.read_text("/w/Tasks/a.md")?
+            if before { assert answer is .No { .. } && actual == "# Current" && s.acts.len() == 0 }
+            else { assert answer is .Unknown { .. } && actual == "# Older" && s.acts.len() == 1 && !s.acts[0].ai }
+        }
+    }
+}
