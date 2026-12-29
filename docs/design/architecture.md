@@ -18,6 +18,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **A change names its target, its condition and the desired result.** Creation needs a free name or a checked line of Today. For an existing task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
 - **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
+- **Giving a task is a request.** Tasks verifies the selected page after saving. Sent keeps the line and message ID before Chat queues it. Only OpenCode can confirm receipt. See [the handoff](tasks.md#7-what-the-ai-is-told).
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
 
@@ -217,7 +218,7 @@ Everything the program offers, through the same three doors, and it stands in th
 | 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
 | | Show and back (`app/shown.blood`) | built |
 | 2 | Tasks checks the version before a state change (`pkg/tasks/act.blood`) or text edit (`pkg/tasks/text.blood`). Creation needs a free name. | built |
-| | Giving a task to the AI through the same command table | only on screen |
+| | Give a task after checking the page and saving the message ID (#696) | on screen only |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
 | | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
