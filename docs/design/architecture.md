@@ -52,6 +52,8 @@ stateDiagram-v2
 - **The page of the person reads for both.** What is shown has a copy of what Changes knows. When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
   takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
   for what it alone wants: an opened change, a comparison, the files of its map.
+- **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for by git first and the page stays until it is found; after half a second a line
+  says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
 - A page is still looked for in what the window has read, again and again for two seconds (#670, the last steps).
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
