@@ -19,6 +19,7 @@ pkg/
   calls/        who asks which server for what, from the code |
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
+  backup/       copies the whole workspace once a day        |
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, files and folders, crashes    |
   script/       runs the scripts of pages, and ends them    /
