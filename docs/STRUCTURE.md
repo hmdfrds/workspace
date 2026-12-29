@@ -128,6 +128,8 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
    one to read first. No `utils`, no `common`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.
    `look` has tests for its colours; the rest of it is drawn in the tests of every area.
+   A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
+   needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 
 Where this comes from: Blood's own guide (`docs/guide/packages.md`, `docs/guide/style.md`, `docs/blood-style.md`, tag
 v0.0.21). Decided in issue #68.

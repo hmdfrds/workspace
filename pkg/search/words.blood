@@ -4,7 +4,7 @@ namespace search
 
 /// The words of a query, in small letters. What stands between two `"` is one word, spaces and all: words that follow each other (#376). A quote opens one
 /// only where a word begins, `key="12"` is searched as it is written, and without its end it goes to the last letter, so that the results stay while
-/// somebody types. There is never an empty one: `marked` would not end with it.
+/// somebody types. There is never an empty one: `hot_in` would not end with it.
 priv fn words_of(query: str) -> Vec<str> {
     let words: Vec<str> = []
     let left = std.text.lower(query).replace("\t", " ").trim().clone()
@@ -19,8 +19,11 @@ priv fn words_of(query: str) -> Vec<str> {
     words
 }
 
-/// Is `word` in it? A tag has to be a whole tag: "#log" is not found in "#login".
-fn Doc.has(d: Doc, word: str, tag: bool) -> bool { if tag { d.tags.any(|t| std.text.lower(t) == word) } else { d.low.contains(word) || d.is_at(word) } }
+/// Is `word` in it? A tag has to be a whole tag.
+fn Doc.has(d: Doc, w: Word) -> bool { if w.tag { d.tags.any(|t| std.text.lower(t) == w.text) } else { d.low.contains(w.text) || d.is_at(w.text) } }
+
+/// Is it in the title, or a piece of the address?
+fn Doc.leads_with(d: Doc, w: Word) -> bool { d.head.contains(w.text) && (!w.tag || tags_at(d.title, w.text).len() > 0) || d.is_at(w.text) }
 
 /// Whether a word is a piece of the address of this result, as the AI writes it in its answers: `Wiki/ui/login.md`, `login.md`, `2026-12-24` (#399). Only
 /// one that looks like an address: "401" would find each task that was made at such a time, and "wiki" all pages.
@@ -30,9 +33,18 @@ fn Doc.is_at(d: Doc, word: str) -> bool {
     looks && std.text.lower(d.address).contains(path)
 }
 
-/// Cuts `line` into pieces; true marks a found word. Small letters can be longer or shorter in bytes than capital
+/// A word that is asked for, in small letters. `tag`: a tag on some page begins with it, so it is one itself and only the whole tag counts: "#log" is not
+/// in "#login", nor "#login" in "#login-page" (#362). "#12", and "#include" in a block of code, are no tags and are looked for as they are written.
+struct Word { text: str, tag: bool = false }
+
+fn State.asked(s: State) -> Vec<Word> { [Word { text: w.clone(), tag: s.begins(w) } for w in words_of(s.query)] }
+
+/// Where the tag `word` stands in a text, never inside of a longer one and never in code.
+priv fn tags_at(text: str, word: str) -> Vec<(u64, u64)> { [p for p in markdown.tag_places(text) if std.text.lower(text[p.0..p.1]) == word] }
+
+/// For every byte of `line` whether it belongs to a found word. Small letters can be longer or shorter in bytes than capital
 /// ones, so every byte of the lowered line remembers where its letter began.
-priv fn marked(line: str, words: Vec<str>) -> Vec<(str, bool)> {
+priv fn hot_in(line: str, words: Vec<Word>) -> Vec<bool> {
     let low = ""
     let from: Vec<u64> = []
     let at = 0u64
@@ -48,35 +60,40 @@ priv fn marked(line: str, words: Vec<str>) -> Vec<(str, bool)> {
     let hot: Vec<bool> = []
     for _ in 0..line.len { hot.push(false) }
     for w in words {
+        if w.tag { for (a, b) in tags_at(line, w.text) { for i in a..b { hot[i] = true } }; continue }
         let start = 0u64
-        while start + w.len <= low.len {
-            let found = try { std.text.find_fold_from(low, w, start)? } catch { std.NotFound { .. } => break }
-            for i in from[found]..from[found + w.len] { hot[i] = true }
-            start = found + w.len
+        while start + w.text.len <= low.len {
+            let found = try { std.text.find_fold_from(low, w.text, start)? } catch { std.NotFound { .. } => break }
+            for i in from[found]..from[found + w.text.len] { hot[i] = true }
+            start = found + w.text.len
         }
     }
+    hot
+}
+
+/// `line` from one byte to another in pieces; true marks a found word.
+priv fn pieces_of(line: str, hot: Vec<bool>, from: u64, to: u64) -> Vec<(str, bool)> {
     let pieces: Vec<(str, bool)> = []
-    let begin = 0u64
-    for i in 1..line.len + 1 {
-        if i == line.len || hot[i] != hot[begin] { pieces.push((line[begin..i].clone(), hot[begin])); begin = i }
+    let begin = from
+    for i in from + 1..to + 1 {
+        if i == to || hot[i] != hot[begin] { pieces.push((line[begin..i].clone(), hot[begin])); begin = i }
     }
     pieces
 }
 
-/// At most about `most` bytes of `line`, with the first found word in them.
-priv fn cut(line: str, words: Vec<str>, most: u64) -> Vec<(str, bool)> {
-    if line.len <= most { return marked(line, words) }
-    let found = 0u64
-    let pieces = marked(line, words)
-    for piece in pieces { if piece.1 { break }; found += piece.0.len }
-    if found >= line.len { found = 0 }
+/// At most about `most` bytes of `line`, with the first found word in them. What is found is known before anything is cut off, or a long tag that ends at the
+/// edge would look like the short one.
+priv fn cut(line: str, words: Vec<Word>, most: u64) -> Vec<(str, bool)> {
+    let hot = hot_in(line, words)
+    if line.len <= most { return pieces_of(line, hot, 0, line.len) }
+    let found = hot.find_index(|h| h) ?? 0
     let from = found - std.num.min(found, most / 3)
     // Begin at a word, when one begins before the found one.
     while from > 0 && from < found && line[from - 1..from] != " " { from += 1 }
     while !line.is_char_boundary(from) { from -= 1 }
     let to = std.num.min(from + most, line.len)
     while !line.is_char_boundary(to) { to -= 1 }
-    let part = marked(line[from..to].clone(), words)
+    let part = pieces_of(line, hot, from, to)
     if from > 0 { try { part.insert(0, ("… ", false))? } catch { std.NotFound { .. } => {} } }
     if to < line.len { part.push((" …", false)) }
     part
@@ -84,27 +101,45 @@ priv fn cut(line: str, words: Vec<str>, most: u64) -> Vec<(str, bool)> {
 
 /// A line as one reads it on the page. The address of a link would fill the row and push the sentence out (#377). When a found word stands only in
 /// what is left out, the line stays as it is written: it says why it was found.
-priv fn read_as(line: str, words: Vec<str>) -> str {
+priv fn read_as(line: str, words: Vec<Word>) -> str {
     let said = markdown.plain(line)
     let (before, now) = (std.text.lower(line), std.text.lower(said))
-    if words.any(|w| before.contains(w) && !now.contains(w)) { line.clone() } else { said }
+    if words.any(|w| if w.tag { tags_at(line, w.text).len() != tags_at(said, w.text).len() } else { before.contains(w.text) && !now.contains(w.text) }) { line.clone() } else { said }
 }
 
-/// The line, not the title, with the most of the words; empty when only the title has them.
-priv fn line_of(d: Doc, words: Vec<str>) -> str {
-    let best = ""
-    let most = 0u64
+/// The place on a page that a result shows and opens. The row, the marks in it, Enter and a click all read this one, so that nobody is led to another line
+/// than the one they saw (#362).
+@derive(Eq)
+struct Spot {
+    /// What the line says, without its mark.
+    line: str
+    /// So many lines above it say exactly the same: a sample in a block of code, for example.
+    nth: u64
+}
+
+/// The line, not the title, with the most of the words, and which of the words it has; none when only the title has them.
+priv fn spot_of(d: Doc, words: Vec<Word>) -> Option<(Spot, Vec<Word>)> {
+    // Of the whole text: a line by itself does not know that it stands in a block of code.
+    let tags = [(w.text.clone(), tags_at(d.text, w.text)) for w in words if w.tag]
+    let lines = d.text.split("\n")
+    let best = Option<u64>.None
+    let has: Vec<Word> = []
     // The date of a daily page does not stand in its text; it does no harm to look for it.
     let title = true
-    for line in d.text.lines() {
-        let (_, mark) = markdown.kind_of(line)
-        let bare = line[mark..line.len].trim()
+    let from = 0u64
+    for ix in 0..lines.len() {
+        let (begin, end) = (from, from + lines[ix].len)
+        from = end + 1
+        let bare = markdown.words_of(lines[ix])
         if bare == "" { continue }
         if title && bare == d.title { title = false; continue }
         let low = std.text.lower(bare)
-        let count = 0u64
-        for w in words { if low.contains(w) { count += 1 } }
-        if count > most { most = count; best = bare.clone() }
+        let here = [w.clone() for w in words if if w.tag { tags.any(|t| t.0 == w.text && t.1.any(|p| p.0 >= begin && p.1 <= end)) } else { low.contains(w.text) }]
+        if here.len() > has.len() { has = here; best = .Some(ix) }
     }
-    best
+    let at = best?
+    let line = markdown.words_of(lines[at])
+    let nth = 0u64
+    for ix in 0..at { if markdown.words_of(lines[ix]) == line { nth += 1 } }
+    .Some((Spot { line, nth }, has))
 }
