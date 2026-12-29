@@ -163,6 +163,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   `\\wsl.localhost\Ubuntu\home\ana\work` does the same. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
-  on "Connect opencode". The main AI may write tasks, wiki pages, the map and themes, never the page of a day. It gets
+  on "Connect opencode". The main AI can change [tasks through the open window](docs/design/tasks.md#7-what-the-ai-is-told).
+  It can write wiki pages, the map and themes. The page of a day stays read-only for the AI. It gets
   every permission without a question, as with `opencode --yolo`: what the rules in `.opencode/agents` and in the settings of
   opencode forbid stays forbidden, and only what the rules of a company want a person for still comes to you.

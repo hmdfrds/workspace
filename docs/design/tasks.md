@@ -120,12 +120,23 @@ On a retry, only a clear `from:` link can give “Already in”, even after a ti
 
 The window takes one request at a time. It writes a complete new file under a free name (`pkg/files/create.blood`). A save it cannot confirm is reported as uncertain. The AI asks before trying again.
 
-**Change a task.** The AI and terminal first ask `tasks inspect Tasks/x.md`. The answer includes a version. Use that address and version to tick, untick, delete or undo. You keep the keys. Nobody can delete a task you have open. A tick by the AI says `done: yes (AI)` in the head. The link and other fields stay.
+**Change a task.** Lead and the terminal send the same commands to [Tasks](../../pkg/tasks/act.blood). For an existing task, first ask `tasks inspect Tasks/x.md`. It gives the state, a short title and a version. You keep the keys. A request cannot delete a task you have open or dismiss a reason you are typing.
 
-[Tasks](../../pkg/tasks/version.blood) checks the saved words, your draft and the deleted copy. First it saves any draft you had when the version was issued. If you typed more, the request stops before saving anything. It checks the result on disk before saying `Done`.
+| Request | What happens |
+|---|---|
+| `create` | Give a free name such as `Tasks/20261224-163012.md` and text beginning with `# Title`. An identical page there can answer `Already`. A different page or a copy in Deleted keeps the name. |
+| `edit` | Give one exact passage and its replacement. Zero or several matches stop the edit. Windows and Unix line ends match. |
+| `append` | Add the given words, including any line breaks. Works on an empty page too. |
+| `join` | Give both versions. Copy the source body after the destination text once. One Undo in the destination takes that edit back. Both addresses keep working. Deleting the source takes a separate request. |
+| `tick`, `untick` | Change only the state. An AI tick says `done: yes (AI)`. |
+| `delete`, `undo` | Move the task to Deleted or bring it back. Use its original address for either. |
 
-- An exact repeat can say `Already` while the result still holds. It cannot write. Putting the same words back through Workspace retires the old version.
-- Each window keeps the current version and last confirmed change for up to 128 tasks. Closing the window or losing an entry means you must inspect again. Asking for a list never gives a new version.
+[Text edits](../../pkg/tasks/text.blood) keep the whole header. The window owns `done:` and sets `from:` when it makes a linked task. Other header fields belong to the person. Dates, tags and reasons are words on the page. No task command writes to Today.
+
+[The version](../../pkg/tasks/version.blood) covers the saved words, your draft and the deleted copy. If you typed more, the request stops before saving anything. A state change can save a known draft first, with your name in the history. A text edit waits for a saved page. Tasks checks the result on disk before saying `Done`.
+
+- Repeating a confirmed tick, untick, delete or undo can say `Already` while the result still holds. It cannot write. An edit spends its version. Bringing a task back through Workspace retires the old version even with identical words.
+- Each window keeps versions for up to 128 tasks. Closing it or losing an entry means you must inspect again. A list never gives a new version.
 - A version proves which task was read. It cannot prove a person's intent. After a refusal or a lost answer, the AI checks what happened and asks before making a fresh change.
 - Other programs can write between the check and the save. An identical replacement entirely between reads can go unseen. If the outcome cannot be confirmed, the window returns `Unknown`.
 

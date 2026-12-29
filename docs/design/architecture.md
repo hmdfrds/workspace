@@ -15,7 +15,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 | **show** | brings an address on the screen, with a way back | mark something as seen or done |
 | **change** | does something, and says whether it is so now | say "done" when it is not so, show a page, take the keys |
 
-- **A change names its target, its version and the desired result.** For a task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
+- **A change names its target, its condition and the desired result.** Creation needs a free name or a checked line of Today. For an existing task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
 - **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
 - **The history says who asked**: what the AI had done through the program is by the AI.
@@ -77,6 +77,10 @@ sequenceDiagram
 | `ws tasks from Today/2026-12-24.md "Order two trays"` | Add one [linked task](tasks.md#7-what-the-ai-is-told), give its existing address or explain why it could not be added |
 | `ws tasks inspect ADDRESS` | State, short title and a version. A deleted task keeps its original address. |
 | `ws tasks tick ADDRESS VERSION`, `untick`, `delete`, `undo` | The requested result, a refusal with its reason or an uncertain outcome. A list gives no permission to change a task. |
+| `ws tasks create ADDRESS TEXT` | Create one task under a free timestamp name. |
+| `ws tasks edit ADDRESS VERSION BEFORE TEXT` | Replace one exact passage in the body. Use an empty replacement to remove it. |
+| `ws tasks append ADDRESS VERSION TEXT` | Add text as given, including line breaks. |
+| `ws tasks join ADDRESS VERSION SOURCE SOURCE_VERSION` | Copy the source body into this task. Keep both pages. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
@@ -93,6 +97,10 @@ Only the Show handler gets the controls of the screen. A live block in a page ca
 | 1 | `Refused`, `Absent`, `Unavailable` | The request was declined, a complete lookup found nothing, or the program could not check |
 | 2 | `Unavailable`, `Refused` | Nothing was sent, for example when there is no open window |
 | 3 | `Unknown` | A request may have taken effect. Check the result before doing anything else. |
+
+For multiline text, `ws --stdin` takes one UTF-8 JSON array on a single line followed by end of input. For example, `["tasks","create","Tasks/20261224-163012.md","# Parcel\n\nOrder two trays"]`. The [plugin](../../app/lead_tool.blood) sends every call this way. Task text stays off the process command line. A second line, an incomplete array or a request too large for the pipe stops before delivery.
+
+The shipped OpenCode profile directs task edits through the window. It denies direct task file edits to Lead and helpers, including when the person kept an older Lead profile. This rule governs the editor tools. Other programs and commands run by a helper can still write files.
 
 [The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
 The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
