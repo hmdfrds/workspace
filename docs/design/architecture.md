@@ -54,12 +54,13 @@ sequenceDiagram
 | Word | Answer |
 |---|---|
 | `ws tasks`, `ws tasks due` | the open tasks, each with its address |
+| `ws tasks from Today/2026-12-24.md "Order two trays"` | Add one [linked task](tasks.md#7-what-the-ai-is-told), give its existing address or explain why it could not be added |
 | `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
 | `ws help` | the words. They stand in the window (`app/asked.blood`), so `ws.exe` is never too old for it |
 
-It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at once, and nothing was said. 3: it was said and no answer came within 30 seconds, so nobody knows.
+It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at once, and nothing was said. 3 means the result is uncertain. The window could not confirm a save or no answer came within 30 seconds.
 
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
   `open.lock`, the file that the window holds as long as it runs.
@@ -80,7 +81,7 @@ height of the menu had to know it.
 
 ## The tool of the leading AI
 
-One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It hands two words to `ws.exe`, *what* and *address*, and gives back the answer word for word:
+One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It gives `ws.exe` the operation and its arguments separately. Only `from_day` takes a line of text with its address. The tool brings the answer back to the leading AI.
 
 ```mermaid
 flowchart LR
