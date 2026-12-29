@@ -52,8 +52,8 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | File | What it is |
 |---|---|
 | `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
-| `lines.json` | the lines of the page that the AI was given, and what became of them; only the program writes it |
-| `open-today.json` | the last saved list of open Today lines for the chat, made from `lines.json` and the menu |
+| `conversations.json` | requests and answers grouped by OpenCode store and chat, with one sequence of line numbers for the folder |
+| `open-today.json` | the last saved list of open Today lines for the chat, made from `conversations.json` and the menu |
 | `draft.json` | what stands in the field of the chat and is not sent yet, so that it is there again after a start; passwords never get into it |
 | `round.json` | what lay in the projects at your last message to the AI, so that "Changed since" comes also when the program was closed meanwhile; names of files, folders and commits only |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
