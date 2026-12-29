@@ -1,0 +1,78 @@
+/// Tests of crew.blood, and of what the window says of a Linux whose files do not answer.
+namespace workspace
+
+/// A file that was opened and never comes, until `gate` is closed.
+priv layer Stuck(gate: view std.sync.Channel<bool>, held: view std.sync.Channel<bool>): std.sys.Fs needs { std.sys.Fs } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        if !path.contains("wsl.localhost/Stuck") { return std.sys.Fs.exists(path)? }
+        std.sync.Channel.close(held)
+        try { gate.recv()? } catch { std.sync.ChannelClosed { .. } => false }
+    }
+    ..
+}
+
+/// The words of a page that was typed just now, and who has them in the history afterwards.
+fn last_words(mut s: State, folder: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    s.history = history.State { folder: folder.clone() }
+    let acts: Vec<files.Act> = []
+    std.sys.Fs.make_dir_all("${folder}/Wiki")?
+    let _ = files.write("${folder}/Wiki/a.md", "", "mine", mut acts)?
+    s.history.note(move acts, std.sys.Clock.wall().ns / 1_000_000)
+}
+
+priv fn kept_as(folder: str, env: Vec<str>) -> Vec<history.Who> needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match of_history(.List { folder: folder.clone(), path: "Wiki/a.md", now: std.sys.Clock.wall().ns / 1_000_000 }, .None, "", history.Git { env: env.clone() }) { .Listed { all, .. } => [v.who for v in all], _ => [] }
+}
+
+test "the program ends without a worker that never comes back, and the last words are kept (#111)" {
+    provide { std.sys.Host, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        for hangs in [false, true] {
+            let gate = std.sync.Channel.new<bool>(0)
+            let held = std.sync.Channel.new<bool>(0)
+            let d = window("")
+            last_words(mut d.s, folder)?
+            let queues = Queues.new()
+            let told = std.sync.Channel.new<Msg>(0)
+            let tell = told.sink()
+            let stop = std.sync.Channel.new<bool>(0)
+            let gone = std.sync.Channel.new<bool>(0)
+            provide { Stuck(gate, held) } {
+                scope {
+                    let all = fork { crew(queues, around, tell, stop, gone) }
+                    if hangs { queues.give(.Ask { linux: "Stuck" }); let _ = held.recv_timeout(20_000_000_000) }
+                    let began = std.sys.Clock.now()
+                    assert d.s.part(told, stop, gone, around.env, if hangs { 200_000_000 } else { 60_000_000_000 }) != hangs
+                    assert std.sys.Clock.now() - began < 30_000_000_000
+                    // Before the worker is let go.
+                    assert kept_as(folder, around.env).len() == 1
+                    std.sync.Channel.close(gate)
+                    std.tasks.Task.join_ok(move all)
+                }
+            }
+            std.sync.Channel.release(move stop)
+            std.sync.Channel.release(move gone)
+            std.sync.Sink.release(move tell)
+            Queues.release(move queues)
+            std.sync.Channel.release(move told)
+            std.sync.Channel.release(move gate)
+            std.sync.Channel.release(move held)
+        }
+    }
+}
+
+test "the window names a Linux whose files do not answer, until they do, and then reads again" {
+    let d = window("")
+    assert !d.s.hears([]) && d.s.lines().len() == 0
+    assert d.s.hears(["Ubuntu", "work"]) && !d.s.hears(["Ubuntu", "work"])
+    let said = d.s.lines()
+    // It has no "Close": it goes when it is no longer true.
+    assert said.len() == 1 && said[0].wrong && said[0].stays && said[0].text == "The files of Ubuntu and work do not answer. They are asked again every minute."
+    d.s.wants = []
+    assert d.s.hears(["work"]) && d.s.wants.len() == 1 && d.s.lines()[0].text.starts_with("The files of work do")
+    assert d.s.hears([]) && d.s.lines().len() == 0
+    assert Job.Ask { linux: "work" }.queue() == Queue.Copies
+}

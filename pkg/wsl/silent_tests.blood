@@ -1,0 +1,95 @@
+/// Tests of silent.blood, in a made-up time and with made-up files. That Windows ends a call after 10 s, and with which word, was measured with a
+/// file server that was stopped (trials/wsl-share-silent in workspace-evidence).
+namespace wsl
+
+struct World { now: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1), mute: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false), asked: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0) }
+
+fn World.wait(w: World, seconds: u64) { let _ = w.now.fetch_add(seconds * 1_000_000_000, .AcqRel) }
+
+priv layer Hours(w: view World): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { w.now.load(.Acquire) }
+    ..
+}
+
+/// The Linux "Ubuntu" says nothing while `mute`: Windows gives up after 10 s. Everything else answers.
+priv layer Files(w: view World): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let _ = w.asked.fetch_add(1, .AcqRel)
+        if path.contains("Ubuntu") && w.mute.load(.Acquire) { w.wait(10); fail std.sys.io(std.sys.IoKind.Invalid, path) }
+        if path.ends_with("none") { fail std.sys.io(std.sys.IoKind.NotFound, path) }
+        [7]
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } { std.sys.Fs.read(path)?.len() > 0 }
+    ..
+}
+
+const HERE: str = "//wsl.localhost/Ubuntu/home/ana/shop"
+
+fn seconds(w: World) -> u64 { w.now.load(.Acquire) / 1_000_000_000 }
+fn asked(w: World) -> u64 { w.asked.swap(0, .AcqRel) }
+fn reads(path: str) -> str needs { std.sys.Fs } { try { let _ = std.sys.Fs.read(path)?; "read" } catch { std.sys.IoError { kind, .. } => kind.message().clone() } }
+
+/// The one that this was built for: a look at a project took 10 s for each of its files.
+test "two hundred files of a Linux that is silent take 10 s together, and it is named" {
+    let w = World {}
+    let shares = Shares.new()
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(shares) } {
+        assert reads("${HERE}/a") == "read" && shares.names() == []
+        w.mute.store(true, .Release)
+        let _ = asked(w)
+        for ix in 0..200 { assert reads("${HERE}/${ix}") != "read" }
+        assert seconds(w) == 10 && asked(w) == 1 && shares.names() == ["Ubuntu"]
+        assert reads("${HERE}/a") == "Operation timed out"
+    } } }
+}
+
+test "another Linux and Windows are read as always, and the name of a Linux can be written in any way" {
+    let w = World {}
+    let shares = Shares.new()
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(shares) } {
+        w.mute.store(true, .Release)
+        let _ = reads("${HERE}/a")
+        assert reads("//wsl.localhost/Debian/home/a") == "read" && reads("C:/work/a") == "read" && reads("/home/a") == "read"
+        let _ = asked(w)
+        assert reads("//wsl$$/ubuntu/home/a") == "Operation timed out" && asked(w) == 0 && shares.names() == ["Ubuntu"]
+    } } }
+}
+
+test "a file that is only missing is an answer" {
+    let w = World {}
+    let shares = Shares.new()
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(shares) } {
+        for _ in 0..5 { assert reads("${HERE}/none") == "No such file or directory" }
+        assert asked(w) == 5 && shares.names() == []
+    } } }
+}
+
+test "after a minute one call asks again, and the others go on failing at once until it came back" {
+    let w = World {}
+    let shares = Shares.new()
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(shares) } {
+        w.mute.store(true, .Release)
+        let _ = reads("${HERE}/a")
+        let _ = asked(w)
+        w.wait(59)
+        assert reads("${HERE}/a") == "Operation timed out" && asked(w) == 0 && shares.due(w.now.load(.Acquire)) == []
+        w.wait(1)
+        // Told once, and nobody has to want something from it.
+        assert shares.due(w.now.load(.Acquire)) == ["Ubuntu"] && shares.due(w.now.load(.Acquire)) == []
+        for _ in 0..9 { let _ = reads("${HERE}/a") }
+        assert asked(w) == 1 && shares.names() == ["Ubuntu"]
+        // The next minute begins when that one was given up, and somebody is told again.
+        w.wait(60)
+        assert shares.due(w.now.load(.Acquire)) == ["Ubuntu"]
+        w.mute.store(false, .Release)
+        assert std.sys.Fs.exists("${HERE}/a")? && shares.names() == [] && reads("${HERE}/b") == "read"
+    } } }
+}
+
+/// A file that was opened and then never comes: that call has no end at all.
+test "a call that never comes back does not keep the Linux silent" {
+    let shares = Shares.new()
+    shares.heard("Ubuntu", true, 0)
+    assert !shares.lets("Ubuntu", AGAIN - 1) && shares.lets("Ubuntu", AGAIN) && !shares.lets("Ubuntu", AGAIN + 1)
+    assert shares.lets("Ubuntu", 2 * AGAIN)
+}
