@@ -1,0 +1,112 @@
+/// The operations of the window (#528, #669). A row supplies the terminal spelling, the tool name, the arguments
+/// and the operation that receives them. A page can only read a Live value. The private messages of a page stay private.
+/// Tests: commands_tests.blood, lead_tool_tests.blood and asked_tests.blood.
+namespace workspace
+
+/// The only work a caller can leave for State.work. No screen or focus commands here.
+enum FileCall {
+    List { due: bool }
+    FromDay { day: str, line: str }
+    Set { what: tasks.Do, task: str }
+}
+
+enum Command { Invalid, Help, Changes, About(str), Show(str), Files(FileCall) }
+
+/// The two reads available in a live block. Starting a script is handled separately by scripts.blood.
+enum LiveRead { Tasks { due: bool }, About(str) }
+
+@derive(Copy, Eq)
+priv enum Operation { Help, List { due: bool }, About, Changes, Show, FromDay, Set(tasks.Do) }
+
+priv struct Rule { op: Operation, name: str, spelling: str, help: str }
+
+priv const RULES: [Rule; 11] = [
+    Rule { op: .List { due: false }, name: "tasks", spelling: "tasks", help: "every open task, with its address" }
+    Rule { op: .List { due: true }, name: "due", spelling: "tasks due", help: "the open tasks due by today" }
+    Rule { op: .Changes, name: "changes", spelling: "changes", help: "what came in since the person looked last" }
+    Rule { op: .About, name: "about", spelling: "about", help: "who asks this place in the code, whom it asks and who works there" }
+    Rule { op: .Show, name: "show", spelling: "show", help: "show a page or change with a way back, only on request" }
+    Rule { op: .FromDay, name: "from_day", spelling: "tasks from", help: "add one task for an exact line of Today, once" }
+    Rule { op: .Set(.Tick), name: "tick", spelling: "tasks tick", help: "mark one task done" }
+    Rule { op: .Set(.Untick), name: "untick", spelling: "tasks untick", help: "reopen one finished task" }
+    Rule { op: .Set(.Delete), name: "delete", spelling: "tasks delete", help: "move one task to Deleted" }
+    Rule { op: .Set(.Undo), name: "undo", spelling: "tasks undo", help: "bring one deleted task back" }
+    Rule { op: .Help, name: "", spelling: "help", help: "these commands" }
+]
+
+priv fn Operation.fields(op: Operation) -> Vec<str> {
+    match op {
+        .Help | .Changes | .List { .. } => []
+        .About | .Show | .Set(_) => ["address"]
+        .FromDay => ["address", "line"]
+    }
+}
+
+@derive(std.Json)
+struct ToolCall { name: str, words: Vec<str>, fields: Vec<str>, help: str, results: Vec<Vec<door.Status>> }
+
+/// An answer for another operation is unusable, even with a successful process exit.
+priv fn Operation.results(op: Operation) -> Vec<Vec<door.Status>> {
+    let allowed: Vec<door.Status> = match op {
+        .Help | .Changes | .List { .. } | .About => [.Read, .Partial]
+        .Show => [.Shown, .Offered, .Missing]
+        .FromDay | .Set(_) => [.Done, .Already]
+    }
+    let groups: Vec<Vec<door.Status>> = [[], [], [.Unavailable, .Refused], []]
+    for status in [door.Status.Absent, .Unavailable, .Refused, .Unknown] { allowed.push(status) }
+    for status in allowed { groups[status.exit().to_u64()].push(status) }
+    groups
+}
+
+fn tool_calls() -> Vec<ToolCall> {
+    [ToolCall { name: r.name.clone(), words: [w.clone() for w in r.spelling.split(" ")], fields: r.op.fields(), help: r.help.clone(), results: r.op.results() } for r in RULES if r.name != ""]
+}
+
+fn command_help() -> str {
+    let lines: Vec<str> = []
+    for r in RULES {
+        let arguments = ""
+        for f in r.op.fields() { arguments.push(" ${f}") }
+        lines.push("ws ${r.spelling}${arguments}    ${r.help}")
+    }
+    lines.push("Use addresses like Tasks/20261224-163012.md, Wiki/login.md#Decided, Today/2026-12-24.md, Changes/PROJECT/COMMIT, Map/PROJECT/FILE. Quote a line with spaces.")
+    lines.push("Exit 0 confirmed, 1 incomplete or refused, 2 not sent, 3 outcome unknown.")
+    std.text.join(lines, "\n")
+}
+
+/// Parse once before dispatch. An invalid call never echoes possibly private arguments.
+fn command(words: Vec<str>) -> Command {
+    for r in RULES {
+        let prefix = r.spelling.split(" ")
+        let n = prefix.len()
+        if words.len() != n + r.op.fields().len() || words[0..n] != prefix[0..n] { continue }
+        for field in words[n..words.len()] {
+            if field.trim() == "" || field.contains("\0") || field.contains("\r") || field.contains("\n") { return .Invalid }
+        }
+        return match r.op {
+            .Help => .Help
+            .Changes => .Changes
+            .List { due } => .Files(.List { due })
+            .About => if words[n].starts_with("Map/") && words[n].len > "Map/".len { .About(words[n].clone()) } else { .Invalid }
+            .Show => .Show(words[n].clone())
+            .FromDay => if words[n + 1].contains("||") { .Invalid } else { .Files(.FromDay { day: words[n].clone(), line: words[n + 1].clone() }) }
+            .Set(what) => .Files(.Set { what, task: words[n].clone() })
+        }
+    }
+    .Invalid
+}
+
+/// A live question is one line of text. Everything after "about " belongs to the address, including spaces.
+fn live_read(question: str) -> Option<LiveRead> {
+    for r in RULES {
+        match r.op {
+            .List { due } => if question == r.spelling { return .Some(.Tasks { due }) }
+            .About => {
+                let start = "${r.spelling} "
+                if question.starts_with(start) && command([r.spelling.clone(), question[start.len..question.len].clone()]) is .About(address) { return .Some(.About(address.clone())) }
+            }
+            .Help | .Changes | .Show | .FromDay | .Set(_) => {}
+        }
+    }
+    .None
+}

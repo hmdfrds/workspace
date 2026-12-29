@@ -30,7 +30,7 @@ pkg/
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
-  door/         the way into the open window for a terminal and an AI, both ends of it
+  door/         the local pipe, request format and outcomes shared by the window and ws.exe
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
   desk/         works an area with keys and mouse, for tests only
@@ -83,6 +83,9 @@ just asks for them ([design/search.md](design/search.md)).
 
 What the window asks every page (draw yourself, take the keys again, which text is open, where do pasted words go, what is wrong with you) stands in
 `app/pages.blood`, one function for each question, without a `_`. So a page that lacks an answer does not build.
+
+The operations in `app/commands.blood` supply the terminal help, Lead's tool and the reads allowed on a page. The window dispatches
+a checked request in `app/asked.blood`. Only the owning area decides what happened. The terminal prints words and Lead reads the outcome as data.
 
 What the AI shows is a second window state with the same pages, made for that one look (`app/shown.blood`), so no area has to know that it is shown.
 An area whose `State` can save or mark something as seen says in `to_show` how a copy of it looks that does neither.
