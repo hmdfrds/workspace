@@ -15,9 +15,9 @@ Chat follows you from page to page on the right. It is one conversation with the
 
 Enter sends. Shift+Enter starts a new line. **Reply** puts the subject above the field for one message. Remove the subject with × and keep what you wrote. F6 moves the keys between the field and the page without sending.
 
-The field keeps a draft in `draft.json`. It includes the subject. Clearing or sending removes the draft. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went (`pkg/chat/kept.blood`).
+The field keeps a draft in `draft.json`. It includes the subject. Clearing removes the draft. Sending puts the message in its place, with its ID, before it goes out. It stays there until OpenCode tells of it. After a restart it stands above the field as **Not confirmed**. Nothing goes out by itself, and **Send again** uses the same ID, which OpenCode takes only once. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went (`pkg/chat/kept.blood`).
 
-Without a connection the words stay in the field. A failed send can come back into an empty field. Newer typing and its selection stay intact. For messages still waiting above the field, retry the same words, edit them or dismiss them. A refused reply keeps its subject, even on restart. Clear the subject to send it as a new message. An unchanged retry in the same conversation can use the same ID while the window stays open. Only an acknowledgement from that conversation clears the warning (`pkg/chat/posted.blood`).
+Without a connection the words stay in the field. A failed send can come back into an empty field. Newer typing and its selection stay intact. For messages still waiting above the field, retry the same words, edit them or dismiss them. A refused reply keeps its subject, even on restart. Clear the subject to send it as a new message. An unchanged retry in the same conversation uses the same ID, also after a restart. Only an acknowledgement from that conversation clears the warning (`pkg/chat/posted.blood`).
 
 ### While the AI works
 
