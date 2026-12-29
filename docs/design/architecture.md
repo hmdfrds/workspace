@@ -15,7 +15,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 | **show** | brings an address on the screen, with a way back | mark something as seen or done |
 | **change** | does something, and says whether it is so now | say "done" when it is not so, show a page, take the keys |
 
-- **A change names its target, its version and the desired result.** For a task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
+- **A change names its target, its condition and the desired result.** Creation needs a free name or a checked line of Today. For an existing task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
 - **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
 - **The history says who asked**: what the AI had done through the program is by the AI.
@@ -50,6 +50,8 @@ stateDiagram-v2
 - **The page of the person reads for both.** What is shown has a copy of what Changes knows. When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
   takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
   for what it alone wants: an opened change, a comparison, the files of its map.
+- **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for by git first and the page stays until it is found; after half a second a line
+  says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
 - A page is still looked for in what the window has read, again and again for two seconds (#670, the last steps).
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
@@ -82,6 +84,10 @@ sequenceDiagram
 | `ws tasks from Today/2026-12-24.md "Order two trays"` | Add one [linked task](tasks.md#7-what-the-ai-is-told), give its existing address or explain why it could not be added |
 | `ws tasks inspect ADDRESS` | State, short title and a version. A deleted task keeps its original address. |
 | `ws tasks tick ADDRESS VERSION`, `untick`, `delete`, `undo` | The requested result, a refusal with its reason or an uncertain outcome. A list gives no permission to change a task. |
+| `ws tasks create ADDRESS TEXT` | Create one task under a free timestamp name. |
+| `ws tasks edit ADDRESS VERSION BEFORE TEXT` | Replace one exact passage in the body. Use an empty replacement to remove it. |
+| `ws tasks append ADDRESS VERSION TEXT` | Add text as given, including line breaks. |
+| `ws tasks join ADDRESS VERSION SOURCE SOURCE_VERSION` | Copy the source body into this task. Keep both pages. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
@@ -98,6 +104,10 @@ Only the Show handler gets the controls of the screen. A live block in a page ca
 | 1 | `Refused`, `Absent`, `Unavailable` | The request was declined, a complete lookup found nothing, or the program could not check |
 | 2 | `Unavailable`, `Refused` | Nothing was sent, for example when there is no open window |
 | 3 | `Unknown` | A request may have taken effect. Check the result before doing anything else. |
+
+For multiline text, `ws --stdin` takes one UTF-8 JSON array on a single line followed by end of input. For example, `["tasks","create","Tasks/20261224-163012.md","# Parcel\n\nOrder two trays"]`. The [plugin](../../app/lead_tool.blood) sends every call this way. Task text stays off the process command line. A second line, an incomplete array or a request too large for the pipe stops before delivery.
+
+The shipped plugin checks OpenCode's edit permission for each destination. It refuses direct edits in Tasks and Today by Lead and helpers, even with an old grant in a custom profile. Other programs and commands run by a helper can still write files.
 
 [The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
 The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
@@ -179,7 +189,7 @@ height of the menu had to know it.
 
 ## The tool of the leading AI
 
-One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It gives `ws.exe` the operation and its arguments separately. Only `from_day` takes a line of text with its address. The tool validates the result of `ws.exe --tool` and gives Lead the status and explanation. A digit or a sentence cannot confirm a change.
+One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). The command table supplies the arguments for each operation. The plugin sends them to `ws.exe --tool` as one array on standard input and checks the returned status, exit code and protocol. Lead gets the result and explanation. A digit or a sentence cannot confirm a change.
 
 ```mermaid
 flowchart LR
@@ -202,7 +212,8 @@ Everything the program offers, through the same three doors, and it stands in th
 |---|---|---|
 | 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
 | | Show and back (`app/shown.blood`) | built |
-| 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
+| 2 | Tasks checks the version before a state change (`pkg/tasks/act.blood`) or text edit (`pkg/tasks/text.blood`). Creation needs a free name. | built |
+| | Giving a task to the AI through the same command table | only on screen |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
 | | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
