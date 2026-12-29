@@ -120,7 +120,14 @@ On a retry, only a clear `from:` link can give “Already in”, even after a ti
 
 The window takes one request at a time. It writes a complete new file under a free name (`pkg/files/create.blood`). A save it cannot confirm is reported as uncertain. The AI asks before trying again.
 
-**Change a task.** The AI uses the window to tick, untick, delete or restore the task by its address (`pkg/tasks/act.blood`). It checks the disk first. A task that somebody has open cannot be deleted. A tick by the AI says `done: yes (AI)` in the head. The link and all other fields stay.
+**Change a task.** The AI and terminal first ask `tasks inspect Tasks/x.md`. The answer includes a version. Use that address and version to tick, untick, delete or undo. You keep the keys. Nobody can delete a task you have open. A tick by the AI says `done: yes (AI)` in the head. The link and other fields stay.
+
+[Tasks](../../pkg/tasks/version.blood) checks the saved words, your draft and the deleted copy. First it saves any draft you had when the version was issued. If you typed more, the request stops before saving anything. It checks the result on disk before saying `Done`.
+
+- An exact repeat can say `Already` while the result still holds. It cannot write. Putting the same words back through Workspace retires the old version.
+- Each window keeps the current version and last confirmed change for up to 128 tasks. Closing the window or losing an entry means you must inspect again. Asking for a list never gives a new version.
+- A version proves which task was read. It cannot prove a person's intent. After a refusal or a lost answer, the AI checks what happened and asks before making a fresh change.
+- Other programs can write between the check and the save. An identical replacement entirely between reads can go unseen. If the outcome cannot be confirmed, the window returns `Unknown`.
 
 **A lesson on request** ([#148](https://github.com/hmdfrds/workspace/issues/148)). Ask about a finished task in the chat. The answer gives the problem, the fix and a check for next time in up to three sentences. Open its change to see what happened then. Open a file link to see what the [Map](map.md) knows about that place now. The code may have changed since.
 
