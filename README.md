@@ -112,8 +112,10 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   and from far, a click opens a change beside it, and Esc closes it. "Nothing new" stands there only when all projects were fetched today; otherwise a
   button asks the AI to fetch, because the program itself never does. A release branch is known by its name (`release`, `support`) or by
   the tag of a release on it.
-- **Projects** are only read, with the installed `git`. It never fetches. A folder can hold several: "Leave out" in Settings takes one
-  that does not belong to your work out of Changes and the map, with all its worktrees.
+- **Projects** use the installed `git`. Workspace never fetches. A folder can hold several projects. “Leave out” in Settings
+  hides one from Changes and the map, with all its worktrees. Each project starts at **Wait for me**. On Windows you can
+  [try the branch choice](docs/design/today.md#when-a-line-has-its-own-branch) in a disposable project.
+  **Draft only.** Someone else’s branch can still move during a push. Keep real projects at **Wait for me**.
 - **The commits of a change**: "5 commits" unfolds to a row for each, with who made it and when. A click opens that one alone, with its files and
   lines, and Esc leads back. After seven of them stands "and 3 more commits", and there wait also those that are only called "wip" or "fix". Work on
   the branch that is not committed yet has the first row. Below "A test was switched off", and every other fact that one commit alone brought,

@@ -1,0 +1,222 @@
+/// The window owns the choice, the original message and the one operation
+/// that may use them. Nothing read from settings.json or lines.json can
+/// start a push (#134). The server worker is pkg/publish.
+namespace workspace
+
+const BRANCH_CHOICES: str = "workspace.branches.v1"
+
+@derive(std.Json)
+priv struct Permissions { purpose: str, folder: str, identity: str, choices: Vec<repo.FinishAt> }
+
+struct Branches {
+    epoch: u64 = 0, save: bool = false, seal: str = "", check: bool = false
+    new_lines: Vec<(u64, Vec<repo.FinishAt>)> = []
+    waiting: Vec<(str, Vec<publish.Start>)> = []
+    sending: Option<Shipment> = .None, turn: u64 = 0
+}
+
+pub struct Shipment { turn: u64, start: publish.Start, done: repo.Finished, file: str, seal: str }
+
+pub enum BranchJob {
+    Check { turn: u64, folder: str, project: repo.Project }
+    Before { epoch: u64, message: str, choices: Vec<repo.FinishAt>, job: talk.Job }
+    Send(Shipment)
+}
+
+pub enum BranchResult {
+    Checked { turn: u64, target: Option<repo.Target>, why: str }
+    Started { epoch: u64, message: str, starts: Vec<publish.Start> }
+    Delivered { turn: u64, result: repo.Delivery }
+}
+
+fn State.permissions(s: State) -> str { "${s.folder}/branches.allowed" }
+
+priv fn State.identity(s: State) -> str needs { std.sys.Fs } {
+    let id = try { std.sys.Fs.stat(s.folder)?.file_id() } catch { std.sys.IoError { .. } => .None }
+    if id is .Some(i) { "${i.dev} ${i.low} ${i.high}" } else { "" }
+}
+
+priv fn State.includes(s: State, t: repo.Target) -> bool {
+    s.settings.folders.contains(t.folder) && !s.settings.left_out.contains(t.store)
+}
+
+/// Another user, a copied workspace or a recreated folder starts at Wait.
+fn State.begin_branches(mut s: State, opening: desktop.Opening) needs { std.sys.Fs, vault.Vault } {
+    s.settings.finishing = settings.Finishing { owner: opening == desktop.Opening.Owner }
+    s.branches = Branches {}
+    if !s.settings.finishing.owner { return }
+    let file = s.permissions()
+    let seal = branch_seal(file) ?? return
+    if seal == "" { return }
+    s.branches.seal = seal.clone()
+    let raw = vault.from_seal(seal) ?? return
+    let p = try { std.json.decode<Permissions>(raw)? } catch { std.json.Bad { .. } => return }
+    if p.purpose != BRANCH_CHOICES || p.folder != s.folder || p.identity == "" || p.identity != s.identity() { return }
+    for a in p.choices {
+        if a.how == repo.Finish.Wait || !s.includes(a.target) || p.choices.count(|b| a.target.store == b.target.store) != 1 { continue }
+        s.settings.finishing.allowed.push(a.clone())
+    }
+}
+
+/// A version is the exact text written by vault.hold. A page reader would
+/// silently strip a leading mark and convert line endings.
+priv fn branch_seal(file: str) -> Option<str> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read_text(file)?) } catch { _ => .None }
+}
+
+fn unchanged(file: str, seal: str) -> bool needs { std.sys.Fs } {
+    seal != "" && branch_seal(file) == .Some(seal.clone())
+}
+
+/// Revocation drops the old messages too. Re-enabling the identical choice
+/// never acts on work already in hand.
+fn State.change_finish(mut s: State, store: str, choice: Option<repo.FinishAt>) {
+    if !s.settings.finishing.owner { return }
+    s.branches.epoch += 1
+    s.settings.finishing.allowed.retain(|a| a.target.store != store)
+    for i in 0..s.branches.new_lines.len() { s.branches.new_lines[i].1.retain(|a| a.target.store != store) }
+    for i in 0..s.branches.waiting.len() { s.branches.waiting[i].1.retain(|a| a.choice.target.store != store) }
+    if s.branches.sending is .Some(x) && x.start.choice.target.store == store { s.sent.forget_line(x.done.message); s.branches.sending = .None }
+    if choice is .Some(a) && s.includes(a.target) && a.target.store == store && a.how != repo.Finish.Wait { s.settings.finishing.allowed.push(a.clone()) }
+    s.branches.save = true
+}
+
+/// The value and the bytes compared before sending must come from one read.
+fn saved_choice(file: str, expected: str) -> Option<str> needs { std.sys.Fs, vault.Vault } {
+    let seal = branch_seal(file) ?? return .None
+    if expected == "" {
+        if seal == "" { return .Some("") }
+        return .None
+    }
+    if vault.from_seal(seal) != .Some(expected.clone()) { return .None }
+    .Some(seal)
+}
+
+priv fn State.save_branches(mut s: State) needs { std.sys.Fs, vault.Vault } {
+    s.branches.save = false
+    let file = s.permissions()
+    let p = Permissions { purpose: BRANCH_CHOICES, folder: s.folder.clone(), identity: s.identity(), choices: s.settings.finishing.allowed.clone() }
+    let text = if p.choices.len() == 0 { "" } else { std.json.encode(p) }
+    let present: Option<str> = if std.sys.Fs.exists(file) ?? true { branch_seal(file) } else { .Some("") }
+    let written = if p.identity == "" || present != .Some(s.branches.seal.clone()) { false } else {
+        try { vault.hold(file, text)?; true } catch { vault.NotKept { .. } => false }
+    }
+    let seal: Option<str> = if written { saved_choice(file, text) } else { .None }
+    let .Some(version) = seal else {
+        s.settings.finishing.allowed = []
+        s.branches = Branches { turn: s.branches.turn, epoch: s.branches.epoch + 1 }
+        s.note = "Could not save the choice. All projects wait for now. Check Settings on restart."
+        return
+    }
+    s.branches.seal = version
+}
+
+fn State.inspect_project(mut s: State, turn: u64, folder: str, store: str) {
+    for f in s.changes.found {
+        if f.folder != folder || f.wrong != "" { continue }
+        for p in f.projects {
+            if p.store == store && p.dir == "${p.path}/.git" {
+                s.jobs.push(.Branch(.Check { turn, folder: folder.clone(), project: p.clone() }))
+                return
+            }
+        }
+    }
+    s.settings.finishing.checked(turn, .None, "Open the project's main checkout first.")
+}
+
+/// A line starts with the choices in force when the person sent it. Nothing
+/// about an existing conversation, a retry or a restored line creates one.
+fn State.for_finish(mut s: State, number: u64, fresh: bool, move words: str) -> str {
+    if !fresh || s.settings.wrong != "" || s.branches.save || s.branches.seal == "" || s.settings.finishing.allowed.len() == 0 { return words }
+    s.branches.new_lines.push((number, s.settings.finishing.allowed.clone()))
+    "${words}\n\nFor code on a new branch, have the helper stage the intended files, commit with `${repo.COMMIT_LINE}'Subject'` (in cmd.exe use one unquoted word like `Update-parcels`), and finish with the separate command `${repo.LAST_LOOK}` in its checkout. For both commands set workdir to the full path of that checkout. This identifies the work only. Do not push or merge."
+}
+
+/// The same worker reads the starting point immediately before giving
+/// the message to the AI. The conversation never waits on the network for it.
+fn State.for_chat(mut s: State, move j: talk.Job) -> Job {
+    if s.branches.new_lines.len() > 0 && j is .Ask { what: .Say { id, text, .. }, .. } {
+        let n = talk.line_of(text).1
+        if s.branches.new_lines.find_index(|pair| pair.0 == n) is .Some(i) {
+            let (_, choices) = s.branches.new_lines.remove(i) ?? return .Talk(move j)
+            if choices.len() > 0 {
+                s.sent.watch_line(n, id)
+                if s.sent.watching(id) { return .Branch(.Before { epoch: s.branches.epoch, message: id.clone(), choices, job: move j }) }
+            }
+        }
+    }
+    .Talk(move j)
+}
+
+fn State.branch_result(mut s: State, move answer: BranchResult) {
+    match move answer {
+        .Checked { turn, target, why } => s.settings.finishing.checked(turn, target, why)
+        .Started { epoch, message, starts } => {
+            if epoch != s.branches.epoch || starts.len() == 0 || !s.sent.watching(message) { s.sent.forget_line(message); return }
+            s.branches.waiting.push((message, starts))
+            s.branches.check = true
+        }
+        .Delivered { turn, result } => {
+            if !(s.branches.sending is .Some(f) && f.turn == turn) { return }
+            let .Some(x) = std.mem.replace(mut s.branches.sending, .None) else { return }
+            if s.sent.finished(x.done.message, s.chat.talk, false) == .Some(x.done.clone()) { s.sent.delivered(x.done, result) }
+            s.sent.forget_line(x.done.message)
+            s.branches.check = true
+        }
+    }
+}
+
+priv fn State.known_project(s: State, start: publish.Start, done: repo.Finished) -> bool {
+    let t = start.choice.target
+    // The list shown in Changes can predate a helper's new checkout.
+    // Use the store seen when Git read these commits. The worker checks it again.
+    done.store == t.store && s.includes(t) && s.settings.finishing.allowed.contains(start.choice)
+}
+
+fn State.work_branches(mut s: State, changed: bool) -> bool needs { std.sys.Fs, vault.Vault } {
+    if s.settings.finishing.allowed.len() == 0 && !s.branches.save { return false }
+    if !changed && !s.branches.save && !s.branches.check { return false }
+    s.branches.check = false
+    let removed = [a.target.store.clone() for a in s.settings.finishing.allowed if !s.includes(a.target)]
+    for store in removed { s.change_finish(store, .None) }
+    let saved = s.branches.save
+    if saved { s.save_branches() }
+    if s.branches.sending is .Some(x) {
+        if s.settings.wrong == "" && s.sent.finished(x.done.message, s.chat.talk, false) == .Some(x.done.clone()) && s.known_project(x.start, x.done) { return saved }
+        s.sent.forget_line(x.done.message)
+        s.branches.sending = .None
+    }
+    for (message, starts) in move std.mem.replace(mut s.branches.waiting, []) {
+        if starts.len() == 0 || s.settings.wrong != "" || !s.sent.watching(message) { s.sent.forget_line(message); continue }
+        if s.branches.sending is .None && s.sent.finished(message, s.chat.talk) is .Some(done) {
+            let choices = [x.clone() for x in starts if s.known_project(x, done)]
+            if choices.len() != 1 { s.sent.forget_line(message); continue }
+            s.branches.turn += 1
+            let x = Shipment { turn: s.branches.turn, start: choices[0].clone(), done: done.clone(), file: s.permissions(), seal: s.branches.seal.clone() }
+            s.branches.sending = .Some(x.clone())
+            s.jobs.push(.Branch(.Send(x)))
+        } else { s.branches.waiting.push((message, starts)) }
+    }
+    saved
+}
+
+fn State.sending(s: State) -> u64 { if s.branches.sending is .Some(x) { x.turn } else { 0 } }
+
+fn branch_behind(move job: BranchJob, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    match move job {
+        .Check { turn, folder, project } => {
+            let (target, why) = publish.inspect(around.env, folder, project)
+            let _ = tell.try_send(.Branch(.Checked { turn, target, why }))
+        }
+        .Before { epoch, message, choices, job } => {
+            let starts: Vec<publish.Start> = []
+            for a in choices { if publish.start(around.env, a) is .Some(x) { starts.push(x.clone()) } }
+            let _ = tell.try_send(.Branch(.Started { epoch, message, starts }))
+            talk_behind(job, around, tell)
+        }
+        .Send(x) => {
+            let result = publish.send(around.env, around.room, x.start, x.done, || !std.tasks.scope_cancelled() && around.sending.load(.Acquire) == x.turn && unchanged(x.file, x.seal))
+            let _ = tell.try_send(.Branch(.Delivered { turn: x.turn, result }))
+        }
+    }
+}

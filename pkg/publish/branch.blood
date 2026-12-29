@@ -1,0 +1,70 @@
+/// Take a starting point before the message goes out. No remote call here.
+/// A new line and a fresh branch belong together (#134).
+namespace publish
+
+pub struct Start { choice: repo.FinishAt, base: str, taken: Vec<str> }
+
+pub fn start(env: Vec<str>, choice: repo.FinishAt) -> Option<Start> needs { std.sys.Fs, std.sys.Process } {
+    let t = choice.target
+    if choice.how == repo.Finish.Wait || !same_project(env, t) || branch_at(env, t.store) != .Some(t.base.clone()) { return .None }
+    let refs = local_git(env, t.store, ["for-each-ref", "--format=%(objectname)%09%(refname)", "refs/heads", "refs/remotes/origin"]) ?? return .None
+    let base = ""
+    let taken: Vec<str> = []
+    for row in refs.lines() {
+        let tab = row.find("\t") ?? return .None
+        let name = row[tab + 1..row.len].clone()
+        if name == "refs/heads/${t.base}" { base = row[0..tab].clone() }
+        let prefix = if name.starts_with("refs/heads/") { "refs/heads/" } else { "refs/remotes/origin/" }
+        if !name.starts_with(prefix) { return .None }
+        taken.push(name[prefix.len..name.len].lower())
+    }
+    if !oid(base) { return .None }
+    .Some(Start { choice: choice.clone(), base, taken })
+}
+
+priv fn same_project(env: Vec<str>, t: repo.Target) -> bool needs { std.sys.Fs, std.sys.Process } {
+    t.identity != "" && branch_name(t.base) && identity(t.path, t.store) == .Some(t.identity.clone()) && server_at(env, t.store) == .Some(t.server.clone())
+}
+
+/// A branch which existed at the start, a main line, a different checkout,
+/// or an extra commit, even from the same second, cannot take this route.
+fn still_own(env: Vec<str>, s: Start, done: repo.Finished) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let t = s.choice.target
+    let name = done.tip.branch
+    let tip = done.tip.sha
+    if done.store != t.store || s.choice.how == repo.Finish.Wait || !branch_name(name) || !oid(tip) || !oid(s.base) || s.base == tip || done.commits.len() == 0 { return false }
+    if s.taken.contains(name.lower()) || t.base.lower() == name.lower() || ["main", "master", "trunk", "develop", "dev"].any(|n| n == name.lower()) || repo.is_release(name) { return false }
+    if !same_project(env, t) || tip_at(env, t.store, t.base) != .Some(s.base.clone()) { return false }
+    let row = local_git(env, t.store, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(worktreepath)", "refs/heads/${name}"]) ?? return false
+    let prefix = "refs/heads/${name}\t${tip}\t"
+    if !row.starts_with(prefix) || row.len == prefix.len || row.contains("\n") { return false }
+    let path = row[prefix.len..row.len].clone().replace("\\", "/")
+    // The commit list uses the first checkout it found for the whole
+    // repository. It can be a third checkout. Verify it in Git's own list.
+    if done.project != t.path && done.project != path {
+        let trees = local_git(env, t.store, ["worktree", "list", "--porcelain", "-z"]) ?? return false
+        if !trees.split("\u{0}").any(|v| v == "worktree ${done.project}") { return false }
+    }
+    let root = if done.linux == "" { path.clone() } else {
+        match wsl.place_of(path) { .Some(l) => if l.distro == done.linux { l.path.clone() } else { return false }, .None => wsl.drive(path) }
+    }
+    if done.folder.replace("\\", "/") != root { return false }
+    let current = branch_at(env, t.store) ?? return false
+    if current != (if path == t.path { name.clone() } else { t.base.clone() }) { return false }
+    let history = local_git(env, t.store, ["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", tip.clone(), "^${s.base}"]) ?? return false
+    complete(history, done, s.base)
+}
+
+/// Every parent must lead to the original base through exactly the commits
+/// of this assignment. A merge or an unrelated branch fails that test.
+fn complete(history: str, done: repo.Finished, base: str) -> bool {
+    let want = done.tip.sha.clone()
+    let n = 0u64
+    for row in history.lines() {
+        let ids = [s.clone() for s in row.split(" ")]
+        if ids.len() != 2 || ids[0] != want || !done.commits.contains(want) { return false }
+        want = ids[1].clone()
+        n += 1
+    }
+    n != 0 && n == done.commits.len() && want == base
+}

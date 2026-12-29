@@ -71,6 +71,7 @@ pub struct State {
     /// Changes in the file that are waiting for `State.work`, and what git has to be asked (`git.do_job`).
     wants: Vec<Edit> = []
     jobs: Vec<repo.Job> = []
+    finishing: Finishing = Finishing {}
     roll: look.Roll = look.Roll {}
 }
 
@@ -120,6 +121,7 @@ pub enum Msg {
     SaveInstead { name: str, expected: Saved }
     UseSaved { name: str }
     Preview(str)
+    Finish(FinishMsg)
     /// The two buttons of scripts.blood.
     StopScript { key: str }
     TakeBack { path: str }
@@ -146,6 +148,9 @@ pub enum Edit {
 pub enum Out {
     /// The list of projects is another one as soon as `State.work` has run: whoever reads them has to start again.
     Projects
+    Inspect { folder: str, store: str, turn: u64 }
+    Allow(repo.FinishAt)
+    StopFinishing { store: str }
     /// Opens the window for a folder. `.Chosen` or `.NotChosen` answers.
     Choose { linux: str }
     /// Ends what the script of a page runs, and takes back that it is allowed.
@@ -183,7 +188,7 @@ pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect, found: Vec<repo.Found>
             choices(mut v, s, wide, room.h - (if odd.len() > 0 { 64.0 } else { 0.0 }))
             if odd.len() > 0 { look.tell(mut v, "odd", std.text.join(odd, "\n"), look.SMALL, look.red()) }
             look.section(mut v, "h1", "Projects")
-            look.tell(mut v, "why", "A folder with a git repository, or a folder that holds several. They are only read, never changed.", look.SMALL, look.soft())
+            look.tell(mut v, "why", "A folder with one or more Git projects. Workspace only reads them unless you allow a push.", look.SMALL, look.soft())
             v.row("new", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 let border = if s.refused != "" { look.red() } else { look.line() }
                 // The words that say what to type have the colour of the field, so an empty one is quiet.
@@ -198,7 +203,10 @@ pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect, found: Vec<repo.Found>
             let notice = s.project_notice()
             if notice.any() { notice.draw(mut v, "t") }
             v.col("folders", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-                for folder in s.folders { project(mut v, folder, found) }
+                if !s.finishing.owner && s.folders.len() > 0 {
+                    look.tell(mut v, "no-grant", "Branch permissions are unavailable in this window.", look.SMALL, look.soft())
+                }
+                for folder in s.folders { project(mut v, folder, found, s.finishing, wide - 24.0) }
                 if s.folders.len() == 0 && s.wrong == "" { look.say(mut v, "none", "No project yet", look.MEDIUM, ui.FACE_REGULAR, look.quiet()) }
             }
             page_scripts(mut v, scripts)
@@ -209,18 +217,19 @@ pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect, found: Vec<repo.Found>
     }
 }
 
-priv fn project(mut v: ui.View<Msg>, folder: str, found: Vec<repo.Found>) needs { look.Theme } {
+priv fn project(mut v: ui.View<Msg>, folder: str, found: Vec<repo.Found>, finishing: Finishing, wide: f32) needs { look.Theme } {
     let style = v.style(ui.Style { bg: .Some(look.side()), radius: 8.0, pad: ui.Insets.all(12.0) })
     let wrong = ""
     let held: Vec<Held> = []
     for f in found { if f.folder == folder { wrong = f.wrong.clone(); held = held_in(f) } }
+    let single = held.len() == 1 && !held[0].out
     v.col(folder, ui.Box { gap: 8.0, style }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             look.icon(mut v, "i", "folder", look.ICON, look.quiet())
             v.col("text", ui.Box { gap: 4.0 }) { mut v =>
                 look.tell(mut v, "path", folder, look.MEDIUM, look.ink())
                 if wrong != "" { look.tell(mut v, "state", wrong, look.SMALL, look.red()) }
-                else if held.len() > 0 {
+                else if held.len() > 0 && !single {
                     let shown = [h.trees for h in held if !h.out].len()
                     look.tell(mut v, "state", if shown == held.len() { repo.count(shown, "project") } else { "${shown} of ${repo.count(held.len(), "project")} shown" }, look.SMALL, look.soft())
                 }
@@ -228,10 +237,28 @@ priv fn project(mut v: ui.View<Msg>, folder: str, found: Vec<repo.Found>) needs 
             look.button(mut v, "remove", "Remove", false, .Remove { folder: folder.clone() })
         }
         for h in held {
-            v.row(h.store, ui.Box { h: .Fixed(32.0), align: .Center, gap: 12.0, pad: ui.Insets { left: 28.0 } }) { mut v =>
-                look.say(mut v, "name", h.name, look.MEDIUM, ui.FACE_REGULAR, if h.out { look.quiet() } else { look.ink() })
+            let narrow = finishing.owner && wide < 430.0 && !single
+            v.row(h.store, ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets { left: if wide < 430.0 { 0.0 } else { 28.0 } } }) { mut v =>
+                let name = look.cut_short(mut v, h.name, std.num.max(32.0, wide - (if wide < 430.0 { 152.0 } else { 310.0 })), ui.Font.sized(look.MEDIUM, ui.FACE_REGULAR))
+                look.say(mut v, "name", name, look.MEDIUM, ui.FACE_REGULAR, if h.out { look.quiet() } else { look.ink() })
                 look.tell(mut v, "more", h.say(), look.SMALL, look.quiet())
-                if h.out { look.button(mut v, "show", "Show", false, .Show { store: h.store.clone() }) } else { look.button(mut v, "out", "Leave out", false, .LeaveOut { store: h.store.clone() }) }
+                if finishing.owner && !h.out && !narrow { finish_button(mut v, finishing, folder, h.store) }
+                if h.out { look.button(mut v, "show", "Show", false, .Show { store: h.store.clone() }) } else if !single { look.button(mut v, "out", "Leave out", false, .LeaveOut { store: h.store.clone() }) }
+            }
+            if narrow {
+                v.row("action-${h.store}", ui.Box { h: .Fixed(32.0) }) { mut v =>
+                    if !h.out { finish_button(mut v, finishing, folder, h.store) }
+                }
+            }
+            if finishing.owner && !h.out { finish_options(mut v, finishing, folder, h.store, wide) }
+        }
+        // Permission must still be easy to take back with the drive unplugged.
+        for a in finishing.allowed {
+            let t = a.target
+            if t.folder != folder || held.any(|h| !h.out && h.store == t.store) { continue }
+            v.col("missing-${t.store}", ui.Box { gap: 6.0 }) { mut v =>
+                look.tell(mut v, "where", "Allowed for ${t.server} from ${t.base}. Project unavailable.", look.SMALL, look.ink())
+                look.button(mut v, "stop", "Stop for this project", false, .Finish(.Stop(t.store.clone())))
             }
         }
     }
@@ -246,8 +273,7 @@ priv fn Held.say(h: Held) -> str {
     if trees == "" { "left out" } else { "left out, ${trees}" }
 }
 
-/// The projects of a folder by their names, wanted or not, so that none moves when it is clicked. A folder with a single project has none to
-/// choose from: "Remove" says the same.
+/// The projects of a folder by their names, wanted or not. Even a single project has a choice about finished work.
 priv fn held_in(f: repo.Found) -> Vec<Held> {
     let all: Vec<Held> = []
     for (list, out) in [(f.projects.clone(), false), (f.left_out.clone(), true)] {
@@ -260,7 +286,6 @@ priv fn held_in(f: repo.Found) -> Vec<Held> {
             }
         }
     }
-    if all.len() == 1 && !all[0].out { return [] }
     all.sort_by(|a, b| a.name.lower().cmp(b.name.lower()))
     all
 }
@@ -268,7 +293,8 @@ priv fn held_in(f: repo.Found) -> Vec<Held> {
 /// Answers. Nothing here touches the disk or waits: that is asked for in `wants` and `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move msg {
-        .Here => { s.close_preview(); s.fonts_open = false; s.roll.far = 0.0; s.theme_first = .None; cmds.after(std.time.millis(20), .Drawn) }
+        .Finish(m) => return s.finishing.choose(move m)
+        .Here => { s.finishing.close(); s.close_preview(); s.fonts_open = false; s.roll.far = 0.0; s.theme_first = .None; cmds.after(std.time.millis(20), .Drawn) }
         .Drawn => if !s.fonts_open { cmds.focus(s.field_id()) }
         .Rolled(e) => s.roll.take(e, mut cmds)
         .Seen { looked, shown } => s.wants.push(.Seen { looked, shown })

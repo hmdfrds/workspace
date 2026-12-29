@@ -44,6 +44,7 @@ pub enum Job {
     /// Looks for old passwords in the notes of a folder.
     Secrets(secrets.Job)
     Talk(talk.Job)
+    Branch(BranchJob)
     /// Keeps the changes of the pages, and reads them. `door` and `chat`: who can say whether the AI made one.
     /// `linux`: whose git is taken where Windows has none.
     History { job: history.Job, door: Option<talk.Door>, chat: str, linux: str = "" }
@@ -61,7 +62,9 @@ pub fn Job.queue(j: Job) -> Queue {
         .Talk(.Follow { .. }) => .Follow
         .Choose { .. } => .Person
         // It takes up to half a minute, and nobody at the screen shall wait for it.
-        .About(_) | .Ahead(_) | .Repo(.Seek { lines: true, .. }) => .Outside
+        .About(_) | .Ahead(_) | .Repo(.Seek { lines: true, .. }) | .Branch(.Send(_)) => .Outside
+        .Branch(.Before { .. }) => .Ai
+        .Branch(.Check { .. }) => .Git
         .Script { .. } => .Scripts
         .Talk(_) | .Repo(.Marks { .. }) => .Ai
         .Open { .. } | .Show { .. } | .Edit { .. } | .Find { .. } | .Rename { .. } | .Picture(_) | .Send(_) | .Today(_) | .Tasks(_) | .Wiki(_) | .Secrets(_) => .Files
@@ -90,14 +93,14 @@ pub fn Queues.release(move q: Queues) {
 /// What a worker knows about this computer: what git is started with, and where opencode is. `waited`: the oldest search for callers that somebody still waits for
 /// (`changes.State.waited_for`); the window writes it, and the workers look. `window`: the window of this program as Windows knows it, 0 without one.
 /// `own`: what programs of the person are started with, and `room`: a folder that is gone after the program; both for scripts.
-pub struct Around { env: Vec<str>, out: opencode.Outside, own: Vec<str> = [], room: str = "", window: u64 = 0, waited: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0) }
+pub struct Around { env: Vec<str>, out: opencode.Outside, own: Vec<str> = [], room: str = "", window: u64 = 0, sending: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0), waited: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0) }
 
 /// One worker: takes work until the window closes. What was given away before that and not begun is left out, except what
 /// writes or sends something.
 pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-        if std.tasks.scope_cancelled() && !(job is .Picture(_) || job is .Talk(_) || job is .Rename { .. } || job is .History { .. }) { continue }
+        if std.tasks.scope_cancelled() && !(job is .Picture(_) || job is .Talk(_) || job is .Branch(.Before { .. }) || job is .Rename { .. } || job is .History { .. }) { continue }
         do_job(move job, around, tell)
     }
 }
@@ -117,7 +120,7 @@ pub fn follow_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync
     }
 }
 
-priv fn talk_behind(job: talk.Job, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } { opencode.do_job(job, around.out) { move told => let _ = tell.try_send(.Chat(.Told(move told))) } }
+fn talk_behind(job: talk.Job, around: Around, tell: std.sync.Sink<Msg>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } { opencode.do_job(job, around.out) { move told => let _ = tell.try_send(.Chat(.Told(move told))) } }
 
 /// Waits for the next one. None when the window closes.
 priv fn taken(jobs: std.sync.Channel<Job>) -> Option<Job> needs { std.tasks.Tasks } { try { .Some(jobs.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
@@ -157,6 +160,7 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Choose { linux } => { let _ = tell.try_send(.Settings(chosen(linux, around.window))) }
         .Secrets(j) => { let _ = tell.try_send(.Secrets(.Read(secrets.do_job(j)))) }
         .Talk(j) => talk_behind(j, around, tell)
+        .Branch(j) => branch_behind(move j, around, tell)
         // Has a worker of its own (`scripts_behind`).
         .Script { .. } => {}
     }

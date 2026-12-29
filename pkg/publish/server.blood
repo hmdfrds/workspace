@@ -1,0 +1,100 @@
+/// Only the program can ask this worker to send a branch (#134). One
+/// explicit commit and destination. Read the server again after any reply.
+namespace publish
+
+priv fn held(why: str) -> repo.Delivery { repo.Delivery { outcome: .Refused, why: why.clone() } }
+
+/// The complete list matters: somebody can have put this work on another
+/// branch. That fact does not tell us who made the push.
+priv struct Seen { base: str = "", branch: str = "", other: str = "" }
+
+priv fn heads(text: str, base: str, done: repo.Finished) -> Option<Seen> {
+    let tip = done.tip
+    let seen = Seen {}
+    for row in text.lines() {
+        let tab = row.find("\trefs/heads/") ?? return .None
+        let sha = row[0..tab].clone()
+        let name = row[tab + 12..row.len].clone()
+        if !oid(sha) || name == "" || name.contains("\t") || name.contains("\u{fffd}") { return .None }
+        if name == base {
+            if seen.base != "" { return .None }
+            seen.base = sha.clone()
+        }
+        if name == tip.branch {
+            if seen.branch != "" { return .None }
+            seen.branch = sha.clone()
+        } else if done.commits.contains(sha) {
+            seen.other = if branch_name(name) { name.clone() } else { "check its name" }
+        }
+        if name != tip.branch && name.lower() == tip.branch.lower() { return .None }
+    }
+    .Some(seen)
+}
+
+/// Even when the server is available, never use the project's settings,
+/// list of transports, credential helpers or programs to reach it. Bare
+/// store in a fresh temporary directory, reading the original objects.
+priv struct Client { env: Vec<str>, store: str, url: str, objects: str }
+
+priv fn Client.ask(c: Client, args: [str]) -> Option<str> needs { std.sys.Process } {
+    let cmd = command(c.env, c.store)
+    let hub = github(c.url)
+    if cmd.env is .Some(own) {
+        let env = own.clone()
+        env.push("GIT_ALLOW_PROTOCOL=${if hub { "https" } else { "file" }}")
+        env.push("GIT_ALTERNATE_OBJECT_DIRECTORIES=${c.objects}")
+        cmd.env = .Some(move env)
+    } else { return .None }
+    cmd.cwd = c.store.clone()
+    for word in ["http.followRedirects=false", "credential.interactive=false", "pack.threads=1", "gc.auto=0", "push.followTags=false"] { std.sys.arg(mut cmd, "-c"); std.sys.arg(mut cmd, word) }
+    if hub { std.sys.arg(mut cmd, "-c"); std.sys.arg(mut cmd, "credential.helper=manager") }
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out = try { std.sys.run_bytes(cmd, 2_097_152)? } catch { std.sys.IoError { .. } => return .None }
+    if !(out.status is .Code(0)) || out.truncated { return .None }
+    .Some(std.text.from_utf8_lossy(out.stdout))
+}
+
+priv fn Client.read(c: Client, base: str, done: repo.Finished) -> Option<Seen> needs { std.sys.Process } {
+    let text = c.ask(["ls-remote", "--refs", "--heads", "--", c.url.clone()]) ?? return .None
+    heads(text, base, done)
+}
+
+priv fn Seen.result(s: Seen, start: Start, tip: repo.BranchTip) -> Option<repo.Delivery> {
+    if s.other != "" { return .Some(repo.Delivery { outcome: .Wrong, why: s.other.clone() }) }
+    if s.branch == tip.sha {
+        if start.choice.how == repo.Finish.Remind {
+            return .Some(repo.Delivery { outcome: .Wait, why: if s.base != start.base { "base moved" } else { "merge pending" } })
+        }
+        return .Some(repo.Delivery { outcome: .Pushed })
+    }
+    if s.branch != "" { return .Some(held("branch taken")) }
+    if s.base != start.base { return .Some(held("base changed")) }
+    .None
+}
+
+fn deliver(env: Vec<str>, room: str, s: Start, done: repo.Finished, url: str, current: || -> bool) -> repo.Delivery needs { std.sys.Fs, std.sys.Process } {
+    if room == "" || !current() || !still_own(env, s, done) { return held("check the branch") }
+    let t = s.choice.target
+    if t.store.contains(";") || (std.sys.Fs.exists("${t.store}/objects/info/alternates") ?? true) { return held("check the project") }
+    let dir = try { std.r#test.TempDir.new_in(room, "branch")? } catch { std.sys.IoError { .. } => return held("no temporary folder") }
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let c = Client { env: env.clone(), url: url.clone(), store: dir.path().replace("\\", "/"), objects: "${t.store}/objects" }
+    if c.ask(["init", "--bare", "--template=", "--quiet", "--initial-branch=main"]) is .None { return held("could not start git") }
+    let seen = c.read(t.base, done) ?? return held("cannot read server")
+    if seen.result(s, done.tip) is .Some(outcome) { return outcome.clone() }
+    // Check the parents without the project's grafts, replacement refs or index.
+    let parents = c.ask(["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", done.tip.sha.clone(), "^${s.base}"]) ?? return held("cannot check commits")
+    if !complete(parents, done, s.base) || !still_own(env, s, done) || !current() { return held("check the branch") }
+    let _ = c.ask(["push", "--porcelain", "--no-force", "--no-follow-tags", "--recurse-submodules=no", "--", c.url.clone(), "${done.tip.sha}:refs/heads/${done.tip.branch}"])
+    // A lost reply can follow a successful push. Never retry automatically.
+    let after = c.read(t.base, done) ?? return repo.Delivery { outcome: .Unknown, why: "no reply" }
+    after.result(s, done.tip) ?? held("server did not accept it")
+}
+
+/// No URL from a message or job parameter. Only the exact HTTPS destination
+/// the person chose, after checking the project and the live permission again.
+pub fn send(env: Vec<str>, room: str, s: Start, done: repo.Finished, current: || -> bool) -> repo.Delivery needs { std.sys.Fs, std.sys.Process } {
+    let url = s.choice.target.server
+    if !github(url) { return held("check the server") }
+    deliver(env, room, s, done, url, current)
+}

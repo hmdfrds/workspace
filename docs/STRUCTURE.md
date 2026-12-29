@@ -16,6 +16,7 @@ pkg/
   aside/        the small window beside a sentence           |
   card/         what is known of a place in the code        /
   git/          asks the installed git about projects       \
+  publish/      sends a new branch with permission for one project |
   calls/        who asks which server for what, from the code |
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
@@ -47,6 +48,10 @@ of a file with `git`, in its own `do_job`; `map` draws who asks whom, which `cal
 data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it; who
 still asks for an endpoint that is gone is found by `calls`, which knows what an address is. Another AI
 server or another version control would be another package beside these, and no area but `map` would notice.
+
+`git` stays read-only. Only the window can combine a live line with a saved permission for one project.
+It gives `publish` one branch and a way to check whether that permission still holds. `settings` and `sent`
+can neither run the command nor supply another destination ([#134](design/today.md#when-a-line-has-its-own-branch)).
 
 A diagram is read, placed and drawn by `board` and `boardview` of [glideboard](https://github.com/hmdfrds/glideboard), a repository of its own
 (#335). They know no page, no file and no theme: `app/boards.blood` reads and writes the files, and `board_style` in `pkg/editor/blocks.blood` hands

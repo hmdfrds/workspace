@@ -220,6 +220,49 @@ The first message getting an id, replying, a new assignment and a helper startin
 
 The program saves the time separately from the date of the current label. An older file starts from the latest recorded order, report or change of label. With none of these, the clock begins at the first look.
 
+### When a line has its own branch
+
+[The project choice](https://github.com/hmdfrds/workspace/issues/134)
+
+**Local trial only.** Keep real projects at **Wait for me**. If another writer takes the name between the
+check and the push, Git can still [advance that branch](https://github.com/hmdfrds/workspace-evidence/blob/5716abe1696438887401518330df713daca475e4/docs/design/trials/134-branch-choice/race.md).
+
+**Wait for me** is the starting point for every project. In Settings, open the choice by the project name.
+Check its GitHub address and the branch you start from. **Push its branch** allows a new branch for a new line.
+**Push and remind me** also keeps a dot with “pushed · merge pending” until the change has landed or you dismiss it.
+Merge the pull request yourself. Workspace cannot bind a GitHub merge to the exact starting branch and commit
+at the last moment ([GitHub merge API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request), checked 29 December 2026).
+Neither choice grants permission to merge, now or later.
+
+- **Allow for new lines** saves the choice for this Windows user, this workspace and this repository. A copy of a
+  workspace or a line, a retry, a late answer or an earlier chat cannot grant it. **Stop for this project** also
+  works with a missing folder. It cancels pending permission. A push already on its way may still arrive.
+- Only the window holding the workspace's existing `open.lock` can read or change branch permissions.
+  A second window opened after a timeout, a picture or a window without that file cannot use a saved choice.
+  It stays that way until the next start.
+- Windows protects `branches.allowed` for the signed-in user. The choice names its purpose, the workspace,
+  project, server and starting branch. The worker checks the same saved bytes again. A program running as
+  that user can write a new choice. The file cannot keep such a program out.
+- Workspace records the starting commit and the names of existing branches before giving the line to the AI.
+  The helper uses a separate `git -c core.abbrev=no commit -m 'Subject'` for each commit. In `cmd.exe` use a
+  single word such as `Update-parcels` without quotes. Finish with `git status --porcelain=v2 --branch`.
+  Each command names the checkout. A partial reply, a dirty checkout at that last look, a guessed line or
+  an extra commit leaves the work here. A time in Git's log alone cannot send it.
+- A checkout can come first in a folder listing even if it was created last. Git's common directory identifies
+  the repository. The helper must use the checkout of this branch. A third checkout in the commit list must
+  also appear in [Git's list of worktrees](https://git-scm.com/docs/git-worktree) (checked 29 December 2026).
+- The program compares the branch, checkout, project, parent of every commit and destination again. It sends
+  a single commit id to one named branch on the chosen HTTPS server. No force, tag, follow-up push or automatic retry.
+  The server may keep the commits even if it refuses the branch. Only choose a server that may receive the work.
+  The helper gets no new right. What a separate shell can do is [#135](https://github.com/hmdfrds/workspace/issues/135).
+- A fresh reading of the server decides “pushed”. A refusal keeps the dot. A lost reply without a fresh reading
+  says “check the server”. The same commit at another branch tip is red, with the branch name. It says nothing
+  about who sent it. A later answer or new commits invalidate the old notice. Once a fetch has shown a
+  commit on the server, seeing it only here again also clears the old result.
+
+The choice and the worker are in `app/branches.blood` and `pkg/publish`. The line's own answer and commits
+are checked in `pkg/sent/finished.blood`. Only the result is saved with the line.
+
 ## 4. The page
 
 - One file a day, `Today/2026-12-28.md`, saved while typing, new at 6:30. All as now (`pkg/today/days.blood`).
@@ -359,7 +402,7 @@ Why without a list first: "then i will ask ai to read it and maybe add to task i
 
 `Today/*` changes from `ask` to `deny` (`app/assistant.blood:79`). "An AI never changes the person's words" is fixed.
 
-Rules 4 and 5 stay as they are: "Nobody pushes or merges without a clear yes of the person" and "do not take its word" (`app/assistant.blood:127`, `:128`).
+Rule 4 keeps “Nobody pushes or merges without a clear yes of the person.” A choice in Settings is for Workspace alone. It gives no permission to the lead or a helper. Rule 5 still says “do not take its word” (`app/assistant.blood`, “How work goes”).
 
 **The AI never:** writes on the page, ticks a box, sets a word, pushes or merges without a yes, reads the page unasked. The program never sends the AI a message by itself.
 
@@ -427,7 +470,7 @@ Count in the same week: how often a row was opened; how many rows stood there at
 
 ## 12. What is not known
 
-- Nothing of this was built or run. The menu was drawn, the ties were tried on old data only.
+- The first plan was tried on old data. Later changes and their limits are recorded with each issue above.
 - The clock was tried on projects in Windows. For a project in a Linux, opencode and git run in the same Linux, so they share a clock; not tried.
 - When the person has changed `lead.md`, the program does not renew it (`pkg/opencode/setup.blood:38`), and the new part is missing. The lines then say "no answer" more often. The program has to say so once.
 - “Answered” can still hide an edit the program could not verify. Undo followed by an identical edit counts as a match. The program cannot say who typed it last.
