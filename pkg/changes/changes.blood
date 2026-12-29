@@ -126,8 +126,14 @@ pub struct State {
     asked: i64 = 0
     /// When git was asked last while this page was open.
     stayed: i64 = 0
-    /// Answers that are still missing.
+    /// Answers that are still missing, and what they are about.
     waiting: u64 = 0
+    asking: Asking = Asking.Projects
+    /// Git has said which projects there are, and it can be that there is none.
+    known: bool = false
+    /// Whether this is a copy, and what of the page of the person it still needs; and what that page reads for a copy (guest.blood).
+    loan: Loan = Loan.Own
+    guest: Wanted = Wanted.Nothing
     now: Option<repo.Moment> = .None
     last: Option<repo.Moment> = .None
     found: Vec<repo.Found> = []
@@ -490,17 +496,14 @@ pub fn State.refresh(mut s: State, now: i64) {
     if wanted { s.look(now) }
 }
 
-/// For a copy (app/shown.blood), for only the first window is refreshed. Asks git once, when what its page is made of did not come along: Settings only
-/// looks for the projects, and the map does without the picture (issue #654). `ready`: the map has its part already.
-pub fn State.begin(mut s: State, now: i64, ready: bool) {
-    // One change needs only its own project (`State.bring`), the list needs all of them.
-    let there = match s.wanted { .Here => s.found.len() > 0 && (s.waiting > 0 || s.opened.len() > 0 || s.first_projects().all(|p| s.trees.any(|t| t.store == p.store))), .Stories => ready, .Projects | .Nothing => true }
-    if s.asked == 0 && !there { s.refresh(now) }
-}
+/// So many seconds the answers may take. Then git is asked again.
+const PATIENCE: i64 = 120
 
 /// When the program ends without a word, `shown` is older than the truth: then something is shown twice, never left out.
 fn State.look(mut s: State, now: i64) {
-    if s.waiting > 0 && now - s.asked < 120 { return }
+    // A copy asks for nothing that the page of the person can ask for both (guest.blood).
+    if !(s.loan is .Own) { s.turn += 1; s.waiting = 0; s.lack(); return }
+    if s.waiting > 0 && now - s.asked < PATIENCE { return }
     // While something waits to be shown, the time of the last look stands still, however long the page is open. After a pause with the page open
     // everything is counted from the new time, or the date above it would not be the one it was counted from (issue #261).
     if s.shown.at != 0 && now - std.num.max(s.shown.at, s.stayed) > VISIT && s.coming.len() == 0 {
@@ -511,19 +514,8 @@ fn State.look(mut s: State, now: i64) {
     s.turn += 1
     s.asked = now
     s.waiting = 1
+    s.asking = .Projects
     s.jobs.push(.Find { turn: s.turn, folders: s.folders.clone(), left_out: s.left_out.clone(), last: s.looked.at })
-}
-
-/// So far are the questions of a copy from those of the original: an answer goes to both, and counts for one (app/shown.blood). So a copy does not have
-/// what the original waits for (`called`): it would never come.
-priv const APART: u64 = 1_000_000_000
-
-/// A copy with everything that git said, where nothing is opened, chosen or asked for.
-pub fn State.to_show(s: State) -> State {
-    let c = State { home: s.home, folders: s.folders.clone(), left_out: s.left_out.clone(), room: s.room.clone(), unread: s.unread.clone(), looked: s.looked.clone(), shown: s.shown.clone(), turn: s.turn + APART, seek: Seeking { turn: s.seek.turn + APART }, now: s.now.clone(), last: s.last.clone(), found: s.found.clone(), trees: s.trees.clone(), works: s.works.clone(), settled: true, back: s.back.clone(), proved: s.proved.clone(), sizes: s.sizes.clone(), musts: s.musts.clone(), blind: s.blind.clone(), merged: s.merged.clone(), shares: s.shares.clone(), offs: s.offs.clone(), by_hand: s.by_hand.clone(), speakers: s.speakers.clone(), split: s.split, editor: s.editor }
-    c.lay()
-    c.find_musts()
-    c
 }
 
 /// The list of projects is another one: answers that git still owes are dropped, and the next `refresh` does not wait.
@@ -532,6 +524,7 @@ pub fn State.forget(mut s: State) {
     s.due = true
     s.turn += 1
     s.waiting = 0
+    s.known = false
 }
 
 /// Another question: what is on the screen does not answer it, so it goes away at once.
@@ -556,6 +549,7 @@ fn State.ask_again(mut s: State) {
 
 priv fn State.come_here(mut s: State) {
     s.wanted = .Here
+    s.lack()
     s.menu = .None
     // Whoever comes back sees how it is now, and from there on nothing moves by itself.
     s.settled = false
@@ -572,7 +566,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
     match move msg {
         .Here => { s.come_here(); cmds.after(std.time.millis(20), .Drawn) }
         .Beside => s.come_here()
-        .Elsewhere(wanted) => { s.wanted = wanted; s.due = wanted == Wanted.Projects; s.menu = .None }
+        .Elsewhere(wanted) => { s.wanted = wanted; s.lack(); s.due = wanted == Wanted.Projects; s.menu = .None }
         .Drawn => s.take_keys(mut cmds)
         .Seek(m) => s.on_seek(move m, mut cmds)
         .Git(answer) => {
@@ -826,10 +820,12 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer, mut cmds: ui.Cmds<
             if turn != s.turn { return .None }
             s.now = now
             s.last = last
-            s.found = found
+            s.know_projects(found)
             s.waiting = 0
-            if s.wanted == Wanted.Projects { return .None }
-            s.read()
+            let (pictures, stories) = s.needs()
+            s.asking = if pictures { .Pictures } else { .Stories }
+            if !pictures && !stories { return .None }
+            s.read(pictures, stories)
             if s.wanted == Wanted.Stories { return .Some(.Found) }
         }
         .Story { turn, story } => {
@@ -842,9 +838,9 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer, mut cmds: ui.Cmds<
             let found = s.found
             s.stories.sort_by(|a, b| order(found, a.path).cmp(order(found, b.path)))
             s.weave()
-            if s.wanted == Wanted.Stories { return .Some(.Story) }
-            s.measure()
-            if s.waiting == 0 { s.ask_fit(); return s.seen() }
+            if s.wanted != Wanted.Stories { s.measure() }
+            let out = s.all_came()
+            return if s.wanted == Wanted.Stories { .Some(.Story) } else { out }
         }
         .Tree { turn, tree } => {
             if turn != s.turn { return .None }
@@ -852,7 +848,7 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer, mut cmds: ui.Cmds<
             s.take_tree(tree)
             s.measure()
             s.look_up()
-            if s.waiting == 0 { s.settled = true; s.ask_early(); s.ask_sought(); return s.seen() }
+            return s.all_came()
         }
         .Work { turn, work } => {
             if turn != s.turn { return .None }
@@ -964,6 +960,14 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer, mut cmds: ui.Cmds<
     .None
 }
 
+/// After the last answer of a round.
+priv fn State.all_came(mut s: State) -> Option<Out> {
+    if s.waiting > 0 { return .None }
+    if s.asking == Asking.Pictures { s.settled = true; s.ask_early(); s.ask_sought() }
+    if s.wanted != Wanted.Stories && s.ask.new != "" { s.ask_fit() }
+    s.seen()
+}
+
 /// The folders hold projects, and every one is left out.
 pub fn State.none_wanted(s: State) -> bool { s.found.any(|f| f.left_out.len() > 0) && s.found.all(|f| f.projects.len() == 0 && f.wrong == "") }
 
@@ -974,8 +978,8 @@ pub fn order(found: Vec<repo.Found>, path: str) -> u64 {
     n
 }
 
-/// The history of every repository first, then what is not finished in every folder.
-priv fn State.read(mut s: State) {
+/// The history of every repository first, as a picture or as a list, then what is not finished in every folder.
+fn State.read(mut s: State, pictures: bool, stories: bool) {
     let all: Vec<repo.Project> = []
     for f in s.found { for p in f.projects { all.push(p.clone()) } }
     s.stories.retain(|x| all.any(|p| p.store == x.store))
@@ -989,10 +993,11 @@ priv fn State.read(mut s: State) {
         if !p.first { continue }
         let by = s.viewer(p)
         // The map shows what the list has; a comparison is a list too.
-        s.jobs.push(if s.pictured() { .Tree { turn: s.turn, project: p.clone(), by } } else { .Story { turn: s.turn, project: p.clone(), heads: by.heads, ask: s.ask.clone(), seen: by.seen } })
-        s.waiting += 1
+        if stories { s.jobs.push(.Story { turn: s.turn, project: p.clone(), heads: by.heads.clone(), ask: s.ask.clone(), seen: by.seen.clone() }); s.waiting += 1 }
+        if pictures { s.jobs.push(.Tree { turn: s.turn, project: p.clone(), by }); s.waiting += 1 }
     }
-    if s.wanted == Wanted.Stories { return }
+    // Neither the map nor a copy asks for it.
+    if !pictures && (s.wanted == Wanted.Stories || !(s.loan is .Own)) { return }
     for p in s.due(all) {
         let was: Option<repo.Draft> = if s.works.find_index(|x| x.path == p.path) is .Some(ix) { s.works[ix].draft.clone() } else { .None }
         s.jobs.push(.Work { turn: s.turn, project: p.clone(), was })
