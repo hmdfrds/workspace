@@ -12,7 +12,13 @@ The title field comes first. Filter the cards by tag. Open **Done** for finished
 
 Cards run left to right. Those you can work on come first, then those with a reason to wait. Each group starts with undated tasks, newest day first. On the same day, pages precede boxes. Boxes follow their order on the day. Future tasks follow, nearest date first.
 
-`pkg/tasks/board.blood` fits up to four cards across, allowing 264 points per card. A title takes up to three lines. The title and hint share four. A picture takes up to 150 points. A reason replaces the hint and the card grows to fit it. A task page has **Give to the AI**, **Done** and a bin above the text.
+`pkg/tasks/board.blood` fits up to four cards across, allowing 264 points per card. A title takes up to three lines. The title and hint share four. A picture takes up to 150 points. A reason replaces the hint and the card grows to fit it. A task page has **History**, **Give to the AI**, **Done** and a bin above the text. If the labels would wrap, the actions move together to a second row.
+
+### Earlier words
+
+Open **History** on a task page, choose an older version and press **Put words back**. Ctrl+Z undoes that one edit. The title, text, date and any `@blocked(reason)` come back together. The tick, the link to the day and other header lines stay as they are.
+
+[History](wiki-history.md) records the edit as yours. The page must still be open and unchanged since History opened. Tasks checks the saved version again and confirms the write before changing the editor (`pkg/tasks/version.blood` and `text.blood`, #699).
 
 ### While Tasks reads
 
