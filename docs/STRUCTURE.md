@@ -62,8 +62,9 @@ chat, and for a picture or a board seen large. What stands in a text and is draw
 A page is written, moved and removed only through `files.write`, `files.move_to` and `files.remove`. They say what was there
 before and after (`files.Act`), and `history` keeps it in a git store of its own, `History` in the folder of the workspace,
 by a worker. Whatever that store finds on the disk and nobody said is by somebody else: by the AI when one of its steps shows it
-(`opencode.wrote_since`, `history.by_ai`), or else by another program (#94, #17). `history` also shows the versions of a page, in the
-middle of the window like what is seen large, and an old text goes back through the page itself, so that Ctrl+Z takes it back.
+(`opencode.wrote_since`, `history.by_ai`), or else by another program (#94, #17). `history` also shows the versions of a page, and the
+list of everything that was changed, in the middle of the window like what is seen large. An old text goes back through the page itself
+when it is open, so that Ctrl+Z takes it back, and else through `files.write` (`app/past.blood`, #17).
 
 The place Agents is no area but a part of the program (`app/agents.blood`, `app/terminal.blood`), for it runs a program in the
 terminal of Blood and no area may start one. The sessions in it belong to opencode: `opencode/sessions.blood` reads which of them
