@@ -360,6 +360,37 @@ Fetch these projects, with `git fetch` in each folder and nothing else: no pull,
 - C:/work/ui
 ```
 
+**Typed instead of clicked: "What came in, and why?"** (#202). Then the AI has nothing of the above and asks the open window, `ws changes`:
+
+```mermaid
+flowchart LR
+  Q["What came in, and why?"] --> L[the leading AI] -->|changes| W[the open window]
+  W --> G[git: which projects, their history, merged as one commit?]
+  G --> R[the rules, the newest changes first]
+  R -->|all known, or 18 seconds are over| A[the answer]
+  A --> L --> H[helpers read the changes] --> P[what you must know]
+```
+
+```
+The program read this from git at 12:04 today. Nothing was fetched for it. When a branch stands elsewhere by now, ask git.
+
+Project backend in C:/work/backend: `main` at 5d1c0e2f77aa, `release-2.4` at 90be11c2d3e4.
+What came since Fri 18 Dec 17:30, the newest first:
+- [Keep drafts for 30 days](Changes/backend/74c0e88c1a2b), Ana. Fixed rules found: A migration came (V42__draft_age.sql)
+- [Wider order table](Changes/backend/09ab3f5e6d7c), Ben
+Nothing came since Fri 18 Dec 17:30 in ui.
+What fixed rules found stands behind a change. They miss most things: read the change itself.
+The rules have not looked at these yet: 09ab3f5e6d7c.
+```
+
+- Only the program knows what the person has seen. In the trial an AI without this asked back in 4 of 8 orders, and with it in none; it then named 49 of 164 things that one must know, and 16 without
+  ([what-came-in](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/what-came-in/README.md)). It does not make a sentence truer: 21 were false with it and 6 without. So every line keeps its link.
+- The question is a page of its own that nobody sees: nothing on the screen moves, and nothing counts as seen.
+- "Nothing came" is said only of a project where nothing came. With more than 100 changes the rest stands there as a number.
+- What is not known yet is named and never left out. What was measured stays in the window, so the next question goes on from there. On three real projects with 7 to 12 changes it took 0.4 to 1.3 seconds
+  the first time and 0.12 to 0.17 the second. Claude Haiku, given only the question, asked `ws changes` first in 3 of 3 orders.
+- An answer when it is asked for, and no file: a file is old exactly when it is needed, seconds after a pull.
+
 **New part of `lead.md`:**
 
 ```
