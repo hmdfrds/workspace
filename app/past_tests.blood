@@ -1,0 +1,170 @@
+/// "Old versions" in the whole program: a file of any kind gets its old words back, whether it is open or not, and nothing that somebody typed is lost by it
+/// (#17). The window is played, git and the files are real.
+namespace workspace
+
+priv fn old_part(name: str) -> ui.Id { root_id().child("middle").child("old").child(name).child("bar") }
+
+/// What the list says, one line for each change.
+priv fn in_list(d: desk.Desk<State, Msg>) -> str {
+    let .Some(e) = d.s.history.every else { return "no list" }
+    std.text.join(["${c.title} by ${match c.version.who { .You => "you", .Ai => "the AI", .Other => "another", .Before => "nobody" }}${if c.version.gone { ", deleted" } else { "" }}" for c in e.all], " | ")
+}
+
+/// The list, from the row below the tree.
+priv fn open_list(mut d: desk.Desk<State, Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    if d.s.place != Place.Wiki { d.send(.Go(.Wiki)) }
+    hit(mut d, root_id().child("middle").child("wiki").child("wiki").child("side").child("foot").child("old"))
+    all_done(mut d)
+}
+
+/// The versions of the file on which the list stands; so many steps down in them; and "Put this version back".
+priv fn back_by(mut d: desk.Desk<State, Msg>, steps: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    hit(mut d, old_part("every").child("versions"))
+    all_done(mut d)
+    for _ in 0..steps { d.key(.Down); all_done(mut d) }
+    hit(mut d, old_part("history").child("put"))
+    all_done(mut d)
+}
+
+priv fn put_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(files.folder_of(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// The worker reads the pages of the wiki again.
+priv fn wiki_read(mut d: desk.Desk<State, Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    d.s.wants.push(.Look)
+    finish(mut d)
+    for j in std.mem.replace(mut d.s.wiki.jobs, []) { d.send(.Wiki(wiki.do_job(j))) }
+    finish(mut d)
+}
+
+/// The test that the design names, for it would break it first (docs/design/wiki-history.md, "Old versions").
+test "the AI writes a board that is not open while somebody types: the old board comes back, the typed words stay, and three changes have the right names (#17)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let d = with_board(folder)?
+        keep_now(mut d)
+        let old = std.sys.Fs.read_text("${folder}/${BOARD}")?
+        std.sys.Fs.write("${folder}/${BOARD}", std.bytes.of_str("title: Of the AI\nx: X\n"))?
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        keep_now(mut d, [talk.Wrote { path: BOARD.clone(), from: now - 5_000, to: now + 5_000 }])
+        // Typed, and nowhere but on the screen.
+        d.send(.Wiki(.Write))
+        d.type("zebra ")
+        assert !std.sys.Fs.read_text("${folder}/Wiki/ui/a.md")?.contains("zebra")
+        open_list(mut d)
+        // What was typed is the newest change. It is the title of the page, so the order of the wiki changed with it.
+        std.test.assert_eq_str("before", in_list(d), "zebra a by you | Order of the wiki by you | Board ui/login by the AI")
+        for _ in 0..2 { d.key(.Down); all_done(mut d) }
+        assert d.words().contains("Of the AI")
+        back_by(mut d, 1)
+        assert std.sys.Fs.read_text("${folder}/${BOARD}")? == old
+        assert d.s.wiki.page.page.text.contains("zebra") && std.sys.Fs.read_text("${folder}/Wiki/ui/a.md")?.contains("zebra")
+        // The list is there again, and stands on what was just done.
+        assert d.s.history.view is .None && d.s.history.every is .Some(e) && e.chosen == e.all[0].version.id
+        std.test.assert_eq_str("after", in_list(d), "Board ui/login by you | zebra a by you | Order of the wiki by you | Board ui/login by the AI")
+        assert makers(folder, BOARD)? == "before ai you" && d.s.note == ""
+        // "Back" leads to the page.
+        d.key(.Escape)
+        finish(mut d)
+        assert !d.s.history.shows() && d.words().contains("zebra")
+    }
+}
+
+test "a page that is deleted comes back from the list with its words, also when it was the only one (#340)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let d = with_board(folder)?
+        // Nothing is kept yet, so nothing is offered.
+        assert !d.words().contains("Old versions")
+        keep_now(mut d)
+        assert d.words().contains("Old versions")
+        let file = "${folder}/Wiki/ui/a.md"
+        let old = std.sys.Fs.read_text(file)?
+        d.send(.Wiki(.Delete))
+        finish(mut d)
+        assert !std.sys.Fs.exists(file)?
+        keep_now(mut d)
+        // The wiki without pages offers it too.
+        hit(mut d, root_id().child("middle").child("wiki").child("empty").child("ways").child("old"))
+        all_done(mut d)
+        assert d.words().contains("Put it back") && d.words().contains("You, deleted")
+        hit(mut d, old_part("every").child("put"))
+        all_done(mut d)
+        assert d.s.wiki.open == "ui/a.md" && std.sys.Fs.read_text(file)? == old && makers(folder, "Wiki/ui/a.md")? == "before you you"
+        assert d.s.history.every is .Some(e) && e.all[0].path == "Wiki/ui/a.md" && !e.all[0].version.gone && !d.words().contains("Put it back")
+    }
+}
+
+test "the order of the wiki, a day, a part of the map and a deleted task come back too, and a page made since then stays in the tree (#17)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let d = with_board(folder)?
+        let order = "- [A](a.md)\n    - [B](b.md)\n        - [C](c.md)\n"
+        for name in ["a", "b", "c"] { put_text("${folder}/Wiki/${name}.md", "# ${std.text.upper(name)}\n")? }
+        put_text("${folder}/Wiki/SUMMARY.md", order)?
+        put_text("${folder}/Today/2026-01-05.md", "the old day")?
+        put_text("${folder}/Map/shop.json", "{\"old\": 1}")?
+        put_text("${folder}/Tasks/20260101-090000.md", "---\ndone: yes\n---\n# Call the shop")?
+        wiki_read(mut d)
+        keep_now(mut d)
+        for (path, title, then, now) in [("Today/2026-01-05.md", "Day 5 January 2026", "the old day", "another day"), ("Map/shop.json", "Map of shop", "{\"old\": 1}", "{\"new\": 1}"), ("Wiki/SUMMARY.md", "Order of the wiki", order.clone(), "- [C](c.md)\n- [B](b.md)\n- [A](a.md)\n- [New](new.md)\n")] {
+            if path == "Wiki/SUMMARY.md" { put_text("${folder}/Wiki/new.md", "# New\n")? }
+            put_text("${folder}/${path}", now)?
+            keep_now(mut d)
+            open_list(mut d)
+            let .Some(e) = d.s.history.every else { assert false; return }
+            let at = e.all.find_index(|c| c.path == path) ?? 99
+            std.test.assert_eq_str("the name of ${path}", e.all[at].title, title)
+            for _ in 0..at { d.key(.Down); all_done(mut d) }
+            back_by(mut d, 1)
+            let there = std.sys.Fs.read_text("${folder}/${path}")?
+            std.test.assert_msg(there.starts_with(then.trim_end()), "${path} holds ${there}")
+            std.test.assert_eq_str("who made ${path}", makers(folder, path)?, "before other you")
+            d.key(.Escape)
+            finish(mut d)
+        }
+        wiki_read(mut d)
+        // Three steps deep again, and the new page is below them.
+        let lines = [(l.path.clone(), l.depth) for l in d.s.wiki.order.lines if l.page]
+        std.test.assert_msg(lines.len() >= 4 && lines[0] == ("a.md", 0) && lines[1] == ("b.md", 1) && lines[2] == ("c.md", 2) && lines.contains(("new.md", 0)), "${lines.len()}")
+        std.sys.Fs.remove("${folder}/Tasks/20260101-090000.md")?
+        keep_now(mut d)
+        open_list(mut d)
+        assert d.words().contains("Call the shop") && d.words().contains("Put it back")
+        hit(mut d, old_part("every").child("put"))
+        all_done(mut d)
+        assert std.sys.Fs.read_text("${folder}/Tasks/20260101-090000.md")? == "---\ndone: yes\n---\n# Call the shop" && d.s.tasks.tasks.any(|t| t.file == "20260101-090000.md")
+    }
+}
+
+test "the versions of a task that is there are shown on its own page, where its words come back without its tick (#17, #699)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        put_text("${folder}/Tasks/20260101-090000.md", "# Call the shop")?
+        let d = with_board(folder)?
+        keep_now(mut d)
+        put_text("${folder}/Tasks/20260101-090000.md", "---\ndone: yes\n---\n# Call them")?
+        keep_now(mut d)
+        d.s.wants.push(.Look)
+        finish(mut d)
+        open_list(mut d)
+        hit(mut d, old_part("every").child("versions"))
+        all_done(mut d)
+        assert d.s.place == Place.Tasks && d.words().contains("History of Call them") && d.s.history.every is .None
+        d.key(.Down)
+        all_done(mut d)
+        hit(mut d, old_part("history").child("put"))
+        finish(mut d)
+        assert std.sys.Fs.read_text("${folder}/Tasks/20260101-090000.md")? == "---\ndone: yes\n---\n# Call the shop"
+    }
+}
