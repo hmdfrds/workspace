@@ -204,7 +204,7 @@ One bar for every part that scrolls (`pkg/look/bar.blood`). It gets three number
 - The wheel, the keys and the bar go one way (`Bar.turn`, `Bar.key`), so none of them can go further than another.
 - One `Hand` in each area knows which of its bars the mouse has.
 
-Who has it: the chat and its field, the small window and the file at the side, a file on the map, the board, the results of Search, every part of Changes, every page of the editor, Today with all its days, in the wiki the pages, the outline and what is another one since it was seen, Settings, and both lists of Secrets. The lists that the toolkit still scrolls by itself (`v.scroll`: History, the choice of models, what was sent) do not have it yet.
+Who has it: the chat and its field, the small window and the file at the side, a file on the map, the board, the results of Search, every part of Changes, every page of the editor, Today with all its days, in the wiki the pages, the outline and what is another one since it was seen, Settings, both lists of Secrets, History and the deleted pages with their list and their text, the choice of models and of services, and both lists of what was sent. Nothing is left that the toolkit scrolls by itself (`v.scroll`).
 
 In Today only the days in sight are broken into lines. The others are guessed from their lines and letters, as in the conversation, so the handle can grow or shrink a little on the way.
 
@@ -239,6 +239,17 @@ So after every picture, before the next key, one look (`State.let_go` in `app/na
 - From below, Shift+Tab comes back to the last control in sight, not to the very last one.
 - Settings begins at its top when it is opened, for its field takes the keys.
 - In a narrow window the buttons of a secret stand below its name, so the name stays readable.
+
+- Beside the lists of what was sent the bar stands in the edge of the menu, and beside the models in the space around the page. So it covers no row and no cross.
+- The choice of models shows 60 at most, and Tab goes through all of them. Whoever types a part of the name comes there sooner.
+
+**History and the deleted pages** (`pkg/history/sides.blood`) know all heights before they are drawn, so they need no `look.Roll` and draw only what is in sight. Two hundred versions with a stop for Tab each would stand between a person and the text. So the list is one stop and the text another one, and a ring shows which of them has the keys.
+
+- Up and Down go through the versions from everywhere, and the chosen one comes into sight. In the list Page Up, Page Down, Home and End do the same in larger steps.
+- Only while the text has the keys do all of these scroll the text. Escape closes from there too.
+- A click moves nothing. Another text begins at its top, and until it is there the one before stays where it is.
+- Tab does not reach the signs of the proofs in the text (as on a page of the wiki). The mouse does.
+- A step of the wheel over a page of 2000 lines takes 20 ms, and 18 ms over the same page in the wiki; with 100 lines 2 ms (measured on 2026-12-29 in the build of the tests). Every picture lays out the whole text anew, here as there.
 
 The toolkit has `Scene.scroll_of` (`pkg/ui/step.blood:423`) and `Ephemera.scroll_by` (`pkg/ui/routing/ephemera.blood:570`), but nothing that brings what has the keys into sight, and a view cannot ask for the position while it draws. A bar on top of its scrolling would need a copy of the position, and two places would own one number. So the part keeps its own position, as every other list here.
 
