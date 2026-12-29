@@ -151,7 +151,7 @@ priv fn number_in(n: std.json.DocNode, part: str, key: str) -> Option<i64> { mat
 /// by the id of its shell; what it was and when it began is in the step. `at`: when the message was made.
 struct Runs { at: i64, all: Vec<repo.Tested> = [], begun: Vec<Begun> = [], ended: Vec<Ended> = [], did: Vec<repo.Run> = [], wrote: Vec<talk.Wrote> = [] }
 struct Begun { shell: str, command: str, folder: str, at: i64 }
-struct Ended { shell: str, exit: Option<i64>, printed: str, at: i64 }
+struct Ended { shell: str, exit: Option<i64>, printed: str, at: i64, cut: bool = false }
 
 fn Runs.add(mut r: Runs, more: Runs) {
     for x in more.all { r.all.push(x.clone()) }
@@ -164,7 +164,7 @@ fn Runs.add(mut r: Runs, more: Runs) {
 /// Without its beginning nobody knows whether the files changed after it, so then it does not count.
 fn Runs.whole(r: Runs) -> Vec<repo.Tested> {
     let all = r.all.clone()
-    for e in r.ended { for b in r.begun { if b.shell == e.shell && tested(b.command, e.exit, e.printed, b.at, b.folder) is .Some(t) { all.push(t) } } }
+    for e in r.ended { for b in r.begun { if b.shell == e.shell && tested(b.command, e.exit, e.printed, b.at, b.folder, e.cut) is .Some(t) { all.push(t) } } }
     all
 }
 
@@ -181,7 +181,7 @@ fn Runs.steps(r: Runs) -> Vec<repo.Run> {
     for e in r.ended {
         for b in r.begun {
             if b.shell != e.shell { continue }
-            let .Some(t) = tested(b.command, e.exit, e.printed, b.at, b.folder) else { continue }
+            let .Some(t) = tested(b.command, e.exit, e.printed, b.at, b.folder, e.cut) else { continue }
             let (did, then) = does_of(b.command)
             all.push(repo.Run { text: b.command.clone(), folder: b.folder.clone(), from: b.at, to: e.at, does: did, then, tested: .Some(t) })
         }
@@ -197,7 +197,7 @@ priv fn read_edits(n: std.json.DocNode) -> Option<Runs> { steps_of(n, word(n, "t
 priv fn steps_of(n: std.json.DocNode, edits: bool) -> Option<Runs> {
     let r = Runs { at: number_in(n, "time", "created") ?? 0 }
     if word(n, "type") == "synthetic" && word_in(n, "metadata", "source") == "shell" {
-        r.ended.push(Ended { shell: word_in(n, "metadata", "shellID"), exit: number_in(n, "metadata", "exit"), printed: word(n, "text"), at: r.at })
+        r.ended.push(Ended { shell: word_in(n, "metadata", "shellID"), exit: number_in(n, "metadata", "exit"), printed: word(n, "text"), at: r.at, cut: is_cut(n) })
         return .Some(r)
     }
     if n.get("content") is .Some(content) {
@@ -205,6 +205,7 @@ priv fn steps_of(n: std.json.DocNode, edits: bool) -> Option<Runs> {
         while parts.next(content) is .Some(part) {
             for w in writes_of(part) { r.wrote.push(w.clone()) }
             if edits && edited(part) is .Some(edit) { r.did.push(edit.clone()) }
+            for run in scripted(part) { if run.tested is .Some(t) { r.all.push(t.clone()) }; r.did.push(run.clone()) }
             if word(part, "type") != "tool" || word(part, "name") != "shell" { continue }
             let .Some(state) = part.get("state") else { continue }
             let (command, folder) = (word_in(state, "input", "command"), word_in(state, "input", "workdir"))
@@ -219,13 +220,37 @@ priv fn steps_of(n: std.json.DocNode, edits: bool) -> Option<Runs> {
             if word_in(state, "metadata", "status") == "running" { r.begun.push(Begun { shell: word_in(state, "metadata", "shellID"), command, folder, at }); continue }
             let printed = ""
             if state.get("content") is .Some(some) { let all = some.elems(); while all.next(some) is .Some(x) { printed.push(word(x, "text")); printed.push("\n") } }
-            if tested(command, number_in(state, "metadata", "exit"), printed, at, folder) is .Some(t) {
+            if tested(command, number_in(state, "metadata", "exit"), printed, at, folder, is_cut(state)) is .Some(t) {
                 if ran is .Some(_) { let last = r.did.len() - 1; r.did[last].tested = .Some(t.clone()) }
                 r.all.push(t)
             }
         }
     }
     .Some(r)
+}
+
+/// Whether opencode kept only both ends of what was printed (`packages/core/src/tool-output.ts:113`, v2.6.4).
+priv fn is_cut(n: std.json.DocNode) -> bool { match n.get("metadata") { .Some(m) => yes(m, "truncated"), .None => false } }
+
+/// The commands of a script (`execute`) that ran tests. opencode keeps the exit code of each and nothing that it printed (`rowMetadata`,
+/// `packages/core/src/codemode/tool.ts:1492`), so there is no number, and only the time of the whole script (issue #108).
+priv fn scripted(step: std.json.DocNode) -> Vec<repo.Run> {
+    let all: Vec<repo.Run> = []
+    let .Some(state) = step.get("state") else { return all }
+    if word(step, "type") != "tool" || word(step, "name") != "execute" || word(state, "status") != "completed" { return all }
+    let .Some(from) = number_in(step, "time", "ran") else { return all }
+    let to = number_in(step, "time", "completed") ?? from
+    let .Some(report) = state.get("metadata") else { return all }
+    let .Some(calls) = report.get("toolCalls") else { return all }
+    let it = calls.elems()
+    while it.next(calls) is .Some(c) {
+        if word(c, "tool") != "shell" || word(c, "status") != "completed" || word_in(c, "metadata", "status") == "running" { continue }
+        let (command, folder) = (word_in(c, "input", "command"), word_in(c, "input", "workdir"))
+        let .Some(t) = tested(command, number_in(c, "metadata", "exit"), "", from, folder) else { continue }
+        let (did, then) = does_of(command)
+        all.push(repo.Run { text: command, folder, from, to, does: did, then, tested: .Some(t) })
+    }
+    all
 }
 
 /// A command without an end, or one that went on in the background, counts for two minutes: so long one runs before opencode puts it aside.
