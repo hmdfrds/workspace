@@ -1,0 +1,320 @@
+/// Ctrl+F in Changes: a bar like the one of a page (look/finder.blood), and below it, in the place of the picture, the changes that have to do with the words, the
+/// newest first, each with the reason why it is there (issue #181; `find-in-changes.md`). What fits is decided in repo/sought.blood.
+///
+/// Git is asked twice for the same words: for titles, names of files, people and branches, which takes a fraction of a second, and once nobody types any more for the changed
+/// lines, which takes seconds. Of each kind one question is under way at a time. What the last question was is held in `about`, so whatever changes
+/// it (a letter, the project, a pull) goes through `ask_sought`, and an answer to an older one leads to the next question and not on the screen.
+/// Tests: seek_tests.blood.
+namespace changes
+
+/// How far back git looks: as far as the picture goes, then a year, then everything.
+priv const REACHES: [(i64, str); 3] = [(repo.REACH, "the last 90 days"), (365 * 86_400, "the last 12 months"), (0, "all time")]
+
+/// One letter fits nearly every change.
+priv const FEWEST: u64 = 2
+
+/// Nobody types any more [choice].
+priv const PAUSE: i64 = 400
+
+pub enum Seek {
+    /// Ctrl+F. `whole`: an opened change covers the page, and the bar would not be seen.
+    Open { whole: bool }
+    Press(look.Press)
+    /// From the search over everything.
+    For(str)
+    /// The changed lines are looked through, unless something else is wanted by now.
+    Lines { turn: u64 }
+    /// The choice goes so many rows down, or up.
+    Pick { by: i64, tall: f32 }
+    Scroll(f32)
+    /// Opens this one of the list.
+    Show(u64)
+    Further
+}
+
+/// `known`, `lined`: the two answers for `about` are there. `naming`, `lining`: the number of the question that is under way. `at`: the chosen one, by project and
+/// commit; empty for the first.
+pub struct Seeking {
+    open: bool = false
+    words: str = ""
+    reach: u64 = 0
+    about: str = ""
+    turn: u64 = 0
+    naming: Option<u64> = .None
+    lining: Option<u64> = .None
+    known: bool = false
+    lined: bool = false
+    hits: Vec<repo.Hit> = []
+    more: bool = false
+    wrong: Vec<str> = []
+    at: str = ""
+    top: f32 = 0.0
+}
+
+/// The bar is there, and the list stands where the picture was.
+fn State.seeks(s: State) -> bool { s.seek.open && s.pictured() }
+
+/// Where the bar is drawn.
+priv fn State.finder_id(s: State) -> ui.Id { s.home.child("changes").child("main").child("find") }
+pub fn State.words_id(s: State) -> ui.Id { look.finder_field(s.finder_id()) }
+
+fn State.on_seek(mut s: State, move m: Seek, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Open { whole } => {
+            if whole { s.opened = []; s.close_file() }
+            s.seek.open = true
+            s.ask_sought()
+            cmds.focus(s.words_id())
+        }
+        .For(words) => {
+            s.opened = []
+            s.close_file()
+            s.seek.open = true
+            s.seek.words = words
+            s.ask_sought()
+            cmds.focus(s.words_id())
+        }
+        .Press(p) => match move p {
+            .Words(words) => { s.seek.words = words; s.ask_sought() }
+            .Enter { back } => if back { s.pick(-1, 0.0) } else { s.show_hit(s.chosen_hit(), mut cmds) }
+            .Step { back } => { s.pick(if back { -1 } else { 1 }, 0.0); cmds.focus(s.words_id()) }
+            .Close => { s.seek.open = false; s.take_keys(mut cmds) }
+        }
+        .Lines { turn } => if turn == s.seek.turn { s.ask_lines() }
+        .Pick { by, tall } => s.pick(by, tall)
+        .Scroll(top) => s.seek.top = top
+        .Show(ix) => s.show_hit(ix, mut cmds)
+        .Further => { s.seek.reach = std.num.min(s.seek.reach + 1, REACHES.len - 1); s.ask_sought(); cmds.focus(s.words_id()) }
+    }
+}
+
+/// Asks when something else is wanted than the last time.
+fn State.ask_sought(mut s: State) {
+    if !s.seeks() || s.trees.len() == 0 { return }
+    let words = s.seek.words.trim().clone()
+    let about = "${words}\n${s.seek.reach}\n${s.only}"
+    for t in s.trees { about.push("\n${t.tips}") }
+    if about == s.seek.about { return }
+    s.seek.about = about
+    s.seek.turn += 1
+    s.seek.known = false
+    s.seek.lined = false
+    s.seek.at = ""
+    s.seek.top = 0.0
+    if words.len < FEWEST { s.seek.hits = []; s.seek.more = false; s.seek.wrong = []; return }
+    s.ask_names()
+}
+
+priv fn State.ask_names(mut s: State) {
+    if s.seek.naming is .Some(_) || s.seek.words.trim().len < FEWEST { return }
+    s.seek.naming = .Some(s.seek.turn)
+    s.jobs.push(s.sought_for(false))
+}
+
+priv fn State.ask_lines(mut s: State) {
+    if !s.seek.open || !s.seek.known || s.seek.lined || s.seek.lining is .Some(_) { return }
+    s.seek.lining = .Some(s.seek.turn)
+    s.jobs.push(s.sought_for(true))
+}
+
+priv fn State.sought_for(s: State, lines: bool) -> repo.Job {
+    let words = s.seek.words.trim().clone()
+    let want = words.lower()
+    let scopes: Vec<repo.Scope> = []
+    for t in s.trees {
+        if t.wrong != "" || (s.only != "" && t.store != s.only) { continue }
+        let open: Vec<(str, str)> = []
+        for n in t.names { if (n.stage == repo.Stage.Open || n.stage == repo.Stage.Asleep) && n.name.lower().contains(want) { open.push((n.name.clone(), n.sha.clone())) } }
+        scopes.push(repo.Scope { name: t.name.clone(), path: t.path.clone(), branches: open, lines: t.ends.clone() })
+    }
+    let (back, _) = REACHES[s.seek.reach]
+    .Seek { turn: s.seek.turn, scopes, words, since: if back == 0 { 0 } else { s.asked - back }, lines }
+}
+
+fn State.take_sought(mut s: State, turn: u64, lines: bool, move hits: Vec<repo.Hit>, more: bool, wrong: Vec<str>, mut cmds: ui.Cmds<Msg>) {
+    if lines { if s.seek.lining != .Some(turn) { return }; s.seek.lining = .None } else { if s.seek.naming != .Some(turn) { return }; s.seek.naming = .None }
+    if turn != s.seek.turn { if lines { s.ask_lines() } else { s.ask_names() }; return }
+    if lines { s.seek.lined = true; s.add_hits(move hits) } else {
+        s.seek.known = true
+        s.seek.hits = hits
+        cmds.after(std.time.millis(PAUSE), .Seek(.Lines { turn }))
+    }
+    s.seek.more = more || (lines && s.seek.more)
+    s.seek.wrong = wrong.clone()
+}
+
+/// Puts the changes of the second answer between those of the first. What one looks at stays where it is.
+priv fn State.add_hits(mut s: State, move more: Vec<repo.Hit>) {
+    let anchor = s.first_hit()
+    let within = s.seek.top - s.hit_top(anchor)
+    let seen = if s.seek.top > 0.0 && anchor < s.seek.hits.len() { key_of(s.seek.hits[anchor]) } else { "" }
+    let known = std.Map.new<str, bool>()
+    for h in s.seek.hits { known.insert(key_of(h), true) }
+    for h in more { if !known.contains(key_of(h)) { s.seek.hits.push(h.clone()) } }
+    s.seek.hits.sort_by(|a, b| b.entry.at.cmp(a.entry.at))
+    if seen != "" { s.seek.top = s.hit_top(s.seek.hits.find_index(|h| key_of(h) == seen) ?? 0) + within }
+}
+
+/// Two projects can have the same commit.
+priv fn key_of(h: repo.Hit) -> str { "${h.path}\n${h.entry.sha}" }
+
+fn State.chosen_hit(s: State) -> u64 { s.seek.hits.find_index(|h| key_of(h) == s.seek.at) ?? 0 }
+
+/// `tall`: how high the list is; 0 when only the bar was pressed, and then the row comes to the top.
+priv fn State.pick(mut s: State, by: i64, tall: f32) {
+    let n = s.seek.hits.len().to_i64()
+    if n == 0 { return }
+    // The first one is chosen without a word, so the first key already goes on from it.
+    let to = std.num.clamp(s.chosen_hit().to_i64() + by, 0, n - 1).to_u64()
+    s.seek.at = key_of(s.seek.hits[to])
+    let y = s.hit_top(to)
+    let high = high_of(s.seek.hits[to])
+    if y < s.seek.top || tall == 0.0 { s.seek.top = y } else if y + high > s.seek.top + tall { s.seek.top = y + high - tall }
+}
+
+/// A change of the picture opens as from there, with its other half in another project; an older one alone.
+priv fn State.show_hit(mut s: State, ix: u64, mut cmds: ui.Cmds<Msg>) {
+    if ix >= s.seek.hits.len() { return }
+    let h = s.seek.hits[ix].clone()
+    s.seek.at = key_of(h)
+    if !s.show(h.entry.sha) { s.open_parts([Part { entry: h.entry.clone(), name: h.name.clone(), path: h.path.clone() }]) }
+    s.take_keys(mut cmds)
+}
+
+/// A title with who and when, and below it the reason: nothing when the title or the person says it, the file or the branch, or the changed line.
+priv const TITLE_ROW: f32 = 44.0
+priv const REASON: f32 = 20.0
+priv const COUNT_ROW: f32 = 40.0
+
+priv fn reason_rows(w: repo.Reason) -> u64 {
+    match w {
+        .Title | .Person => 0
+        .Branch(_) | .File { .. } => 1
+        .Line { old, new, .. } => 1 + (if old != "" { 1 } else { 0 }) + (if new != "" { 1 } else { 0 })
+    }
+}
+
+priv fn high_of(h: repo.Hit) -> f32 { TITLE_ROW + reason_rows(h.why).to_f32() * REASON }
+
+/// Where a row begins.
+fn State.hit_top(s: State, ix: u64) -> f32 { let y = 0.0f32; for n in 0..std.num.min(ix, s.seek.hits.len()) { y += high_of(s.seek.hits[n]) }; y }
+
+/// The first row in sight.
+priv fn State.first_hit(s: State) -> u64 {
+    let y = 0.0f32
+    for ix in 0..s.seek.hits.len() { y += high_of(s.seek.hits[ix]); if y > s.seek.top { return ix } }
+    0
+}
+
+/// The bar. `number`: the chosen one among all that were found so far.
+fn seek_bar(mut v: ui.View<Msg>, c: State, wide: f32) needs { look.Theme } {
+    let n = c.seek.hits.len()
+    let number = if !c.seek.known { "" } else if n == 0 { "0 of 0" } else { "${repo.thousands(c.chosen_hit() + 1)} of ${repo.thousands(n)}${if c.seek.more { "+" } else { "" }}" }
+    v.col("find", ui.Box {}) { mut v => look.finder(mut v, c.finder_id(), "File, word, person or branch", c.seek.words, number, wide, |move p: look.Press| -> Msg { .Seek(.Press(move p)) }) }
+}
+
+/// What stands above the list: how many there are, how far back, and whether git still looks.
+priv fn State.sought_words(c: State) -> str {
+    let (_, reach) = REACHES[c.seek.reach]
+    let n = c.seek.hits.len()
+    if c.seek.words.trim().len < FEWEST { return "Changes of ${reach}" }
+    if !c.seek.known { return "Looking in ${reach} …" }
+    let found = if n == 0 { "No change of ${reach}" } else if c.seek.more { "The newest ${repo.count(n, "change")} of ${reach}" } else { "${repo.count(n, "change")} of ${reach}" }
+    if c.seek.lined { found } else { "${found}, still looking in the changed lines …" }
+}
+
+fn found_list(mut v: ui.View<Msg>, c: State, room: ui.Rect) needs { look.Theme } {
+    v.row("count", ui.Box { h: .Fixed(COUNT_ROW), align: .Center, gap: 12.0, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        look.brief(mut v, "t", c.sought_words(), ui.FACE_REGULAR, look.quiet())
+        if c.seek.words.trim().len >= FEWEST && c.seek.reach + 1 < REACHES.len { look.button(mut v, "further", "Look further back", false, .Seek(.Further)) }
+        if c.seek.wrong.len() > 0 { look.brief(mut v, "wrong", c.seek.wrong[0], ui.FACE_REGULAR, look.red()) }
+    }
+    let n = c.seek.hits.len()
+    let tall = std.num.max(room.h - COUNT_ROW, TITLE_ROW)
+    let high = c.hit_top(n)
+    let top = std.num.clamp(c.seek.top, 0.0, std.num.max(high - tall, 0.0))
+    let bar = look.Bar { name: "sought", far: top, high, tall }
+    if c.opened.len() == 0 {
+        // In a page the field has the keys, and these are none that it takes for itself.
+        for (key, by) in [(ui.KeyIn.Down, 1i64), (ui.KeyIn.Up, -1i64), (ui.KeyIn.PageDown, (tall / 64.0).to_i64()), (ui.KeyIn.PageUp, 0 - (tall / 64.0).to_i64())] { v.key(key, ui.Mods {}, .Seek(.Pick { by, tall })) }
+    }
+    v.row("list", ui.Box { h: .Fixed(tall), pad: ui.Insets { left: 24.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let chosen = c.chosen_hit()
+        let want = c.seek.words.trim().lower()
+        let from = 0u64
+        let y = 0.0f32
+        while from < n && y + high_of(c.seek.hits[from]) <= top { y += high_of(c.seek.hits[from]); from += 1 }
+        let to = from
+        let end = y
+        while to < n && end < top + tall { end += high_of(c.seek.hits[to]); to += 1 }
+        v.list("rows", ui.Box { h: .Fill }, ui.ListAt { first: from, end: to, anchor: from, top: y - top, sticky: .None, count: n }) { mut v =>
+            for ix in from..to { v.col_at("row", ix, ui.Box { h: .Fixed(high_of(c.seek.hits[ix])) }) { mut v => hit_row(mut v, c, ix, ix == chosen, want, room.w - 24.0 - 32.0) } }
+        }
+        look.edge(mut v, bar, c.hand, .Fixed(24.0))
+    }
+    v.on_input() { move e => if bar.turn(c.hand, e) is .Some((hand, to)) { .Send(.Scrolled { hand, go: if to is .Some(far) { Option<Msg>.Some(.Seek(.Scroll(far))) } else { .None } }) } else { .Pass } }
+}
+
+priv fn hit_row(mut v: ui.View<Msg>, c: State, ix: u64, chosen: bool, want: str, wide: f32) needs { look.Theme } {
+    let h = c.seek.hits[ix]
+    let style = v.style(ui.Style { bg: .Some(if chosen { look.active() } else { look.page() }), hover_bg: .Some(look.active()), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0) })
+    let room = wide - 24.0
+    v.col("hit", ui.Box { h: .Fixed(high_of(h) - 4.0), justify: .Center, style }) { mut v =>
+        v.on_click(.Seek(.Show(ix)))
+        v.row("a", ui.Box { h: .Fixed(24.0), align: .Center, gap: 12.0 }) { mut v =>
+            v.row("t", ui.Box { w: .Fill }) { mut v => with_mark(mut v, h.entry.title, want, room * 0.6, ui.Font.sized(look.MEDIUM, ui.FACE_REGULAR), look.ink()) }
+            if c.trees.len() > 1 { look.brief(mut v, "p", h.name, ui.FACE_MEDIUM, look.ink()) }
+            look.brief(mut v, "w", repo.names(h.entry.who), if h.why is .Person { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, look.soft())
+            look.brief(mut v, "d", when_of(h.entry.when, c.now), ui.FACE_REGULAR, look.quiet())
+        }
+        match h.why {
+            .Title | .Person => {}
+            .Branch(name) => reason(mut v, "why", "", "on the branch ${name}", want, room, false, look.yellow())
+            .File { path, old } => reason(mut v, "why", "", if old != "" { "${path}, before: ${old}" } else { path }, want, room, false, look.soft())
+            .Line { path, old, new } => {
+                reason(mut v, "why", "", path, "", room, false, look.quiet())
+                if old != "" { reason(mut v, "old", "−", old, want, room, true, look.red()) }
+                if new != "" { reason(mut v, "new", "+", new, want, room, true, look.green()) }
+            }
+        }
+    }
+}
+
+priv fn reason(mut v: ui.View<Msg>, key: str, sign: str, text: str, want: str, room: f32, code: bool, color: ui.Color) needs { look.Theme } {
+    v.row(key, ui.Box { h: .Fixed(REASON), align: .Center }) { mut v =>
+        let font = ui.Font.sized(look.SMALL, if code { ui.FACE_MONO } else { ui.FACE_REGULAR })
+        if sign != "" { v.row("s", ui.Box { w: .Fixed(16.0) }) { mut v => look.say_with(mut v, "t", sign, font, color) } }
+        with_mark(mut v, text, want, room - 16.0, font, if code { look.ink() } else { color })
+    }
+}
+
+/// How much stands before the words when a line is so long that they would not be seen.
+priv const LEAD: u64 = 24
+
+/// One line, with the words marked as on a page. A long one begins shortly before them.
+priv fn with_mark(mut v: ui.View<Msg>, whole: str, want: str, room: f32, font: ui.Font, color: ui.Color) needs { look.Theme } {
+    let text = whole.clone()
+    let at = words_at(text, want)
+    if at is .Some(from) && from > LEAD && v.measure_text(text[0..from + want.len], font) > room {
+        let cut = from - LEAD
+        while cut > 0 && !text.is_char_boundary(cut) { cut -= 1 }
+        text = "…${text[cut..text.len]}"
+        at = words_at(text, want)
+    }
+    v.stack("m", ui.Box { h: .Fixed(20.0) }) { mut v =>
+        if at is .Some(from) {
+            let x = v.measure_text(text[0..from], font)
+            let wide = v.measure_text(text[from..from + want.len], font)
+            if x + wide <= room { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 1.0, wide, 18.0), fill: look.excerpt_wash(.Yellow), radius: 2.0 }) }
+        }
+        v.row("r", ui.Box { h: .Fill, align: .Center }) { mut v => look.say_with(mut v, "t", look.cut_short(mut v, text, room, font), font, color) }
+    }
+}
+
+/// None where the small letters have another length than the capital ones: a place in one would be none in the other.
+priv fn words_at(text: str, want: str) -> Option<u64> {
+    let low = text.lower()
+    if want == "" || low.len != text.len { return .None }
+    let at = low.find(want) ?? return .None
+    if text.is_char_boundary(at) && text.is_char_boundary(at + want.len) { .Some(at) } else { .None }
+}

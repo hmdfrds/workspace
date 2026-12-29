@@ -361,6 +361,7 @@ One page, one click away. Nothing unfolds in the list itself.
 | Up, Down, Page up, Page down, Home, End | move over rows and over the lines that fold |
 | Enter, or a click | opens the change; on a line with `>` unfolds it, and folds it again |
 | Esc, or Left | from the change back to its row |
+| Ctrl+F | finds changes by file, word, person or branch ([find-in-changes.md](find-in-changes.md)) |
 | Ctrl+Enter | Ask, about the chosen row or the opened change. The same key gives a line or a task to the AI (`docs/design/today.md` and `tasks.md`, section 5) |
 | Ctrl+Alt+B, with the left Alt | hides the chat beside Changes, and shows it again |
 | Ctrl+C on a row | the link to the change |
