@@ -41,6 +41,24 @@ first of the lines with the most of the words.
 - When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
   fewer of them, the page opens and the caret goes nowhere.
 
+## Lines with a last word
+
+A line of a day that the AI was given is a result of its own (#126, `pkg/search/lines.blood`): its words, below them the day, on the right the last word
+and since when it holds. "Is that in develop already?" is answered in the list.
+
+```
+  export the orders                 in develop, 14 December
+  Friday 11 December
+```
+
+- **Two such lines of one day are two results.** The day itself stands there only when it says more: another of its lines, together with the title, has
+  all the words. That other line is the one it shows.
+- **All other lines are found by their page**, as ever.
+- **The date is that of the word, not of today.** Git is not asked again for a result: later changes to the same lines make old work look as if it had
+  never arrived. The program keeps both already (`State.fates` in `pkg/sent/sent.blood`).
+- A line that was made into several tasks has no word of its own; its tasks have theirs.
+- A line stays the chosen one when its word changes.
+
 ## What lies in front
 
 One order, from below: the page with the menu and the chat, the small window beside a sentence, Search. It is written once
@@ -65,5 +83,4 @@ place* (`go_on`), as before #521: it opens the page again and scrolls to the car
 
 ## Not in it
 
-The words of the chat and of diagrams, and more than one line of a page (#95). The last word and the
-date behind an old line, and two lines of the same day (#126).
+The words of the chat and of diagrams, and more than one line of a page that the AI was never given (#95).
