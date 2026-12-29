@@ -319,7 +319,7 @@ One page, one click away. Nothing unfolds in the list itself.
    - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
    **"Words on the screen"** (#204, 29 December 2026, `pkg/changes/screen.blood`) stands above it: up to three texts of the base language that were reworded, came or went, the old one above the new one, then "and 6 more". A click opens the line.
 
-   - It is compared key by key (`pkg/repo/screen.blood`), in English, for JSON and `.properties`. A text that only moved to another key is no change. When the old words still stand under another key, the line says so.
+   - It is compared key by key (`pkg/repo/screen.blood`), in English, for JSON and `.properties`. A text that only moved to another key is no change. When the old words still stand under another key, the line says so. A long pair begins shortly before the first word that is another one, for three rows can be the same on both sides.
    - It says what the texts are, never what the program does. Beside each one stands where it belongs ("widgets.home"), for a text of another page misled a reader once.
    - Why: in a [trial on twenty public changes](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/screen-texts) a reader was right in 13 with these words and in 7 with the title alone, and was misled once. Readers and judge were AI models.
 5. **The code** (#175, 29 December 2026). With 40 changed lines or fewer all of them stand there at once. With more: at most seven files, one line each, then "30 more files"; no code before a click. An opened change has half of the room beside the picture, for its code needs that.
@@ -490,9 +490,10 @@ The sentences about login, rights, proxy, Solr, Maven, harvesting, cookie, toolt
 - The method in "still calls GET /orders/old".
 - The search in checked-out files, for red.
 - `merge-tree` inside the project.
-- Rows for each author, stacked branches, "also in 9, 8", "in no branch any more", "taken back", "only the expected value changed", a second step of unfolding in the list, keys that jump into the chat.
+- Rows for each author, stacked branches, "also in 9, 8", "in no branch any more", "taken back", a second step of unfolding in the list, keys that jump into the chat.
 
 **Refused, or done in another way**
+- *Tell when an old test expects something else now* (#178). In a [trial on 560 changes](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/old-expectations) of 27 hits 7 mattered and 6 were false.
 - *Take all rows without a fact out of the list.* On nearly every working day there are seven or fewer (section 3), and "3 changes by 2 people" would hide what three titles say. They are folded from eight on, and the honest line stands above them either way.
 - *Mark a title as the AI's words.* Git cannot tell whether an AI or the person made the commit. Quotation marks are true in both cases.
 - *Take all own lines out of "Here".* One with a fact stays: the menu does not say that a line takes an endpoint away, and `today.md`, section 11, keeps such things off its rows.
