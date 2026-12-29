@@ -61,6 +61,23 @@ and since when it holds. "Is that in develop already?" is answered in the list.
 - A line that was made into several tasks has no word of its own; its tasks have theirs.
 - A line stays the chosen one when its word changes.
 
+## Words in a diagram
+
+A page is found by what stands in the diagrams that it shows (#95): the boxes, notes, columns and arrows, also of a diagram that lies in a box.
+
+```
+  Paying                                         Wiki
+  In a diagram: Ledger Service
+```
+
+- **The row says that it is a diagram**, and Enter opens the page at the line that shows it. When a line of the page has as many of the words, that line
+  is shown.
+- **Only what a person reads there.** An id, a colour or a place would match words that nobody sees.
+- **No result of its own.** A diagram is part of its page. One that no page shows is not found.
+- **A `#core` in a box is no tag.** Renaming a tag does not change diagrams, so the list of tags does not count them.
+
+Refused: *searching the text of the file.* It finds the page for every name of a box and every colour, and has no line to show.
+
 ## What lies in front
 
 One order, from below: the page with the menu and the chat, the small window beside a sentence, Search. It is written once
@@ -85,4 +102,4 @@ place* (`go_on`), as before #521: it opens the page again and scrolls to the car
 
 ## Not in it
 
-The words of the chat and of diagrams, and more than one line of a page that the AI was never given (#95).
+The words of the chat, and more than one line of a page that the AI was never given (#95).
