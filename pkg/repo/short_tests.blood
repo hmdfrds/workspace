@@ -1,0 +1,122 @@
+/// Which files of a change stand alone, and which share a line. The names and edits are those of public projects: DSpace, Artemis, ThingsBoard.
+namespace repo
+
+/// "+a|-b| c": the lines as git writes them, and "@" begins another place of the file.
+fn patch_lines(text: str) -> Vec<Line> { [Line { kind: match l[0..1] { "+" => .Added, "-" => .Removed, "@" => .Gap, _ => .Same }, text: l[1..l.len].clone() } for l in text.split("|")] }
+
+/// Files with these names and lines, put in order.
+fn folded_from(all: Vec<(str, str)>, named: Vec<str> = []) -> (Short, Vec<File>) {
+    let files: Vec<File> = []
+    let texts: Vec<Text> = []
+    for (path, text) in all {
+        let lines = patch_lines(text)
+        files.push(File { path: path.clone(), group: Group.of(path), plus: [l.wide for l in lines if l.kind == LineKind.Added].len(), minus: [l.wide for l in lines if l.kind == LineKind.Removed].len() })
+        texts.push(Text { path: path.clone(), lines })
+    }
+    (shorten(files, texts, named), files)
+}
+
+fn paths_at(files: Vec<File>, some: Vec<u64>) -> str { std.text.join([files[ix].path.clone() for ix in some], " ") }
+
+/// "Tests: a b | Imports: c".
+fn folds_said(s: Short, files: Vec<File>) -> str {
+    std.text.join(["${match f.why { .Same => "${f.old} -> ${f.new}", .Imports => "Imports", .Translations => "Translations", .Tests => "Tests", .Made => "Made", .Lock => "Lock" }}: ${paths_at(files, f.files)}" for f in s.folds], " | ")
+}
+
+test "API, database and security come first, then the other code, and each file is in one place" {
+    let (s, files) = folded_from([
+        ("a/Order.java", "+int total;|-int sum;|-int rest;")
+        ("a/OrderResource.java", "+@GetMapping(\"/orders\")")
+        ("b/Moved.java", " same")
+        ("db/migration/V3__total.sql", "+ALTER TABLE orders ADD total INT")
+        ("b/Proof.java", "+int x;")
+        ("a/OrderTest.java", "+int y;")
+        ("package-lock.json", "+1")
+        ("dist/app.js", "+1")
+        ("i18n/de.json", "+1")
+        ("i18n/en.json", "+2")
+    ], ["b/Proof.java"])
+    std.test.assert_eq_str("alone", paths_at(files, s.files), "a/OrderResource.java db/migration/V3__total.sql b/Proof.java a/Order.java i18n/en.json b/Moved.java")
+    std.test.assert_eq_str("folded", folds_said(s, files), "Tests: a/OrderTest.java | Translations: i18n/de.json | Made: dist/app.js | Lock: package-lock.json")
+    assert s.lines == 7
+    let count = s.files.len()
+    for f in s.folds { count += f.files.len() }
+    assert count == files.len()
+}
+
+test "an address in a comment puts no file in front" {
+    let (s, files) = folded_from([("A.java", "+int a;"), ("B.java", "+// @GetMapping is old"), ("C.ts", "+@PreAuthorize"), ("D.java", "+@PreAuthorize(\"x\")")])
+    std.test.assert_eq_str("alone", paths_at(files, s.files), "D.java A.java B.java C.ts")
+}
+
+test "the same edit in three files stands once, with its imports, and in two it does not" {
+    let edit = "-import org.a.Old;|+import org.a.New;|@| x|-    try (Context c = obtainContext()) {|+    try (Context c = obtainReadOnlyContext()) {"
+    let (s, files) = folded_from([("A.java", edit.clone()), ("B.java", edit.clone()), ("C.java", "-return obtainContext();|+return obtainReadOnlyContext();"), ("D.java", "-obtainContext();|+obtainReadOnlyContext();|+more();")])
+    std.test.assert_eq_str("folded", folds_said(s, files), "obtainContext -> obtainReadOnlyContext: A.java B.java C.java")
+    std.test.assert_eq_str("alone", paths_at(files, s.files), "D.java")
+    let (two, all) = folded_from([("A.java", edit.clone()), ("B.java", edit.clone())])
+    assert two.folds.len() == 0 && paths_at(all, two.files) == "A.java B.java" && two.lines == 8
+}
+
+test "an edit of a plain value is only the same with the same words around it" {
+    let (other, _) = folded_from([("a.json", "-\"a\": false|+\"a\": true"), ("b.json", "-\"b\": false|+\"b\": true"), ("c.json", "-\"c\": false|+\"c\": true")])
+    assert other.folds.len() == 0
+    let same = "-  uses: actions/checkout@v6|+  uses: actions/checkout@v7"
+    let (s, files) = folded_from([("a.yml", same.clone()), ("b.yml", same.clone()), ("c.yml", "${same}|@|${same}")])
+    std.test.assert_eq_str("folded", folds_said(s, files), "uses: actions/checkout@v6 -> uses: actions/checkout@v7: a.yml b.yml c.yml")
+    // Beside it something else is changed as well.
+    let (more, _) = folded_from([("a.yml", same.clone()), ("b.yml", same.clone()), ("c.yml", "${same}|@|-on: push|+on: pull_request")])
+    assert more.folds.len() == 0
+}
+
+test "whole words are told apart, also at the edges of a line" {
+    for (old, new, want) in [
+        ("findOrder(id)", "findOrders(id)", "findOrder -> findOrders"), ("a.getName()", "a.getNameOrNull()", "getName -> getNameOrNull"), ("x", "x", " -> ")
+        ("Straße", "Strasse", "Straße -> Strasse"), ("HashMap<A>", "Map<A>", "HashMap -> Map"), ("aa", "aaa", "aa -> aaa")
+    ] {
+        let (a, b) = apart_in(old, new)
+        std.test.assert_eq_str(old, "${a} -> ${b}", want)
+    }
+}
+
+test "only imports: over several lines, and cut off at the edge of what is shown" {
+    for (text, want) in [
+        ("-import { a } from 'a';|+import { b } from 'b';", true)
+        (" import {|   A,|+  B,| } from 'x';", true)
+        ("@|   A,|+  B as C,|   D| } from 'x';", false)
+        ("@|   A,|+  B as C,|   D,| } from 'x';", true)
+        ("+import static org.junit.Assert.assertTrue;|+", true)
+        ("+from os import path", true)
+        ("+  B,| ]", false)
+        (" import {|   A,| } from 'x';|+  run(),", false)
+        ("+import a;|@|+run();", false)
+        ("+", false)
+    ] { std.test.assert_eq_str(text, "${only_imports(patch_lines(text))}", "${want}") }
+    // A new file stands there, whatever is in it.
+    for (what, want) in [(Happened.New, 0u64), (Happened.Changed, 1)] {
+        let files: Vec<File> = [File { path: "a.ts", what, plus: 1 }]
+        let texts: Vec<Text> = [Text { path: "a.ts", lines: patch_lines("+import 'b';") }]
+        assert shorten(files, texts, []).folds.len() == want
+    }
+}
+
+test "translations are told by their names, and English is none" {
+    for path in ["src/assets/i18n/ja.json5", "i18n/de/error.json", "i18n/messages_de.properties", "messages_fr.properties", "assets/locale/locale.constant-pt_BR.json", "i18n/zh-TW.json5", "i18n/sr-lat.json5", "po/locale/nl.po"] { assert is_translation(path) }
+    for path in ["src/assets/i18n/en.json5", "i18n/en/error.json", "messages.properties", "messages_en.properties", "locale.constant-en_US.json", "src/de/app.ts", "application-dev.yml", "lang/index.ts", "i18n/de.md", "app/id.ts"] { assert !is_translation(path) }
+}
+
+test "new tests with a sentence for a name are told, and the others counted" {
+    let (s, _) = folded_from([
+        ("a.spec.ts", "+  it('should hide the total of an empty order', () => {|-  it('should show the old total again', () => {|+  it('should show the old total again', async () => {|+  it('works', () => {")
+        ("OrderTest.java", "+    @Test|+    @Disabled|+    void rejectsAnOrderWithoutLines() {|+    }|+    void helperThatIsNoTestAtAll() {|@| @Test|+  public void testGetAll() {|@|+  @Test|+  void test_total_of_HTTPCodes_isKept() {")
+        ("Order.java", "+@Test|+void isNoTestBecauseOfItsFile() {")
+    ])
+    std.test.assert_eq_str("says", std.text.join([x.1.clone() for x in s.says], " | "), "should hide the total of an empty order | rejects an order without lines | total of HTTP codes is kept")
+    assert s.says[1].0 == 1 && s.others == 2
+}
+
+test "without its lines a change is sorted by names alone" {
+    let files: Vec<File> = [File { path: "a.ts", plus: 900 }, File { path: "a.spec.ts", plus: 9, group: .Test }, File { path: "db/migration/V1__a.sql", plus: 3 }]
+    let s = shorten(files, [], [])
+    assert s.files == [2, 0] && s.lines == 903 && s.folds.len() == 1 && s.says.len() == 0
+}

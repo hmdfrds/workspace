@@ -137,7 +137,15 @@ The place for these words is always kept free, so nothing moves.
     + ALTER TABLE draft ADD COLUMN keep_until date
 
   > 3 commits
-  > 14 files
+  v 14 files                                                 +212  -40
+  > V42__draft_age.sql     src/main/resources/db/migration     +1
+  > DraftResource.java     src/main/java/shop/web              +9   -2
+    ... at most seven, then "30 more files"
+  > In 10 files  obtainContext -> obtainReadOnlyContext        +10  -10
+  > Tests  2 files, 12 new                                     +96
+      rejects an order without lines
+      and 6 more
+  > Translations  25 files                                     +50
 ```
 
 ### 2.8 An opened change that belongs to a line of yours
@@ -309,7 +317,14 @@ One page, one click away. Nothing unfolds in the list itself.
    - It goes by names (`pkg/repo/fields.blood`, `pkg/calls/fields.blood`). `OrderDTO`, `OrderResponse` and `IOrder` are one thing. In doubt nothing is said: when the field moved into a class above, when another type for the same thing has it, when `@JsonIgnore` hid it anyway, or when the type of the UI has less than half of the other fields. When both sides were changed together nothing is said either.
    - It is no "Must read": 13 of the 139 found in Artemis and ThingsBoard are still in the UI today, so nobody was hurt by them. In 126 (91 %) the people took the field out of the UI too, 18 times only later.
    - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
-5. "3 commits" and "14 files", both folded. A file opens to its lines, as now. Since 2026-12-27 (#185) each commit is a row with who made it and when, and a click opens that one alone, with its files; Esc leads back to the row. Seven stand there; the rest, and those that are only called "wip" or "fix", wait behind "and 3 more commits". What is not committed on the branch has the first row. A merge that only brought the branch up to date has none.
+5. **The code** (#175, 29 December 2026). With 40 changed lines or fewer all of them stand there at once. With more: at most seven files, one line each, then "30 more files"; no code before a click. An opened change has half of the room beside the picture, for its code needs that.
+   - The order is: API, database and security, then the other code. What a rule or a word of the rules of "Must read" names comes first.
+   - One line stands for all files of a kind that says little: tests, translations (English stays, for that is what the program says), only imports, generated files, lock files. They do not count as lines.
+   - The same edit in three files or more stands once: "In 10 files: obtainContext -> obtainReadOnlyContext". An edit of a plain value, "0" to "1", is only the same when the whole lines are.
+   - New tests whose name is a sentence of four words or more show it, three of them and then "and 9 more". The others are only counted.
+   - Nothing is left out: every file is in exactly one place (`pkg/repo/short.blood`).
+
+   "3 commits" stay folded. Since 2026-12-27 (#185) each commit is a row with who made it and when, and a click opens that one alone, with its files; Esc leads back to the row. Seven stand there; the rest, and those that are only called "wip" or "fix", wait behind "and 3 more commits". What is not committed on the branch has the first row. A merge that only brought the branch up to date has none.
 
    ![The commits of a branch, and one of them opened](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/app-commits-of-a-change-2026-12-27.png?raw=true)
 6. **Tests** (step 3), only for a line of yours, whose commands the program knows: "12 tests passed, npm test, 10:52", only when nothing changed after it. Else "No test seen since the last change". The chat has this comparison already: "Files changed after that" (`pkg/chat/said.blood:196`).
