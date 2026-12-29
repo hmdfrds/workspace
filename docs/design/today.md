@@ -77,7 +77,9 @@ A box is a [task](tasks.md). **Make a page** gives it room for details. For a re
 
 ### A line from here
 
-**Ctrl+Shift+N** opens one line over the current place. **Enter** adds it to Today. **Esc** cancels. Both return the keys, selection and scroll to the place below. A second press keeps your words. Finish a drag first. In Agents the terminal keeps the shortcut.
+When Workspace has the keyboard, **Ctrl+Shift+N** opens one line over the current place. In Agents the terminal keeps the shortcut. Other programs keep their keys too. In the [Windows trial](https://github.com/hmdfrds/workspace-evidence/blob/985aa86284d381eb2706e77b56a51fe9fba584d8/docs/design/trials/127-global-key/foreground.md) the first letter could end up in the other program.
+
+**Enter** adds the line to Today. **Esc** cancels. Both return the keys, selection and scroll to the place below. A second press keeps your words. Finish a drag first.
 
 The line shows a link to the open task, wiki page, place on the map or single commit. Click **×** or press **Tab** and **Enter** to remove it. Without a clear destination the line has no link. No selected words are copied. A link such as `[shop/ship.ts](../Map/shop/ship.ts#map)` returns straight to the file. Only the exact `#map` without a proof title does that.
 
