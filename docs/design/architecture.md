@@ -111,6 +111,23 @@ processor draws, and it has other numbers:
 
 The memory grew by 59 MB with Blood 0.0.25 (#556): 50 of them are a second store of letters for ClearType, which makes them sharper. Measured with `BLOOD_UI_CLEARTYPE=0`.
 
+## Where the window stands
+
+The window opens where it was closed, maximised when it was (#421).
+
+```mermaid
+flowchart LR
+  A["it loses the front, or ends"] --> B["`window` in settings.json,<br/>when it is another place"] --> C["next start: put there<br/>before the first picture"]
+```
+
+- **Windows keeps the count** (`GetWindowPlacement`, `SetWindowPlacement`; `pkg/desktop/stand.blood`). A maximised window knows where it goes back to, and
+  one whose screen is gone is brought to a screen that is there.
+- **Nobody sees it move**: Blood shows its window only with the first picture, and that is drawn in the right size at once.
+- **Folded away or with F11 over the whole screen is no place.** The one before stays.
+- **It is put there twice.** On the way to a screen with another scaling Windows lets a window grow by the difference, though the place says already how
+  large it is there. The second time it stays as it is told. Not tried on two screens yet.
+- `app/quiet.ps1` gives the built program a place, makes its window large, closes it and reads what was kept, for every pull request.
+
 ## What a new page costs
 
 Counted on 29 December 2026 with a page made for it and thrown away (a number and a button): its own folder, and 20 lines in five files of the program:
