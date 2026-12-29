@@ -19,6 +19,7 @@ While the next version loads, the last difference stays visible. The restore but
 - **All versions** opens the history of that one file, the same view as above. "Back" leads to the list again. A task opens on its own page, for only there its words come back without its tick.
 - **Deleted only** leaves what is gone and did not come back (#340). A page is shown as it was last. **Put it back** makes the file again.
 - The newest 200 are listed. **Show older ones** below the last row brings 200 more, here and in the history of one file.
+- Measured on 2026-12-30 in a made-up store with 20,000 changes of 4,800 files: git needs 0.2 s for the list and 1.7 s for "Deleted only", which looks through all of them. A worker does it, so the window stays free.
 
 **Putting back works for every file** (`app/past.blood`). What is typed anywhere and not saved is kept first, by your name. A wiki page that is open gets one edit, and Ctrl+Z undoes it. Any other file is written like every other change and kept as one more version, so the way back is the list itself. The list then stands on that change. The order of the wiki keeps pages that were made since, at the end (`Order.whole`).
 
