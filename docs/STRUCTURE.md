@@ -32,6 +32,7 @@ pkg/
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
+  addresses/    where a link leads, and how it is written: below all of them
   door/         the local pipe, request format and outcomes shared by the window and ws.exe
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer

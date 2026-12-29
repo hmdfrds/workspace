@@ -1,6 +1,5 @@
-/// Where an address leads. A link in a page, a result of Search and a place that the AI names all mean the same thing: a
-/// path from the folder of the workspace, or a web address. Behind `#` stands a place on that page, a heading or a box of a board
-/// (docs/design/wiki.md, section 4, "The light").
+/// What opens for an address. A link in a page, a result of Search and a place that the AI names are all an `addresses.Address` by the time they come here,
+/// and each kind of it has its line in `State.follow`. Its place is a heading of the page or a box of a board (docs/design/wiki.md, section 4, "The light").
 ///
 /// A place goes from asked for to found, or to not there. In between its page may still have to be opened, and its boards read, so it is looked for
 /// again in every turn (`State.arrive`), for a moment. Tests: window_tests.blood, spots_tests.blood.
@@ -16,30 +15,45 @@ struct Spot { page: str, name: str, board: str = "", line: str = "", nth: u64 = 
 priv const PATIENCE_MS: u64 = 3_000
 
 /// Opens what an address means. `beside`: the keys stay where the person writes.
-fn State.follow(mut s: State, address: str, mut cmds: ui.Cmds<Msg>, beside: bool = false) {
+fn State.follow(mut s: State, address: addresses.Address, mut cmds: ui.Cmds<Msg>, beside: bool = false) {
     s.note = ""
     s.click = .None
-    if markdown.asked_by(address) is .Some(words) { s.write_to_ai(words, mut cmds); return }
-    if markdown.done_by(address) is .Some(words) { s.press_script(words); return }
-    if address.starts_with(markdown.REAL) { s.follow_real(address[markdown.REAL.len..address.len].clone(), mut cmds, beside); return }
-    if address.starts_with("Map/") && markdown.map_jump(address) { s.follow_code(address[0..address.len - "#map".len].clone(), beside, mut cmds); return }
-    if !address.starts_with("http") && address.contains("#") { let (path, name) = markdown.page_and_place(address); s.follow_to(path, name, mut cmds, beside); return }
-    if address.starts_with("https://") || address.starts_with("http://") { s.jobs.push(.Open { what: address.clone() }); return }
-    if s.to_board(address, "", mut cmds, beside) { return }
-    // A picture is shown large by the program that the computer has for it.
-    if markdown.is_picture(address) { s.jobs.push(.Open { what: "${s.folder}/${address}" }); return }
-    let name = address[std.num.min((std.text.find(address, "/") ?? 0) + 1, address.len)..address.len].clone()
-    if address.starts_with("Wiki/") && address.ends_with(".md") && s.has_page(address) { s.jump(.Wiki, mut cmds); cmds.send(.Wiki(.Open { path: name, beside })); return }
-    if address.starts_with("Tasks/") && s.has_page(address) { s.jump(.Tasks, mut cmds); cmds.send(.Tasks(.Open { file: name, beside })); return }
-    if asks_first(address) { s.follow_code(address, beside, mut cmds); return }
-    if address.starts_with("Today/") && name.ends_with(".md") {
-        let day = try { std.time.parse_date(name[0..name.len - 3])? } catch { std.Malformed { .. } => { s.note = "There is no page ${address}."; return } }
-        s.jump(.Today, mut cmds)
-        cmds.send(.Today(.Open { day, beside }))
-        return
+    match address {
+        .Ask { words } => s.write_to_ai(words, mut cmds)
+        .Do { words } => s.press_script(words)
+        .Web { url } => s.jobs.push(.Open { what: url.clone() })
+        .Outside { path } => s.follow_real(path, mut cmds, beside)
+        .Code { .. } | .Change { .. } => s.follow_code(address, beside, mut cmds)
+        .Page { area, name, place } => if place == "" { s.follow_page(area, name, mut cmds, beside) } else { s.come(address.path(), Spot { page: address.path(), name: place.clone() }, mut cmds, beside) }
+        .Here { place } => {
+            let page = s.address_here()
+            if page == "" { s.note = missing(place); return }
+            s.come(page, Spot { page: page.clone(), name: place.clone() }, mut cmds, beside)
+        }
+        .File { path, place } => {
+            if s.to_board(path, place, mut cmds, beside) { return }
+            // A picture is shown large by the program that the computer has for it.
+            if markdown.is_picture(path) { s.jobs.push(.Open { what: "${s.folder}/${path}" }) } else { s.note = no_page(path) }
+        }
+        .Nowhere => s.note = OUTSIDE
     }
-    s.note = if address == "" { OUTSIDE } else { "There is no page ${address} in this workspace." }
 }
+
+/// A page that the program does not know yet is looked for on the disk (clicked.blood).
+priv fn State.follow_page(mut s: State, area: addresses.Area, name: str, mut cmds: ui.Cmds<Msg>, beside: bool) {
+    let page = addresses.Address.Page { area, name: name.clone(), place: "" }
+    match area {
+        .Today => {
+            let day = try { std.time.parse_date(name[0..name.len - ".md".len])? } catch { std.Malformed { .. } => { s.note = no_page(page.path()); return } }
+            s.jump(.Today, mut cmds)
+            cmds.send(.Today(.Open { day, beside }))
+        }
+        .Tasks => if s.has_page(page) { s.jump(.Tasks, mut cmds); cmds.send(.Tasks(.Open { file: name.clone(), beside })) } else { s.follow_code(page, beside, mut cmds) }
+        .Wiki => if s.has_page(page) { s.jump(.Wiki, mut cmds); cmds.send(.Wiki(.Open { path: name.clone(), beside })) } else { s.follow_code(page, beside, mut cmds) }
+    }
+}
+
+fn no_page(path: str) -> str { "There is no page ${path} in this workspace." }
 
 priv const OUTSIDE: str = "This link leads out of the workspace."
 
@@ -59,18 +73,18 @@ fn deepest_of(folders: Vec<str>, path: str) -> Option<(u64, str)> {
 /// The real path of a file, as an AI writes it in place of its address on the map (#275): "/home/ana/work/shop/a.py", "C:/work/shop/a.py", or from the folder of the
 /// workspace "../work/shop/a.py". It opens on the map when one of the projects has it, and nothing else happens with it: no file is opened. A worktree is not on the
 /// map, so its file is shown in the project that it belongs to.
-priv fn State.follow_real(mut s: State, address: str, mut cmds: ui.Cmds<Msg>, beside: bool) {
-    let path = address[0..address.find("#") ?? address.len].clone()
+priv fn State.follow_real(mut s: State, written: str, mut cmds: ui.Cmds<Msg>, beside: bool) {
+    let path = written.clone()
     if path.starts_with("../") {
         let (up, rest) = (s.folder.clone(), path)
         while rest.starts_with("../") { up = files.folder_of(up); rest = rest[3..rest.len].clone() }
         path = "${up}/${rest}"
     }
     let to = place_by_path(s.changes.facts.found, path)
-    if to is .Some(place) && s.map.shows(place) { s.follow_code("Map/${place}", beside, mut cmds); return }
+    if to is .Some(place) && s.map.shows(place) { s.follow_code(.Code { path: place.clone(), place: "" }, beside, mut cmds); return }
     // A project below one of the folders can have come a moment ago.
     if to is .None && deepest_of(s.settings.folders, path) is .None { s.note = OUTSIDE; return }
-    s.follow_code("${markdown.REAL}${path}", beside, mut cmds)
+    s.follow_code(.Outside { path }, beside, mut cmds)
 }
 
 /// What the map calls a file by its real path, among these projects.
@@ -79,7 +93,7 @@ fn place_by_path(found: Vec<repo.Found>, path: str) -> Option<str> {
     for f in found { for p in f.projects { all.push(p.clone()) } }
     let .Some((at, rest)) = deepest_of([p.path.clone() for p in all], path) else { return .None }
     let main = all.find_index(|o| o.first && o.store == all[at].store) ?? at
-    .Some(markdown.encoded("${all[main].name}/${rest}"))
+    .Some("${all[main].name}/${rest}")
 }
 
 /// A button on a page (editor/live.blood). Its words stand in the field of the chat, below what is there already, and the person sends them: so what a
@@ -93,9 +107,6 @@ priv fn State.write_to_ai(mut s: State, words: str, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(s.chat.field_id())
 }
 
-/// "shop/src/login" of "Map/shop/src/login#L7".
-fn place_in(address: str) -> str { card.bare(address[std.num.min("Map/".len, address.len)..address.find("#") ?? address.len]) }
-
 /// The pages of the wiki that are about a place in the code, without `but`.
 fn State.pages_about(s: State, path: str, but: str = "") -> Vec<card.About> {
     let pages: Vec<card.About> = []
@@ -106,9 +117,10 @@ fn State.pages_about(s: State, path: str, but: str = "") -> Vec<card.About> {
     pages
 }
 
-/// A click on a place in the code shows what is known of it beside the words, and the page stays (#311). `chat`: the words stand in the chat.
-fn State.show_place(mut s: State, address: str, at: ui.Rect, chat: bool, mut cmds: ui.Cmds<Msg>) {
-    let path = place_in(address)
+/// A click on a place in the code shows what is known of it beside the words, and the page stays (#311). `place`: by its path, "Map/shop/src". `chat`: the words stand in the chat.
+fn State.show_place(mut s: State, place: str, at: ui.Rect, chat: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Code { path: written, .. } = addresses.at_path(place) else { return }
+    let path = card.bare(written)
     // The page that somebody stands on is no news to them.
     s.card.show(path, s.today.now, s.pages_about(path, s.address_here()))
     s.lend_keys(chat)
@@ -125,32 +137,25 @@ fn State.card_text(s: State) -> aside.Given {
 /// A link of the card's head: to the Map, or into the chat, where the place waits for the question about it.
 fn State.card_out(mut s: State, name: str, chat: bool, mut cmds: ui.Cmds<Msg>) {
     let path = if s.card.open is .Some(o) { o.path.clone() } else { return }
-    if "own:${name}" == card.MAP { s.follow("Map/${path}", mut cmds); return }
+    if "own:${name}" == card.MAP { s.follow(.Code { path, place: "" }, mut cmds); return }
     if "own:${name}" != card.ASK { return }
     s.focus = false
-    s.chat.paste("[${std.path.file_name(path) ?? path}](${markdown.way("", "Map/${path}")}) ")
+    s.chat.paste("[${std.path.file_name(path) ?? path}](${addresses.way("", "Map/${path}")}) ")
     cmds.focus(s.chat.field_id())
 }
 
-/// Opens the page `path`, unless it is there already, and looks for the place `name` on it. For a board that is the page that shows it (boards.blood).
-priv fn State.follow_to(mut s: State, path: str, name: str, mut cmds: ui.Cmds<Msg>, beside: bool) {
-    if s.to_board(path, name, mut cmds, beside) { return }
-    if path != "" && !path.starts_with("Wiki/") && !path.starts_with("Today/") && !path.starts_with("Tasks/") || name == "" { s.follow(path, mut cmds, beside); return }
-    let page = if path == "" { s.address_here() } else { path }
-    if page == "" { s.note = missing(name); return }
-    s.come(page, Spot { page: page.clone(), name: name.clone() }, mut cmds, beside)
-}
-
+/// Opens the page with this path, unless it is there already, and looks for the place on it.
 fn State.come(mut s: State, page: str, move spot: Spot, mut cmds: ui.Cmds<Msg>, beside: bool) {
     // `State.show` forgets the last place, so this one is said after it.
-    if page == s.address_here() { s.remember(); s.uncover() } else { s.follow(page, mut cmds, beside) }
+    if page == s.address_here() { s.remember(); s.uncover() } else { s.follow(addresses.at_path(page), mut cmds, beside) }
     // A page that is still looked for: its place comes with it.
     if s.click is .Some(c) { s.click = .Some(Click { spot: .Some(move spot), ..c.clone() }) } else { s.spot = .Some(move spot) }
 }
 
 /// Opens a page with the caret in the line that says exactly this: a result of Search. `nth`: so many lines above it say the same. A place that is no page has no line to go to.
-fn State.open_at(mut s: State, address: str, line: str, mut cmds: ui.Cmds<Msg>, nth: u64 = 0) {
-    if line != "" && (address.starts_with("Today/") || address.starts_with("Tasks/") || address.starts_with("Wiki/")) { s.come(address, Spot { page: address.clone(), name: "", line: line.clone(), nth }, mut cmds, false) } else { s.follow(address, mut cmds) }
+fn State.open_at(mut s: State, path: str, line: str, mut cmds: ui.Cmds<Msg>, nth: u64 = 0) {
+    let to = addresses.at_path(path)
+    if line != "" && to is .Page { .. } { s.come(path, Spot { page: path.clone(), name: "", line: line.clone(), nth }, mut cmds, false) } else { s.follow(to, mut cmds) }
 }
 
 fn missing(name: str) -> str { "There is no \"${name}\" on this page." }
