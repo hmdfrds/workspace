@@ -15,11 +15,9 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 | **show** | brings an address on the screen, with a way back | mark something as seen or done |
 | **change** | does something, and says whether it is so now | say "done" when it is not so, show a page, take the keys |
 
-- **A change names its thing and how it shall be afterwards**: `Tick Tasks/20261224-163012.md`, never "turn the third one round". So whoever says it twice undoes nothing.
-  When the person changed it back in between, the same word is refused until `tasks` was asked: whoever says it again may only have lost the first answer (#639).
-  The window remembers this only while it is open.
+- **A change names its target, its version and the desired result.** For a task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
-- **The disk comes first.** What did not get into the file is not so on the screen either, and nothing waits to be saved. The answer is the one of the disk. Whoever got no answer says the same again and hears "already".
+- **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
 
@@ -68,10 +66,13 @@ sequenceDiagram
     participant T as ws.exe (terminal, AI)
     participant W as the open window
     participant D as the files
-    T->>W: tasks tick Tasks/20261224-163012.md
+    T->>W: tasks inspect Tasks/20261224-163012.md
+    W->>D: Read this task and its deleted copy
+    W-->>T: Open, with a version
+    T->>W: tasks tick Tasks/20261224-163012.md VERSION
     Note over W: looks at the door at each turn, ten times a second at rest
-    W->>D: between two pictures
-    D-->>W: written
+    W->>D: Recheck version and save between two pictures
+    D-->>W: Read back the result
     W-->>T: Done, with a short explanation
 ```
 
@@ -79,7 +80,8 @@ sequenceDiagram
 |---|---|
 | `ws tasks`, `ws tasks due` | the open tasks, each with its address. A missing file or day makes the answer partial |
 | `ws tasks from Today/2026-12-24.md "Order two trays"` | Add one [linked task](tasks.md#7-what-the-ai-is-told), give its existing address or explain why it could not be added |
-| `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
+| `ws tasks inspect ADDRESS` | State, short title and a version. A deleted task keeps its original address. |
+| `ws tasks tick ADDRESS VERSION`, `untick`, `delete`, `undo` | The requested result, a refusal with its reason or an uncertain outcome. A list gives no permission to change a task. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
