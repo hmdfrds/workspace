@@ -172,6 +172,41 @@ The runner draws with the processor. [Three runs before and three with the check
 
 The memory grew by 59 MB with Blood 0.0.25 (#556): 50 of them are a second store of letters for ClearType, which makes them sharper. Measured with `BLOOD_UI_CLEARTYPE=0`.
 
+## How quick it is
+
+Three limits (#20): one can write within a second after the start, also with 1,000 tasks, and in a page of 10,000 lines without a delay.
+
+```mermaid
+flowchart LR
+  A[a key, or a picture] --> B["break all lines anew,<br/>keep only the rows"] --> C["cut the 40 lines that are<br/>drawn into their pieces"]
+```
+
+- **A page is laid out anew for each key and each picture.** So nothing on the screen can be out of date. A memory of the layout beside the page was refused: it is wrong as soon as one of the things it depends on is forgotten, and there are eight (#609).
+- **A sheet keeps rows, and no pieces.** What is bold, a link or code in a line is cut again when it is drawn, by the function that broke the line (`Sheet.pieces`). To keep 110,000 pieces took longer than to cut them.
+- **What is only read is borrowed.** `std.Map.lookup` gives a copy, `get_view` does not. Today copied the whole page about ten times for each picture.
+
+The built program in a real window on the same PC, 30 December 2026. All the work of one letter, of which it stands on the screen after about half:
+
+| Lines on the page | before | now |
+|---|---|---|
+| 1,000 | 9.9 ms | 4.9 ms |
+| 2,000 | 16.1 ms | 7.3 ms |
+| 5,000 | 40.9 ms | 14.8 ms |
+| 10,000 | 75 to 86 ms | 27.6 ms |
+
+A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, and 0.3 s of that is the wait before a page is saved.
+
+**On every pull request**, `app/quick.ps1` starts the built program three times and types into it:
+
+| | Limit | Before #720 | With #720 |
+|---|---|---|---|
+| start until a letter is in the file | 2 s | 0.19 to 0.73 s | 0.21 to 0.71 s |
+| what 10,000 lines add to the work of a letter | 75 ms | **101 to 110 ms** | 39 to 50 ms |
+
+That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. So only the thread of the window is measured, and each letter has half a second. With ten letters in a second the old program left pictures out and looked as cheap as the new one.
+
+Not measured: a slower laptop, and a screen with more than 60 pictures a second.
+
 ## When files do not answer
 
 The files of a Linux come to Windows through a small server in that Linux. When it stops, a call ends only after 10 s, and when nothing was asked for 12 s or longer it never ends (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). A look at a project reads hundreds of files one after the other. So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
