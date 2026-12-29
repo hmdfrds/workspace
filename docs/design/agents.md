@@ -425,7 +425,7 @@ Tests that must fail when the code is wrong: a helper's question belongs to its 
 - **A session for one line of the page.** Ctrl+Enter gives it to the chat, as now. Wanted later, it is one more way to send, not another list.
 - **The folder or project behind a title.** Many sessions start in the folder above all projects, and then it says nothing. opencode's tabs at the side show it.
 - **The chat that forgets when it is long.** Not solved. Large work in its own session keeps the chat shorter [guess].
-- **Cards after a restart.** Changes has what they showed.
+- **Older cards after a restart.** Changes has what they showed. The card of the last message comes back (issue #109).
 - **Boards, a list of all sessions, search in them, stop all, limits, costs.** opencode has its own list (`keybind.ts:111`), and nobody asked.
 - **Passwords as dots in the person's own sessions.** They are typed in opencode, not here.
 
