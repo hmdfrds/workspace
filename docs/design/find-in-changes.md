@@ -32,12 +32,12 @@
 
 ## How it works
 
-Git is asked, and nothing is kept: no index that could be behind. In ThingsBoard (14,263 files, 30,826 commits), 2026-12-29:
+Git is asked, and nothing is kept: no index that could be behind. In ThingsBoard (14,263 files, 30,826 commits), "timeout", git and the reading of its answer together, 2026-12-29:
 
 | | 90 days, 2,095 commits | 12 months, 4,840 commits |
 |---|---|---|
-| titles, people, names of files (`git log --name-status`) | 0.26 s | 0.9 s |
-| changed lines (`git log -G`) | 7.5 s | 12.3 s |
+| titles, people, names of files (`git log --name-status`) | 6 changes, 0.3 s | 21 changes, 0.9 s |
+| changed lines (`git log -G`) | 181 changes, 5.8 s | 252 changes, 9 s: here it stops after 64 MB and says so |
 
 So these are two questions (`pkg/git/sought.blood`). The first is asked with the first letters, and the second one after a pause of 0.4 s; what it finds comes between the others, and what one reads stays where it is. Of each kind one is under way at a time, and typing never waits. The slow one runs where no click waits for it (`Queue.Outside`).
 
@@ -53,4 +53,4 @@ GitLens searches commits by message, author, file or change, with a sign before 
 
 - *A second place for it in Search.* Search has one line that leads here, so there is one list and not two.
 - *Marking the places in the picture.* What is older than 90 days has no place there, and between 70 others the few that matter are not seen.
-- *An index.* It would make the second question fast, and has to be built, kept and mended for each project. 7 seconds beside the work are bearable, as long as the first answer is there at once.
+- *An index.* It would make the second question fast, and has to be built, kept and mended for each project. Seconds beside the work are bearable, as long as the first answer is there at once.
