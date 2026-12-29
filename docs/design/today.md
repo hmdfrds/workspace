@@ -231,6 +231,18 @@ The program saves the time separately from the date of the current label. An old
 - A box is a task: it stands in Tasks until it is ticked, here or there ([tasks.md](tasks.md)). "Make a page" behind it, where "Add to Tasks" stood, gives it a page of its own.
 - When the task has several pages, **3 not there yet** opens the parts still missing. Ctrl+Enter opens the same list so you can choose one. A part without a current result from git says **not checked** ([Tasks](tasks.md), #133).
 
+### A line from here ([#128](https://github.com/hmdfrds/workspace/issues/128))
+
+**Ctrl+Shift+N** opens one line over the current place. **Enter** adds it to Today. **Esc** cancels. Both return the keys, selection and scroll to the place below. A second press keeps your words. Finish a drag first. In Agents the terminal keeps the shortcut.
+
+The line shows a link to the open task, wiki page, place on the map or single commit. Click **×** or press **Tab** and **Enter** to remove it. Without a clear destination the line has no link. No selected words are copied. A link such as `[shop/ship.ts](../Map/shop/ship.ts#map)` returns straight to the file. Only the exact `#map` without a proof title does that.
+
+Enter uses the writing day at that moment. Midnight still belongs to yesterday. A new day starts at 06:30. Today keeps the open draft and carries its undo steps past the new line, also when that day was left earlier. A box on the new line appears in Tasks.
+
+A failed save leaves the field open. If the answer was lost, Enter checks the original day against the bytes before and after the write. When neither matches, the line stays in the field and nothing is added again. This check belongs to this field alone. You can write the same line twice on purpose.
+
+The window lends the keys in `app/front.blood`. `app/quick.blood` keeps the link you saw. `pkg/today/notes.blood` saves through the same path as typing.
+
 ### A picture of the result ([#122](https://github.com/hmdfrds/workspace/issues/122))
 
 Open the line, then **See result · taken by the AI** in its answer. The computer opens the local PNG. It shows one checked moment. A change made later needs a fresh picture. When the helper cannot get a safe, checked picture the answer stands on its own.
@@ -254,6 +266,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Ctrl+L | puts a box before the line, or takes it away |
 | `[]` then Space at the start of a line | puts an empty box there. Code and pasted text stay as written |
 | Ctrl+V, tags, links | as now |
+| Ctrl+Shift+N | Add a line to Today from here. In Agents the terminal keeps the key. |
 | Ctrl+Shift+F | Search, above the page ([search.md](search.md)) |
 
 Ctrl+Enter is "Send" in software people know: "Send: ⌘/Ctrl + Enter" (support.google.com/mail/answer/6594, "Keyboard shortcuts for Gmail"). In the page it is free: Enter ignores Ctrl now (`pkg/editor/editor.blood:288`).
