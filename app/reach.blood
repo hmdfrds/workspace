@@ -1,0 +1,108 @@
+/// A call to show something, from its question to its answer (#670; docs/design/architecture.md, "Show, and back"). A change and a place of the map are asked for
+/// first and opened then: a worker looks for this one commit or file after the question was put (git/reach.blood, map/reach.blood), and until it is found nothing on
+/// the screen becomes another one. A page that the program knows begins at Arriving; one that it does not know yet is looked for in asked.blood.
+///
+///     call_for ──▶ Looking ──there──▶ Arriving ──all of it has come──▶ Shown
+///                    ├── nowhere ──▶ Absent          ├── the heading or the line is not there ──▶ Missing
+///                    ├── unknown ──▶ Unavailable     ├── git could not read its files, or 20 s ──▶ Unavailable, and it stays on the screen
+///                    ├── somebody writes ──▶ Offered └── the person went on ──▶ Refused
+///                    └── 20 s ──▶ Unavailable
+///
+/// Only the newest call is alive, for an older one must not cover what came after it: whoever waits for that one hears so at once. A call never waits without
+/// work and never without an end, because one function begins it, gives its work away and plans its end.
+/// Tests: asked_tests.blood, reach_tests.blood.
+namespace workspace
+
+/// `Arriving`: where it is on the screen.
+@derive(Copy, Eq)
+enum Stage { Looking, Arriving(Place) }
+
+/// `whom`: the number of the question from outside. None: the person said yes to an offer, and sees what becomes of it.
+struct Call { id: u64, whom: Option<u64>, address: str, stage: Stage = Stage.Looking }
+
+/// The look for it. Everything it needs travels with it.
+pub struct Reach { id: u64, path: str, home: str, folders: Vec<str>, left_out: Vec<str> }
+
+/// What became of it.
+pub enum Outcome { Change(git.There), Place(map.There), Missed(repo.Missed) }
+
+fn asks_first(address: str) -> bool { address.starts_with("Changes/") || address.starts_with(MAP) }
+
+priv const MAP: str = "Map/"
+
+/// In a worker.
+fn Reach.look(r: Reach, env: Vec<str>) -> Outcome needs { std.sys.Fs, std.sys.Process } {
+    try {
+        if r.path.starts_with(MAP) { .Place(map.reach(env, r.folders, r.left_out, r.home, r.path[MAP.len..r.path.len])?) } else { .Change(git.reach(env, r.folders, r.left_out, r.path)?) }
+    } catch { repo.Missed { why, sure } => .Missed(repo.Missed { why, sure }) }
+}
+
+/// So long whoever asked waits. ws.exe waits longer (pkg/door/ask.blood).
+priv const CALL_ENDS: i64 = 20_000
+
+fn State.call_for(mut s: State, whom: Option<u64>, address: str, mut cmds: ui.Cmds<Msg>) {
+    s.newest(whom)
+    s.begin_call(whom, address, .Looking, mut cmds)
+    let (path, _) = markdown.page_and_place(address)
+    s.jobs.push(.Reach(Reach { id: s.calls, path, home: s.folder.clone(), folders: s.card.folders.clone(), left_out: s.card.left_out.clone() }))
+}
+
+/// A page is on the screen, and its heading may still be looked for.
+fn State.arrives(mut s: State, number: u64, address: str, mut cmds: ui.Cmds<Msg>) { s.begin_call(.Some(number), address, .Arriving(s.shown[0].in.place), mut cmds) }
+
+priv fn State.begin_call(mut s: State, whom: Option<u64>, address: str, stage: Stage, mut cmds: ui.Cmds<Msg>) {
+    s.calls += 1
+    s.call = .Some(Call { id: s.calls, whom, address: address.clone(), stage })
+    cmds.after(std.time.millis(CALL_ENDS), .CallEnds { id: s.calls })
+}
+
+const REPLACED: str = "Not on the screen: something else was asked for since."
+
+/// What was asked for before is over.
+fn State.newest(mut s: State, whom: Option<u64>) {
+    s.end_call(.Refused, REPLACED)
+    s.showing = whom ?? 0
+}
+
+/// Whoever waits hears it, once.
+fn State.end_call(mut s: State, status: door.Status, text: str) {
+    let .Some(c) = s.call.clone() else { return }
+    s.call = .None
+    match c.whom { .Some(number) => s.reply(number, status, text), .None => if status != .Shown { s.note = text.clone() } }
+}
+
+/// The worker looked. An answer to a call that has ended changes nothing.
+fn State.reached(mut s: State, id: u64, to: Outcome, mut cmds: ui.Cmds<Msg>) {
+    let .Some(c) = s.call.clone() else { return }
+    if c.id != id || c.stage != Stage.Looking { return }
+    let shows = match to {
+        .Missed(m) => { s.end_call(if m.sure { .Absent } else { .Unavailable }, if m.sure { m.why } else { "Nobody can say whether it is there. ${m.why}" }); return }
+        .Change(there) => s.show_change(c.address, there, c.whom is .None, mut cmds)
+        .Place(there) => s.show_on_map(c.address, there, c.whom is .None, mut cmds)
+    }
+    if shows is .Offered { s.end_call(.Offered, OFFERED); return }
+    // The person sees the rest.
+    s.call = if c.whom is .None { .None } else { .Some(Call { stage: .Arriving(s.shown[0].in.place), ..c }) }
+}
+
+fn State.call_ends(mut s: State, id: u64) {
+    let .Some(c) = s.call.clone() else { return }
+    if c.id != id { return }
+    s.end_call(.Unavailable, if c.stage == Stage.Looking { "Git has not answered yet whether it is there: ${c.address}" } else { "On the screen, but git has not brought what is in it: ${c.address}" })
+}
+
+/// After every turn: is all of it on the screen? True when somebody hears an answer.
+fn State.settle_call(mut s: State) -> bool {
+    let .Some(c) = s.call.clone() else { return false }
+    let .Arriving(place) = c.stage else { return false }
+    if s.shown.len() == 0 || s.shown[0].address != c.address || s.shown[0].in.place != place { s.end_call(.Refused, "Not on the screen any more: the person went on."); return true }
+    let .Some(why) = s.shown_came() else { return false }
+    s.end_call(if why != "" { .Unavailable } else if s.shown[0].missing != "" { .Missing } else { .Shown }, s.on_the_screen(c.address, why))
+    true
+}
+
+/// What whoever asked hears of a page that is on the screen. `why`: what could not be brought of it.
+fn State.on_the_screen(s: State, address: str, why: str) -> str {
+    let but = if why != "" { why.clone() } else { s.shown[0].missing.clone() }
+    if but == "" { "On the screen: ${s.known_as(address)}" } else { "The page is on the screen: ${s.known_as(address)}. But: ${but}" }
+}

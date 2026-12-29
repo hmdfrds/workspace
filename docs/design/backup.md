@@ -16,6 +16,8 @@ flowchart LR
 
 ## What one sees
 
+![Settings before a folder is chosen, with the copy of today, and with a drive that is not there](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/backup-settings-18.png?raw=true)
+
 "Backup" in Settings has one button, "Choose folder". From then on it says whether the copy of today is there and how large it is, or in red why not. When the folder lies on the disk of
 the workspace, it says what that helps against and what not. When no copy could be made, a line above every page says so: from the second try on, and once a day. It is tried again
 every ten minutes, so a drive that is plugged in later gets its copy.
@@ -60,6 +62,7 @@ This needs no lock and no word between the two workers. The first idea was that 
 - **The zip has no times of files** (`pkg/zip` of Blood writes the same one for all). After a restore every page says it was changed then. The history still has the real times.
 - **A file over 64 MB is not in it**, and Settings names it. The copy is made in memory.
 - **One folder for each computer**, by its name: two of them on one drive would each take the other's copy for its own.
+- **It takes about as long as it takes to write it:** 0.6 s for 30 MB on this computer (1,500 pages, 3,000 objects of the history, release build, 2026-12-29), and 7 ms when the copy of the day is there.
 - **When the program ends**, it stops between two files. A file that is just being written to a slow drive is waited for, after the window is gone.
 - **Not in it: the chat.** opencode keeps it. #516 decides what a conversation is and where it lies.
 - **Passwords** (`secrets.json`) are in it, but only the Windows login of the computer where they were kept opens them.

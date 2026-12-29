@@ -15,11 +15,9 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 | **show** | brings an address on the screen, with a way back | mark something as seen or done |
 | **change** | does something, and says whether it is so now | say "done" when it is not so, show a page, take the keys |
 
-- **A change names its thing and how it shall be afterwards**: `Tick Tasks/20261224-163012.md`, never "turn the third one round". So whoever says it twice undoes nothing.
-  When the person changed it back in between, the same word is refused until `tasks` was asked: whoever says it again may only have lost the first answer (#639).
-  The window remembers this only while it is open.
+- **A change names its target, its version and the desired result.** For a task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
-- **The disk comes first.** What did not get into the file is not so on the screen either, and nothing waits to be saved. The answer is the one of the disk. Whoever got no answer says the same again and hears "already".
+- **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
 
@@ -29,6 +27,30 @@ Whoever wants something from the program, a person, the leading AI or a terminal
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
+- **A change and a place of the map are asked for first and opened then** (#670). A worker looks for this one commit or file after the question was put, so it does not matter what the page below
+  has read. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> Looking: ws show Changes/shop/1a2b3c4
+    Looking --> Arriving: it is there, the page is covered
+    Looking --> [*]: Absent, there is no such commit or file
+    Looking --> [*]: Offered, for somebody writes
+    Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
+    Arriving --> [*]: Shown, all of it is on the screen
+    Arriving --> [*]: Missing, the page has no such heading
+    Arriving --> [*]: Refused, the person went on
+    Arriving --> [*]: Unavailable, git could not read its files, or 20 s are over. It stays on the screen
+```
+
+- "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
+- A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
+- Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
+- What is shown has two workers of its own, so a project that hangs on the page of the person holds up no call.
+- **The page of the person reads for both.** What is shown has a copy of what Changes knows. When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
+  takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
+  for what it alone wants: an opened change, a comparison, the files of its map.
+- A page is still looked for in what the window has read, again and again for two seconds (#670, the last steps).
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
 
@@ -44,10 +66,13 @@ sequenceDiagram
     participant T as ws.exe (terminal, AI)
     participant W as the open window
     participant D as the files
-    T->>W: tasks tick Tasks/20261224-163012.md
+    T->>W: tasks inspect Tasks/20261224-163012.md
+    W->>D: Read this task and its deleted copy
+    W-->>T: Open, with a version
+    T->>W: tasks tick Tasks/20261224-163012.md VERSION
     Note over W: looks at the door at each turn, ten times a second at rest
-    W->>D: between two pictures
-    D-->>W: written
+    W->>D: Recheck version and save between two pictures
+    D-->>W: Read back the result
     W-->>T: Done, with a short explanation
 ```
 
@@ -55,7 +80,8 @@ sequenceDiagram
 |---|---|
 | `ws tasks`, `ws tasks due` | the open tasks, each with its address. A missing file or day makes the answer partial |
 | `ws tasks from Today/2026-12-24.md "Order two trays"` | Add one [linked task](tasks.md#7-what-the-ai-is-told), give its existing address or explain why it could not be added |
-| `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
+| `ws tasks inspect ADDRESS` | State, short title and a version. A deleted task keeps its original address. |
+| `ws tasks tick ADDRESS VERSION`, `untick`, `delete`, `undo` | The requested result, a refusal with its reason or an uncertain outcome. A list gives no permission to change a task. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
@@ -82,7 +108,7 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
   `open.lock`, the file that the window holds as long as it runs.
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
-- **`show` says only what is so.** When git has no such change, what lay below is back and the answer is 1. When the person went back or something newer was shown, the older question is over and covers nothing.
+- **`show` says only what is so** (above). When the person went on or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
 - What takes long (`about` and `changes` read all projects) has a worker for itself, so nobody at the screen waits for it.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
