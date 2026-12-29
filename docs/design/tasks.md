@@ -34,7 +34,7 @@ A page warns about its own file or the whole folder. A [save error](https://gith
 
 `pkg/tasks/card.blood` puts each open task in one place.
 
-- A task with the AI appears in **Waiting for you**. If sending fails, the card says “not sent”. You decide when to try again.
+- A task with the AI appears in **Waiting for you**. “Not sent” means it could not leave Workspace. “Delivery unconfirmed” means the chat may have received it. Check the chat before giving a new order.
 - Remove the row with ×, or read its ordinary answer, and the open card returns. **Reply** continues the same request.
 - A tick or a change that Git finds in the main line puts the task under **Done**. Git leaves the box itself untouched. You judge whether the work meets the request.
 - A date brings the task to the menu until you finish it, give it away, move the date or remove it with ×. The earliest reminder comes first.
@@ -123,6 +123,8 @@ Only you ask for work. Creating a task leaves the work itself for later. Sending
 **Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
 
 Workspace saves the line number and the message ID together before [asking the chat to send](../../app/giving.blood). If that save fails, nothing goes out. A reply that could not be saved leaves the earlier answer in place. The copy of open lines for the AI can be made again. Its failure alone does not stop the request.
+
+**Try again.** Give the same task in the same chat to reuse its message ID. Workspace compares the saved request, selected text, picture addresses and the task revision. The pictures and page are still read later. If the request changed, check the chat before dismissing the unconfirmed row. A new order can start a second run. Dismissing a row cannot cancel either run.
 
 **Make tasks from Today.** The leading AI picks the actions. Its `from_day` tool sends the address and one exact line to the [open window](architecture.md#the-door). The task has the line's words as its title. Its `from:` holds the day, the words the line is known by, and the page ID. A click on “From 4 January” goes to that line. Alt+Left comes back. If the line has changed or occurs twice, Today says so.
 

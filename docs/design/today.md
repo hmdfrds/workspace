@@ -26,7 +26,9 @@ If the match went away, the answer stays in sight. If you have started typing or
 
 | On the line | What Workspace knows |
 |---|---|
-| with the AI | The request is still being worked on. |
+| in another chat, in Windows or in a named Linux | Return to that conversation to read the answer or reply. |
+| delivery unconfirmed | Workspace saved the request and is waiting for confirmation from the chat. |
+| with the AI | OpenCode received the request. There is work left to do. |
 | asks you | A helper needs a decision. Open the actual question, even if a helper of a helper asked. |
 | needs you · … | The lead says what it needs you to do. |
 | put off · … | The lead says why it set this aside. |
@@ -41,7 +43,9 @@ If the match went away, the answer stays in sight. If you have started typing or
 | taken back | A revert removed work that had landed. |
 | in develop | The work landed. The label names the main lines. |
 
-**In Tasks** opens the task. **Not sent** means you need to send the line again. Neither is an answer.
+**In Tasks** opens the task. **Not sent** means the request could not leave Workspace.
+
+**Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. Click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
 
 Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. **×** takes the line out of this list. It leaves the words on the day.
 
@@ -73,7 +77,9 @@ A box is a [task](tasks.md). **Make a page** gives it room for details. For a re
 
 ### A line from here
 
-**Ctrl+Shift+N** opens one line over the current place. **Enter** adds it to Today. **Esc** cancels. Both return the keys, selection and scroll to the place below. A second press keeps your words. Finish a drag first. In Agents the terminal keeps the shortcut.
+When Workspace has the keyboard, **Ctrl+Shift+N** opens one line over the current place. In Agents the terminal keeps the shortcut. Other programs keep their keys too. In the [Windows trial](https://github.com/hmdfrds/workspace-evidence/blob/985aa86284d381eb2706e77b56a51fe9fba584d8/docs/design/trials/127-global-key/foreground.md) the first letter could end up in the other program.
+
+**Enter** adds the line to Today. **Esc** cancels. Both return the keys, selection and scroll to the place below. A second press keeps your words. Finish a drag first.
 
 The line shows a link to the open task, wiki page, place on the map or single commit. Click **×** or press **Tab** and **Enter** to remove it. Without a clear destination the line has no link. No selected words are copied. A link such as `[shop/ship.ts](../Map/shop/ship.ts#map)` returns straight to the file. Only the exact `#map` without a proof title does that.
 
@@ -108,15 +114,19 @@ A menu click starts a new route. Search keeps its query and chosen result. In it
 
 **One window for one folder.** The first window holds `open.lock`. A second start on the same folder brings that window to the front ([window trial](https://github.com/hmdfrds/workspace/pull/542)). Windows releases the handle on exit or a crash (`pkg/desktop/alone.blood`).
 
-**Messages.** Workspace gives a line a number. If `lines.json` is lost, Workspace checks the whole chat before giving out another number. Until it can do so, the line says “not sent”. An order begins with the number and identifies the helper. A later order can reuse that helper.
+**Messages.** Workspace reserves a number in [the lines file](../../pkg/sent/kept.blood) before sending. [A pending first request](../../pkg/sent/delivery.blood) has a recipient and a message ID. Until the host confirms it, it cannot take an answer, own work or appear in the open list for the AI. Neither opening Workspace nor connecting to the chat sends it again.
+
+Each number belongs to one line across the folder. Windows and a Linux can have the same chat ID. Only the conversation in the store that received the line can answer it or attach a helper to it. Switching back restores its own place in history. If `conversations.json` is lost, Workspace checks the connected chat for numbers before giving out another one. Until it can do so, the line says “not sent”. An order begins with the number and identifies the helper. A later order can reuse that helper.
 
 **Commits.** The helper's command, its project and the time in the Git log have to agree (`pkg/git/made.blood`). If several helpers fit or a single commit command could mean two commits, Workspace leaves the uncertain matches out. A new ID after a rebase updates a pending read. A file already open stays where you were reading and says “Written anew”. [Matching trials](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md#6-where-each-fact-comes-from).
+
+The commit and its tests stay in Changes when you switch chats. Git can still report where that commit landed. Only the connected chat can associate a new commit with a line. Two chats can use the same name for different helpers. If both claim a commit, it counts for neither, even after a known rebase (`pkg/sent/claims.blood`).
 
 **Edits.** On an answered line without a known commit, a completed edit must explain the whole patch. A file name, a write command or an extra change by a formatter is insufficient. A match that could belong to two lines is left out.
 
 Compare the last commit, the index and the file in that checkout. Count each file once. Check again on opening. A new answer, order, connection, folder or dismissal invalidates the result. Patches stay in memory. A restart asks again. A failed check gives no count.
 
-**Saved state.** `lines.json` holds the line number, day, words, messages, orders, commits, activity and state. A damaged file stays untouched. The window makes `open-today.json` separately from the saved lines. Only Today lines in the menu go into this copy. A failed save marks the list unavailable where possible. If only the list fails, Workspace retries it separately.
+**Saved state.** `conversations.json` keeps the next number and groups requests and received lines by store and chat. Each line keeps its number, day, words, messages, orders, commits, activity and state. A damaged file stays untouched. The window makes `open-today.json` separately from the saved lines. The copy lists confirmed Today lines in the menu, including the location of those in other chats. Unconfirmed requests stay out. A failed save marks the list unavailable where possible. If only the list fails, Workspace retries it separately.
 
 ## 7. What the AI is asked
 

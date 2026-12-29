@@ -30,7 +30,7 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     let some = today || tasks || wiki || settings || secrets || map || lines || chat || wants.len() > 0
     for want in move wants {
         match move want {
-            .Look => { s.look(); s.ask_again(); s.gather_acts(); s.wiki.keep_seen(); s.history.look(s.chat.now); s.aside.look(); s.changes.look_at_links() }
+            .Look => { s.look(); s.ask_again(); s.gather_acts(); s.wiki.keep_seen(); s.history.look(s.chat.now); s.aside.look(); s.changes.look_at_links(); s.look_shown() }
             .Asked { number, call } => s.answer_asked(number, call)
             // What was typed until now belongs to it.
             .Old { deleted, path } => { s.keep_all(); s.gather_acts(); s.history.open_every(std.sys.Clock.wall().ns / 1_000_000, deleted, path) }
@@ -59,8 +59,8 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
             .Untidy => s.untidy()
             .Connect => try { let up = opencode.set_up(s.folder, s.texts())?; if up.left.len() > 0 { s.note = left_note(up.left) }; s.join_chat(up.chat) } catch { opencode.NotSetUp { why } => s.chat.not_joined(why) }
             // Only when it could not be kept (`State.seal`): the AI gets no password.
-            .Say { text, .. } if markdown.value_in(text) is .Some(_) => { s.chat.take_back(text); s.note = "Not sent, for a password stands in it. ${s.unkept}" }
-            .Say { text, line } => { let _ = s.deliver(text, line, false) }
+            .Say { draft, .. } if markdown.value_in(draft.whole()) is .Some(_) => { s.chat.take_back(draft); s.note = "Not sent, for a password stands in it. ${s.unkept}" }
+            .Say { draft, source } => s.deliver(draft, source)
             .Assign(a) => s.assign(a)
         }
     }
@@ -71,7 +71,7 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     s.ask_scripts(std.sys.Clock.wall().ns / 1_000_000, front)
     s.keep_scripts()
     s.back_up()
-    for ix in 0..s.shown.len() { s.shown[ix].in.ask_places(std.sys.Clock.wall().ns / 1_000_000, front) }
+    let beside = s.work_shown(front)
     s.history.keep_marks()
     // After the changes of a hand, so that these are in the files. A board that was just read may have pictures.
     let boards = s.watch()
@@ -83,7 +83,7 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     // Nothing comes from a git that is silent, so nothing else would draw the page again.
     let silent = s.aside.tick(std.sys.Clock.now())
     if silent { s.gather() }
-    some || lent || beat || observed || boards || there || shown || heard || silent
+    some || lent || beat || observed || beside || boards || there || shown || heard || silent
 }
 
 /// Once a day (#18). What was typed until the day began is on the disk: `look` keeps it before the day changes.
@@ -122,7 +122,10 @@ fn State.seal(mut s: State) -> bool needs { std.sys.Fs, vault.Vault } {
             .Tasks => s.tasks.named(v, name)
             .Wiki => s.wiki.named(v, name)
             .Chat => s.chat.named(v, name)
-            .Say(ix) => if s.wants[ix] is .Say { text, line } { s.wants[ix] = .Say { text: markdown.with_name(text, v, name), line } }
+            .Say(ix) => if s.wants[ix] is .Say { draft, source } {
+                let next = chat.Draft { words: markdown.with_name(draft.words, v, name), ..draft.clone() }
+                s.wants[ix] = .Say { draft: move next, source: source.clone() }
+            }
         }
         some = true
     }
@@ -136,7 +139,7 @@ priv fn State.password(s: State) -> Option<(Where, markdown.Value)> {
     if s.tasks.value() is .Some(v) { return .Some((.Tasks, v)) }
     if s.wiki.value() is .Some(v) { return .Some((.Wiki, v)) }
     if s.chat.value() is .Some(v) { return .Some((.Chat, v)) }
-    for ix in 0..s.wants.len() { if s.wants[ix] is .Say { text, .. } && markdown.value_in(text) is .Some(v) { return .Some((.Say(ix), v)) } }
+    for ix in 0..s.wants.len() { if s.wants[ix] is .Say { draft, .. } && markdown.value_in(draft.words) is .Some(v) { return .Some((.Say(ix), v)) } }
     .None
 }
 
@@ -181,7 +184,7 @@ fn State.look(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     let _ = s.hear_chat()
     s.recall_round()
     s.sent.look(s.chat.talk, now.ns / 1_000_000, std.sys.Clock.zone_offset(now) ?? 0)
-    if s.sent.gap { s.chat.older() }
+    if s.sent.reader.gap { s.chat.older() }
     s.changes.refresh(now.ns / 1_000_000_000)
 }
 
@@ -229,45 +232,44 @@ fn State.paste(mut s: State, chat: bool, move text: str) {
     s.paste_here(move text)
 }
 
+/// What a page needs to be seen as it is. The window of the person and the one of what the AI shows ask it in the same way, so whoever adds a question adds it for both.
+priv fn State.ask_workers(mut s: State, give: |move Job| -> ()) {
+    for a in move std.mem.replace(mut s.live.jobs, []) { give(.About(move a)) }
+    for j in move std.mem.replace(mut s.today.jobs, []) { give(.Today(move j)) }
+    for j in move std.mem.replace(mut s.map.jobs, []) { give(.Map(move j)) }
+    // The guest has workers of its own (`Job.queue`).
+    for j in move std.mem.replace(mut s.changes.jobs, []) { give(if s.guest { .Shown(move j) } else { .Repo(move j) }) }
+    for j in move std.mem.replace(mut s.aside.jobs, []) { give(if s.guest { .Shown(move j) } else { .Repo(move j) }) }
+    for j in move std.mem.replace(mut s.changes.lookups, []) { give(.Callers(move j)) }
+    for j in move std.mem.replace(mut s.changes.fits, []) { give(.Fits(move j)) }
+    let (aheads, watches) = (std.mem.replace(mut s.changes.aheads, []), std.mem.replace(mut s.changes.watches, []))
+    // The answers to these two do not say who asked, and the page of the person asks the same.
+    if s.guest { return }
+    for j in move aheads { give(.Ahead(move j)) }
+    for j in move watches { give(.Watch(move j)) }
+}
+
 /// Gives the slow work of all areas away.
 fn State.hand_out(mut s: State, give: |move Job| -> ()) {
     for j in move std.mem.replace(mut s.chat.jobs, []) { give(.Talk(move j)) }
     for j in move std.mem.replace(mut s.jobs, []) { give(move j) }
     for job in move std.mem.replace(mut s.history.jobs, []) { give(.History { job: move job, door: s.chat.talk.door.clone(), chat: s.chat.talk.chat.clone(), linux: s.linux() }) }
     for j in move std.mem.replace(mut s.backup.jobs, []) { give(.Backup(move j)) }
-    for j in move std.mem.replace(mut s.today.jobs, []) { give(.Today(move j)) }
     for j in move std.mem.replace(mut s.tasks.jobs, []) { give(.Tasks(move j)) }
     for j in move std.mem.replace(mut s.wiki.jobs, []) { give(.Wiki(move j)) }
-    for a in move std.mem.replace(mut s.live.jobs, []) { give(.About(move a)) }
     // Without opencode only "Stop" comes here, and that is the same everywhere.
     let (linux, login) = match s.chat.talk.door { .Some(d) => (d.linux.clone(), d.login), .None => ("", false) }
     for job in move std.mem.replace(mut s.scripts.jobs, []) { give(.Script { job: move job, linux: linux.clone(), login }) }
-    for ix in 0..s.shown.len() {
-        for a in move std.mem.replace(mut s.shown[ix].in.live.jobs, []) { give(.About(move a)) }
-        for j in move std.mem.replace(mut s.shown[ix].in.changes.jobs, []) { give(.Shown(move j)) }
-        for j in move std.mem.replace(mut s.shown[ix].in.changes.lookups, []) { give(.Callers(move j)) }
-        for j in move std.mem.replace(mut s.shown[ix].in.changes.fits, []) { give(.Fits(move j)) }
-        // Their answers do not say who asked, and the page below asks the same.
-        s.shown[ix].in.changes.aheads = []
-        s.shown[ix].in.changes.watches = []
-        for j in move std.mem.replace(mut s.shown[ix].in.map.jobs, []) { give(.Map(move j)) }
-        for j in move std.mem.replace(mut s.shown[ix].in.today.jobs, []) { give(.Today(move j)) }
-    }
-    for j in move std.mem.replace(mut s.changes.jobs, []) { give(.Repo(move j)) }
-    for j in move std.mem.replace(mut s.changes.lookups, []) { give(.Callers(move j)) }
-    for j in move std.mem.replace(mut s.changes.fits, []) { give(.Fits(move j)) }
-    for j in move std.mem.replace(mut s.changes.aheads, []) { give(.Ahead(move j)) }
-    for j in move std.mem.replace(mut s.changes.watches, []) { give(.Watch(move j)) }
+    for ix in 0..s.shown.len() { s.shown[ix].in.ask_workers(give) }
+    s.ask_workers(give)
     for j in move std.mem.replace(mut s.secrets.jobs, []) { give(.Secrets(move j)) }
-    for j in move std.mem.replace(mut s.map.jobs, []) { give(.Map(move j)) }
     for j in move std.mem.replace(mut s.settings.jobs, []) { give(.Repo(move j)) }
-    for j in move std.mem.replace(mut s.sent.jobs, []) { give(.Repo(move j)) }
-    for j in move std.mem.replace(mut s.aside.jobs, []) { give(.Repo(move j)) }
+    for j in move std.mem.replace(mut s.sent.reader.jobs, []) { give(.Repo(move j)) }
     for j in move std.mem.replace(mut s.card.jobs, []) { give(.Repo(move j)) }
     for j in move std.mem.replace(mut s.card.asks, []) { give(.Asks(move j)) }
-    for a in move std.mem.replace(mut s.sent.asks, []) {
-        let number = if a is .Commits { number, .. } { number } else { 0 }
+    for a in move std.mem.replace(mut s.sent.reader.asks, []) {
+        let read: Option<(u64, u64)> = if a is .Commits { turn, number, .. } { .Some((turn, number)) } else { .None }
         // Without a connection nobody answers, and that is told too: the next question waits for this one.
-        match s.chat.talk.ask(move a) { .Some(j) => give(.Talk(j.clone())), .None => s.sent.commands(number, .None) }
+        match s.chat.talk.ask(move a) { .Some(j) => give(.Talk(j.clone())), .None => if read is .Some((turn, number)) { s.sent.commands(turn, number, .None) } }
     }
 }
