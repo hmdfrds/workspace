@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 
@@ -178,14 +179,67 @@ def tell(**data):
     print("Line trial",json.dumps(data,separators=(",",":")),flush=True)
 
 
-def play(binary,folder,edit,prepared):
+
+def direct():
+    """A stock window and EDIT. Ask for activation inside WM_HOTKEY."""
+    folder=Path.cwd().resolve()
+    assert folder.name=="direct" and folder.parent.parent==TEMP
+    assert folder.parent.name.startswith("line127-") and folder==Path(os.environ["TRIAL_FOLDER"])
+    on_input()
+    show=api(USER,"ShowWindow",W.BOOL,HW,C.c_int)
+    wait=api(USER,"MsgWaitForMultipleObjects",DW,DW,P,W.BOOL,DW,DW)
+    window=checked(create(0x88,"STATIC","One line trial",0x80800000,160,150,520,64,None,None,None,None))
+    try:
+        field=checked(create(0,"EDIT","",0x50000080,10,10,500,42,window,None,None,None))
+        assert not register(window,1,0x4006,0x86)
+        checked(register(window,2,0x4006,0x87))
+        (folder/"ready").write_bytes(b"conflict=false next=true")
+        deadline=time.perf_counter()+60
+        count=0
+        last=""
+        while time.perf_counter()<deadline and not (folder/"quit").exists():
+            wait(0,None,False,8,0x04ff)
+            event=W.MSG()
+            close=False
+            while peek(C.byref(event),None,0,0,1):
+                if event.hWnd==window and event.message==0x312 and event.wParam==2:  # WM_HOTKEY
+                    assert not visible(window)
+                    count+=1
+                    show(window,5)  # SW_SHOW
+                    activate(window)
+                    focus(field)
+                elif event.hWnd==field and event.message==0x100 and event.wParam in (13,27):
+                    if event.wParam==13:
+                        assert content(field).lower()=="x"
+                        with (folder/"today.md").open("ab") as out:
+                            out.write(content(field).encode("ascii")+b"\n")
+                    close=True
+                else:
+                    translate(C.byref(event))
+                    dispatch(C.byref(event))
+            if visible(window) and (close or (folder/("discard-"+str(count))).exists()):
+                checked(set_text(field,""))
+                show(window,0)
+            flags=["open="+str(bool(visible(window))).lower(),"focused="+str(front()==window).lower(),
+                   "field="+str(get_focus()==field).lower(),"text="+content(field)]
+            current=str(count)+" "+" ".join(flags)
+            if last!=current:
+                (folder/"status").write_bytes(current.encode("ascii"))
+                last=current
+        assert (folder/"quit").exists()
+    finally:
+        unregister(window,2)
+        destroy(window)
+
+
+def play(binary,folder,edit,kind):
     folder.mkdir()
-    kind="prepared" if prepared else "cold"
-    if prepared:
+    if kind=="prepared":
         (folder/"prepare").touch()
     env={k:v for k,v in os.environ.items() if k.upper() in {"WINDIR","SYSTEMROOT","TEMP","TMP","PATH","PATHEXT","SYSTEMDRIVE"}}
     env.update(JOB,RUNNER_TEMP=str(TEMP),TRIAL_FOLDER=str(folder),HOME=str(folder),USERPROFILE=str(folder))
-    with subprocess.Popen([binary],env=env,cwd=folder,creationflags=subprocess.CREATE_NO_WINDOW,stdin=subprocess.DEVNULL) as child:
+    command=[sys.executable,"-I","-B",str(HERE/"hosted.py"),"direct"] if kind=="direct" else [binary]
+    with subprocess.Popen(command,env=env,cwd=folder,creationflags=subprocess.CREATE_NO_WINDOW,stdin=subprocess.DEVNULL) as child:
         try:
             assert until(lambda: read(folder,"ready") or child.poll() is not None,10), "Panel unavailable"
             assert read(folder,"ready")=="conflict=false next=true", "Registration check failed"
@@ -306,12 +360,17 @@ def main():
         try:
             checked(register(edit,1,0x4006,0x86))
             try:
-                play(binary,folder/"cold",edit,False)
-                play(binary,folder/"prepared",edit,True)
+                modes=["cold","prepared","direct"]
+                first=(int(os.environ["GITHUB_RUN_ATTEMPT"])-1)%3
+                for mode in modes[first:]+modes[:first]:
+                    play(binary,folder/mode,edit,mode)
             finally:
                 unregister(edit,1)
         finally:
             destroy(edit)
 
 
-main()
+if sys.argv[1:]==["direct"]:
+    direct()
+else:
+    main()
