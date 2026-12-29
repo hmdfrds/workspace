@@ -1,7 +1,10 @@
 /// The chat against a real opencode. It runs only with `WORKSPACE_LIVE=1`, and only where the AI of opencode is the
 /// stand-in of standin.mjs: it repeats what it hears, and `CALL tool {...}` makes it use a tool. opencode is
-/// the server of `WORKSPACE_OPENCODE_URL`, or the shared one of a home made for the test (`XDG_STATE_HOME`), which the
-/// program then starts itself.
+/// the server of `WORKSPACE_OPENCODE_URL`, or the shared one of a home made for the test (`XDG_STATE_HOME`).
+///
+/// GitHub does the second for every pull request (job `live` of tests.yml, issue #671), and each test here with one of these names has to run there:
+/// "starting opencode: " while there is no server, and then "with opencode: " while one is there. A server that a test starts ends with that test, for
+/// Blood ends all that a test leaves behind, and the tests beside it would lose it in the middle of a sentence.
 namespace opencode
 
 /// Puts what comes from opencode into the conversation, until `done` or until 20 seconds are over.
@@ -50,9 +53,21 @@ permissions:
 You answer in a test.
 "
 
+test "starting opencode: where there is no server, the program starts one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url == "" && std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        assert standing(out.file, "") is .None
+        let why = try { let door = find_door(out, .Windows, "")?; let _ = ask(door, .Get, "/api/session/active", "")?; "" } catch { NoAnswer { why, .. } => why }
+        std.test.assert_eq_str("why", why, "")
+        assert standing(out.file, "") is .Some(_)
+    }
+}
+
 const EXPECTED: str = "ready, answer, task, file, passed without a question, stayed forbidden, same again"
 
-test "live: say, answer, tool, question, restart" {
+test "with opencode: say, answer, tool, question, restart" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
         let out = outside()
@@ -103,7 +118,7 @@ test "live: say, answer, tool, question, restart" {
 }
 
 /// Both have to be there: opencode in Windows with a home made for the test, and one in the Linux of WORKSPACE_WSL (issue #348).
-test "live: Windows and a Linux each keep their own chat and sessions, and going back finds them again" {
+test "both places: Windows and a Linux each keep their own chat and sessions, and going back finds them again" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if (std.sys.Env.var("WORKSPACE_LIVE") ?? "") != "places" { std.test.skip("needs opencode in Windows and in a Linux: WORKSPACE_LIVE is not places") }
         let out = outside()
@@ -146,13 +161,14 @@ test "live: Windows and a Linux each keep their own chat and sessions, and going
     }
 }
 
-/// What the server tells about models. It knows the ones of a folder only a moment after the folder was named for the first time.
+/// What the server tells about models. It knows the ones of a folder only a moment after the folder was named for the first time: its own first, and
+/// those of the settings 0.1 to 0.2 seconds later (seen with 2.6.4 and 2.7.0).
 priv fn known(door: talk.Door, chat: str) -> (Option<talk.Chosen>, Vec<talk.Model>, u64) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     let end = std.sys.Clock.now() + 20_000_000_000
     while std.sys.Clock.now() < end {
         let told = try { do_account(door, chat, .Look)? } catch { NoAnswer { why, .. } => talk.AccountTold.Failed { why, look: true, service: "" } }
         match move told {
-            .Here { now, models, services, .. } => { if models.len() > 0 { return (move now, move models, services.len()) } }
+            .Here { now, models, services, .. } => { if models.any(|m| m.provider == "standin") { return (move now, move models, services.len()) } }
             _ => {}
         }
         try { std.tasks.sleep(std.time.millis(200))? } catch { std.tasks.Cancelled { .. } => break }
@@ -160,12 +176,11 @@ priv fn known(door: talk.Door, chat: str) -> (Option<talk.Chosen>, Vec<talk.Mode
     (.None, [], 0)
 }
 
-test "live: the models and services are there, and the chat keeps the model that was chosen" {
+test "with opencode: the models and services are there, and the chat keeps the model that was chosen" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
         let out = outside()
-        assert out.url != ""
-        let door = talk.Door { url: out.url.clone(), password: out.password.clone() }
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
         let dir = std.test.TempDir.new()?
         let folder = dir.path().clone()
         defer std.test.TempDir.close_quiet(move dir)
@@ -176,9 +191,12 @@ test "live: the models and services are there, and the chat keeps the model that
         scope {
             let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
             assert until(mut s, told, |s| s.link == talk.Link.Ready)
+            let door = s.door.clone() ?? talk.Door { url: "", password: "" }
             let (_, models, services) = known(door, chat)
-            let m = models[0].clone()
-            assert m.efforts.len() > 1 && services > 100
+            // opencode brings free models of its own along; only the stand-in may be asked.
+            let own = [m.clone() for m in models if m.provider == "standin"]
+            assert own.len() == 1 && own[0].efforts.len() > 1 && services > 100
+            let m = own[0].clone()
             // When it cannot be chosen, the next look does not find it.
             try { let _ = do_account(door, chat, .Choose(talk.Chosen { provider: m.provider.clone(), id: m.id.clone(), effort: m.efforts[1].clone() }))? } catch { NoAnswer { why, .. } => std.sys.Stdio.eprintln(why) }
             match known(door, chat).0 { .Some(c) => assert c.provider == m.provider && c.id == m.id && c.effort == m.efforts[1], .None => assert false }
