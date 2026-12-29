@@ -30,6 +30,8 @@
 | Enter, or a click | opens the change beside the list |
 | Esc | from the change to the list, and from the list to the picture |
 
+The last row of Search (Ctrl+Shift+F) leads here with its words: `Look for "timeout" in Changes`. It is no result, so it is not counted, and Enter takes it by itself only when nothing was found. Esc closes the bar, and then Alt+Left goes back.
+
 ## How it works
 
 Git is asked, and nothing is kept: no index that could be behind. In ThingsBoard (14,263 files, 30,826 commits), "timeout", git and the reading of its answer together, 2026-12-29:
