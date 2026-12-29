@@ -174,7 +174,7 @@ The memory grew by 59 MB with Blood 0.0.25 (#556): 50 of them are a second store
 
 ## When files do not answer
 
-The files of a Linux come to Windows through a small server in that Linux. When it stops, Windows gives every call up by itself, but only after 10 s, one file after the other (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/wsl/silent.blood`).
+The files of a Linux come to Windows through a small server in that Linux. When it stops, Windows gives every call up by itself, but only after 10 s, one file after the other (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
 
 ```mermaid
 stateDiagram-v2
