@@ -37,7 +37,7 @@ sealed) and marks changes as seen, and each page would have to put all of that b
 
 ## The door
 
-`ws.exe` stands beside the program. It hands its words to the open window and prints the answer, from cmd, PowerShell and a Linux in Windows (WSL):
+`ws.exe` stands beside the program. It sends one request to the open window. A terminal gets the answer in words. Lead gets the outcome and the words separately.
 
 ```mermaid
 sequenceDiagram
@@ -48,20 +48,36 @@ sequenceDiagram
     Note over W: looks at the door at each turn, ten times a second at rest
     W->>D: between two pictures
     D-->>W: written
-    W-->>T: 0 Done.
+    W-->>T: Done, with a short explanation
 ```
 
 | Word | Answer |
 |---|---|
-| `ws tasks`, `ws tasks due` | the open tasks, each with its address |
+| `ws tasks`, `ws tasks due` | the open tasks, each with its address. A missing file or day makes the answer partial |
 | `ws tasks from Today/2026-12-24.md "Order two trays"` | Add one [linked task](tasks.md#7-what-the-ai-is-told), give its existing address or explain why it could not be added |
 | `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
-| `ws help` | the words. They stand in the window (`app/asked.blood`), so `ws.exe` is never too old for it |
+| `ws help` | the commands of this build, from `app/commands.blood` |
 
-It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at once, and nothing was said. 3 means the result is uncertain. The window could not confirm a save or no answer came within 30 seconds.
+One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives.
+Only the Show handler gets the controls of the screen. A live block in a page can ask about open tasks or a place on the map. It has no way to send a change through that reader.
+
+| Exit | Outcome | What it means |
+|---|---|---|
+| 0 | `Read`, `Shown`, `Done`, `Already` | An answer, a target shown, a change made, or a state already true |
+| 1 | `Partial` | Use the facts supplied. A missing source or a short answer can hide tasks, changes or callers. |
+| 1 | `Offered`, `Missing` | The person may choose to go there, or the page opened without the requested part |
+| 1 | `Refused`, `Absent`, `Unavailable` | The request was declined, a complete lookup found nothing, or the program could not check |
+| 2 | `Unavailable`, `Refused` | Nothing was sent, for example when there is no open window |
+| 3 | `Unknown` | A request may have taken effect. Check the result before doing anything else. |
+
+[The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
+The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
+
+For Lead, `ws.exe` fits the reply into 8 KiB, including the status and JSON escapes. The smaller limit keeps a [hundred-change example](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/agents-516/architecture-incoming.json) in one answer. A shorter list changes the exit code too.
+OpenCode can still cut out the middle after the tool returns. Before a request or summary, the [plugin](../../app/lead_tool.blood) checks the Workspace results going to Lead. It replaces an unreadable result with `Unknown` in that request alone. The saved conversation, the output limit and other tools stay as they were.
 
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
   `open.lock`, the file that the window holds as long as it runs.
@@ -137,7 +153,7 @@ height of the menu had to know it.
 
 ## The tool of the leading AI
 
-One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It gives `ws.exe` the operation and its arguments separately. Only `from_day` takes a line of text with its address. The tool brings the answer back to the leading AI.
+One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It gives `ws.exe` the operation and its arguments separately. Only `from_day` takes a line of text with its address. The tool validates the result of `ws.exe --tool` and gives Lead the status and explanation. A digit or a sentence cannot confirm a change.
 
 ```mermaid
 flowchart LR
