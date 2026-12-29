@@ -211,10 +211,18 @@ flowchart LR
 
 ## What a new page costs
 
-Counted on 29 December 2026 with a page made for it and thrown away (a number and a button): its own folder, and 20 lines in five files of the program:
-its `Dep`, its row in `app/borders_tests.blood`, its line in the menu, its message and state, and its answers in `app/pages.blood`. No other page was
-touched. It built, and 15 of the 18 tests of the menu, the pages and the order passed as they were; three that go through all pages by name or by the
-height of the menu had to know it.
+Counted on 30 December 2026 with a page made for it and thrown away (a number and a button): its own folder, and 24 lines in nine files of `app/`. No
+other page was touched.
+
+| Lines | Where |
+|---|---|
+| 11 | its answers in `app/pages.blood` |
+| 9 | `state`, `shown` (3 each), `window` (2), `edits` (1) |
+| 4 | its `Dep`, its line in the menu, its address for a short note, its row in `app/borders_tests.blood` |
+
+Nobody has to know these places by heart. The compiler named 18 of them, one after the other, and a test names a page that `PAGES` lacks. That holds only
+as long as no `match` on a page has a rest without a name, and a test refuses one (`app/borders_tests.blood`, #724). Before that, a page that was forgotten
+in `app/shown.blood` was closed by its first scroll. Two tests about the height of the menu have to know a new line in it.
 
 ## The tool of the leading AI
 
