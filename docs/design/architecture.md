@@ -67,7 +67,7 @@ Only the Show handler gets the controls of the screen. A live block in a page ca
 | Exit | Outcome | What it means |
 |---|---|---|
 | 0 | `Read`, `Shown`, `Done`, `Already` | An answer, a target shown, a change made, or a state already true |
-| 1 | `Partial` | Use the facts supplied. A missing source or a short answer can hide a task or a change. |
+| 1 | `Partial` | Use the facts supplied. A missing source or a short answer can hide tasks, changes or callers. |
 | 1 | `Offered`, `Missing` | The person may choose to go there, or the page opened without the requested part |
 | 1 | `Refused`, `Absent`, `Unavailable` | The request was declined, a complete lookup found nothing, or the program could not check |
 | 2 | `Unavailable`, `Refused` | Nothing was sent, for example when there is no open window |
