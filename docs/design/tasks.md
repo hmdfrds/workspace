@@ -114,6 +114,10 @@ Days and tasks share `Pictures/`. A card can show the first picture on its page.
 
 Only you ask for work. Creating a task leaves the work itself for later. Sending a box gives its words. A page goes with its address so that a new title keeps the same conversation.
 
+**Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
+
+Workspace saves the line number and the message ID together before [asking the chat to send](../../app/giving.blood). If that save fails, nothing goes out. A reply that could not be saved leaves the earlier answer in place. The copy of open lines for the AI can be made again. Its failure alone does not stop the request.
+
 **Make tasks from Today.** The leading AI picks the actions. Its `from_day` tool sends the address and one exact line to the [open window](architecture.md#the-door). The task has the line's words as its title. Its `from:` holds the day, the words the line is known by, and the page ID. A click on “From 4 January” goes to that line. Alt+Left comes back. If the line has changed or occurs twice, Today says so.
 
 On a retry, only a clear `from:` link can give “Already in”, even after a title change or a tick. A matching title under the [box rule](#one-request-several-parts) is a possible match. Workspace tells you to check Tasks and leaves the files alone. It reports a deletion, a damaged link or a read failure before a possible match (`pkg/tasks/from_day.blood`).
