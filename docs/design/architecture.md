@@ -19,6 +19,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
 - **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
 - **Giving a task is a request.** Tasks verifies the selected page after saving. Sent keeps the line and message ID before Chat queues it. Only OpenCode can confirm receipt. See [the handoff](tasks.md#7-what-the-ai-is-told).
+- **Delivery and work are separate.** Sent keeps [a first request](../../pkg/sent/delivery.blood) in `lines.json` until the host reports its user ID. [The receipt](../../pkg/talk/receipts.blood) identifies the chat and store. An older history page must also answer the current connection. A local echo cannot confirm anything. A missing message proves nothing. Only the person can retry, with the saved ID and the same inputs. No copy of the selection goes into the file.
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
 

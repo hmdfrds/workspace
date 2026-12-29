@@ -4,7 +4,11 @@
 
 ## What a person gets
 
-"History" above a page of the wiki shows a list, the newest first: "Today 14:20, You", "Today 12:03, The AI". A click shows what was different in that version, as the block "difference" ([page-blocks.md](page-blocks.md)). "Whole page" shows the page as it was, with its proofs as they were at the commit that this version names. "Put this version back" writes the old text on the page, as if it had been typed: Ctrl+Z takes it back, and it is kept as one more change. Nobody types a git command.
+**History** above an open wiki page or [task](tasks.md#earlier-words) lists changes, newest first. Pick a version to see [what changed](page-blocks.md). **Whole page** shows it as it was, with the proofs from that time.
+
+A wiki page offers **Put this version back**. A task offers **Put words back** and keeps its current header. Either makes one edit by you. Ctrl+Z undoes it.
+
+While the next version loads, the last difference stays visible. The restore button waits. A click must still match the file, the chosen older version and the edit offered when the button was drawn (`pkg/history/view.blood`, #699).
 
 "Deleted pages" below the tree, only when there are some (`pkg/history/gone.blood`, #340): a click shows the page as it was last, and "Put back" brings it back. The newest 200 at most.
 
