@@ -205,8 +205,11 @@ def play(binary,folder,edit,prepared):
             target=folder/"today.md"
             results=[]
             settings=[0,16,50,125,None]
+            # Rotate which interval gets the first opening on each fresh runner.
+            start=[0,4,1][(int(os.environ["GITHUB_RUN_ATTEMPT"])-1)%3]
+            schedule=[settings[(start+i%5+i//5)%5] for i in range(30)]
             deadline=time.perf_counter()+48
-            for turn,ms in enumerate([settings[(i%5+i//5)%5] for i in range(30)],1):
+            for turn,ms in enumerate(schedule,1):
                 if time.perf_counter()>deadline:
                     raise RuntimeError("Trial exceeded its deadline")
                 assert child.poll() is None and front()==edit and get_focus()==edit and not visible(panel)
@@ -216,35 +219,62 @@ def play(binary,folder,edit,prepared):
                 after=time.perf_counter()
                 def opened():
                     return read(folder).startswith(str(turn)+" open=true") and visible(panel)
+                def ready():
+                    return opened() and front()==panel and "focused=true field=true" in read(folder)
+
                 if ms is None:
-                    assert until(lambda: opened() and front()==panel and "focused=true field=true" in read(folder))
-                elif ms:
-                    delay(ms/1000)
-                sent,at=key(both,0x58)
+                    # Never send the control letter unless both the window and the field have focus.
+                    send=bool(until(ready,.8))
+                else:
+                    if ms:
+                        delay(ms/1000)
+                    send=True
+                if send:
+                    sent,at=key(both,0x58)
+                    dispatch="panel" if sent==panel else "editor"
+                    elapsed=round(1000*(at-after),2)
+                else:
+                    dispatch="none"
+                    elapsed=None
                 assert until(opened),"Windows did not deliver the shortcut"
-                assert until(lambda:front()==panel and "focused=true field=true" in read(folder)), "Panel missed focus"
-                until(lambda: content(edit) or "text=x" in read(folder).lower(),.25)
+                if send:
+                    until(lambda: content(edit) or "text=x" in read(folder).lower(),.25)
+                    until(ready,.6)
                 delay(.05)
+                observed=verify(both)
                 state=read(folder)
-                assert "text=" in state
+                assert state.startswith(str(turn)+" open=true") and "text=" in state
                 got=state.split("text=",1)[1]
                 there=content(edit)
-                # Report counts and roles only. Record the observed result separately from the foreground at dispatch.
-                landed="panel" if got.lower()=="x" and not there else "editor" if there.lower()=="x" and not got else "neither" if not got and not there else "other"
-                save=turn%2==0 and landed=="panel"
-                action="save" if save else "cancel"
-                key(line,0x0d if save else 0x1b)
+                if not send:
+                    assert not got and not there
+                    landed="not-sent"
+                elif got.lower()=="x" and not there:
+                    landed="panel"
+                elif there.lower()=="x" and not got:
+                    landed="editor"
+                else:
+                    landed="neither" if not got and not there else "other"
+                # If activation failed, do not send Enter or Esc into the original editor.
+                # Ask our test process to hide itself with no key and count this separately.
+                save=turn%2==0 and landed=="panel" and ready()
+                if ready():
+                    action="save" if save else "cancel"
+                    key(line,0x0d if save else 0x1b)
+                else:
+                    action="reset"
+                    (folder/("discard-"+str(turn))).touch()
                 returned=bool(until(lambda:not visible(panel) and front()==edit and get_focus()==edit))
-                if save:
+                if action=="save":
                     saved+=got+"\n"
                 disk=read(folder,"today.md")==saved and (bool(saved) or not target.exists())
-                tell(mode=kind,turn=turn,delay=ms,elapsed=round(1000*(at-after),2),
-                     foreground="panel" if sent==panel else "editor",letter=landed,
-                     action=action,back=returned,correct=disk)
-                assert returned and disk, "Check focus or the file"
+                tell(mode=kind,turn=turn,delay=ms,elapsed=elapsed,foreground=dispatch,
+                     window="panel" if observed==panel else "editor",reported="focused=true" in state,
+                     field="field=true" in state,letter=landed,action=action,back=returned,correct=disk)
+                assert returned and disk,"Check focus or the file"
                 results.append(landed)
             tell(mode=kind,tries=len(results),saved=saved.count("\n"),
-                 counts={role:results.count(role) for role in ("panel","editor","neither","other")})
+                 counts={role:results.count(role) for role in ("panel","editor","neither","other","not-sent")})
         finally:
             (folder/"quit").touch()
             try:
