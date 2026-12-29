@@ -1,43 +1,29 @@
 # The board: the diagram of the wiki
 
-Decided on 2026-12-25 after a trial (`docs/design/trials/wiki-board`): "i think it look good". Part 1 of #94. The trial is kept under the tag `archive/board-trial-2026-12-25`, commit 59620e5; the part of the program is in `main` since #206 (`pkg/board`, `pkg/boardview`, `app/boards.blood`).
-
-## What it is for
-
 A diagram that shows the real thing (a screenshot, the code, the table of the database), and that an AI changes by writing one line. Asked for: "something that ai agents can modify really really easy. like fast and easy to use. and the diagram and visual is really really helpful".
 
-## The solution
+The board itself, its reader, its layout and how it is drawn, is a project of its own: [glideboard](https://github.com/hmdfrds/glideboard), packages `board` and `boardview`, named by commit in our `package.blood` files. A fault of the board goes to its issues. Here stands what Workspace does with it.
 
 ```
-name.board  ->  read  ->  Board (scenes, boxes, arrows)  ->  place  ->  areas  ->  route  ->  curves  ->  draw
-     ^                                                                                                  |
-     +------------------------------  write: one line changed  <-----------------  click, pull, name ---+
+name.board  ->  read, place, draw (glideboard)  ->  page, chat, small window, large view
+     ^                                                          |
+     +-------  one line changed (app/boards.blood)  <-----  click, pull, name
 ```
-
-| Part | Job | Knows nothing of |
-|---|---|---|
-| `pkg/board/read.blood` | the text into scenes, boxes and arrows | the disk, the window |
-| `pkg/board/place.blood` | columns and rows; a place set by hand wins | colours, letters: it is given sizes |
-| `pkg/board/route.blood` | the curve of each arrow, and where its words stand | |
-| `pkg/board/write.blood` | changes one line of the text, takes hand places out again | |
-| `pkg/board/compare.blood` | two texts of one board as one board: what stands in both, what is gone, what is new | who changed it, the colours |
-| `pkg/boardview` | paints, glides, answers to the mouse; small on a page and large; gives out what a hand changed as edits (`board.Edit`) | the wiki, the disk |
-| `pkg/editor/album.blood` | which boards and pictures a page shows, and how large | the disk |
-| `app/boards.blood` | reads the files four times a second, and puts edits into them | how a board looks |
 
 - **The text is the only truth.** There is no second file with places. What the window changes is one line in the text, so git shows it as one line.
-- **The notation is D2** (d2lang.com), read by our own reader: only the part that the board draws. AIs know it from public projects [guess, not measured].
+- **The notation is D2** (d2lang.com), only the part that the board draws.
 - **A page shows it** by a line of its own, `![](name.board)`, like a picture. The board is a file beside the page.
 - **Scenes** are the `scenarios` of D2: each says only what is different from the first one. Boxes with the same name glide.
-- **It follows the file.** A change on the disk is read and glides in.
+- **It follows the file.** `app/boards.blood` looks at the files of the boards in sight four times a second, and a change glides in.
+- **It holds real things:** a picture, code, a table, a note, a sign, or a smaller board. Boxes can be placed by hand, and those lines stay.
 
 ## Old and new in one picture
 
-Built on 2026-12-26 (#94). It stands on the page "Changed since you last saw it" (wiki.md, section 2), small and large.
+It stands on the page "Changed since you last saw it" ([wiki.md](wiki.md), section 2), small and large.
 
 ![A changed board: a gone box is red with a minus, a new one green with a plus](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/wiki-changed-board-large.png?raw=true)
 
-- **Both are laid out as one board**, so what is gone has a place of its own and nothing jumps. The other way was the old picture beside the new one: refused, the reason is in wiki.md, section 4, "The difference".
+- **Both are laid out as one board**, so what is gone has a place of its own and nothing jumps. In a study of such pictures people made fewer errors when they judged how many lines came or went, 0.08 against 0.25, and liked them better than two pictures side by side ("Difference Map Readability for Dynamic Graphs", Archambault, Purchase, Pinaud).
 - **A box is the same one as long as its name in the text is the same**, an arrow as long as it joins the same two boxes in the same way. Then its words are compared, line by line in code and tables. So a box that gets another name in the text is one that went and one that came.
 - **No difference:** the place of a box, its colour, its sign, its shape and its link. The price: when an AI paints a box red to say "broken" and writes nothing, nobody is told.
 - **Red and green mean only gone and new there**, so all boxes lose their own colours, and no light runs along an arrow.
@@ -47,7 +33,7 @@ Built on 2026-12-26 (#94). It stands on the page "Changed since you last saw it"
 
 ## A picture in an answer
 
-For #94: "the AI explains with a picture in the chat, beside the page as it is now". You ask "what if a cache came in between?", and see it before anything is built.
+You ask "what if a cache came in between?", and see it before anything is built.
 
 The AI writes a block of code with the name `board`, the file that it speaks about, and only the lines that it would add there:
 
@@ -77,13 +63,13 @@ flowchart LR
 - **The chat is narrow, so a group closes there to a box with its name.** The letters of that name get smaller until it fits, down to 8 points. A name too long even for that is cut.
 - **It is no file, and changes none.** Nothing on it can be pulled, painted or asked about. Large it says what it is: `From the chat (AI), compared with Login as it is now`. It never says "proposed" or "built", for on a later day nobody knows that.
 - **Without a file behind the name** it is a board of its own, without signs: `From the chat (AI)`.
-- **What cannot be shown stays code:** a block that is still being written, one without lines, one that names no board, or a file that is not there.
+- **What cannot be shown stays code:** a block that is still being written, one without lines, or one that names no board. A diagram that is not there is named as the reason, and a line that cannot be read has the number that it has in the answer (#367).
 
 | Option | Why not |
 |---|---|
 | the AI writes a second file, `login-cache.board` | files that nobody removes, and the program would have to know which two belong together |
 | the whole new board in the answer | thirty lines for one new box, and what changed in the file since then would look like part of the idea |
-| the page that is linked in the same answer is what is compared (the first design) | a page can show several boards, and an answer can link several pages: the program would guess |
+| the page that is linked in the same answer is what is compared | a page can show several boards, and an answer can link several pages: the program would guess |
 | **the lines, with the name of the file** | chosen |
 
 **How it fits in:** such a block gets an address like every other board, `Wiki/login.board?` and its lines as numbers (`pkg/markdown/drawn.blood`). Windows allows no `?` in the name of a file, so it can never be mistaken for one. Everything that shows boards by their address (chat, page, small window, large view) shows it without a second way. The address holds the lines, so there is nothing beside it that could get out of step.
@@ -92,7 +78,7 @@ flowchart LR
 
 ## A line that cannot be read
 
-Built on 2026-12-26 (#94). An AI writes the file, so a wrong line has to be seen by the person and be easy to name.
+An AI writes the file, so a wrong line has to be seen by the person and be easy to name.
 
 - **Over the board stand the line, its words and the reason:** `Line 14  api.cards.left: a bit  "left" needs a number`. On a page three of them, large eight, and then "and 4 more". They have a place of their own, so the board is not covered. The rest is drawn.
 - **What is said:** a `{` or `}` without the other one, a name that is missing, an arrow with one side, a block without its end, a place that is no number, a shape that D2 does not have, and `sequence_diagram`, which is not drawn here.
@@ -100,7 +86,7 @@ Built on 2026-12-26 (#94). An AI writes the file, so a wrong line has to be seen
 
 ## A board inside of a box
 
-Built on 2026-12-26 (#94): `cards: Cards { link: parts/cards.board }`.
+`cards: Cards { link: parts/cards.board }`.
 
 ![The board in the box "Cards", and what a zoom leads to](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/2026-12-26-board-in-a-box.png?raw=true)
 
@@ -114,7 +100,7 @@ Built on 2026-12-26 (#94): `cards: Cards { link: parts/cards.board }`.
 - **Three ways in:** two clicks, "Zoom in" above, or the wheel until the box fills the room. "Back" and Esc lead one board out, and from the outermost one to the page. What is changed in there goes into its own file.
 - **A box can lead to a page too** (`link: ../login.md`): the button says "Open the page".
 - **At most 24 boards of a page are read** [choice], for each file is looked at four times a second.
-- *Limits:* the page does not say "changed" when only a board in a box is another one; screenshots in the inner board are seen when one is in it, not from outside; nothing glides from the box to the room.
+- *Limits:* screenshots in the inner board are seen when one is in it, not from outside; nothing glides from the box to the room.
 
 ```mermaid
 stateDiagram-v2
@@ -127,7 +113,7 @@ stateDiagram-v2
 
 ## Less movement
 
-Built on 2026-12-26 (#94). When "Animation effects" is off in the settings of Windows, a card stands at its new place at once, and the lights on arrows stand still in the middle of them. Windows is asked in every turn, so it works while the program runs. Blood has the switch for what glides (`ui.Scene.prefer`), but does not ask Windows for it (0.0.21), so `pkg/desktop/calm.blood` does.
+When "Animation effects" is off in the settings of Windows, a card stands at its new place at once, and the lights on arrows stand still in the middle of them. Blood does not ask Windows for it, so `pkg/desktop/calm.blood` does, at every look.
 
 ## The options, and why this one
 
@@ -136,22 +122,21 @@ Built on 2026-12-26 (#94). When "Animation effects" is off in the settings of Wi
 | Mermaid | no pictures, no code, no places by hand. "we don't want something that limited" |
 | draw.io, Excalidraw, JSON Canvas | every box carries its place in numbers. An AI that adds a box has to find a free place, and one change touches many lines |
 | D2's own program | draws a finished picture: nothing in it can be clicked, pulled or glide in our window |
-| **D2's notation, our own drawing** | taken. The price: about 1,400 lines of our own to keep, trial window included |
+| **D2's notation, our own drawing** | taken. The price: a renderer of our own to keep, glideboard |
 
 ## States
 
 - **A box that is pulled:** still, pulled, let go. Only "let go" writes a line. While it is pulled, the file is not written.
-- **The text in the window and on the disk:** the same; changed on the disk (it is read, and glides); changed in the window (the file is read again, the one line is put into the newest text, and that is written). Not allowed: writing the old whole text over a newer one. The trial did that. Now `State.write_board` reads the file, changes the one line and writes; if the file is empty in that moment while the board was not, it writes nothing and says so. What is left: another program that writes between this reading and this writing, less than a turn of the program apart. `files.save` compares once more and keeps both versions then.
+- **The text in the window and on the disk:** the same; changed on the disk (it is read, and glides); changed in the window (the file is read again, the one line is put into the newest text, and that is written). Never is the old whole text written over a newer one: `State.write_board` reads the file, changes the one line and writes. If the file is empty in that moment while the board was not, it writes nothing and says so. When another program writes between this reading and this writing, `files.save` keeps both versions.
 - **Which scene a change is for:** all of them (it is written before `scenarios`), unless the box is only in this scene, or the scene already says something else about the same thing. Then it is written into the scene.
-- **On a page:** coming, shown, or wrong ("not found"). With every look from each to the others. **Large:** one board in place of its page; Escape lets go of the chosen box first and of the board then; a click in the menu and a file that is gone lead back to the page.
+- **On a page:** coming, shown, or wrong ("not found"). **Large:** one board in place of its page; Escape lets go of the chosen box first and of the board then; a click in the menu and a file that is gone lead back to the page.
 
 ## The tests that would break it
 
 1. The AI adds a line, and the person pulls a box in the same moment: both must be in the file.
-2. A box in a page of 100 boxes and 200 arrows: drawing must stay below the time of one picture. Measured on 2026-12-25 (release build, without a window and without real letters): 163 ms as in the trial, 5.6 ms after `near_dots` in `pkg/board/route.blood`.
-3. A line that cannot be read: the rest is still drawn, and the line is named with its reason.
-4. Two boards that show each other: drawing ends, and the way back is as long as the way in.
+2. A line that cannot be read: the rest is still drawn, and the line is named with its reason.
+3. Two boards that show each other: drawing ends, and the way back is as long as the way in.
 
-## Not in the first version
+They are in `app/boards_tests.blood`. How fast a large board is drawn is measured in glideboard.
 
-Other shapes of D2; numbers and infographics. The repository of its own: `diagram-repo.md`.
+Not built: a page does not show glideboard's own notation, `.glide` (#350).
