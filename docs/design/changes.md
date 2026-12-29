@@ -346,6 +346,21 @@ One page, one click away. Nothing unfolds in the list itself.
 
 **Where it is** is said with the words of Today (`Far.say`, `pkg/repo/repo.blood:159`). A branch that was taken in as one commit says "merged into main on 12 December" (step 4). That stays true whatever comes later. "For good" is not said: a later commit can take the work out again, and git still calls it landed [reader].
 
+### "Tell me when it is in main" (issue #189, a trial)
+
+Work often waits for a change of somebody else. An opened branch that the server has carries one line for that; a click, and nothing else is shown until its line has it. Then one row stands in the menu, with a yellow dot, for nothing is broken:
+
+```
+Round prices per line
+in develop, Ben
+```
+
+- A click opens the change that brought it, and the row is gone. The small x takes it away; "Undo" gives it back.
+- It comes with a merge, a rebase or a squash, also when the branch was deleted with it (`pkg/git/awaited.blood`). Nothing ever says "not found": after a squash with a deleted branch that would be false at the very moment the work landed.
+- Git is asked every 20 seconds, whatever is on the screen, and only while somebody waits. What the server has is known here after a fetch, as everywhere in Changes.
+- What is waited for stands in the settings, "waited_for".
+- Nobody has shown that this is needed. After a month of use it is looked at again; used once or never, it goes.
+
 ## 6. Where the other places show it
 
 - **Waiting for you** (step 2). One order, set here: first what is red, then tasks whose date has come, then lines. All within the six rows (`FIRST`, `pkg/sent/draw.blood:16`). A red row is a third kind of `sent.Row` with a click, which opens the change, and `x`. No "Reply": a reply needs the number of a line (`pkg/chat/chat.blood:30`), and this has none. It goes when it works again. After `x` it stays red in the list and does not come back for the same address and file.
