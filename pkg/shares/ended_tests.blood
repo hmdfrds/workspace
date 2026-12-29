@@ -8,6 +8,8 @@ priv shareable extern service Pipes {
     @target(os = "windows")
     fn read(pipe: u64, @ptr mut to: [u8], room: u32, @ptr mut read: [u32], overlapped: u64) -> i32 = "ReadFile";
     @target(os = "windows")
+    fn write(pipe: u64, @ptr from: [u8], size: u32, @ptr mut wrote: [u32], overlapped: u64) -> i32 = "WriteFile";
+    @target(os = "windows")
     fn error() -> u32 = "GetLastError";
     @target(os = "windows")
     fn shut(handle: u64) -> i32 = "CloseHandle";
@@ -98,8 +100,8 @@ test "the Linux is named after 20 s also when the call does not come back, and a
         assert silence.names() == [] && silence.ended() == 0
         silence.end_long(5 + LIMIT)
         assert silence.names() == ["Ubuntu"] && silence.ended() == 1 && silence.lets("ubuntu", 0, 5 + LIMIT) is .None
-        // Each second again, and the minute still counts from the first time.
-        silence.end_long(5 + LIMIT + 30 * LOOK)
+        // Each second again, but not for ever, and the minute still counts from the first time.
+        for x in 1..=30 { silence.end_long(5 + LIMIT + x * LOOK) }
         assert silence.lets("Ubuntu", 0, 5 + LIMIT + AGAIN - 1) is .None
         let next = silence.lets("Ubuntu", 0, 5 + LIMIT + AGAIN)
         assert next is .Some(2)
@@ -108,9 +110,49 @@ test "the Linux is named after 20 s also when the call does not come back, and a
         silence.end_long(5 + LIMIT + AGAIN + 2)
         assert silence.names() == []
         let (given_up, ends) = silence.heard(1, .Some(given()), 5 + LIMIT + AGAIN + 3)
-        assert given_up && ends.len() == 3 && silence.names() == [] && silence.out() == 0
+        assert given_up && ends.len() == MOST && silence.names() == [] && silence.out() == 0
         rest(ends)
     }
+}
+
+/// One byte every millisecond.
+fn drip(pipe: u64, there: std.sync.Channel<bool>, over: std.sync.Channel<bool>) needs { Pipes, std.sys.Clock } {
+    std.sync.Channel.close(there)
+    let count = [0u32]
+    while over.recv_timeout(1_000_000) is .Err(.Timeout) { let _ = Pipes.write(pipe, [1], 1, mut count, 0) }
+}
+
+/// The guard never rests here, so it tells Windows many times in the moment in which the call comes back.
+test "what was to end a call never ends the next one of the same thread" {
+    if std.os.target_os() != 2 { return }
+    let silence = Silence.new()
+    let there = std.sync.Channel.new<bool>(0)
+    let wets = std.sync.Channel.new<bool>(0)
+    let over = std.sync.Channel.new<bool>(0)
+    defer { Silence.release(move silence); std.sync.Channel.release(move there); std.sync.Channel.release(move wets); std.sync.Channel.release(move over) }
+    let (ended, hit) = (0u64, 0u64)
+    provide { std.sys.Host, std.tasks.PoolTasks, Threads, Pipes } {
+        let (dry, wet) = (pipe(), pipe())
+        provide { Hanging(dry.read) } { provide { Patient(silence) } {
+            scope {
+                let guard = fork { silence.watch_as(there, over, 1000, LIMIT) }
+                let water = fork { drip(wet.write, wets, over) }
+                let _ = there.recv_timeout(20_000_000_000)
+                let _ = wets.recv_timeout(20_000_000_000)
+                for _ in 0..300 {
+                    if said(try std.sys.Fs.exists("//wsl.localhost/Ubuntu/home/ana")) == "Operation timed out" { ended += 1 }
+                    if stuck(wet.read) != 0 { hit += 1 }
+                    let _ = silence.answers("Ubuntu")
+                }
+                std.sync.Channel.close(over)
+                std.tasks.Task.join_ok(move guard)
+                std.tasks.Task.join_ok(move water)
+            }
+        } }
+        shut(dry)
+        shut(wet)
+    }
+    assert ended == 300 && hit == 0
 }
 
 test "another Linux is not held up, and a call that was ended and still has an answer counts as one" {
