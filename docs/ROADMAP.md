@@ -7,12 +7,12 @@ Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), wit
 | Step | What it is |
 |---|---|
 | **1 Today** | Give a line of the page to the AI, and see it again when it is your move (#90). |
-| **2 Tasks** | The tasks, made new from their foundation (#91). |
-| **3 Changes** | What changed, what must be read, what it touches (#92). |
+| **2 Tasks** | What the AI may do with finished work, for each project (#134), and an AI that starts on a task (#46). The new foundation is built (#91). |
+| **3 Changes** | What changed, what must be read, what it touches. The new foundation is built (#92). |
 | **4 Map** | The code from above, and what belongs together (#93). |
 | **5 Wiki** | Pages about the projects (#94). |
-| **6 Search** | One field over pages, tasks, days and tags (#95). |
-| **7 Chat and Agents** | The one conversation with the AI and its helpers, and a page for sessions of your own (#96). |
+| **6 Search** | One field over pages, tasks, days and tags. Built (#95). |
+| **7 Chat and Agents** | The one conversation with the AI and its helpers, and a page for sessions of your own, thought through once more from the ground (#516). |
 | **8 Tools of work** | Jira, Bitbucket, Jenkins, plugins, and the AI at the controls of the whole program. |
 | **Look and themes** | Text sizes, spacing and the themes, beside the other steps (#243). |
 | **9 Last** | Security, hardening, other systems, and what is needed before others use it. Last, as Firda decided on 2026-12-24. |
@@ -39,10 +39,13 @@ For each module many agents first look for the best idea there is, for up to ten
 | **Changes as a picture** | Branches as lines, each change once, what has not landed beside it, "Ask" for all that came (#208). What is missing: #263. |
 | **Agents** | opencode with its tabs inside the window, and the sessions that wait for you first (#228 has what is missing). |
 | **Secrets** | Passwords encrypted by Windows; a page shows only their names, the AI may use them without reading them. |
-| **History** | Every change of a page with who made it, and the way back. |
+| **History** | Every change of a page, a task, a day, a board and the map with who made it, in one list, and the way back (#17). |
+| **Backup** | Once a day everything as one zip in a folder of your choice (#18). |
+| **Nothing gets lost** | What is typed is on the disk after two seconds at the latest (#729), a message that was sent stays there until opencode has it (#719), and a Linux that hangs holds nothing up (#111). |
+| **Quick and quiet** | A page of 10,000 lines can be typed in without a delay, and at rest the program takes about a tenth of a percent of one core (#20, #644). GitHub measures both for every change. |
 | **Diagrams** | A small text file that the AI writes and a hand can move. |
 
-Built means that it can be installed and used. **No part was tried with a real AI yet**: the tests play its answers (#105).
+Built means that it can be installed and used. For every change the tests talk to a real opencode with a stand-in for the AI. With a **real AI** only single parts were tried: lines of a page brought to an end, the wiki that writes itself, the reason in a commit. What is still to be tried by hand stands in #105.
 
 ## Versions
 
