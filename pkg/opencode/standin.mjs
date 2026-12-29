@@ -10,26 +10,39 @@
 import http from 'node:http'
 
 const words = m => typeof m?.content === 'string' ? m.content : (m?.content || []).map(c => c.text || '').join(' ')
-const says = text => ({ content: text })
-const calls = (name, input) => ({ tool_calls: [{ index: 0, id: 'c' + Date.now(), type: 'function', function: { name, arguments: JSON.stringify(input) } }] })
+// The commit that a helper was sent for, on its way or made.
+function work(order, done) {
+  const [, line, what, folder] = order
+  if (done) return { said: [`READY ${line}`], calls: [] }
+  return { said: [], calls: [['shell', { command: `git -c user.name=Ana -c user.email=ana@example.com commit -q --allow-empty -m "${what}"`, workdir: folder }]] }
+}
 
+// The words of a person and the report of a helper are both messages of the user for the AI (packages/core/src/session/runner/to-llm-message.ts:383,
+// v2.6.4), and they can come together. So all that is new since the AI spoke last gets its answer, not only the last of it (issue #671).
 function answer(messages) {
-  const last = messages.at(-1), text = words(last)
+  const spoke = messages.findLastIndex(m => m.role === 'assistant')
+  const fresh = messages.slice(spoke + 1), heard = fresh.filter(m => m.role === 'user').map(words), results = fresh.filter(m => m.role === 'tool').map(words)
   const order = messages.filter(m => m.role === 'user').map(words).map(t => t.match(/WORK (\d+) (.*) in (\S+)/)).find(Boolean)
-  if (order) {
-    const [, line, what, folder] = order
-    if (last.role === 'tool') return says(`READY ${line}`)
-    return calls('shell', { command: `git -c user.name=Ana -c user.email=ana@example.com commit -q --allow-empty -m "${what}"`, workdir: folder })
+  if (order) return work(order, results.length > 0)
+  const said = [], calls = []
+  // An order for a line of the page has its number in front.
+  const ordered = messages[spoke]?.tool_calls?.some(c => /^\d+: /.test(JSON.parse(c.function.arguments).description || ''))
+  for (const text of results) said.push(ordered ? 'A helper is at it.' : `Tool said: ${text.slice(0, 200)}`)
+  for (const text of heard) {
+    const call = text.match(/CALL (\S+) (\{.*\})/s), ready = text.match(/READY (\d+)/), line = text.match(/([^\n]*)\n\n\(line (\d+)\)/)
+    if (call) calls.push([call[1], JSON.parse(call[2])])
+    else if (ready) said.push(`${ready[1]}: Done.`)
+    else if (!line) said.push(`Stand-in reply to: ${text.slice(-60)}`)
+    else if (line[1].startsWith('why ')) said.push(`${line[2]}: Because the stand-in says so.`)
+    else calls.push(['subagent', { agent: 'general', description: `${line[2]}: ${line[1].split(' in ')[0]}`, prompt: `WORK ${line[2]} ${line[1]}` }])
   }
-  const call = words(messages.findLast(m => m.role === 'user')).match(/CALL (\S+) (\{.*\})/s)
-  if (last.role === 'tool') return says(call ? `Tool said: ${text.slice(0, 200)}` : 'A helper is at it.')
-  if (call) return calls(call[1], JSON.parse(call[2]))
-  const ready = text.match(/READY (\d+)/)
-  if (ready) return says(`${ready[1]}: Done.`)
-  const line = text.match(/([^\n]*)\n\n\(line (\d+)\)/)
-  if (!line) return says(`Stand-in reply to: ${text.slice(-60)}`)
-  if (line[1].startsWith('why ')) return says(`${line[2]}: Because the stand-in says so.`)
-  return calls('subagent', { agent: 'general', description: `${line[2]}: ${line[1].split(' in ')[0]}`, prompt: `WORK ${line[2]} ${line[1]}` })
+  return { said, calls }
+}
+
+// As the chat format has it: words and tools can be in one answer.
+function delta({ said, calls }) {
+  const tools = calls.map(([name, input], index) => ({ index, id: `c${Date.now()}-${index}`, type: 'function', function: { name, arguments: JSON.stringify(input) } }))
+  return { ...(said.length > 0 && { content: said.join('\n') }), ...(tools.length > 0 && { tool_calls: tools }) }
 }
 
 http.createServer((asked, reply) => {
@@ -37,11 +50,11 @@ http.createServer((asked, reply) => {
   asked.on('data', part => body += part)
   asked.on('end', () => {
     if (asked.method === 'GET') return reply.setHeader('content-type', 'application/json').end(JSON.stringify({ object: 'list', data: [{ id: 'stand-in', object: 'model' }] }))
-    const delta = answer(JSON.parse(body).messages)
+    const told = delta(answer(JSON.parse(body).messages))
     const send = choice => reply.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'stand-in', choices: [{ index: 0, ...choice }] })}\n\n`)
     reply.writeHead(200, { 'content-type': 'text/event-stream' })
-    send({ delta: { role: 'assistant', ...delta } })
-    send({ delta: {}, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' })
+    send({ delta: { role: 'assistant', ...told } })
+    send({ delta: {}, finish_reason: told.tool_calls ? 'tool_calls' : 'stop' })
     reply.end('data: [DONE]\n\n')
   })
 }).listen(Number(process.argv[2]), '127.0.0.1', () => console.log('ready'))
