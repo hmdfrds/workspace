@@ -49,6 +49,8 @@ Reading an ordinary answer removes its row. Reading a request, a matched edit or
 
 The lead starts a paragraph with the number of the line, outside fenced code. When the lead is quiet a reply without a number can count if no other message of yours intervened. An unfinished command needs a numbered answer.
 
+A read can split an example between messages. Only a paragraph outside the example can name a line. A tool step or the rest of the example alone cannot answer a line when the chat goes quiet. If the saved message starts partway through a numbered answer, Today asks for its beginning first.
+
 Only an explicit number in a finished answer to the current assignment can supply a reason. **Needs you** and **Put off** show what the lead wrote. They grant no permission. Opening a request keeps it. Replying clears it, and a failed send restores it. New work on the line or a dismissal retires that request.
 
 ### One quiet line
