@@ -17,7 +17,7 @@ Enter sends. Shift+Enter starts a new line. **Reply** puts the subject above the
 
 The field keeps a draft in `draft.json`. It includes the subject. Clearing or sending removes the draft. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went (`pkg/chat/kept.blood`).
 
-Without a connection the words stay in the field. A failed send can come back into an empty field. Newer typing and its selection stay intact. For messages still waiting above the field, retry the same words, edit them or dismiss them. A retry uses the same ID. Changed words get a new ID. A late acknowledgement clears the warning (`pkg/chat/posted.blood`).
+Without a connection the words stay in the field. A failed send can come back into an empty field. Newer typing and its selection stay intact. For messages still waiting above the field, retry the same words, edit them or dismiss them. A refused reply keeps its subject, even on restart. Clear the subject to send it as a new message. An unchanged retry in the same conversation can use the same ID while the window stays open. Only an acknowledgement from that conversation clears the warning (`pkg/chat/posted.blood`).
 
 ### While the AI works
 

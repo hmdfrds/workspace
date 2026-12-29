@@ -118,6 +118,8 @@ Each number belongs to one line across the folder. Windows and a Linux can have 
 
 **Commits.** The helper's command, its project and the time in the Git log have to agree (`pkg/git/made.blood`). If several helpers fit or a single commit command could mean two commits, Workspace leaves the uncertain matches out. A new ID after a rebase updates a pending read. A file already open stays where you were reading and says “Written anew”. [Matching trials](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md#6-where-each-fact-comes-from).
 
+The commit and its tests stay in Changes when you switch chats. Git can still report where that commit landed. Only the connected chat can associate a new commit with a line. Two chats can use the same name for different helpers. If both claim a commit, it counts for neither, even after a known rebase (`pkg/sent/claims.blood`).
+
 **Edits.** On an answered line without a known commit, a completed edit must explain the whole patch. A file name, a write command or an extra change by a formatter is insufficient. A match that could belong to two lines is left out.
 
 Compare the last commit, the index and the file in that checkout. Count each file once. Check again on opening. A new answer, order, connection, folder or dismissal invalidates the result. Patches stay in memory. A restart asks again. A failed check gives no count.
