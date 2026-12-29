@@ -27,25 +27,27 @@ Whoever wants something from the program, a person, the leading AI or a terminal
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
-- **A change is asked for first and opened then** (#670). A worker looks for this one commit after the question was put, so it does not matter what the page below has read. Nothing is covered
-  before git has it, and the end is always one of these (`app/reach.blood`):
+- **A change and a place of the map are asked for first and opened then** (#670). A worker looks for this one commit or file after the question was put, so it does not matter what the page below
+  has read. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
 
 ```mermaid
 stateDiagram-v2
     [*] --> Looking: ws show Changes/shop/1a2b3c4
-    Looking --> Arriving: git has it, the page is covered
-    Looking --> [*]: Absent, there is no such commit
+    Looking --> Arriving: it is there, the page is covered
+    Looking --> [*]: Absent, there is no such commit or file
     Looking --> [*]: Offered, for somebody writes
     Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
-    Arriving --> [*]: Shown, its files are on the screen
+    Arriving --> [*]: Shown, all of it is on the screen
+    Arriving --> [*]: Missing, the page has no such heading
     Arriving --> [*]: Refused, the person went on
     Arriving --> [*]: Unavailable, git could not read its files, or 20 s are over. It stays on the screen
 ```
 
 - "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
+- A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
 - Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
 - What is shown has two workers of its own, so a project that hangs on the page of the person holds up no call.
-- A place of the map and a page are still looked for in what the window has read (#670, the next steps).
+- A page is still looked for in what the window has read, again and again for two seconds (#670, the last steps).
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
 
