@@ -34,7 +34,9 @@ The keys that lead from one part of the window to another stand in Settings, und
 ## Which line is shown
 
 One place in the code answers this (`spot_of` in `pkg/search/words.blood`), and the row, the marks in it, Enter and a click all read that answer: the
-first of the lines with the most of the words.
+first heading among the lines with the most of the words, and without one the first of these lines. A passing "session timeout" above the heading
+"Session timeout" does not take the page there (#95). It decides within a page only: in the list an old page with a fitting heading does not stand
+above the day of this week.
 
 - A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
   looked for as it is written.
@@ -58,6 +60,23 @@ and since when it holds. "Is that in develop already?" is answered in the list.
   never arrived. The program keeps both already (`State.fates` in `pkg/sent/sent.blood`).
 - A line that was made into several tasks has no word of its own; its tasks have theirs.
 - A line stays the chosen one when its word changes.
+
+## Words in a diagram
+
+A page is found by what stands in the diagrams that it shows (#95): the boxes, notes, columns and arrows, also of a diagram that lies in a box.
+
+```
+  Paying                                         Wiki
+  In a diagram: Ledger Service
+```
+
+- **The row says that it is a diagram**, and Enter opens the page at the line that shows it. When a line of the page has as many of the words, that line
+  is shown.
+- **Only what a person reads there.** An id, a colour or a place would match words that nobody sees.
+- **No result of its own.** A diagram is part of its page. One that no page shows is not found.
+- **A `#core` in a box is no tag.** Renaming a tag does not change diagrams, so the list of tags does not count them.
+
+Refused: *searching the text of the file.* It finds the page for every name of a box and every colour, and has no line to show.
 
 ## What lies in front
 
@@ -83,4 +102,4 @@ place* (`go_on`), as before #521: it opens the page again and scrolls to the car
 
 ## Not in it
 
-The words of the chat and of diagrams, and more than one line of a page that the AI was never given (#95).
+The words of the chat, and more than one line of a page that the AI was never given (#95).
