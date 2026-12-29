@@ -68,7 +68,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Themes/<name>.json` | a theme of your own, see below |
 | `History` | every change of the pages, the boards and the map, with who made it: a git store of its own, which never leaves this computer |
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
-| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, the theme, and whether the menu is folded |
+| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, the theme, whether the menu is folded, and where the copies of each day go |
 | `.changed` | the exact lines of what changed since your message, for the second AI that checks them. Emptied at each start |
 | `chat.json` | which conversation of opencode is the one on the right, and what the AI was last told of its instructions. The words themselves are kept by opencode, in its own folder, so a copy of this folder does not hold them |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
@@ -104,6 +104,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   is "another program". "History" above a page of the wiki shows its versions, the newest first, with what was different in each, and "Put this
   version back" writes the old text on the page, where Ctrl+Z takes it away again. Nothing is ever taken out of the store. So a password that stood in a page as plain text, from before Secrets knew it,
   stays in the old versions after it was moved out of the page.
+- **Backup**: choose a folder in Settings, best on another disk, and once a day everything in your workspace is copied there as one zip. The newest seven stay, and the first
+  of each of the last three months; pictures lie once beside them, and none is ever taken away. "How to get it back.txt" beside the copies says what to do on a new computer, without this program.
+  Not in it: what was said in the chat. Passwords are in it, but only the Windows login on the computer where they were kept can open them. When no copy could be made, the program says so once a day.
 - **Agents**: opencode itself, with its tabs, for work that you lead. A session in it that waits for you stands in the
   menu under "Waiting for you", in every place, and a click goes there.
 - **Changes** is a picture. Each branch that lives long (the main one, and the newest releases) is an upright line, and each change a box
