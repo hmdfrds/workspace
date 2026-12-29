@@ -95,7 +95,13 @@ Middle: the opened entry of Changes, the one that is there today. Only the headi
 
 At the same moment the chat on the right goes to the AI's answer for this line. So facts stand in the middle, and what the AI says stands on the right.
 
-### A row was clicked, and there are no commits
+### A row was clicked, and a file matches a completed edit
+
+The answer opens in chat. Today checks the file again. If it still matches, Changes shows just that edit. **Staged only** means the working file is back to the last commit. **Staged · file differs** means there is other work on disk. The other two labels are **In the file** and **Staged and in the file**.
+
+If the match went away, the answer stays in sight. If you have started typing or gone elsewhere, you keep your place. Alt+Left takes you back from the edit.
+
+### A row was clicked, and there is only an answer
 
 The page stays. The chat goes to the answer, to the question, or to your own message when nothing came.
 
@@ -156,7 +162,8 @@ A line you gave away has exactly one word.
 | **asks you** (dot) | a helper of this line needs a yes. Since #150 only where the rules of a company want a person, or where the yes of the program did not arrive | `talk.Question.session` (`pkg/talk/talk.blood:59`) |
 | **needs you** or **put off** (dot) | the lead says why it cannot go on or chose to wait | the numbered answer |
 | **not pushed** (dot) | the AI is through, and commits are only on this computer | git |
-| **answered** (dot) | the AI is through, no commits; the answer is in the chat | the chat |
+| **2 files not committed** (dot) | two files or their staged copies still match the edits | the completed edits and git |
+| **answered** (dot) | the AI is through and the answer is in the chat | the chat |
 | **no answer** (dot) | the AI is quiet, and nothing came for this line: cut off, failed, forgotten, never begun | the chat |
 | with the AI | the AI works, and is not through with this line | the chat |
 | idle since 15:34 | this line has no answer, active work or known commit after an hour | this line’s own activity |
@@ -169,7 +176,8 @@ A project without a server says "not merged" instead of "not pushed". It has lan
 
 **When does a row leave?**
 - "asks you", "not pushed", "no answer": when that is no longer so, or by `x`. Opening changes nothing. The move is still yours.
-- "answered": when you open it. Here reading **is** the move.
+- A file count stays while the match holds, even after you read the answer. A tick on the task or taking the line away ends the wait.
+- “answered” leaves when you read it.
 - “needs you” and “put off” stay until a helper resumes, a reply goes through or you take the line away.
 - By `x`: the row and the word go, and the line is plain text again. Under the mouse the row says "taken away" and keeps its place until the mouse leaves the menu, so that a second click does not hit the next one. The commits stay, and Changes shows them as "not merged, on …" (`pkg/changes/list.blood:126`). A "pushed" line has an `x` too, in the list behind the grey line: a branch that nobody will merge must not stay for ever. A line the AI is working on has none; there the chat has "Stop".
 
@@ -236,7 +244,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Enter | next line |
 | Ctrl+Enter | gives the line to the AI, without the marks of a list or a box. Of selected lines the first is the sentence, the rest goes along |
 | Ctrl+Enter on a line that was given | nothing; say more with "Reply" |
-| click on a row, or on a word on the page | opens it: commits in the middle, the answer in the chat |
+| click on a row, or on a word on the page | opens the answer in chat and the commits or matching edits in the middle |
 | `<-` on a row | the same, and "About: …" stands above the chat field with the caret in it |
 | `x` on a row | takes it away |
 | F6 | from the page to the chat field and back. Both keep the selection and the draft stays unsent |
@@ -263,6 +271,14 @@ If `lines.json` is lost, the program reads back to the start of the chat before 
 **Which helper works on it.** The lead's order says so. Its short label begins with the number, and opencode keeps the helper's conversation beside it (`opencode/core/src/tool/plugin/subagent.ts:41`, `:165` and `:217`). In the store 243 of 250 orders name that conversation, the other 7 failed [own run]. Read the order, not the title of the helper: 30 orders went to a helper that was there already, under its old title. Ask for exactly these conversations whether they run. The present list ends at 30 (`pkg/opencode/opencode.blood:181`).
 
 When a helper of a helper asks, the order tells which line says “asks you”. The answer goes to the helper that asked. When an order named no line and can mean several, a test it left running keeps them open too.
+
+**Which edits still wait for a commit** ([#274](https://github.com/hmdfrds/workspace/issues/274)). Count files only on an answered line without a known commit. A question or a request for you comes first.
+
+1. Read the result of a completed `edit` during this helper’s order. One replacement has to explain the whole patch, including the counts and the unchanged lines around it. A path, a command, a `write` input or an extra change by a formatter cannot do that. Leave out a change that could belong to two lines.
+2. In that checkout compare the last commit, the index and the file on disk. The whole change between two versions must be the recorded replacement. If only the staged copy matches, a change on disk stays out of view. Count each matching file once.
+3. Look again with the other checks and when you open the line. Forget the result on a new answer, order, connection, folder or dismissal. Patches stay in memory. On restart ask again. A failed check gives no count. An open change stays as you saw it.
+
+[Why these three versions matter](https://github.com/hmdfrds/workspace-evidence/blob/33174cd996b2ddb4289b66dc78a16d2400254530/docs/design/trials/274-uncommitted/worktree.md). The [drawing and checks](https://github.com/hmdfrds/workspace-evidence/blob/1b17286731bc0ef05ab1ea25565e91583df1427f/docs/design/trials/274-uncommitted/proposal.md) use a fictional timetable. See `pkg/opencode/edited.blood`, `pkg/sent/edits.blood`, `pkg/git/matching.blood` and `app/line_tests.blood`.
 
 **Which commits it made.** The clock says so. No plugin, no log of its own.
 1. When a helper of the line is quiet, read its shell commands. The program does this for the tests already (`pkg/opencode/read.blood:142`, `read_runs`; `pkg/opencode/opencode.blood:196`).
@@ -401,5 +417,5 @@ Count in the same week: how often a row was opened; how many rows stood there at
 - Nothing of this was built or run. The menu was drawn, the ties were tried on old data only.
 - The clock was tried on projects in Windows. For a project in a Linux, opencode and git run in the same Linux, so they share a clock; not tried.
 - When the person has changed `lead.md`, the program does not renew it (`pkg/opencode/setup.blood:38`), and the new part is missing. The lines then say "no answer" more often. The program has to say so once.
-- A helper that works and does not commit leaves "answered". What lies there stands in Changes under "Not committed yet".
+- “Answered” can still hide an edit the program could not verify. Undo followed by an identical edit counts as a match. The program cannot say who typed it last.
 - The work laptop was not looked at. That colleagues review by pull request there is a guess.
