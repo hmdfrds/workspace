@@ -316,7 +316,7 @@ A good fetch that brings nothing still writes the names, so its time counts. A f
 One page, one click away. Nothing unfolds in the list itself.
 
 1. **Heading:** your sentence, or the title. Below it the project, who, when, where it is, the commit. A change that was opened from the picture has its title there, and when a line of your page or a task asked for it, that sentence stands on top of the rest with its day (#142). A click leads there, and "Check" gets it word for word. When helpers of two lines can have made the commit, nothing stands there.
-2. **The commit says:** the first five lines of its text, without the trailers. It is a claim, and the words above it say whose. It is the cheapest answer to "why".
+2. **The commit says:** the first five lines of its text, without the trailers. It is a claim, and the words above it say whose. It is the cheapest answer to "why". The AI is told to write one (issue #187): what is different now, then `Why:` with the reason it was given and `Also:` with what nobody asked for (`app/assistant.blood`, "How work goes", 5). `Also:` is what the AI says about itself. When it is missing, that proves nothing.
 3. **Facts with their proof:** the file and the changed line, as `pkg/changes/must.blood` draws them now, in grey. Without a fact: "The rules found nothing in it."
 4. **"Also different"** (`pkg/changes/also.blood`): what is no finding and still has a name, in grey, with its file. Settings with both values and new addresses (#328), and first of all the **fields that a UI still has** (#103, 28 December 2026):
 
