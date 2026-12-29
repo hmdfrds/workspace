@@ -1,0 +1,80 @@
+/// A page of the Wiki or of Tasks that is asked for by its address (`Reach.page`, #670): the disk says whether it is there, whatever the areas have read so far.
+namespace workspace
+
+/// The wiki asks for all of its pages, and nobody reads them: the reading takes long.
+priv fn unread(dir: str, pages: Vec<(str, str)>) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let d = on_disk(dir, pages)?
+    d.s.wiki.refresh()
+    d
+}
+
+priv fn page_shown(d: desk.Desk<State, Msg>) -> str { if d.s.shown.len() > 0 && d.s.shown[0].in.page_here() is .Some(p) { p.page.text.clone() } else { "nothing" } }
+
+test "a page is shown while the wiki is still being read, as the disk has it at that moment (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = unread(dir.path(), [("Wiki/ui/shop.md", "# Shop\nOne")])?
+        assert d.s.wiki.pages.len() == 0 && !d.s.wiki.ready
+        let first = d.s.wiki.turn
+        std.test.assert_eq_str("first", outside(mut d, "show Wiki/ui/shop.md"), "Status.Shown On the screen: Shop")
+        std.test.assert_eq_str("its words", page_shown(d), "# Shop\nOne")
+        // The AI writes it once more, and shows it again.
+        std.sys.Fs.write("${dir.path()}/Wiki/ui/shop.md", std.bytes.of_str("# Shop\nTwo"))?
+        std.test.assert_eq_str("again", outside(mut d, "show Wiki/ui/shop.md"), "Status.Shown On the screen: Shop")
+        std.test.assert_eq_str("its new words", page_shown(d), "# Shop\nTwo")
+        // The long reading began before all that. What it says is not taken, and it is asked again.
+        d.s.wiki.jobs = []
+        d.send(.Wiki(.Found { turn: first, files: wiki.Files { pages: [wiki.Page.of("ui/shop.md", .Some("# Shop\nOne"))] } }))
+        assert d.s.wiki.jobs.len() == 1 && d.s.wiki.pages[0].text == "# Shop\nTwo"
+        d.send(.Wiki(wiki.do_job(d.s.wiki.jobs[0])))
+        assert d.s.wiki.ready && d.s.wiki.pages.len() == 1 && d.s.wiki.pages[0].text == "# Shop\nTwo"
+    }
+}
+
+test "what the person typed and is not saved is shown, and not what the disk has (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = unread(dir.path(), [("Wiki/shop.md", "# Shop")])?
+        d.send(.Wiki(wiki.do_job(d.s.wiki.jobs[0])))
+        d.s.wiki.pages[0].write("# Shop\ntyped")
+        d.s.wiki.pages[0].unsaved = true
+        d.send(ask_window(7, ["show", "Wiki/shop.md"]))
+        looked_for(mut d, .Page(Paper { address: "Wiki/shop.md", text: .Some("# Shop\nother") }))
+        std.test.assert_eq_str("its words", page_shown(d), "# Shop\ntyped")
+    }
+}
+
+test "only a page of the workspace is there, by exactly its name (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = unread(dir.path(), [("Wiki/shop.md", "# Shop"), ("Wiki/SUMMARY.md", "- [Shop](shop.md)"), ("Wiki/Deleted/old.md", "# Old"), ("Wiki/.git/x.md", "# Hidden"), ("Tasks/Deleted/old.md", "# Old"), ("private.md", "# Not a page")])?
+        for address in ["Wiki/none.md", "Wiki/Shop.md", "wiki/shop.md", "Wiki/SUMMARY.md", "Wiki/Deleted/old.md", "Wiki/.git/x.md", "Wiki/../private.md", "Tasks/../private.md", "Tasks/Deleted/old.md", "Tasks/none.md"] {
+            let said = outside(mut d, "show ${address}")
+            std.test.assert_msg(said.starts_with(if address.starts_with("wiki") { "Status.Refused " } else { "Status.Absent There is no page ${address}" }) && d.s.shown.len() == 0, "${address}: ${said}")
+        }
+        std.sys.Fs.write("${dir.path()}/Tasks/odd.md", [0xffu8, 0xfeu8, 0x00u8])?
+        std.test.assert_eq_str("no text", outside(mut d, "show Tasks/odd.md"), "Status.Absent Tasks/odd.md is not plain text, so it is no task.")
+    }
+}
+
+test "a click on a page that was not read yet opens it at its heading, and one that is gone leaves everything as it is (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let text = "# Shop\nwords\n## Late cards\nmore"
+        let d = unread(dir.path(), [("Wiki/shop.md", text)])?
+        d.send(.Chat(.Page(.Link { address: "Wiki/shop.md#late-cards" })))
+        // It waits behind no reading of all pages.
+        assert d.s.place == Place.Today && d.s.jobs.any(|j| j is .Reach(r) && r.path == "Wiki/shop.md" && j.queue() == Queue.Calls)
+        for _ in 0..3 { done(mut d); d.wait(50) }
+        assert d.s.place == Place.Wiki && d.s.wiki.open == "shop.md" && d.s.click is .None && d.s.spot is .None
+        assert d.s.wiki.page.page.caret == (text.find("## Late") ?? 0)
+        d.send(.Go(.Today))
+        d.send(.Chat(.Page(.Link { address: "Tasks/none.md" })))
+        done(mut d)
+        assert d.s.place == Place.Today && d.s.note == "There is no page Tasks/none.md in this workspace."
+    }
+}
