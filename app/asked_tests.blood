@@ -215,32 +215,6 @@ test "an older call that still looks for its page covers nothing that came after
     assert d.s.shown.len() == 0
 }
 
-priv fn of_git(wrong: str) -> Msg { .Changes(.Git(.Files { sha: "abcdef123456", commits: [], files: [], musts: [], blind: "", wrong: wrong.clone() })) }
-
-test "a change is on the screen when git has it, and one that is not there covers nothing" {
-    let d = review_window()
-    d.send(.Go(.Today))
-    d.key(.F { n: 6 })
-    looked(mut d)
-    d.send(ask_window(1, ["show", "Changes/shop/abcdef123456"]))
-    std.test.assert_eq_str("git was not heard yet", heard_after(mut d, 1_000), "")
-    assert d.s.middle() == Middle.Shown
-    d.send(of_git(""))
-    assert heard_after(mut d, 300).starts_with("1 Status.Shown On the screen: ")
-    escape(mut d)
-    d.send(ask_window(2, ["show", "Changes/shop/abcdef123456"]))
-    d.wait(300)
-    d.send(of_git("This project has no commit abcdef123456"))
-    std.test.assert_eq_str("git has it not", heard_after(mut d, 300), "2 Status.Unavailable shop: This project has no commit abcdef123456")
-    assert d.s.middle() == Middle.Page
-    d.send(ask_window(3, ["show", "Changes/nowhere/abcdef123456"]))
-    std.test.assert_eq_str("no such project", heard_after(mut d, 500), "3 Status.Unavailable There is no such change in your projects.")
-    assert d.s.middle() == Middle.Page
-    // Git hangs.
-    d.send(ask_window(4, ["show", "Changes/shop/abcdef123456"]))
-    std.test.assert_eq_str("nobody knows", heard_after(mut d, 21_000), "4 Status.Unavailable On the screen, but git has not answered yet whether it exists: Changes/shop/abcdef123456")
-}
-
 /// Waits for the answer to a question from outside, with the work behind the window done in between.
 priv fn answer_with(mut d: desk.Desk<State, Msg>, around: Around, said: str) -> str needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell } {
     d.s.answers = []
@@ -296,7 +270,7 @@ test "a commit with one wrong digit is not shown as another one, and a line or a
         settle(mut d, around)
         let wrong = "${sha[0..sha.len - 1]}${if sha.ends_with("0") { "1" } else { "0" }}"
         let said = answer_with(mut d, around, "show Changes/shop/${wrong}")
-        assert said.starts_with("Status.Unavailable shop: ") && said.contains(wrong)
+        std.test.assert_eq_str("the wrong one", said, "Status.Absent There is no commit ${wrong} in shop.")
         assert d.s.shown.len() == 0
         std.test.assert_eq_str("the right one", answer_with(mut d, around, "show Changes/shop/${sha}"), "Status.Shown On the screen: Changes/shop/${sha}")
         for place in ["Changes/shop/${sha}", "Map/shop/a.txt"] {
@@ -345,5 +319,86 @@ test "who asks a place in the code is told from outside, with real projects, and
         assert d.s.answers.len() == 1 && d.s.answers[0].1.status == .Unavailable
         std.test.assert_eq_str("the hands", hands(d), before)
         assert d.s.card.open is .None && d.s.aside.open is .None
+    }
+}
+
+test "a change that came a moment ago is shown, whatever was read before (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let heard: Vec<str> = []
+        for (name, before) in [("Settings", Place.Settings), ("the Map", Place.Map), ("Changes", Place.Changes)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+            let own = trial.at(dir.path(), around.env)?
+            own.start("work/shop")?
+            let _ = own.commit("work/shop", "Keep the user", "a.txt", "Ben")?
+            let folder = "${dir.path()}/Workspace"
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.Fs.write("${folder}/settings.json", std.bytes.of_str("{ \"projects\": [\"${dir.path().replace("\\", "/")}/work\"] }"))?
+            let d: desk.Desk<State, Msg> = desk.of(State.of(folder, std.time.civil_from_days(20_000)))
+            d.s.wants.push(.Look)
+            settle(mut d, around)
+            d.send(.Go(before))
+            settle(mut d, around)
+            d.send(.Go(.Today))
+            settle(mut d, around)
+            // While nobody looks a file and its commit come into the project that is known, and then a second project.
+            for (kind, project) in [("commit", "shop"), ("project", "api")] {
+                if kind == "project" { own.start("work/api")? }
+                let sha = own.commit("work/${project}", "Ask for users", "b.txt", "Ana")?
+                let address = "Changes/${project}/${sha}"
+                let said = answer_with(mut d, around, "show ${address}")
+                if said != "Status.Shown On the screen: ${address}" { heard.push("${kind}, ${name}: ${said[0..std.num.min(said.len, 60)]}") }
+                d.key(.Escape)
+                settle(mut d, around)
+            }
+        }
+        std.test.assert_eq_str("each is shown", std.text.join(heard, "|"), "")
+    }
+}
+
+test "a commit of a merged branch opens as the change that landed, and nobody says no while a project cannot be read (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let own = trial.at(dir.path(), around.env)?
+        own.start("work/shop")?
+        // Older ones are not in the picture.
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let _ = own.commit("work/shop", "Keep the user", "a.txt", "Ben", now - 300)?
+        let folder = "${dir.path()}/Workspace"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("${folder}/settings.json", std.bytes.of_str("{ \"projects\": [\"${own.folder}/work\", \"${own.folder}/old\"] }"))?
+        std.sys.Fs.make_dir_all("${own.folder}/old")?
+        let d: desk.Desk<State, Msg> = desk.of(State.of(folder, std.time.civil_from_days(20_000)))
+        d.s.wants.push(.Look)
+        settle(mut d, around)
+        d.send(.Go(.Changes))
+        settle(mut d, around)
+        d.send(.Go(.Today))
+        settle(mut d, around)
+        // The person's page has the picture of before the merge.
+        let _ = own.run("work/shop", ["switch", "-q", "-c", "round-prices"])
+        let side = own.commit("work/shop", "Round prices", "b.txt", "Ana", now - 200)?
+        let _ = own.run("work/shop", ["switch", "-q", "main"])
+        let _ = own.run("work/shop", ["merge", "-q", "--no-ff", "-m", "Merge branch 'round-prices'", "round-prices"], "Ana", now - 100)
+        let merge = own.run("work/shop", ["rev-parse", "HEAD"])
+        for sha in [side.clone(), merge.clone()] {
+            std.test.assert_eq_str("shown", answer_with(mut d, around, "show Changes/shop/${sha}"), "Status.Shown On the screen: Changes/shop/${sha}")
+            let c = d.s.shown[0].in.changes
+            std.test.assert_eq_str("its change", std.text.join(["${p.entry.sha} ${p.files.len()}" for p in c.opened], " "), "${merge} 1")
+            // The page of the person is as it was: what is new waits there until it is looked at.
+            assert !d.s.changes.trees.any(|t| t.boxes.any(|b| b.entry.sha == merge))
+            d.key(.Escape)
+            settle(mut d, around)
+        }
+        // A second one with this name, whose files a cut of the power has emptied.
+        own.start("old/shop")?
+        own.write("old/shop/.git/HEAD", "")?
+        let said = answer_with(mut d, around, "show Changes/shop/0123456789ab")
+        std.test.assert_msg(said.starts_with("Status.Unavailable Nobody can say whether it is there. ") && said.ends_with("/old/shop: Its git repository is damaged"), said)
+        assert d.s.shown.len() == 0
+        assert answer_with(mut d, around, "show Changes/shop/${merge}").starts_with("Status.Shown ")
     }
 }
