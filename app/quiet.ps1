@@ -100,3 +100,10 @@ $calls = ($to.Calls - $from.Calls) / $time
 '  Windows    {0:n0} calls a second, at most {1}' -f $calls, $MostCalls
 '  memory     {0:n0} MB of its own, at most {1}' -f $to.Memory, $MostMemory
 if ($processor -gt $MostProcessor -or $calls -gt $MostCalls -or $to.Memory -gt $MostMemory) { throw 'The program takes more at rest than it may' }
+
+# Draft trial for #127. Only after the measurement and its own window have finished.
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:GITHUB_HEAD_REF -eq '127-first-letter') {
+    if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'The trial requires a disposable GitHub runner.' }
+    python -I -B "$PSScriptRoot/first-letter/hosted.py"
+    if ($LASTEXITCODE -ne 0) { throw 'The shortcut trial did not finish.' }
+}

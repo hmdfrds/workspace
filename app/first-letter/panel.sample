@@ -1,0 +1,90 @@
+/// Windows trial for #127. Run only from the driver, in its own disposable directory.
+namespace quick
+
+shareable extern service Safe {
+    priv fn on_runner() -> i32 = "trial_runner";
+}
+
+enum Msg { Wake, Type(str), Save, Leave }
+struct Line { text: str = "", wake: bool = false, save: bool = false, leave: bool = false }
+
+fn draw(s: Line, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { pad: ui.Insets.all(12.0) }) { mut v =>
+        v.key(.Hotkey { id: 2 }, ui.Mods {}, .Wake)
+        v.field("line", "Add to Today", s.text, ui.FieldSpec { h: .Fixed(36.0) }, |move text| .Type(move text))
+        v.on_key(.Enter, ui.Mods {}, .Save)
+        v.on_key(.Escape, ui.Mods {}, .Leave)
+    }
+}
+
+fn on(mut s: Line, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Wake => { s.wake = true; cmds.focus(ui.key("root").child("line")) }
+        .Type(text) => s.text = text
+        .Save => s.save = true
+        .Leave => s.leave = true
+    }
+    cmds
+}
+
+fn trial() -> u8 needs { ui.WindowHost, std.sys.Clock, std.sys.Fs, Safe } fails { std.sys.IoError } {
+    if Safe.on_runner() != 1 { return 30 }
+    let width = 520.0f32
+    let height = 64.0f32
+    let sh = ui.Window.open(width, height, "One line trial", ui.tokens.Theme.Dark, .FloatingPanel { start_hidden: true, focus: .Activating })
+    defer sh.close()
+    if !sh.is_open() { return 31 }
+    let keys = ui.Mods { cmd: true, shift: true }
+    // The separate editor already owns Ctrl+Shift+F23.
+    let busy = sh.register_hotkey(1, 0x86, keys)
+    let free = sh.register_hotkey(2, 0x87, keys)
+    let scene = ui.Scene.new<Msg>(width, height)
+    let s = Line {}
+    let events: Vec<ui.engine.HostEvent> = Vec.with_capacity(32)
+    for _ in 0..32 { events.push(ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }) }
+    let frame = scene.step_host_with(s, mut sh, draw)
+    if std.sys.Fs.exists("prepare")? { let _ = sh.present(mut scene, frame, scene.wants_frame()) }
+    std.sys.Fs.write("ready", std.bytes.of_str("conflict=${busy} next=${free}"))?
+    let deadline = std.sys.Clock.now() + 60_000_000_000
+    let open = false
+    let turns = 0u64
+    let state = ""
+    let lines = ""
+    let failed = false
+    while std.sys.Clock.now() < deadline && !std.sys.Fs.exists("quit")? {
+        if !sh.poll_inputs_with(8, mut events, mut scene, mut s, ui.OutlineText {}, draw, on) { break }
+        if s.wake {
+            if !open {
+                if Safe.on_runner() != 1 { return 32 }
+                turns += 1
+                open = true
+                sh.set_visible(true)
+                scene.invalidate()
+            }
+            s.wake = false
+        }
+        if open {
+            let kind = scene.step_host_with(s, mut sh, draw)
+            if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+            if s.save && !s.leave && s.text.trim() != "" {
+                let more = "${lines}${s.text}\n"
+                failed = try { std.sys.Fs.write("today.md", std.bytes.of_str(more))?; false } catch { std.sys.IoError { .. } => true }
+                if !failed { lines = more; s.leave = true }
+            }
+            if s.leave { sh.set_visible(false); s = Line {}; open = false; failed = false }
+        }
+        s.save = false
+        s.leave = false
+        let note = "${turns} open=${open} focused=${open && sh.panel_has_key_focus()} field=${scene.focused() == ui.key("root").child("line")} failed=${failed} text=${s.text}"
+        if note != state { std.sys.Fs.write("status", std.bytes.of_str(note))?; state = note }
+    }
+    if busy { let _ = sh.unregister_hotkey(1) }
+    if free { let _ = sh.unregister_hotkey(2) }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Safe } {
+        try { trial()? } catch { std.sys.IoError { .. } => 33 }
+    }
+}
