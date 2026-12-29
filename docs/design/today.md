@@ -353,19 +353,9 @@ A message that ends with `(line 47)` is a line the person gave you from their pa
    Have the helper check the exact checkout, the running build and the state this line asked for before saving a fresh PNG. A branch name alone is not enough. Check again after any change. Look at the picture. Only if it passes those checks, put a link on the next line of the numbered answer, for example `[See result · taken by the AI](Pictures/export-7fa31b2-example.png)`. Otherwise leave it out without comment.
 ```
 
-Rule 1 of "How work goes" (`app/assistant.blood:124`) becomes:
+**Tasks from a day** ([#42](https://github.com/hmdfrds/workspace/issues/42)). Ask in the chat. The leading AI reads the day and gives the window one exact line per action. A box is already a task. The AI reports what was added, what was there and what it could not add. It starts none of the work.
 
-```
-1. The page of the day is read only when you are asked to. When the person wants tasks from it, write one file for each plain line that is something to do, titled with the words of the line, and say how many. A line with a box is a task already: make no file for it. Do not write on the page.
-```
-
-Why without a list first: "then i will ask ai to read it and maybe add to task if there's any". The order is given; a second yes is one question too many. A wrong task goes to `Tasks/Deleted`.
-
-`Today/*` changes from `ask` to `deny` (`app/assistant.blood:79`). "An AI never changes the person's words" is fixed.
-
-Rules 4 and 5 stay as they are: "Nobody pushes or merges without a clear yes of the person" and "do not take its word" (`app/assistant.blood:127`, `:128`).
-
-**The AI never:** writes on the page, ticks a box, sets a word, pushes or merges without a yes, reads the page unasked. The program never sends the AI a message by itself.
+Today checks the line in the saved page and, if open, in the editor (`pkg/today/source.blood`). A changed, repeated or protected line stops. Examples in fenced code do not count. The window leaves the note, selection and unsaved words alone. The [task page](tasks.md#7-what-the-ai-is-told) keeps the way back.
 
 ## 8. The order to build
 
