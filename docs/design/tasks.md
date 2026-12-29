@@ -116,7 +116,9 @@ Only you ask for work. Creating a task leaves the work itself for later. Sending
 
 **Make tasks from Today.** The leading AI picks the actions. Its `from_day` tool sends the address and one exact line to the [open window](architecture.md#the-door). The task has the line's words as its title. Its `from:` holds the day, the words the line is known by, and the page ID. A click on “From 4 January” goes to that line. Alt+Left comes back. If the line has changed or occurs twice, Today says so.
 
-A retry checks the files, including finished and deleted pages (`pkg/tasks/from_day.blood`). It keeps a changed title, says when a task was deleted and stops if a page could not be read. The window takes one request at a time. It writes a complete new file under a free name (`pkg/files/create.blood`). A save it cannot confirm is reported as uncertain. The AI asks before trying again.
+On a retry, only a clear `from:` link can give “Already in”, even after a title change or a tick. A matching title under the [box rule](#one-request-several-parts) is a possible match. Workspace tells you to check Tasks and leaves the files alone. It reports a deletion, a damaged link or a read failure before a possible match (`pkg/tasks/from_day.blood`).
+
+The window takes one request at a time. It writes a complete new file under a free name (`pkg/files/create.blood`). A save it cannot confirm is reported as uncertain. The AI asks before trying again.
 
 **Change a task.** The AI uses the window to tick, untick, delete or restore the task by its address (`pkg/tasks/act.blood`). It checks the disk first. A task that somebody has open cannot be deleted. A tick by the AI says `done: yes (AI)` in the head. The link and all other fields stay.
 
