@@ -16,69 +16,141 @@ priv const MOST_NAMES: u64 = 100
 
 /// The commit on `line`, a commit where a line stands, that brought all that the branch with the end `tip` has; of several the last.
 /// None: there is none, or git cannot say.
-priv fn landed_as(env: Vec<str>, path: str, tip: str, line: str) -> Option<repo.CameAs> needs { std.sys.Process } {
-    try { landing_in(env, path, tip, line)? } catch { repo.Error { .. } => .None }
+priv fn landed_as(env: Vec<str>, path: str, tip: str, line: str) -> Option<repo.CameAs> needs { std.sys.Process } { all_landed(env, path, [(tip.clone(), line.clone())])[0].clone() }
+
+/// The same for many ends, each with its line. What does not wait for each other goes in one trip (ask.blood): 50 commits asked one after the other took
+/// 18 s in a project inside a Linux (issue #197).
+priv fn all_landed(env: Vec<str>, path: str, ways: Vec<(str, str)>) -> Vec<Option<repo.CameAs>> needs { std.sys.Process } {
+    let bases = ask_all(env, path, [Question { args: ["merge-base", w.1.clone(), w.0.clone()] } for w in ways])
+    let all: Vec<Landing> = []
+    for n in 0..ways.len() {
+        let base = bases[n].said.trim().clone()
+        let (tip, line) = ways[n].clone()
+        if bases[n].why == "" && base != "" && base != tip && base != line { all.push(Landing { at: n, tip, line, base }) }
+    }
+    let came: Vec<Option<repo.CameAs>> = [.None for _w in ways]
+    let from = 0u64
+    while from < all.len() {
+        let to = std.num.min(from + LANDINGS_AT_ONCE, all.len())
+        let some = [all[n].clone() for n in from..to]
+        as_one(env, path, mut some)
+        one_by_one(env, path, mut some)
+        let found = [l.clone() for l in some if l.found != "" && !l.failed]
+        let times = ask_all(env, path, [Question { args: ["show", "-s", "--format=%ct", l.found.clone()] } for l in found])
+        for n in 0..found.len() { if times[n].why == "" { came[found[n].at] = .Some(repo.CameAs { sha: found[n].found.clone(), at: repo.to_number(times[n].said.trim()).to_i64() }) } }
+        from = to
+    }
+    came
 }
 
-priv fn landing_in(env: Vec<str>, path: str, tip: str, line: str) -> Option<repo.CameAs> needs { std.sys.Process } fails { repo.Error } {
-    let base = run(env, path, ["merge-base", line.clone(), tip.clone()], 0)?.0.trim().clone()
-    if base == "" || base == tip || base == line { return .None }
-    let found = as_one(env, path, base, tip, line)?
-    if found == "" { found = one_by_one(env, path, base, tip, line)? }
-    if found == "" { return .None }
-    let at = repo.to_number(run(env, path, ["show", "-s", "--format=%ct", found.clone()], 0)?.0.trim()).to_i64()
-    .Some(repo.CameAs { sha: found, at })
+/// So many hold their texts in memory at the same time; nearly always each is far below a megabyte [choice].
+priv const LANDINGS_AT_ONCE: u64 = 16
+
+/// One end that is looked for in one line. `at`: which of the questions it answers. `failed`: git could not say something, so nothing is said of it.
+/// `mine`: what is different since `base`. `own`: how many commits it has since then, 0 with a merge among them. `theirs`: what the line changed.
+priv struct Landing { at: u64, tip: str, line: str, base: str, found: str = "", failed: bool = false, mine: str = "", own: u64 = 0, theirs: str = "" }
+
+/// The answer, or an empty one when it is too much to look at. What git cannot say ends the search.
+priv fn Landing.take(mut l: Landing, r: Reply) -> str {
+    if r.why != "" && !r.big { l.failed = true }
+    if r.why != "" || r.said.len > MOST_TEXT { "" } else { r.said.clone() }
 }
 
-priv fn as_one(env: Vec<str>, path: str, base: str, tip: str, line: str) -> str needs { std.sys.Process } fails { repo.Error } {
-    let (mine, cut) = run(env, path, with_plain(["diff"], [base.clone(), tip.clone()]), MOST_TEXT)?
-    if cut || mine == "" { return "" }
-    let print = feed(env, path, ["patch-id", "--stable"], mine)?
-    if print == "" { return "" }
-    let own = print[0..print.find(" ") ?? 0].clone()
-    // The one commit has every file of the branch, so those that touch the first one are enough.
-    let names = run(env, path, ["diff", "--name-only", "--no-renames", "-z", base.clone(), tip.clone()], 0)?.0
-    let file = names[0..names.find("\0") ?? 0].clone()
-    let theirs = log_of(env, path, base, line, [file])?
-    let found = ""
-    // The newest is first. When it was taken back and came again, the first time counts.
-    for row in feed(env, path, ["patch-id", "--stable"], theirs)?.lines() { let at = row.find(" ") ?? continue; if row[0..at] == own { found = row[at + 1..row.len].trim().clone() } }
-    if found == "" || pictures_in(part_of(theirs, found)) != pictures_in(mine) { "" } else { found }
+priv fn as_one(env: Vec<str>, path: str, mut some: Vec<Landing>) needs { std.sys.Process } {
+    let first: Vec<Question> = []
+    for l in some {
+        first.push(Question { args: with_plain(["diff"], [l.base.clone(), l.tip.clone()]) })
+        first.push(Question { args: ["diff", "--name-only", "--no-renames", "-z", l.base.clone(), l.tip.clone()] })
+        first.push(Question { args: ["rev-list", "--parents", "${l.base}..${l.tip}"] })
+    }
+    let told = ask_all(env, path, first)
+    let next: Vec<Question> = []
+    // Whose files are the same as before, or too much, has nothing to look for here.
+    let open: Vec<u64> = []
+    for n in 0..some.len() {
+        some[n].mine = some[n].take(told[3 * n])
+        // The one commit has every file of the branch, so those that touch the first one are enough.
+        let names = some[n].take(told[3 * n + 1])
+        let rows = some[n].take(told[3 * n + 2]).lines()
+        some[n].own = if rows.any(|row| row.trim().split(" ").len() > 2) { 0 } else { rows.len() }
+        if some[n].mine == "" || names == "" { continue }
+        open.push(n)
+        next.push(print_of(some[n].mine))
+        next.push(log_of(some[n].base, some[n].line, [names[0..names.find("\0") ?? 0].clone()]))
+    }
+    told = ask_all(env, path, next)
+    let prints: Vec<str> = []
+    for ix in 0..open.len() {
+        let print = some[open[ix]].take(told[2 * ix])
+        prints.push(print[0..print.find(" ") ?? 0].clone())
+        some[open[ix]].theirs = some[open[ix]].take(told[2 * ix + 1])
+    }
+    told = ask_all(env, path, [print_of(some[n].theirs) for n in open])
+    for ix in 0..open.len() {
+        let n = open[ix]
+        // The newest is first. When it was taken back and came again, the first time counts.
+        let found = ""
+        for row in some[n].take(told[ix]).lines() { let at = row.find(" ") ?? continue; if prints[ix] != "" && row[0..at] == prints[ix] { found = row[at + 1..row.len].trim().clone() } }
+        if found != "" && pictures_in(part_of(some[n].theirs, found)) == pictures_in(some[n].mine) { some[n].found = found }
+    }
 }
 
 /// Each commit of the branch has its copy on the line; git-cherry(1) asks the same, with the lines around a change. Gives the copy of the last one.
 /// When one is missing the branch is open: somebody took only a part of it. So it is with a merge in the branch, for nobody compares what its author
 /// wrote in it.
-priv fn one_by_one(env: Vec<str>, path: str, base: str, tip: str, line: str) -> str needs { std.sys.Process } fails { repo.Error } {
-    let own = run(env, path, ["rev-list", "--parents", "${base}..${tip}"], 0)?.0.lines()
-    if own.len() < 2 || own.any(|row| row.trim().split(" ").len() > 2) { return "" }
-    let (mine, cut) = run(env, path, with_plain(["log", "--format=commit %H", "-p"], ["${base}..${tip}"]), MOST_TEXT)?
-    if cut || mine == "" { return "" }
-    let files: Vec<str> = []
-    for name in run(env, path, ["log", "--format=", "--name-only", "--no-renames", "-z", "${base}..${tip}"], 0)?.0.split("\0") {
-        let file = name.trim().clone()
-        if file != "" && !files.contains(file) { files.push(file) }
+priv fn one_by_one(env: Vec<str>, path: str, mut some: Vec<Landing>) needs { std.sys.Process } {
+    let open = [n for n in 0..some.len() if some[n].found == "" && !some[n].failed && some[n].own >= 2]
+    let first: Vec<Question> = []
+    for n in open {
+        let own = "${some[n].base}..${some[n].tip}"
+        first.push(Question { args: with_plain(["log", "--format=commit %H", "-p"], [own.clone()]) })
+        first.push(Question { args: ["log", "--format=", "--name-only", "--no-renames", "-z", own.clone()] })
     }
-    let theirs = log_of(env, path, base, line, if files.len() > MOST_NAMES { [] } else { files })?
+    let told = ask_all(env, path, first)
+    let next: Vec<Question> = []
+    for ix in 0..open.len() {
+        let n = open[ix]
+        some[n].mine = some[n].take(told[2 * ix])
+        let files: Vec<str> = []
+        for name in some[n].take(told[2 * ix + 1]).split("\0") {
+            let file = name.trim().clone()
+            if file != "" && !files.contains(file) { files.push(file) }
+        }
+        next.push(print_of(some[n].mine))
+        next.push(log_of(some[n].base, some[n].line, if files.len() > MOST_NAMES { [] } else { files }))
+    }
+    told = ask_all(env, path, next)
+    let mine: Vec<str> = []
+    for ix in 0..open.len() {
+        mine.push(some[open[ix]].take(told[2 * ix]))
+        some[open[ix]].theirs = some[open[ix]].take(told[2 * ix + 1])
+    }
+    told = ask_all(env, path, [print_of(some[n].theirs) for n in open])
+    for ix in 0..open.len() { let theirs = some[open[ix]].take(told[ix]); some[open[ix]].found = last_copy(some[open[ix]], mine[ix], theirs) }
+}
+
+/// The copy of the newest commit, when each has one; empty when one is missing. `mine`, `theirs`: the fingerprints, each with its commit.
+priv fn last_copy(l: Landing, mine: str, theirs: str) -> str {
     let copies = std.Map.new<str, str>()
-    for row in feed(env, path, ["patch-id", "--stable"], theirs)?.lines() { let at = row.find(" ") ?? continue; copies.insert(row[0..at].clone(), row[at + 1..row.len].trim().clone()) }
+    for row in theirs.lines() { let at = row.find(" ") ?? continue; copies.insert(row[0..at].clone(), row[at + 1..row.len].trim().clone()) }
     let last = ""
-    for row in feed(env, path, ["patch-id", "--stable"], mine)?.lines() {
+    for row in mine.lines() {
         let at = row.find(" ") ?? continue
         let copy = copies.lookup(row[0..at]) ?? return ""
-        if pictures_in(part_of(theirs, copy)) != pictures_in(part_of(mine, row[at + 1..row.len].trim())) { return "" }
+        if pictures_in(part_of(l.theirs, copy)) != pictures_in(part_of(l.mine, row[at + 1..row.len].trim())) { return "" }
         if last == "" { last = copy.clone() }
     }
     last
 }
 
+/// The fingerprint of each commit in a text of differences.
+priv fn print_of(text: str) -> Question { Question { args: ["patch-id", "--stable"], input: text.clone() } }
+
 /// What came on the line since `base`, the newest first, with all its changes, of the commits that touch one of these files; without any, of all.
-/// Empty when it is too much.
-priv fn log_of(env: Vec<str>, path: str, base: str, line: str, files: Vec<str>) -> str needs { std.sys.Process } fails { repo.Error } {
+priv fn log_of(base: str, line: str, files: Vec<str>) -> Question {
     let after: Vec<str> = ["${base}..${line}"]
     if files.len() > 0 { after.push("--"); for f in files { after.push(f.clone()) } }
-    let (all, cut) = run(env, path, with_plain(["log", "--first-parent", "--diff-merges=first-parent", "--format=commit %H", "-p", "--full-diff"], after), MOST_TEXT)?
-    if cut { "" } else { all }
+    Question { args: with_plain(["log", "--first-parent", "--diff-merges=first-parent", "--format=commit %H", "-p", "--full-diff"], after) }
 }
 
 priv fn with_plain(before: Vec<str>, after: Vec<str>) -> Vec<str> {

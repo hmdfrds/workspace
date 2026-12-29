@@ -20,6 +20,8 @@ test "what is different since a mark is one change, however it got there" {
         let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
         let env = with_cache(t)?
         for name in ["shop", "ui"] { t.start(name)?; t.write("${name}/a.txt", "a\n")?; let _ = t.commit(name, "Start")? }
+        t.write("shop/old/in/b.txt", "b\n")?
+        let _ = t.commit("shop", "Old", "old/c.txt")?
         // Somebody was at work before the message.
         t.write("shop/mine.txt", "mine\n")?
         let before = marks(env, [t.folder.clone()])
@@ -33,13 +35,13 @@ test "what is different since a mark is one change, however it got there" {
         let _ = t.run("shop", ["checkout", "-q", "-b", "feature/ABC-12-pay"])
         let _ = t.commit("shop", "pay", "Pay.java")?
         t.write("shop/open.txt", "open\n")?
-        std.sys.Fs.remove("${t.folder}/shop/a.txt")?
-        std.test.assert_eq_str("all of it", differ(t, env, before)?, "shop: Pay.java, a.txt, open.txt")
+        std.sys.Fs.remove_tree("${t.folder}/shop/old/in")?
+        std.test.assert_eq_str("all of it", differ(t, env, before)?, "shop: Pay.java, old/in/b.txt, open.txt")
         let all = since(env, [t.folder.clone()], before, 0, "x", 0, |at| local(at))
         assert all[0].draft.entry.keys == ["ABC-12"] && all[0].draft.entry.branch == "feature/ABC-12-pay" && all[0].draft.size.files == 3
-        // The newest of the files. One that is gone has no time.
+        // The newest of the files. One that is gone has only the time of its folder, here of the one above, for that is gone too (issue #107).
         let open = std.sys.Fs.stat("${t.folder}/shop/open.txt")?.modified.ns / 1_000_000
-        assert all[0].newest == open
+        assert all[0].newest == open && all[0].gone == std.sys.Fs.stat("${t.folder}/shop/old")?.modified.ns / 1_000_000
         // The same again is the same commit, whenever it is asked for.
         assert since(env, [t.folder.clone()], before, 0, "x", 99, |at| local(at))[0].draft.entry.sha == all[0].draft.entry.sha
         // Without the place for it nothing is claimed.
@@ -127,6 +129,56 @@ test "a project that cannot be read at one of the two times is named with the re
     }
 }
 
+/// What the card of each project says that it lacks.
+priv fn lacks(t: trial.Trial, env: Vec<str>, marks: Vec<repo.Mark>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    std.text.join(["${c.name}${if c.wrong != "" { " alone" } else { "" }}: ${c.lacks}" for c in since(env, [t.folder.clone()], marks, 0, "x", 0, |at| local(at))], "; ")
+}
+
+test "what was written before the marks were made is not told as nothing (issue #109)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        let env = with_cache(t)?
+        t.start("shop")?
+        t.write("shop/a.txt", "a\n")?
+        let _ = t.commit("shop", "Start")?
+        t.write("shop/mine.txt", "mine\n")?
+        let calm = marks(env, [t.folder.clone()], [], now() + 60)
+        assert calm[0].lacks == "" && calm[0].head != "" && calm[0].sha != calm[0].head && lacks(t, env, calm) == ""
+        // The file could be of the AI: it is as new as the message. The commit is too, so the log that tells it goes.
+        std.sys.Fs.remove("${t.folder}/shop/.git/logs/HEAD")?
+        let late = marks(env, [t.folder.clone()], [], now() - 60)
+        std.test.assert_eq_str("only that", lacks(t, env, late), "shop alone: may lack the first seconds")
+        t.write("shop/b.txt", "b\n")?
+        std.test.assert_eq_str("and more", lacks(t, env, late), "shop: may lack the first seconds")
+        std.test.assert_eq_str("in time", lacks(t, env, calm), "shop: ")
+        // The same for a commit, with nothing open.
+        let _ = t.run("shop", ["add", "."])
+        let _ = t.run("shop", ["commit", "-q", "-m", "Mine"])
+        assert marks(env, [t.folder.clone()], [], now() - 60)[0].lacks == repo.LATE && marks(env, [t.folder.clone()], [], now() + 60)[0].lacks == ""
+    }
+}
+
+test "a project whose own settings start a program says that only its commits count (issue #109)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        let env = with_cache(t)?
+        for name in ["api", "shop"] { t.start(name)?; t.write("${name}/a.txt", "a\n")?; let _ = t.commit(name, "Start")? }
+        let _ = t.run("api", ["config", "filter.own.clean", "cat"])
+        let before = marks(env, [t.folder.clone()])
+        t.write("api/open.txt", "open\n")?
+        // After every message it would say the same, so it does not come up alone.
+        std.test.assert_eq_str("alone", lacks(t, env, before), "")
+        t.write("shop/b.txt", "b\n")?
+        std.test.assert_eq_str("beside another", lacks(t, env, before), "shop: ; api alone: only commits count")
+        let _ = t.commit("api", "More", "more.txt")?
+        std.test.assert_eq_str("with a commit", lacks(t, env, before), "api: only commits count; shop: ")
+    }
+}
+
 test "a file that one of the two looks leaves out is neither new nor gone" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.new()?
@@ -145,5 +197,49 @@ test "a file that one of the two looks leaves out is neither new nor gone" {
         std.test.assert_eq_str("and more", differ(t, env, before)?, "shop: a.txt")
         for name in ["grows", "known"] { t.write("shop/${name}.log", "x".repeat(LARGE))? }
         assert since(env, [t.folder.clone()], before, 0, "x", 0, |at| local(at))[0].draft.note == "Left out: 1 file that could not be compared"
+    }
+}
+
+/// "1 commit", "2 commits and more": what `since` says of the way to the first change.
+fn way_of(t: trial.Trial, env: Vec<str>, before: Vec<repo.Mark>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let all = since(env, [t.folder.clone()], before, 0, "x", 0, |at| local(at))
+    if all.len() == 0 { return "nothing" }
+    "${all[0].commits.len()}${if all[0].loose { " and more" } else { "" }}"
+}
+
+test "a change names the commits on the way, and says when they are not all of it (issue #199)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        let env = with_cache(t)?
+        t.start("shop")?
+        let first = t.commit("shop", "Start")?
+        let before = marks(env, [t.folder.clone()])
+        let a = t.commit("shop", "One", "one.txt")?
+        let b = t.commit("shop", "Two", "two.txt")?
+        assert since(env, [t.folder.clone()], before, 0, "x", 0, |at| local(at))[0].commits == [b.clone(), a]
+        std.test.assert_eq_str("two", way_of(t, env, before), "2")
+        // Not committed now.
+        t.write("shop/open.txt", "open\n")?
+        std.test.assert_eq_str("a file beside them", way_of(t, env, before), "2 and more")
+        let open = marks(env, [t.folder.clone()])
+        // Not committed at the message, and committed now with everything else: whose it is nobody knows.
+        let _ = t.commit("shop", "Three", "three.txt")?
+        assert t.run("shop", ["status", "--porcelain"]) == ""
+        std.test.assert_eq_str("a file before them", way_of(t, env, open), "1 and more")
+        // Back to where it was before: that is no commit, but not nothing.
+        let later = marks(env, [t.folder.clone()])
+        let _ = t.run("shop", ["reset", "-q", "--hard", first.clone()])
+        std.test.assert_eq_str("taken away", way_of(t, env, later), "0 and more")
+        // Another branch with one commit of its own: that one alone is not all that is different.
+        let _ = t.commit("shop", "Beside", "beside.txt")?
+        std.test.assert_eq_str("another branch", way_of(t, env, later), "0 and more")
+        // A folder that a helper made for itself.
+        let _ = t.run("shop", ["reset", "-q", "--hard", b])
+        let now = marks(env, [t.folder.clone()])
+        let _ = t.run("shop", ["worktree", "add", "-q", "-b", "47-export", "../shop-47"])
+        let _ = t.commit("shop-47", "Export", "export.txt")?
+        std.test.assert_eq_str("a new folder", way_of(t, env, now), "1")
     }
 }

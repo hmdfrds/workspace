@@ -6,7 +6,7 @@ fn ran(number: u64, at: i64, text: str, folder: str = "") -> repo.Run { repo.Run
 
 /// "47 shop Pay here" for each commit, in the order of the lines.
 fn made_words(all: Vec<repo.Made>) -> str {
-    let rows = ["${m.number} ${m.name} ${m.title} ${match m.far { .Gone => "gone", .Alone => "alone", .Here => "here", .Server => "server", .Main => "in ${std.text.join(m.lines, "+")}" }}" for m in all]
+    let rows = ["${m.number} ${m.name} ${m.title} ${match m.far { .Gone => "gone", .Alone => "alone", .Here => "here", .Server => "server", .Main => "in ${std.text.join(m.lines, "+")}", .Back => "back" }}" for m in all]
     rows.sort()
     std.text.join(rows, ", ")
 }
@@ -210,6 +210,13 @@ test "a branch that was merged as one commit is in main, with all its commits, a
         let _ = t.run("shop", ["push", "-q", "origin", "main"])
         let (second, _) = ask_made(t, [], first, stamps)
         std.test.assert_eq_str("merged", made_words(second), "47 shop Export in main, 47 shop Tests in main")
+        // Work goes on in the branch: only what was there at the time came in.
+        let _ = t.run("shop", ["checkout", "-q", "47-export"])
+        let _ = t.commit("shop", "More", "", "Ana", 1_700_000_600)?
+        let _ = t.run("shop", ["push", "-q", "origin", "47-export"])
+        let (more, _) = ask_made(t, [ran(47, 1_700_000_600, "git commit", "/w/shop")], first, stamps)
+        std.test.assert_eq_str("and went on", made_words(more), "47 shop Export in main, 47 shop More server, 47 shop Tests in main")
+        let _ = t.run("shop", ["checkout", "-q", "main"])
         let _ = t.run("shop", ["push", "-q", "origin", ":47-export"])
         let _ = t.run("shop", ["branch", "-q", "-D", "47-export"])
         std.test.assert_eq_str("and deleted at once", made_words(ask_made(t, [], first, stamps).0), "47 shop Export in main, 47 shop Tests in main")
@@ -220,10 +227,53 @@ test "a branch that was merged as one commit is in main, with all its commits, a
     }
 }
 
+test "commits that came one by one are in their line, which is named once" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "47-export"])
+        let _ = t.commit("shop", "Export", "", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop", "Tests", "", "Ana", 1_700_000_200)?
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        // Both of them and the end of the branch are there, so each is found in two ways.
+        let _ = t.run("shop", ["cherry-pick", "47-export~1", "47-export"], "Budi", 1_700_000_500)
+        let (all, _) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_200, "git commit", "/w/shop")])
+        std.test.assert_eq_str("both", made_words(all), "47 shop Export in main, 47 shop Tests in main")
+        assert all.all(|m| m.lines == ["main"])
+    }
+}
+
 test "a line of git's log is a commit only when it made one" {
     let titles: Vec<str> = []
     for what in ["commit: Pay: once", "commit (amend): Pay", "commit (merge): Merge x", "merge 47-x: Merge made by the 'ort' strategy.", "merge 47-x: Fast-forward", "rebase (pick): A", "rebase (start): checkout main", "rebase (finish): returning to refs/heads/x", "checkout: moving from a to b", "reset: moving to HEAD~1", "cherry-pick: B", "revert: Revert \"B\"", "pull: Fast-forward", "clone: from x"] {
         if noted("1111 2222 Ana Lee <ana@example.com> 1700000000 +0800\t${what}") is .Some(m) { assert m.sha == "2222" && m.who == "Ana Lee" && m.at == 1_700_000_000; titles.push("${m.title}${if m.merge { "*" } else { "" }}") }
     }
     std.test.assert_eq_str("titles", std.text.join(titles, ", "), "Pay: once, Pay, Merge x*, Merge 47-x*, A, B, Revert \"B\"")
+}
+
+test "each commit says what has to be read of it, once, and again after a rebase (issue #199)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.commit("shop", "alter table orders add note text;", "src/main/resources/db/migration/V2__note.sql", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop", "Words", "words.txt", "Ana", 1_700_000_200)?
+        let (all, _) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_200, "git commit", "/w/shop")])
+        assert all.len() == 2 && all[0].must == .Some("adds the column orders.note") && all[1].must == .Some("")
+        // It is kept, and not looked for again.
+        let known: Vec<repo.Made> = [repo.Made { must: .Some("kept"), far: .Alone, ..all[0].clone() }]
+        assert ask_made(t, [], known).0[0].must == .Some("kept")
+        // Written anew with more in it: what was read of the old one does not hold.
+        let last: Vec<repo.Made> = [repo.Made { must: .Some("kept"), far: .Alone, ..all[1].clone() }]
+        t.write("shop/src/main/resources/db/migration/V3__paid.sql", "alter table orders add paid int;\n")?
+        let _ = t.run("shop", ["add", "-A"])
+        let _ = t.run("shop", ["commit", "-q", "--amend", "--no-edit"], "Ana", 1_700_000_300)
+        let again = ask_made(t, [], last).0
+        assert again[0].was == all[1].sha && again[0].must == .Some("adds the column orders.paid")
+    }
 }

@@ -7,8 +7,9 @@ namespace git
 /// chosen folders this many of a project get one [choice], those that git wrote into last. One that is made later needs none (`made_from`).
 priv const MOST_TREES: u64 = 6
 
-/// What lies in every project now.
-priv fn marks(env: Vec<str>, folders: Vec<str>, left_out: Vec<str> = []) -> Vec<repo.Mark> needs { std.sys.Fs, std.sys.Process } {
+/// What lies in every project now. The message was sent at `began`, in seconds, and the AI does not wait for the marks: a file or a commit from then on can be
+/// its own, and what was there before it nobody knows any more. The mark says so (issue #109).
+priv fn marks(env: Vec<str>, folders: Vec<str>, left_out: Vec<str> = [], began: i64 = NEVER) -> Vec<repo.Mark> needs { std.sys.Fs, std.sys.Process } {
     let all: Vec<repo.Mark> = []
     let had: Vec<str> = []
     for f in find_all(folders, left_out, true) { for p in f.projects {
@@ -16,7 +17,7 @@ priv fn marks(env: Vec<str>, folders: Vec<str>, left_out: Vec<str> = []) -> Vec<
             if [s.clone() for s in had if s == p.store].len() >= MOST_TREES { continue }
             had.push(p.store.clone())
         }
-        let mark = try { let now = now_in(env, p)?; repo.Mark { path: p.path.clone(), sha: now.sha.clone(), left: now.left.clone() } } catch { repo.Error { why, .. } => repo.Mark { path: p.path.clone(), wrong: why } }
+        let mark = try { let now = now_in(env, p)?; repo.Mark { path: p.path.clone(), sha: now.sha.clone(), left: now.left.clone(), head: now.head.clone(), lacks: if now.at >= began || checked_out_at(p) >= began { repo.LATE.clone() } else { "" } } } catch { repo.Error { why, .. } => repo.Mark { path: p.path.clone(), wrong: why } }
         if p.first && mark.wrong == "" { mark.store = p.store.clone(); mark.trees = folders_in("${p.store}/worktrees") }
         // For what others bring meanwhile (came.blood).
         if p.first { mark.ends = try { ends_in(env, p.path)? } catch { repo.Error { .. } => [] } }
@@ -24,6 +25,11 @@ priv fn marks(env: Vec<str>, folders: Vec<str>, left_out: Vec<str> = []) -> Vec<
     } }
     all
 }
+
+priv const NEVER: i64 = 9_223_372_036_854_775_807
+
+/// When another commit was checked out in this folder the last time: git writes each into this file. Fetching does not touch it.
+priv fn checked_out_at(p: repo.Project) -> i64 needs { std.sys.Fs } { if facts_of("${p.dir}/logs/HEAD") is .Some(x) { x.modified.ns / 1_000_000_000 } else { 0 } }
 
 /// One change for each project whose files are other ones than at the marks, which are from `began`. `title` stands above it. A project
 /// that could not be read is named with the reason. When that was so both times, only beside another one: Changes says it in its list, and a
@@ -38,10 +44,14 @@ priv fn since(env: Vec<str>, folders: Vec<str>, marks: Vec<repo.Mark>, began: i6
         }
         try {
             if mark.wrong != "" { let _ = now_in(env, p)?; all.push(missed(p, "What was here before could not be read: ${mark.wrong}", title, now, local)) }
-            else if change(env, p, mark, title, now, local)? is .Some(draft) {
-                let newest = newest_in(env, p, draft.entry.sha)?
-                all.push(repo.Changed { name: p.name.clone(), path: p.path.clone(), draft, newest })
+            else if change(env, p, mark, title, now, local)? is .Some((draft, commits, loose)) {
+                let (newest, gone) = times_in(env, p, draft.entry.sha)?
+                all.push(repo.Changed { name: p.name.clone(), path: p.path.clone(), draft, newest, gone, commits, loose, lacks: if own_filters(p) { repo.COMMITS_ONLY.clone() } else { mark.lacks.clone() } })
             }
+            // Nothing else is different, but silence would be a claim.
+            else if mark.lacks == repo.LATE { all.push(repo.Changed { lacks: mark.lacks.clone(), ..missed(p, "Something was written here right after your message, before the program could look. It stands under \"Not committed yet\".", title, now, local) }) }
+            // Its own git settings never change, so it would come up after every message.
+            else if own_filters(p) { never.push(repo.Changed { lacks: repo.COMMITS_ONLY.clone(), ..missed(p, "What is not committed here is not compared, because the git settings of this project start a program for that.", title, now, local) }) }
         } catch { repo.Error { why, .. } => { let one = missed(p, why, title, now, local); if mark.wrong == "" { all.push(one) } else { never.push(one) } } }
     } }
     if all.len() > 0 { for one in move never { all.push(one) } }
@@ -53,18 +63,20 @@ priv fn missed(p: repo.Project, wrong: str, title: str, now: i64, local: |i64| -
 }
 
 /// What lies in a project now, as a commit: the one that is checked out when nothing is different from it, and none before the first.
-priv struct Now { sha: str, branch: str = "", left: Vec<str> = [], note: str = "" }
+/// `at`: when the newest file that is not committed was written, in seconds.
+priv struct Now { sha: str, head: str, at: i64 = 0, branch: str = "", left: Vec<str> = [], note: str = "" }
 
 priv fn now_in(env: Vec<str>, p: repo.Project) -> Now needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
     // Its files cannot be compared (`own_filters`), so only what is committed counts.
-    if own_filters(p) { return Now { sha: run(env, p.path, ["rev-parse", "--verify", "HEAD"], 0)?.0.trim().clone() } }
+    if own_filters(p) { let head = run(env, p.path, ["rev-parse", "--verify", "HEAD"], 0)?.0.trim().clone(); return Now { sha: head.clone(), head } }
     let now = status(env, p.path)?
     let load = Load.of(p, now)
     let sha = if load.names == "" || cache_of(env) == "" { now.head.clone() } else { take(env, p, now.head, mut load)? }
-    Now { sha, branch: now.branch.clone(), left: load.left.clone(), note: load.note.clone() }
+    Now { sha, head: now.head.clone(), at: load.at, branch: now.branch.clone(), left: load.left.clone(), note: load.note.clone() }
 }
 
-priv fn change(env: Vec<str>, p: repo.Project, mark: repo.Mark, title: str, now: i64, local: |i64| -> Option<std.time.DateTime>) -> Option<repo.Draft> needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+/// What is different, the commits that were made on the way there, and whether they are not all of it.
+priv fn change(env: Vec<str>, p: repo.Project, mark: repo.Mark, title: str, now: i64, local: |i64| -> Option<std.time.DateTime>) -> Option<(repo.Draft, Vec<str>, bool)> needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
     let to = now_in(env, p)?
     if to.sha == mark.sha || to.sha == "" || cache_of(env) == "" { return .None }
     let tree = tree_of(env, p, to.sha)?
@@ -81,7 +93,23 @@ priv fn change(env: Vec<str>, p: repo.Project, mark: repo.Mark, title: str, now:
     let sha = commit_tree(env, p, tree, mark.sha, 0)?
     let (sizes, musts, blind) = read_sizes(env, p.path, [sha.clone()])
     let entry = repo.Entry { sha, title: title.clone(), at: now, when: moment(now, local), keys: repo.keys_in(to.branch), branch: to.branch.clone(), draft: true }
-    .Some(repo.Draft { entry, size: sizes[0], musts: musts[0].clone(), blind: if blind.len() > 0 { blind[0].why.clone() } else { "" }, note: if to.note == "" && kept > 0 { "Left out: ${repo.count(kept, "file")} that could not be compared" } else { to.note.clone() } })
+    let (commits, loose) = made_on_the_way(env, p, mark, to)
+    let draft = repo.Draft { entry, size: sizes[0], musts: musts[0].clone(), blind: if blind.len() > 0 { blind[0].why.clone() } else { "" }, note: if to.note == "" && kept > 0 { "Left out: ${repo.count(kept, "file")} that could not be compared" } else { to.note.clone() } }
+    .Some((draft, commits, loose))
+}
+
+/// More commits than that are not named one by one: the chat only asks whether all of them stand on cards already [choice].
+priv const NAMED: u64 = 200
+
+/// The commits between the mark and now, and whether there is more to it: something that is not committed, or another branch.
+priv fn made_on_the_way(env: Vec<str>, p: repo.Project, mark: repo.Mark, to: Now) -> (Vec<str>, bool) needs { std.sys.Fs, std.sys.Process } {
+    // A folder that is new since then has only the commit it was made from.
+    let from = if mark.head == "" { mark.sha.clone() } else { mark.head.clone() }
+    if from != "" && !is_behind(env, p.path, from, to.head) { return ([], true) }
+    let args: Vec<str> = ["rev-list", "--max-count=${NAMED + 1}", to.head.clone()]
+    if from != "" { args.push("^${from}") }
+    let all = try { [x.clone() for x in run(env, p.path, args, 0)?.0.lines()] } catch { repo.Error { .. } => return ([], true) }
+    (all, all.len() > NAMED || own_filters(p) || mark.sha != from || to.sha != to.head)
 }
 
 /// The tree `to` with these files as they are in `from`, and how many of them were different.
@@ -101,18 +129,28 @@ priv fn put_back(env: Vec<str>, p: repo.Project, from: str, to: str, files: std.
     (if n == 0 { to.clone() } else { tree_with(env, p, to, ["-z", "--index-info"], back)? }, n)
 }
 
-/// When the newest file of a change was written, in milliseconds: a test that began before says nothing about it. When one was deleted
-/// nobody knows: the time of its folder is a later one as soon as a test makes a folder beside it.
-priv fn newest_in(env: Vec<str>, p: repo.Project, sha: str) -> i64 needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
-    let newest = 0i64
+/// When the newest file of a change was written, in milliseconds: a test that began before says nothing about it. When one was deleted nobody knows,
+/// only that it was no later than the last write of its folder, which is the second time: whatever is made or taken out beside it changes that too (issue #107).
+priv fn times_in(env: Vec<str>, p: repo.Project, sha: str) -> (i64, i64) needs { std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let (newest, gone) = (0i64, 0i64)
     let looked = 0u64
     for name in run(env, p.path, ["diff-tree", "-r", "-z", "--root", "--no-commit-id", "--name-only", sha.clone()], 0)?.0.split("\0") {
         if name == "" { continue }
         if looked == MANY { break }
         looked += 1
-        if facts_of("${p.path}/${name}") is .Some(x) { newest = std.num.max(newest, x.modified.ns / 1_000_000) }
+        if facts_of("${p.path}/${name}") is .Some(x) { newest = std.num.max(newest, x.modified.ns / 1_000_000) } else { gone = std.num.max(gone, left_at(p.path, name)) }
     }
-    newest
+    (newest, gone)
+}
+
+/// When something was last made in or taken out of the folder of such a file, or of the next one above it that is still there.
+priv fn left_at(project: str, name: str) -> i64 needs { std.sys.Fs } {
+    let folder = name.clone()
+    while folder != "" {
+        folder = folder[0..folder.rfind("/") ?? 0].clone()
+        if facts_of("${project}/${folder}") is .Some(x) { return x.modified.ns / 1_000_000 }
+    }
+    0
 }
 
 priv fn tree_of(env: Vec<str>, p: repo.Project, sha: str) -> str needs { std.sys.Process } fails { repo.Error } { run(env, p.path, ["rev-parse", "--verify", "${sha}^{tree}"], 0)?.0.trim().clone() }

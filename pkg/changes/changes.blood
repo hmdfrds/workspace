@@ -223,9 +223,13 @@ pub struct State {
     inspect: Option<Inspection> = .None
     /// The time since the last message to the AI, and what changed in every such time, by its id (since.blood).
     round: Round = Round {}
+    /// The one of the program before this one, until the chat is heard.
+    kept_round: Option<KeptRound> = .None
     since: std.Map<u64, Vec<repo.Changed>> = std.Map.new<u64, Vec<repo.Changed>>()
     /// And what came from others in it, by their shas.
     brought: std.Map<u64, Vec<str>> = std.Map.new<u64, Vec<str>>()
+    /// Those of them that stand under an answer already (issue #199).
+    under: std.Map<u64, Vec<str>> = std.Map.new<u64, Vec<str>>()
     observed: std.Map<u64, Observed> = std.Map.new<u64, Observed>()
     show_runs: bool = false
     /// How many letters stood in a line when it was scrolled last (`letters_in`).
@@ -265,6 +269,10 @@ pub struct State {
     /// Work of others that the person waits for, whether git is being asked about it, and the row that was taken away last (awaited.blood).
     awaited: Vec<repo.Awaited> = []
     asking_awaited: bool = false
+    /// How far the changes are that a page or an answer links to (linked.blood).
+    links: Links = Links {}
+    /// The change under a link that the mouse rests on (peek.blood).
+    peeked: Option<Part> = .None
     dropped: Option<repo.Awaited> = .None
     /// The commits of `broken` as the answer before had them: one that is missing now was mended.
     was_broken: Vec<str> = []
@@ -382,6 +390,10 @@ pub enum Msg {
     /// The AI is asked about the opened change, or about all that came.
     Ask
     AskAll
+    /// The person writes about this line of the opened change, about all of it, or about a change of the picture.
+    About(Line)
+    AboutOpened
+    AboutSha { sha: str }
     /// It is asked to fetch what nobody has fetched today.
     AskFetch
     /// The real file, in its folder.
@@ -422,6 +434,8 @@ pub enum Out {
     Split(bool)
     /// A question for the AI.
     Ask { text: str }
+    /// What the person writes next is about this (about.blood).
+    About(About)
     /// For the clipboard. `what`: what is said about it.
     Copy { text: str, what: str }
     /// To show in its folder, when it is there. `note`: what is said about it, empty when it is as in the change.
@@ -444,7 +458,9 @@ pub enum Out {
     /// What has changed since the message `from` to the AI, empty for one before the last. Nothing in `all`: it is gone again. True behind a
     /// project: nobody knows what has changed in it. `must`: what of it has to be read. `news`: it is another change than the last time; the
     /// tests can be other ones in any case.
-    Since { round: u64, title: str, all: Vec<(str, repo.Size, bool)>, must: str, from: str, newest: i64, news: bool, came: u64 = 0, came_must: str = "" }
+    Since { round: u64, title: str, all: Vec<Differs>, homes: Vec<str> = [], lacks: Vec<str> = [], must: str, from: str, newest: i64, news: bool, came: u64 = 0, came_must: str = "" }
+    /// So many changes of others came with the pull that this answer was asked for.
+    Came { answer: str, count: u64, must: str }
 }
 
 /// After so many seconds away from Changes, what was on the screen counts as seen.
@@ -453,8 +469,11 @@ priv const VISIT: i64 = 30 * 60
 /// Takes in the settings, whenever they were read or written. While somebody looks, the file is behind (`State.seen`), so
 /// what was seen counts only when it is newer than what is known here.
 pub fn State.know(mut s: State, folders: Vec<str>, left_out: Vec<str>, unread: str, back: Vec<str>, looked: repo.Seen, shown: repo.Seen) {
+    let others = s.folders != folders
     s.folders = folders.clone()
     s.left_out = left_out.clone()
+    // The first page can be there before them, and git could not be asked about its links (issue #197).
+    if others { s.look_at_links() }
     s.unread = unread.clone()
     s.back = back.clone()
     if shown.at > s.shown.at { s.looked = looked.clone(); s.shown = shown.clone() }
@@ -705,6 +724,9 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         }
         .Settings => return .Some(.Settings)
         .Ask => return .Some(.Ask { text: s.question() })
+        .About(line) => return if s.about(line) is .Some(a) { .Some(.About(a)) } else { .None }
+        .AboutOpened => return if s.about_opened() is .Some(a) { .Some(.About(a)) } else { .None }
+        .AboutSha { sha } => return if s.about_sha(sha) is .Some(a) { .Some(.About(a)) } else { .None }
         .AskAll => return .Some(.Ask { text: s.question_all() })
         .AskFetch => return .Some(.Ask { text: s.question_fetch() })
         .InFolder { part, file } => { let p = s.opened[part]; s.jobs.push(.Lies { path: p.path.clone(), sha: p.commit(), file: p.files[file].path.clone() }) }
@@ -840,6 +862,7 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer, mut cmds: ui.Cmds<
         }
         .Marks { round, began, at, marks } => s.take_marks(round, began, at, move marks)
         .Since { round, all, came } => return s.take_since(round, move all, came)
+        .Came { round, answer, all } => return s.take_came(round, answer, all)
         .Sizes { shas, against, sizes, musts, blind } => {
             for ix in 0..shas.len() {
                 let key = measured_as(shas[ix], if ix < against.len() { against[ix] } else { "" })
@@ -860,6 +883,7 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer, mut cmds: ui.Cmds<
         .Bringers { path, sha, against, by } => s.take_bringers(path, sha, against, by)
         .Landed { ends, lines, found } => s.take_landed(ends, lines, found)
         .Awaited(all) => return s.take_awaited(all)
+        .Links(all) => s.take_links(all)
         .Off { end, asked, off } => s.take_off(end, asked, off)
         .ByHand { shas, some } => s.take_by_hand(shas, some)
         .Shares { sha, ends, shares } => {
@@ -869,6 +893,7 @@ priv fn State.take_in(mut s: State, move answer: repo.Answer, mut cmds: ui.Cmds<
             s.look_up()
         }
         .Files { sha, commits, files, musts, blind, wrong, whole, told, path, against, also, exact, texts, screen } => {
+            if against == "" { s.take_peek(sha, path, commits, files, musts, blind, wrong) }
             // Git returns the project even for a failed lookup. Only a local fixture may leave it out.
             let .Some(p) = s.opened.find_index(|x| x.entry.sha == sha && x.against == against && (path == "" || x.path == path) && !x.ready) else { return .None }
             if files.len() == 0 && s.opened[p].others.len() > 0 {
@@ -1036,7 +1061,7 @@ priv fn State.open(mut s: State, row: u64) {
 
 /// A commit as git's log knows it. Its files are asked for like those of any other.
 priv fn entry_of(m: repo.Made) -> repo.Entry {
-    repo.Entry { sha: m.sha.clone(), title: m.title.clone(), who: if m.who == "" { [] } else { [m.who.clone()] }, at: m.at, when: m.when(), open: m.far != repo.Far.Main }
+    repo.Entry { sha: m.sha.clone(), title: m.title.clone(), who: if m.who == "" { [] } else { [m.who.clone()] }, at: m.at, when: m.when(), open: m.is_open() }
 }
 
 /// Where the commits of the opened line are now: one can be pushed while somebody reads it.
@@ -1047,7 +1072,7 @@ pub fn State.moved(mut s: State, all: Vec<repo.Made>) {
             if m.path != was.path || m.number != was.number || (m.sha != was.sha && m.was != was.sha) { continue }
             s.opened[ix].made = .Some(m.clone())
             // Keep the files under the reader. A different id beside them says to open the line again.
-            if s.opened[ix].entry.sha == m.sha { s.opened[ix].entry.open = m.far != repo.Far.Main }
+            if s.opened[ix].entry.sha == m.sha { s.opened[ix].entry.open = m.is_open() }
             else if !s.opened[ix].ready {
                 // Still waiting for the files. A late answer for the old id no longer fits.
                 s.opened[ix].entry = entry_of(m)
