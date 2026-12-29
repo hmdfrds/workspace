@@ -18,6 +18,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **A change names its target, its condition and the desired result.** Creation needs a free name or a checked line of Today. For an existing task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
 - **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
+- **Giving a task is a request.** Tasks verifies the selected page after saving. Sent keeps the line and message ID before Chat queues it. Only OpenCode can confirm receipt. See [the handoff](tasks.md#7-what-the-ai-is-told).
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
 
@@ -51,6 +52,9 @@ stateDiagram-v2
 - **The page of the person reads for both.** What is shown has a copy of what Changes knows. When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
   takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
   for what it alone wants: an opened change, a comparison, the files of its map.
+- **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
+  somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
+  shown would change the map below.
 - **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for first, by git or on the disk, and the page stays until it is found; after half a second a line
   says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
@@ -214,7 +218,7 @@ Everything the program offers, through the same three doors, and it stands in th
 | 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
 | | Show and back (`app/shown.blood`) | built |
 | 2 | Tasks checks the version before a state change (`pkg/tasks/act.blood`) or text edit (`pkg/tasks/text.blood`). Creation needs a free name. | built |
-| | Giving a task to the AI through the same command table | only on screen |
+| | Give a task after checking the page and saving the message ID (#696) | on screen only |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
 | | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
