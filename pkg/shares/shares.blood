@@ -1,7 +1,6 @@
-/// A Linux whose files do not answer (#111). Its file server can stop while the Linux runs on, and then Windows gives each call up by itself, but only
-/// after 10 s (measured on 2026-12-30, trials/wsl-share-silent in workspace-evidence; calls for one and the same file wait for each other, so what
-/// several workers asked of one in that moment ends after 20 s, 30 s and so on). A look at a project reads hundreds of files one after the other.
-/// So the first call that was given up speaks for all others, for a minute, and they fail at once. This is a circuit breaker, one for each Linux
+/// A Linux whose files do not answer (#111). Its file server can stop while the Linux runs on, and then Windows gives a call up after 10 s, or never
+/// (measured on 2026-12-30, trials/wsl-share-silent in workspace-evidence). One that is out for 20 s is ended here (ended.blood), so every call comes back.
+/// A look at a project reads hundreds of files one after the other. So the first call that was given up speaks for all others, for a minute, and they fail at once. This is a circuit breaker, one for each Linux
 /// (learn.microsoft.com/azure/architecture/patterns/circuit-breaker):
 ///
 ///     answers ──a call was given up──▶ silent ──a minute is over──▶ one call is let through, all others still fail at once
@@ -9,7 +8,6 @@
 ///        └───────────────────────────────┼──────it came back───────────┘ │
 ///                                        └──────it was given up──────────┘
 ///
-/// One that never comes back holds up nobody else: a minute later the next one is let through.
 /// Tests: shares_tests.blood.
 namespace shares
 
@@ -22,21 +20,24 @@ const AGAIN: u64 = 60_000_000_000
 /// `again`: from when the next call may ask. `told`: somebody knows that it is time, and will ask.
 struct Silent { linux: str, again: u64, told: bool = false }
 
-/// All Linux systems of this computer that do not answer. Every thread that reads files looks here.
-pub struct Silence { priv silent: std.sync.Shared<std.sync.Mutex<Vec<Silent>>> }
+/// `out`: the calls that wait for an answer (ended.blood). `calls`: how many there were.
+struct Known { silent: Vec<Silent> = [], out: Vec<Out> = [], calls: u64 = 0 }
 
-pub fn Silence.new() -> Silence { Silence { silent: std.sync.Shared.new_mutex<Vec<Silent>>([]) } }
-pub fn Silence.release(move s: Silence) { let Silence { silent } = move s; std.sync.Shared.release_mutex<Vec<Silent>>(move silent) }
+/// All Linux systems of this computer that do not answer. Every thread that reads files looks here.
+pub struct Silence { priv known: std.sync.Shared<std.sync.Mutex<Known>> }
+
+pub fn Silence.new() -> Silence { Silence { known: std.sync.Shared.new_mutex<Known>(Known {}) } }
+pub fn Silence.release(move s: Silence) { let Silence { known } = move s; std.sync.Shared.release_mutex<Known>(move known) }
 
 /// Their names, for the person.
-pub fn Silence.names(s: Silence) -> Vec<str> { std.sync.Shared.with_mutex<Vec<Silent>, Vec<str>>(s.silent, |mut all: Vec<Silent>| -> Vec<str> { [x.linux.clone() for x in all] }) }
+pub fn Silence.names(s: Silence) -> Vec<str> { std.sync.Shared.with_mutex<Known, Vec<str>>(s.known, |mut k: Known| -> Vec<str> { [x.linux.clone() for x in k.silent] }) }
 
 /// The ones that may be asked again, each told once: whoever gets a name here reads something there, so that a Linux from which nobody wants
 /// anything is heard too when it answers.
 pub fn Silence.due(s: Silence, now: u64) -> Vec<str> {
-    std.sync.Shared.with_mutex<Vec<Silent>, Vec<str>>(s.silent, |mut all: Vec<Silent>| -> Vec<str> {
+    std.sync.Shared.with_mutex<Known, Vec<str>>(s.known, |mut k: Known| -> Vec<str> {
         let names: Vec<str> = []
-        for ix in 0..all.len() { if now >= all[ix].again && !all[ix].told { all[ix].told = true; names.push(all[ix].linux.clone()) } }
+        for ix in 0..k.silent.len() { if now >= k.silent[ix].again && !k.silent[ix].told { k.silent[ix].told = true; names.push(k.silent[ix].linux.clone()) } }
         names
     })
 }
@@ -44,47 +45,61 @@ pub fn Silence.due(s: Silence, now: u64) -> Vec<str> {
 /// Windows takes the name of a Linux in any case.
 fn same(a: str, b: str) -> bool { a.lower() == b.lower() }
 
-/// Whether a call may go to this Linux now.
-fn Silence.lets(s: Silence, linux: str, now: u64) -> bool {
-    std.sync.Shared.with_mutex<Vec<Silent>, bool>(s.silent, |mut all: Vec<Silent>| -> bool {
-        let ix = all.find_index(|x| same(x.linux, linux)) ?? return true
-        if now < all[ix].again { return false }
-        all[ix].again = now + AGAIN
-        all[ix].told = false
-        true
+/// This one does not answer: it is asked again in a minute.
+fn Known.mark(mut k: Known, linux: str, now: u64) {
+    match k.silent.find_index(|x| same(x.linux, linux)) { .Some(ix) => { k.silent[ix].again = now + AGAIN; k.silent[ix].told = false }, .None => k.silent.push(Silent { linux: linux.clone(), again: now + AGAIN }) }
+}
+
+/// A call to this Linux goes out, and gets a number. None: it may not go now.
+fn Silence.lets(s: Silence, linux: str, thread: u32, now: u64) -> Option<u64> {
+    std.sync.Shared.with_mutex<Known, Option<u64>>(s.known, |mut k: Known| -> Option<u64> {
+        if k.silent.find_index(|x| same(x.linux, linux)) is .Some(ix) {
+            if now < k.silent[ix].again { return .None }
+            k.silent[ix].again = now + AGAIN
+            k.silent[ix].told = false
+        }
+        k.calls += 1
+        k.out.push(Out { linux: linux.clone(), number: k.calls, since: now, thread })
+        .Some(k.calls)
     })
 }
 
-/// What became of a call: `given_up`, or an answer, whatever it says.
-fn Silence.heard(s: Silence, linux: str, given_up: bool, now: u64) {
-    std.sync.Shared.with_mutex<Vec<Silent>, ()>(s.silent, |mut all: Vec<Silent>| -> () {
-        if !given_up { all.retain(|x| !same(x.linux, linux)); return }
-        match all.find_index(|x| same(x.linux, linux)) { .Some(ix) => { all[ix].again = now + AGAIN; all[ix].told = false }, .None => all.push(Silent { linux: linux.clone(), again: now + AGAIN }) }
+/// A call is back. `failed`: with which error, none for an answer. True when it was given up, by Windows or by us. "Not there" is an answer too.
+/// With what was started to end it (`rest`).
+fn Silence.heard(s: Silence, number: u64, failed: Option<std.sys.IoKind>, now: u64) -> (bool, Vec<u64>) {
+    std.sync.Shared.with_mutex<Known, (bool, Vec<u64>)>(s.known, |mut k: Known| -> (bool, Vec<u64>) {
+        let ix = k.out.find_index(|x| x.number == number) ?? return (false, [])
+        let call = k.out.remove(ix) ?? return (false, [])
+        // What a call says that we ended is no answer. Its Linux was named then, and can have answered others since.
+        let silent = failed is .Some(kind) && (call.ended || given_up(kind))
+        if !silent { k.silent.retain(|x| !same(x.linux, call.linux)) } else if !call.ended { k.mark(call.linux, now) }
+        (silent, call.ends.clone())
     })
 }
 
-/// Before a call: the Linux that it goes to, none for a path that is in no Linux. Fails at once while that one is silent.
-fn Silence.before(s: Silence, path: str) -> Option<str> needs { std.sys.Clock } fails { std.sys.IoError } {
+/// Before a call: its number, none for a path that is in no Linux. Fails at once while that one is silent.
+fn Silence.before(s: Silence, path: str) -> Option<u64> needs { std.sys.Clock, Threads } fails { std.sys.IoError } {
     let place = wsl.place_of(path) ?? return .None
-    if !s.lets(place.distro, std.sys.Clock.now()) { fail std.sys.io(std.sys.IoKind.TimedOut, path) }
-    .Some(place.distro.clone())
+    let number = s.lets(place.distro, this_thread(), std.sys.Clock.now())
+    if number is .None { fail std.sys.io(std.sys.IoKind.TimedOut, path) }
+    number
 }
 
 /// After it: what came of it, handed on as it is. Only a call that was given up gets the word that the calls after it get, so that everybody can go by one.
-fn Silence.after<T: ?Discard>(s: Silence, linux: Option<str>, move got: Result<T, std.sys.IoError>) -> T needs { std.sys.Clock } fails { std.sys.IoError } {
-    let name = linux ?? return (move got)?
-    let silent = got is .Err(e) && given_up(e.kind)
-    s.heard(name, silent, std.sys.Clock.now())
+fn Silence.after<T: ?Discard>(s: Silence, number: Option<u64>, move got: Result<T, std.sys.IoError>) -> T needs { std.sys.Clock, Threads } fails { std.sys.IoError } {
+    let call = number ?? return (move got)?
+    let (silent, ends) = s.heard(call, if got is .Err(e) { .Some(e.kind) } else { .None }, std.sys.Clock.now())
+    rest(ends)
     try { (move got)? } catch { std.sys.IoError { kind, path } => fail std.sys.io(if silent { std.sys.IoKind.TimedOut } else { kind }, path) }
 }
 
 /// The files of this computer, for the whole program: every call with a path that it makes (`grep -rho 'std.sys.Fs.[a-z_]*' app pkg`). What goes on in a file
 /// that is open already has no path, and passes.
-pub layer Patient(silence: Silence): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
+pub layer Patient(silence: Silence): std.sys.Fs needs { std.sys.Fs, std.sys.Clock, Threads } {
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { let at = silence.before(path)?; silence.after(at, try std.sys.Fs.read(path))? }
     fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
-        let linux = silence.before(path)?
-        let bytes = silence.after(linux, try std.sys.Fs.read(path))?
+        let at = silence.before(path)?
+        let bytes = silence.after(at, try std.sys.Fs.read(path))?
         std.text.from_utf8(bytes)?
     }
     fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } { let at = silence.before(path)?; silence.after(at, try std.sys.Fs.write(path, bytes))? }

@@ -1,0 +1,71 @@
+/// The calls that are out, and the end of those that have none of their own (#111).
+///
+/// Windows ends a call into a Linux by itself after 10 s, but only while it still talks with it: when the last call was 12 s ago or longer, a call to a file
+/// server that stopped hung as long as the server stood (trials/wsl-share-silent in workspace-evidence, 2026-12-30). It keeps its thread, and nobody learns of it.
+/// `CancelSynchronousIo` is the way of Windows to end the call of another thread (learn.microsoft.com, "Canceling Pending I/O Operations"), and ended each one at once:
+///
+///     out ──an answer, or Windows gives it up──▶ back
+///      └────20 s are over──▶ ended: the Linux is named, and Windows is told once a second ──▶ back, as one that was given up
+///
+/// Once a second, for one call here can be several for Windows (open, read, close), and each of them can hang. That it never meets another call of the same
+/// thread: a call that is back waits until everything that was to end it is done (`Silence.after`), and only then its thread goes on.
+/// Tests: ended_tests.blood.
+namespace shares
+
+pub shareable extern service Threads {
+    @target(os = "windows")
+    priv fn mine() -> u32 = "GetCurrentThreadId";
+    @target(os = "windows")
+    priv fn end_call(thread: u32) -> u64 = "workspace_end_call";
+    @target(os = "windows")
+    priv fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject";
+    @target(os = "windows")
+    priv fn close(handle: u64) -> i32 = "CloseHandle";
+}
+
+/// Longer than Windows takes by itself, so that this meets only calls that have no end. The first call when nothing of WSL ran yet had its answer after 2.7 s.
+const LIMIT: u64 = 20_000_000_000
+const LOOK: u64 = 1_000_000_000
+/// So often Windows is told while nothing helps. Each one that is not done yet holds a thread. Writing a file, the call here with the most steps, has fewer.
+const MOST: u64 = 16
+
+/// A call that is out. `thread`: who waits for it. `ends`: what was started to end it, and is not done.
+struct Out { linux: str, number: u64, since: u64, thread: u32, ended: bool = false, ends: Vec<u64> = [] }
+
+fn this_thread() -> u32 needs { Threads } { if std.os.target_os() == 2 { Threads.mine() } else { 0 } }
+
+/// Never waits: whoever has the list has it only for a moment.
+fn Out.end(mut o: Out) needs { Threads } {
+    o.ended = true
+    if std.os.target_os() != 2 || o.ends.len() >= MOST { return }
+    let one = Threads.end_call(o.thread)
+    if one != 0 { o.ends.push(one) }
+}
+
+/// Waits for everything that was to end this call. Its thread is in no call of Windows any more, so nothing holds them.
+fn rest(ends: Vec<u64>) needs { Threads } {
+    if std.os.target_os() != 2 { return }
+    for one in ends { let _ = Threads.wait(one, 0xFFFF_FFFF); let _ = Threads.close(one) }
+}
+
+/// Ends every call that is out for too long, and names its Linux: also when Windows does not let go of the call.
+fn Silence.end_long(s: Silence, now: u64) needs { Threads } {
+    std.sync.Shared.with_mutex<Known, ()>(s.known, |mut k: Known| -> () {
+        for ix in 0..k.out.len() {
+            if now < k.out[ix].since + LIMIT { continue }
+            if !k.out[ix].ended { k.mark(k.out[ix].linux.clone(), now) }
+            k.out[ix].end()
+        }
+    })
+}
+
+/// Looks after all calls until `over` is closed. On a thread of its own, for the window can be the one that waits. It closes `there` when it runs, and nothing may
+/// be read before: Blood starts only as many tasks at once as the computer has cores, and an `exists` or `stat` that hangs keeps its place (std/sys/fs.blood:493,
+/// 0.0.25), so on a small computer this one would never begin. Once it runs it needs no place to wake up (`exit_blocking`, std/rt/sync.blood:9577).
+pub fn Silence.watch(s: Silence, there: std.sync.Channel<bool>, over: std.sync.Channel<bool>) needs { Threads, std.sys.Clock } { s.watch_as(there, over, LOOK, 0) }
+
+/// `ahead`: the tests wait for no 20 s.
+fn Silence.watch_as(s: Silence, there: std.sync.Channel<bool>, over: std.sync.Channel<bool>, look: u64, ahead: u64) needs { Threads, std.sys.Clock } {
+    std.sync.Channel.close(there)
+    while over.recv_timeout(look) is .Err(.Timeout) { s.end_long(std.sys.Clock.now() + ahead) }
+}
