@@ -27,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
     let picture = std.sys.Env.var("WORKSPACE_PICTURE") ?? ""
     let s = State.of(folder, today.day_at(std.sys.Clock.wall())?)
     let around = Around { env: git.env_of(std.sys.Env.vars_bytes(), cache), out: opencode.outside(), own: ["${std.text.from_utf8_lossy(e.key.view_of())}=${std.text.from_utf8_lossy(e.value.view_of())}" for e in std.sys.Env.vars_bytes()], room: if room is .Some(d) { d.path().clone() } else { "" } }
-    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, std.tasks.PoolTasks, std.os.Libc, pty.PtySys, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Bell, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, std.tasks.PoolTasks, std.os.Libc, pty.PtySys, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         // Before anything is read or written: a second window would write over what the first one knows (issue #97).
         if picture == "" && !desktop.first_on(folder) && desktop.show_other(folder) { return 0 }
         // So that nothing dies without a word (issue #379).
@@ -63,6 +63,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
         let queues = Queues.new()
         let told = std.sync.Channel.new<Msg>(0)
         let tell = told.sink()
+        if picture == "" { around.shell = window.host_handle() }
         scope {
             // Two: one long answer of git must not hold up the others.
             let one = fork { work_behind(queues.git, around, tell) }
@@ -139,14 +140,16 @@ priv fn leave(move room: Option<std.r#test.TempDir>) needs { std.sys.Fs } {
 /// The bar of the window, which Windows draws, goes with the page.
 priv fn frame_of(s: State) -> ui.tokens.Theme { if s.settings.colors().fill.light() { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark } }
 
-/// Draw, wait for keys and mouse, do the waiting work, and again. `ui.run` would do without the third step, and its
+/// Draw, sleep until something comes (sleep.blood), do the waiting work, and again. `ui.run` would do without the third step, and its
 /// answers may not touch the disk.
 priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queues: Queues, told: std.sync.Channel<Msg>, mut shown: Vec<Shown>, around: Around, mut outside: door.Door) needs { door.Pipe, std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, desktop.Effects, vault.Vault, pty.PtySys, std.os.Libc } {
     let events: Vec<ui.engine.HostEvent> = Vec.with_capacity(32)
     for _ in 0..32 { events.push(ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }) }
     let started = false
     let bright = s.settings.colors().fill.light()
-    let awake = true
+    let moved = true
+    // Whether something came or was done at the last look.
+    let some = true
     let held = false
     loop {
         if bright != s.settings.colors().fill.light() { bright = !bright; let _ = window.set_theme(frame_of(s)) }
@@ -158,27 +161,34 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         s.let_go(mut scene)
         look_under_mouse(mut scene, mut s)
         // Nothing new is not handed to the screen (issue #405). As in Blood's own loop (pkg/ui/window/run.blood) what still waits is, and once more the end of a
-        // movement, so that the window stops asking for pictures.
-        let wakes = scene.wants_frame()
-        if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || awake != wakes { let _ = window.present(mut scene, kind, wakes) }
-        awake = wakes
+        // movement, so that the window stops asking for pictures. A message that waits for its time is no movement (#644).
+        let moves = scene.wants_frame_now()
+        let busy = !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || moves
+        if busy || moved { let _ = window.present(mut scene, kind, moves) }
+        moved = moves
         let _ = window.set_cursor(shape(scene, s, window.cursor))
-        if s.rest_on(scene, std.sys.Clock.now()) { scene.invalidate() }
+        if s.rest_on(scene, std.sys.Clock.now()) { scene.invalidate(); some = true }
         if !started { started = true; ui.dispatch_with(mut scene, mut s, .Start, draw, on); continue }
         s.keep_keys(mut scene, held)
         for ix in 0..events.len() { events[ix].kind = 0 }
-        if !window.poll_inputs_with(16, mut events, mut scene, mut s, ui.OutlineText {}, draw, on) { break }
-        while told.try_recv() is .Ok(msg) { ui.dispatch_with(mut scene, mut s, move msg, draw, on) }
-        for o in outside.look(std.sys.Clock.now()) { ui.dispatch_with(mut scene, mut s, .Asked(Asked { number: o.number, said: o.said.clone() }), draw, on) }
+        // A terminal has no thread that could wake the window, so it is asked with every picture.
+        let wait = s.sleep(busy || some || held || shown.len() > 0, scene.next_deadline_ns(), ui.WindowHost.now_ns())
+        if !window.poll_inputs_with(wait, mut events, mut scene, mut s, ui.OutlineText {}, draw, on) { break }
+        // Blood lets the planned messages go with a tick, and nobody ticks for a window at rest. Before the answers, so that what they plan counts from now.
+        let now = ui.WindowHost.now_ns()
+        if now != 0 { scene.input_with(mut s, .Tick { now_ns: now }, draw, on) }
+        some = events.any(|e| e.kind != 0 && e.kind != ui.engine.EV_TICK)
+        while told.try_recv() is .Ok(msg) { some = true; ui.dispatch_with(mut scene, mut s, move msg, draw, on) }
+        for o in outside.look(std.sys.Clock.now()) { some = true; ui.dispatch_with(mut scene, mut s, .Asked(Asked { number: o.number, said: o.said.clone() }), draw, on) }
         for e in events { if e.kind == ui.engine.EV_DOWN { held = true } else if e.kind == ui.engine.EV_UP || e.kind == ui.engine.EV_BLUR { held = false } }
         for e in events { if e.kind == ui.engine.EV_BLUR { s.agents.front = false } else if e.kind == ui.engine.EV_FOCUS { s.agents.front = true; s.come_back(std.sys.Clock.now()) } }
         let room = scene.rect_of(agents_id()) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
         if room.w > 0.0 { s.agents.measure(window, room); s.start(mut shown, around.out, room) }
         if s.turn(mut shown, room, std.sys.Clock.now()) { scene.invalidate() }
         // Before the work, which saves the pages and sends to the AI.
-        if s.seal() { scene.invalidate() }
-        if s.work(window.host_handle()) { scene.invalidate() }
-        for (number, text) in std.mem.replace(mut s.answers, []) { outside.tell(number, text) }
+        if s.seal() { scene.invalidate(); some = true }
+        if s.work(window.host_handle()) { scene.invalidate(); some = true }
+        for (number, text) in std.mem.replace(mut s.answers, []) { some = true; outside.tell(number, text) }
         // Before the new work, so that a worker who begins with it knows that the old one is not wanted.
         around.waited.store(s.changes.waited_for(), .Release)
         s.hand_out() { move job => queues.give(move job) }
