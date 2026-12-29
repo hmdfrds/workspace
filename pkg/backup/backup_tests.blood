@@ -1,0 +1,258 @@
+/// A copy is made, brought back, and holds everything; and what happens when something goes wrong on the way. With a file system in memory where nothing
+/// but files matters, and with the real one and the installed git for the store of the history.
+namespace backup
+
+priv const TODAY: str = "2026-12-29"
+priv const PLACE: str = "/drive/Workspace of WORK-PC"
+
+priv fn job(day: str) -> Job { Job { folder: "/w", to: "/drive", computer: "WORK-PC", day: day.clone() } }
+
+priv fn never() -> bool { false }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(files.folder_of(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// A small workspace, and an empty drive.
+priv fn workspace() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in [("Today/2026-12-29.md", "ring the printer"), ("Tasks/20261229-090000.md", "# Labels"), ("Wiki/ui/Übersicht.md", "# Login"), ("Wiki/SUMMARY.md", "- [Login](ui/Übersicht.md)"), ("Map/notes.md", "- shop: slow"), ("settings.json", "{}"), ("something new.json", "[]"), ("open.lock", "7"), ("Crashes/last.log", "boom"), (".opencode/node_modules/x/index.js", "1"), ("Pictures/plan.png", "PNG1")] { put("/w/${path}", text)? }
+    std.sys.Fs.make_dir_all("/drive")?
+}
+
+/// Unpacks the copy of a day into an empty folder, as the Explorer does it.
+priv fn unpack(zipped: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    let opts = zip.Options.default()
+    let all = zip.Archive.from_bytes_with(std.sys.Fs.read(zipped)?, opts)?
+    for e in zip.Archive.entries(all) {
+        if e.path.ends_with("/") { std.sys.Fs.make_dir_all("${to}/${e.path}")?; continue }
+        std.sys.Fs.make_dir_all(files.folder_of("${to}/${e.path}"))?
+        std.sys.Fs.write("${to}/${e.path}", zip.Archive.bytes(all, e.path, opts)?)?
+    }
+}
+
+priv fn names(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = [e.name.clone() for e in std.sys.Fs.list(dir)?]
+    all.sort()
+    std.text.join(all, ", ")
+}
+
+priv fn why(m: Msg) -> str { match m { .Made { made, .. } => "made ${std.text.join(made.left, ", ")}".trim().clone(), .NotMade { why, .. } => why.clone() } }
+
+test "the copy brings everything back into an empty folder, also a file that nobody here has heard of" {
+    provide { std.sys.MemFs } {
+        workspace()?
+        std.test.assert_eq_str("said", why(do_job(job(TODAY), never)), "made")
+        std.test.assert_eq_str("there", names(PLACE)?, "2026-12-29.zip, How to get it back.txt, Pictures")
+        unpack("${PLACE}/${TODAY}.zip", "/new")?
+        for path in ["Today/2026-12-29.md", "Tasks/20261229-090000.md", "Wiki/ui/Übersicht.md", "Wiki/SUMMARY.md", "Map/notes.md", "settings.json", "something new.json"] { assert std.sys.Fs.read("/new/${path}")? == std.sys.Fs.read("/w/${path}")? }
+        for path in ["open.lock", "Crashes", ".opencode/node_modules", "Pictures"] { assert !std.sys.Fs.exists("/new/${path}")? }
+        assert std.sys.Fs.read_text("${PLACE}/Pictures/plan.png")? == "PNG1"
+    }
+}
+
+// The one that would break the design first: this computer has lost its power, and files were full of zeros afterwards.
+test "a page that was damaged since is whole in the copy of the day before" {
+    provide { std.sys.MemFs } {
+        workspace()?
+        let _ = do_job(job("2026-12-28"), never)
+        put("/w/Wiki/ui/Übersicht.md", "\0\0\0\0\0\0\0")?
+        assert why(do_job(job(TODAY), never)) == "made"
+        unpack("${PLACE}/2026-12-28.zip", "/old")?
+        assert std.sys.Fs.read_text("/old/Wiki/ui/Übersicht.md")? == "# Login"
+        unpack("${PLACE}/${TODAY}.zip", "/new")?
+        assert std.sys.Fs.read_text("/new/Wiki/ui/Übersicht.md")? != "# Login"
+    }
+}
+
+/// The drive takes no file with this in its name, as when it is full or pulled out.
+priv layer Refuses(part: str): std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        if path.contains(part) { fail std.sys.io_of(std.os.ENOSPC, path) }
+        std.sys.Fs.write(path, bytes)?
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if path.contains(part) && path.starts_with("/w/") { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+test "when a copy cannot be written no file has its name, and no older one goes" {
+    provide { std.sys.MemFs } {
+        workspace()?
+        for d in 20_800..20_816 { let _ = do_job(job(std.time.format_date(std.time.civil_from_days(d.to_i64()))), never) }
+        let before = names(PLACE)?
+        provide { Refuses(TODAY) } { std.test.assert_eq_str("said", why(do_job(job(TODAY), never)), "the disk is full") }
+        std.test.assert_eq_str("there", names(PLACE)?, before)
+        // The next try makes it, and now the oldest goes.
+        assert why(do_job(job(TODAY), never)) == "made" && names(PLACE)?.contains("${TODAY}.zip") && names(PLACE)? != before
+    }
+}
+
+test "a file that another program holds is named, and all others are in the copy" {
+    provide { std.sys.MemFs } {
+        workspace()?
+        provide { Refuses("Labels") } { put("/w/Tasks/x.md", "x")? }
+        provide { Refuses("SUMMARY") } { std.test.assert_eq_str("said", why(do_job(job(TODAY), never)), "made Wiki/SUMMARY.md") }
+        unpack("${PLACE}/${TODAY}.zip", "/new")?
+        assert std.sys.Fs.exists("/new/Wiki/ui/Übersicht.md")? && !std.sys.Fs.exists("/new/Wiki/SUMMARY.md")?
+    }
+}
+
+test "a drive that is not there is said and never made as a folder" {
+    provide { std.sys.MemFs } {
+        workspace()?
+        let gone = Job { to: "/usb/copies", ..job(TODAY) }
+        assert why(do_job(gone, never)) == "/usb/copies is not there" && !std.sys.Fs.exists("/usb")?
+    }
+}
+
+test "a second try on the same day makes no second copy, and what the program began it leaves when it ends" {
+    provide { std.sys.MemFs } {
+        workspace()?
+        assert why(do_job(job(TODAY), || true)) == "the program ended" && !std.sys.Fs.exists("${PLACE}/${TODAY}.zip")?
+        let _ = do_job(job(TODAY), never)
+        let first = std.sys.Fs.read("${PLACE}/${TODAY}.zip")?
+        put("/w/Today/2026-12-29.md", "more")?
+        let _ = do_job(job(TODAY), never)
+        assert std.sys.Fs.read("${PLACE}/${TODAY}.zip")? == first
+    }
+}
+
+test "a picture that was deleted or written over is still there, and one that did not change is copied once" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        for (name, text) in [("a.png", "AAAA"), ("b.png", "BBBB"), ("sub/c.png", "CCCC")] { put("${root}/w/Pictures/${name}", text)? }
+        std.sys.Fs.make_dir_all("${root}/drive")?
+        let one = Job { folder: "${root}/w", to: "${root}/drive", computer: "PC", day: "2026-12-28" }
+        assert why(do_job(one, never)) == "made"
+        let there = "${root}/drive/Workspace of PC/Pictures"
+        std.sys.Fs.remove("${root}/w/Pictures/a.png")?
+        put("${root}/w/Pictures/b.png", "other")?
+        for day in [TODAY, "2026-12-30"] { assert why(do_job(Job { day: day.clone(), ..one.clone() }, never)) == "made" }
+        std.test.assert_eq_str("there", names(there)?, "a.png, b (2).png, b.png, sub")
+        assert std.sys.Fs.read_text("${there}/b.png")? == "BBBB" && std.sys.Fs.read_text("${there}/b (2).png")? == "other"
+    }
+}
+
+/// What git says in the store of this workspace, and "" when it takes it for none.
+priv fn git(store: str, args: [str], input: str = "") -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "--git-dir=${store}")
+    for a in args { std.sys.arg(mut cmd, a) }
+    let child = std.sys.spawn_stdin(cmd)?
+    // What could not be written shows in how git ends.
+    try { child.write_all(std.bytes.of_str(input))? } catch { std.sys.IoError { .. } => {} }
+    let out = std.sys.PipeChild.close(move child)?
+    if out.status is .Code(0) { out.stdout.trim().clone() } else { "" }
+}
+
+priv fn one_more(store: str, text: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let from = if git(store, ["rev-parse", "-q", "--verify", "refs/heads/pages"])? == "" { "" } else { "from refs/heads/pages^0\n" }
+    let _ = git(store, ["fast-import", "--quiet"], "commit refs/heads/pages\ncommitter you <you> 1798550000 +0000\ndata 1\nx\n${from}M 100644 inline Wiki/a.md\ndata ${text.len}\n${text}\n\n")?
+}
+
+/// git moves the marks into one file when it tidies up, and an empty folder is in no zip by itself.
+test "the history is whole after it was brought back, also when git has tidied it up before" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        let store = "${root}/w/History"
+        std.sys.Fs.make_dir_all("${root}/w")?
+        std.sys.Fs.make_dir_all("${root}/drive")?
+        let _ = git(store, ["init", "-q", "--bare"])?
+        for n in 0..3 { one_more(store, "version ${n}")? }
+        for (day, tidy) in [("2026-12-28", false), (TODAY, true)] {
+            if tidy { let _ = git(store, ["gc", "-q"])?; assert !std.sys.Fs.exists("${store}/refs/heads/pages")? }
+            assert why(do_job(Job { folder: "${root}/w", to: "${root}/drive", computer: "PC", day: day.clone() }, never)) == "made"
+            unpack("${root}/drive/Workspace of PC/${day}.zip", "${root}/${day}")?
+            let back = "${root}/${day}/History"
+            assert git(back, ["rev-list", "--count", "refs/heads/pages"])? == "3"
+            assert git(back, ["cat-file", "-p", "refs/heads/pages:Wiki/a.md"])? == "version 2"
+            std.test.assert_eq_str("whole", git(back, ["fsck", "--full", "--strict"])?, git(store, ["fsck", "--full", "--strict"])?)
+        }
+    }
+}
+
+/// The program keeps a version just when the marks were read: `at` is the file whose reading sets it off.
+priv layer Meanwhile(at: str, store: str, args: Vec<str>): std.sys.Fs needs { std.sys.Fs, std.sys.Process } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let bytes = std.sys.Fs.read(path)?
+        if path.ends_with(at) { if args.len() == 0 { one_more(store, "meanwhile")? } else { let _ = git(store, args)? } }
+        bytes
+    }
+    ..
+}
+
+test "a version that is kept, and a tidying up, while the copy is made leave the history in it whole" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        let store = "${root}/w/History"
+        std.sys.Fs.make_dir_all("${root}/w")?
+        std.sys.Fs.make_dir_all("${root}/drive")?
+        let _ = git(store, ["init", "-q", "--bare"])?
+        for n in 0..3 { one_more(store, "version ${n}")? }
+        let tidy: Vec<str> = ["gc", "-q"]
+        for (day, at, args) in [("2026-12-27", "refs/heads/pages", Vec<str>.new()), ("2026-12-28", "refs/heads/pages", tidy.clone()), (TODAY, "History/config", tidy)] {
+            provide { Meanwhile(at, store, args.clone()) } { std.test.assert_eq_str(day, why(do_job(Job { folder: "${root}/w", to: "${root}/drive", computer: "PC", day: day.clone() }, never)), "made") }
+            unpack("${root}/drive/Workspace of PC/${day}.zip", "${root}/${day}")?
+            let back = "${root}/${day}/History"
+            assert git(back, ["log", "--format=%s", "refs/heads/pages"])? != ""
+            assert !git(back, ["fsck", "--full"])?.contains("missing")
+            assert git(back, ["cat-file", "-p", "refs/heads/pages:Wiki/a.md"])? != ""
+        }
+    }
+}
+
+test "a copy is due once a day, again ten minutes after it did not work, and told once a day" {
+    let s = State { folder: "C:/Users/ana/Workspace", computer: "WORK-PC" }
+    s.look(1_000, TODAY)
+    assert s.jobs.len() == 0
+    s.choose("D:/copies")
+    s.look(1_000, TODAY)
+    s.look(1_020, TODAY)
+    assert s.jobs.len() == 1 && s.jobs[0].to == "D:/copies" && s.say() == "Today's copy is being made …"
+    let no = Msg.NotMade { to: "D:/copies", day: TODAY, why: "D:/copies is not there" }
+    assert s.on(no.clone()) is .None && s.wrong().contains("D:/copies is not there")
+    s.look(2_000, TODAY)
+    assert s.jobs.len() == 1
+    s.look(601_000, TODAY)
+    assert s.jobs.len() == 2 && s.on(no.clone()) is .Some(.Say { text }) && text.contains("Today's backup was not made: D:/copies is not there")
+    s.look(1_201_000, TODAY)
+    assert s.jobs.len() == 3 && s.on(no) is .None
+    s.look(1_801_000, TODAY)
+    assert s.on(.Made { to: "D:/copies", made: Made { day: TODAY, bytes: 3_400_000, left: ["Wiki/a.md", "Wiki/b.md"] } }) is .None
+    assert s.say() == "The copy of 2026-12-29 is there, 3 MB." && s.wrong() == "Not in it, for it could not be read: Wiki/a.md and 1 more"
+    s.look(9_000_000, TODAY)
+    assert s.jobs.len() == 4
+    s.look(9_000_000, "2026-12-30")
+    assert s.jobs.len() == 5
+}
+
+test "an answer for the folder of before is not taken for the new one, and a picture makes no copy" {
+    let s = State { folder: "C:/w", computer: "PC" }
+    s.choose("D:/a")
+    s.look(1_000, TODAY)
+    s.choose("D:/b")
+    assert s.on(.Made { to: "D:/a", made: Made { day: TODAY, bytes: 1 } }) is .None && s.made is .None
+    s.look(1_001, TODAY)
+    assert s.jobs.len() == 2 && s.jobs[1].to == "D:/b"
+    let still = State { off: true, folder: "C:/w", to: "D:/a" }
+    still.look(1_000, TODAY)
+    assert still.jobs.len() == 0
+}
+
+test "a folder in the workspace is refused, and one on its disk is told" {
+    let s = State { folder: "C:/Users/ana/Workspace" }
+    assert s.refuses("c:/users/ana/workspace") != "" && s.refuses("C:/Users/ana/Workspace/Wiki") != "" && s.refuses("C:/Users/ana/Workspace copies") == "" && s.refuses("D:/") == ""
+    s.choose("c:/copies")
+    assert s.near()
+    s.choose("D:/copies")
+    assert !s.near()
+}
