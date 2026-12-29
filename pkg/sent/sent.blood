@@ -14,13 +14,15 @@ pub struct State {
     folders: Vec<str> = []
     left_out: Vec<str> = []
     lines: Vec<Line> = []
+    /// Reserved numbers whose first user message the host has yet to confirm.
+    pending: Vec<Request> = []
     /// The original words of a request, for its task pages in the menu only.
     titles: Vec<(u64, str)> = []
     /// The number of the next line. None is used twice.
     next: u64 = 1
     /// Commits that two helpers of different lines can have made. They count for nobody.
     torn: Vec<str> = []
-    /// Lines that could not be sent. One that was tried keeps its number and its message: sent again it is the same (issue #356). Else the number is 0.
+    /// Refused here before Chat could try. A local save failure keeps the reserved number.
     missed: Vec<Line> = []
     /// Those of them that were just taken away, for the way back. They go with the mouse, as the rows do.
     unsent: Vec<Line> = []
@@ -105,7 +107,7 @@ struct Replied { id: str, number: u64, answer: str, opened: bool, request: Optio
 /// id, or what does not work any more by the commit that did it, `broken`. `gone`: what was
 /// done with it, once something was. Then it keeps its place until the mouse leaves the menu. `calm`: with `broken`, it tells good news (issue #189).
 @derive(Eq)
-pub struct Row { number: u64 = 0, task: str = "", session: str = "", broken: str = "", words: str, part: str = "", word: Option<Word> = Option<Word>.None, say: str, request: Option<talk.Request> = .None, gone: str = "", calm: bool = false }
+pub struct Row { number: u64 = 0, pending: bool = false, task: str = "", session: str = "", broken: str = "", words: str, part: str = "", word: Option<Word> = Option<Word>.None, say: str, request: Option<talk.Request> = .None, gone: str = "", calm: bool = false }
 
 /// The next move is the person's.
 fn Row.waits(r: Row) -> bool { match r.word { .Some(word) => word.waits(), .None => true } }
@@ -146,6 +148,7 @@ pub enum Msg {
 pub enum Out {
     /// Shows the commits of a line, and what the chat says about it. `reply`: the next message belongs to it.
     Open { line: Line, reply: bool }
+    CheckDelivery { request: Request }
     Edits { heading: str, all: Vec<repo.Matching> }
     Task { key: str, act: Act }
     /// Shows this change, or takes its row away until it is taken back.
@@ -171,6 +174,7 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
         .Open { number } => return s.open(number, false)
         .Reply { number } => return s.open(number, true)
         .Away { number } => {
+            if s.dismiss_request(number, true) { return .None }
             let ix = s.at(number) ?? return .None
             s.lines[ix].away = true
             s.keep_edits()
@@ -184,6 +188,7 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
             s.show_rows()
         }
         .Back { number } => {
+            if s.dismiss_request(number, false) { return .None }
             let ix = s.at(number) ?? return .None
             s.lines[ix].away = false
             let (day, words) = (s.lines[ix].day.clone(), s.lines[ix].words.clone())
@@ -228,7 +233,19 @@ priv fn State.mark(mut s: State, which: |Row| -> bool, gone: str) {
     for r in 0..s.others.len() { if which(s.others[r]) { s.others[r].gone = gone.clone() } }
 }
 
+/// Keep dismissal and its Undo on the same request, including a late receipt.
+/// Dismissing a row cannot cancel an order that may have arrived.
+priv fn State.dismiss_request(mut s: State, number: u64, away: bool) -> bool {
+    let ix = s.pending.find_index(|p| p.number == number) ?? return false
+    s.pending[ix].away = away
+    s.changed = true
+    s.mark(|r| r.number == number, if away { AWAY } else { "" })
+    s.show_rows()
+    true
+}
+
 priv fn State.open(mut s: State, number: u64, reply: bool) -> Option<Out> {
+    if s.pending.find_index(|r| r.number == number && !r.away) is .Some(ix) { return .Some(.CheckDelivery { request: s.pending[ix].clone() }) }
     let ix = s.at(number) ?? return .None
     let line = s.lines[ix].clone()
     s.cancel_visit()
@@ -241,7 +258,7 @@ priv fn State.open(mut s: State, number: u64, reply: bool) -> Option<Out> {
 
 /// A line of the page of `day` for the AI, or a task with a page (`Line.day`). Gives back its number, or 0 when there is nothing to send: it was
 /// given already, or the AI cannot be reached. Nothing is sent later by itself: hours after it was meant it can be wrong.
-pub fn State.give(mut s: State, day: str, words: str) -> u64 {
+fn State.reserve(mut s: State, day: str, words: str) -> u64 {
     let given = s.lines.find_index(|l| !l.away && l.is_at(day, words))
     if given is .Some(ix) && s.sees(s.lines[ix]) { return 0 }
     let before = match s.missed.find_index(|m| m.is_at(day, words)) { .Some(ix) => s.missed[ix].clone(), .None => Line { number: 0, day: day.clone(), words: words.clone() } }
@@ -250,14 +267,12 @@ pub fn State.give(mut s: State, day: str, words: str) -> u64 {
     let number = if before.number != 0 { before.number } else { s.next }
     if number == s.next { s.next += 1 }
     s.quiet = 0
-    s.lines.push(Line { number, day: day.clone(), words: words.clone(), since: s.now })
     s.changed = true
-    s.show_rows()
     number
 }
 
-/// The message with this line, or a reply to it, got an id and is on its way.
-pub fn State.told(mut s: State, number: u64, id: str) {
+/// The first message has arrived, or a reply is on its way.
+fn State.told(mut s: State, number: u64, id: str) {
     let ix = s.at(number) ?? return
     if s.lines[ix].messages.len() == 0 {
         s.lines[ix].messages.push(id.clone())
@@ -270,20 +285,15 @@ pub fn State.told(mut s: State, number: u64, id: str) {
     s.show_rows()
 }
 
-/// A message could not be sent. When it was the line itself, that was never given. A reply was never said, and the answer before it counts.
+/// A failed reply restores the answer it followed. An unconfirmed first message
+/// already has its own place in pending, even when only the response went missing.
 pub fn State.not_told(mut s: State, id: str) {
     let ix = s.lines.find_index(|l| l.messages.contains(id)) ?? return
-    if s.lines[ix].messages[0] != id {
-        s.lines[ix].messages.retain(|m| m != id)
-        s.take_reply(ix, id)
-        s.changed = true
-        s.settle()
-        return
-    }
-    s.missed.push(s.lines[ix].clone())
-    let _ = try { s.lines.remove(ix)? } catch { std.NotFound { .. } => return }
+    if s.lines[ix].messages[0] == id { return }
+    s.lines[ix].messages.retain(|m| m != id)
+    s.take_reply(ix, id)
     s.changed = true
-    s.show_rows()
+    s.settle()
 }
 
 /// The answer before a reply that was never said counts again. Two can fail in any order: when a later one is still on its way, that one has it to give back.
@@ -301,15 +311,6 @@ priv fn State.take_reply(mut s: State, ix: u64, id: str) {
     s.lines[ix].last = old.last.clone()
 }
 
-/// opencode has a line after all: only its answer was lost.
-fn State.find_missed(mut s: State, said: Vec<talk.Said>) {
-    let come = [m.clone() for m in s.missed if m.messages.any(|id| said.any(|x| x.id == id))]
-    if come.len() == 0 { return }
-    s.missed.retain(|m| !come.any(|c| c.number == m.number))
-    for line in come { s.lines.push(line.clone()) }
-    s.changed = true
-}
-
 fn State.at(s: State, number: u64) -> Option<u64> { s.lines.find_index(|l| l.number == number) }
 
 /// The word of a line, when it can be seen now.
@@ -318,6 +319,7 @@ fn State.sees(s: State, line: Line) -> bool { !line.away && (s.ready || !line.wo
 /// What stands behind the lines of the page of `day`.
 pub fn State.tails(s: State, day: str) -> Vec<Tail> {
     let all = [Tail { words: l.words.clone(), say: s.say_for(l), hue: if l.word == Word.Needs { .Some(.Accent) } else if l.word.waits() && s.in_menu(l) { .Some(.Yellow) } else { .None }, number: l.number } for l in s.lines if l.day == day && s.sees(l)]
+    for p in s.pending { if !p.away && p.day == day { all.push(Tail { words: p.words.clone(), say: UNCONFIRMED.clone(), hue: .Some(.Yellow), number: 0 }) } }
     for m in s.missed { if m.day == day && !s.is_seen(m.day, m.words) { all.push(Tail { words: m.words.clone(), say: "not sent", hue: .Some(.Yellow), number: 0 }) } }
     all
 }
@@ -329,7 +331,7 @@ priv fn State.is_seen(s: State, day: str, words: str) -> bool { s.lines.any(|l| 
 @derive(Copy, Eq, Show)
 pub enum Stand { Menu, Over, Read }
 /// `since`: when it got this word, in milliseconds.
-pub struct Fate { day: str, words: str, stand: Stand, say: str, number: u64, landed: Option<bool> = Option<bool>.None, since: i64 = 0 }
+pub struct Fate { day: str, words: str, stand: Stand, say: str, number: u64, pending: str = "", landed: Option<bool> = Option<bool>.None, since: i64 = 0 }
 
 /// A tick, a read answer and a missing commit all say nothing about landing.
 priv fn Line.landed(l: Line) -> Option<bool> {
@@ -339,6 +341,7 @@ priv fn Line.landed(l: Line) -> Option<bool> {
 
 pub fn State.fates(s: State) -> Vec<Fate> {
     let all = [Fate { day: l.day.clone(), words: l.words.clone(), stand: if s.in_menu(l) { .Menu } else if l.word == Word.Landed { .Over } else { .Read }, say: s.say_for(l), number: l.number, landed: l.landed(), since: l.since } for l in s.lines if s.sees(l)]
+    for p in s.pending { if !p.away { all.push(Fate { day: p.day.clone(), words: p.words.clone(), stand: .Read, say: UNCONFIRMED.clone(), number: 0, pending: p.id.clone() }) } }
     for m in s.missed { if !s.is_seen(m.day, m.words) { all.push(Fate { day: m.day.clone(), words: m.words.clone(), stand: .Read, say: "not sent", number: 0 }) } }
     all
 }
@@ -355,8 +358,7 @@ pub fn State.asker(s: State, line: Line) -> str {
 /// The numbers of all lines and their words, for the chat.
 pub fn State.sentences(s: State) -> Vec<(u64, str)> {
     let all = [(l.number, l.words.clone()) for l in s.lines]
-    // A reply to one can wait above the field of the chat.
-    for m in s.missed { if m.number != 0 { all.push((m.number, m.words.clone())) } }
+    for p in s.pending { all.push((p.number, p.words.clone())) }
     all
 }
 
@@ -433,6 +435,9 @@ fn State.show_rows(mut s: State) {
     let titles = std.Map.new<u64, str>()
     for (number, words) in s.titles { titles.insert(number, words.clone()) }
     let all = [(l.since, s.row_of(l, titles)) for l in s.lines if s.in_menu(l)]
+    for p in s.pending {
+        if !p.away { all.push((p.since, Row { number: p.number, pending: true, words: p.words.clone(), say: UNCONFIRMED.clone() })) }
+    }
     for x in s.rows_of_sessions() { all.push(x.clone()) }
     let waiting = [x.clone() for x in all if x.1.waits() && x.1.word != .Some(.Asks)]
     waiting.sort_by(|a, b| a.0.cmp(b.0))
