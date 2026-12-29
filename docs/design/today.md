@@ -168,6 +168,8 @@ A line you gave away has exactly one word.
 | with the AI | the AI works, and is not through with this line | the chat |
 | idle since 15:34 | this line has no answer, active work or known commit after an hour | this line’s own activity |
 | pushed | all of it is on the server, not yet in a main line | git |
+| **conflicts with develop** (dot) | pushed, and the branch no longer fits into the line it was cut from. "Reply" asks the AI to bring it up to date (#132) | git merges the two for a trial, outside of the project (`pkg/git/stuck.blood`) |
+| **taken back** (dot) | it had landed, and a revert took it out of every main line (#132) | "This reverts commit ..." in the line, and its lines are not there (`pkg/git/back.blood`) |
 | in develop | landed; names the main lines that have all of it: "in develop, main" | git |
 
 Two more that are no state: "in Tasks" (a task has these words, as today) and "not sent".
@@ -199,6 +201,8 @@ Why the answer has to say it, and not only the clock:
 So the AI says when it is through, and nothing more. Where the work is, git says.
 
 **A main line** is what the program calls so already: develop, dev, the server's main one, main, master, trunk (`pkg/git/story.blood:96`). The branch an AI cut from is never one. Work that is only for a release branch stays "pushed" until `x`. That is the weaker word, and it is true.
+
+**Conflicts and work that was taken back** (issue #132). git says a branch is merged for ever, also after a revert. So for 30 days after a commit the program still looks whether it was taken back, whenever a branch of the project has moved. When the taking back is itself taken back, or the lines are there again, the line says "in develop" again. Something newer that was made for the line in that project counts more than what was taken back. Both are only as new as the last fetch. Nothing is said when git is older than 2.38, when a project names a program for its merges, and when a server writes a message that names no commit ("Reverts shop#12"). Refused: that the AI merges the main line into waiting branches by itself, for that costs tokens each time and can disturb a review.
 
 Rows come, go and move only while the mouse is not over the menu.
 
@@ -374,7 +378,7 @@ Rules 4 and 5 stay as they are: "Nobody pushes or merges without a clear yes of 
 **3. The days in one scroll.** The largest piece, and nothing before it needs it. **Built** (`pkg/today/scroll.blood`).
 
 **4. Later, each only after its own trial:**
-- "conflicts" behind a pushed line. 12 of 57 left branches conflict [earlier]. It needs git 2.38 and writes objects, so into the folder outside the project (`pkg/git/draft.blood`).
+- "conflicts" behind a pushed line. 12 of 57 left branches conflict [earlier]. It needs git 2.38 and writes objects, so into the folder outside the project (`pkg/git/draft.blood`). **Built** (#132), with "taken back".
 - A squash that landed, by the share of lines. The limit of 85 % was "chosen on this same data, not on a fresh set".
 - Reviews and merges of colleagues, when Bitbucket is connected.
 - A task made from a box keeps its number through a change of title. **Built** (#133).
