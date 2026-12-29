@@ -30,7 +30,7 @@
 | Enter, or a click | opens the change beside the list |
 | Esc | from the change to the list, and from the list to the picture |
 
-The last row of Search (Ctrl+Shift+F) leads here with its words: `Look for "timeout" in Changes`. It is no result, so it is not counted, and Enter takes it by itself only when nothing was found. Alt+Left goes back.
+The last row of Search (Ctrl+Shift+F) leads here with its words: `Look for "timeout" in Changes`. It is no result, so it is not counted, and Enter takes it by itself only when nothing was found. Esc closes the bar, and then Alt+Left goes back.
 
 ## How it works
 
