@@ -1,27 +1,8 @@
-/// What somebody asks of the open window without being at it: a terminal, and the leading AI (issue #528, step 3; docs/design/architecture.md, "The door"). The words come
-/// through pkg/door, and pkg/ws hands them on as they were typed.
-///
-///     ask     tasks | tasks due | about ADDRESS | changes           tells something, and changes nothing
-///     show    show ADDRESS                                          a way back, and nobody's keys (shown.blood)
-///     change  tasks tick|untick|delete|undo ADDRESS                 the answer is the one of the disk (pkg/tasks/act.blood)
-///
+/// Commands from outside (#528, #669). Only Show can use the screen. Each call has one number and one result.
 /// A call to show something is in reach.blood. Here a page that the program does not know is looked for again for 2 s, for it may have been written a moment ago; only the
 /// newest one is alive (`State.showing`).
-///
-/// Only `show` gets `cmds`. Every function that brings a place on the screen or gives the keys to a field wants one, so the compiler holds that a question and a change do neither.
-/// The first letter of an answer is the number with which ws.exe ends: 0 so it is, 1 refused.
-/// Tests: asked_tests.blood.
+/// Tests: asked_tests.blood, from_day_tests.blood and came_tests.blood.
 namespace workspace
-
-const HELP: str = "ws tasks              every open task, with its address
-ws tasks due          those whose day has come
-ws tasks from Today/2026-12-24.md \"exact line\"   add a task for that line once
-ws tasks tick ADDRESS          untick, delete and undo go the same way
-ws about ADDRESS      what is known of a place in the code: who asks it, whom it asks, who works there, its pages
-ws changes            what came in since the person looked last, in all projects, and what of it has to be read
-ws show ADDRESS       shows a page or a change to the person at the screen, who comes back with Esc
-An address: Tasks/20261224-163012.md, Wiki/login.md#Decided, Today/2026-12-24.md, Changes/PROJECT/COMMIT, Map/PROJECT/FILE
-It ends with 0 when it is so, 1 when it was refused, 2 when no window is open and 3 when nobody knows."
 
 /// A page that was written a moment ago is not known here yet. So often it is looked for again, and so long between two times.
 priv const LOOKS: u64 = 10
@@ -29,11 +10,11 @@ priv const BETWEEN_MS: i64 = 200
 const OFFERED: str = "Not on the screen yet. A line above the page offers it, so that nobody loses what they are typing."
 
 /// `number`: whom to answer. `looks`: how often the page was looked for already.
-struct Asked { number: u64, said: str, looks: u64 = 0 }
+struct Asked { number: u64, command: Command, looks: u64 = 0 }
 
-priv fn Asked.words(a: Asked) -> Vec<str> { [w.clone() for w in a.said.split("\0")] }
-
-fn State.reply(mut s: State, number: u64, code: u64, text: str) { s.answers.push((number, cut("${code}${text}"))) }
+fn State.reply(mut s: State, number: u64, status: door.Status, text: str) {
+    s.answers.push((number, door.Reply { status, text: text.clone() }))
+}
 
 /// Another one at each start, so nobody can wait at it beforehand.
 fn door_name() -> str needs { std.sys.Random } {
@@ -42,37 +23,37 @@ fn door_name() -> str needs { std.sys.Random } {
     "\\\\.\\pipe\\workspace-${chance}"
 }
 
-/// More than fits into the door is left out, and that is said.
-fn cut(text: str) -> str {
-    let last = "\nThis is not all: the rest did not fit."
-    if text.len <= door.ROOM { return text.clone() }
-    let end = door.ROOM - last.len
-    // Not in the middle of a letter.
-    while end > 0 && text.byte(end) & 0xC0 == 0x80 { end -= 1 }
-    "${text[0..end]}${last}"
+/// A stale client cannot dispatch an action, even if the arguments happen to have the same spelling.
+fn State.receive(mut s: State, order: door.Order) -> Option<Msg> {
+    let .Some(words) = door.question(order.said) else {
+        s.reply(order.number, .Refused, "Use the ws.exe that came with this window.")
+        return .None
+    }
+    .Some(.Asked(Asked { number: order.number, command: command(words) }))
 }
 
-/// What needs no disk is answered at once; everything else waits for `State.work`.
 fn State.asked(mut s: State, a: Asked, mut cmds: ui.Cmds<Msg>) {
-    let words = a.words()
-    if words.len() == 2 && words[0] == "about" && words[1].starts_with("Map/") {
-        let path = place_in(words[1])
-        s.jobs.push(.About(s.about(.Door(a.number), path)))
-        return
+    match a.command {
+        .Invalid => s.reply(a.number, .Refused, "Not understood. See ws help.")
+        .Help => s.reply(a.number, .Read, command_help())
+        .About(address) => s.jobs.push(.About(s.about(.Door(a.number), place_in(address))))
+        .Changes => s.jobs.push(.Came(s.came_in(a.number)))
+        .Files(call) => s.wants.push(.Asked { number: a.number, call: call.clone() })
+        .Show(address) => s.show_asked(a, address, mut cmds)
     }
-    if words == ["changes"] { s.jobs.push(.Came(s.came_in(a.number))); return }
-    if words.len() != 2 || words[0] != "show" { s.wants.push(.Asked { number: a.number, said: a.said.clone() }); return }
-    let address = words[1]
+}
+
+priv fn State.show_asked(mut s: State, a: Asked, address: str, mut cmds: ui.Cmds<Msg>) {
     if a.looks == 0 {
         if asks_first(address) { s.call_for(.Some(a.number), address, mut cmds); return }
         s.newest(.Some(a.number))
     }
-    if s.showing != a.number { s.reply(a.number, 1, REPLACED); return }
+    if s.showing != a.number { s.reply(a.number, .Refused, REPLACED); return }
     match s.show_for(address, mut cmds) {
         .Now => s.arrives(a.number, address, mut cmds)
-        .Offered => s.reply(a.number, 1, OFFERED)
+        .Offered => s.reply(a.number, .Offered, OFFERED)
         .Nowhere { why } => {
-            if a.looks >= LOOKS { s.reply(a.number, 1, why); return }
+            if a.looks >= LOOKS { s.reply(a.number, .Refused, why); return }
             if a.looks == 0 { s.wants.push(.Look) }
             cmds.after(std.time.millis(BETWEEN_MS), .Asked(Asked { looks: a.looks + 1, ..a.clone() }))
         }
@@ -91,47 +72,47 @@ fn State.about(s: State, move whom: Whom, path: str) -> About {
 
 /// In a worker: the same as the small window beside a sentence says (pkg/card), in one piece.
 fn known_about(move a: About, env: Vec<str>) -> Msg needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    let (code, text) = known_of(mut a, env)
-    match a.whom { .Door(number) => .Answered { number, code, text }, .Page(question) => .Told { question: question.clone(), text } }
+    let reply = known_of(mut a, env)
+    match a.whom { .Door(number) => .Answered { number, reply }, .Page(question) => .Told { question: question.clone(), text: reply.text.clone() } }
 }
 
-priv fn known_of(mut a: About, env: Vec<str>) -> (u64, str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+priv fn known_of(mut a: About, env: Vec<str>) -> door.Reply needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     let job = repo.Job.Spot { turn: 0, folders: a.folders.clone(), left_out: a.left_out.clone(), path: a.open.path.clone() }
-    let .Spot { place, .. } = git.do_job(job, env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) }) else { return (1, "Git gave no answer.") }
-    let code = if place.wrong == "" { 0u64 } else { 1u64 }
-    if code == 0 { a.open.asked = .Some(calls.around(repo.Asks { turn: 0, projects: place.projects.clone(), path: place.path.clone(), dir: place.dir.clone() }, env)) }
+    let .Spot { place, .. } = git.do_job(job, env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) }) else { return door.Reply { status: .Unavailable, text: "Git gave no answer." } }
+    if place.wrong == "" { a.open.asked = .Some(calls.around(repo.Asks { turn: 0, projects: place.projects.clone(), path: place.path.clone(), dir: place.dir.clone() }, env)) }
     a.open.place = .Some(place)
-    (code, a.open.told())
+    report(a.open.told())
 }
 
-/// Between two pictures, for it reads and writes files.
-fn State.answer_asked(mut s: State, number: u64, said: str) needs { std.sys.Fs, std.sys.Clock } {
-    let words = Asked { number, said: said.clone() }.words()
-    if words == ["help"] { s.reply(number, 0, HELP); return }
-    if words == ["tasks"] || words == ["tasks", "due"] {
-        // A box on a page that could not be read is in no list (issue #639). Tasks says the same of its own files, after it has looked at them (tasks/ask.blood).
-        let first = ""
-        for x in [s.today.unread.trouble.clone(), s.today.unread.note.clone()] { if x != "" { first.push("${x}\n") } }
-        match s.tasks.told(words.len() == 2) { .Lines { text } => s.reply(number, 0, "${first}${text}"), .Unread { why } => s.reply(number, 1, why) }
-        return
-    }
-    if words.len() >= 2 && words[0] == "tasks" && words[1] == "from" {
-        if words.len() != 4 { s.reply(number, 1, "Give one day and one exact line."); return }
-        match s.today.action(words[2], words[3]) {
-            .No { why } => s.reply(number, 1, why)
-            .Found { day, title } => match s.tasks.from_day(day, title) {
-                .Here { file, added } => s.reply(number, 0, "${if added { "Added" } else { "Already in" }} Tasks/${file}")
-                .No { why } => s.reply(number, 1, why)
-                .Unknown { file } => s.reply(number, 3, "Could not confirm the save of Tasks/${file}. Check it and ask before trying again.")
+/// Only the window maps the coverage of a project report to an answer at the door.
+fn report(answer: (repo.Coverage, str)) -> door.Reply {
+    let status: door.Status = match answer.0 { .Complete => .Read, .Partial => .Partial, .Unavailable => .Unavailable }
+    door.Reply { status, text: answer.1.clone() }
+}
+
+/// Between two pictures. A page, delivered line or task decides its own outcome.
+fn State.answer_asked(mut s: State, number: u64, call: FileCall) needs { std.sys.Fs, std.sys.Clock } {
+    match call {
+        .List { due } => {
+            let warnings = s.today.unread
+            let first = ""
+            for x in [warnings.trouble.clone(), warnings.note.clone()] { if x != "" { first.push("${x}\n") } }
+            match s.tasks.told(due, first != "") {
+                .Lines { text, partial } => s.reply(number, if partial { .Partial } else { .Read }, "${first}${text}")
+                .Unread { why } => s.reply(number, .Unavailable, "${first}${why}")
             }
         }
-        return
+        .FromDay { day, line } => match s.today.action(day, line) {
+            .No { why } => s.reply(number, .Refused, why)
+            .Found { day, title } => match s.tasks.from_day(day, title) {
+                .Here { file, added } => s.reply(number, if added { .Done } else { .Already }, "${if added { "Added" } else { "Already in" }} Tasks/${file}")
+                .No { why } => s.reply(number, .Refused, why)
+                .Unknown { file } => s.reply(number, .Unknown, "Could not confirm the save of Tasks/${file}. Check it and ask before trying again.")
+            }
+        }
+        .Set { what, task } => match s.tasks.act(what, task) {
+            .Done { already } => s.reply(number, if already { .Already } else { .Done }, if already { "It was so already." } else { "Done." })
+            .No { why } => s.reply(number, .Refused, why)
+        }
     }
-    if words.len() == 3 && words[0] == "tasks" && act_of(words[1]) is .Some(what) {
-        match s.tasks.act(what, words[2]) { .Done { already } => s.reply(number, 0, if already { "It was so already." } else { "Done." }), .No { why } => s.reply(number, 1, why) }
-        return
-    }
-    s.reply(number, 1, "Not understood: ${std.text.join(words, " ")}\n${HELP}")
 }
-
-priv fn act_of(word: str) -> Option<tasks.Do> { match word { "tick" => .Some(.Tick), "untick" => .Some(.Untick), "delete" => .Some(.Delete), "undo" => .Some(.Undo), _ => .None } }
