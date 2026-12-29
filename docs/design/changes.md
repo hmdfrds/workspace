@@ -500,7 +500,7 @@ The sentences about login, rights, proxy, Solr, Maven, harvesting, cookie, toolt
 - The method in "still calls GET /orders/old".
 - The search in checked-out files, for red.
 - `merge-tree` inside the project.
-- Rows for each author, stacked branches, "also in 9, 8", "in no branch any more", "taken back", a second step of unfolding in the list, keys that jump into the chat.
+- Rows for each author, stacked branches, "also in 9, 8", "in no branch any more" (built since, `changes-picture.md` and #194), "taken back", a second step of unfolding in the list, keys that jump into the chat.
 
 **Refused, or done in another way**
 - *Tell when an old test expects something else now* (#178). In a [trial on 560 changes](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/old-expectations) of 27 hits 7 mattered and 6 were false.
