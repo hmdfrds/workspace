@@ -45,7 +45,7 @@ sequenceDiagram
     participant W as the open window
     participant D as the files
     T->>W: tasks tick Tasks/20261224-163012.md
-    Note over W: looks at the door once per turn, every 16 ms
+    Note over W: looks at the door at each turn, ten times a second at rest
     W->>D: between two pictures
     D-->>W: written
     W-->>T: 0 Done.
@@ -71,6 +71,44 @@ It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at o
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
+
+## At rest
+
+Nobody types and nothing comes: then the window sleeps (`app/sleep.blood`, #644).
+
+```mermaid
+stateDiagram-v2
+  awake: awake, looks again after 16 ms
+  asleep: asleep, 0.1 s at most
+  awake --> asleep: a look at which nothing came and nothing was done
+  asleep --> awake: a key or the mouse
+  asleep --> awake: a worker has an answer and wakes the window
+  asleep --> awake: a planned moment has come
+```
+
+- Blood's own loop has the same rule. Ours stays, for it saves pages and hands out work between two looks.
+- The 0.1 seconds are for a caller at the door, whom nobody announces. An open terminal in Agents keeps the window awake, for it is asked with every picture.
+- What it costs: a terminal waits 54 ms for `ws tasks` in place of 15, 117 at most (40 times each). Letters are in the file as soon as before, after 0.3 seconds.
+
+One quiet minute, Today open with 60 lines, on the same PC on 29 December 2026:
+
+| | 0.4.0 | 0.6.2 | now |
+|---|---|---|---|
+| graphics chip busy | 56.8 s | 0.02 s | 0.02 s |
+| processor, of one core | 10.8 % | 0.93 % | 0.13 % |
+| calls to Windows for files and pipes | 1,189 | 27,590 | 3,550 |
+| memory of its own | 114 MB | 174 MB | 176 MB |
+
+**GitHub holds it there** for every pull request: `app/quiet.ps1` starts the built program, leaves it alone for 20 seconds and counts. Its machine has no graphics chip, so the
+processor draws, and it has other numbers:
+
+| | Limit | 0.4.0 | 0.6.2 | now | What it catches |
+|---|---|---|---|---|---|
+| processor, of one core | 5 % | **195 %** | 1.4 % | 0.7 to 1.5 % | a window that draws though nothing changes (#405) |
+| calls a second | 100 | 64 | **439** | 43 to 48 | a window that does not sleep (#644) |
+| memory | 160 MB | 68 MB | 122 MB | 122 MB | what somebody adds without noticing. Whoever needs more raises it, with the reason |
+
+The memory grew by 59 MB with Blood 0.0.25 (#556): 50 of them are a second store of letters for ClearType, which makes them sharper. Measured with `BLOOD_UI_CLEARTYPE=0`.
 
 ## What a new page costs
 
