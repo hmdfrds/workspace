@@ -29,7 +29,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - **It is complete.** What a page needs to be seen as it is (pictures, boards, proofs, git), each of the two windows asks and holds itself, through one function (`State.ask_workers`, `app/work.blood`). What is no page is there only once: the chat, the
-  lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707).
+  lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
 - **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
   has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
