@@ -8,8 +8,10 @@
 namespace opencode
 
 /// Puts what comes from opencode into the conversation, until `done` or until 20 seconds are over.
-priv fn until(mut s: talk.State, told: std.sync.Channel<talk.Told>, done: |talk.State| -> bool) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
-    let end = std.sys.Clock.now() + 20_000_000_000
+priv fn until(mut s: talk.State, told: std.sync.Channel<talk.Told>, done: |talk.State| -> bool) -> bool needs { std.sys.Clock, std.tasks.Tasks } { until_for(mut s, told, 20, |s| done(s)) }
+
+priv fn until_for(mut s: talk.State, told: std.sync.Channel<talk.Told>, seconds: u64, done: |talk.State| -> bool) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
+    let end = std.sys.Clock.now() + seconds * 1_000_000_000
     while std.sys.Clock.now() < end {
         while told.try_recv() is .Ok(one) { s.hear(move one) }
         if done(s) { return true }
@@ -114,6 +116,58 @@ test "with opencode: say, answer, tool, question, restart" {
         let all = std.text.join(passed, ", ")
         if all != EXPECTED { std.sys.Stdio.eprintln("${all}; ${s.why}") }
         assert all == EXPECTED
+    }
+}
+
+/// The AI is in the middle of the long answer of the stand-in.
+priv fn speaks(s: talk.State) -> bool {
+    if !s.busy || s.said.len() == 0 { return false }
+    let last = s.said[s.said.len() - 1]
+    last.open && last.bits.any(|b| b is .Words { text } && text.contains("word 3"))
+}
+
+const STOPPED: str = "ready, speaks, stopped, stays quiet, speaks again, waits, answered, only once"
+
+/// #423. Until then the message lay at opencode, and the old order went on when something else woke the AI.
+test "with opencode: Stop ends a long answer, and what was written meanwhile is answered without another word" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let s = talk.State { chat: chat.clone() }
+        let passed: Vec<str> = []
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            if until(mut s, told, |s| s.link == talk.Link.Ready) { passed.push("ready") }
+            // With nothing written meanwhile Stop is the end, and nobody answers.
+            does(s, .Say { id: new_id("msg"), text: "Use production. SLOW" }, out, tell)
+            if until(mut s, told, |s| speaks(s)) { passed.push("speaks") }
+            does(s, .Stop, out, tell)
+            if until(mut s, told, |s| !s.busy) { passed.push("stopped") }
+            let after = s.said.len()
+            if !until_for(mut s, told, 2, |s| s.busy || s.said.len() != after) { passed.push("stays quiet") }
+            does(s, .Say { id: new_id("msg"), text: "Use production again. SLOW" }, out, tell)
+            if until(mut s, told, |s| speaks(s)) { passed.push("speaks again") }
+            does(s, .Say { id: new_id("msg"), text: "no, use staging" }, out, tell)
+            let door = s.door.clone() ?? talk.Door { url: "", password: "" }
+            if try { waiting(door, chat)?.len() == 1 } catch { NoAnswer { .. } => false } { passed.push("waits") }
+            does(s, .Stop, out, tell)
+            if until(mut s, told, |s| says(s, "Stand-in reply to: no, use staging") && !s.busy) { passed.push("answered") }
+            // It is not answered for a second time, and the old order does not go on.
+            let before = s.said.len()
+            if !until_for(mut s, told, 2, |s| s.busy || s.said.len() != before) { passed.push("only once") }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.test.assert_eq_str("Stop ${s.why}", std.text.join(passed, ", "), STOPPED)
     }
 }
 
