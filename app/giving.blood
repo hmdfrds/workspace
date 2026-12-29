@@ -8,6 +8,7 @@ pub struct Assignment {
     more: str = ""
     key: str = ""
     page: Option<tasks.Attachment> = .None
+    connection: u64 = 0
 }
 
 fn State.give(mut s: State, move a: Assignment) {
@@ -15,10 +16,11 @@ fn State.give(mut s: State, move a: Assignment) {
         s.note = "Not sent, for a password stands in it. ${s.unkept}"
         return
     }
-    s.wants.push(.Assign(move a))
+    s.wants.push(.Assign(Assignment { connection: s.chat.talk.connection, ..a }))
 }
 
 fn State.assign(mut s: State, a: Assignment) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if s.chat.talk.connection != a.connection { s.note = "Not sent. The chat changed. Check it first."; return }
     let parts: Vec<str> = [a.words.clone()]
     if a.more != "" { parts.push(a.more.clone()) }
     if a.page is .Some(page) {
@@ -26,23 +28,54 @@ fn State.assign(mut s: State, a: Assignment) needs { std.sys.Fs, std.sys.Clock, 
         if why != "" { s.note = "Not sent. ${why}"; return }
         parts.push(tasks.page_line(page.file))
     }
-    let line = s.sent.give(a.day, a.words)
-    if line == 0 { return }
+    let body = std.text.join(parts, "\n")
+    let files = s.pictures_of(body)
+    let chat = if s.chat.ready() && s.chat.talk.door is .Some(_) { s.chat.talk.chat.clone() } else { "" }
+    let linux = match s.chat.talk.door { .Some(d) => d.linux.clone(), .None => "" }
+    let request = sent.Request {
+        day: a.day.clone(), words: a.words.clone(), id: opencode.new_id("msg"), chat, linux,
+        proof: proof_of(body, files, a.page)
+    }
+    let prepared = s.sent.prepare(move request)
+    let r = match prepared {
+        .Err(why) => { s.note = "Not sent. ${why}"; return }
+        .Ok(.None) => return
+        .Ok(.Some(value)) => value.clone()
+    }
+    if s.chat.on_way(r.id) { return }
     s.name_lines()
-    let text = talk.with_line(std.text.join(parts, "\n"), line)
-    if s.deliver(text, line, true) && a.key != "" { s.tasks.gave(a.key) }
+    s.chat.say(r.id, talk.with_line(body, r.number), files, true)
+    s.tell_changes()
+    if a.key != "" { s.tasks.gave(a.key) }
 }
 
-/// Record the line and its message ID together before giving the job to Chat.
-/// An unsaved list for the AI can be made again. The record of a request cannot.
-fn State.deliver(mut s: State, text: str, line: u64, given: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+/// The first words alone do not identify the selection. Bind the complete prompt,
+/// picture addresses and task revision. Never copy the selection to the lines file.
+priv fn proof_of(body: str, files: Vec<str>, page: Option<tasks.Attachment>) -> str {
+    let source = ""
+    if page is .Some(p) && p.mark is .Some(mark) { source = std.enc.base64_str(mark, .Standard) }
+    let parts: Vec<str> = [body.clone(), source]
+    for file in files { parts.push(file.clone()) }
+    let encoded = std.json.encode(parts)
+    let bytes: [u8] = encoded
+    std.enc.base64_str(std.crypto.sha256(bytes), .Standard)
+}
+
+/// Typed replies have a field to return to. A first assignment stays on its page.
+fn State.deliver(mut s: State, text: str, line: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let id = s.chat.id_of(text) ?? opencode.new_id("msg")
     if line != 0 && !s.sent.record(line, id) {
-        if !given { s.chat.take_back(text) }
+        s.chat.take_back(text)
         s.note = "Not sent. The line could not be saved."
-        return false
+        return
     }
-    s.chat.say(id, text, s.pictures_of(text), given)
+    s.chat.say(id, text, s.pictures_of(text))
     s.tell_changes()
-    true
+}
+
+/// Look for the original user message, including older pages. Never send here.
+fn State.check_delivery(mut s: State, r: sent.Request) {
+    if !s.chat.talk.follows(r.chat, r.linux) { s.note = "Delivery unconfirmed. Return to the original chat first."; return }
+    s.chat.show(r.id)
+    s.note = "Delivery unconfirmed. Give the same line to retry. Dismissing it cannot stop work."
 }

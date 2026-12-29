@@ -1,0 +1,176 @@
+/// Reopen the same lines file with a fresh chat. The first window leaves its job
+/// on the queue. Only OpenCode can say whether it arrived. No model is called.
+namespace workspace
+
+priv const SHIPPING_DAY: str = "2026-12-24"
+priv const DETAILS: str = "Use the blue box"
+
+priv fn reopened(dir: str, said: Vec<talk.Said> = [], linux: str = "", chat: str = "ses_parcel", mark: str = "") -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let d = on_disk(dir, [])?
+    d.s.sent.refresh()
+    d.s.chat.talk.chat = chat.clone()
+    d.send(.Chat(.Told(.Ready { chat: chat.clone(), door: talk.Door { url: "http://127.0.0.1:1", password: "", linux: linux.clone() }, said: said.clone(), mark: mark.clone() })))
+    d
+}
+
+priv fn order_parcel(mut d: desk.Desk<State, Msg>, more: str = "Use the blue box") needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    d.s.give(Assignment { day: SHIPPING_DAY.clone(), words: "Send one parcel", more: more.clone() })
+    let _ = d.s.work(0)
+}
+
+priv fn interrupted(dir: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError, std.Malformed } {
+    let d = reopened(dir)?
+    order_parcel(mut d)
+    let all = outgoing(d)
+    assert all.len() == 1 && all[0].1 == "Send one parcel\nUse the blue box\n\n(line 1)"
+    let saved = std.sys.Fs.read_text("${dir}/lines.json")?
+    assert saved.contains(all[0].0) && !saved.contains(DETAILS)
+    all[0].clone()
+}
+
+priv fn from_host(order: (str, str)) -> talk.Said {
+    talk.Said { id: order.0.clone(), who: .Me, bits: [.Words { text: order.1.clone() }] }
+}
+
+test "a saved request alone proves no delivery across two starts and sends nothing" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        for _ in 0..2 {
+            let d = reopened(dir.path())?
+            let _ = d.s.work(0)
+            assert outgoing(d).len() == 0
+            let tails = d.s.sent.tails(SHIPPING_DAY)
+            assert tails.len() == 1 && tails[0].say == "delivery unconfirmed" && tails[0].number == 0
+            assert std.sys.Fs.read_text("${dir.path()}/lines.json")?.contains(order.0)
+        }
+    }
+}
+
+test "only the person retries after a restart and keeps the whole request and its ID" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        let d = reopened(dir.path())?
+        assert outgoing(d).len() == 0
+        order_parcel(mut d)
+        order_parcel(mut d)
+        let all = outgoing(d)
+        assert all.len() == 1 && all[0].0 == order.0 && all[0].1 == order.1
+    }
+}
+
+test "a stored user message settles delivery after restart, but only in its store and chat" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        for (linux, chat) in [("Other", "ses_parcel"), ("", "ses_other"), ("", "ses_parcel")] {
+            let d = reopened(dir.path(), [from_host(order)], linux, chat)?
+            let _ = d.s.work(0)
+            let tails = d.s.sent.tails(SHIPPING_DAY)
+            assert outgoing(d).len() == 0 && tails.len() == 1
+            if linux == "" && chat == "ses_parcel" {
+                assert tails[0].number == 1 && tails[0].say == "with the AI"
+            } else {
+                assert tails[0].number == 0 && tails[0].say == "delivery unconfirmed"
+            }
+            order_parcel(mut d)
+            assert outgoing(d).len() == 0
+        }
+    }
+}
+
+test "a different selection, even under the same first line, never reuses the request" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        let d = reopened(dir.path())?
+        order_parcel(mut d, "Use the red box")
+        assert outgoing(d).len() == 0 && d.s.sent.pending.len() == 1 && d.s.sent.pending[0].id == order.0
+        assert d.s.note.contains("changed")
+        d.send(.Sent(.Away { number: 1 }))
+        order_parcel(mut d, "Use the red box")
+        let all = outgoing(d)
+        assert all.len() == 1 && all[0].0 != order.0 && all[0].1 == "Send one parcel\nUse the red box\n\n(line 2)"
+        d.send(.Chat(.Told(.One { source: talk.Source { chat: "ses_parcel" }, said: from_host(order) })))
+        assert d.s.sent.lines.len() == 1 && d.s.sent.lines[0].away && d.s.sent.lines[0].number == 1
+        assert d.s.sent.pending.len() == 1 && d.s.sent.pending[0].id == all[0].0
+    }
+}
+
+test "a message on an older page settles a request when the person looks for it" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        let d = reopened(dir.path(), [talk.Said { id: "recent", who: .Ai }], "", "ses_parcel", "older")?
+        assert d.s.sent.pending.len() == 1
+        d.send(.Sent(.Open { number: 1 }))
+        assert d.s.chat.talk.asked && outgoing(d).len() == 0
+        d.send(.Chat(.Told(.Before { connection: d.s.chat.talk.connection, source: talk.Source { chat: "ses_parcel" }, said: [from_host(order)], mark: "" })))
+        let _ = d.s.work(0)
+        assert d.s.sent.pending.len() == 0 && d.s.sent.lines.len() == 1 && d.s.sent.lines[0].messages == [order.0.clone()]
+        let again = reopened(dir.path())?
+        order_parcel(mut again)
+        assert outgoing(again).len() == 0 && again.s.sent.lines.len() == 1
+    }
+}
+
+test "the local echo and an unrelated answer do not put a saved request with the AI" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = reopened(dir.path())?
+        order_parcel(mut d)
+        let order = outgoing(d)[0].clone()
+        assert d.s.chat.talk.said.any(|x| x.id == order.0)
+        d.send(.Chat(.Told(.One { said: talk.Said { id: "ai1", who: .Ai, bits: [.Words { text: "1: Done" }] } })))
+        assert d.s.sent.lines.len() == 0 && d.s.sent.pending.len() == 1
+        d.send(.Chat(.Told(.Failed { what: .Say { id: order.0.clone(), text: order.1.clone() }, why: "lost" })))
+        let _ = d.s.work(0)
+        let again = reopened(dir.path())?
+        order_parcel(mut again)
+        assert outgoing(again).len() == 1 && outgoing(again)[0].0 == order.0
+        again.send(.Chat(.Told(.Accepted(talk.Receipt { id: order.0.clone(), chat: "ses_parcel", linux: "" }))))
+        again.send(.Chat(.Told(.One { source: talk.Source { chat: "ses_parcel" }, said: from_host(order) })))
+        assert again.s.sent.pending.len() == 0 && again.s.sent.lines.len() == 1 && again.s.sent.lines[0].number == 1
+    }
+}
+
+test "an older page in flight from another store cannot confirm this request" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        let d = reopened(dir.path(), [], "Other", "ses_parcel", "first")?
+        d.s.chat.older()
+        assert d.s.chat.talk.asked
+        let stale = talk.Told.Before { connection: d.s.chat.talk.connection, source: talk.Source { chat: "ses_parcel", linux: "Other" }, said: [from_host(order)], mark: "" }
+        d.send(.Chat(.Told(.Joining)))
+        d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "second" })))
+        d.s.chat.older()
+        assert d.s.chat.talk.asked
+        d.send(.Chat(.Told(move stale)))
+        assert d.s.sent.pending.len() == 1 && d.s.sent.lines.len() == 0
+        assert d.s.chat.talk.said.len() == 0 && d.s.chat.talk.asked
+    }
+}
+
+test "a retry checks that its saved line still has the same ID" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        let d = reopened(dir.path())?
+        let path = "${dir.path()}/lines.json"
+        let newer = std.sys.Fs.read_text(path)?.replace(order.0, "other")
+        std.sys.Fs.write(path, std.bytes.of_str(newer))?
+        order_parcel(mut d)
+        assert outgoing(d).len() == 0
+        assert std.sys.Fs.read_text(path)? == newer
+    }
+}
