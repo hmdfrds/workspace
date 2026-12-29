@@ -170,11 +170,11 @@ Asked: how is it with many branches, for example `release/2026.11`, `release/202
 
 ### 3.2 A folder with many repositories (added 2026-12-25)
 
-A folder can hold backend, frontend and end-to-end tests, and beside them repositories that have nothing to do with them. Today the program takes all that are directly in the folder (`find`, `pkg/git/find.blood`), and none can be left out.
+A folder can hold backend, frontend and end-to-end tests, and beside them repositories that have nothing to do with them. The program takes all that are directly in the folder (`find`, `pkg/git/find.blood`), and each can be left out.
 
 ![Settings with projects left out](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/settings-projects.png?raw=true)
 
-- Settings shows each repository of a folder with "Leave out" or "Show". One that is left out is gone from Changes, the Map, Search and what the AI is told. Its worktrees go with it.
+- Settings shows each repository of a folder with "Leave out" or "Show". One that is left out is gone from Changes, the Map, Search and what the AI is told. Its worktrees go with it, and so do the words behind links to it. The folders and what is left out are one value (`repo.Roots`): Settings makes it, everybody else hands it on, and a test holds that (#737).
 - A new repository in the folder is shown until somebody leaves it out. The other way round a missing project would look like a quiet one.
 - Lines are found for each repository by itself: end-to-end tests may have only develop.
 

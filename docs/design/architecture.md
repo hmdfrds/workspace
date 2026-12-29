@@ -116,6 +116,7 @@ sequenceDiagram
 | `ws tasks append ADDRESS VERSION TEXT` | Add text as given, including line breaks. |
 | `ws tasks join ADDRESS VERSION SOURCE SOURCE_VERSION` | Copy the source body into this task. Keep both pages. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
+| `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. An AI inside a Linux gets the paths of that Linux (#734) |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. The disk or git gets twenty seconds to say whether it is there |
 | `ws help` | the commands of this build, from `app/commands.blood` |
@@ -147,7 +148,7 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
 - **`show` says only what is so** (above). When the person went on or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
-- What takes long (`about` and `changes` read all projects) has a worker for itself, so nobody at the screen waits for it.
+- What takes long (`about`, `changes` and `projects` read all projects) has a worker for itself, so nobody at the screen waits for it.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
