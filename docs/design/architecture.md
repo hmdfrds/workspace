@@ -76,6 +76,9 @@ Only the Show handler gets the controls of the screen. A live block in a page ca
 [The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
 The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
 
+For Lead, `ws.exe` fits the reply into 8 KiB, including the status and JSON escapes. The smaller limit keeps a [hundred-change example](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/agents-516/architecture-incoming.json) in one answer. A shorter list changes the exit code too.
+OpenCode can still cut out the middle after the tool returns. Before a request or summary, the [plugin](../../app/lead_tool.blood) checks the Workspace results going to Lead. It replaces an unreadable result with `Unknown` in that request alone. The saved conversation, the output limit and other tools stay as they were.
+
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
   `open.lock`, the file that the window holds as long as it runs.
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
