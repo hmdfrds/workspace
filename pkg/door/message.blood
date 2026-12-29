@@ -1,0 +1,93 @@
+/// The contract shared by the window and ws.exe (#669). The window alone knows the operations.
+/// Each pipe message is one complete JSON value. Each tool names the same contract before speaking to ws.exe.
+/// Tests: message_tests.blood and pkg/ws/ws_tests.blood.
+namespace door
+
+pub const PROTOCOL: str = "workspace-1"
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Request { protocol: str, words: Vec<str> }
+
+pub fn request(words: Vec<str>) -> str { std.json.encode(Request { protocol: PROTOCOL, words: words.clone() }) }
+
+pub fn question(raw: str) -> Option<Vec<str>> {
+    if raw.len > ROOM { return .None }
+    let r = try { std.json.decode<Request>(raw)? } catch { std.json.Bad { .. } => return .None }
+    if r.protocol != PROTOCOL || r.words.any(|w| w.contains("\0")) { return .None }
+    .Some(move r.words)
+}
+
+/// ws.exe also reports 2 when no request reached the window.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Status {
+    Read         // 0, the requested answer
+    Shown        // 0, the requested target
+    Done         // 0, the change was made
+    Already      // 0, it was so before
+    Offered      // 1, the person can choose to go there
+    Absent       // 1, a completed lookup found no such item
+    Missing      // 1, the page opened but the target did not
+    Refused      // 1, the request was declined
+    Unavailable  // 1, the requested information could not be read
+    Partial      // 1, some information is missing
+    Unknown      // 3, the request may have taken effect
+}
+
+/// ws.exe uses this for a delivered request. The tool checks the same codes before showing Lead an answer.
+pub fn Status.exit(status: Status) -> u8 {
+    match status {
+        .Read | .Done | .Already | .Shown => 0
+        .Refused | .Offered | .Missing | .Absent | .Unavailable | .Partial => 1
+        .Unknown => 3
+    }
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Reply { status: Status, text: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Answer { protocol: str, result: Reply }
+
+priv fn encode(r: Reply) -> str { std.json.encode(Answer { protocol: PROTOCOL, result: r.clone() }) }
+
+/// Never cut an encoded answer. Keep complete lines in a long read, including any warning at its head.
+/// For all other answers preserve what happened even when the explanation is too long.
+pub fn Reply.packet(r: Reply) -> str {
+    if r.text.len <= ROOM {
+        let raw = encode(r)
+        if raw.len <= ROOM { return raw }
+    }
+    if r.status != .Read && r.status != .Partial {
+        return encode(Reply { status: r.status, text: "The explanation did not fit." })
+    }
+    let note = "This is not all. The rest did not fit."
+    let used = encode(Reply { status: .Partial, text: note.clone() }).len
+    let kept = ""
+    let start = 0u64
+    while start < r.text.len && used < ROOM {
+        let end = try { std.text.find_from(r.text, "\n", start)? } catch { std.NotFound { .. } => break }
+        if end - start > ROOM - used { break }
+        let line = r.text[start..end].clone()
+        // Each new line adds the two bytes of \n in JSON. The two quotes around the string are already counted.
+        let more = std.json.encode(line).len
+        if used + more > ROOM { break }
+        used += more
+        kept.push(line)
+        kept.push("\n")
+        start = end + 1
+    }
+    kept.push(note)
+    encode(Reply { status: .Partial, text: kept })
+}
+
+/// By the time an answer is due, a damaged answer cannot prove that nothing happened.
+pub fn result(raw: str) -> Reply {
+    let lost = Reply { status: .Unknown, text: "Workspace gave no usable answer. Check what happened before asking again." }
+    if raw.len > ROOM { return lost }
+    let a = try { std.json.decode<Answer>(raw)? } catch { std.json.Bad { .. } => return lost }
+    if a.protocol != PROTOCOL { return lost }
+    move a.result
+}
