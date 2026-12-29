@@ -24,9 +24,44 @@ function Measure-Family([int]$Id) {
     $sum
 }
 
+# The input indicator can be a visible window of this process too (#692).
+# Exactly one visible, unminimised window must have a maximise button.
+Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
+private delegate bool Visit(IntPtr window, IntPtr data);
+[DllImport("user32.dll")] private static extern bool EnumWindows(Visit visit, IntPtr data);
+[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+[DllImport("user32.dll")] private static extern int GetWindowLongW(IntPtr window, int index);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint code, IntPtr w, IntPtr l);
+
+public static IntPtr Find(uint process) {
+    const int GWL_STYLE = -16, WS_MAXIMIZEBOX = 0x10000;
+    IntPtr found = IntPtr.Zero;
+    bool one = EnumWindows(delegate(IntPtr window, IntPtr data) {
+        uint pid;
+        GetWindowThreadProcessId(window, out pid);
+        if (pid != process || !IsWindowVisible(window) || IsIconic(window) ||
+            (GetWindowLongW(window, GWL_STYLE) & WS_MAXIMIZEBOX) == 0) return true;
+        if (found != IntPtr.Zero) return false;
+        found = window;
+        return true;
+    }, IntPtr.Zero);
+    return one ? found : IntPtr.Zero;
+}
+'@
+
+function Get-ProgramWindow([System.Diagnostics.Process]$Process, [string]$At) {
+    $Process.Refresh()
+    if ($Process.HasExited) { throw "The program ended before the $At sample with $($Process.ExitCode)" }
+    $handle = [Workspace.Screen]::Find($Process.Id)
+    if ($handle -eq [IntPtr]::Zero) { throw "Could not identify one visible program window at the $At sample" }
+    $handle
+}
+
 # Inside of GitHub's small screen, or Windows would make it smaller.
 $place = [pscustomobject]@{ left = 40; top = 30; right = 940; bottom = 690; maximised = $false }
-$screen = Add-Type -PassThru -Namespace Workspace -Name Screen -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);'
 $folder = Join-Path ([IO.Path]::GetTempPath()) "quiet-$PID"
 $null = New-Item -ItemType Directory "$folder/Today", "$folder/Wiki"
 1..60 | ForEach-Object { "- line $_ about #shop and a [page](../Wiki/p$($_ % 20).md)" } | Set-Content "$folder/Today/$(Get-Date -Format yyyy-MM-dd).md"
@@ -37,15 +72,16 @@ $env:WORKSPACE_FOLDER = $folder
 $window = Start-Process $Program -PassThru
 try {
     Start-Sleep $Settle
+    $first = Get-ProgramWindow $window 'first'
     $from = Measure-Family $window.Id
     Start-Sleep $Seconds
     $to = Measure-Family $window.Id
-    if ($window.HasExited) { throw "The program ended by itself with $($window.ExitCode)" }
-    # Made as large as the screen (SW_MAXIMIZE) and closed: the place it was given is kept, and that it was large.
-    $window.Refresh()
-    $null = $screen::ShowWindow($window.MainWindowHandle, 3)
+    $second = Get-ProgramWindow $window 'second'
+    if ($second -ne $first) { throw 'The program window changed by the second sample' }
+    # Maximise the measured window and close it (SW_MAXIMIZE, WM_CLOSE).
+    $null = [Workspace.Screen]::ShowWindow($second, 3)
     Start-Sleep 1
-    $null = $window.CloseMainWindow()
+    if (-not [Workspace.Screen]::PostMessageW($second, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not close the measured window' }
     if (-not $window.WaitForExit(20000)) { throw 'The program does not end when its window is closed' }
     $kept = (Get-Content -Raw "$folder/settings.json" | ConvertFrom-Json).window
     $place.maximised = $true
