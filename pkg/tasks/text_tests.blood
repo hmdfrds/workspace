@@ -58,6 +58,48 @@ test "one exact passage keeps the head, selection and Undo of the open task (#68
     }
 }
 
+test "a surviving part still owns the name and a header by itself can receive text (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let part = "---\nfrom: {\"id\":\"20261224-163012\",\"day\":\"2026-12-23\",\"words\":\"Delivery\"}\n---\n# Later part"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write("${s.folder}/Tasks/later.md", std.bytes.of_str(part))?
+        assert s.change(.Create { task: NEW_TASK, text: "# Different" }) is .No { .. }
+        assert s.acts.len() == 0 && !std.sys.Fs.exists("${s.folder}/${NEW_TASK}")?
+        let header = "---\nmeta: keep\ndone: yes\n---"
+        let task = "Tasks/empty.md"
+        std.sys.Fs.write("${s.folder}/${task}", std.bytes.of_str(header))?
+        let at = s.saw_task(task)
+        assert s.change(.Append { at, text: "# Here" }) == Answer.Done { already: false }
+        assert std.sys.Fs.read_text("${s.folder}/${task}")? == "${header}\n# Here"
+    }
+}
+
+test "an external edit read before the next window refresh preserves selection and Undo (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let path = "${s.folder}/${NEW_TASK}"
+        let before = "# Parcel\nPrice\nTail"
+        let outside = "# Parcel\nNew note\nPrice\nTail"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write(path, std.bytes.of_str(before))?
+        s.refresh()
+        settle(mut s)
+        s.open_page("20261224-163012.md")
+        s.page.page.put(before.len, before.len - 4)
+        std.sys.Fs.write(path, std.bytes.of_str(outside))?
+        let at = s.saw_task(NEW_TASK)
+        assert s.change(.Edit { at, before: "Price", text: "Rate" }) == Answer.Done { already: false }
+        assert s.page.page.selected() == "Tail" && s.page.page.text == outside.replace("Price", "Rate")
+        s.page.page.undo()
+        assert s.page.page.text == outside
+    }
+}
+
 test "an edit must find one passage including overlapping matches and cannot inject a head (#686)" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.new()?
@@ -154,7 +196,9 @@ test "a join checks both copies, keeps both addresses and undoes as one edit (#6
     }
 }
 
-priv fn during_join(at: u64, late: bool) -> bool needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+/// The simulator treats a durable whole-file write as one mutating edge. Discover the number
+/// on a clean run. Then stop before and after each mutation and recover the disk.
+priv fn during_join(at: u64, late: bool, seed: u64) -> u64 needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
     let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
     std.sys.Fs.make_dir_all("/w/Tasks")?
     std.sys.Fs.write("/w/Tasks/a.md", std.bytes.of_str("# A"))?
@@ -166,28 +210,40 @@ priv fn during_join(at: u64, late: bool) -> bool needs { std.sys.Fs, std.sim.Dis
     let join = Change.Join { at: a, source: b }
     let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: !late })?
     let answer = s.change(join)
-    let hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
-    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
+    let (count, stopped) = match std.sim.Disk.run(std.sim.SimOp.CutState)? {
+        std.sim.SimOut.Cut { edges, hit } => (edges, hit)
+        _ => (0u64, false)
+    }
+    assert stopped == (at != 0)
     let written = std.sys.Fs.read_text("/w/Tasks/a.md")?
+    let whole = "# A\n\n# B"
+    assert written == "# A" || written == whole
+    if !stopped {
+        assert answer == Answer.Done { already: false } && written == whole
+    } else if written == whole {
+        assert answer is .Unknown { .. }
+    } else {
+        assert answer is .No { .. }
+    }
+    if written == whole { assert s.acts.len() == 1 && s.acts[0].ai } else { assert s.acts.len() == 0 }
+    let _ = std.sim.Disk.run(std.sim.SimOp.CutCrash { seed })?
     assert std.sys.Fs.read_text("/w/Tasks/b.md")? == "# B"
-    match answer {
-        .Done { .. } => assert written == "# A\n\n# B" && s.acts.len() == 1 && s.acts[0].ai
-        .No { .. } | .Unavailable { .. } => assert written == "# A" && s.acts.len() == 0
-        .Unknown { .. } => assert written == "# A" || written == "# A\n\n# B"
-    }
-    if written != "# A" {
+    assert std.sys.Fs.read_text("/w/Tasks/a.md")? == written
+    if written == whole {
         assert s.change(join) is .No { .. }
-        assert std.sys.Fs.read_text("/w/Tasks/a.md")? == written
+        assert std.sys.Fs.read_text("/w/Tasks/a.md")? == whole
     }
-    hit
+    count
 }
 
 test "a stop before or after any disk step of a join can never lose or duplicate the source (#686)" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
-        for late in [false, true] {
-            let at = 1u64
-            while during_join(at, late)? { at += 1 }
-            assert at > 5
+        let count = during_join(0, false, 0)?
+        assert count == 1
+        for at in 1..count + 1 {
+            for late in [false, true] {
+                for seed in 0..16u64 { let _ = during_join(at, late, seed)? }
+            }
         }
     }
 }

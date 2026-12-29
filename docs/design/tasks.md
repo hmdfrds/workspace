@@ -124,7 +124,7 @@ The window takes one request at a time. It writes a complete new file under a fr
 
 | Request | What happens |
 |---|---|
-| `create` | Give a free name such as `Tasks/20261224-163012.md` and text beginning with `# Title`. An identical page there can answer `Already`. A different page or a copy in Deleted keeps the name. |
+| `create` | Give a free name such as `Tasks/20261224-163012.md` and text beginning with `# Title`. An identical page there can answer `Already`. A different page, a surviving part of a split task, or a copy in Deleted keeps the name. |
 | `edit` | Give one exact passage and its replacement. Zero or several matches stop the edit. Windows and Unix line ends match. |
 | `append` | Add the given words, including any line breaks. Works on an empty page too. |
 | `join` | Give both versions. Copy the source body after the destination text once. One Undo in the destination takes that edit back. Both addresses keep working. Deleting the source takes a separate request. |

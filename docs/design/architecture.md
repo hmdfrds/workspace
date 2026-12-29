@@ -105,7 +105,7 @@ Only the Show handler gets the controls of the screen. A live block in a page ca
 
 For multiline text, `ws --stdin` takes one UTF-8 JSON array on a single line followed by end of input. For example, `["tasks","create","Tasks/20261224-163012.md","# Parcel\n\nOrder two trays"]`. The [plugin](../../app/lead_tool.blood) sends every call this way. Task text stays off the process command line. A second line, an incomplete array or a request too large for the pipe stops before delivery.
 
-The shipped OpenCode profile directs task edits through the window. It denies direct task file edits to Lead and helpers, including when the person kept an older Lead profile. This rule governs the editor tools. Other programs and commands run by a helper can still write files.
+The shipped plugin checks OpenCode's edit permission for each destination. It refuses direct edits in Tasks and Today by Lead and helpers, even with an old grant in a custom profile. Other programs and commands run by a helper can still write files.
 
 [The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
 The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
@@ -187,7 +187,7 @@ height of the menu had to know it.
 
 ## The tool of the leading AI
 
-One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It gives `ws.exe` the operation and its arguments separately. Only `from_day` takes a line of text with its address. The tool validates the result of `ws.exe --tool` and gives Lead the status and explanation. A digit or a sentence cannot confirm a change.
+One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). The command table supplies the arguments for each operation. The plugin sends them to `ws.exe --tool` as one array on standard input and checks the returned status, exit code and protocol. Lead gets the result and explanation. A digit or a sentence cannot confirm a change.
 
 ```mermaid
 flowchart LR
@@ -210,7 +210,8 @@ Everything the program offers, through the same three doors, and it stands in th
 |---|---|---|
 | 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
 | | Show and back (`app/shown.blood`) | built |
-| 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
+| 2 | Tasks checks the version before a state change (`pkg/tasks/act.blood`) or text edit (`pkg/tasks/text.blood`). Creation needs a free name. | built |
+| | Giving a task to the AI through the same command table | only on screen |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
 | | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
