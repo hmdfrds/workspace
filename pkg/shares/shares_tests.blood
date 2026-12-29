@@ -1,0 +1,153 @@
+/// Tests of shares.blood, in a made-up time and with made-up files. That Windows ends a call after 10 s, and with which word, was measured with a
+/// file server that was stopped (trials/wsl-share-silent in workspace-evidence).
+namespace shares
+
+struct Turn { now: u64 = 1, mute: bool = false, asked: u64 = 0 }
+
+struct World { turn: std.sync.Shared<std.sync.Mutex<Turn>> }
+
+fn World.new() -> World { World { turn: std.sync.Shared.new_mutex<Turn>(Turn {}) } }
+fn World.release(move w: World) { let World { turn } = move w; std.sync.Shared.release_mutex<Turn>(move turn) }
+fn World.now(w: World) -> u64 { std.sync.Shared.with_mutex<Turn, u64>(w.turn, |mut t: Turn| -> u64 { t.now }) }
+fn World.wait(w: World, seconds: u64) { std.sync.Shared.with_mutex<Turn, ()>(w.turn, |mut t: Turn| -> () { t.now += seconds * 1_000_000_000 }) }
+fn World.mute(w: World, on: bool) { std.sync.Shared.with_mutex<Turn, ()>(w.turn, |mut t: Turn| -> () { t.mute = on }) }
+fn World.is_mute(w: World) -> bool { std.sync.Shared.with_mutex<Turn, bool>(w.turn, |mut t: Turn| -> bool { t.asked += 1; t.mute }) }
+/// How many calls came to the files since this was asked last.
+fn World.asked(w: World) -> u64 { std.sync.Shared.with_mutex<Turn, u64>(w.turn, |mut t: Turn| -> u64 { std.mem.replace(mut t.asked, 0) }) }
+
+priv layer Hours(w: World): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { w.now() }
+    ..
+}
+
+/// The Linux "Ubuntu" says nothing while `mute`: Windows gives up after 10 s. Everything else answers.
+fn World.call(w: World, path: str) fails { std.sys.IoError } {
+    let mute = w.is_mute()
+    if path.contains("Ubuntu") && mute { w.wait(10); fail std.sys.io_of(std.os.EINTR, path) }
+    if path.contains("slow") { w.wait(25) }
+    if path.ends_with("none") { fail std.sys.io(std.sys.IoKind.NotFound, path) }
+}
+
+priv layer Files(w: World): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { w.call(path)?; [104, 105] }
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } { w.call(path)? }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { w.call(dir)?; [] }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { w.call(path)?; std.sys.Fs.stat(".")? }
+    fn remove(path: str) fails { std.sys.IoError } { w.call(path)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { w.call(from)? }
+    fn resolve(path: str) -> str fails { std.sys.IoError } { w.call(path)?; path.clone() }
+    fn exists(path: str) -> bool fails { std.sys.IoError } { w.call(path)?; true }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { w.call(path)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { w.call(path)? }
+    ..
+}
+
+const HERE: str = "//wsl.localhost/Ubuntu/home/ana/shop"
+
+fn reads(path: str) -> str needs { std.sys.Fs } { try { let _ = std.sys.Fs.read(path)?; "read" } catch { std.sys.IoError { kind, .. } => kind.message().clone() } }
+
+/// The one that this was built for: a look at a project took 10 s for each of its files.
+test "two hundred files of a Linux that is silent take 10 s together, and it is named" {
+    let w = World.new()
+    let silence = Silence.new()
+    defer { World.release(move w); Silence.release(move silence) }
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(silence) } {
+        assert reads("${HERE}/a") == "read" && silence.names() == []
+        w.mute(true)
+        let _ = w.asked()
+        // The one that was given up says it in the same words as those that were not even tried.
+        for ix in 0..200 { assert reads("${HERE}/${ix}") == "Operation timed out" }
+        assert w.now() / 1_000_000_000 == 10 && w.asked() == 1 && silence.names() == ["Ubuntu"]
+    } } }
+}
+
+test "another Linux and Windows are read as always, and the name of a Linux can be written in any way" {
+    let w = World.new()
+    let silence = Silence.new()
+    defer { World.release(move w); Silence.release(move silence) }
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(silence) } {
+        w.mute(true)
+        let _ = reads("${HERE}/a")
+        assert reads("//wsl.localhost/Debian/home/a") == "read" && reads("C:/work/a") == "read" && reads("/home/a") == "read"
+        let _ = w.asked()
+        assert reads("//wsl$$/ubuntu/home/a") == "Operation timed out" && w.asked() == 0 && silence.names() == ["Ubuntu"]
+    } } }
+}
+
+/// The first look at a Linux starts it.
+test "a file that is only missing is an answer, however long it took" {
+    let w = World.new()
+    let silence = Silence.new()
+    defer { World.release(move w); Silence.release(move silence) }
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(silence) } {
+        for _ in 0..5 { assert reads("${HERE}/none") == "No such file or directory" }
+        assert reads("${HERE}/slow/none") == "No such file or directory" && reads("${HERE}/slow/a") == "read"
+        assert w.asked() == 7 && silence.names() == []
+    } } }
+}
+
+test "after a minute one call asks again, and the others go on failing at once until it came back" {
+    let w = World.new()
+    let silence = Silence.new()
+    defer { World.release(move w); Silence.release(move silence) }
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(silence) } {
+        w.mute(true)
+        let _ = reads("${HERE}/a")
+        let _ = w.asked()
+        w.wait(59)
+        assert reads("${HERE}/a") == "Operation timed out" && w.asked() == 0 && silence.due(w.now()) == []
+        w.wait(1)
+        // Told once, and nobody has to want something from it.
+        assert silence.due(w.now()) == ["Ubuntu"] && silence.due(w.now()) == []
+        for _ in 0..9 { let _ = reads("${HERE}/a") }
+        assert w.asked() == 1 && silence.names() == ["Ubuntu"]
+        // The next minute begins when that one was given up, and somebody is told again.
+        w.wait(60)
+        assert silence.due(w.now()) == ["Ubuntu"]
+        w.mute(false)
+        assert std.sys.Fs.exists("${HERE}/a")? && silence.names() == [] && reads("${HERE}/b") == "read"
+    } } }
+}
+
+/// Each of them reaches the files while they answer, and none while they do not.
+test "every call with a path that the program makes goes through it" {
+    let w = World.new()
+    let silence = Silence.new()
+    defer { World.release(move w); Silence.release(move silence) }
+    let path = "${HERE}/a"
+    provide { std.sys.Host } { provide { Hours(w), Files(w) } { provide { Patient(silence) } {
+        for silent in [false, true] {
+            if silent { w.mute(true); let _ = reads(path) }
+            let _ = w.asked()
+            let went = 0u64
+            if (try std.sys.Fs.read(path)) is .Ok(_) { went += 1 }
+            // Two things can go wrong with this one, and then `try` tells only that it did.
+            let text: Option<str> = try std.sys.Fs.read_text(path)
+            if text is .Some(words) && words == "hi" { went += 1 }
+            if (try std.sys.Fs.write(path, [1])) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.list(path)) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.stat(path)) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.remove(path)) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.rename(path, "${path}2")) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.resolve(path)) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.exists(path)) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.make_dir_all(path)) is .Ok(_) { went += 1 }
+            if (try std.sys.Fs.remove_tree(path)) is .Ok(_) { went += 1 }
+            assert went == (if silent { 0 } else { 11 }) && w.asked() == went
+            // These two would open a real file, so only that they are held back.
+            if silent {
+                match try std.sys.Fs.open(path, .Read) { .Ok(fd) => { std.sys.close_quiet(move fd); assert false }, .Err(e) => assert e.kind == std.sys.IoKind.TimedOut }
+                match try std.sys.AtomicFile.create(path, 0o644) { .Ok(f) => { let (_, fd) = std.sys.AtomicFile.into_parts(move f); std.sys.close_quiet(move fd); assert false }, .Err(e) => assert e.kind == std.sys.IoKind.TimedOut }
+            }
+        }
+    } } }
+}
+
+/// A file that was opened and then never comes: that call has no end at all.
+test "a call that never comes back does not keep the Linux silent" {
+    let silence = Silence.new()
+    defer Silence.release(move silence)
+    silence.heard("Ubuntu", true, 0)
+    assert !silence.lets("Ubuntu", AGAIN - 1) && silence.lets("Ubuntu", AGAIN) && !silence.lets("Ubuntu", AGAIN + 1)
+    assert silence.lets("Ubuntu", 2 * AGAIN)
+}

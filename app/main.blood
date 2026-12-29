@@ -27,7 +27,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
     let picture = std.sys.Env.var("WORKSPACE_PICTURE") ?? ""
     let s = State.of(folder, today.day_at(std.sys.Clock.wall())?)
     let around = Around { env: git.env_of(std.sys.Env.vars_bytes(), cache), out: opencode.outside(), own: ["${std.text.from_utf8_lossy(e.key.view_of())}=${std.text.from_utf8_lossy(e.value.view_of())}" for e in std.sys.Env.vars_bytes()], room: if room is .Some(d) { d.path().clone() } else { "" } }
-    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Bell, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, std.tasks.PoolTasks, std.os.Libc, pty.PtySys, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    // Which Linux does not answer. Everything that reads or writes a file goes through it, the window too (pkg/shares).
+    let silence = shares.Silence.new()
+    defer shares.Silence.release(move silence)
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Bell, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, std.tasks.PoolTasks, std.os.Libc, pty.PtySys, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { provide { shares.Patient(silence) } {
         // Before anything is read or written: a second window would write over what the first one knows (issue #97).
         if picture == "" && !desktop.first_on(folder) && desktop.show_other(folder) { return 0 }
         // So that nothing dies without a word (issue #379).
@@ -67,29 +70,16 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
         let queues = Queues.new()
         let told = std.sync.Channel.new<Msg>(0)
         let tell = told.sink()
+        // Nothing goes through these two: that one is closed is the message (crew.blood).
+        let stop = std.sync.Channel.new<bool>(0)
+        let gone = std.sync.Channel.new<bool>(0)
         if picture == "" { around.shell = window.host_handle() }
         scope {
-            // Two: one long answer of git must not hold up the others.
-            let one = fork { work_behind(queues.git, around, tell) }
-            let two = fork { work_behind(queues.git, around, tell) }
-            let three = fork { follow_behind(queues.follow, around, tell) }
-            // Two ask opencode, for some answers take longer than "Stop" can wait.
-            let four = fork { work_behind(queues.ai, around, tell) }
-            let five = fork { work_behind(queues.ai, around, tell) }
-            // One is enough: files are read in no time, and a tag gets its other name in all pages before they are read again.
-            let six = fork { work_behind(queues.files, around, tell) }
-            let seven = fork { work_behind(queues.person, around, tell) }
-            let eight = fork { work_behind(queues.outside, around, tell) }
-            let nine = fork { scripts_behind(queues.scripts, around, tell) }
-            // Two, as for git: a project that hangs must not hold up the next call.
-            let ten = fork { work_behind(queues.calls, around, tell) }
-            let eleven = fork { work_behind(queues.calls, around, tell) }
-            // One: a slow drive holds up nothing but the next copy.
-            let twelve = fork { work_behind(queues.copies, around, tell) }
+            let all = fork { crew(queues, around, tell, stop, gone) }
             s.changes.facts.editor = desktop.opens("vscode")
             if picture != "" { s.settle(named(picture), window.host_handle(), told, picture) { move job => queues.give(move job) } }
             let shown: Vec<Shown> = []
-            run(mut window, mut scene, mut s, queues, told, mut shown, around, mut outside)
+            run(mut window, mut scene, mut s, queues, told, mut shown, around, mut outside, silence)
             outside.shut()
             end_all(move shown)
             // First of all, for a program that a worker has started inside of a Linux can take a minute to end.
@@ -104,28 +94,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
             s.gather_acts()
             if picture == "" { s.wiki.leave(); s.wiki.keep_seen() }
             window.close()
-            queues.close()
-            // Wakes the one that listens to opencode, and lets the others leave what nobody will see.
-            std.tasks.scope_token().cancel()
-            std.tasks.Task.join_ok(move one)
-            std.tasks.Task.join_ok(move two)
-            std.tasks.Task.join_ok(move three)
-            std.tasks.Task.join_ok(move four)
-            std.tasks.Task.join_ok(move five)
-            std.tasks.Task.join_ok(move six)
-            std.tasks.Task.join_ok(move seven)
-            std.tasks.Task.join_ok(move eight)
-            std.tasks.Task.join_ok(move nine)
-            std.tasks.Task.join_ok(move ten)
-            std.tasks.Task.join_ok(move eleven)
-            std.tasks.Task.join_ok(move twelve)
+            // The program has no window any more, so it must not stay either.
+            if !s.part(told, stop, gone, around.env, GRACE) {
+                // What stands open is cut off by this, also the folder that is otherwise cleared at the end.
+                if around.room != "" { let _ = try std.sys.Fs.remove_tree(around.room) }
+                std.os.exit(0)
+            }
+            std.tasks.Task.join_ok(move all)
         }
-        // Behind the scope, for in a cancelled one no git gets a word (#428). The window is gone already, so nobody waits for this.
-        s.keep_rest(told, around.env)
+        std.sync.Channel.release(move stop)
+        std.sync.Channel.release(move gone)
         std.sync.Sink.release(move tell)
         Queues.release(move queues)
         std.sync.Channel.release(move told)
-    }
+    } }
     0
 }
 
@@ -170,7 +152,7 @@ priv fn State.stands(mut s: State, window: u64) needs { desktop.Front } {
 
 /// Draw, sleep until something comes (sleep.blood), do the waiting work, and again. `ui.run` would do without the third step, and its
 /// answers may not touch the disk.
-priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queues: Queues, told: std.sync.Channel<Msg>, mut shown: Vec<Shown>, around: Around, mut outside: door.Door) needs { door.Pipe, std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, desktop.Effects, desktop.Front, vault.Vault, pty.PtySys, std.os.Libc } {
+priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queues: Queues, told: std.sync.Channel<Msg>, mut shown: Vec<Shown>, around: Around, mut outside: door.Door, silence: shares.Silence) needs { door.Pipe, std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, desktop.Effects, desktop.Front, vault.Vault, pty.PtySys, std.os.Libc } {
     let events: Vec<ui.engine.HostEvent> = Vec.with_capacity(32)
     for _ in 0..32 { events.push(ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }) }
     let started = false
@@ -207,6 +189,8 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         if now != 0 { scene.input_with(mut s, .Tick { now_ns: now }, draw, on) }
         some = events.any(|e| e.kind != 0 && e.kind != ui.engine.EV_TICK)
         while told.try_recv() is .Ok(msg) { some = true; ui.dispatch_with(mut scene, mut s, move msg, draw, on) }
+        if s.hears(silence.names()) { scene.invalidate(); some = true }
+        for linux in silence.due(std.sys.Clock.now()) { queues.give(.Ask { linux: linux.clone() }) }
         for o in outside.look(std.sys.Clock.now()) { some = true; if s.receive(o) is .Some(msg) { ui.dispatch_with(mut scene, mut s, move msg, draw, on) } }
         for e in events { if e.kind == ui.engine.EV_DOWN { held = true } else if e.kind == ui.engine.EV_UP || e.kind == ui.engine.EV_BLUR { held = false } }
         for e in events { if e.kind == ui.engine.EV_BLUR { s.agents.front = false; s.stands(around.window) } else if e.kind == ui.engine.EV_FOCUS { s.agents.front = true; s.come_back(std.sys.Clock.now()) } }
