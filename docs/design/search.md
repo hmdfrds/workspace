@@ -86,12 +86,12 @@ One line below the field says how it stands (`above` in `pkg/search/results.bloo
 |---|---|
 | nothing is typed | "Type to find daily pages, tasks, wiki pages, and notes on the map. # lists all tags." |
 | the disk is still being read | what is in memory is found at once, with "3 found. Still reading your pages." What arrives later does not take the chosen row away |
-| nothing was found | "Nothing found.", and the last row looks for the words in Changes |
+| nothing was found | "Nothing found." With projects, the last row looks for the words in Changes |
 | one of several words is nowhere | `"timeuot" is in no page, task or note.` When a file was left out, "that could be read" stands behind it: the word may be in there (#95) |
 | a file is not plain text, or could not be read | a yellow line with its name, "Could not be read: Wiki/pay.board and 2 more". The same for a diagram. All others are found, and the next opening tries again |
 | the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
 
-**There is no index.** Everything is read when Search opens, behind the window: 79 to 93 ms with a year of days, 300 pages and 340 diagrams (release build,
+**There is no index.** Everything is read when Search opens, behind the window: 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
 29 December 2026), 1.2 seconds the first time after the files were written. An index is a second truth that can be out of date. It is looked at again when
 the first letter takes more than 100 ms (`pkg/search/search_tests.blood`, "one year of data").
 
