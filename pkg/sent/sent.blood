@@ -78,6 +78,7 @@ pub struct State {
     asks: Vec<talk.Ask> = []
     jobs: Vec<repo.Job> = []
     reading: Vec<Reading> = []
+    edits: Edits = Edits {}
     unread: Vec<u64> = []
     runs: Vec<repo.Run> = []
     looking: bool = false
@@ -113,6 +114,7 @@ pub enum Act { Open, Tick, Away, Back }
 
 pub enum Msg {
     /// From outside: what git found.
+    Matching { turn: u64, all: Vec<repo.Matching> }
     Made { all: Vec<repo.Made>, stamps: std.Map<str, str> }
     /// A click on a line, here or on the page.
     Open { number: u64 }
@@ -139,6 +141,7 @@ pub enum Msg {
 pub enum Out {
     /// Shows the commits of a line, and what the chat says about it. `reply`: the next message belongs to it.
     Open { line: Line, reply: bool }
+    Edits { heading: str, all: Vec<repo.Matching> }
     Task { key: str, act: Act }
     /// Shows this change, or takes its row away until it is taken back.
     Broken { sha: str, act: Act }
@@ -154,14 +157,16 @@ priv const AWAY: str = "taken away"
 /// Answers. Nothing here touches the disk or waits.
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     // A click after two quiet looks proves the mouse is still here. Hold the row for a second click too.
-    if s.rests != 0 && !(msg is .Made { .. }) { s.over = true; s.rests = 0 }
+    if s.rests != 0 && !(msg is .Made { .. } || msg is .Matching { .. }) { s.over = true; s.rests = 0 }
     match move msg {
+        .Matching { turn, all } => return s.found_edits(turn, all)
         .Made { all, stamps } => s.take_made(all, stamps)
         .Open { number } => return s.open(number, false)
         .Reply { number } => return s.open(number, true)
         .Away { number } => {
             let ix = s.at(number) ?? return .None
             s.lines[ix].away = true
+            s.keep_edits()
             // Tried once more without a connection, it would say "not sent" now.
             let (day, words) = (s.lines[ix].day.clone(), s.lines[ix].words.clone())
             for m in s.missed { if m.is_at(day, words) { s.unsent.push(m.clone()) } }
@@ -209,6 +214,8 @@ priv fn State.mark(mut s: State, which: |Row| -> bool, gone: str) {
 priv fn State.open(mut s: State, number: u64, reply: bool) -> Option<Out> {
     let ix = s.at(number) ?? return .None
     let line = s.lines[ix].clone()
+    s.cancel_visit()
+    if !reply && s.edit_count(line) != 0 { s.ask_matching(number) }
     // Reading the answer is the whole move. Everything else stays the person's move until it is done. The
     // row stays under the mouse: the second click of a double click must not open the next one.
     if line.word == Word.Answered && !line.opened { s.lines[ix].opened = true; s.changed = true; s.show_rows() }
@@ -293,7 +300,7 @@ fn State.sees(s: State, line: Line) -> bool { !line.away && (s.ready || !line.wo
 
 /// What stands behind the lines of the page of `day`.
 pub fn State.tails(s: State, day: str) -> Vec<Tail> {
-    let all = [Tail { words: l.words.clone(), say: l.say(), hue: if l.word == Word.Needs { .Some(.Accent) } else if l.word.waits() && s.in_menu(l) { .Some(.Yellow) } else { .None }, number: l.number } for l in s.lines if l.day == day && s.sees(l)]
+    let all = [Tail { words: l.words.clone(), say: s.say_for(l), hue: if l.word == Word.Needs { .Some(.Accent) } else if l.word.waits() && s.in_menu(l) { .Some(.Yellow) } else { .None }, number: l.number } for l in s.lines if l.day == day && s.sees(l)]
     for m in s.missed { if m.day == day && !s.is_seen(m.day, m.words) { all.push(Tail { words: m.words.clone(), say: "not sent", hue: .Some(.Yellow), number: 0 }) } }
     all
 }
@@ -313,13 +320,13 @@ priv fn Line.landed(l: Line) -> Option<bool> {
 }
 
 pub fn State.fates(s: State) -> Vec<Fate> {
-    let all = [Fate { day: l.day.clone(), words: l.words.clone(), stand: if s.in_menu(l) { .Menu } else if l.word == Word.Landed { .Over } else { .Read }, say: l.say(), number: l.number, landed: l.landed() } for l in s.lines if s.sees(l)]
+    let all = [Fate { day: l.day.clone(), words: l.words.clone(), stand: if s.in_menu(l) { .Menu } else if l.word == Word.Landed { .Over } else { .Read }, say: s.say_for(l), number: l.number, landed: l.landed() } for l in s.lines if s.sees(l)]
     for m in s.missed { if !s.is_seen(m.day, m.words) { all.push(Fate { day: m.day.clone(), words: m.words.clone(), stand: .Read, say: "not sent", number: 0 }) } }
     all
 }
 
 /// It is waiting for the person, or on its way. A tick ends a task, whatever git says; only what the AI is still at, or asks, stays.
-fn State.in_menu(s: State, l: Line) -> bool { s.sees(l) && l.word != Word.Landed && !(l.word == Word.Answered && l.opened) && (l.word == Word.Working || l.word == Word.Asks || l.word == Word.Needs || !s.ended.contains(l.number)) }
+fn State.in_menu(s: State, l: Line) -> bool { s.sees(l) && l.word != Word.Landed && !(l.word == Word.Answered && l.opened && s.edit_count(l) == 0) && (l.word == Word.Working || l.word == Word.Asks || l.word == Word.Needs || !s.ended.contains(l.number)) }
 
 /// The helper that waits for an answer about this line, or nothing.
 pub fn State.asker(s: State, line: Line) -> str {
@@ -349,6 +356,7 @@ fn State.settle(mut s: State) {
         s.lines[ix].since = s.now
         s.changed = true
     }
+    s.keep_edits()
     s.ask_commands()
     s.show_rows()
 }
@@ -409,7 +417,7 @@ fn State.show_rows(mut s: State) {
     if s.over { return }
     let titles = std.Map.new<u64, str>()
     for (number, words) in s.titles { titles.insert(number, words.clone()) }
-    let all = [(l.since, row_of(l, titles)) for l in s.lines if s.in_menu(l)]
+    let all = [(l.since, s.row_of(l, titles)) for l in s.lines if s.in_menu(l)]
     for x in s.rows_of_sessions() { all.push(x.clone()) }
     let waiting = [x.clone() for x in all if x.1.waits() && x.1.word != .Some(.Asks)]
     waiting.sort_by(|a, b| a.0.cmp(b.0))
@@ -423,8 +431,8 @@ fn State.show_rows(mut s: State) {
     s.others.reverse()
 }
 
-priv fn row_of(l: Line, titles: std.Map<u64, str>) -> Row {
+priv fn State.row_of(s: State, l: Line, titles: std.Map<u64, str>) -> Row {
     let words = titles.lookup(l.number) ?? l.words.clone()
     let part = if words == l.words { "" } else { l.words.clone() }
-    Row { number: l.number, words, part, word: .Some(l.word), say: l.say(), request: if l.word == Word.Needs { l.request.clone() } else { .None } }
+    Row { number: l.number, words, part, word: .Some(l.word), say: s.say_for(l), request: if l.word == Word.Needs { l.request.clone() } else { .None } }
 }

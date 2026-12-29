@@ -1,0 +1,143 @@
+/// A completed edit belongs to a line only while it has the same answer and assignment. Keep
+/// the text in memory. The ordinary file of lines and the chat list never get a patch.
+/// Tests in edits_tests.blood and app/line_tests.blood.
+namespace sent
+
+@derive(Eq)
+priv struct Source {
+    chat: str = "", connection: u64 = 0, url: str = "", linux: str = ""
+    folders: Vec<str> = [], left_out: Vec<str> = []
+}
+
+priv struct Candidate {
+    number: u64, answer: str, messages: Vec<str>, orders: Vec<Given>, runs: Vec<repo.Run>
+}
+
+struct Edits {
+    source: Source = Source {}
+    possible: Vec<Candidate> = []
+    found: Vec<repo.Matching> = []
+    turn: u64 = 0
+    checking: bool = false
+    /// A click asked for a fresh look. A poll never opens a view by itself.
+    visit: u64 = 0
+}
+
+fn State.source_of_edits(mut s: State, t: talk.State) {
+    let place = if t.link != talk.Link.Ready { Source {} } else {
+        Source { chat: t.chat.clone(), connection: t.connection, folders: s.folders.clone(), left_out: s.left_out.clone()
+            url: if t.door is .Some(d) { d.url.clone() } else { "" }, linux: if t.door is .Some(d) { d.linux.clone() } else { "" } }
+    }
+    if s.edits.source != place || s.gap {
+        s.forget_edits()
+        s.edits.source = place
+    }
+}
+
+/// The answer for an earlier connection, another set of folders or an older lines file is stale.
+fn State.forget_edits(mut s: State) {
+    for e in s.edits.possible { if s.at(e.number) is .Some(ix) { s.look_again(ix) } }
+    for i in 0..s.reading.len() { if s.reading[i].step == Step.Asked { s.reading[i].point = "" } }
+    if s.edits.found.len() != 0 { s.check_list = true }
+    s.edits = Edits { turn: s.edits.turn + 1 }
+}
+
+priv fn State.same_place(s: State) -> bool {
+    let p = s.edits.source
+    s.ready && s.wrong == "" && !s.gap && p.chat != "" && p.folders == s.folders && p.left_out == s.left_out
+}
+
+/// Another order can go to a helper before it reports. No clock can divide their shared work.
+priv fn State.belongs(s: State, line: Line, r: repo.Run) -> bool {
+    if r.edit is .None || r.from <= 0 || r.to < r.from || r.helper == "" { return false }
+    if !line.orders.any(|o| o.id != "" && o.helper == r.helper && o.from > 0 && o.from <= r.from && !o.left && r.to <= o.rest && (o.to == 0 || r.to < o.to)) { return false }
+    !s.lines.any(|l| l.number != line.number && l.orders.any(|o| o.helper == r.helper && o.from <= r.to && (o.to == 0 || o.to > r.from) && (o.left || o.rest == 0 || o.rest >= r.from)))
+}
+
+fn State.remember_edits(mut s: State, number: u64, point: str, all: Vec<repo.Run>) -> bool {
+    if !s.same_place() || point == "" { return false }
+    let ix = s.at(number) ?? return false
+    let l = s.lines[ix].clone()
+    if l.away || l.answer == "" || l.point() != point || s.at_work(l) { return false }
+    let runs: Vec<repo.Run> = []
+    for r in all {
+        if !s.belongs(l, r) { continue }
+        if runs.len() >= 32 { return false }
+        runs.push(repo.Run { number, ..r.clone() })
+    }
+    if runs.len() == 0 { return false }
+    s.edits.possible.retain(|e| e.number != number)
+    s.edits.possible.push(Candidate { number, answer: l.answer.clone(), messages: l.messages.clone(), orders: l.orders.clone(), runs })
+    true
+}
+
+priv fn State.current_edit(s: State, e: Candidate) -> bool {
+    let ix = s.at(e.number) ?? return false
+    let l = s.lines[ix]
+    !l.away && !s.at_work(l) && l.counted().len() == 0 && l.answer == e.answer && l.messages == e.messages &&
+        l.orders == e.orders && e.runs.all(|r| s.belongs(l, r))
+}
+
+fn State.keep_edits(mut s: State) {
+    if s.edits.possible.len() == 0 { return }
+    if !s.same_place() { s.forget_edits(); return }
+    let gone = [e.number for e in s.edits.possible if !s.current_edit(e)]
+    if gone.len() == 0 { return }
+    for n in gone { if s.at(n) is .Some(ix) && s.lines[ix].counted().len() == 0 { s.look_again(ix) } }
+    if gone.contains(s.edits.visit) { s.cancel_visit() }
+    s.edits.possible.retain(|e| !gone.contains(e.number))
+    s.edits.found.retain(|m| !gone.contains(m.number))
+    s.check_list = true
+}
+
+fn State.edit_count(s: State, l: Line) -> u64 {
+    if l.word != Word.Answered || l.looked != l.point() || !s.same_place() { return 0 }
+    s.edits.found.count(|m| m.number == l.number)
+}
+
+fn State.say_for(s: State, l: Line) -> str {
+    let n = s.edit_count(l)
+    if n == 0 { l.say() } else if n == 1 { "1 file not committed" } else { "${n} files not committed" }
+}
+
+pub fn State.cancel_visit(mut s: State) { s.edits.visit = 0 }
+
+/// A new answer or a click can overtake a poll. There is one question for all eligible lines.
+fn State.ask_matching(mut s: State, visit: u64 = 0, changed: bool = false) {
+    if s.edits.possible.len() == 0 || !s.same_place() || s.edits.checking && visit == 0 && !changed { return }
+    let runs: Vec<repo.Run> = []
+    for e in s.edits.possible {
+        let ix = s.at(e.number) ?? continue
+        let l = s.lines[ix]
+        if l.looked != l.point() || l.word != Word.Answered { continue }
+        for r in e.runs { runs.push(r.clone()) }
+    }
+    if runs.len() == 0 { return }
+    s.edits.turn += 1
+    s.edits.checking = true
+    if visit != 0 { s.edits.visit = visit }
+    s.jobs.push(.Matching { turn: s.edits.turn, folders: s.folders.clone(), left_out: s.left_out.clone(), runs })
+}
+
+/// A click can show only what was on that line when it was pressed and is still there now.
+fn State.found_edits(mut s: State, turn: u64, all: Vec<repo.Matching>) -> Option<Out> {
+    if turn != s.edits.turn || !s.edits.checking { return .None }
+    s.edits.checking = false
+    s.keep_edits()
+    let number = std.mem.replace(mut s.edits.visit, 0)
+    let before = std.mem.replace(mut s.edits.found, [])
+    let show: Vec<repo.Matching> = []
+    for m in all {
+        if !s.edits.possible.any(|e| e.number == m.number && e.runs.any(|r| r.edit is .Some(h) && h.patch == m.patch)) { continue }
+        if s.edits.found.any(|x| x.path == m.path && x.file.path == m.file.path) { continue }
+        if m.number == number && before.any(|x| x.number == number && x.path == m.path && x.branch == m.branch && x.file.path == m.file.path && x.patch == m.patch) {
+            show.push(m.clone())
+        }
+        s.edits.found.push(m.clone())
+    }
+    s.check_list = true
+    s.show_rows()
+    let ix = s.at(number) ?? return .None
+    if show.len() == 0 || s.edit_count(s.lines[ix]) == 0 { return .None }
+    .Some(.Edits { heading: s.lines[ix].words.clone(), all: show })
+}
