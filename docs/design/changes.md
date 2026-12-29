@@ -267,6 +267,7 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 | test deleted | the same, `TestDeleted`, `TestLess` | 1 |
 | test off | the same, `TestOff`, but not when the file of the test is new | 1 |
 | **X in P still calls A** | `pkg/map/callers.blood` | 1 in the opened change, 2 in the list |
+| waits for P | `pkg/calls/ahead.blood` | #191 |
 
 - **"Test off" only when the test was on.** The only fact of the two busy weeks was a test that came switched off in a new file (`74c0e88c`, `AuthorizationCacheIT.java`, one `@Ignore`; in half a year no other test was switched off in these two projects [own run, `days.py`]). No check was lost. In the opened change it still stands.
 - **No exceptions for "harmless" ones.** A new migration always says "migration", a rule that changed always "access rule". Whether a rule is stricter is a judgement, and an index can stop writing: "a standard index build locks out writes (but not reads) on the table until it's done" (postgresql.org/docs/current/sql-createindex.html, "CREATE INDEX").
@@ -278,6 +279,14 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 - **An address can change without its annotation** (#112): the constant it is made of, a part of an annotation on several lines, or a controller renamed to something no compiler reads. All three say "endpoint changed or gone" (`pkg/repo/paths.blood`). A constant that only moved to another class says nothing.
 
 **Your own branch takes an endpoint away that somebody still calls** (step 2). The row says it in grey, before it is merged: "order-list.ts in ui still calls /orders/old". One piece of work often spans two projects, so the other project counts as its branch has it when that branch belongs to the same line, has the same name or names the same ticket; else as its main line has it. Without this the sentence would be false whenever the AI has mended the caller on the branch beside it.
+
+**Two projects landed in the wrong order** (#191, 29 December 2026, `pkg/calls/ahead.blood`). A page is in its main line, and the endpoint it asks for is still on a branch of the server. The change that brought the page says so: "export.ts in ui asks for GET /orders/export, which only the branch order-export in backend has". The line goes when the endpoint is in the main line too.
+- It is in ink and not in the menu: it mends itself with the next merge.
+- The other way round: a branch on this computer begins to ask for an endpoint that the main line of the server took away in the last days (`Watch.since`). What its main line asked for already is not said there, for that is mended or red.
+- Only commits are read, both sides from the main lines. When both halves are on branches nothing is said, for that is normal work. An address that no branch has says nothing either; something else may answer it.
+- It goes from the branches of the server, because most of them bring no endpoint and then nothing else is read. It is asked again only when a commit that counts has moved.
+- Why: in a [public pair of a UI and its server](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/not-there-yet) the page was first by a day or more in 61 pieces of work since 2023. In 55 of them the endpoint already stood outside the main line.
+- Not seen: an endpoint whose annotation stayed and only a constant changed, and a change of the main line that is older than the picture.
 
 **Red** (step 2). An address that a main line answered before and does not now, and that a main line still calls. Then it does not work for everybody.
 - Both sides are read from the main lines with `git.grep_at` (`pkg/git/run.blood:101`), never from what is checked out. The present search reads the files in the folders, also those not committed (`git.grep`, `--untracked`, `pkg/map/callers.blood:57`), so a branch of an AI could make red appear or hide it.
