@@ -1,8 +1,9 @@
 # Changes: the final design
 
-2026-12-25, after 10 rounds and two readings that looked for faults.
+What the page tells. How its picture is drawn: [changes-picture.md](changes-picture.md).
+The record of the council of 25 December 2026, with the first drawings of the list, the trials and what two readers found: [design.md](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/changes/design.md).
 
-"[own run]" was run for this text; the scripts are in `scratchpad/chg-final/` (`days.py`, `facts.py`). "[reader]" was run by one of the two readers and not repeated. "[earlier]" was measured before, see `context.md`. "[choice]" is a number or a rule that somebody had to set. "[guess]" is a guess. Paths without a drive are in `scratchpad/repo`.
+"[own run]", "[reader]", "[earlier]": measured, the scripts are named there. "[choice]": a number or a rule that somebody had to set. "[guess]" is a guess.
 
 ## 1. The one idea
 
@@ -28,69 +29,13 @@ How shipped software does this job: the "Update Info" tab of IntelliJ IDEA "show
 
 ## 2. The screen
 
-Menu left 208 points, chat right 336, as now. The list is at most 800 points wide [choice], and what belongs to a title stands right behind it, so that the eye does not cross the window. `>` is folded, `v` is open.
+In the drawings below `>` is folded and `v` is open.
 
-### 2.1 Morning, nobody has fetched
+![The page, drawn by the program, with a made-up project](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/changes-page-2026-12-29.png?raw=true)
 
-```
-  Changes                                                      Compare
+"Nothing new" is said only when somebody has fetched: before that nobody knows it. What comes in while the page is open waits behind "More came, show", and nothing moves.
 
-  No fetch seen today: backend (last Friday 17:35), ui (last Friday 17:36)
-  Ask the AI to fetch
-
-  > Earlier
-```
-
-"Nothing new" is not said, because nobody knows it.
-
-### 2.2 After a fetch, nothing came
-
-```
-  Changes                                                      Compare
-
-  Nothing new since Friday
-
-  > Earlier
-```
-
-### 2.3 An ordinary day
-
-```
-  Changes                                                      Compare
-
-  New since yesterday                                              Ask
-
-    Keep drafts for 30 days    backend    Ana
-      migration
-    export as CSV too, both repos    backend, ui    not pushed
-      endpoint changed or gone, test deleted
-
-  v 3 changes by 2 people. The rules found nothing in them.
-    Round prices per line    backend    Ben
-    Wider order table    ui    Ben
-    Use the new date picker    ui    Ana
-
-  Only on this computer, in no line of yours
-    Not committed    shop    4 files
-    "Try a smaller image" and 2 more    chart    branch small-image
-
-  > Earlier
-```
-
-### 2.4 The first day after a holiday
-
-```
-  New since 11 December                                            Ask
-
-    Keep drafts for 30 days    backend    Ana
-      migration
-
-  > 55 changes by 15 people. The rules found nothing in them.
-
-  > Earlier
-```
-
-### 2.5 Something does not work (step 2)
+### Something does not work
 
 ```
   Changes                                                      Compare
@@ -113,15 +58,7 @@ And in the menu, in every place:
     not pushed
 ```
 
-### 2.6 Something comes in while the page is open
-
-```
-  New since yesterday      More came at 10:52. Show                Ask
-```
-
-The place for these words is always kept free, so nothing moves.
-
-### 2.7 An opened change of a colleague
+### An opened change of a colleague
 
 ```
   < Changes                                     Ask    Show on the map
@@ -148,7 +85,7 @@ The place for these words is always kept free, so nothing moves.
   > Translations  25 files                                     +50
 ```
 
-### 2.8 An opened change that belongs to a line of yours
+### An opened change that belongs to a line of yours
 
 ```
   < Changes                                     Ask    Show on the map
@@ -174,7 +111,7 @@ The place for these words is always kept free, so nothing moves.
 
 A chart shows its lines like any other file. What Helm makes of it was shown until 28 December 2026 and comes back as a plugin (#520, #50).
 
-### 2.9 Compare
+### Compare
 
 Two menus, first the older version, then the newer one, as now. The answer is the same list with another heading:
 
@@ -186,7 +123,7 @@ Two menus, first the older version, then the newer one, as now. The answer is th
   > 41 changes by 9 people. The rules found nothing in them.
 ```
 
-### 2.10 The other states
+### The other states
 
 | State | Words |
 |---|---|
@@ -201,27 +138,11 @@ As it is built, drawn by the program on 2026-12-27. Above: no project yet, and a
 
 ![Changes with no project, with a missing folder, without git and without a commit](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/app-changes-states-2026-12-27.png?raw=true)
 
-### Sizes that carry the idea
-
-- **A row is one line, 28 points** [choice]; a fact adds one line of 20 in grey. Now a row is a card of 64 points with a gap, and ten fill the screen (`pkg/changes/list.blood:106`, `now.png`).
-- **No red but one.** Only "still calls" is red. The red box "Must read" goes.
-- Files, lines, plus and minus are not in the list. "learns little from file names" (`context.md`).
-
-## 3. The list
+## 3. What counts as one change, and what is new
 
 **What one row is.** A merge with all it brought, a commit that was made on a main line by itself, or an open branch with all its own commits. A branch has the title of its first commit and "and 2 more". Rows of several projects that name the same ticket are one row, as now, but only for keys with letters like `ABC-12`: two projects are joined today because both have a "#7", "a known fault" (`context.md`).
 
-**What an open branch is held against.** The main line, or a branch whose name begins with `release`, `hotfix` or `support`, whichever leaves it the fewest commits of its own; on a tie the main line. Never any other branch: with B built on A, `git rev-list --count B..A` is 0, and A would look empty [reader]. Main lines are those the program finds already (`pkg/git/story.blood:96`).
-
 **Whose words.** Your sentence stands plain. A title of a commit made on this computer stands in quotation marks. A title of a colleague stands with the name behind it. So one always sees who says it. Why not "the AI wrote": git has only the name of the person at this computer, for the AI commits in that name; the program would claim something it does not know.
-
-**What stands where**
-
-1. Rows with a fact, of everybody, also of your own lines. All kinds of facts of a row stand in one line, separated by commas. These rows are never folded.
-2. The rest in one line with its count. **Up to seven titles stand open below it; from eight on it is folded** [choice]. On two public projects with many people 98 of 100 working days bring at most seven, and the median is one [own run, `days.py`: DSpace, 144 working days, without bots; the history of one of the two begins on 24 June]. So an ordinary day shows its titles, and a holiday shows a number. Unfolded, the rows of one person stand together, the person with the newest one first, bots last. That answers "what teammates did".
-3. Your own lines without a fact are not listed. The menu has them on the same screen, with their word. "A module that repeats what another one shows is wrong" (`foundation.md`, 8).
-4. "Only on this computer, in no line of yours": folders with files that are not committed, always; and branches that no server has, when a commit came since you were last here. It is a fact of git, so nobody has to guess what is work of an AI.
-5. "Earlier" unfolds the last 7 days in the same form, then "30 days" at its end.
 
 **Worktrees anywhere.** An AI makes its worktree where its tool wants it: opencode in its own data folder. So the program reads git's own list, `.git/worktrees/*/gitdir`, and shows these folders under their project like any other, never as the place of the person, and only when they have files that are not committed or a branch that stands nowhere else. Git needs 0.05 seconds for each, 0.14 for a new one: 50 worktrees of 526 files took 2.4 seconds [own run, 28 December 2026]. So each look asks all chosen folders and six of the others, those that have waited longest, and all of fifty have had their turn after three minutes. A message to the AI marks the six of each project that git wrote into last, for it waits for the marks (issue #196).
 
@@ -233,7 +154,7 @@ As it is built, drawn by the program on 2026-12-27. Above: no project yet, and a
 
 ### 3.1 Several long-lived branches (added 2026-12-25)
 
-Asked: how is it with many branches, for example `release/2026.11`, `release/2027.01` and `develop`? The design had no good answer. The program knows only develop, dev, main, master and trunk as main lines (`main_lines`, `pkg/git/story.blood`). A release branch would be one open branch, so all its commits would be one row, and a fix on three branches would stand there three times. This corrects it, and replaces "What an open branch is held against" above where the two differ.
+Asked: how is it with many branches, for example `release/2026.11`, `release/2027.01` and `develop`? The design had no good answer. The program knows only develop, dev, main, master and trunk as main lines (`main_lines`, `pkg/git/story.blood`). A release branch would be one open branch, so all its commits would be one row, and a fix on three branches would stand there three times. This is the answer.
 
 ![The list with release branches](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/changes-branches.png?raw=true)
 
@@ -278,7 +199,7 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 - **Closing a change ends the search** (#113) before the next project is read.
 - **An address can change without its annotation** (#112): the constant it is made of, a part of an annotation on several lines, or a controller renamed to something no compiler reads. All three say "endpoint changed or gone" (`pkg/repo/paths.blood`). A constant that only moved to another class says nothing.
 
-**Your own branch takes an endpoint away that somebody still calls** (step 2). The row says it in grey, before it is merged: "order-list.ts in ui still calls /orders/old". One piece of work often spans two projects, so the other project counts as its branch has it when that branch belongs to the same line, has the same name or names the same ticket; else as its main line has it. Without this the sentence would be false whenever the AI has mended the caller on the branch beside it.
+**Your own branch takes an endpoint away that somebody still calls**. The row says it in grey, before it is merged: "order-list.ts in ui still calls /orders/old". One piece of work often spans two projects, so the other project counts as its branch has it when that branch belongs to the same line, has the same name or names the same ticket; else as its main line has it. Without this the sentence would be false whenever the AI has mended the caller on the branch beside it.
 
 **Two projects landed in the wrong order** (#191, 29 December 2026, `pkg/calls/ahead.blood`). A page is in its main line, and the endpoint it asks for is still on a branch of the server. The change that brought the page says so: "export.ts in ui asks for GET /orders/export, which only the branch order-export in backend has". The line goes when the endpoint is in the main line too.
 - It is in ink and not in the menu: it mends itself with the next merge.
@@ -288,13 +209,13 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 - Why: in a [public pair of a UI and its server](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/not-there-yet) the page was first by a day or more in 61 pieces of work since 2023. In 55 of them the endpoint already stood outside the main line.
 - Not seen: an endpoint whose annotation stayed and only a constant changed, and a change of the main line that is older than the picture.
 
-**Red** (step 2). An address that a main line answered before and does not now, and that a main line still calls. Then it does not work for everybody.
+**Red**. An address that a main line answered before and does not now, and that a main line still calls. Then it does not work for everybody.
 - Both sides are read from the main lines with `git.grep_at` (`pkg/git/run.blood:101`), never from what is checked out. The present search reads the files in the folders, also those not committed (`git.grep`, `--untracked`, `pkg/map/callers.blood:57`), so a branch of an AI could make red appear or hide it.
 - It is red only when the last good fetch of the calling project is later than the moment at which the commit that took the address away **arrived on this computer**, or when that project has no server. A commit can be days older than its push, so its own time proves nothing (#192). Git writes the arrival down (`logs/refs/remotes/origin/main`; what is older came with the clone, and that time stands in `logs/HEAD`). Without either it is never red. Else the same sentence is grey and ends with "as of Friday 17:35", or "as last fetched" when the time is not known.
 - It is asked once per project when its main line has moved, not per commit. Every 20 seconds only the time of the branch files is looked at (`moved_at`, `pkg/git/made.blood`; the 20 seconds: `app/window.blood:324`). What a main line answers and asks is kept on the disk by its commit. One reading of a project: 0.9 s for 4,793 files, 3.1 to 3.3 s for 14,263 [reader].
 - What speaks for the rule: 620 real commits of ThingsBoard and Artemis that change a line with a mapping. 202 of them took an address away, 858 calls were named, and all are right: 819 were changed in the same commit, 30 by a later one, and 9 were looked at by hand (28 December 2026, `pkg/calls/callers.blood`, head of `callers`). Before that Artemis showed 21 wrong ones in one commit: the page had `${this.resourceURL}/courses/…`, and what `resourceURL` is stands in another file. Since then nobody is accused whose address is only half known while an endpoint ends like it. This silences 118 calls of the same commit that were named rightly, and leaves 598.
 
-**What the code of step 2 does differently** (2026-12-26, branch `92-still-calls`):
+**What is kept for it, and what is not seen:**
 - Nothing big is kept on the disk. For each project one commit is kept, from which its main line is compared: at first the one of a week ago. What a main line answers and asks is read again when a main line has moved or somebody has fetched.
 - Only the line that work arrives on first is compared (`develop` or `main`), not each release branch. A page on a release that calls what only that release lost is not found.
 - What was taken away in the menu is kept by the commit that did it, not by address and file. When another file calls the same lost address later, its row does not come back; the picture still shows it.
@@ -341,10 +262,10 @@ One page, one click away. Nothing unfolds in the list itself.
    "3 commits" stay folded. Since 2026-12-27 (#185) each commit is a row with who made it and when, and a click opens that one alone, with its files; Esc leads back to the row. Seven stand there; the rest, and those that are only called "wip" or "fix", wait behind "and 3 more commits". What is not committed on the branch has the first row. A merge that only brought the branch up to date has none.
 
    ![The commits of a branch, and one of them opened](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/app-commits-of-a-change-2026-12-27.png?raw=true)
-6. **Tests** (step 3), only for a line of yours, whose commands the program knows: "12 tests passed, npm test, 10:52", only when nothing changed after it. Else "No test seen since the last change". The card in the chat compares by project (below, "Tests on the card").
-7. **Conflicts** (step 3), only on an open branch and only when it is opened: "Cannot be merged into develop without a conflict: order-list.ts". `git merge-tree --write-tree` with the objects outside of the project (`outside`, `pkg/git/draft.blood:133`): even `--quiet` only avoids "writing most objects" (git-scm.com/docs/git-merge-tree). Without git 2.38 the line is not there.
+6. **Tests**, only for a line of yours, whose commands the program knows: "12 tests passed, npm test, 10:52", only when nothing changed after it. Else "No test seen since the last change". The card in the chat compares by project (below, "Tests on the card").
+7. **Conflicts**, only on an open branch and only when it is opened: "Cannot be merged into develop without a conflict: order-list.ts". `git merge-tree --write-tree` with the objects outside of the project (`outside`, `pkg/git/draft.blood:133`): even `--quiet` only avoids "writing most objects" (git-scm.com/docs/git-merge-tree). Without git 2.38 the line is not there.
 
-**Where it is** is said with the words of Today (`Far.say`, `pkg/repo/repo.blood:159`). A branch that was taken in as one commit says "merged into main on 12 December" (step 4). That stays true whatever comes later. "For good" is not said: a later commit can take the work out again, and git still calls it landed [reader].
+**Where it is** is said with the words of Today (`Far.say`, `pkg/repo/repo.blood:159`). A branch that was taken in as one commit says "merged into main on 12 December". That stays true whatever comes later. "For good" is not said: a later commit can take the work out again, and git still calls it landed [reader].
 
 ### "Tell me when it is in main" (issue #189, a trial)
 
@@ -363,7 +284,7 @@ in develop, Ben
 
 ## 6. Where the other places show it
 
-- **Waiting for you** (step 2). One order, set here: first what is red, then tasks whose date has come, then lines. All within the six rows (`FIRST`, `pkg/sent/draw.blood:16`). A red row is a third kind of `sent.Row` with a click, which opens the change, and `x`. No "Reply": a reply needs the number of a line (`pkg/chat/chat.blood:30`), and this has none. It goes when it works again. After `x` it stays red in the list and does not come back for the same address and file.
+- **Waiting for you**. One order, set here: first what is red, then tasks whose date has come, then lines. All within the six rows (`FIRST`, `pkg/sent/draw.blood:16`). A red row is a third kind of `sent.Row` with a click, which opens the change, and `x`. No "Reply": a reply needs the number of a line (`pkg/chat/chat.blood:30`), and this has none. It goes when it works again. After `x` it stays red in the list and does not come back for the same address and file.
 - **The card in the chat.** "Must read: ..." in red (`pkg/chat/said.blood:228`) becomes the grey words of section 4. Step 3 adds one row when others brought something since your message: "From others    12 changes    migration". A click opens Changes.
 - **What the card can lack** (issue #109). It comes from what git says at the message and at the answer, so four things could be missing without a word. Now: work of the seconds between the message and git's first answer, a project whose files git may only read through a program of its own, and a round that began before the program was opened have a yellow row that says so (`pkg/git/since.blood`, `pkg/changes/since.blood`). A round survives closing the program in `round.json` (`app/round.blood`). A card whose message was taken away waits and comes back with it (`pkg/talk/talk.blood`). Refused: to hold the message back until git has answered, for writing must never wait. Not done: the cards of older messages after a restart, for what lay there before was only in the memory of the program.
 - **Tests on the card** (issue #107). A run is held against the last edit of its own project. Before, any edit counted: the API was changed and tested, then the UI, and the card called the API's tests old. Which project it was is told from the folders of the command: where it began, "cd ../ui", "npm --prefix ui", and every path that it names (`pkg/opencode/ran_in.blood`); the deepest project or worktree that has them is it (`app/observed.blood`), out of those that got a mark with the message. When that is two or none, or only the shell knows it ("cd $DIR"), the row says "project unknown" and every edit counts, for a run under the wrong project would call a change tested that is not. With two projects on the card each row begins with the name. A file that was taken out has no time, only its folder has one, and that can be a later one: so the card says "A file was deleted, perhaps after 1 run began".
@@ -461,93 +382,18 @@ That the AI keeps to seven lines and links each one is a request, not a property
 
 **The AI never** decides what is listed, where it stands, its colour or a fact; writes into Changes; is asked by itself after a pull; fetches, pulls or pushes without a click or a word of the person.
 
-## 9. What is kept, and where the code goes
+## 9. What is kept
 
 Kept: for each project the last commit of every branch, by its name, on the last day here and on the day before that (replaces `Seen.tips`, which has no names); red rows that were taken away; what each main line answers and asks, by commit. Nothing else.
 
-- `pkg/changes`: `list.blood` and `rows.blood` are written anew. The red box in `list.blood` goes. `entry.blood`, `charts.blood`, `code.blood`, `since.blood` stay with small changes.
-- **Before step 2** the five files that know what an address is (`callers`, `calls`, `spring`, `texts`, `answers`, 833 lines) move from `pkg/map` into `pkg/calls`, below the areas. "No area knows the program, another area, or the world outside" (`docs/STRUCTURE.md`). The map and the worker use it; Changes gets finished sentences. It is worth it without this design: the Map is redesigned next.
-- `git` gets one more job: the last fetch.
-
-## 10. The order to build
-
-**0. The trial of section 11**, in the terminal, before any code.
-
-**1. The first version, useful alone.** The list of section 3 with the facts that are there now, the honest line about the fetch, Compare, the opened change without the red box, "Ask" on a row and on the heading, the links, the new part of `lead.md`.
-
-**2. "Still calls".** `pkg/calls`, the look at the main lines, the red row in the menu, the grey sentence on an own branch.
-
-**3. The moment after a pull.** The row "From others" in the card, tests and conflicts in the opened change.
-
-**4. Each only after its own trial:**
-- "merged into main on ..." for a branch taken in as one commit. The kept names of branches make it possible also when the server deleted the branch.
-- Named facts, "deletes rows from workspaceitem" in place of "migration": 30 migrations and 20 access changes from other public projects, read by hand. More than 1 false in 10, or one missed deletion in plain SQL, and the plain words stay.
-- Bitbucket's text and Jenkins' build.
-
-## 11. The test that would prove the idea wrong on the first day
-
-The idea stands on one question that is asked by a click. If the answer is bad, the module is a list and an opened change, and no more.
-
-**Without the program, in the terminal.** Put the new part into `lead.md`. Take the 56 changes of the two public DSpace projects from 7 to 21 December 2026, ask the question of the heading in the form of section 8, and read the answer against the code. Do it three times.
-- It has to name `7dd62bfe`, `f2b22471` and `1a00b5a5`, the three from section 1 for which no rule had a word. **One missed in two of three runs: the idea fails.**
-- **More than one false sentence in the three answers together: the idea fails** for the heading. "Ask" stays on the single change, where it was measured.
-- Write down how long it takes and what it uses of the subscription. Nobody has measured either. Over 5 minutes [choice], the question goes to one project at a time.
-
-**On the first morning with the program.** Hold each fact, the count and the line about the fetch against git by hand. One false word: that rule goes.
-
-**After one week.** Asked without looking: what did colleagues and helpers change, and what do you have to know of it? Then count: how often was the page opened by itself and how often through a link; how often "Ask" on the heading; how often was a red row taken away with `x`. Opened by itself on fewer than one day in five [choice]: the list moves under the answer in the chat, and the opened change is all that is left.
-
-**Result, 2026-12-25: it holds.** Three runs with Sonnet, none told what to find.
-
-| | `7dd62bfe` | `f2b22471` | `1a00b5a5` | time | tokens |
-|---|---|---|---|---|---|
-| run 1 | named | named | named | 50 s | 138,000 |
-| run 2 | named | named | named | 60 s | 145,000 |
-| run 3 | named | named | named | 59 s | 138,000 |
-
-The sentences about login, rights, proxy, Solr, Maven, harvesting, cookie, tooltips and the tag merges were held against the diffs: none was false. Not checked: the HAL Browser. The answers are in `docs/design/rounds/changes/trial-56.md`. One question costs about 140,000 tokens for two weeks of two projects, so it is asked only by a click.
-
-## 12. What the two readers found, and what became of it
-
-**Taken, by taking something away**
-- The rules as the answer to "is there anything to worry about". They are a small extra now, and the count says "The rules found nothing in them".
-- "Nothing new since Friday" before anybody has fetched.
-- The exception that hid an endpoint your own branch takes away.
-- Conflicts as red, with their rules about ties and 14 days.
-- "The first of" seven kinds. All words stand in one line.
-- Folding rows with a fact; four per colleague; headings for each person.
-- "Landed stays landed", "for good".
-- A test run that is older than the change.
-- Your own lines, where they repeat the menu.
-- "Reply" on a red row. A second AI for a colleague's work. The promise of nine lines.
-- The untouched minute. The list now moves only when you ask.
-- The day of arrival from git's log, and with it the fault about clones and worktrees.
-- Any branch as a base. Choosing the base by a click: Compare does that.
-- The method in "still calls GET /orders/old".
-- The search in checked-out files, for red.
-- `merge-tree` inside the project.
-- Rows for each author, stacked branches, "also in 9, 8", "in no branch any more" (built since, `changes-picture.md` and #194), "taken back", a second step of unfolding in the list, keys that jump into the chat.
-
-**Refused, or done in another way**
-- *Tell when an old test expects something else now* (#178). In a [trial on 560 changes](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/old-expectations) of 27 hits 7 mattered and 6 were false.
-- *Take all rows without a fact out of the list.* On nearly every working day there are seven or fewer (section 3), and "3 changes by 2 people" would hide what three titles say. They are folded from eight on, and the honest line stands above them either way.
-- *Mark a title as the AI's words.* Git cannot tell whether an AI or the person made the commit. Quotation marks are true in both cases.
-- *Take all own lines out of "Here".* One with a fact stays: the menu does not say that a line takes an endpoint away, and `today.md`, section 11, keeps such things off its rows.
-- *A grey word "conflicts with main" behind the title.* It would have to be asked for every open branch, again and again, for something that is solved when somebody merges. It stands in the opened change.
-- *Hide migrations that only add tables and empty columns.* Hiding needs a reading of SQL that nobody has tried on other projects. The plain word costs one word.
-- *Say "DELETE /orders/{id} is gone" when another method stays.* One more rule and one more sentence, for a case that the plain word covers.
-
-## 13. Left out on purpose
+## 10. Left out on purpose
 
 - Menus for time, person and branch in Changes. Folding and the order by person do that work; Compare has the branches.
 - Unread counts, a number in the menu, scores, "risky".
 - A summary after every pull by itself, and stored answers of the AI. "After a pull: plain facts at once, the AI explains when asked".
-- "Port", trying a change on two versions, the parts of the software a change touches: wishes that are written down, none of them needed for the one idea. The parts belong to the Map.
 
-## 14. What is not known
+## 11. What is not known
 
-- Nothing of this was built. The numbers come from public projects with many people; how it is in the person's own projects is not known.
-- Whether the AI's answer to the heading is good enough for 56 changes. That is the first trial.
 - The rules know Spring, Jakarta, Angular and common folders of migrations. For another language the count says the same true sentence: the rules found nothing.
 - A lock on an endpoint that comes anew, without an old one going, is not told: the words of `Rule` such as `@PreAuthorize` count when they go (`Counts.Gone`, `pkg/repo/must.blood`). It can answer the UI with a 403.
 - Seven titles, 800 points, 28 points, one day in five and five minutes are choices.
