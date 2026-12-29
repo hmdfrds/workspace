@@ -53,6 +53,7 @@ sequenceDiagram
 | `ws tasks`, `ws tasks due` | the open tasks, each with its address |
 | `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
+| `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
 | `ws help` | the words. They stand in the window (`app/asked.blood`), so `ws.exe` is never too old for it |
 
@@ -63,7 +64,7 @@ It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at o
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
 - **`show` says only what is so.** When git has no such change, what lay below is back and the answer is 1. When the person went back or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
-- What takes long (`about` reads all projects) has a worker for itself, so nobody at the screen waits for it.
+- What takes long (`about` and `changes` read all projects) has a worker for itself, so nobody at the screen waits for it.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
@@ -103,7 +104,7 @@ Everything the program offers, through the same three doors, and it stands in th
 | 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
-| | "What came in, and why" (#202) | being tried |
+| | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
 | 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
 | | Scripts of their own, on Windows and Linux (`pkg/script`, `app/scripts.blood`) | built |
 | 5 | The other areas, one at a time, what is really used first | |
