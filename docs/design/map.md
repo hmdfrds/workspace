@@ -213,7 +213,7 @@ It is the same everywhere: beside a link in an answer, a page, a task or in Chan
 
 Not built yet, and left to #312: one card for a screen, a controller and an entity of one name; "More"; callers by the names of their places instead of files.
 
-**Which click opens it.** Only a link whose address lies in `Map/`. Plain words are never turned into links. A link with a title that holds words of the code stays what it is, a proof, and opens the window with the code (`pkg/editor/footnotes.blood:67`). A link to a file opens the card of its place, with the file as the first row.
+**Which click opens it.** A link whose address lies in `Map/`, and one with the real path of a file that lies in a project, for that is how a model often writes it: `/home/ana/work/shop/orders.py`, or `../work/shop/orders.py` from the folder of the workspace (`State.follow_real`, `app/links.blood`, #275). The path has to begin with the folder of the project; anything else leads out of the workspace, as before. Plain words are never turned into links. A link with a title that holds words of the code stays what it is, a proof, and opens the window with the code (`pkg/editor/footnotes.blood:67`). A link to a file opens the card of its place, with the file as the first row.
 
 ## 6. Mouse and keys
 
