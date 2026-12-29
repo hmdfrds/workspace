@@ -26,6 +26,7 @@ If the match went away, the answer stays in sight. If you have started typing or
 
 | On the line | What Workspace knows |
 |---|---|
+| in another chat, in Windows or in a named Linux | Return to that conversation to read the answer or reply. |
 | delivery unconfirmed | Workspace saved the request and is waiting for confirmation from the chat. |
 | with the AI | OpenCode received the request. There is work left to do. |
 | asks you | A helper needs a decision. Open the actual question, even if a helper of a helper asked. |
@@ -113,7 +114,7 @@ A menu click starts a new route. Search keeps its query and chosen result. In it
 
 **Messages.** Workspace reserves a number in [the lines file](../../pkg/sent/kept.blood) before sending. [A pending first request](../../pkg/sent/delivery.blood) has a recipient and a message ID. Until the host confirms it, it cannot take an answer, own work or appear in the open list for the AI. Neither opening Workspace nor connecting to the chat sends it again.
 
-Workspace gives each line its own number. If `conversations.json` is lost, Workspace checks the whole chat before giving out another number. Until it can do so, the line says “not sent”. An order begins with the number and identifies the helper. A later order can reuse that helper.
+Each number belongs to one line across the folder. Windows and a Linux can have the same chat ID. Only the conversation in the store that received the line can answer it or attach a helper to it. Switching back restores its own place in history. If `conversations.json` is lost, Workspace checks the connected chat for numbers before giving out another one. Until it can do so, the line says “not sent”. An order begins with the number and identifies the helper. A later order can reuse that helper.
 
 **Commits.** The helper's command, its project and the time in the Git log have to agree (`pkg/git/made.blood`). If several helpers fit or a single commit command could mean two commits, Workspace leaves the uncertain matches out. A new ID after a rebase updates a pending read. A file already open stays where you were reading and says “Written anew”. [Matching trials](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md#6-where-each-fact-comes-from).
 
@@ -121,7 +122,7 @@ Workspace gives each line its own number. If `conversations.json` is lost, Works
 
 Compare the last commit, the index and the file in that checkout. Count each file once. Check again on opening. A new answer, order, connection, folder or dismissal invalidates the result. Patches stay in memory. A restart asks again. A failed check gives no count.
 
-**Saved state.** `conversations.json` holds the line number, day, words, messages, orders, commits, activity and state. A damaged file stays untouched. The window makes `open-today.json` separately from the saved lines. Only Today lines in the menu go into this copy. A failed save marks the list unavailable where possible. If only the list fails, Workspace retries it separately.
+**Saved state.** `conversations.json` keeps the next number and groups requests and received lines by store and chat. Each line keeps its number, day, words, messages, orders, commits, activity and state. A damaged file stays untouched. The window makes `open-today.json` separately from the saved lines. The copy lists confirmed Today lines in the menu, including the location of those in other chats. Unconfirmed requests stay out. A failed save marks the list unavailable where possible. If only the list fails, Workspace retries it separately.
 
 ## 7. What the AI is asked
 

@@ -84,7 +84,7 @@ The Workspace conversation and its helpers can ask for permission or for words. 
 
 ## 6. Opening a session
 
-The chat ID lives in `chat.json`. `pkg/opencode/opencode.blood` connects to the configured server and asks for this conversation. It reads recent messages and outstanding submissions, then follows events. A connection failure is shown in the window.
+The chat ID lives in `chat.json`. A change of store can keep the same ID. [Numbered lines](today.md) stay with their original conversation. The menu shows where to find them. Dismissal and Undo work here. Reply works only in the original chat. `pkg/opencode/opencode.blood` connects to the configured server and asks for this conversation. It reads recent messages and outstanding submissions, then follows events. A connection failure is shown in the window.
 
 `app/terminal.blood` owns a single terminal. It starts OpenCode against that server, in the first project folder or the workspace folder if none is set. `pkg/opencode/screen.blood` supplies the platform, server, `--yolo` and any requested session. Windows and WSL use their own programs.
 
