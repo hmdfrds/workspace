@@ -49,7 +49,7 @@ stateDiagram-v2
 - A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
 - Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
 - What is shown has two workers of its own, so a project that hangs on the page of the person holds up no call.
-- **The page of the person reads for both.** What is shown has a copy of what Changes knows. When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
+- **The page of the person reads for both.** What is shown has a copy of all that Changes knows. That is one value (`pkg/changes/facts.blood`), so nobody can forget a part of it: a list of fields once left out who asked for a change (#701). When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
   takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
   for what it alone wants: an opened change, a comparison, the files of its map.
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
