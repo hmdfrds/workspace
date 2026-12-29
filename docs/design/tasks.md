@@ -147,7 +147,7 @@ Ctrl+L is the key of Obsidian for "Toggle checkbox status" (forum.obsidian.md/t/
 
 **What is given.** A box is given as Ctrl+Enter on its day gives it: its words. A task with a page is given whole: its title, and below it `The page: Tasks/20261224-163012.md`. In `lines.json` that address stands in place of the day, so the task is still the same one when its title changes. A line on a day whose task has a page takes the page along.
 
-**The file of a task.** An ordinary task needs no head until it is ticked. Make a page records where the request began. Each part carries the first page's number, including the suffix if two files were made in one second.
+**The file of a task.** An ordinary task needs no head until it is ticked. Make a page and `from_day` record where the request began. Each part carries the first page's number, including the suffix if two files were made in one second.
 
 ```md
 ---
@@ -170,9 +170,13 @@ The number comes from Workspace and works offline. The chat assigns a separate n
 
 ## 7. What the AI is told
 
-The form of a task and of `Pictures/` stands in `AGENTS.md`, rules 1 and 3 of "How work goes" in `lead.md` (`app/assistant.blood`). In short: it makes, changes, joins or ticks tasks when it is asked to in the chat, never unasked, and never begins one because it is there. It never writes on the page of a day.
+Only the person asks for work. The AI can make a task without starting it. It never writes on a day.
 
-**What it can do without a screen** (#528). Tick, untick, delete and bring back a task with a page, by its address (`pkg/tasks/act.blood`; [architecture.md](architecture.md)). It is as if another program had written the file: the head says `done: yes (AI)`, the pages of the days stay as they are, and so do the caret and the keys. The answer is what the disk says. A task that somebody has open is not deleted. No button and no command leads there yet.
+**Make tasks from Today.** The leading AI picks the actions. Its `from_day` tool sends the address and one exact line to the [open window](architecture.md#the-door). The task has the line's words as its title. Its `from:` holds the day, the words the line is known by, and the page number. A click on “From 4 January” goes to that line. Alt+Left comes back. If the line has changed or occurs twice, Today says so.
+
+A retry checks the files, including finished and deleted pages (`pkg/tasks/from_day.blood`). It keeps a changed title, says when a task was deleted and stops if a page could not be read. The window takes one request at a time. It writes a complete new file under a free name (`pkg/files/create.blood`). A save it cannot confirm is reported as uncertain. The AI asks before trying again.
+
+**Change a task.** The window ticks, unticks, deletes and restores a page by its address (`pkg/tasks/act.blood`). It checks the disk first. A task that somebody has open cannot be deleted. A tick by the AI says `done: yes (AI)` in the head. The link and all other fields stay.
 
 **A lesson on request** ([#148](https://github.com/hmdfrds/workspace/issues/148)). Ask about a finished task in the chat. The answer gives the problem, the fix and a check for next time in up to three sentences. Open its change to see what happened then. Open a file link to see what the [Map](map.md) knows about that place now. The code may have changed since.
 
