@@ -50,3 +50,76 @@ test "typing between inspection and change stays unsaved and in place (#680)" {
         assert s.tasks[0].unsaved && std.sys.Fs.read_text("${s.folder}/${task}")? == "# Parcel"
     }
 }
+
+test "the live and deleted text both matter, even for files of the same size (#680)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let task = "Tasks/a.md"
+        let live = "${s.folder}/${task}"
+        let bin = "${s.folder}/Tasks/Deleted"
+        std.sys.Fs.make_dir_all(bin)?
+        std.sys.Fs.write(live, std.bytes.of_str("# Monday"))?
+        let a = s.version_for(task)
+        std.sys.Fs.write(live, std.bytes.of_str("# Friday"))?
+        assert a != "" && s.act(.Delete, task, a) is .No { .. }
+        let b = s.version_for(task)
+        std.sys.Fs.write("${bin}/a.md", std.bytes.of_str("# Monday"))?
+        assert s.act(.Delete, task, b) is .No { .. } && s.acts.len() == 0
+        let c = s.version_for(task)
+        assert s.act(.Delete, task, c) == Answer.Done { already: false }
+        let d = s.version_for(task)
+        std.sys.Fs.write("${bin}/a.md", std.bytes.of_str("# Sunday"))?
+        assert s.act(.Undo, task, d) is .No { .. } && !std.sys.Fs.exists(live)?
+        assert std.sys.Fs.read_text("${bin}/a.md")? == "# Sunday" && std.sys.Fs.read_text("${bin}/a (2).md")? == "# Monday"
+    }
+}
+
+test "a missing task seen in between retires a version, and an unreadable file cannot give one (#680)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let task = "Tasks/a.md"
+        let live = "${s.folder}/${task}"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write(live, std.bytes.of_str("# Monday"))?
+        let a = s.version_for(task)
+        std.sys.Fs.remove(live)?
+        let _ = s.told(false)
+        std.sys.Fs.write(live, std.bytes.of_str("# Monday"))?
+        assert a != "" && s.act(.Delete, task, a) is .No { .. }
+        let b = s.version_for(task)
+        std.sys.Fs.write(live, [255u8])?
+        assert b != "" && s.inspect(task) is .Unavailable { .. }
+        std.sys.Fs.write(live, std.bytes.of_str("# Monday"))?
+        assert s.act(.Delete, task, b) is .No { .. } && s.acts.len() == 0
+    }
+}
+
+test "inspection is small, hides a secret and discloses no body (#680)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let task = "Tasks/a.md"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        for title in ["Login ||fictional|| code", std.text.repeat("東京🙂", 200)] {
+            std.sys.Fs.write("${s.folder}/${task}", std.bytes.of_str("# ${title}\nPrivate body"))?
+            let .Found { text, version } = s.inspect(task) else { assert false; return }
+            assert text.starts_with("Open") && !text.contains("fictional") && !text.contains("Private body")
+            assert text.len < 200 && version.len == 17 && s.tasks.len() == 0 && s.acts.len() == 0
+        }
+    }
+}
+
+test "the oldest observation expires when the window reaches its limit (#680)" {
+    let s = State {}
+    let mark = Snapshot { live: .Some("# One"), deleted: .None }.mark()
+    for i in 0..128u64 { s.remember(Version { file: "${i}.md", mark: mark.clone(), current: "seen-${i}" }) }
+    s.remember(Version { file: "0.md", mark: mark.clone(), current: "new" })
+    s.remember(Version { file: "128.md", mark: mark.clone(), current: "last" })
+    assert s.versions.len() == 128 && !s.versions.any(|v| v.file == "1.md")
+    assert s.versions.any(|v| v.file == "0.md" && v.current == "new")
+}
