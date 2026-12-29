@@ -25,6 +25,7 @@ wants to look something up without leaving what she is writing.
 | without marked words | the last words, the list and the chosen row are there again (#398). The words are marked, so the next letter begins anew |
 | a click on a tag, "Find" in Secrets | opens it with these words |
 | Enter, or a click on a result | closes it and opens the result at its line. Alt+Left leads back |
+| the last row, `Look for "paid" in Changes` | looks for the same words in the changes of the projects ([find-in-changes.md](find-in-changes.md)). It is not counted, and Enter takes it by itself only when nothing was found |
 | Esc, or a click beside it | closes it. Below nothing has moved: words, caret, marked words, scrolling and keys |
 | Ctrl+K | nothing. Ctrl+F alone is for the open page |
 
@@ -54,5 +55,5 @@ place* (`go_on`), as before #521: it opens the page again and scrolls to the car
 
 ## Not in it
 
-The words of the chat, changes and diagrams, and more than one line of a page (#95). A tag that is part of a longer one (#362). The last word and the
+The words of the chat and of diagrams, and more than one line of a page (#95). A tag that is part of a longer one (#362). The last word and the
 date behind an old line, and two lines of the same day (#126).
