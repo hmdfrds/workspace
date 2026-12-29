@@ -30,6 +30,7 @@ Nothing is copied before a folder is chosen: the program cannot know which place
 |---|---|---|
 | A page that was damaged yesterday is whole in an older copy. This computer has lost its power, and files were full of zeros afterwards | one file for each day, never written over | "a page that was damaged since is whole in the copy of the day before" |
 | Half a copy never counts as one | written beside its name, on the disk, and only then renamed (`std.sys.Fs.write`). Older ones go after that | "when a copy cannot be written no file has its name, and no older one goes" |
+| A copy that lacks a page never counts as whole, also after a restart | "2026-12-29 is not whole.txt" lies beside it and names what is missing. It is on the disk before the zip. Every ten minutes the program looks whether one of these can be read now; only a copy that lacks less takes the place of the first | "a copy that lacks a page says so after every start, …", "a copy never takes the place of one that has more, …" |
 | It can be brought back without this program | a zip, and a text beside it that says how | "the copy brings everything back into an empty folder, …" |
 | The history is whole, although the program goes on writing | the order below | "the history is whole after …" and "a version that is kept, and a tidying up, …", with the installed git |
 | What nobody thought of is in it too | everything is copied but a short list (`skips` in `pack.blood`) | the third one again: a file that nobody here has heard of |
@@ -75,7 +76,8 @@ This needs no lock and no word between the two workers. The first idea was that 
 | due | *being made*, at the next look (every 20 seconds) |
 | being made | *there*, or *failed* with the reason |
 | failed | *being made*, after ten minutes, or at once with another folder |
+| there, but something could not be read | *being made*, after ten minutes. A file over 64 MB does not count: another try would not bring it |
 | there | *due*, when the page of a new day begins (6:30) |
 
-Nothing of this is on the disk. "Is there a file with the name of today?" is asked anew at every start, so there is no date that a wrong clock could spoil. An answer that belongs to the
+Nothing of this is on the disk but the copy and its note. "Is there a file with the name of today, and no note beside it?" is asked anew at every start, so there is no date that a wrong clock could spoil. An answer that belongs to the
 folder of before is dropped (`State.on`).
