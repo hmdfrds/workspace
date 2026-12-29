@@ -1,99 +1,18 @@
-# Today: the final design
-
-2026-12-25, after 10 rounds and two readings that looked for faults.
-
-Issue #90. "[own run]" was measured for this text, on the opencode data of one computer (11 conversations, 213 helpers), "[earlier]" by somebody before and not repeated, and "[guess]" is a guess. `opencode/…` is the source of opencode 2.6.4.
+# Today
 
 ## 1. The one idea
 
-**Today is your page. You give a line away with one key, and it comes back to you only when it is your move.**
-
-The page takes everything you write and asks nothing. A line you give to the AI is remembered by the program, in your words. The menu shows your sentence again, in every place, when something waits for you. When nothing waits, nothing is there.
-
-Why this is a module of its own: Changes is ordered by project, Tasks by stage, the chat by time. Only here is the order **what you wanted**. No other module knows which commits belong to which sentence of yours.
-
-What it does not claim: that the AI did what you meant. Git knows where commits are, not whether they are right.
+Write on the day. Give a line to the AI with Ctrl+Enter. Keep writing while it works. The words at the end of the line and the rows in **Waiting for you** tell you what came back. The note stays yours.
 
 ## 2. The screen
 
-Menu left (208 points, as now), page in the middle, chat right (336 points, as now). `*` is a yellow dot.
+The newest day comes first. Only the day with the caret takes keys. [The menu](menu.md) can fold to a strip. Open **Waiting for you** to see what needs a decision and expand the quieter rows to check work in progress.
 
-### Empty morning, nothing waits
-
-```
-  Search
-                          Monday 28 December
-  Today                   |Write here
-  Tasks
-  Changes                 Friday 25 December
-  Map                     release notes: mention the export
-  Wiki                    order export fails on an empty list   in develop
-                          [ ] ask about the staging password
-  Tags                    tell Ben about the chart
-  #bug
-  #deploy                 Tuesday 22 December
-                          ...
-  Settings
-```
-
-Until Ctrl+Enter was used once, the hint is "Write here. Ctrl+Enter gives a line to the AI." After that it is "Write here", as now.
-
-### Morning, something waits
-
-```
-  Wiki                    Monday 28 December
-                          |Write here
-  Waiting for you
-  * order export fails    Friday 25 December
-    on an empty list      order export fails on an empty list   not pushed
-    not pushed            login: say why it was refused   asks you
-  * login: say why it     rename the orders route   in develop
-    was refused           show cancelled orders too   pushed
-    asks you              why does the start take 9 seconds?   with the AI
-    1 with the AI, 1 pushed
-
-  Tags
-  #bug
-```
-
-### Middle of a day
-
-```
-  Waiting for you         Monday 28 December
-  * export as CSV too,    call: staging timeout has to go up
-    both repos            export as CSV too, both repos   not pushed
-    not pushed            new timeout in the chart   with the AI
-    1 with the AI         update the wiki page on login   in Tasks
-                          tell Ben about the chart|
-```
-
-### The mouse on a row
-
-```
-  * export as CSV too,
-    both repos
-    not pushed     <- x
-```
-
-`<-` is "Reply", `x` takes the row away. They stand in the line of the word, so they cover nothing.
+A dot marks a row that needs your attention. The words explain why. Moving over a row shows **Reply** and **×**. The rows stay put under the mouse. Take one away and it says “taken away” until the pointer leaves.
 
 ### A row was clicked, and there are commits
 
-Middle: the opened entry of Changes, the one that is there today. Only the heading is new.
-
-```
-  < Changes                    Explain  Check  Show on the map
-  export as CSV too, both repos
-  Commits of the helpers the AI started for this line
-
-  orders-ui        Export button in the order list      not merged
-    (files and lines, "Must read" when there is something:
-     as in Changes today)
-  orders-backend   Export for the order list            not merged
-    ...
-```
-
-At the same moment the chat on the right goes to the AI's answer for this line. So facts stand in the middle, and what the AI says stands on the right.
+[Changes](changes.md) opens in the middle and [chat](agents.md) shows the answer. Reply keeps the same request and puts the caret in the chat field. With only an answer, the page stays in view.
 
 ### A row was clicked, and a file matches a completed edit
 
@@ -101,141 +20,56 @@ The answer opens in chat. Today checks the file again. If it still matches, Chan
 
 If the match went away, the answer stays in sight. If you have started typing or gone elsewhere, you keep your place. Alt+Left takes you back from the edit.
 
-### A row was clicked, and there is only an answer
-
-The page stays. The chat goes to the answer, to the question, or to your own message when nothing came.
-
-```
-  chat:
-    export as CSV too, both repos          (small, grey: which line this is about)
-    Both lists have a button now. An order without an address
-    is left out; tell me if it should not be.
-```
-
-### After "Reply"
-
-```
-  chat, at the bottom:
-    About: export as CSV too, both repos   x
-    [ push it, and port it to release-2|      ]
-```
-
-It holds for one message. After Enter it is gone.
-
-### More rows
-
-Six rows stand there, the one that waits longest first. Then:
-
-```
-    4 more
-    3 with the AI, 2 pushed
-```
-
-A click on "4 more" shows them in place. The tags then get the room that is left. A click on the last line lists the sentences behind it in place, in grey, without a dot, each with its word. A second click folds it.
-
-### Old day
-
-In the same scroll, or reached from Search:
-
-```
-  Tuesday 8 December
-  two replicas are enough
-  two replicas in the chart   in develop
-```
-
-### Without an AI
-
-Ctrl+Enter: behind the line stands "not sent", and the chat says why, as it does today. Nothing is queued. Press again later. When only the connection is lost, words that come from opencode are left out until it is back. Words from git stay.
-
-### Sizes that carry the idea
-
-- **The menu keeps 208 points**, or is folded to a strip of icons ([menu.md](menu.md)). A sentence gets two lines of 160 points, then "…". Drawn at real size: six rows, the grey line and five tags end at 788 of 900 points; "Settings" stands at 868 [own run]. That is why the limit is six.
-- **The word stands 12 points behind the end of the line**, exactly where "in Tasks" stands today (`pkg/editor/editor.blood:209`, `box_words`). No new column.
-- **Your move is bright.** The lead’s reason uses the accent colour. Other information is grey.
-
 ## 3. The words
 
-A line you gave away has exactly one word.
+`pkg/sent/sent.blood` chooses the state. `pkg/sent/line.blood` gives it words.
 
-| Word | Means | From |
-|---|---|---|
-| **asks you** (dot) | a helper of this line needs a yes. Since #150 only where the rules of a company want a person, or where the yes of the program did not arrive | `talk.Question.session` (`pkg/talk/talk.blood:59`) |
-| **needs you** or **put off** (dot) | the lead says why it cannot go on or chose to wait | the numbered answer |
-| **not pushed** (dot) | the AI is through, and commits are only on this computer | git |
-| **2 files not committed** (dot) | two files or their staged copies still match the edits | the completed edits and git |
-| **answered** (dot) | the AI is through and the answer is in the chat | the chat |
-| **no answer** (dot) | the AI is quiet, and nothing came for this line: cut off, failed, forgotten, never begun | the chat |
-| with the AI | the AI works, and is not through with this line | the chat |
-| idle since 15:34 | this line has no answer, active work or known commit after an hour | this line’s own activity |
-| pushed | all of it is on the server, not yet in a main line | git |
-| **conflicts with develop** (dot) | pushed, and the branch no longer fits into the line it was cut from. "Reply" asks the AI to bring it up to date (#132) | git merges the two for a trial, outside of the project (`pkg/git/stuck.blood`) |
-| **taken back** (dot) | it had landed, and a revert took it out of every main line (#132) | "This reverts commit ..." in the line, and its lines are not there (`pkg/git/back.blood`) |
-| in develop | landed; names the main lines that have all of it: "in develop, main" | git |
+| On the line | What Workspace knows |
+|---|---|
+| with the AI | The request is still being worked on. |
+| asks you | A helper needs a decision. Open the actual question, even if a helper of a helper asked. |
+| needs you · … | The lead says what it needs you to do. |
+| put off · … | The lead says why it set this aside. |
+| answered | An answer arrived. Read it to clear the row. |
+| no answer | The conversation went quiet without an answer for this line. |
+| idle since 15:34 | An hour has passed without work on this line. Another line may still be busy. |
+| 2 files not committed | Two files match completed edits. Open the row to check them. |
+| not pushed | At least one commit is still local. |
+| not merged | A project without a server still has work outside its main line. |
+| pushed | The known commits reached the server, with some still outside the main lines. |
+| conflicts with develop | The pushed branch no longer fits. Reply to ask for an update. |
+| taken back | A revert removed work that had landed. |
+| in develop | The work landed. The label names the main lines. |
 
-Two more that are no state: "in Tasks" (a task has these words, as today) and "not sent".
+**In Tasks** opens the task. **Not sent** means you need to send the line again. Neither is an answer.
 
-A project without a server says "not merged" instead of "not pushed". It has landed when it is in the main line on this computer.
-
-**When does a row leave?**
-- "asks you", "not pushed", "no answer": when that is no longer so, or by `x`. Opening changes nothing. The move is still yours.
-- A file count stays while the match holds, even after you read the answer. A tick on the task or taking the line away ends the wait.
-- “answered” leaves when you read it.
-- “needs you” and “put off” stay until a helper resumes, a reply goes through or you take the line away.
-- By `x`: the row and the word go, and the line is plain text again. Under the mouse the row says "taken away" and keeps its place until the mouse leaves the menu, so that a second click does not hit the next one. The commits stay, and Changes shows them as "not merged, on …" (`pkg/changes/list.blood:126`). A "pushed" line has an `x` too, in the list behind the grey line: a branch that nobody will merge must not stay for ever. A line the AI is working on has none; there the chat has "Stop".
-
-**The AI is through with a line** when one of these holds, and no helper of the line runs:
-1. a paragraph of the lead's answer begins with the number of the line, outside a block of code (#98), or
-2. the lead is quiet, it wrote something after your message, and no other message of yours lies between.
-
-While a command that a helper started still runs in the background, only an answer with the number counts. A server can run for ever.
-
-After two quiet looks the program checks one such helper per look. If opencode finds no running command and no activity in the helper or its children, the wait ends. An earlier “Tests started” still leaves the line at “no answer”. If the check fails, the word stays. A helper cut off before it reported holds no line once it is quiet.
-
-A new message with the number, by "Reply", opens the line again: it is "with the AI" until the next such answer.
-
-Why the answer has to say it, and not only the clock:
-- "When the lead is quiet" comes hours late. From the end of a helper to the next quiet moment of the **lead alone** the median is 85 minutes; 158 of 213 waited over 30 minutes [own run]. One reader proposed this as the repair. The number shows that it repairs nothing.
-- "When no helper of the line runs", the proposal of the other reader, comes too early. After a helper the next one on the same matter often follows, a checker for example: 99 times, after 4.6 minutes in the median [own run]. The word would jump to "not pushed" and back.
-- "The AI wrote something after my message" is not enough alone: 51 of 95 messages shared a busy stretch with another one [own run].
-
-So the AI says when it is through, and nothing more. Where the work is, git says.
-
-**A main line** is what the program calls so already: develop, dev, the server's main one, main, master, trunk (`pkg/git/story.blood:96`). The branch an AI cut from is never one. Work that is only for a release branch stays "pushed" until `x`. That is the weaker word, and it is true.
-
-**Conflicts and work that was taken back** (issue #132). git says a branch is merged for ever, also after a revert. So for 30 days after a commit the program still looks whether it was taken back, whenever a branch of the project has moved. When the taking back is itself taken back, or the lines are there again, the line says "in develop" again. Something newer that was made for the line in that project counts more than what was taken back. Both are only as new as the last fetch. Nothing is said when git is older than 2.38, when a project names a program for its merges, and when a server writes a message that names no commit ("Reverts shop#12"). Refused: that the AI merges the main line into waiting branches by itself, for that costs tokens each time and can disturb a review.
-
-Rows come, go and move only while the mouse is not over the menu.
+Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. **×** takes the line out of this list. It leaves the words on the day.
 
 ### A request can outlast its answer
 
-[See the same lines before and after opening them](https://github.com/hmdfrds/workspace-evidence/blob/34ce0ccf36019d6a85a9634f5134ec7a51550dc9/docs/design/trials/136-waiting/results.md).
+The lead starts a paragraph with the number of the line, outside fenced code. When the lead is quiet a reply without a number can count if no other message of yours intervened. An unfinished command needs a numbered answer.
 
-**Needs you** means that the person has to do something. **Put off** means that the lead set the work aside. Both use the same yellow dot. The words of the lead appear in the AI's colour, with the action above a reason of up to six words. The page shows them together. When both lists are open, each gets room for a whole row. In a shorter window the compact menu names the action and Next reaches the other rows. Open the row for the full answer.
-
-Opening or preparing a reply keeps the row. A reply takes the reason away. If sending fails it comes back. A helper taking up the work ends the request. The person can take it away and use Undo. A real question still comes first. A few words from a model cannot grant permission, create a task or prove a commit.
-
-Only a complete answer by the lead, with one explicit number at the start of its own paragraph, can give a reason. It has to follow that line's last message and belong to the current assignment. The fallback for an answer without a number never supplies a reason. Code examples and ambiguous paragraphs stay in the chat. [Ten requests](https://github.com/hmdfrds/workspace-evidence/blob/73c62546af21501ba578e8636488e9d62eb2f6db/docs/design/trials/136-waiting/README.md) tested the wording before the change. [The proposal](https://github.com/hmdfrds/workspace-evidence/blob/73c62546af21501ba578e8636488e9d62eb2f6db/docs/design/trials/136-waiting/proposal.md) compares it with other programs.
+Only an explicit number in a finished answer to the current assignment can supply a reason. **Needs you** and **Put off** show what the lead wrote. They grant no permission. Opening a request keeps it. Replying clears it, and a failed send restores it. New work on the line or a dismissal retires that request.
 
 ### One quiet line
 
-A helper on the first line can wake the lead, so a second line does not immediately ask for attention. An unrelated chat has no say. After an hour without activity on the second line, **idle since 15:34** gives its own last time. It sits with the grey rows, without a dot, even while the lead works elsewhere. When the turn is quiet, the usual two looks can still show **no answer** before the hour.
+The clock starts when the first message gets an ID. A reply, a new assignment and a helper starting or finishing count as activity. Opening the line, changing its label, polling and replaying the chat leave that time alone. Without a recorded activity time, the program cannot say how long the line has been idle.
 
-The first message getting an id, replying, a new assignment and a helper starting or finishing count. An old label alone cannot establish that the line was sent. Opening, rereading and the 20-second checks leave that time alone. An active helper or work left running prevents an idle label. With a helper, the program first checks for its commits. It retries a failed check. A surviving commit, a missing connection or a gap in the chat cannot establish an idle line.
+An active helper, a running command, a missing connection or a gap in the chat prevents a new idle verdict. A line with helpers also needs a current commit check with no surviving commits. A failed check is tried again.
 
-The program saves the time separately from the date of the current label. An older file starts from the latest recorded order, report or change of label. With none of these, the clock begins at the first look.
+The normal quiet checks can show **no answer** before the hour. After two quiet checks, Workspace checks one helper at a time for commands it left running. Both its jobs and its activity, including descendants, must have stopped. A failed check leaves the wait in place. An empty job list proves nothing about success.
 
 ## 4. The page
 
-- One file a day, `Today/2026-12-28.md`, saved while typing, new at 6:30. All as now (`pkg/today/days.blood`).
-- Below today stand the earlier days you wrote on, the newest first. Days without a word are not there. The bar with the arrows and the large weekday go.
-- Only the day with the caret is an editor. The others are drawn as text, and only those in sight. A click saves the first and puts the caret into the other. Selecting, Ctrl+A and undo end at the border of a day. Arrow down at the end of a day goes to the next one. Boxes can be ticked in every day, and the caret stays where it is. "Today" in the menu goes to the page of today, Esc back to the caret. Where one is, is kept as the day at the upper edge of the window, so nothing moves when days above it are read or change. Why: the whole page is broken into rows for every picture, 0.9 ms for 1,000 lines and 8.2 ms for 10,000 (`pkg/editor/sheet.blood:2`), and the editor holds one text (`pkg/editor/editor.blood`, `State`).
-- The program and the AI add nothing to the text.
-- A line shows its word as long as the day and the words are those that were sent. A date is not one of the words, so a line that gets one, or another one, stays the same (#404). A line that was changed in any other way is a new line. The sent words stay the wish. The comparison is the one that finds "in Tasks" today (`pkg/editor/editor.blood:211`).
-- "in Tasks" now stands behind a plain line too, when a task with a page has its words. So the tasks the AI made from your page show at once.
-- A box is a task: it stands in Tasks until it is ticked, here or there ([tasks.md](tasks.md)). "Make a page" behind it, where "Add to Tasks" stood, gives it a page of its own.
-- When the task has several pages, **3 not there yet** opens the parts still missing. Ctrl+Enter opens the same list so you can choose one. A part without a current result from git says **not checked** ([Tasks](tasks.md), #133).
+A day starts at 06:30 local time. `Today/2026-12-28.md` holds one page. Typing schedules a save after a third of a second. A failed save keeps the draft and shows the error.
 
-### A line from here ([#128](https://github.com/hmdfrds/workspace/issues/128))
+Click another day to write there. Selection, Ctrl+A and undo stay within one day. A tick on another day leaves the caret where you were writing. The other days only need drawing while they are in sight.
+
+A line keeps its word while its day and request match. Changing its date or reason to wait keeps the link. Editing the request can break it. The words already sent stay with the answer.
+
+A box is a [task](tasks.md). **Make a page** gives it room for details. For a request with several parts, **3 not there yet** opens the missing ones. Ctrl+Enter offers the parts so you can pick one.
+
+### A line from here
 
 **Ctrl+Shift+N** opens one line over the current place. **Enter** adds it to Today. **Esc** cancels. Both return the keys, selection and scroll to the place below. A second press keeps your words. Finish a drag first. In Agents the terminal keeps the shortcut.
 
@@ -247,182 +81,55 @@ A failed save leaves the field open. If the answer was lost, Enter checks the or
 
 The window lends the keys in `app/front.blood`. `app/quick.blood` keeps the link you saw. `pkg/today/notes.blood` saves through the same path as typing.
 
-### A picture of the result ([#122](https://github.com/hmdfrds/workspace/issues/122))
+### A picture of the result
 
 Open the line, then **See result · taken by the AI** in its answer. The computer opens the local PNG. It shows one checked moment. A change made later needs a fresh picture. When the helper cannot get a safe, checked picture the answer stands on its own.
 
-[Ten requests on Workspace](https://github.com/hmdfrds/workspace-evidence/blob/d2646327254e935fc0c124d1832e3be5d22f0bcc/docs/design/trials/122-result-picture/README.md) gave ten first pictures with the intended state. Saving took 35 ms at the median. The trial chose the views in advance. The person judging an answer needs to see what the helper chose, so the link stays with that answer. The page gets no extra sign.
-
 ## 5. Keys and clicks
 
-| | |
+| Key | What happens |
 |---|---|
-| Enter | next line |
-| Ctrl+Enter | gives the line to the AI, without the marks of a list or a box. Of selected lines the first is the sentence, the rest goes along |
-| Ctrl+Enter on a line that was given | nothing; say more with "Reply" |
-| click on a row, or on a word on the page | opens the answer in chat and the commits or matching edits in the middle |
-| `<-` on a row | the same, and "About: …" stands above the chat field with the caret in it |
-| `x` on a row | takes it away |
-| F6 | from the page to the chat field and back. Both keep the selection and the draft stays unsent |
-| Esc | from a change opened from a line back to the page, from an ordinary change to the list. On Today back to your letter |
-| Alt+Left | back one jump after following a link, opening a search result or going somewhere from the chat |
-| Ctrl+F | searches all days that stand here ([find-in-page.md](find-in-page.md)) |
-| Ctrl+L | puts a box before the line, or takes it away |
-| `[]` then Space at the start of a line | puts an empty box there. Code and pasted text stay as written |
-| Ctrl+V, tags, links | as now |
-| Ctrl+Shift+N | Add a line to Today from here. In Agents the terminal keeps the key. |
-| Ctrl+Shift+F | Search, above the page ([search.md](search.md)) |
+| Enter | Next line |
+| Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. Use Reply on a sent line. |
+| F6 | Switch between the page and the chat field. Both selections and the unsent draft stay. |
+| Esc | Back out of a change in stages. On Today reveal the caret. |
+| Alt+Left | Return from a link or a result with the selection and scroll in place. Skip pages that are gone. |
+| Ctrl+F | [Find in the days](find-in-page.md) |
+| Ctrl+L | Add or remove a box |
+| `[]` then Space | Make an empty box at the start of a line |
+| Ctrl+Shift+N | Write a line from the current place |
+| Ctrl+Shift+F | Open [Search](search.md) above this page |
 
-Ctrl+Enter is "Send" in software people know: "Send: ⌘/Ctrl + Enter" (support.google.com/mail/answer/6594, "Keyboard shortcuts for Gmail"). In the page it is free: Enter ignores Ctrl now (`pkg/editor/editor.blood:288`).
-
-Alt+Left remembers the page, the selection and the scroll. It skips pages that are gone. Search is no place, so there is nothing to go back to: it keeps its words and its chosen row until it is opened again. In its field Alt+Left moves by a word. The menu shows the key when the mouse is over the place it would lead to. A click in the menu leaves no step. Agents keeps both keys for the terminal (#140).
-
-A click never moves the caret into the chat; only "Reply" does, and only for one message. Why: "Same input, different results", and slips happen when "the user is not aware of the currently active mode" (nngroup.com/articles/modes, "Modes in User Interfaces", 14 April 2019).
+A menu click starts a new route. Search keeps its query and chosen result. In its field Alt+Left moves by a word.
 
 ## 6. Where each fact comes from
 
-**The number.** The program counts the lines it sent. It is the only counter, because only lines from the page are wishes. The message to the AI is your words, an empty line, and `(line 47)`. The person sees the number only in the terminal; the chat here shows the sentence in its place. A field that only the program reads does not help: "Stored on the message. The model doesn't see it." (`opencode/protocol/src/groups/session.ts`, `session.prompt`, `metadata`).
+**One window for one folder.** The first window holds `open.lock`. A second start on the same folder brings that window to the front ([window trial](https://github.com/hmdfrds/workspace/pull/542)). Windows releases the handle on exit or a crash (`pkg/desktop/alone.blood`).
 
-If `lines.json` is lost, the program reads back to the start of the chat before giving out a number. An old line can have a higher number than the newest reply. Until then a line says “not sent” and waits for another Ctrl+Enter.
+**Messages.** Workspace gives a line a number. If `lines.json` is lost, Workspace checks the whole chat before giving out another number. Until it can do so, the line says “not sent”. An order begins with the number and identifies the helper. A later order can reuse that helper.
 
-**Which helper works on it.** The lead's order says so. Its short label begins with the number, and opencode keeps the helper's conversation beside it (`opencode/core/src/tool/plugin/subagent.ts:41`, `:165` and `:217`). In the store 243 of 250 orders name that conversation, the other 7 failed [own run]. Read the order, not the title of the helper: 30 orders went to a helper that was there already, under its old title. Ask for exactly these conversations whether they run. The present list ends at 30 (`pkg/opencode/opencode.blood:181`).
+**Commits.** The helper's command, its project and the time in the Git log have to agree (`pkg/git/made.blood`). If several helpers fit or a single commit command could mean two commits, Workspace leaves the uncertain matches out. A new ID after a rebase updates a pending read. A file already open stays where you were reading and says “Written anew”. [Matching trials](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md#6-where-each-fact-comes-from).
 
-When a helper of a helper asks, the order tells which line says “asks you”. The answer goes to the helper that asked. When an order named no line and can mean several, a test it left running keeps them open too.
+**Edits.** On an answered line without a known commit, a completed edit must explain the whole patch. A file name, a write command or an extra change by a formatter is insufficient. A match that could belong to two lines is left out.
 
-**Which edits still wait for a commit** ([#274](https://github.com/hmdfrds/workspace/issues/274)). Count files only on an answered line without a known commit. A question or a request for you comes first.
+Compare the last commit, the index and the file in that checkout. Count each file once. Check again on opening. A new answer, order, connection, folder or dismissal invalidates the result. Patches stay in memory. A restart asks again. A failed check gives no count.
 
-1. Read the result of a completed `edit` during this helper’s order. One replacement has to explain the whole patch, including the counts and the unchanged lines around it. A path, a command, a `write` input or an extra change by a formatter cannot do that. Leave out a change that could belong to two lines.
-2. In that checkout compare the last commit, the index and the file on disk. The whole change between two versions must be the recorded replacement. If only the staged copy matches, a change on disk stays out of view. Count each matching file once.
-3. Look again with the other checks and when you open the line. Forget the result on a new answer, order, connection, folder or dismissal. Patches stay in memory. On restart ask again. A failed check gives no count. An open change stays as you saw it.
+**Saved state.** `lines.json` holds the line number, day, words, messages, orders, commits, activity and state. A damaged file stays untouched. The window makes `open-today.json` separately from the saved lines. Only Today lines in the menu go into this copy. A failed save marks the list unavailable where possible. If only the list fails, Workspace retries it separately.
 
-[Why these three versions matter](https://github.com/hmdfrds/workspace-evidence/blob/33174cd996b2ddb4289b66dc78a16d2400254530/docs/design/trials/274-uncommitted/worktree.md). The [drawing and checks](https://github.com/hmdfrds/workspace-evidence/blob/1b17286731bc0ef05ab1ea25565e91583df1427f/docs/design/trials/274-uncommitted/proposal.md) use a fictional timetable. See `pkg/opencode/edited.blood`, `pkg/sent/edits.blood`, `pkg/git/matching.blood` and `app/line_tests.blood`.
+## 7. What the AI is asked
 
-**Which commits it made.** The clock says so. No plugin, no log of its own.
-1. When a helper of the line is quiet, read its shell commands. The program does this for the tests already (`pkg/opencode/read.blood:142`, `read_runs`; `pkg/opencode/opencode.blood:196`).
-2. Take each command that commits, merges, cherry-picks, rebases or reverts, with its start and end.
-3. In git's own log of the projects (`logs/HEAD`, read already in `pkg/git/since.blood:113`) take the lines of these seconds, when the command, its folder or the folder of the conversation names that project.
-4. When two helpers fit, leave the commit out. If a single `git commit` fits two commits, even in one folder, leave both out. When a helper takes a new order while tests for another line still run, leave out commits that could be for either line.
+`app/assistant.blood` gives the lead the rules. The line number identifies the request within chat. It stays out of files, commits, branch names and pull requests. The number of an issue is a separate thing.
 
-Tried on every commit command in the store [own run]:
-
-| 118 commands | |
-|---|---|
-| found, folder agrees | 80 |
-| found, folder does not agree: a throwaway repository, and rule 3 refuses it | 1 |
-| throwaway repositories, told by words such as "temp" | 16 |
-| only named inside a text | 8 |
-| real commit, but the log was deleted since; with the program running it would be there | 5 |
-| not explained | 8 |
-
-So at worst 8 of 93 are missed. A line then says "answered" where "not pushed" would be right; the answer in the chat is still there. 106 of 107 found commits belonged to one conversation only. Reading the commit from what the command printed fails: 0 of 118, for they all commit quietly [own run].
-
-**Where a commit is.** `git for-each-ref --contains <sha>` for branches here and on the server: 0.06 to 0.08 s each in three clones [own run]. Asked at the start, when the AI is through with a line, when Today opens, and in the look every 20 seconds (`app/window.blood:264`) when the branches of that project have changed. Only for lines that have commits and have not landed. A commit that no branch holds any more does not count, except when it was seen on the server before: then the word stays "pushed" (a squash that removed the branch).
-
-When a rebase writes a commit anew, a change still waiting for its files follows the new commit. Whoever is already reading keeps the file and their place. “Written anew” beside the old commit tells them to open the line again.
-
-**No fetching.** The program promises "It never fetches" (README.md:66), and it stays so. "Pushed" is as old as the last fetch somebody made. That is the weaker word again.
-
-**What is kept.** The history of a line lives in `lines.json` beside `chat.json`. Only Workspace writes this file. It holds the number, day, words, message IDs, orders, helpers, commits and whether the line is finished, opened or taken away. The lead can write in only four folders (`app/assistant.blood`, `ABOUT_LEAD`).
-
-**What is still open** (#138, #568). When you ask, the lead reads `open-today.json` once, even after a summary. It holds the number, day, words and status of each open Today line in the saved menu. Tasks with pages of their own, reminders, sessions, issues and failed tests stay out. Nothing is added to an ordinary message.
-
-Workspace makes this list from the saved lines. It checks the list at startup, every 20 seconds and whenever a tick or a connection changes the menu. It never restores a line from this copy. A failed save marks the list unavailable when the disk allows it. If only the list fails to save, Workspace keeps the history and retries the list.
-
-The count at the end belongs to the same save. A missing or incomplete list, or one too large for one read, gives no answer. Even an empty list describes only the save the lead could read. A later save may have failed.
-
-**One window for one folder** (#97). Two would each write what they know over what the other one knows. So the first window holds `open.lock` in the folder, and a second start brings that window to the front and ends, as VS Code and Obsidian do it. Windows gives the file free when the program ends, also after a crash (`pkg/desktop/alone.blood`). Another folder (`WORKSPACE_FOLDER`) has a window of its own.
-
-**Where the code goes.** A package `pkg/sent` without rights, beside `talk` and `repo`: the lines, the rules of section 3, no disk, no network. `opencode` brings orders, answers and commands; `git` brings commits and where they are; `app/menu.blood` draws the rows; `today` gets the words like the titles of tasks today. "No area knows the program, another area, or the world outside" (`docs/STRUCTURE.md:31`). The entry is opened with `State.open_parts` (`pkg/changes/changes.blood:503`), one part for each commit, as for commits that share an issue.
-
-## 7. What the AI is asked, word for word
-
-New part of `lead.md`:
-
-```
-# Lines from the page
-
-A message that ends with `(line 47)` is a line the person gave you from their page. A later message with the same number is about the same line.
-
-1. The short label (`description`) of every order to a helper for it begins with the number: `47: csv export`. One helper for two lines: `47, 48: csv export`. Do the same when you write again to a helper that is there already.
-2. When the work is done, begin the answer with the number, for example `47: Both lists have an export button now.` As long as a helper works on it, write nothing that begins with the number.
-   If only the person can take the next step, give the line its own paragraph, for example `47: Needs you — Log in to the server`. If you set it aside yourself, use `47: Put off — Waiting for local test results`. Use the actual number and a plain reason in six words at most. One line, no link, code or secret. Neither form replaces a permission request.
-3. Before that answer, hold the commits against the words of the line and of every later message with its number. What is missing is finished first, or it is the first thing you say. Then say what you decided yourself. Three sentences at most.
-4. The number of a line stays in this chat. It is never in a branch name, a commit, a file or a pull request. The number of a ticket is another thing: tell it to the helper, and it stands where the project wants it.
-5. `The page: Tasks/20261224-163012.md` below the line: read that page first, with its pictures. All of it belongs to the wish. A helper cannot see it: tell it what the page says, and the full paths of the pictures.
-6. For a visible change, ask the helper testing it for one picture. Give it the full path to an unused name under `Pictures/` in this workspace. Use only a separate test window with made-up data. Never capture the desktop, private data or secrets. Never upload the picture.
-   Have the helper check the exact checkout, the running build and the state this line asked for before saving a fresh PNG. A branch name alone is not enough. Check again after any change. Look at the picture. Only if it passes those checks, put a link on the next line of the numbered answer, for example `[See result · taken by the AI](Pictures/export-7fa31b2-example.png)`. Otherwise leave it out without comment.
-```
+Only when you ask what remains does the lead read `open-today.json` once, even after a summary. The count at the end must match. A missing, incomplete or oversized list gives no answer. An empty list means only that the save the lead read was empty. A later save may have failed.
 
 **Tasks from a day** ([#42](https://github.com/hmdfrds/workspace/issues/42)). Ask in the chat. The leading AI reads the day and gives the window one exact line per action. A box is already a task. The AI reports what was added, what was there and what it could not add. It starts none of the work.
 
 Today checks the line in the saved page and, if open, in the editor (`pkg/today/source.blood`). A changed, repeated or protected line stops. Examples in fenced code do not count. The window leaves the note, selection and unsaved words alone. The [task page](tasks.md#7-what-the-ai-is-told) keeps the way back.
 
-## 8. The order to build
+## 8. Branches and reversions
 
-**0. Before any code: the trial of section 9.** It needs the text of section 7 and the terminal.
+The program reads local and remote-tracking branches without fetching. “Pushed” is only as recent as the last fetch. On a change of branches it checks whether a pushed branch still fits in its base. The trial merge runs outside the project. An unavailable check gives no conflict label.
 
-**1. First version, useful alone.** On the page as it is now, with its arrows: Ctrl+Enter, the number, the word behind the line, "Waiting for you" with click and `x`, the click opening the entry and the answer. The chat shows the sentence in place of the number.
+For 30 days after a commit, Workspace checks for a revert when the project's branches move. If the work comes back, the label can show it landed again. Newer work on that line in the same project takes precedence. A message that names no commit cannot establish a revert.
 
-**2. "Reply".**
-
-**3. The days in one scroll.** The largest piece, and nothing before it needs it. **Built** (`pkg/today/scroll.blood`).
-
-**4. Later, each only after its own trial:**
-- "conflicts" behind a pushed line. 12 of 57 left branches conflict [earlier]. It needs git 2.38 and writes objects, so into the folder outside the project (`pkg/git/draft.blood`). **Built** (#132), with "taken back".
-- A squash that landed, by the share of lines. The limit of 85 % was "chosen on this same data, not on a fresh set".
-- Reviews and merges of colleagues, when Bitbucket is connected.
-- A task made from a box keeps its number through a change of title. **Built** (#133).
-
-## 9. The test that would prove the idea wrong
-
-**On the first day, without the program.** Put section 7 into `lead.md`. Send ten real lines in the terminal, each ending with `(line 1)` to `(line 10)`, four of them while the AI is still at work. Then read in the store which orders and answers begin with which number.
-- One order or one answer with a **wrong** number: the idea fails, for the program would say something false.
-- More than one line without its number: the tie is too weak. Then try a plugin that refuses an order without a number, and test again.
-
-What speaks for it: 209 of 250 orders had an issue number in the short label [own run]. Those were other rules and other numbers, so it proves the habit, not this case.
-
-**On the first evening with the program.** Compare each word with git and the chat by hand. One false word: that rule goes.
-
-**After one week.** Of all your messages that led to a helper, how many were lines from the page? Under one in five: people give work in the chat, and "Waiting for you" is taken out again. The page stays. (One in five is my choice, not a measurement.) This is the weakest point: people who work with AIs write far more messages than dated notes [earlier].
-
-Count in the same week: how often a row was opened; how many rows stood there at once; how many "answered" rows had been read in the chat already. If most were, "answered" goes to the grey line.
-
-## 10. What the readers found, and what became of it
-
-**Taken, by taking something away:**
-- Opening a row no longer takes the dot away. The rows "older", "17 merged" and "4 no sentence" are gone.
-- Sentences typed in the chat are no wishes. 193 of 250 orders followed one steering message [earlier].
-- "The whole AI is quiet" is gone.
-- "Landed" means a main line, never the branch it was cut from. 23 of 26 open branches of this program lie whole inside another open one [earlier].
-- The first version replaced “idle” with “no answer”. [#136](https://github.com/hmdfrds/workspace/issues/136) distinguishes an hour without work on one line.
-- What landed stands behind your sentence on the page, not in a count.
-- A pushed branch has no dot: at work it waits for a colleague.
-- Gone: your boxes in the menu, the second entry with its own "Must read" and map, the 300 points, the automatic check message, the plugin, git's trace log, the shared file, fetching, the waiting queue after a limit, merging alone, pushing without a yes, the caret that jumps, the manual on the empty page, the false "Must read: new endpoint".
-- "Never from an AI's opinion" is no longer said. The entry says "Commits of the helpers the AI started for this line". One order can name several lines.
-- "Ctrl+Enter again" is gone. A changed line is a new line, unless only its date changed (#404).
-
-**Refused:**
-- *"Opened is settled" must go for every word.* Not for "answered". Reading is the whole move there, and an `x` after each answer would be a second confirming.
-- *The dot depends on the lead being idle, or only on no helper running.* The fault is true, both repairs are not: one is 85 minutes late, the other too early (section 3).
-- *No word in the row, only in a tooltip.* The word decides which row you open first. It fits. Shipped software keeps the reason with the item: GitHub's answers "return a `reason` key" for each notification ("REST API endpoints for notifications", docs.github.com).
-- *Mark commits without a number as "not asked for" in Changes.* Most work starts in the chat and has no number. The mark would be false most of the time.
-- *No counter, use the message id.* The two counters came from chat sentences. They are gone, so one counter is left. A short number is easier to copy than 30 signs [guess].
-- *Fetch one branch, or without moving `origin/*`.* Both still need the network and the person's keys. The weaker word costs nothing.
-- *The page in one scroll belongs to the first version.* It is the largest piece, and the test of the idea does not need it.
-
-## 11. Left out on purpose
-
-- Morning brief, numbers per day, commits of others: Changes has them.
-- Test results, minutes, helpers, "Must read" on the row: the chat and Changes show them.
-- Going on by itself after a limit: a real need, but it concerns the whole chat, not this page.
-- Dates, priorities, "later", percent done, age: deciding and guilt.
-- A key from other programs: not proven on Windows here.
-- A general note or picture from the AI beside a line. Only the short request in section 3 has a place there.
-
-## 12. What is not known
-
-- Nothing of this was built or run. The menu was drawn, the ties were tried on old data only.
-- The clock was tried on projects in Windows. For a project in a Linux, opencode and git run in the same Linux, so they share a clock; not tried.
-- When the person has changed `lead.md`, the program does not renew it (`pkg/opencode/setup.blood:38`), and the new part is missing. The lines then say "no answer" more often. The program has to say so once.
-- “Answered” can still hide an edit the program could not verify. Undo followed by an identical edit counts as a match. The program cannot say who typed it last.
-- The work laptop was not looked at. That colleagues review by pull request there is a guess.
+[Branch measurements](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md#8-the-order-to-build) · [Decisions and observations](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md)
