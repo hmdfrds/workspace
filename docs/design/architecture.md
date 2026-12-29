@@ -29,6 +29,25 @@ Whoever wants something from the program, a person, the leading AI or a terminal
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
+- **A change is asked for first and opened then** (#670). A worker looks for this one commit after the question was put, so it does not matter what the page below has read. Nothing is covered
+  before git has it, and the end is always one of these (`app/reach.blood`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> Looking: ws show Changes/shop/1a2b3c4
+    Looking --> Arriving: git has it, the page is covered
+    Looking --> [*]: 1 there is no such commit
+    Looking --> [*]: 1 somebody writes, so it is offered
+    Looking --> [*]: 3 a project could not be read, or 20 s are over
+    Arriving --> [*]: 0 its files are on the screen
+    Arriving --> [*]: 1 the person went on, or git could not read its files
+    Arriving --> [*]: 3 20 s are over, and it stays on the screen
+```
+
+- "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
+- Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
+- What is shown has two workers of its own, so a project that hangs on the page of the person holds up no call.
+- A place of the map and a page are still looked for in what the window has read (#670, the next steps).
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
 
@@ -66,7 +85,7 @@ It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at o
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
   `open.lock`, the file that the window holds as long as it runs.
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
-- **`show` says only what is so.** When git has no such change, what lay below is back and the answer is 1. When the person went back or something newer was shown, the older question is over and covers nothing.
+- **`show` says only what is so** (above). When the person went on or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
 - What takes long (`about` and `changes` read all projects) has a worker for itself, so nobody at the screen waits for it.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
