@@ -253,6 +253,16 @@ def play(binary,folder,edit,kind):
                 activate(edit)
             focus(edit)
             assert until(lambda: front()==edit and get_focus()==edit)
+            def clear_editor():
+                assert front()==edit and get_focus()==edit
+                checked(set_text(edit,""))
+                assert not content(edit)
+
+            # A preceding set can finish with X in the editor. Check and clear it
+            # before the independent Z control, just as before every shortcut.
+            carried=content(edit).lower()
+            assert carried in ("","x")
+            clear_editor()
             key(editor,0x5a)
             assert until(lambda:content(edit).lower()=="z"),"Editor control failed"
             saved=""
@@ -266,9 +276,8 @@ def play(binary,folder,edit,kind):
             for turn,ms in enumerate(schedule,1):
                 if time.perf_counter()>deadline:
                     raise RuntimeError("Trial exceeded its deadline")
-                assert child.poll() is None and front()==edit and get_focus()==edit and not visible(panel)
-                checked(set_text(edit,""))
-                assert not content(edit)
+                assert child.poll() is None and not visible(panel)
+                clear_editor()
                 key(editor,0x11,0x10,0x87)  # Ctrl+Shift+F24
                 after=time.perf_counter()
                 def opened():
@@ -327,7 +336,7 @@ def play(binary,folder,edit,kind):
                      field="field=true" in state,letter=landed,action=action,back=returned,correct=disk)
                 assert returned and disk,"Check focus or the file"
                 results.append(landed)
-            tell(mode=kind,tries=len(results),saved=saved.count("\n"),
+            tell(mode=kind,tries=len(results),saved=saved.count("\n"),carried=bool(carried),
                  counts={role:results.count(role) for role in ("panel","editor","neither","other","not-sent")})
         finally:
             (folder/"quit").touch()
