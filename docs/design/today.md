@@ -255,12 +255,17 @@ Neither choice grants permission to merge, now or later.
 - A checkout can come first in a folder listing even if it was created last. Git's common directory identifies
   the repository. The helper must use the checkout of this branch. A third checkout in the commit list must
   also appear in [Git's list of worktrees](https://git-scm.com/docs/git-worktree) (checked 29 December 2026).
+- A project in WSL uses Git and a temporary folder in that same Linux. The choice checks the directory's
+  device, inode and birth time. A missing or changed identity makes the work wait. The [WSL trial](https://github.com/hmdfrds/workspace-evidence/blob/1d0aecdea1420d19adba300ab1374135dc2d4dc3/docs/design/trials/134-branch-choice/linux.md)
+  used a local server. For HTTPS the draft accepts `cache`, `libsecret`, `manager` or `manager-core` when
+  Git names it directly in the Linux user's own settings for that address. Other helpers, including commands,
+  leave the work here. A Windows project uses Git Credential Manager.
 - The program compares the branch, checkout, project, parent of every commit and destination again. It sends
   a single commit id to one named branch on the chosen HTTPS server. No force, tag, follow-up push or automatic retry.
   The server may keep the commits even if it refuses the branch. Only choose a server that may receive the work.
   The helper gets no new right. What a separate shell can do is [#135](https://github.com/hmdfrds/workspace/issues/135).
 - A fresh reading of the server decides “pushed”. A refusal keeps the dot. A lost reply without a fresh reading
-  says “check the server”. The same commit at another branch tip is red, with the branch name. It says nothing
+  says “check the server”. A later conflict or reversion takes precedence over “pushed”. The same commit at another branch tip is red, with the branch name. It says nothing
   about who sent it. A later answer or new commits invalidate the old notice. Once a fetch has shown a
   commit on the server, seeing it only here again also clears the old result.
 

@@ -8,17 +8,29 @@ const ONE_SERVER: str = "This needs one HTTPS address on GitHub, the same for re
 /// Never use the shortened project name as an address, nor ask a second
 /// checkout which branch the person was looking at in Settings.
 pub fn inspect(env: Vec<str>, folder: str, p: repo.Project) -> (Option<repo.Target>, str) needs { std.sys.Fs, std.sys.Process } {
-    let id = identity(p.path, p.store) ?? return (.None, CHECK)
+    let id = identity(env, p.path, p.store) ?? return (.None, CHECK)
     let branch = branch_at(env, p.store) ?? return (.None, CHECK)
     let server = server_at(env, p.store) ?? return (.None, ONE_SERVER)
     (.Some(repo.Target { folder: folder.clone(), path: p.path.clone(), store: p.store.clone(), identity: id, server, base: branch }), "")
 }
 
-fn identity(path: str, store: str) -> Option<str> needs { std.sys.Fs } {
-    if path == "" || store == "" { return .None }
+/// Windows file IDs are unavailable on WSL shares. Ask the Linux holding
+/// the directory for its device, inode and birth time (GNU stat). A missing
+/// identity, link, or a different checkout cannot use a saved choice.
+fn identity(env: Vec<str>, path: str, store: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if path == "" || store == "" || (std.sys.Fs.exists("${store}/shallow") ?? true) { return .None }
+    if wsl.place_of(store) is .Some(p) {
+        let .Some(root) = wsl.place_of(path) else { return .None }
+        if p.distro != root.distro || p.path != "${root.path}/.git" { return .None }
+        let cmd = wsl.command(p.distro, "/usr/bin/env", ["LC_ALL=C", "/usr/bin/stat", "--format=%d %i %.9W %F", "--", p.path.clone()], .Some(outside(env)))
+        let id = read_one(cmd) ?? return .None
+        let parts = [v.clone() for v in id.split(" ")]
+        if parts.len() != 4 || parts[1] == "0" || parts[2] == "0" || parts[2].starts_with("0.") || parts[3] != "directory" { return .None }
+        return .Some("linux ${id}")
+    }
     try {
         let id = std.sys.Fs.stat(store)?.file_id() ?? return .None
-        if std.sys.Fs.stat("${path}/.git")?.file_id() != .Some(id) || std.sys.Fs.exists("${store}/shallow")? { return .None }
+        if std.sys.Fs.stat("${path}/.git")?.file_id() != .Some(id) { return .None }
         .Some("${id.dev} ${id.low} ${id.high}")
     } catch { std.sys.IoError { .. } => .None }
 }
@@ -68,25 +80,4 @@ fn server_at(env: Vec<str>, store: str) -> Option<str> needs { std.sys.Process }
     if local_git(env, store, ["remote", "get-url", "--all", "origin"]) != .Some(server.clone()) { return .None }
     if local_git(env, store, ["remote", "get-url", "--all", "--push", "origin"]) != .Some(server.clone()) { return .None }
     .Some(server)
-}
-
-/// None of the ambient git overrides. The program knows the location of the
-/// actual repository. On the wire even the repository's config is left out.
-fn command(env: Vec<str>, store: str) -> std.sys.Command {
-    let own = [e.clone() for e in env if !std.text.ascii_lower_str(e).starts_with("git_") && !std.text.ascii_lower_str(e).starts_with("gcm_") && !std.text.ascii_lower_str(e).starts_with("lc_all=")]
-    for e in ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=0", "LC_ALL=C"] { own.push(e.clone()) }
-    let cmd = std.sys.command("git")
-    cmd.env = .Some(own)
-    for a in ["--git-dir=${store}", "--no-pager", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "maintenance.auto=false"] { std.sys.arg(mut cmd, a) }
-    std.sys.timeout(mut cmd, 30_000_000_000)
-    cmd
-}
-
-fn local_git(env: Vec<str>, store: str, args: [str]) -> Option<str> needs { std.sys.Process } {
-    let cmd = command(env, store)
-    for a in args { std.sys.arg(mut cmd, a) }
-    let out = try { std.sys.run_bytes(cmd, 1_048_576)? } catch { std.sys.IoError { .. } => return .None }
-    if !(out.status is .Code(0)) || out.truncated || out.stderr.len() > 0 { return .None }
-    let text = std.text.from_utf8_lossy(out.stdout)
-    .Some(if text.ends_with("\n") { text[0..text.len - 1].clone() } else { text })
 }

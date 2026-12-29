@@ -1,0 +1,123 @@
+/// The project, helper and server in this trial live in a throwaway Linux.
+/// A GitHub address is only an input to inspect. Only a local path is pushed.
+namespace publish
+
+test "the project chooses its Git and only Git receives its options (#134)" {
+    let env: Vec<str> = ["PATH=outside", "Git_Config_Count=1", "gcm_interactive=1", "WSLENV=GIT_CONFIG_COUNT", "SSH_ASKPASS=ask"]
+    for store in ["//wsl.localhost/box/home/shop with words/.git", "//wsl$$/box/home/shop with words/.git"] {
+        let cmd = command(env, store)
+        assert cmd.program == "wsl.exe"
+        assert cmd.args[0] == "-d" && cmd.args[1] == "box" && cmd.args[2] == "--exec"
+        assert cmd.args.contains("--git-dir=/home/shop with words/.git") && !cmd.args.contains("--git-dir=${store}")
+        assert cmd.args.contains("GIT_TERMINAL_PROMPT=0") && cmd.args.contains("GIT_CONFIG_GLOBAL=/dev/null")
+        assert cmd.args.contains("GIT_CONFIG_NOSYSTEM=1") && cmd.args.contains("GIT_NO_LAZY_FETCH=1")
+        assert cmd.args.contains("core.hooksPath=/dev/null") && !cmd.args.contains("credential.helper=manager")
+        let .Some(outer) = cmd.env else { assert false; return }
+        assert outer.len() == 1 && outer[0] == "PATH=outside"
+    }
+    let win = command(env, "C:/shop/.git")
+    assert win.program == "git" && win.args.contains("--git-dir=C:/shop/.git")
+    let .Some(own) = win.env else { assert false; return }
+    assert own.contains("GIT_CONFIG_GLOBAL=/dev/null") && own.contains("GCM_INTERACTIVE=0") && !own.contains("Git_Config_Count=1")
+}
+
+test "the server client stays in the system that holds the objects (#134)" {
+    let store = "//wsl.localhost/box/home/my shop/.git"
+    let .Some((room, objects)) = client_paths("C:/temp", store) else { assert false; return }
+    assert room == "//wsl.localhost/box/tmp" && objects == "/home/my shop/.git/objects"
+    assert client_paths("C:/temp", "${store}:/elsewhere") is .None
+    assert client_paths("C:/temp", "C:/shop;D:/other") is .None
+    assert client_paths(room, "C:/shop") is .None
+    let c = Client { env: ["GIT_ALTERNATE_OBJECT_DIRECTORIES=wrong"], store: "${room}/client", objects, url: "https://github.com/example/parcels", helper: "libsecret" }
+    let cmd = c.transport()
+    assert cmd.program == "wsl.exe" && cmd.args[1] == "box" && cmd.cwd == ""
+    assert cmd.args.contains("GIT_ALLOW_PROTOCOL=https") && cmd.args.contains("GIT_ALTERNATE_OBJECT_DIRECTORIES=/home/my shop/.git/objects")
+    assert cmd.args.contains("credential.helper=libsecret") && !cmd.args.contains("credential.helper=manager")
+    let local = Client { url: "/tmp/server", helper: "", ..c }.transport()
+    assert local.args.contains("GIT_ALLOW_PROTOCOL=file") && !local.args.any(|a| a.starts_with("credential.helper="))
+    for h in ["cache", "manager", "libsecret"] { assert named_helper(h) == .Some(h.clone()) }
+    for h in ["", "store", "!a command", "/tmp/other", "cache\nmanager", "manager --option"] { assert named_helper(h) is .None }
+}
+
+priv const SHOP: str = "set -eu
+cd \"$$1\"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file
+git init -qb main 'my shop'
+git init -q --bare -b main 'my server'
+cd 'my shop'
+git config user.name Example
+git config user.email example.invalid
+git commit -qm Start --allow-empty
+git remote add origin https://github.com/example/parcels
+git push -q '../my server' main:refs/heads/main
+git worktree add -q -b 14-elsewhere '../another tree'
+git rev-parse HEAD"
+
+priv const TASK: str = "set -eu
+cd \"$$1/my shop\"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file
+git worktree add -q -b 23-weight '../count them'
+cd '../count them'
+echo one > parcels
+git add parcels
+git commit -qm Count
+git rev-parse HEAD"
+
+test "linux: a helper in another checkout sends just its branch to a local server (#134)" {
+    provide { std.sys.Host } {
+        let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
+        if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
+        let tmp = wsl.Place { distro: linux.clone(), path: "/tmp" }.outside()
+        let d = std.test.TempDir.new_in(tmp, "shop")?
+        defer std.test.TempDir.close_quiet(move d)
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let folder = d.path().replace("\\", "/")
+        let .Some(root) = wsl.place_of(folder) else { assert false; return }
+        assert root.distro == linux && root.path.starts_with("/tmp/")
+        let base = wsl.answer(linux, "sh", ["-c", SHOP, "sh", root.path.clone()]) ?? ""
+        assert oid(base)
+        let env = ["${std.text.from_utf8_lossy(e.key.view_of())}=${std.text.from_utf8_lossy(e.value.view_of())}" for e in std.sys.Env.vars_bytes()]
+        let path = "${folder}/my shop"
+        let p = repo.Project { path: path.clone(), store: "${path}/.git", dir: "${path}/.git", name: "my shop", branch: "main" }
+        assert identity(env, p.path, p.store) is .Some(_)
+        assert branch_at(env, p.store) == .Some("main")
+        let .Some(target) = inspect(env, folder, p).0 else { assert false; return }
+        // A user can have a helper for just this server. Replace the user's
+        // config in this process with a fixture. No helper is ever invoked.
+        let query = login_query(env, linux, target.server)
+        assert query.args.contains("--global") && query.args.contains("--no-includes")
+        let .Some(i) = query.args.find_index(|a| a == "LC_ALL=C") else { assert false; return }
+        query.args[i] = "GIT_CONFIG_GLOBAL=${root.path}/client.gitconfig"
+        let file = "${folder}/client.gitconfig"
+        std.sys.Fs.write(file, std.bytes.of_str("[credential]\n\thelper = manager\n[credential \"https://github.com\"]\n\thelper = cache\n"))?
+        assert read_one(query) == .Some("cache")
+        std.sys.Fs.write(file, std.bytes.of_str("[credential]\n\thelper = !other command\n"))?
+        assert named_helper(read_one(query) ?? "") is .None
+        let .Some(s) = start(env, repo.FinishAt { target, how: .Push }) else { assert false; return }
+        assert s.base == base
+        let sha = wsl.answer(linux, "sh", ["-c", TASK, "sh", root.path.clone()]) ?? ""
+        assert oid(sha) && sha != base
+        let done = repo.Finished {
+            number: 1, message: "m", answer: "a", helper: "h", linux: linux.clone()
+            project: "${folder}/another tree", store: p.store.clone(), folder: "${root.path}/count them"
+            tip: repo.BranchTip { branch: "23-weight", sha: sha.clone() }, commits: [sha.clone()]
+        }
+        assert !still_own(env, s, repo.Finished { linux: "elsewhere", ..done.clone() })
+        assert !still_own(env, s, repo.Finished { project: "//wsl.localhost/elsewhere${root.path}/another tree", ..done.clone() })
+        assert still_own(env, s, done)
+        assert still_own(env, s, repo.Finished { linux: "", folder: "${folder}/count them", ..done.clone() })
+        assert !still_own(env, s, repo.Finished { linux: "", folder: "//wsl.localhost/elsewhere${root.path}/count them", ..done.clone() })
+        let server = "${root.path}/my server"
+        let sent = deliver(env, room.path(), s, done, server, || true)
+        assert sent.outcome == repo.OnServer.Pushed
+        let refs = wsl.answer(linux, "git", ["-C", server.clone(), "show-ref", "--heads"]) ?? ""
+        assert refs == "${sha} refs/heads/23-weight\n${base} refs/heads/main"
+        // Reusing the same path and even the same config must not reuse permission.
+        let changed = wsl.answer(linux, "sh", ["-c", "set -eu; cd \"$$1/my shop\"; mv .git old; cp -a old .git; echo replaced", "sh", root.path.clone()]) ?? ""
+        assert changed == "replaced"
+        let .Some(again) = inspect(env, folder, p).0 else { assert false; return }
+        assert again.identity != s.choice.target.identity
+        assert start(env, s.choice) is .None
+    }
+}
