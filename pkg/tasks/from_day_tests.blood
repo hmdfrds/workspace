@@ -22,19 +22,19 @@ test "a saved line outlives a late read, a new heading, a tick, a deletion and a
         std.sys.Fs.write(path, std.bytes.of_str(renamed))?
         let again = FromDay.Here { file: file.clone(), added: false }
         assert s.from_day(FIRST_DAY, TRAYS) == again && s.tasks[0].words() == "Trays and cups"
-        assert s.act(.Tick, address) is .Done { .. }
+        assert s.latest(.Tick, address) is .Done { .. }
         let ended = std.sys.Fs.read(path)?
         let next = on_folder(dir.path())
         let _ = next.told(false)
         assert next.from_day(FIRST_DAY, TRAYS) == again && next.acts.len() == 0
         assert std.sys.Fs.read(path)? == ended
-        assert next.act(.Delete, address) is .Done { .. }
+        assert next.latest(.Delete, address) is .Done { .. }
         let last = on_folder(dir.path())
         assert last.from_day(FIRST_DAY, TRAYS) is .No { why } && why.contains("deleted")
         assert last.tasks.len() == 0 && last.acts.len() == 0 && !std.sys.Fs.exists(path)?
         assert std.sys.Fs.read("${dir.path()}/Tasks/Deleted/${file}")? == ended
         assert last.from_day("2027-01-05", TRAYS) is .Here { file: other, added: true } && other != file
-        assert last.act(.Undo, address) is .Done { .. }
+        assert last.latest(.Undo, address) is .Done { .. }
         assert last.from_day(FIRST_DAY, TRAYS) == again && last.tasks.len() == 2
     }
 }
@@ -76,7 +76,7 @@ test "before and after every step of making a task a lost answer leaves one page
                 let result = next.from_day(FIRST_DAY, TRAYS)
                 assert result is .Here { added, .. } && added == (had == 0)
                 assert files.changed("/w/Tasks", []).read.len() == 1 && next.tasks.len() == 1
-                assert next.tasks[0].source() is .Some(link) && link.day == FIRST_DAY && link.words == TRAYS
+                assert next.tasks[0].source() is .Valid(link) && link.day == FIRST_DAY && link.words == TRAYS
                 if !hit { break }
                 steps += 1
                 at += 1
@@ -100,5 +100,74 @@ test "a damaged source on a task is a reason to wait, even among deleted pages (
             assert s.acts.len() == 0 && std.sys.Fs.read_text(path)? == raw
             std.sys.Fs.remove(path)?
         }
+    }
+}
+
+test "a matching title can place a box but cannot prove a daily task was made (#668)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let folder = "${dir.path()}/Tasks"
+        std.sys.Fs.make_dir_all(folder)?
+        let first = "20270105-120000.md"
+        let raw = "---\ndone: yes\n---\n# ${TRAYS}\n"
+        for file in [first.clone(), "20270106-120000.md"] {
+            let path = "${folder}/${file}"
+            std.sys.Fs.write(path, std.bytes.of_str(raw))?
+            let reply = s.from_day(FIRST_DAY, TRAYS)
+            assert reply is .No { why } && why.contains("same title") && why.contains("no link")
+            assert s.from_day(FIRST_DAY, TRAYS) == reply && s.acts.len() == 0
+            assert s.page_for(FIRST_DAY, TRAYS) == .Some(first.clone())
+            assert std.sys.Fs.read_text(path)? == raw
+        }
+        // Both pages predate this new wish. A retry must find its own link.
+        let later = s.from_day("2027-01-07", TRAYS)
+        assert later is .Here { added: true, .. }
+        assert s.from_day("2027-01-07", TRAYS) is .Here { added: false, .. }
+        assert s.acts.len() == 1 && s.tasks.len() == 3
+    }
+}
+
+test "a title cannot hide a renamed source, a deletion or a damaged link (#668)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let folder = "${dir.path()}/Tasks"
+        std.sys.Fs.make_dir_all("${folder}/Deleted")?
+        let file = "20270104-120000.md"
+        let other = "${folder}/20270105-120000.md"
+        let name = "# ${TRAYS}\n"
+        std.sys.Fs.write(other, std.bytes.of_str(name))?
+        let source = Source { id: "20270104-120000", day: FIRST_DAY.clone(), words: TRAYS.clone() }
+        let head = "from: ${std.json.encode(source)}"
+        let raw = "---\ndone: yes\n${head}\n---\n# Cups and trays\n"
+        let path = "${folder}/${file}"
+        std.sys.Fs.write(path, std.bytes.of_str(raw))?
+        assert s.from_day(FIRST_DAY, TRAYS) == FromDay.Here { file: file.clone(), added: false }
+        std.sys.Fs.remove(path)?
+        let gone = "${folder}/Deleted/${file}"
+        std.sys.Fs.write(gone, std.bytes.of_str(raw))?
+        let deleted = s.from_day(FIRST_DAY, TRAYS)
+        assert deleted is .No { why } && why.contains("deleted") && why.contains(file)
+        assert s.from_day(FIRST_DAY, TRAYS) == deleted && std.sys.Fs.read_text(gone)? == raw
+        std.sys.Fs.remove(gone)?
+        for broken in ["from: {", "from: broken", "${head}\nfrom:"] {
+            let damaged = raw.replace(head, broken)
+            std.sys.Fs.write(path, std.bytes.of_str(damaged))?
+            let result = s.from_day(FIRST_DAY, TRAYS)
+            assert result is .No { why } && why.contains("source") && why.contains(file)
+            assert s.from_day(FIRST_DAY, TRAYS) == result && std.sys.Fs.read_text(path)? == damaged
+        }
+        assert std.sys.Fs.read_text(other)? == name && s.acts.len() == 0 && s.tasks.len() == 2
+
+        // An unlinked page must not take over when two different requests claim this line.
+        let second = "${folder}/20270104-120001.md"
+        std.sys.Fs.write(path, std.bytes.of_str(raw))?
+        std.sys.Fs.write(second, std.bytes.of_str(raw.replace("120000", "120001")))?
+        let conflict = s.from_day(FIRST_DAY, TRAYS)
+        assert conflict is .No { why } && why.contains("Two requests")
+        assert s.from_day(FIRST_DAY, TRAYS) == conflict && s.acts.len() == 0
     }
 }
