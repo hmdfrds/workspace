@@ -36,6 +36,10 @@ private delegate bool Visit(IntPtr window, IntPtr data);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint code, IntPtr w, IntPtr l);
 
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+[DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
+
 public static IntPtr Find(uint process) {
     const int GWL_STYLE = -16, WS_MAXIMIZEBOX = 0x10000;
     IntPtr found = IntPtr.Zero;
@@ -78,6 +82,14 @@ try {
     $to = Measure-Family $window.Id
     $second = Get-ProgramWindow $window 'second'
     if ($second -ne $first) { throw 'The program window changed by the second sample' }
+    # Draft only, after both readings. No key, mouse or focus change (#127).
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $front = [Workspace.Screen]::GetForegroundWindow() -eq $second
+        $inputDesk = [Workspace.Screen]::OpenInputDesktop(0, $false, 1)
+        $access = $inputDesk -ne [IntPtr]::Zero
+        if ($access) { $null = [Workspace.Screen]::CloseDesktop($inputDesk) }
+        Write-Output "Window trial same=$($first -eq $second) input=$access foreground=$front"
+    }
     # Maximise the measured window and close it (SW_MAXIMIZE, WM_CLOSE).
     $null = [Workspace.Screen]::ShowWindow($second, 3)
     Start-Sleep 1
