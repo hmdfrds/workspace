@@ -1,0 +1,112 @@
+/// Finds what landed in the wrong order: a page in its main line that asks for an endpoint which only a branch of the server has, and a branch of this computer
+/// that begins to ask for one that the main line of the server stopped to answer (issue #191; `changes.md`, section 4). In a public pair of a UI and
+/// its server the page was first by a day or more in 61 pieces of work since 2023, and in 55 of them a branch had the endpoint already
+/// (`docs/design/trials/not-there-yet` in workspace-evidence).
+///
+/// Only commits are read. What counts as answered and as asked is decided in callers.blood; so in doubt nothing is said, and an address that no branch has says nothing
+/// either, for something else may answer it. It goes from the branches, because most of them bring no endpoint and then nothing else is read.
+/// Slow, so it runs in a worker. Tests: ahead_tests.blood.
+namespace calls
+
+pub fn ahead(job: repo.Ahead, env: Vec<str>) -> Vec<repo.Wait> needs { std.sys.Process } {
+    let all: Vec<repo.Wait> = []
+    let mains: Vec<Option<Source>> = []
+    for _ in job.all { mains.push(.None) }
+    for s in 0..job.all.len() {
+        // What git does not give for one branch hides no other one.
+        for tip in job.all[s].tips { try { not_there_yet(job, env, s, tip, mut mains, mut all)? } catch { repo.Error { .. } => {} } }
+        try { not_there_any_more(job, env, s, mut mains, mut all)? } catch { repo.Error { .. } => {} }
+    }
+    all
+}
+
+/// What the branch `tip` of the project `s` brings, and some main line asks for already.
+priv fn not_there_yet(job: repo.Ahead, env: Vec<str>, s: u64, tip: repo.Unlanded, mut mains: Vec<Option<Source>>, mut all: Vec<repo.Wait>) needs { std.sys.Process } fails { repo.Error } {
+    let own = job.all[s]
+    let path = own.project.path.clone()
+    let base = fork(env, path, own.main, tip.sha)?
+    if base == tip.sha || !brings_mapping(env, path, base, tip.sha)? { return }
+    // What the branch has and its beginning had not: not what the main line took away since.
+    let (coming, _) = gone_between(env, path, tip.sha, base, touched_between(env, path, base, tip.sha)?)?
+    if coming.len() == 0 { return }
+    let sources = sources_for(job, env, s, words_in(coming), mut mains)?
+    for c in still_asked(sources, path, coming) {
+        let x = job.all.find_index(|o| o.project.name == c.project) ?? continue
+        for address in c.addresses {
+            let a = coming.find_index(|g| g.said() == address) ?? continue
+            let sha = asked_since(env, job.all[x].project.path, job.all[x].main, c.file, coming[a])?
+            put_wait(mut all, job.all[x].project.path, sha, own.project.name, tip.name, c, address)
+        }
+    }
+}
+
+/// What the main line of the project `s` took away in the last days, and a branch of this computer asks for since it exists. What it asked for before is
+/// mended on its main line or red there (broken.blood), and a merge keeps that.
+priv fn not_there_any_more(job: repo.Ahead, env: Vec<str>, s: u64, mut mains: Vec<Option<Source>>, mut all: Vec<repo.Wait>) needs { std.sys.Process } fails { repo.Error } {
+    let own = job.all[s]
+    let path = own.project.path.clone()
+    if own.was == "" || own.was == own.main || !job.all.any(|o| o.tips.any(|t| t.here)) { return }
+    let (gone, _) = gone_between(env, path, own.was, own.main, touched_between(env, path, own.was, own.main)?)?
+    if gone.len() == 0 { return }
+    let words = words_in(gone)
+    for x in 0..job.all.len() {
+        if x == s { continue }
+        let other = job.all[x]
+        for tip in other.tips {
+            if !tip.here { continue }
+            let base = fork(env, other.project.path, other.main, tip.sha)?
+            if base == tip.sha { continue }
+            let sources = sources_for(job, env, s, words, mut mains)?
+            sources[x] = source_at(env, other.project, base, words)?
+            let before: Vec<str> = []
+            for c in still_asked(sources, path, gone) { if c.project == other.project.name { for a in c.addresses { before.push(a.clone()) } } }
+            sources[x] = source_at(env, other.project, tip.sha, words)?
+            for c in still_asked(sources, path, gone) {
+                if c.project != other.project.name { continue }
+                for a in c.addresses { if !before.contains(a) { put_wait(mut all, other.project.path, tip.sha, own.project.name, "", c, a) } }
+            }
+        }
+    }
+}
+
+/// Of two branches that have the same endpoint the first one is named.
+priv fn put_wait(mut all: Vec<repo.Wait>, path: str, sha: str, server: str, branch: str, c: repo.Caller, address: str) {
+    if all.any(|w| w.path == path && w.sha == sha && w.server == server && w.branch != branch && w.callers.any(|x| x.file == c.file && x.addresses.contains(address))) { return }
+    let at = all.find_index(|w| w.path == path && w.sha == sha && w.server == server && w.branch == branch) ?? all.len()
+    if at == all.len() { all.push(repo.Wait { path: path.clone(), sha: sha.clone(), server: server.clone(), branch: branch.clone(), callers: [] }) }
+    let own = all[at].callers.find_index(|x| x.file == c.file) ?? all[at].callers.len()
+    if own == all[at].callers.len() { all[at].callers.push(repo.Caller { project: c.project.clone(), file: c.file.clone() }) }
+    if !all[at].callers[own].addresses.contains(address) { all[at].callers[own].addresses.push(address.clone()) }
+}
+
+/// Every project as its main line has it. One is read once, and only when it is the server or has one of the words.
+priv fn sources_for(job: repo.Ahead, env: Vec<str>, s: u64, words: Vec<str>, mut mains: Vec<Option<Source>>) -> Vec<Source> needs { std.sys.Process } fails { repo.Error } {
+    let all: Vec<Source> = []
+    for x in 0..job.all.len() {
+        let o = job.all[x]
+        if mains[x] is .None && (x == s || is_named_in(env, o.project.path, o.main, words)?) { mains[x] = .Some(source_at(env, o.project, o.main, [])?) }
+        all.push(match mains[x] { .Some(known) => known.clone(), .None => Source { project: o.project.clone() } })
+    }
+    all
+}
+
+priv fn fork(env: Vec<str>, path: str, main: str, tip: str) -> str needs { std.sys.Process } fails { repo.Error } { git.run(env, path, ["merge-base", main.clone(), tip.clone()], 0)?.0.trim().clone() }
+
+/// Whether a line with a mapping of Spring came or went. It takes git a few hundredths of a second, and reading a project one to three seconds.
+priv fn brings_mapping(env: Vec<str>, path: str, base: str, sha: str) -> bool needs { std.sys.Process } fails { repo.Error } {
+    git.run(env, path, ["diff", "--name-only", "--no-renames", "-G@(Request|Get|Post|Put|Delete|Patch)Mapping", base.clone(), sha.clone(), "--"], 0)?.0.split("\n").any(|f| f.ends_with(".java"))
+}
+
+/// The change on the main line since which the file asks for it: the last one that put its two last known words there, or the last word when the front
+/// stands elsewhere (`git help log`, "-S"); else the last one that touched the file.
+priv fn asked_since(env: Vec<str>, path: str, main: str, file: str, a: Address) -> str needs { std.sys.Process } fails { repo.Error } {
+    let n = a.words.len()
+    while n > 0 && a.words[n - 1] == "*" { n -= 1 }
+    let tries: Vec<str> = if n > 1 && a.words[n - 2] != "*" { ["-S${a.words[n - 2]}/${a.words[n - 1]}", "-S${known_word(a)}"] } else { ["-S${known_word(a)}"] }
+    tries.push("--no-renames")
+    for t in tries {
+        let found = git.run(env, path, ["log", "-1", "-s", "--first-parent", "--diff-merges=first-parent", "--no-renames", t.clone(), "--format=%H", main.clone(), "--", file.clone()], 0)?.0.trim().clone()
+        if found != "" { return found }
+    }
+    main.clone()
+}
