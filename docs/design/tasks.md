@@ -12,7 +12,13 @@ The title field comes first. Filter the cards by tag. Open **Done** for finished
 
 Cards run left to right. Those you can work on come first, then those with a reason to wait. Each group starts with undated tasks, newest day first. On the same day, pages precede boxes. Boxes follow their order on the day. Future tasks follow, nearest date first.
 
-`pkg/tasks/board.blood` fits up to four cards across, allowing 264 points per card. A title takes up to three lines. The title and hint share four. A picture takes up to 150 points. A reason replaces the hint and the card grows to fit it. A task page has **Give to the AI**, **Done** and a bin above the text.
+`pkg/tasks/board.blood` fits up to four cards across, allowing 264 points per card. A title takes up to three lines. The title and hint share four. A picture takes up to 150 points. A reason replaces the hint and the card grows to fit it. A task page has **History**, **Give to the AI**, **Done** and a bin above the text. If the labels would wrap, the actions move together to a second row.
+
+### Earlier words
+
+Open **History** on a task page, choose an older version and press **Put words back**. Ctrl+Z undoes that one edit. The title, text, date and any `@blocked(reason)` come back together. The tick, the link to the day and other header lines stay as they are.
+
+[History](wiki-history.md) records the edit as yours. The page must still be open and unchanged since History opened. Tasks checks the saved version again and confirms the write before changing the editor (`pkg/tasks/version.blood` and `text.blood`, #699).
 
 ### While Tasks reads
 
@@ -113,6 +119,10 @@ Days and tasks share `Pictures/`. A card can show the first picture on its page.
 ## 7. What the AI is told
 
 Only you ask for work. Creating a task leaves the work itself for later. Sending a box gives its words. A page goes with its address so that a new title keeps the same conversation.
+
+**Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
+
+Workspace saves the line number and the message ID together before [asking the chat to send](../../app/giving.blood). If that save fails, nothing goes out. A reply that could not be saved leaves the earlier answer in place. The copy of open lines for the AI can be made again. Its failure alone does not stop the request.
 
 **Make tasks from Today.** The leading AI picks the actions. Its `from_day` tool sends the address and one exact line to the [open window](architecture.md#the-door). The task has the line's words as its title. Its `from:` holds the day, the words the line is known by, and the page ID. A click on “From 4 January” goes to that line. Alt+Left comes back. If the line has changed or occurs twice, Today says so.
 

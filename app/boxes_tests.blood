@@ -1,15 +1,18 @@
 /// A box on a day, Tasks and the menu are one thing seen from three sides. The disk is real, the AI is played.
 namespace workspace
 
-/// The window on these files, with the page of this day on the screen: `text`.
-fn on_day(dir: str, text: str, files: Vec<(str, str)>) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
-    let now = today.day_at(std.sys.Clock.wall())?
+/// Open a day with these words. Fix its date when a task is matched by its day and title.
+fn on_day(dir: str, text: str, files: Vec<(str, str)>, date: Option<std.time.Date> = .None) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let now = match date { .Some(day) => day, .None => today.day_at(std.sys.Clock.wall())? }
     let all = files.clone()
     all.push(("Today/${std.time.format_date(now)}.md", text.clone()))
     let d = on_disk(dir, all)?
+    // Finish the clock change before opening the example day. It can be the starting day.
     d.send(.Minute)
     done(mut d)
+    if date is .Some(day) { d.send(.Today(.Open { day })); done(mut d) }
     d.send(.Today(.Here))
+    if date is .Some(day) { assert d.s.today.day == day }
     d
 }
 
@@ -195,11 +198,14 @@ test "ticked in the menu, a box is ticked on its page" {
     }
 }
 
-fn said_to_ai(mut d: desk.Desk<State, Msg>) -> str {
-    let all: Vec<str> = []
-    for w in d.s.wants { if w is .Say { text, .. } { all.push(text.clone()) } }
-    d.s.wants = []
-    std.text.join(all, " / ")
+/// Read the messages that Chat really queued, after the disk work of this turn.
+fn said_to_ai(mut d: desk.Desk<State, Msg>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    let _ = d.s.work(0)
+    let all = outgoing(d)
+    d.s.chat.jobs.retain(|j| !(j is .Ask { what: .Say { .. }, .. }))
+    d.scene.invalidate()
+    d.show()
+    std.text.join([x.1.clone() for x in all], " / ")
 }
 
 test "a task given from its card goes to the chat with its page, stands in the menu, and one that cannot be sent says so" {
@@ -240,43 +246,53 @@ priv fn times(what: str, text: str) -> u64 {
 }
 
 test "a line keeps what became of it when it gets a date, and does not go to the AI twice (issue #404)" {
-    let d = window("- [ ] send the report", [tasks.Task.of("20241004-080000.md", "---\ndone: yes (AI)\n---\n# call Ben")])
-    d.s.today.page.gives = true
-    d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
-    d.type(" @2027-01-08")
-    // Before the caret left the word it goes away as it will stand there.
-    let _ = said_to_ai(mut d)
-    d.key(.Enter, ui.Mods { cmd: true })
-    assert said_to_ai(mut d) == "send the report @2027-01-08\n\n(line 1)" && d.words().contains("with the AI")
-    for text in ["- [ ] send the report", "- [ ] send the report @2027-02-01", "- [ ] send the report @tomorrow"] {
-        d.s.today.page.page.text = text.clone()
-        d.s.today.page.page.put(text.len, text.len)
-        d.s.today.page.fresh = true
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] send the report", [("Tasks/20241004-080000.md", "---\ndone: yes (AI)\n---\n# call Ben")], .Some(std.time.Date { year: 2024, month: 10, day: 4 }))?
+        d.s.today.page.gives = true
+        d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+        d.type(" @2027-01-08")
+        // Before the caret left the word it goes away as it will stand there.
+        let _ = said_to_ai(mut d)
         d.key(.Enter, ui.Mods { cmd: true })
-        assert said_to_ai(mut d) == "" && d.words().contains("with the AI") && !d.s.today.page.page.text.contains("tomorrow")
+        assert said_to_ai(mut d) == "send the report @2027-01-08\n\n(line 1)" && d.words().contains("with the AI")
+        for text in ["- [ ] send the report", "- [ ] send the report @2027-02-01", "- [ ] send the report @tomorrow"] {
+            d.s.today.page.page.text = text.clone()
+            d.s.today.page.page.put(text.len, text.len)
+            d.s.today.page.fresh = true
+            d.key(.Enter, ui.Mods { cmd: true })
+            assert said_to_ai(mut d) == "" && d.words().contains("with the AI") && !d.s.today.page.page.text.contains("tomorrow")
+        }
+        // The menu says it once; the other time is behind the line, and a line with other words has none.
+        let twice = times("with the AI", d.words())
+        d.s.today.page.page.text = "- [ ] send it"
+        d.s.today.page.page.put(0, 0)
+        d.scene.invalidate()
+        d.show()
+        assert twice == 2 && times("with the AI", d.words()) == 1
+        // A task that is done says so behind its box, and leads to its page.
+        d.s.today.page.page.text = "- [ ] call Ben"
+        d.s.today.page.page.put(0, 0)
+        d.scene.invalidate()
+        d.show()
+        assert d.words().contains("done (AI)") && !d.words().contains("in Tasks")
     }
-    // The menu says it once; the other time is behind the line, and a line with other words has none.
-    let twice = times("with the AI", d.words())
-    d.s.today.page.page.text = "- [ ] send it"
-    d.s.today.page.page.put(0, 0)
-    d.scene.invalidate()
-    d.show()
-    assert twice == 2 && times("with the AI", d.words()) == 1
-    // A task that is done says so behind its box, and leads to its page.
-    d.s.today.page.page.text = "- [ ] call Ben"
-    d.s.today.page.page.put(0, 0)
-    d.scene.invalidate()
-    d.show()
-    assert d.words().contains("done (AI)") && !d.words().contains("in Tasks")
 }
 
 test "a line of the day whose task has a page takes the page along" {
-    let d = window("- [ ] Export", [tasks.Task.of("20241004-080000.md", "# Export\nboth lists")])
-    d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
-    on_page(mut d, .Give)
-    assert said_to_ai(mut d) == "Export\nThe page: Tasks/20241004-080000.md\n\n(line 1)"
-    // The page follows its line.
-    assert d.s.tasks.became.len() == 1 && d.s.tasks.became[0].1.number == 1
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Export", [("Tasks/20241004-080000.md", "# Export\nboth lists")], .Some(std.time.Date { year: 2024, month: 10, day: 4 }))?
+        d.s.today.page.gives = true
+        d.s.chat.talk.chat = "ses_1"
+        d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+        on_page(mut d, .Give)
+        assert said_to_ai(mut d) == "Export\nThe page: Tasks/20241004-080000.md\n\n(line 1)"
+        // The page follows its line.
+        assert d.s.tasks.became.len() == 1 && d.s.tasks.became[0].1.number == 1
+    }
 }
 
 test "the page made from a box keeps the day, its first number and a renamed line in the menu (#133)" {
@@ -350,5 +366,5 @@ test "looking at a task adds nothing, Add part opens the actual request first (#
     assert d.s.middle() == Middle.Shown && d.s.tasks.opened == "" && d.s.tasks.selection is .None
     d.send(.Shown([.Tasks(.Parts { file: "20241004-120202.md", all: true })]))
     assert d.s.middle() == Middle.Page && d.s.place == Place.Tasks && d.s.tasks.selection is .Some(_)
-    assert d.s.tasks.wants.len() == 0 && d.s.tasks.cards.len() == 4 && said_to_ai(mut d) == ""
+    assert d.s.tasks.wants.len() == 0 && d.s.tasks.cards.len() == 4 && !d.s.wants.any(|w| w is .Assign(_))
 }
