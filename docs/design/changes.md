@@ -386,6 +386,7 @@ The rules have not looked at these yet: 09ab3f5e6d7c.
 - Only the program knows what the person has seen. In the trial an AI without this asked back in 4 of 8 orders, and with it in none; it then named 49 of 164 things that one must know, and 16 without
   ([what-came-in](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/what-came-in/README.md)). It does not make a sentence truer: 21 were false with it and 6 without. So every line keeps its link.
 - The question is a page of its own that nobody sees: nothing on the screen moves, and nothing counts as seen.
+- "Nothing came" is said only of a project where nothing came. With more than 100 changes the rest stands there as a number.
 - What is not known yet is named and never left out. What was measured stays in the window, so the next question goes on from there. On three real projects with 7 to 12 changes it took 0.4 to 1.3 seconds
   the first time and 0.12 to 0.17 the second. Claude Haiku, given only the question, asked `ws changes` first in 3 of 3 orders.
 - An answer when it is asked for, and no file: a file is old exactly when it is needed, seconds after a pull.
