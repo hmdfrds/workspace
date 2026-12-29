@@ -29,6 +29,8 @@ A group of tool steps appears as one line with counts of steps and failures. Ope
 
 A file read can interrupt a code example. Chat keeps numbers, links, pictures and footnotes inside it as text, even across messages. **Copy** adds no fence or line title. If the first message could continue an earlier example, it stays literal until the earlier page arrives (`pkg/talk/lines.blood`).
 
+When an answer breaks a web address just before `#login`, chat keeps the address and its fragment together. Leave a blank line before a separate tag. **Copy** keeps the line break (`pkg/chat/said.blood`).
+
 `pkg/chat/place.blood` keeps the message, part and letter being read. The place survives a change of width, a growing answer and loading earlier messages.
 
 | Place | What moves |
