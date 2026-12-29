@@ -51,6 +51,9 @@ stateDiagram-v2
 - **The page of the person reads for both.** What is shown has a copy of what Changes knows. When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
   takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
   for what it alone wants: an opened change, a comparison, the files of its map.
+- **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
+  somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
+  shown would change the map below.
 - **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for first, by git or on the disk, and the page stays until it is found; after half a second a line
   says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
