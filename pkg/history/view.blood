@@ -3,10 +3,19 @@
 /// The design: docs/design/wiki-history.md. Tests: view_tests.blood.
 namespace history
 
+/// The page owns the edit. For words alone it also identifies the version it opened.
+@derive(Eq)
+pub enum Restore { Page, Words { version: str } }
+
+/// The same click can arrive after the selection or even the page changed.
+@derive(Eq)
+pub struct Pick { path: str, id: str, restore: Restore }
+
 /// The page that is looked at. `chosen` is the version whose difference is wanted, `shown` the one that `text` and `then` belong to.
 pub struct View {
     path: str
     title: str
+    restore: Restore = .Page
     all: Vec<Version> = []
     /// The day it is by the clock: the day of the program begins in the morning, and what happened at 00:46 would be of tomorrow.
     today: Option<std.time.Date> = .None
@@ -22,33 +31,47 @@ pub struct View {
     trouble: str = ""
 }
 
+/// The last difference stays on screen while another is read. Its button must wait.
+fn View.offered(w: View) -> Option<Pick> {
+    if w.trouble != "" || w.shown == "" || w.shown != w.chosen || w.then is .None { return .None }
+    let ix = w.all.find_index(|v| v.id == w.shown) ?? return .None
+    // The newest one is there already, unless it took the file away: then its last words can come back.
+    if (ix == 0) != w.all[ix].gone { return .None }
+    .Some(Pick { path: w.path.clone(), id: w.shown.clone(), restore: w.restore.clone() })
+}
+
 pub enum Out {
-    /// Back to the page.
+    /// Back to where the person came from.
     Close
-    /// Writes this text on the page, as if the person had typed it.
-    Back { path: str, text: str }
-    /// Makes this page of the wiki again, which was deleted (gone.blood).
-    Bring { path: str, text: str }
+    /// Gives this file these words again, as if the person had typed them, or makes it again when it is gone.
+    Back { path: str, text: str, restore: Restore }
+    /// The versions of this file are wanted, from the list of everything (every.blood). The program around asks for them, for it knows who owns the file.
+    Versions { path: str, title: str }
     /// Something the person should hear wherever they are.
     Say { text: str }
     /// Opens the small window for a sentence as it was: its proofs are those of then.
     Foot { asked: editor.Asked, at: ui.Rect }
 }
 
-/// From outside: looks at the history of a page. What was done until now has to be noted before (`State.note`), and is kept first.
-pub fn State.open(mut s: State, path: str, title: str, now: i64) {
-    s.bin = .None
+/// From outside: looks at the history of a page. What was done until now has to be noted before (`State.note`), and is kept first. The list of everything
+/// stays under it, when it was opened from there.
+pub fn State.open(mut s: State, path: str, title: str, now: i64, restore: Restore = .Page) {
     s.side = Side {}
-    s.view = .Some(View { path: path.clone(), title: title.clone() })
-    // While a worker is at it, its answer asks for the list.
-    if s.off { s.list(now) } else if !s.busy { s.ask(now) }
+    s.view = .Some(View { path: path.clone(), title: title.clone(), restore: restore.clone() })
+    s.ask_first(now)
 }
 
-pub fn State.close_view(mut s: State) { s.view = .None; s.bin = .None }
+/// What waits is kept before the store is read. While a worker is at it, its answer asks for the list.
+fn State.ask_first(mut s: State, now: i64) { if s.off { s.list(now) } else if !s.busy { s.ask(now) } }
+
+pub fn State.close_view(mut s: State) { s.view = .None; s.every = .None }
+
+/// Something of the history is on the screen.
+pub fn State.shows(s: State) -> bool { s.view is .Some(_) || s.every is .Some(_) }
 
 /// Asks for the versions, after something was kept or could not be.
 fn State.list(mut s: State, now: i64) {
-    if s.bin is .Some(b) && !b.ready { s.jobs.push(.Gone { folder: s.folder.clone(), now }) }
+    if s.every is .Some(e) && !e.ready { s.jobs.push(.Every { folder: s.folder.clone(), deleted: e.deleted, now }) }
     if s.view is .Some(w) { s.jobs.push(.List { folder: s.folder.clone(), path: w.path.clone(), now }) }
 }
 
@@ -80,7 +103,7 @@ const BAR: f32 = 48.0
 
 /// Draws it into the room it was given, when a page is looked at.
 pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } {
-    let .Some(w) = s.view else { if s.bin is .Some(b) { draw_gone(mut v, b, s.side, room) }; return }
+    let .Some(w) = s.view else { if s.every is .Some(e) { draw_every(mut v, e, s.side, room) }; return }
     v.key(.Escape, ui.Mods {}, .Close)
     v.col("history", ui.Box { h: .Fill }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, gap: 12.0, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
@@ -90,7 +113,10 @@ pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } {
             // A board is seen in its own place.
             if w.then is .Some(_) && w.path.ends_with(".md") { look.button(mut v, "whole", if w.whole { "What changed" } else { "Whole page" }, false, .Whole(!w.whole)) }
             // The newest one is the page as it is.
-            if w.shown == w.chosen && w.then is .Some(_) && w.all.len() > 0 && w.all[0].id != w.shown { look.button(mut v, "put", "Put this version back", true, .PutBack) }
+            if w.offered() is .Some(pick) {
+                let label = match w.restore { .Page => "Put this version back", .Words { .. } => "Put words back" }
+                look.button(mut v, "put", label, true, .PutBack(pick.clone()))
+            }
         }
         let above = BAR + trouble(mut v, if w.trouble != "" { "Nothing new is kept: ${w.trouble}. The page itself is saved." } else { "" }, room.w)
         if w.all.len() == 0 {
@@ -102,20 +128,25 @@ pub fn draw(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } {
         // The last difference stays until the next one is there, so that nothing flickers.
         let whole = w.whole && w.then is .Some(_)
         let text = if whole { w.then ?? "" } else { w.text }
-        let sheet = if whole { page_of_then(mut v, w.path, text, wide_of(room)) } else { editor.Sheet.of(mut v, text, wide_of(room), true, 1, 0, editor.Album {}, "", editor.TALL, look.reading()) }
-        sides(mut v, s.side, ids, w.chosen, if w.all.len() > MOST { "Older ones are kept too" } else { "" }, room.h - above, sheet.high, |mut _v, ix| {
+        let sheet = if whole { page_of_then(mut v, w.path, text, wide_of(room, LIST)) } else { difference_of(mut v, text, wide_of(room, LIST)) }
+        sides(mut v, s.side, LIST, ids, w.chosen, if w.all.len() > MOST { "Older ones are kept too" } else { "" }, room.h - above, sheet.high, |mut _v, ix| {
             let one = w.all[ix]
             Lines { first: when(one.at, w.today), second: "${name(one.who)}${if one.gone { ", deleted" } else { "" }}", color: if one.who == Who.Ai { look.accent() } else { look.quiet() } }
         }) { mut v, from, to =>
-            if whole { show_then(mut v, w.path, text, sheet, from, to) }
-            // It is only looked at: no click in it means anything.
-            else if text != "" { editor.show(mut v, "in", editor.State.of("", text.clone()), sheet, from, to, editor.Around { read: true }, editor.Album {}, |move _m: editor.Msg| -> Msg { .Nothing }) }
+            if whole { show_then(mut v, w.path, text, sheet, from, to) } else { show_difference(mut v, text, sheet, from, to) }
         }
     }
 }
 
-/// The room of the text.
-fn wide_of(room: ui.Rect) -> f32 { room.w - LIST - 1.0 - 2.0 * SIDE }
+/// The room of the text beside a list that is so wide.
+fn wide_of(room: ui.Rect, list: f32) -> f32 { room.w - list - 1.0 - 2.0 * SIDE }
+
+fn difference_of(mut v: ui.View<Msg>, text: str, wide: f32) -> editor.Sheet needs { look.Theme } { editor.Sheet.of(mut v, text, wide, true, 1, 0, editor.Album {}, "", editor.TALL, look.reading()) }
+
+/// It is only looked at: no click in it means anything.
+fn show_difference(mut v: ui.View<Msg>, text: str, sheet: editor.Sheet, from: f32, to: f32) needs { look.Theme } {
+    if text != "" { editor.show(mut v, "in", editor.State.of("", text.clone()), sheet, from, to, editor.Around { read: true }, editor.Album {}, |move _m: editor.Msg| -> Msg { .Nothing }) }
+}
 
 /// What went wrong, in as many lines as it needs. Gives back how high it is.
 fn trouble(mut v: ui.View<Msg>, text: str, wide: f32) -> f32 needs { look.Theme } {

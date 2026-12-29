@@ -1,0 +1,165 @@
+/// What was changed last, over everything that is kept: the pages, the days, the tasks, the boards, the map and the order of the wiki (#17), and what of
+/// it was deleted (#340). One start of git says what, when and by whom, and a second one gives the words from which the names are read. Runs in a worker.
+/// The design: docs/design/wiki-history.md, "Old versions". Tests: recent_tests.blood.
+namespace history
+
+/// One change of one file. `title`: what a person calls the file. `from`: with this change it was moved here from that path.
+pub struct Change { path: str, title: str, version: Version, from: str = "" }
+
+/// How the store tells one change. `was`, `is`: the names of the bytes before and after, forty zeros for none. `at`: seconds. `to`: where a file that is
+/// gone from here lies now (`plan`).
+struct Told { id: str, path: str, was: str, is: str, at: i64, who: Who, to: str }
+
+/// The changes that the store tells for these words of `git log`, the newest first. Not what was there when the history began, for nobody changed that then.
+fn told_by(git: Git, folder: str, args: [str]) -> Vec<Told> needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    let all: Vec<Told> = []
+    // Before anything was kept there is no store.
+    if !(std.sys.Fs.exists("${folder}/History/HEAD") ?? false) || newest(git, folder)? == "" { return all }
+    let words: Vec<str> = ["log", "--no-renames", "--raw", "--no-abbrev", "--format=%H %at %an %s"]
+    for a in args { words.push(a.clone()) }
+    words.push(PAGES.clone())
+    let (id, at, who, to) = ("", 0i64, Who.Before, "")
+    // "<id> <seconds> <who> <where it lies now>", and below it ":100644 000000 <40 letters> <40 letters> M", a tab, the path.
+    for line in std.text.from_utf8_lossy(asked(git, folder, words)?).lines() {
+        if !line.starts_with(":") {
+            let said = line.split(" ")
+            if said.len() < 3 { continue }
+            id = said[0].clone()
+            at = (std.num.parse_u64(said[1]) ?? 0).to_i64()
+            who = who_of(said[2])
+            to = line[std.num.min(said[0].len + said[1].len + said[2].len + 3, line.len)..line.len].clone()
+            continue
+        }
+        let tab = line.find("\t") ?? continue
+        let signs = line[0..tab].clone().split(" ")
+        if who == Who.Before || signs.len() != 5 { continue }
+        all.push(Told { id: id.clone(), path: line[tab + 1..line.len].clone(), was: signs[2].clone(), is: signs[3].clone(), at, who, to: to.clone() })
+    }
+    all
+}
+
+/// Forty zeros stand for no bytes.
+priv fn nothing(name: str) -> bool { name.replace("0", "") == "" }
+
+/// Whether a person sees this file somewhere: nothing that was put away is hidden from the store, but its other name is the one that they know.
+priv fn in_sight(path: str) -> bool { !put_away(path) && !path.contains("/.") }
+
+/// The newest changes, one more than `MOST` when there are more. A file that was moved is told once, where it lies now.
+fn recent(git: Git, folder: str, local: |i64| -> Option<std.time.DateTime>) -> Vec<Change> needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    // Twice as many: to move something and to delete it are two entries each.
+    let all = told_by(git, folder, ["--max-count=${2 * MOST + 2}"])?
+    let from: Vec<str> = ["" for _ in all]
+    for ix in 0..all.len() {
+        let t = all[ix]
+        if !nothing(t.is) || put_away(t.to) { continue }
+        // Where it came to: the same name can come and go more than once, and the nearest one belongs to this.
+        let best = all.len()
+        for other in 0..all.len() {
+            let x = all[other]
+            if x.path != t.to || !nothing(x.was) { continue }
+            if best == all.len() || apart(other, ix) < apart(best, ix) { best = other }
+        }
+        if best < all.len() { from[best] = t.path.clone() }
+    }
+    let some: Vec<Told> = []
+    let moved: Vec<str> = []
+    for ix in 0..all.len() {
+        let t = all[ix]
+        if some.len() > MOST || !in_sight(t.path) || (nothing(t.is) && !put_away(t.to)) { continue }
+        some.push(t.clone())
+        moved.push(from[ix].clone())
+    }
+    named(git, folder, some, moved, local)?
+}
+
+priv fn apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// Everything that was deleted and is not there again, the last one first, one more than `MOST` when there are more. A file that was moved was not deleted:
+/// the store says so in the entry itself, and never by what other files hold now (#359).
+fn deleted(git: Git, folder: str, local: |i64| -> Option<std.time.DateTime>) -> Vec<Change> needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    let some: Vec<Told> = []
+    let all = told_by(git, folder, ["--diff-filter=D"])?
+    if all.len() == 0 { return [] }
+    let there = held(git, folder, PAGES)?
+    let seen = std.Map.new<str, bool>()
+    for t in all {
+        if some.len() > MOST || seen.lookup(t.path) is .Some(_) { continue }
+        seen.insert(t.path.clone(), true)
+        if in_sight(t.path) && put_away(t.to) && there.lookup(t.path) is .None { some.push(t.clone()) }
+    }
+    named(git, folder, some, ["" for _ in some], local)?
+}
+
+/// The changes with the names of their files. A page is called by its title, which is read from its newest words here.
+priv fn named(git: Git, folder: str, all: Vec<Told>, from: Vec<str>, local: |i64| -> Option<std.time.DateTime>) -> Vec<Change> needs { std.sys.Process } fails { NoStore } {
+    let place = std.Map.new<str, u64>()
+    let blobs: Vec<str> = []
+    for t in all {
+        if !by_title(t.path) || place.lookup(t.path) is .Some(_) { continue }
+        place.insert(t.path.clone(), blobs.len())
+        blobs.push(if nothing(t.is) { t.was.clone() } else { t.is.clone() })
+    }
+    let texts = texts_of(git, folder, blobs)?
+    let out: Vec<Change> = []
+    for ix in 0..all.len() {
+        let t = all[ix]
+        let text = if place.lookup(t.path) is .Some(at) && texts[at] is .Some(x) { x.clone() } else { "" }
+        out.push(Change { path: t.path.clone(), title: called(t.path, text), version: Version { id: t.id.clone(), who: t.who, at: local(t.at), gone: nothing(t.is) }, from: from[ix].clone() })
+    }
+    out
+}
+
+/// The texts with these names in the store. One start of git for all of them, for a list of 50 would be 50 starts else.
+priv fn texts_of(git: Git, folder: str, blobs: Vec<str>) -> Vec<Option<str>> needs { std.sys.Process } fails { NoStore } {
+    if blobs.len() == 0 { return [] }
+    let names = ""
+    for b in blobs { names.push("${b}\n") }
+    let answer = answered(git, folder, ["cat-file", "--batch"], names)?
+    if !answer.contains("\u{FFFD}") { return blobs_in(std.bytes.of_str(answer), blobs) }
+    // The answer comes as text. Where one is none, letters were replaced and the sizes do not fit any more: then each one is read by itself, as bytes.
+    let all: Vec<Option<str>> = []
+    for b in blobs { all.push(files.text_in(asked(git, folder, ["cat-file", "blob", b.clone()])?)) }
+    all
+}
+
+/// "<name> blob <size>", a line end, so many bytes, a line end, for each of them in the order of the question (git-cat-file(1), "Batch output").
+fn blobs_in(answer: Vec<u8>, names: Vec<str>) -> Vec<Option<str>> {
+    let all: Vec<Option<str>> = []
+    let from = 0u64
+    for name in names {
+        let end = from
+        while end < answer.len() && answer[end] != 10 { end += 1 }
+        let words = std.text.from_utf8_lossy(answer[from..end]).split(" ")
+        if words.len() != 3 || words[0] != name { all.push(.None); from = end + 1; continue }
+        let size = std.num.parse_u64(words[2]) ?? 0
+        let to = std.num.min(end + 1 + size, answer.len())
+        all.push(files.text_in(answer[end + 1..to].to_vec()))
+        from = to + 1
+    }
+    all
+}
+
+/// Whether the name of a file says less than what stands in it: a page of the wiki and a task.
+priv fn by_title(path: str) -> bool { let low = std.text.ascii_lower_str(path); low.ends_with(".md") && low != ORDER && (low.starts_with("wiki/") || low.starts_with("tasks/")) }
+
+priv const ORDER: str = "wiki/summary.md"
+
+/// What a person calls this file. `text`: what stands in it, for those of `by_title`.
+fn called(path: str, text: str) -> str {
+    let low = std.text.ascii_lower_str(path)
+    if low == ORDER { return "The order of the wiki" }
+    if low == "map/notes.md" { return "The notes on the map" }
+    // "Wiki/ui/login.board" is "ui/login".
+    let from = (path.find("/") ?? 0) + 1
+    let name = path[from..std.num.max(path.rfind(".") ?? path.len, from)].clone()
+    if low.starts_with("map/") && low.ends_with(".json") { return "The map of ${name}" }
+    if markdown.is_board(path) { return "The board ${name}" }
+    if low.starts_with("today/") { try { return "The day ${markdown.long_date(std.time.parse_date(name)?)}" } catch { std.Malformed { .. } => {} } }
+    let title = markdown.title_of(text)
+    if title != "" { return title }
+    // A task can be without a heading, and then its first words are its name. Its head is one of its own, which no page knows (tasks/task.blood).
+    let end = "\n---\n"
+    let begin = if text.starts_with("---\n") && text.contains(end) { (text.find(end) ?? 0) + end.len } else { 0 }
+    for line in text[begin..text.len].lines() { let words = markdown.words_of(line).trim(); if words != "" { return words.clone() } }
+    name
+}
