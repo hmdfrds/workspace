@@ -111,14 +111,15 @@ This is `ui.App` of Blood's own toolkit (`pkg/ui/step.blood`, 0.0.21) with one t
 messages: the program wraps them with `ui.View.scope` when it draws, and with `pass` (`app/window.blood`) when it answers.
 
 An area says in its own place what went wrong and what to know (`said`, a `look.Notice`). The program repeats it above every
-other area until somebody read it (`State.lines` in `app/window.blood`). What could not be read is said only by its area.
+other area until somebody read it (`State.lines` in `app/lines.blood`). What could not be read is said only by its area.
 
 ## Rules
 
 1. **One reason to change.** What changes together stands together: the drawing, the answers, the files and the tests of
    the wiki are in `pkg/wiki`. What another system decides (git, opencode, the disk) has a package of its own.
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
-   (`app/menu.blood`), in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `answer`, and an answer to every
+   (`app/menu.blood`), in `app/state.blood` a `Place`, a `Msg` and a part of `State`, in `app/window.blood` an arm in `answer`, in
+   `app/outs.blood` what it wants from the others, and an answer to every
    question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, but not a place
    that `PAGES` lacks. It does not name these either: if the area works on the disk, a line in `State.work`, `look` and `keep_all` of
    `app/work.blood`; if it writes pages, one in `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
