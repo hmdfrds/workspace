@@ -24,6 +24,25 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
 
+## An address
+
+An address is a text only where somebody reads it: on a page, in the chat, in a command of `ws.exe`. Everywhere else it is a value, with the names as the disk has them
+(`pkg/addresses`, #728).
+
+```mermaid
+flowchart LR
+  T["Map/C%23/src/a%20b.cs"] -->|read| V["Code: C#/src/a b.cs"] -->|text| T
+  V --> F["one match in State.follow opens it"]
+```
+
+- **Read once and written once.** What the program writes leads back to the same thing, whatever it is called: a test does it with every sign that a name can have.
+- **Everything that can be opened is one word of `Address`**: a page, a file, a change, a place in the code, a place on this page, the web, a button for the AI, a button of a
+  script, a path outside, nowhere. `State.follow` names each of them, so the compiler asks there about a new one.
+- **Whatever an AI or a person writes is read**: with `%20` or with a space, with `<>` around it, a real path of the disk. A `%` that begins no sign stays one.
+- **Nothing outside of the workspace is opened by it.** `..`, `\`, `:` and their `%` forms are looked at after they were read.
+- VS Code does the same, for the same reason ([vscode-uri](https://github.com/microsoft/vscode-uri#readme), read on 30 December 2026).
+- Refused: more care at each of the seven places that took addresses apart. A test refuses a second one (`app/borders_tests.blood`).
+
 ## Show, and back
 
 - **What the AI shows covers the page and does not touch it.** It is a second window with the same pages (`app/shown.blood`): it saves nothing, marks
