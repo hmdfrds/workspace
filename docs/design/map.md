@@ -203,6 +203,7 @@ It is the same everywhere: beside a link in an answer, a page, a task or in Chan
 - It never says that a caller is affected. A change in a service behind a controller is not seen: 151 changes of TB reach a request although no controller function changed [earlier, `r8rival/out.json`].
 - **Wiki**: pages whose `about` names this place or a folder around it. The row is there only when there is one.
 - **More** opens in place: up to five older changes, `Uses`, `Used by`, the changed files. `Used by 61 places` when there are more than ten [choice]. `No use found. The reading is incomplete.`
+  - Whoever uses an interface uses its class, when there is only one (issue #117, `pkg/map/by_type.blood`). In Spring a controller names `OrderService` and gets `OrderServiceImpl`, which no file names; of ThingsBoard 282 files had no user on the map because of that. With two classes, or one that is written on the spot, the text does not say which one it is, and there is no line.
 - A row that has nothing is not there. Rows fill as git answers; their room is kept, so nothing jumps.
 
 **As built (#311, 2026-12-27).** The card has: In work, Last on the main line, Wiki, Asks, Asked by, and the links "On the map" and "Ask". Three things came from trying it on 20 evenly picked places of public projects ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/evidence/card-trial.blood)):
