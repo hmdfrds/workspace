@@ -45,7 +45,7 @@ sequenceDiagram
     participant W as the open window
     participant D as the files
     T->>W: tasks tick Tasks/20261224-163012.md
-    Note over W: looks at the door once per turn, every 16 ms
+    Note over W: looks at the door at each turn, ten times a second at rest
     W->>D: between two pictures
     D-->>W: written
     W-->>T: 0 Done.
@@ -56,6 +56,7 @@ sequenceDiagram
 | `ws tasks`, `ws tasks due` | the open tasks, each with its address |
 | `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
+| `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
 | `ws help` | the words. They stand in the window (`app/asked.blood`), so `ws.exe` is never too old for it |
 
@@ -66,10 +67,48 @@ It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at o
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
 - **`show` says only what is so.** When git has no such change, what lay below is back and the answer is 1. When the person went back or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
-- What takes long (`about` reads all projects) has a worker for itself, so nobody at the screen waits for it.
+- What takes long (`about` and `changes` read all projects) has a worker for itself, so nobody at the screen waits for it.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
+
+## At rest
+
+Nobody types and nothing comes: then the window sleeps (`app/sleep.blood`, #644).
+
+```mermaid
+stateDiagram-v2
+  awake: awake, looks again after 16 ms
+  asleep: asleep, 0.1 s at most
+  awake --> asleep: a look at which nothing came and nothing was done
+  asleep --> awake: a key or the mouse
+  asleep --> awake: a worker has an answer and wakes the window
+  asleep --> awake: a planned moment has come
+```
+
+- Blood's own loop has the same rule. Ours stays, for it saves pages and hands out work between two looks.
+- The 0.1 seconds are for a caller at the door, whom nobody announces. An open terminal in Agents keeps the window awake, for it is asked with every picture.
+- What it costs: a terminal waits 54 ms for `ws tasks` in place of 15, 117 at most (40 times each). Letters are in the file as soon as before, after 0.3 seconds.
+
+One quiet minute, Today open with 60 lines, on the same PC on 29 December 2026:
+
+| | 0.4.0 | 0.6.2 | now |
+|---|---|---|---|
+| graphics chip busy | 56.8 s | 0.02 s | 0.02 s |
+| processor, of one core | 10.8 % | 0.93 % | 0.13 % |
+| calls to Windows for files and pipes | 1,189 | 27,590 | 3,550 |
+| memory of its own | 114 MB | 174 MB | 176 MB |
+
+**GitHub holds it there** for every pull request: `app/quiet.ps1` starts the built program, leaves it alone for 20 seconds and counts. Its machine has no graphics chip, so the
+processor draws, and it has other numbers:
+
+| | Limit | 0.4.0 | 0.6.2 | now | What it catches |
+|---|---|---|---|---|---|
+| processor, of one core | 5 % | **195 %** | 1.4 % | 0.7 to 1.5 % | a window that draws though nothing changes (#405) |
+| calls a second | 100 | 64 | **439** | 43 to 48 | a window that does not sleep (#644) |
+| memory | 160 MB | 68 MB | 122 MB | 122 MB | what somebody adds without noticing. Whoever needs more raises it, with the reason |
+
+The memory grew by 59 MB with Blood 0.0.25 (#556): 50 of them are a second store of letters for ClearType, which makes them sharper. Measured with `BLOOD_UI_CLEARTYPE=0`.
 
 ## What a new page costs
 
@@ -106,7 +145,7 @@ Everything the program offers, through the same three doors, and it stands in th
 | 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
-| | "What came in, and why" (#202) | being tried |
+| | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
 | 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
 | | Scripts of their own, on Windows and Linux (`pkg/script`, `app/scripts.blood`) | built |
 | 5 | The other areas, one at a time, what is really used first | |
