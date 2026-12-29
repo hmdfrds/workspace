@@ -207,6 +207,20 @@ That machine has no graphics chip and needs about 0.2 s of its processor to draw
 
 Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
+## When words are saved
+
+```mermaid
+stateDiagram-v2
+  saved --> waits: a letter
+  waits --> saved: 0.3 s without another letter
+  waits --> saved: 2 s after that letter
+```
+
+- **Nobody loses more than two seconds** when the power goes, also who writes without a pause (#729). One rule for Today, Wiki and Tasks (`pkg/editor/pace.blood`). The field of the chat keeps the same times (`pkg/chat/kept.blood`), looks every 0.3 s and can take 0.3 s longer.
+- **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
+- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
+- The history has the same two moments, a minute of quiet and ten minutes at most (`pkg/history/history.blood`).
+
 ## When files do not answer
 
 The files of a Linux come to Windows through a small server in that Linux. When it stops, a call ends only after 10 s, and when nothing was asked for 12 s or longer it never ends (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). A look at a project reads hundreds of files one after the other. So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
