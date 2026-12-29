@@ -48,7 +48,7 @@ of a file with `git`, in its own `do_job`; `map` draws who asks whom, which `cal
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
 data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it; who
 still asks for an endpoint that is gone is found by `calls`, which knows what an address is. Another AI
-server or another version control would be another package beside these, and no area but `map` would notice.
+server or another version control would be another package beside these, and of the areas only `map` would notice.
 
 A diagram is read, placed and drawn by `board` and `boardview` of [glideboard](https://github.com/hmdfrds/glideboard), a repository of its own
 (#335). They know no page, no file and no theme: `app/boards.blood` reads and writes the files, and `board_style` in `pkg/editor/blocks.blood` hands
@@ -120,9 +120,10 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
    (`app/menu.blood`), in `app/state.blood` a `Place`, a `Msg` and a part of `State`, in `app/window.blood` an arm in `answer`, in
    `app/outs.blood` what it wants from the others, and an answer to every
-   question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, but not a place
-   that `PAGES` lacks. It does not name these either: if the area works on the disk, a line in `State.work`, `look` and `keep_all` of
-   `app/work.blood`; if it writes pages, one in `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
+   question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, for no `match` on a
+   page has a `_`; a test holds that, and names a page that `PAGES` lacks. `Place.written` says whether somebody writes a text on it, and what is about a text
+   asks only that. Nobody names these: if the area works on the disk, a line in `State.work`, `look` and `keep_all` of
+   `app/work.blood`; if it writes pages, one in `State.gather_acts`, and its folder in `files.PAGES`; if it has slow work, one in `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.
