@@ -1,0 +1,84 @@
+# How soon the built program can be written in, and what a letter costs on a long page: the three limits of its speed (#20). It starts it with a made-up
+# folder, clicks into the day and types, with messages to that window only. Red when it takes more than the limits. GitHub runs it for every pull request.
+# The limits are for GitHub's machine, which draws with the processor. Where they come from stands in docs/design/architecture.md, "How quick it is".
+param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Letters = 60, [double]$MostStart = 10, [double]$MostLetter = 1000)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/window.ps1"
+
+# A folder whose day has so many lines, with so many tasks.
+function New-Folder([int]$Lines, [int]$Tasks) {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) "quick-$PID-$Lines-$Tasks"
+    $null = New-Item -ItemType Directory "$folder/Today", "$folder/Wiki", "$folder/Tasks"
+    $words = 'plain words about the shop and how it is paid', 'a line with **bold** words and `code` in it', 'see [the page](../Wiki/a.md) for the #shop', '- [ ] a box that is still open'
+    [IO.File]::WriteAllLines("$folder/Today/$(Get-Day).md", [string[]]@(0..($Lines - 1) | ForEach-Object { $words[$_ % 4] }))
+    for ($n = 0; $n -lt $Tasks; $n++) {
+        [IO.File]::WriteAllText("$folder/Tasks/$([datetime]::new(2026, 6, 1).AddMinutes($n).ToString('yyyyMMdd-HHmmss')).md", "# Task $n`n`nwhat has to be done`n")
+    }
+    @{ window = Get-Place } | ConvertTo-Json | Set-Content "$folder/settings.json"
+    $folder
+}
+
+function Send-Message([IntPtr]$Window, [int]$Code, [int]$W, [int]$L) {
+    if (-not [Workspace.Screen]::PostMessageW($Window, $Code, [IntPtr]$W, [IntPtr]$L)) { throw "The window did not take the message $Code" }
+}
+
+function Send-Letter([IntPtr]$Window, [char]$Letter) { Send-Message $Window 0x102 $Letter 1 }   # WM_CHAR
+
+# Starts the program, writes a letter as soon as its window is there, and waits until that is in the file. With `Typing` also what a letter costs the
+# processor, when somebody types ten in a second. The work for a letter is done by one thread, so that is how long nobody sees it.
+function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
+    $folder = New-Folder $Lines $Tasks
+    $env:WORKSPACE_FOLDER = $folder
+    $file = "$folder/Today/$(Get-Day).md"
+    $before = (Get-Item $file).Length
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $process = Start-Process $Program -PassThru
+    try {
+        while (($window = [Workspace.Screen]::Find($process.Id)) -eq [IntPtr]::Zero) {
+            if ($watch.Elapsed.TotalSeconds -gt 60 -or $process.HasExited) { throw 'The program shows no window' }
+            Start-Sleep -Milliseconds 5
+        }
+        $shown = $watch.Elapsed.TotalSeconds
+        $at = 250 -shl 16 -bor 400   # into the words of the day
+        Send-Message $window 7 0 0          # WM_SETFOCUS
+        Send-Message $window 0x200 0 $at    # WM_MOUSEMOVE
+        Send-Message $window 0x201 1 $at    # WM_LBUTTONDOWN
+        Send-Message $window 0x202 0 $at    # WM_LBUTTONUP
+        Send-Letter $window 'q'
+        while ((Get-Item $file).Length -eq $before) {
+            if ($watch.Elapsed.TotalSeconds -gt 60) { throw 'The letter never came into the file' }
+            Start-Sleep -Milliseconds 5
+        }
+        $written = $watch.Elapsed.TotalSeconds
+        $letter = 0.0
+        if ($Typing) {
+            $spent = { $process.Refresh(); $process.TotalProcessorTime.TotalMilliseconds }
+            Start-Sleep 8
+            $from = & $spent
+            Start-Sleep 3
+            $rest = ((& $spent) - $from) / 3000
+            $from = & $spent
+            $typed = [Diagnostics.Stopwatch]::StartNew()
+            for ($n = 0; $n -lt $Letters; $n++) { Send-Letter $window ([char](97 + $n % 26)); Start-Sleep -Milliseconds 100 }
+            $letter = ((& $spent) - $from - $rest * $typed.ElapsedMilliseconds) / $Letters
+            Start-Sleep 2
+            if ((Get-Item $file).Length -ne $before + 1 + $Letters) { throw 'Not every letter came into the file' }
+        }
+        [pscustomobject]@{ Shown = $shown; Written = $written; Letter = $letter }
+    } finally {
+        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        Remove-Item -Recurse -Force $folder
+    }
+}
+
+$short = Measure-Program 100 0 -Typing
+$tasks = Measure-Program 100 1000
+$long = Measure-Program 10000 0 -Typing
+# Drawing a picture costs the processor of GitHub's machine a lot, on a short page as on a long one. So the limit is for what the length adds.
+$more = $long.Letter - $short.Letter
+foreach ($one in @('100 lines', $short), @('1,000 tasks', $tasks), @('10,000 lines', $long)) {
+    '{0,-13} window after {1:n2} s, a letter in the file after {2:n2} s, at most {3}' -f $one[0], $one[1].Shown, $one[1].Written, $MostStart
+}
+'A letter      {0:n1} ms of the processor on 100 lines, {1:n1} ms more on 10,000, at most {2}' -f $short.Letter, $more, $MostLetter
+$slowest = ($short, $tasks, $long | Measure-Object Written -Maximum).Maximum
+if ($slowest -gt $MostStart -or $more -gt $MostLetter) { throw 'The program is slower than it may be' }
