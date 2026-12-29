@@ -34,7 +34,9 @@ The keys that lead from one part of the window to another stand in Settings, und
 ## Which line is shown
 
 One place in the code answers this (`spot_of` in `pkg/search/words.blood`), and the row, the marks in it, Enter and a click all read that answer: the
-first of the lines with the most of the words.
+first heading among the lines with the most of the words, and without one the first of these lines. A passing "session timeout" above the heading
+"Session timeout" does not take the page there (#95). It decides within a page only: in the list an old page with a fitting heading does not stand
+above the day of this week.
 
 - A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
   looked for as it is written.
