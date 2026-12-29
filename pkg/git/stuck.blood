@@ -4,42 +4,57 @@
 namespace git
 
 /// Writes into each pushed commit the line that its branch is in conflict with. When git cannot say it, nothing. `mains`: as in `main_lines`.
-priv fn tell_stuck(env: Vec<str>, path: str, refs: Vec<repo.Ref>, mains: Vec<str>, mut all: Vec<repo.Made>) needs { std.sys.Fs, std.sys.Process } {
+priv fn tell_stuck(env: Vec<str>, path: str, refs: Vec<repo.Ref>, mains: Vec<str>, held: Held, mut all: Vec<repo.Made>) needs { std.sys.Fs, std.sys.Process } {
     for ix in 0..all.len() { all[ix].stuck = "" }
     if !all.any(|m| m.far == repo.Far.Server) { return }
     // The main lines come first: a release has the older commits of the main line too.
     let lines: Vec<(str, str)> = []
     for name in mains { if refs.find_index(|r| r.kind == repo.RefKind.Remote && r.name == name) is .Some(ix) { lines.push((name.clone(), refs[ix].sha.clone())) } }
     for r in refs { if r.kind == repo.RefKind.Remote && repo.is_release(r.name) && !mains.contains(r.name) { lines.push((r.name.clone(), r.sha.clone())) } }
-    let known = std.Map.new<str, str>()
+    let tips: Vec<str> = []
+    for m in all { if m.far == repo.Far.Server { for tip in held.ends(m.sha, "refs/remotes/") { if !tips.contains(tip) { tips.push(tip.clone()) } } } }
+    let known = stuck_in(env, path, tips, lines)
     for ix in 0..all.len() {
         if all[ix].far != repo.Far.Server { continue }
-        let text = try { run(env, path, ["for-each-ref", "--contains", all[ix].sha.clone(), "--format=%(objectname)", "refs/remotes"], 0)?.0 } catch { repo.Error { .. } => continue }
-        let said: Vec<str> = []
-        for row in text.lines() {
-            let tip = row.trim().clone()
-            if tip == "" { continue }
-            if known.lookup(tip) is .None { known.insert(tip.clone(), stuck_in(env, path, tip, lines)) }
-            said.push((known.lookup(tip) ?? "").clone())
-        }
+        let said = [(known.lookup(tip) ?? "").clone() for tip in held.ends(all[ix].sha, "refs/remotes/")]
         // Another branch with the same work that fits is a way in.
         if said.len() > 0 && said.all(|x| x != "") { all[ix].stuck = said[0].clone() }
     }
 }
 
-/// The line that the branch was cut from, when the two are in conflict.
-priv fn stuck_in(env: Vec<str>, path: str, tip: str, lines: Vec<(str, str)>) -> str needs { std.sys.Fs, std.sys.Process } {
-    let args: Vec<str> = ["rev-list", "--first-parent", "--parents", tip.clone(), "--not"]
-    for (_, end) in lines { args.push(end.clone()) }
-    let own = try { run(env, path, args, 0)?.0.trim().clone() } catch { repo.Error { .. } => return "" }
+/// For each of these ends of branches the line that it was cut from, when the two are in conflict.
+priv fn stuck_in(env: Vec<str>, path: str, tips: Vec<str>, lines: Vec<(str, str)>) -> std.Map<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let all: Vec<Question> = []
+    for tip in tips {
+        let args: Vec<str> = ["rev-list", "--first-parent", "--parents", tip.clone(), "--not"]
+        for (_, end) in lines { args.push(end.clone()) }
+        all.push(Question { args })
+    }
+    let told = ask_all(env, path, all)
+    let below = [below_own(told[n].said) for n in 0..tips.len()]
+    // Whether it stands on that commit of each line.
+    let on: Vec<Question> = []
+    for sha in below { if sha != "" { for (_, end) in lines { on.push(Question { args: ["merge-base", "--is-ancestor", sha.clone(), end.clone()] }) } } }
+    let stands = ask_all(env, path, on)
+    let known = std.Map.new<str, str>()
+    let at = 0u64
+    for n in 0..tips.len() {
+        if below[n] == "" { continue }
+        for (name, end) in lines {
+            at += 1
+            if stands[at - 1].why != "" || known.contains(tips[n]) { continue }
+            known.insert(tips[n].clone(), if (conflicts(env, path, tips[n], end) ?? []).len() > 0 { name.clone() } else { "" })
+        }
+    }
+    known
+}
+
+/// The commit below the own ones of a branch; empty when it has none.
+priv fn below_own(said: str) -> str {
+    let own = said.trim().clone()
     // The oldest of its own commits stands last, with the commit below it.
     let last = own[(own.rfind("\n") ?? 0)..own.len].trim().clone()
     let cut = last.find(" ") ?? return ""
     let below = last[cut + 1..last.len].clone()
-    below = below[0..below.find(" ") ?? below.len].clone()
-    for (name, end) in lines {
-        if !is_behind(env, path, below, end) { continue }
-        return if (conflicts(env, path, tip, end) ?? []).len() > 0 { name.clone() } else { "" }
-    }
-    ""
+    below[0..below.find(" ") ?? below.len].clone()
 }
