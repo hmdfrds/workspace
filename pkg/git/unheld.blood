@@ -1,0 +1,100 @@
+/// Work that no branch has any more (issue #194). An AI can delete a branch by force or set it back; git keeps the commits for some weeks and tells nobody. The rule was
+/// tried first (`trials/lost-commits` in workspace-evidence): of 118 merged pull requests none was told as lost, of 32 that were closed without a merge 30.
+///   a commit on which a branch stood at an earlier look is on no branch, no tag and in no folder now
+///   the person wrote it: what others delete on the server is their business
+///   its branch does not go on with other commits of its own: that is work which was written anew
+///   more than half of its lines were added nowhere else, so it was not squashed or rebased
+/// Reads only. Tests: unheld_tests.blood.
+namespace git
+
+/// So many are looked at, the newest first; each takes some 0.2 seconds [choice].
+priv const MOST_LOST: u64 = 20
+
+/// `held`: every commit that something stands on now, a line for each. The newest first.
+priv fn unheld(env: Vec<str>, path: str, by: repo.Viewer, refs: Vec<repo.Ref>, held: str) -> Vec<str> needs { std.sys.Process } {
+    // What git cannot say now is as it was.
+    try { find_unheld(env, path, by, refs, held)? } catch { repo.Error { .. } => by.lost.clone() }
+}
+
+priv fn find_unheld(env: Vec<str>, path: str, by: repo.Viewer, refs: Vec<repo.Ref>, held: str) -> Vec<str> needs { std.sys.Process } fails { repo.Error } {
+    let stands = std.Map.new<str, bool>()
+    let without = ""
+    for sha in held.split("\n") { if sha != "" { stands.insert(sha.clone(), true); without.push("^${sha}\n") } }
+    let gone = std.Map.new<str, bool>()
+    let ask = ""
+    for sha in by.known.split(" ") { if sha != "" && !stands.contains(sha) && !gone.contains(sha) { gone.insert(sha.clone(), true); ask.push("${sha}\n") } }
+    if ask == "" { return [] }
+    let free = [c.clone() for c in read_commits(env, path, [], "${ask}${without}")? if gone.contains(c.sha)]
+    if free.len() == 0 { return [] }
+    let me = try { run(env, path, ["config", "--get", "user.email"], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" }
+    let moves = run(env, path, ["log", "-g", "--branches", "--format=%gD %H"], 0)?.0
+    let all: Vec<str> = []
+    for c in free[0..std.num.min(free.len(), MOST_LOST)] {
+        // Once it was told, its branch may go on with other work.
+        if !by.lost.contains(c.sha) && (c.mail != me || goes_on(env, path, c.sha, refs, moves)?) { continue }
+        if is_nowhere_else(env, path, c.sha, without, by.heads)? { all.push(c.sha.clone()) }
+    }
+    all
+}
+
+/// A branch that stood on this commit has commits of its own now that no other branch has: an amend or a rebase. One that was set back to where another branch is has none.
+/// `moves`: git's own list of where each branch stood (git-reflog(1)), "topic@{1} <sha>"; that of a deleted branch is gone with it.
+priv fn goes_on(env: Vec<str>, path: str, sha: str, refs: Vec<repo.Ref>, moves: str) -> bool needs { std.sys.Process } fails { repo.Error } {
+    let asked: Vec<str> = []
+    for row in moves.lines() {
+        if !row.ends_with(sha) { continue }
+        let at = row.find("@{") ?? continue
+        let whole = row[0..at].clone()
+        let name = if whole.starts_with("refs/heads/") { whole[11..whole.len].clone() } else { whole }
+        if asked.contains(name) { continue }
+        asked.push(name.clone())
+        let .Some(ix) = refs.find_index(|r| r.kind == repo.RefKind.Local && r.name == name) else { continue }
+        let ask = "${refs[ix].sha}\n^${sha}\n"
+        // The copy on the server has the same name.
+        for r in refs { if r.name != name { ask.push("^${r.sha}\n") } }
+        if feed(env, path, ["rev-list", "--max-count=1", "--stdin"], ask)?.trim() != "" { return true }
+    }
+    false
+}
+
+/// More than half of the lines that these commits brought together were added in none of the same files since. Every line that was added anywhere takes 50 seconds in a large
+/// project (ThingsBoard, 90 days), the same files 0.03 to 0.9 and once 8.4: with more text than `MOST_TEXT` nothing is said.
+priv fn is_nowhere_else(env: Vec<str>, path: str, sha: str, without: str, heads: Vec<str>) -> bool needs { std.sys.Process } fails { repo.Error } {
+    let from = ""
+    for row in feed(env, path, ["rev-list", "--boundary", "--stdin"], "${sha}\n${without}")?.lines() { if row.starts_with("-") { from = row[1..row.len].trim().clone(); break } }
+    // Without a commit in common it is compared with nothing, which git has a name for.
+    let base = if from != "" { from.clone() } else { feed(env, path, ["hash-object", "-t", "tree", "--stdin"], "")?.trim().clone() }
+    let (mine, cut) = run(env, path, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M", base.clone(), sha.clone()], MOST_TEXT)?
+    if cut { return false }
+    let own = added_in(mine)
+    if own.len() == 0 { return false }
+    let files = [f.clone() for f in run(env, path, ["diff", "--name-only", "--no-renames", "-z", base.clone(), sha.clone()], 0)?.0.split("\0") if f != ""]
+    if files.len() > MOST_NAMES { files.truncate(MOST_NAMES) }
+    let args: Vec<str> = ["log", "--format=", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--branches", "--remotes", "--tags"]
+    // A folder can stand on a commit without a branch.
+    for head in heads { if head != "" { args.push(head.clone()) } }
+    if from != "" { args.push("^${from}") }
+    args.push("--")
+    for f in files { args.push(f.clone()) }
+    let (theirs, more) = run(env, path, args, MOST_TEXT)?
+    if more { return false }
+    let there = std.Map.new<str, bool>()
+    for line in added_in(theirs) { there.insert(line.clone(), true) }
+    let missing = 0u64
+    for line in own { if !there.contains(line) { missing += 1 } }
+    missing * 2 > own.len()
+}
+
+/// The added lines of a difference without the room around them. One of three letters says nothing: "}", "});".
+priv fn added_in(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let inside = false
+    for line in text.lines() {
+        if line.starts_with("diff --git") { inside = false; continue }
+        if line.starts_with("@@") { inside = true; continue }
+        if !inside || !line.starts_with("+") { continue }
+        let words = line[1..line.len].trim()
+        if words.len > 3 { all.push(words.clone()) }
+    }
+    all
+}
