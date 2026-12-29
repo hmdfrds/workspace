@@ -31,6 +31,16 @@ wants to look something up without leaving what she is writing.
 
 The keys that lead from one part of the window to another stand in Settings, under "Keys" (`pkg/settings/keys.blood`).
 
+## Which line is shown
+
+One place in the code answers this (`spot_of` in `pkg/search/words.blood`), and the row, the marks in it, Enter and a click all read that answer: the
+first of the lines with the most of the words.
+
+- A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
+  looked for as it is written.
+- When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
+  fewer of them, the page opens and the caret goes nowhere.
+
 ## What lies in front
 
 One order, from below: the page with the menu and the chat, the small window beside a sentence, Search. It is written once
@@ -55,5 +65,5 @@ place* (`go_on`), as before #521: it opens the page again and scrolls to the car
 
 ## Not in it
 
-The words of the chat and of diagrams, and more than one line of a page (#95). A tag that is part of a longer one (#362). The last word and the
+The words of the chat and of diagrams, and more than one line of a page (#95). The last word and the
 date behind an old line, and two lines of the same day (#126).
