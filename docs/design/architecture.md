@@ -27,14 +27,14 @@ Whoever wants something from the program, a person, the leading AI or a terminal
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
-- **A change and a place of the map are asked for first and opened then** (#670). A worker looks for this one commit or file after the question was put, so it does not matter what the page below
-  has read. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
+- **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
+  has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
 
 ```mermaid
 stateDiagram-v2
     [*] --> Looking: ws show Changes/shop/1a2b3c4
     Looking --> Arriving: it is there, the page is covered
-    Looking --> [*]: Absent, there is no such commit or file
+    Looking --> [*]: Absent, there is no such page, commit or file
     Looking --> [*]: Offered, for somebody writes
     Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
     Arriving --> [*]: Shown, all of it is on the screen
@@ -45,14 +45,14 @@ stateDiagram-v2
 
 - "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
 - A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
+- A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
 - Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
 - What is shown has two workers of its own, so a project that hangs on the page of the person holds up no call.
 - **The page of the person reads for both.** What is shown has a copy of what Changes knows. When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
   takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
   for what it alone wants: an opened change, a comparison, the files of its map.
-- **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for by git first and the page stays until it is found; after half a second a line
+- **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for first, by git or on the disk, and the page stays until it is found; after half a second a line
   says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
-- A page is still looked for in what the window has read, again and again for two seconds (#670, the last steps).
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
 
@@ -90,7 +90,7 @@ sequenceDiagram
 | `ws tasks join ADDRESS VERSION SOURCE SOURCE_VERSION` | Copy the source body into this task. Keep both pages. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
-| `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
+| `ws show ADDRESS` | "On the screen: ...", or why not. The disk or git gets twenty seconds to say whether it is there |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives.

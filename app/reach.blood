@@ -1,6 +1,6 @@
-/// A call to show something, from its question to its answer (#670; docs/design/architecture.md, "Show, and back"). A change and a place of the map are asked for
-/// first and opened then: a worker looks for this one commit or file after the question was put (git/reach.blood, map/reach.blood), and until it is found nothing on
-/// the screen becomes another one. A page that the program knows begins at Arriving; one that it does not know yet is looked for in asked.blood.
+/// A call to show something, from its question to its answer (#670; docs/design/architecture.md, "Show, and back"). It is asked for first and opened then: a worker looks for
+/// this one page, commit or file after the question was put (`Reach.page`, git/reach.blood, map/reach.blood), and until it is found nothing on the screen becomes another one. So an
+/// AI can write a page and show it at once, and what is shown is what the disk has now. Only a day begins at Arriving.
 ///
 ///     call_for ──▶ Looking ──there──▶ Arriving ──all of it has come──▶ Shown
 ///                    ├── nowhere ──▶ Absent          ├── the heading or the line is not there ──▶ Missing
@@ -25,19 +25,58 @@ struct Call { id: u64, whom: Option<u64>, address: str, stage: Stage = Stage.Loo
 pub struct Reach { id: u64, path: str, home: str, folders: Vec<str>, left_out: Vec<str>, clicked: bool = false }
 
 /// What became of it.
-pub enum Outcome { Change(git.There), Place(map.There), Missed(repo.Missed) }
+pub enum Outcome { Page(Paper), Change(git.There), Place(map.There), Missed(repo.Missed) }
 
-fn asks_first(address: str) -> bool { address.starts_with(CHANGES) || address.starts_with(MAP) }
+/// A page of Tasks or the Wiki as the disk has it. `text`: none when it is no plain text.
+pub struct Paper { address: str, text: Option<str> }
+
+fn asks_first(address: str) -> bool { address.starts_with(CHANGES) || address.starts_with(MAP) || is_paper(address) }
+
+/// A picture and a board are no pages, and open in other ways.
+fn is_paper(address: str) -> bool { (address.starts_with(TASKS) || address.starts_with(WIKI)) && address[0..address.find("#") ?? address.len].ends_with(".md") }
 
 priv const MAP: str = "Map/"
 priv const CHANGES: str = "Changes/"
+priv const TASKS: str = "Tasks/"
+priv const WIKI: str = "Wiki/"
+
+/// In which line of work it waits. A project that hangs in a call of an AI does not hold up a click on a change. A page is one short look, and never waits behind the reading of all
+/// pages (`Queue.Files` has one worker) or of all projects.
+pub fn Reach.queue(r: Reach) -> Queue { if r.clicked && !is_paper(r.path) { .Git } else { .Calls } }
 
 /// In a worker.
 fn Reach.look(r: Reach, env: Vec<str>) -> Outcome needs { std.sys.Fs, std.sys.Process } {
     try {
-        if r.path.starts_with(markdown.REAL) { .Place(map.reach(env, r.folders, r.left_out, r.home, r.real_place()?)?) }
+        if is_paper(r.path) { .Page(r.page()?) }
+        else if r.path.starts_with(markdown.REAL) { .Place(map.reach(env, r.folders, r.left_out, r.home, r.real_place()?)?) }
         else if r.path.starts_with(MAP) { .Place(map.reach(env, r.folders, r.left_out, r.home, r.path[MAP.len..r.path.len])?) } else { .Change(git.reach(env, r.folders, r.left_out, r.path)?) }
     } catch { repo.Missed { why, sure } => .Missed(repo.Missed { why, sure }) }
+}
+
+/// This one page, by exactly this name, whatever the areas have read so far.
+fn Reach.page(r: Reach) -> Paper needs { std.sys.Fs } fails { repo.Missed } {
+    let own = if r.path.starts_with(WIKI) { wiki.is_page(r.path[WIKI.len..r.path.len]) } else { tasks.names_task(r.path) is .Some(_) }
+    let text = try {
+        if !own || !files.is_there(r.home, r.path)? { fail repo.Missed { why: "There is no page ${r.path} in this workspace.", sure: true } }
+        files.held("${r.home}/${r.path}")?
+    } catch {
+        std.sys.IoError { path, .. } => fail repo.Missed { why: "It could not be read: ${path}", sure: false }
+        repo.Missed { why, sure } => fail repo.Missed { why, sure }
+    }
+    // The Wiki shows such a file as what it is; Tasks leaves it out (`tasks.State.learn`).
+    if text is .None && r.path.starts_with(TASKS) { fail repo.Missed { why: "${r.path} is not plain text, so it is no task.", sure: true } }
+    Paper { address: r.path.clone(), text }
+}
+
+/// The page of the person has it from now on, so what is shown over it has it too (`State.second`).
+fn State.take_paper(mut s: State, p: Paper) {
+    if p.address.starts_with(WIKI) { s.wiki.take_page(p.address[WIKI.len..p.address.len].clone(), p.text) }
+    else if tasks.names_task(p.address) is .Some(file) && p.text is .Some(raw) { s.tasks.take_page(file, raw) }
+}
+
+/// Whether Tasks or the Wiki has this page already.
+fn State.has_page(s: State, path: str) -> bool {
+    if path.starts_with(WIKI) { s.wiki.page_at(path[WIKI.len..path.len]) is .Some(_) } else { path.starts_with(TASKS) && s.tasks.task_at(path[TASKS.len..path.len]) is .Some(_) }
 }
 
 /// The place on the map of a file by its real path (links.blood).
@@ -54,7 +93,7 @@ fn repo_words(m: repo.Missed) -> str { if m.sure { m.why.clone() } else { "Nobod
 priv const CALL_ENDS: i64 = 20_000
 
 fn State.call_for(mut s: State, whom: Option<u64>, address: str, mut cmds: ui.Cmds<Msg>) {
-    s.newest(whom)
+    s.newest()
     s.begin_call(whom, address, .Looking, mut cmds)
     s.jobs.push(.Reach(s.reach_for(address, false)))
 }
@@ -76,10 +115,7 @@ priv fn State.begin_call(mut s: State, whom: Option<u64>, address: str, stage: S
 const REPLACED: str = "Not on the screen: something else was asked for since."
 
 /// What was asked for before is over.
-fn State.newest(mut s: State, whom: Option<u64>) {
-    s.end_call(.Refused, REPLACED)
-    s.showing = whom ?? 0
-}
+fn State.newest(mut s: State) { s.end_call(.Refused, REPLACED) }
 
 /// Whoever waits hears it, once.
 fn State.end_call(mut s: State, status: door.Status, text: str) {
@@ -95,10 +131,15 @@ fn State.reached(mut s: State, id: u64, to: Outcome, mut cmds: ui.Cmds<Msg>) {
     if c.id != id || c.stage != Stage.Looking { return }
     let shows = match to {
         .Missed(m) => { s.end_call(if m.sure { .Absent } else { .Unavailable }, repo_words(m)); return }
+        .Page(p) => { s.take_paper(p); s.show_for(c.address, mut cmds, c.whom is .None) }
         .Change(there) => s.show_change(c.address, there, c.whom is .None, mut cmds)
         .Place(there) => s.show_on_map(c.address, there, c.whom is .None, mut cmds)
     }
-    if shows is .Offered { s.end_call(.Offered, OFFERED); return }
+    match shows {
+        .Offered => { s.end_call(.Offered, OFFERED); return }
+        .Nowhere { why } => { s.end_call(.Refused, why); return }
+        .Now => {}
+    }
     // The person sees the rest.
     s.call = if c.whom is .None { .None } else { .Some(Call { stage: .Arriving(s.shown[0].in.place), ..c }) }
 }
@@ -107,8 +148,11 @@ fn State.call_ends(mut s: State, id: u64) {
     if s.click_ends(id) { return }
     let .Some(c) = s.call.clone() else { return }
     if c.id != id { return }
-    s.end_call(.Unavailable, if c.stage == Stage.Looking { "Git has not answered yet whether it is there: ${c.address}" } else { "On the screen, but git has not brought what is in it: ${c.address}" })
+    s.end_call(.Unavailable, if c.stage == Stage.Looking { still_silent(c.address, c.address) } else { "On the screen, but git has not brought what is in it: ${c.address}" })
 }
+
+/// `name`: what it is called there.
+fn still_silent(address: str, name: str) -> str { "${if is_paper(address) { "The disk" } else { "Git" }} has not answered yet whether it is there: ${name}" }
 
 /// After every turn: is all of it on the screen? True when somebody hears an answer.
 fn State.settle_call(mut s: State) -> bool {
