@@ -3,7 +3,7 @@
 /// Tests in control_tests.blood and live_tests.blood.
 namespace opencode
 
-priv struct Hold { state: str, ticket: str, usage: Option<talk.Usage> }
+priv struct Hold { state: str, ticket: str, instance: str, serial: i64, usage: Option<talk.Usage>, stopped: talk.Stopped }
 
 priv fn ids_in(n: std.json.DocNode, key: str) -> Vec<str> fails { NoAnswer } {
     let bad = NoAnswer { why: "Could not tell which work is waiting." }
@@ -31,6 +31,12 @@ priv fn waiting(reply: std.json.DocNode) -> Option<talk.Usage> fails { NoAnswer 
     .Some(talk.Usage { at, messages, helpers })
 }
 
+priv fn stopped_before(reply: std.json.DocNode) -> talk.Stopped fails { NoAnswer } {
+    let .Some(n) = reply.get("away") else { fail NoAnswer { why: "Could not check the stopped work." } }
+    if n.is_null() { return talk.Stopped {} }
+    talk.Stopped { messages: ids_in(n, "messages")?, helpers: ids_in(n, "helpers")? }
+}
+
 priv fn local_usage(move usage: Option<talk.Usage>) -> Option<talk.Usage> needs { std.sys.Clock } {
     let .Some(u) = move usage else { return .None }
     u.local = try { .Some(std.time.local(std.time.Timestamp { ns: u.at * 1_000_000 })?) } catch { std.sys.IoError { .. } => .None }
@@ -44,15 +50,19 @@ priv fn proof(text: str, chat: str, before: str) -> Hold fails { NoAnswer } {
     let .Some(reply) = doc.root().get("output") else { fail error }
     let state = word(reply, "state")
     let ticket = word(reply, "ticket")
-    if !yes(reply, "ok") || number_in(doc.root(), "output", "version") != .Some(2) || word(reply, "chat") != chat || ticket == "" || ticket == before { fail error }
-    if state != "open" && state != "paused" && state != "stopping" && state != "stopped" { fail error }
-    Hold { state, ticket, usage: waiting(reply)? }
+    let instance = word(reply, "instance")
+    let serial = number_in(doc.root(), "output", "serial") ?? 0
+    if instance == "" || serial <= 0 { fail error }
+    if !yes(reply, "ok") || number_in(doc.root(), "output", "version") != .Some(3) || word(reply, "chat") != chat || ticket == "" || ticket == before { fail error }
+    if state == "checking" { fail NoAnswer { why: "Checking interrupted work", starting: true } }
+    if state != "open" && state != "paused" && state != "stopping" && state != "stopped" && state != "unknown" && state != "idle" { fail error }
+    Hold { state, ticket, instance, serial, usage: waiting(reply)?, stopped: stopped_before(reply)? }
 }
 
 priv fn control(door: talk.Door, chat: str, action: str, ticket: str = "", target: str = "") -> Hold needs { http.Client } fails { NoAnswer } {
     if door.folder == "" || chat == "" || (action != "read" && action != "look" && ticket == "") { fail NoAnswer { why: "Check the chat first." } }
     let route = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=${escaped(door.folder)}"
-    let body = "{\"input\":{\"chat\":${std.json.encode(chat)},\"version\":2,\"action\":${std.json.encode(action)},\"ticket\":${std.json.encode(ticket)},\"target\":${std.json.encode(target)}}}"
+    let body = "{\"input\":{\"chat\":${std.json.encode(chat)},\"version\":3,\"action\":${std.json.encode(action)},\"ticket\":${std.json.encode(ticket)},\"target\":${std.json.encode(target)}}}"
     let held = proof(ask(door, .Post, route, body)?, chat, ticket)?
     let expected = match action { "pause" => "paused", "stop" | "cut" => "stopping", "end" => "stopped", "go" | "listen" => "open", _ => held.state.clone() }
     if held.state != expected { fail NoAnswer { why: "The chat changed." } }
@@ -94,10 +104,11 @@ priv fn controls_for(door: talk.Door, chat: str, held: Hold) -> talk.Control nee
         "open" => talk.Run.Open
         "paused" => .Paused
         "stopping" => .Stopping
-        "stopped" => after_stop(inbox(door, chat)?)
+        "stopped" | "idle" => after_stop(inbox(door, chat)?)
         _ => .Unknown
     }
-    talk.Control { state, ticket: held.ticket.clone(), usage: local_usage(held.usage.clone()) }
+    if state == talk.Run.Unknown { return unavailable("Check the previous work") }
+    talk.Control { state, ticket: held.ticket.clone(), instance: held.instance.clone(), serial: held.serial, usage: local_usage(held.usage.clone()), stopped: held.stopped.clone() }
 }
 
 priv fn wait_a_bit(ms: u64) needs { std.tasks.Tasks, std.sys.Clock } fails { NoAnswer } {

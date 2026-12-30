@@ -64,9 +64,17 @@ The lead's numbered paragraphs show the words of the original [line](today.md#3-
 
 **Stop** ends the helpers first and the Lead last. A correction you already sent while the Lead was writing can continue once. If you paused first, **Go on** is needed for that correction. A message queued in opencode for another turn stays there. **Check** reads the decision again. It can finish an interrupted Stop. It never sends a second Go on.
 
-[The server control](../../pkg/opencode/policy.blood) runs in `.opencode/plugins/workspace-chat.js`. Workspace writes that file in full when it sets up the chat. Each server keeps its own decision for this folder and chat, even when the window closes. A new connection or Check invalidates older clicks. [Stop](../../pkg/opencode/stop.blood) checks both the running jobs and the active sessions. Each interrupt also checks the current decision and parent chain at the server. A missing or unconfirmed control leaves the chat open for reading.
+[The server control](../../pkg/opencode/policy.blood) runs in `.opencode/plugins/workspace-chat.js`. Workspace writes that file in full when it sets up the chat. Each server keeps its own decision for this folder and chat, even when the window closes. A new connection or Check invalidates older clicks. Each server numbers its replies so a late report from the middle of a Stop cannot undo its result. Replies from different servers need a fresh check. [Stop](../../pkg/opencode/stop.blood) checks both the running jobs and the active sessions. Each interrupt also checks the current decision and parent chain at the server. A missing or unconfirmed control leaves the chat open for reading.
 
 The [two releases tested](https://github.com/hmdfrds/workspace-evidence/blob/d4607e80670a27926fad56f0e2cbe90354979366/docs/design/trials/123-stop/corrections.md) handle a separate next-turn queue differently. The checks coordinate the window and opencode. They cannot undo a tool's work or protect against another program changing the plugin.
+
+### Coming back after three days
+
+Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
+
+[Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready. If a correction is still waiting, **Go on** releases it. A separate next-turn message stays in OpenCode’s queue. A [usage limit](#a-usage-limit) keeps its own deadline.
+
+The plugin checks before the first step takes words from the inbox and at a model request, including compaction. The [window](../../pkg/opencode/control.blood) waits for that decision. If it cannot confirm the decision, use **Check**. A server already running without this control may have started work before Workspace connects. The control cannot cancel a command that has already run or prevent a script restored separately by the server.
 
 ### A usage limit
 
