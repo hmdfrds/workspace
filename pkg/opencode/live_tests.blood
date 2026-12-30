@@ -138,6 +138,75 @@ priv fn still_quiet(mut s: talk.State, told: std.sync.Channel<talk.Told>, word: 
     came
 }
 
+/// A cancellation report and the end of a turn can follow the Stop acknowledgement.
+/// Keep both in the chat. Anything from another helper or a new answer still fails.
+priv fn restarted(s: talk.State, before: u64, children: Vec<str>) -> bool {
+    if !s.can_send() || s.working() || s.deaf != "" || s.said.len() < before { return true }
+    for m in s.said[before..s.said.len()] {
+        if m.open || m.trouble != "" { return true }
+        if m.who == talk.Who.Note && m.cut { continue }
+        if m.who is .Helper { id, left, .. } && !left && children.contains(id) { continue }
+        return true
+    }
+    false
+}
+
+/// The stand-in counts each request once, including ones too short for an active-session check.
+@derive(std.Json)
+priv struct Requests { total: u64, streaming: u64 }
+
+priv fn Requests.ended(before: Requests, after: Requests) -> bool {
+    before.streaming == 2 && after.streaming == 0 && after.total == before.total
+}
+
+priv fn requests(chat: str) -> Requests needs { http.Client, std.sys.Env } fails { NoAnswer } {
+    let bad = NoAnswer { why: "No count from the stand-in." }
+    let port = std.num.parse_u64(std.sys.Env.var("WORKSPACE_STANDIN_PORT") ?? "47611") ?? fail bad
+    let door = talk.Door { url: "http://127.0.0.1:${port}", password: "" }
+    let reply = ask(door, .Get, "/requests/${chat}", "")?
+    try { std.json.decode<Requests>(reply)? } catch { std.json.Bad { .. } => fail bad }
+}
+
+/// A helper can be active before its first request has reached the stand-in.
+priv fn both_streaming(chat: str) -> Requests needs { http.Client, std.sys.Env, std.sys.Clock, std.tasks.Tasks } fails { NoAnswer } {
+    let end = std.sys.Clock.now() + 2_000_000_000
+    loop {
+        let seen = requests(chat)?
+        if seen.streaming == 2 || std.sys.Clock.now() >= end { return seen }
+        wait_a_bit(50)?
+    }
+}
+
+test "a late report after Stop belongs to the work that just ended (#788)" {
+    let children: Vec<str> = ["ses_red", "ses_blue"]
+    let report = talk.Said { id: "report", who: .Helper { id: "ses_red", name: "Red box" }, bits: [.Words { text: "Subagent cancelled" }] }
+    let cut = talk.Said { id: "cut", who: .Note, cut: true, bits: [.Words { text: "Stopped." }] }
+    for before in [0u64, 1u64, 2u64] {
+        let s = talk.State { link: .Ready, chat: "ses_shop" }
+        s.hear(.One { said: report.clone() })
+        s.hear(.One { said: cut.clone() })
+        assert !restarted(s, before, children)
+        assert says(s, "Subagent cancelled") && says(s, "Stopped.")
+        s.hear(.One { said: talk.Said { id: "answer", who: .Ai, bits: [.Words { text: "Stopped." }] } })
+        assert restarted(s, before, children)
+    }
+}
+
+test "a request, a busy Lead or a new helper after Stop still fails the check (#788)" {
+    let before = Requests { total: 7, streaming: 2 }
+    assert before.ended(Requests { total: 7, streaming: 0 })
+    assert !before.ended(Requests { total: 8, streaming: 0 })
+    assert !before.ended(Requests { total: 7, streaming: 1 })
+    let s = talk.State { link: .Ready, busy: true }
+    assert restarted(s, 0, [])
+    s.busy = false
+    s.helpers.push(talk.Helper { id: "new", title: "New", since: 0 })
+    assert restarted(s, 0, [])
+    s.helpers.clear()
+    s.hear(.One { said: talk.Said { id: "report", who: .Helper { id: "new", name: "New" } } })
+    assert restarted(s, 0, ["red"])
+}
+
 const STOPPED: str = "ready, speaks, stopped, stays quiet, speaks again, waits, answered, only once"
 
 /// #423. Until then the message lay at opencode, and the old order went on when something else woke the AI.
@@ -185,8 +254,8 @@ priv fn push_button(mut s: talk.State, act: talk.Action, out: Outside, tell: std
     if s.press(act) is .Some(job) { do_job(job, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
 }
 
-priv fn long_order(colour: str) -> talk.Ask needs { std.sys.Clock, std.sys.Random } {
-    .Say { id: new_id("msg"), text: "CALL subagent {\"agent\":\"general\",\"description\":\"Check ${colour} box\",\"prompt\":\"Check the ${colour} apples SLOW\"}" }
+priv fn long_order(chat: str, colour: str) -> talk.Ask needs { std.sys.Clock, std.sys.Random } {
+    .Say { id: new_id("msg"), text: "CALL subagent {\"agent\":\"general\",\"description\":\"Check ${colour} box\",\"prompt\":\"Check the ${colour} apples WATCH ${chat} SLOW\"}" }
 }
 
 /// #123. The Lead goes idle first. One helper can finish its 300 words, then two must be stopped.
@@ -206,7 +275,7 @@ test "with opencode: Pause lets a helper finish and Stop reaches both helpers of
         scope {
             let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
             if until(mut s, told, |s| s.can_send()) { passed.push("ready") }
-            does(s, long_order("green"), out, tell)
+            does(s, long_order(chat, "green"), out, tell)
             if until(mut s, told, |s| !s.busy && s.helpers.len() == 1 && tools(s) == 1) { passed.push("one") }
             push_button(mut s, .Pause, out, tell)
             if until(mut s, told, |s| s.control.state == talk.Run.Paused && s.helpers.len() == 1) { passed.push("paused") }
@@ -222,21 +291,33 @@ test "with opencode: Pause lets a helper finish and Stop reaches both helpers of
             }
             push_button(mut s, .Go, out, tell)
             if until(mut s, told, |s| s.can_send() && !s.busy && says(s, "Read my latest instructions and the reports first.")) { passed.push("continued") }
-            does(s, long_order("red"), out, tell)
+            does(s, long_order(chat, "red"), out, tell)
             if until(mut s, told, |s| !s.busy && s.helpers.len() == 1 && tools(s) == 2) { passed.push("one") }
-            does(s, long_order("blue"), out, tell)
+            does(s, long_order(chat, "blue"), out, tell)
             if until(mut s, told, |s| !s.busy && s.helpers.len() == 2 && tools(s) == 3) { passed.push("two") }
             push_button(mut s, .Pause, out, tell)
             if until(mut s, told, |s| s.control.state == talk.Run.Paused && s.helpers.len() == 2) { passed.push("paused") }
-            push_button(mut s, .Stop, out, tell)
-            if until(mut s, told, |s| s.can_send() && !s.working()) { passed.push("stopped") }
-            passed.push(still_quiet(mut s, told, "quiet"))
+            try {
+                let children = [h.id.clone() for h in s.helpers]
+                let before = both_streaming(chat)?
+                // Include reports on either side of the acknowledgement.
+                let at = s.said.len()
+                push_button(mut s, .Stop, out, tell)
+                if until(mut s, told, |s| s.can_send() && !s.working()) { passed.push("stopped") }
+                let ran = until_for(mut s, told, 2, |s| restarted(s, at, children))
+                let after = requests(chat)?
+                if !ran && before.ended(after) { passed.push("quiet") }
+                else { passed.push("activity ${ran}, requests ${before.total} to ${after.total}, streams ${before.streaming} to ${after.streaming}") }
+                // Prove a real request registers even if it finishes between observations.
+                does(s, .Say { id: new_id("msg"), text: "Count the boxes again" }, out, tell)
+                if until(mut s, told, |s| !s.working() && says(s, "Stand-in reply to: Count the boxes again")) && requests(chat)?.total > after.total { passed.push("new work seen") }
+            } catch { NoAnswer { why, .. } => passed.push(why) }
             std.tasks.scope_token().cancel()
             std.tasks.Task.join_ok(move one)
         }
         std.sync.Sink.release(move tell)
         std.sync.Channel.release(move told)
-        std.test.assert_eq_str("Pause ${s.why} ${s.control.why}", std.text.join(passed, ", "), "ready, one, paused, finished, no answer, stale, held, continued, one, two, paused, stopped, quiet")
+        std.test.assert_eq_str("Pause ${s.why} ${s.control.why}", std.text.join(passed, ", "), "ready, one, paused, finished, no answer, stale, held, continued, one, two, paused, stopped, quiet, new work seen")
     }
 }
 
