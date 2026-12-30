@@ -1,0 +1,91 @@
+/// Use the Git of the project for both the checks and the fresh client.
+/// A Windows environment passed to wsl.exe is not the environment of Git.
+namespace publish
+
+priv fn keep(e: str) -> bool {
+    let key = std.text.ascii_lower_str(e)
+    !key.starts_with("git_") && !key.starts_with("gcm_") && !key.starts_with("lc_all=") && !key.starts_with("wslenv=") && !key.starts_with("ssh_askpass=")
+}
+
+priv fn outside(env: Vec<str>) -> Vec<str> { [e.clone() for e in env if keep(e)] }
+
+/// Git names a Linux checkout by its path inside that Linux. A path on
+/// the same share in another distribution can have exactly the same name.
+fn native_path(store: str, path: str) -> Option<str> {
+    if wsl.place_of(store) is .Some(p) {
+        let .Some(place) = wsl.place_of(path) else { return .None }
+        if place.distro != p.distro { return .None }
+        return .Some(place.path.clone())
+    }
+    if wsl.place_of(path) is .Some(_) { return .None }
+    .Some(path.replace("\\", "/"))
+}
+
+fn command(env: Vec<str>, store: str, extra: Vec<str> = []) -> std.sys.Command {
+    let own = outside(env)
+    let git: Vec<str> = ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=0", "LC_ALL=C"]
+    for e in extra { git.push(e.clone()) }
+    let (cmd, dir) = match wsl.place_of(store) {
+        .Some(p) => {
+            let args: Vec<str> = ["-C", "/"]
+            for e in git { args.push(e.clone()) }
+            args.push("/usr/bin/git")
+            (wsl.command(p.distro, "/usr/bin/env", args, .Some(own)), p.path.clone())
+        }
+        .None => {
+            let cmd = std.sys.command("git")
+            for e in git { own.push(e.clone()) }
+            cmd.env = .Some(own)
+            (cmd, store.clone())
+        }
+    }
+    for a in ["--git-dir=${dir}", "--no-pager", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "maintenance.auto=false"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 30_000_000_000)
+    cmd
+}
+
+fn local_git(env: Vec<str>, store: str, args: [str]) -> Option<str> needs { std.sys.Process } {
+    let cmd = command(env, store)
+    for a in args { std.sys.arg(mut cmd, a) }
+    read_one(cmd)
+}
+
+fn read_one(cmd: std.sys.Command) -> Option<str> needs { std.sys.Process } {
+    let out = try { std.sys.run_bytes(cmd, 1_048_576)? } catch { std.sys.IoError { .. } => return .None }
+    if !(out.status is .Code(0)) || out.truncated || out.stderr.len() > 0 { return .None }
+    let text = std.text.from_utf8_lossy(out.stdout)
+    .Some(if text.ends_with("\n") { text[0..text.len - 1].clone() } else { text })
+}
+
+/// Never execute a credential command from a project. A Linux can name a
+/// known helper in its user's own Git config. Read that one setting from
+/// outside every checkout and leave the rest of the config out of the client.
+fn named_helper(name: str) -> Option<str> {
+    match name {
+        "cache" | "manager" | "manager-core" | "libsecret" => .Some(name.clone())
+        _ => .None
+    }
+}
+
+fn login_query(env: Vec<str>, linux: str, url: str) -> std.sys.Command {
+    let args: Vec<str> = ["-C", "/", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C", "/usr/bin/git", "config", "--global", "--no-includes", "--get-urlmatch", "credential.helper", url.clone()]
+    wsl.command(linux, "/usr/bin/env", args, .Some(outside(env)))
+}
+
+fn login(env: Vec<str>, store: str, url: str) -> Option<str> needs { std.sys.Process } {
+    let .Some(p) = wsl.place_of(store) else { return .Some("manager") }
+    let name = read_one(login_query(env, p.distro, url)) ?? return .None
+    named_helper(name)
+}
+
+/// Use a temporary client in the same system. Git reads the object path
+/// as a list, separated by colons in Linux and semicolons in Windows.
+fn client_paths(room: str, store: str) -> Option<(str, str)> {
+    if wsl.place_of(store) is .Some(p) {
+        if p.path.contains(":") { return .None }
+        let temp = wsl.Place { distro: p.distro.clone(), path: "/tmp" }
+        return .Some((temp.outside(), "${p.path}/objects"))
+    }
+    if store.contains(";") || wsl.place_of(room) is .Some(_) { return .None }
+    .Some((room.clone(), "${store}/objects"))
+}
