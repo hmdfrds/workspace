@@ -107,7 +107,7 @@ Only nearby messages need layout. Moving to the start asks for older ones. Follo
 
 A bar gets the height of the content, the visible height and the distance scrolled. The page keeps its own place as a letter, a row or a distance. The wheel, keys and handle use the same limits. The handle widens under the mouse. Dragging it leaves the keys in the field or page where they were.
 
-`pkg/look/bar.blood` keeps precise movement in points. For the Windows wheel a line is 24 points. The usual three lines move 72 points, up to one visible height per event. Today estimates the days outside the view and chat estimates messages outside it. The bar can change size when more is measured.
+`pkg/look/bar.blood` keeps precise movement in points. For the Windows wheel it takes what the toolkit says: 100 points for a notch of the usual three lines, as in Chromium, up to one visible height per event. Today estimates the days outside the view and chat estimates messages outside it. The bar can change size when more is measured.
 
 Each area keeps the bar held by the mouse in `look.Hand`. Leaving a page releases the bar and any held selection. `app/navigation.blood` checks what the mouse holds before a jump. A hidden page cannot keep pulling the text when you return.
 
