@@ -1,5 +1,10 @@
 namespace workspace
 
+/// Inspect the questions, without starting any workers.
+fn State.collect_jobs(mut s: State, give: |move Job| -> ()) {
+    s.hand_out(Around { env: [], out: opencode.Outside {} }, give)
+}
+
 /// Gives the slow work of the window to one worker, and `count` answers back to the window.
 fn work_off(mut d: desk.Desk<State, Msg>, count: u64) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
     let jobs = std.sync.Channel.new<Job>(0)
@@ -8,7 +13,7 @@ fn work_off(mut d: desk.Desk<State, Msg>, count: u64) needs { desktop.Bell, http
     let around = Around { env: [], out: opencode.Outside {} }
     scope {
         let worker = fork { work_behind(jobs, around, sink) }
-        d.s.hand_out() { move job => let _ = jobs.try_send(move job) }
+        d.s.hand_out(around) { move job => let _ = jobs.try_send(move job) }
         for _ in 0..count { try { d.send(told.recv()?) } catch { std.sync.ChannelClosed { .. } => {} } }
         std.sync.Channel.close(jobs)
         std.tasks.Task.join_ok(move worker)
@@ -16,6 +21,21 @@ fn work_off(mut d: desk.Desk<State, Msg>, count: u64) needs { desktop.Bell, http
     std.sync.Sink.release(move sink)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move told)
+}
+
+test "skip the reads of a visit we left, never a paste or the work of the page" {
+    let a = Around { env: [], out: opencode.Outside {} }
+    let to = Receiver.Visit(6)
+    let read = PictureRead { to, number: 2 }
+    assert Job.Picture { read, job: pictures.Job { folder: "", path: "", w: 1.0, h: 1.0 } }.retired(a) == .Some(6)
+    assert Job.Picture { read, job: pictures.Job { folder: "", path: "", from: .File { path: "a.png" }, w: 1.0, h: 1.0 } }.retired(a) == .None
+    assert Job.Reach(Reach { receiver: to, id: 2, to: .Nowhere, home: "", roots: repo.no_roots() }).retired(a) == .Some(6)
+    assert Job.Repo { to, job: .Files { path: "", sha: "a1", merged: false } }.retired(a) == .Some(6)
+    assert Job.Repo { to: .Page, job: .Files { path: "", sha: "a1", merged: false } }.retired(a) == .None
+    assert Job.Map { to, job: .Touched { path: "", shas: [] } }.retired(a) == .Some(6)
+    assert Job.Asks { to, job: repo.Asks { turn: 1, projects: [], path: "", dir: "" } }.retired(a) == .Some(6)
+    a.visit.store(6, .Release)
+    assert Job.Map { to, job: .Touched { path: "", shas: [] } }.retired(a) == .None
 }
 
 // That these two end at all shows that the workers end with the window.
@@ -91,7 +111,7 @@ test "the pages come while git hangs (#319)" {
         // Nobody works on what git is asked, as when all who could are waiting for an answer.
         queues.give(.Repo { to: .Page, job: .Check { folder: "" } })
         queues.give(.Repo { to: .Page, job: .Check { folder: "" } })
-        d.s.hand_out() { move job => queues.give(move job) }
+        d.s.hand_out(around) { move job => queues.give(move job) }
         scope {
             let one = fork { work_behind(queues.files, around, sink) }
             while d.s.wiki.pages.len() == 0 { d.send(try { told.recv()? } catch { std.sync.ChannelClosed { .. } => break }) }
@@ -192,13 +212,35 @@ test "a search for callers ends when nobody waits for it, and one for a branch i
         let told = std.sync.Channel.new<Msg>(0)
         let sink = told.sink()
         let found: Vec<u64> = []
-        for (request, of) in [(7u64, ""), (6, ""), (6, base)] {
-            do_job(.Callers(repo.Callers { projects: [repo.Project { name: "shop", path: "${t.folder}/shop", store: "shop", dir: "" }], path: "${t.folder}/shop", sha: sha.clone(), base: of.clone(), request }), around, sink)
+        for (request, of) in [(7u64, ""), (6, ""), (6, base.clone())] {
+            do_job(.Callers { to: .Page, job: repo.Callers { projects: [repo.Project { name: "shop", path: "${t.folder}/shop", store: "shop", dir: "" }], path: "${t.folder}/shop", sha: sha.clone(), base: of.clone(), request } }, around, sink)
             if told.try_recv() is .Ok(.Changes(.Callers { found: answer, .. })) { found.push(answer.callers.len()) }
         }
+        assert found == [1, 0, 1]
+        // The visit needs number 1 even though the page has gone on to 7. A closed visit
+        // needs nothing any more, even for the whole branch. The replies keep their receivers.
+        around.visiting.store(1, .Release)
+        around.visit.store(9, .Release)
+        let asked: Vec<(u64, u64)> = []
+        for (id, of) in [(9u64, ""), (8, base)] {
+            let j = repo.Callers { projects: [repo.Project { name: "shop", path: "${t.folder}/shop", store: "shop", dir: "" }], path: "${t.folder}/shop", sha: sha.clone(), base: of.clone(), request: 1 }
+            do_job(.Callers { to: .Visit(id), job: move j }, around, sink)
+            if told.try_recv() is .Ok(.Within { visit, all }) {
+                if all.len() == 1 && all[0] is .Changes(.Callers { found: answer, .. }) { asked.push((visit, answer.callers.len())) }
+                else if all.len() == 0 { asked.push((visit, 0)) }
+            }
+        }
+        assert asked == [(9, 1), (8, 0)]
+        // The first visit ended while both checks waited. Neither can start a search.
+        do_job(.Ahead { to: .Visit(8), job: repo.Ahead { all: [] } }, around, sink)
+        do_job(.Fits { to: .Visit(8), job: repo.Fits { key: "one", sides: [] } }, around, sink)
+        for _ in 0..2 { assert told.try_recv() is .Ok(.Within { visit, all }) && visit == 8 && all.len() == 0 }
+        do_job(.Fits { to: .Visit(9), job: repo.Fits { key: "two", sides: [] } }, around, sink)
+        assert told.try_recv() is .Ok(.Within { visit, all }) && visit == 9 && all.len() == 1 && all[0] is .Changes(.Fitted(fit)) && fit.key == "two"
+        do_job(.Ahead { to: .Visit(9), job: repo.Ahead { all: [] } }, around, sink)
+        assert told.try_recv() is .Ok(.Within { visit, all }) && visit == 9 && all.len() == 1 && all[0] is .Changes(.Ahead(_))
         std.sync.Sink.release(move sink)
         std.sync.Channel.release(move told)
-        assert found == [1, 0, 1]
     }
 }
 
