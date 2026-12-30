@@ -145,6 +145,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    `look` has tests for its colours; the rest of it is drawn in the tests of every area.
    A package that reads text from outside (code, a message of git, a page, an answer of the AI) gives each of its readers to `odd_tests.blood`, which damages
    texts at random: a fault cannot be caught in Blood, so one odd file would end the whole program (#794). A new reader is one more line there.
+   `app/odd_tests.blood` draws the whole window with such texts and works it with random keys and clicks (#809): a new place is one more line in `random_place`.
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 

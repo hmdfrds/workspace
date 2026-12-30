@@ -4,8 +4,9 @@
 /// Tests: vault_tests.blood.
 namespace vault
 
-/// One secret as it stands in the file. `value` is encrypted, in Base64.
-pub struct Sealed { name: str, value: str }
+/// One secret as it stands in the file. `value` is encrypted, in Base64. `was`: the names it had before. Whoever asks for one of them gets the same value, for a
+/// page that was deleted, an old version of one and a command that somebody wrote down keep the old name (issue #807).
+pub struct Sealed { name: str, value: str, was: Vec<str> = [] }
 
 /// It could not be kept, or not be read. `why` is a sentence for the person.
 pub struct NotKept { why: str }
@@ -21,7 +22,8 @@ pub fn keep(folder: str, wanted: str, value: str) -> str needs { std.sys.Fs, Vau
     while shelf.at(name) is .Some(ix) {
         // One from another computer cannot be read here, and is not written over.
         let same = try { unseal(shelf.all[ix].value)? == value } catch { NotKept { .. } => false }
-        if same { return name }
+        // Under the name that it has now.
+        if same { return shelf.all[ix].name.clone() }
         name = "${wanted}-${n}"
         n += 1
     }
@@ -36,6 +38,31 @@ pub fn names(folder: str) -> Vec<str> needs { std.sys.Fs } fails { NotKept } {
     all.sort_by(|a, b| a.cmp(b))
     all
 }
+
+/// Every name that a secret had before, with the one it has now.
+pub fn former(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { NotKept } {
+    let all: Vec<(str, str)> = []
+    for x in read(folder)?.all { for old in x.was { all.push((old.clone(), x.name.clone())) } }
+    all
+}
+
+/// Whether `value` finds something under this name.
+pub fn holds(folder: str, name: str) -> bool needs { std.sys.Fs } fails { NotKept } { read(folder)?.at(name) is .Some(_) }
+
+/// Gives a secret another name. The value is not opened for it.
+pub fn rename(folder: str, old: str, new: str) needs { std.sys.Fs } fails { NotKept } {
+    let shelf = read(folder)?
+    let .Some(ix) = shelf.at(old) else { fail NotKept { why: "There is no secret with the name ${old}." } }
+    if shelf.at(new) is .Some(other) && other != ix { fail NotKept { why: why_taken(new, shelf.all[other].name) } }
+    let was = [w.clone() for w in shelf.all[ix].was if w != new]
+    if shelf.all[ix].name != new { was.push(shelf.all[ix].name.clone()) }
+    shelf.all[ix].was = was
+    shelf.all[ix].name = new.clone()
+    shelf.write()?
+}
+
+/// Why a new secret cannot have this name. `now`: how the one is called that has it.
+pub fn why_taken(name: str, now: str) -> str { if name == now { "There is a secret with the name ${name} already" } else { "${now} was called ${name} before, and old notes still find it under that name" } }
 
 pub fn value(folder: str, name: str) -> str needs { std.sys.Fs, Vault } fails { NotKept } {
     let shelf = read(folder)?
@@ -58,7 +85,7 @@ pub fn drop(folder: str, name: str) -> Option<Sealed> needs { std.sys.Fs } fails
     let shelf = read(folder)?
     let .Some(ix) = shelf.at(name) else { return .None }
     let gone = shelf.all[ix].clone()
-    shelf.all.retain(|x| x.name != name)
+    shelf.all.retain(|x| x.name != gone.name)
     shelf.write()?
     .Some(gone)
 }
@@ -68,7 +95,8 @@ pub fn put_back(folder: str, one: Sealed, over: bool = false) needs { std.sys.Fs
     let shelf = read(folder)?
     if over { shelf.all.retain(|x| x.name != one.name) }
     if shelf.at(one.name) is .Some(_) { fail NotKept { why: "There is a new secret with the name ${one.name} by now." } }
-    shelf.all.push(one.clone())
+    // Another one can have a former name of it by now.
+    shelf.all.push(Sealed { was: [w.clone() for w in one.was if shelf.at(w) is .None], ..one.clone() })
     shelf.write()?
 }
 
@@ -89,7 +117,8 @@ pub fn hold(path: str, text: str) needs { std.sys.Fs, Vault } fails { NotKept } 
     try { files.put(path, sealed)? } catch { std.sys.IoError { .. } => fail NotKept { why: "It could not be saved: ${path}" } }
 }
 
-priv fn Shelf.at(s: Shelf, name: str) -> Option<u64> { s.all.find_index(|x| x.name == name) }
+/// No name is there twice, neither as one of today nor as a former one.
+priv fn Shelf.at(s: Shelf, name: str) -> Option<u64> { s.all.find_index(|x| x.name == name || x.was.any(|w| w == name)) }
 
 priv fn read(folder: str) -> Shelf needs { std.sys.Fs } fails { NotKept } {
     let path = "${folder}/secrets.json"
@@ -101,7 +130,7 @@ priv fn read(folder: str) -> Shelf needs { std.sys.Fs } fails { NotKept } {
         let .Some(list) = doc.root().get("secrets") else { fail std.json.Bad { at: 0, field: .None, expected: "secrets", found: .Other } }
         let it = list.elems()
         while it.next(list) is .Some(x) {
-            if x.get("name") is .Some(name) && x.get("value") is .Some(value) { shelf.all.push(Sealed { name: name.as_str() ?? "", value: value.as_str() ?? "" }) }
+            if x.get("name") is .Some(name) && x.get("value") is .Some(value) { shelf.all.push(Sealed { name: name.as_str() ?? "", value: value.as_str() ?? "", was: former_in(x) }) }
         }
     } catch {
         std.sys.IoError { .. } => fail NotKept { why: "The secrets could not be read: ${path}" }
@@ -110,8 +139,14 @@ priv fn read(folder: str) -> Shelf needs { std.sys.Fs } fails { NotKept } {
     shelf
 }
 
+priv fn former_in(x: std.json.DocNode) -> Vec<str> {
+    let was: Vec<str> = []
+    if x.get("was") is .Some(list) { let it = list.elems(); while it.next(list) is .Some(w) { if w.as_str() is .Some(name) { was.push(name) } } }
+    was
+}
+
 priv fn Shelf.write(s: Shelf) needs { std.sys.Fs } fails { NotKept } {
-    let rows = ["    {\"name\": ${std.json.encode(x.name)}, \"value\": ${std.json.encode(x.value)}}" for x in s.all]
+    let rows = ["    {\"name\": ${std.json.encode(x.name)}, \"value\": ${std.json.encode(x.value)}${if x.was.len() > 0 { ", \"was\": [${std.text.join([std.json.encode(w) for w in x.was], ", ")}]" } else { "" }}}" for x in s.all]
     let text = "{\n  \"secrets\": [\n${std.text.join(rows, ",\n")}\n  ]\n}\n"
     try {
         std.sys.Fs.make_dir_all(files.folder_of(s.path))?
