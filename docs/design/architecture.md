@@ -284,7 +284,7 @@ The disk can also refuse a write, because it is full or another program holds th
 
 Refused: a journal for all files together, as a database has. The pages are plain files that other programs change too, so it could not promise more than this, and only one kind of click needs it.
 
-`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. `app/refused_tests.blood` lets the disk refuse everything from one write on and then work again. Not tried: the history, which git writes, and a real disk.
+`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. `app/refused_tests.blood` lets the disk refuse everything from one write on and then work again. The history is written by git: `pkg/history/begin_tests.blood` cuts the power while it is made for the first time (#867), and git was killed at 66 random moments without losing a version (#873). With a real Linux whose file server stopped eleven times while somebody typed, 777 saves were refused and every line stands on the page once (#860). Not tried: a real power cut.
 
 ## Many projects
 
