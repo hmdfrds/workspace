@@ -25,7 +25,8 @@ pub struct State {
     grounds: Vec<Ground> = []
     /// The worktrees of these projects: the map does not show them, and an address can name one (#740).
     trees: Vec<repo.Project> = []
-    /// The files of a commit. A commit never changes, so none is asked for twice.
+    /// The files of a commit. A commit never changes, so none is asked for twice. In `asked` and in `traced` a question stands with false when git gave no answer: whoever comes
+    /// back asks it again (#900).
     touched: std.Map<str, Vec<repo.File>> = std.Map.new<str, Vec<repo.File>>()
     asked: std.Map<str, bool> = std.Map.new<str, bool>()
     /// A missing place is looked up in this map's own projects. A visit must not inherit a wait for another map.
@@ -92,8 +93,9 @@ pub enum Msg {
     /// From outside: what `do_job` has read.
     Ground { ground: Ground }
     Uses { store: str, stamp: str, uses: Uses, lost: bool = false }
-    Gone { project: str, old: str, new: str }
-    Touched { files: Vec<(str, Vec<repo.File>)> }
+    /// `lost`: git gave no answer; of commits, those for which it gave none.
+    Gone { project: str, old: str, new: str, lost: bool = false }
+    Touched { files: Vec<(str, Vec<repo.File>)>, lost: Vec<str> = [] }
     Lines { opening: u64, lines: Vec<repo.Line>, note: repo.LineNote }
     /// From outside: a place that was just looked for and found (reach.blood).
     Brought { ground: Ground, box: u64 }
@@ -222,6 +224,13 @@ pub fn State.touch(mut s: State, c: changes.State) {
     s.mark(c)
 }
 
+/// The questions that got an answer, or still wait for one.
+priv fn answered(all: std.Map<str, bool>) -> std.Map<str, bool> {
+    let some = std.Map.new<str, bool>()
+    for k in all.keys() { if all.lookup(k) ?? false { some.insert(k.clone(), true) } }
+    some
+}
+
 priv fn State.ask(mut s: State, path: str, move shas: Vec<str>) {
     if shas.len() == 0 { return }
     for sha in shas { s.asked.insert(sha.clone(), true) }
@@ -246,14 +255,19 @@ pub fn State.let_go(mut s: State) {
 
 /// The window looks at all projects when a page is opened, and the stamp of each one then says whether anything is to be searched again (`State.take_ground`).
 /// Only what a stamp cannot say is searched each time: a search takes seconds, one project after the other (#751).
-priv fn State.come_here(mut s: State) {
+priv fn State.come_here(mut s: State, c: changes.State) {
+    // A note is looked for when its project has been read again (`State.settle_notes`).
+    s.traced = answered(s.traced)
+    let some = s.asked.len()
+    s.asked = answered(s.asked)
+    if s.asked.len() < some { s.touch(c) }
     for g in s.grounds { if g.blind || g.lost { s.jobs.push(.Uses { project: g.project.clone(), stamp: g.stamp.clone() }) } }
 }
 
 priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move msg {
-        .Here => { s.come_here(); cmds.after(std.time.millis(20), .Drawn) }
-        .Beside => s.come_here()
+        .Here => { s.come_here(c); cmds.after(std.time.millis(20), .Drawn) }
+        .Beside => s.come_here(c)
         .Drawn => if !c.menu.has_field() { cmds.focus(s.ground_id()) }
         .Ground { ground } => {
             // A visit asks once for each missing project. The page below can ask again on each refresh.
@@ -290,7 +304,11 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
             s.grounds[ix].uses = placed(s.grounds[ix], uses)
             s.join_calls()
         }
-        .Touched { files } => { for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }; s.mark(c) }
+        .Touched { files, lost } => {
+            for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }
+            for sha in lost { s.asked.insert(sha.clone(), false) }
+            s.mark(c)
+        }
         .Lines { opening, lines, note } => {
             let .Some(f) = s.file else { return .None }
             if f.reading != .Some(opening) { return .None }
@@ -341,7 +359,10 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
         .Words(next) => if s.tool is .Write { from, to, was, ai, .. } { s.tool = .Write { from: from.clone(), to: to.clone(), was: was.clone(), text: next, ai } }
         .Put => { s.put(); cmds.focus(s.ground_id()) }
         .DropNote => { s.drop_note(); cmds.focus(s.ground_id()) }
-        .Gone { project, old, new } => s.follow(project, old, new)
+        .Gone { project, old, new, lost } => {
+            if lost { for g in s.grounds.clone() { if g.project.name == project { s.traced.insert(trace_of(g, old), false) } } }
+            s.follow(project, old, new)
+        }
         .Step { flight } => {
             if flight != s.flight { return .None }
             s.step += 1
