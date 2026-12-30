@@ -1,0 +1,237 @@
+/// The editor can show a tick before the day is on disk. The task follows only the saved day (#759).
+namespace workspace
+
+test "the editor shows a tick at once and the linked page waits for the day" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship")])?
+        on_page(mut d, .Page { top: 0.0, stroke: .Tick { line: 0 } })
+        assert d.s.today.page.page.text == "- [x] Ship"
+        assert d.s.tasks.tasks[0].done == "" && !d.s.tasks.tasks[0].unsaved
+        d.s.keep_all()
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")? == "# Ship"
+        done(mut d)
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")?.contains("done: yes")
+    }
+}
+
+test "a day that cannot be saved cannot mark the task done" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship")])?
+        let name = "${dir.path()}/Today/${std.time.format_date(d.s.today.day)}.md"
+        std.sys.Fs.rename(name, "${dir.path()}/old")?
+        std.sys.Fs.make_dir_all(name)?
+        on_page(mut d, .Page { top: 0.0, stroke: .Tick { line: 0 } })
+        d.s.keep_all()
+        assert d.s.today.page.page.text == "- [x] Ship" && d.s.today.said.trouble != ""
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")? == "# Ship"
+        std.sys.Fs.rename(name, "${dir.path()}/busy")?
+        std.sys.Fs.rename("${dir.path()}/old", name)?
+        d.s.keep_all()
+        done(mut d)
+        assert std.sys.Fs.read_text(name)? == "- [x] Ship"
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")?.contains("done: yes")
+    }
+}
+
+test "a refresh can show a different day without giving an order to a task" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship")])?
+        let name = "${dir.path()}/Today/${std.time.format_date(d.s.today.day)}.md"
+        std.sys.Fs.write(name, std.bytes.of_str("- [x] Ship"))?
+        d.s.come_back(5_000_000_000)
+        done(mut d)
+        assert d.s.today.page.page.text == "- [x] Ship"
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")? == "# Ship"
+    }
+}
+
+test "changing the checkbox twice before saving makes no change to the task" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship")])?
+        for _ in 0..2 { on_page(mut d, .Page { top: 0.0, stroke: .Tick { line: 0 } }) }
+        d.s.keep_all()
+        assert d.s.tasks.acts.len() == 0 && d.s.tasks.waiting_tick() is .None
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")? == "# Ship"
+    }
+}
+
+test "ticking another day goes through the same check and refuses a replacement row" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for changed in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let day = std.time.civil_from_days(19_997)
+            let d = on_day(dir.path(), "Now", [("Tasks/ship.md", "# Ship"), ("Today/2024-10-01.md", "- [ ] Ship")])?
+            let path = "${dir.path()}/Today/2024-10-01.md"
+            d.send(.Today(.Other { day, m: .Page { top: 0.0, stroke: .Tick { line: 0 } } }))
+            if changed { std.sys.Fs.write(path, std.bytes.of_str("- [ ] Other"))? }
+            done(mut d)
+            let task = std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")?
+            assert task.contains("done: yes") == !changed
+            let expected = if changed { "- [ ] Other" } else { "- [x] Ship" }
+            assert std.sys.Fs.read_text(path)? == expected && d.s.tasks.waiting_tick() is .None
+        }
+    }
+}
+
+test "a saved day can finish the exact task once after restart, never a replacement" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for at in ["before", "after", "changed task", "other row", "beside", "after task", "reopened", "replacement"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = dir.path()
+            let d = on_day(root, "- [ ] Ship", [("Tasks/ship.md", "# Ship")])?
+            let day = d.s.today.day
+            let path = "${root}/Today/${std.time.format_date(day)}.md"
+            let task = "${root}/Tasks/ship.md"
+            on_page(mut d, .Page { top: 0.0, stroke: .Tick { line: 0 } })
+            d.s.saving_days(true)
+            assert d.s.tasks.waiting_tick() is .Some(_)
+            let pending = std.sys.Fs.read_text("${root}/Tasks/pending-boxes.json")?
+            assert !pending.contains("Ship")
+            if at != "before" && at != "beside" { d.s.today.keep() }
+            if at == "beside" { std.sys.Fs.write("${root}/Today/${std.time.format_date(day)} (2).md", std.bytes.of_str("- [x] Ship"))? }
+            if at == "changed task" { std.sys.Fs.write(task, std.bytes.of_str("# Ship\nNew instructions"))? }
+            if at == "other row" { std.sys.Fs.write(path, std.bytes.of_str("Heading\n- [x] Ship"))? }
+            if at == "replacement" {
+                std.sys.Fs.rename(task, "${root}/old")?
+                std.sys.Fs.write(task, std.bytes.of_str("# Ship"))?
+            }
+            if at == "after task" || at == "reopened" {
+                assert d.s.tasks.days_to_check(true).len() == 0
+                assert read_behind(mut d) && d.s.tasks.checked_ticks()
+                d.s.tasks.saved_day(std.time.format_date(day), markdown.boxes_in("- [x] Ship"))
+                assert std.sys.Fs.read_text(task)?.contains("done: yes") && d.s.tasks.acts.len() == 1
+                assert !d.s.tasks.acts[0].ai
+                if at == "reopened" { std.sys.Fs.write(task, std.bytes.of_str("# Ship"))? }
+            }
+            let expected = at == "after" || at == "after task" || at == "other row"
+            for _ in 0..2 {
+                let fresh = desk.of(State.of(root, day))
+                fresh.s.today.wants.push(.Open { day })
+                fresh.s.tasks.recover_boxes()
+                fresh.s.look()
+                fresh.send(.Start)
+                done(mut fresh)
+                let words = std.sys.Fs.read_text(task)?
+                assert words.contains("done: yes") == expected
+                assert words.contains("New instructions") == (at == "changed task")
+                assert fresh.s.tasks.waiting_tick() is .None
+            }
+        }
+    }
+}
+
+test "a busy task waits for the box without a blind write on the next try" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for replacement in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = dir.path()
+            let d = on_day(root, "- [ ] Ship", [("Tasks/ship.md", "# Ship")])?
+            let file = "${root}/Tasks/ship.md"
+            on_page(mut d, .Page { top: 0.0, stroke: .Tick { line: 0 } })
+            d.s.saving_days(true)
+            std.sys.Fs.rename(file, "${root}/old")?
+            std.sys.Fs.make_dir_all(file)?
+            d.s.keep_all()
+            done(mut d)
+            assert d.s.tasks.waiting_tick() is .Some(_) && d.s.today.known == "- [x] Ship"
+            std.sys.Fs.rename(file, "${root}/busy")?
+            if replacement { std.sys.Fs.write(file, std.bytes.of_str("# Ship\nBy air."))? }
+            else { std.sys.Fs.rename("${root}/old", file)? }
+            d.s.look()
+            done(mut d)
+            let final_words = std.sys.Fs.read_text(file)?
+            assert final_words.contains("done: yes") == !replacement
+            assert final_words.contains("By air.") == replacement
+            assert d.s.tasks.waiting_tick() is .None
+        }
+    }
+}
+
+test "two clicks on another day before work are kept together, even on close" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for how in ["work", "close", "undo"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let day = std.time.civil_from_days(19_997)
+            let first = "- [ ] Ship\n"
+            let path = "${dir.path()}/Today/2024-10-01.md"
+            let d = on_day(dir.path(), "Now", [("Tasks/ship.md", "# Ship"), ("Tasks/send.md", "# Send"), ("Today/2024-10-01.md", "${first}- [ ] Send")])?
+            for line in [0u64, if how == "undo" { 0u64 } else { first.len }] {
+                d.send(.Today(.Other { day, m: .Page { top: 0.0, stroke: .Tick { line } } }))
+            }
+            if how == "close" {
+                d.s.keep_all()
+                assert d.s.tasks.waiting_tick().is_some()
+                let next = desk.of(State.of(dir.path(), d.s.today.day))
+                next.s.tasks.recover_boxes()
+                next.s.look()
+                done(mut next)
+                assert next.s.tasks.waiting_tick() is .None
+            } else {
+                done(mut d)
+                assert d.s.tasks.waiting_tick() is .None
+            }
+            let saved = if how == "undo" { "${first}- [ ] Send" } else { "- [x] Ship\n- [x] Send" }
+            assert std.sys.Fs.read_text(path)? == saved
+            for name in ["ship", "send"] {
+                assert std.sys.Fs.read_text("${dir.path()}/Tasks/${name}.md")?.contains("done: yes") == (how != "undo")
+            }
+        }
+    }
+}
+
+test "a draft still waiting after a restart holds only its own task or day" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for path in ["Today/2024-10-04.md", "Tasks/ship.md", "Wiki/other.md"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = dir.path()
+            let d = on_day(root, "- [ ] Ship", [("Tasks/ship.md", "# Ship")], .Some(std.time.civil_from_days(20_000)))?
+            on_page(mut d, .Page { top: 0.0, stroke: .Tick { line: 0 } })
+            d.s.saving_days(true)
+            d.s.today.keep()
+            let stuck = files.Stuck {}
+            stuck.hold(root, files.Unsaved { path: path.clone(), known: "", text: "newer" }, "busy")
+            let fresh = desk.of(State.of(root, d.s.today.day))
+            fresh.s.tasks.recover_boxes()
+            fresh.s.look()
+            done(mut fresh)
+            let other = path == "Wiki/other.md"
+            assert std.sys.Fs.read_text("${root}/Tasks/ship.md")?.contains("done: yes") == other
+            assert fresh.s.tasks.waiting_tick().is_some() != other
+            stuck.free(root, path)
+            fresh.s.look()
+            done(mut fresh)
+            assert std.sys.Fs.read_text("${root}/Tasks/ship.md")?.contains("done: yes")
+            assert fresh.s.tasks.waiting_tick() is .None
+        }
+    }
+}
+
+test "a card that also saves a second box on the day keeps both changes" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship\n- [ ] Send", [("Tasks/ship.md", "# Ship"), ("Tasks/send.md", "# Send")])?
+        // Between typing and the delayed save the other card gets a click.
+        d.s.today.page.page.tick(0)
+        d.send(.Tasks(.Tick { key: "send.md" }))
+        done(mut d)
+        assert d.s.today.known == "- [x] Ship\n- [x] Send"
+        assert d.s.tasks.waiting_tick() is .None && d.s.tasks.waiting_day() is .None
+        for name in ["ship", "send"] {
+            assert std.sys.Fs.read_text("${dir.path()}/Tasks/${name}.md")?.contains("done: yes")
+        }
+    }
+}
