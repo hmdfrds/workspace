@@ -181,7 +181,7 @@ The line is yellow. Beside a place that is gone it is the only thing about code 
 - The key or the file is not there: `session.hours is not there`, `application.yml is not in develop`.
 - **For work that is on its way it is grey:** `… is 8, and 12 in feature/hours`, or `… and 12 is not committed`. So yellow means: `develop` had it and gave it up, or nobody has it. When the branch of the page has another value by now, both are said: `… is 8, and 14 in feature/hours, not 12`.
 - An entry that was replaced is never compared: its words stay as they were, so it would be yellow for ever.
-- A click opens the small window with the line of the file, a table with the value in each release (section 3), and "Check this page" and "Change the code" (#432): the second is for when the page is right, and asks the AI.
+- A click opens the small window with the line of the file, a table with the value in each release (section 3), and "Check this page" and "Change the code" (#432): the second is for when the page is right, and asks the AI. It asks for a git worktree of its own, so that your checkout stays on its branch (#772).
 
 How a value is read: [wiki-proofs.md](wiki-proofs.md#a-decided-value).
 
