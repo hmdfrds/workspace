@@ -69,6 +69,15 @@ The menu left, then the tree of the pages, the page, and the chat right.
 
 **Without a page:** `No pages yet. Tell the AI in the chat what you decide: it keeps it here.`, with "Write the first page" and "New page". The first gives the chat a question that makes **one** page. It is there only when the AI is connected and not at work.
 
+### In a small window
+
+The list stands beside the page as long as the page keeps 480 points (#816). With less the page has all the room, and "Pages" at the left of its bar brings the list over it. It goes when a page or a heading is chosen, with Esc, and with a click beside it. Ctrl+N and Ctrl+Shift+O bring it too.
+
+- While it is away its keys work on: Up and Down go through the pages, Enter writes. A line at the left edge of the page shows that they are there.
+- Words in the bar never break. When they do not all fit, the short ones stand there: "Changed", and only the plus for "New page under this".
+- 480 leaves 432 points for the text, about 55 letters in a line [choice]. What counts is the room of the page, not of the window, for the menu can be folded.
+- Windows does the same with its navigation: "Only a menu button (`LeftMinimal`) on small window widths (640px or less)", and "when opened, the pane overlays the left side of the content" ([NavigationView](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/navigationview), 2026-10-02).
+
 ### The outline, and who links here
 
 One list below the pages, with two words above it (#517, [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/wiki-outline/round-1.md)).
