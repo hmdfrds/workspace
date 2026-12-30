@@ -22,6 +22,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **Delivery and work are separate.** Sent keeps [a first request](../../pkg/sent/delivery.blood) in `conversations.json` until the host reports its user ID. [The receipt](../../pkg/talk/receipts.blood) identifies the chat and store. An older history page must also answer the current connection. A local echo cannot confirm anything. A missing message proves nothing. Only the person can retry, with the saved ID and the same inputs. No copy of the selection goes into the file.
 - **One snapshot per send.** [The window](../../app/attachments.blood) waits for the named pastes and keeps a single send in progress. A worker [captures](../../pkg/opencode/pictures.blood) the files in order. Chat or Sent saves a fingerprint with the request before OpenCode receives those same bytes. Neither recovery file holds the bytes. The reading ticket stays in memory. A cancelled or late read has no message to send (#768).
 - **One saved owner for each post.** [Chat](../../pkg/chat/kept.blood) saves typed messages before they go out. A receipt for a reply moves it to `Filing`. [Sent](../../pkg/sent/replies.blood) saves that ID on the original line. Chat retires the post after that save. If the line is missing in the fully read conversation, Workspace reports it and leaves the reply in the chat. A restart can see both copies and finishes the same steps without sending. No rollback of a line depends on memory (#763).
+- **A recovery copy holds words only.** If the ordinary draft save fails, [Chat keeps a second copy when it can](agents.md#2-chat). Only a save to the main draft can let a typed message leave (#831).
 - **One reader per connected chat.** A [conversation](../../pkg/sent/conversation.blood) holds the lines, the requests still waiting for a receipt, the last finished message and any disputed commits. Its key is the OpenCode store and chat ID together. The folder owns the next number. A switch replaces the reader. A result from an earlier reader cannot finish the new reader's work, even after a switch back. See the [window tests](../../app/line_owner_tests.blood) and [worker tests](../../pkg/sent/conversation_tests.blood).
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
@@ -323,6 +324,14 @@ stateDiagram-v2
 - **The stamp** (`pkg/map/ground.blood`): the commit, the names of all files, and for each changed file when it was written and how long it is, or that it is gone. A file that git was told not to compare (`git update-index --assume-unchanged`, `--skip-worktree`) counts like a changed one, for `git status` never names it.
 - **Blind** is a stamp that cannot say everything: more than 200 such files, or a project whose settings start a program to compare files.
 - **An answer for an older stamp is dropped.** What was found before stays while a search runs, and also when it fails.
+
+## A file of a Linux by its name
+
+A name in Linux can have any sign but `/`. Windows allows nine of them (`" * : < > ? \ |` and those that cannot be seen) in no name, and the share of WSL shows each as another letter: U+F000 and its number. So a file that git calls `a "b".md` is not there for Windows by that name (#827).
+
+- **The whole program uses the name that git has.** One layer in front of all files gives Windows the other one, and gives the real one back when a folder is listed (`pkg/shares/named.blood`, `pkg/wsl/signs.blood`). No area knows about it.
+- **Not covered:** a new file in a folder whose own name has such a sign. The program writes into no folder of a project.
+- A made history with such names is asked every question that the program has for git, on Windows and inside a Linux (`pkg/git/history_tests.blood`).
 
 ## When files do not answer
 
