@@ -26,13 +26,27 @@ priv fn same_project(env: Vec<str>, t: repo.Target) -> bool needs { std.sys.Fs, 
     t.identity != "" && branch_name(t.base) && identity(env, t.path, t.store) == .Some(t.identity.clone()) && server_at(env, t.store) == .Some(t.server.clone())
 }
 
+/// Git often expands the short name of a Windows folder. Keep the path
+/// comparison exact in Linux. Only two actual Windows directories with the
+/// same volume and file number can pass under different names.
+priv fn same_checkout(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if a == b { return a != "" }
+    if a.len < 3 || b.len < 3 || a.byte(1) != ':' || b.byte(1) != ':' || a.byte(2) != '/' || b.byte(2) != '/' { return false }
+    try {
+        let first = std.sys.Fs.stat(a)?
+        let other = std.sys.Fs.stat(b)?
+        let .Some(id) = first.file_id() else { return false }
+        first.kind is .Dir && other.kind is .Dir && other.file_id() == .Some(id)
+    } catch { std.sys.IoError { .. } => false }
+}
+
 /// A branch which existed at the start, a main line, a different checkout,
 /// or an extra commit, even from the same second, cannot take this route.
 fn still_own(env: Vec<str>, s: Start, done: repo.Finished) -> bool needs { std.sys.Fs, std.sys.Process } {
     let t = s.choice.target
     let name = done.tip.branch
     let tip = done.tip.sha
-    if done.store != t.store || s.choice.how == repo.Finish.Wait || !branch_name(name) || !repo.is_full_sha(tip) || !repo.is_full_sha(s.base) || tip.len != s.base.len || s.base == tip || done.commits.len() == 0 { return false }
+    if done.store_id == "" || done.store_id != store_id(t) || s.choice.how == repo.Finish.Wait || !branch_name(name) || !repo.is_full_sha(tip) || !repo.is_full_sha(s.base) || tip.len != s.base.len || s.base == tip || done.commits.len() == 0 { return false }
     if s.taken.contains(name.lower()) || t.base.lower() == name.lower() || ["main", "master", "trunk", "develop", "dev"].any(|n| n == name.lower()) || repo.is_release(name) { return false }
     let main = native_path(t.store, t.path) ?? return false
     let project = native_path(t.store, done.project) ?? return false
@@ -47,14 +61,20 @@ fn still_own(env: Vec<str>, s: Start, done: repo.Finished) -> bool needs { std.s
     path = path.replace("\\", "/")
     // The commit list uses the first checkout it found for the whole
     // repository. It can be a third checkout. Verify it in Git's own list.
-    if project != main && project != path {
+    if !same_checkout(project, main) && !same_checkout(project, path) {
         let trees = local_git(env, t.store, ["worktree", "list", "--porcelain", "-z"]) ?? return false
-        if !trees.split("\u{0}").any(|v| v == "worktree ${project}") { return false }
+        let found = false
+        for v in trees.split("\u{0}") {
+            if v.starts_with("worktree ") && same_checkout(v[9..v.len].clone(), project) { found = true; break }
+        }
+        if !found { return false }
     }
-    let root = if done.linux != "" && wsl.place_of(t.store) is .None { wsl.drive(path) } else { path.clone() }
-    if folder != root { return false }
+    if done.linux != "" && wsl.place_of(t.store) is .None {
+        let native = wsl.from_drive(folder)
+        if native == folder || wsl.drive(native) != folder || !same_checkout(native, path) { return false }
+    } else if !same_checkout(folder, path) { return false }
     let current = branch_at(env, t.store) ?? return false
-    if current != (if path == main { name.clone() } else { t.base.clone() }) { return false }
+    if current != (if same_checkout(path, main) { name.clone() } else { t.base.clone() }) { return false }
     let history = local_git(env, t.store, ["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", tip.clone(), "^${s.base}"]) ?? return false
     complete(history, done, s.base)
 }

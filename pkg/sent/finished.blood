@@ -3,16 +3,18 @@
 namespace sent
 
 struct Watch {
-    number: u64, message: str
+    number: u64, message: str, prompt: str
     answer: str = "", orders: Vec<Given> = [], last: Option<repo.Run> = .None
     first: i64 = 0, commits: Vec<str> = []
 }
 
 /// Only a pending request can start this observation. A restored line cannot.
-pub fn State.watch_line(mut s: State, message: str, t: talk.State) -> bool {
-    if message == "" || !s.at_host(t) || s.reader.watches.any(|w| w.message == message) { return false }
+pub fn State.watch_line(mut s: State, message: str, prompt: str, t: talk.State) -> bool {
+    if message == "" || !s.at_host(t) || s.reader.tracked.any(|w| w.message == message) { return false }
     let i = s.here.pending.find_index(|p| p.id == message && !p.away) ?? return false
-    s.reader.watches.push(Watch { number: s.here.pending[i].number, message: message.clone() })
+    let (body, number) = talk.line_of(prompt)
+    if number != s.here.pending[i].number || !talk.is_the_line(body, s.here.pending[i].words) { return false }
+    s.reader.tracked.push(Watch { number, message: message.clone(), prompt: prompt.trim().clone() })
     true
 }
 
@@ -24,8 +26,8 @@ priv fn State.at_host(s: State, t: talk.State) -> bool {
 }
 
 pub fn State.watching(s: State, message: str) -> bool {
-    let at = s.reader.watches.find_index(|w| w.message == message) ?? return false
-    let w = s.reader.watches[at]
+    let at = s.reader.tracked.find_index(|w| w.message == message) ?? return false
+    let w = s.reader.tracked[at]
     if !s.same_place() { return false }
     if s.here.pending.any(|p| !p.away && p.id == message && p.number == w.number) { return true }
     let ix = s.at(w.number) ?? return false
@@ -36,15 +38,15 @@ pub fn State.watching(s: State, message: str) -> bool {
     !l.away && l.messages.len() == 1 && l.messages[0] == message && !s.ended.contains(l.number) && l.request is .None
 }
 
-pub fn State.forget_line(mut s: State, message: str) { s.reader.watches.retain(|w| w.message != message) }
+pub fn State.forget_line(mut s: State, message: str) { s.reader.tracked.retain(|w| w.message != message) }
 
 /// Never use a guessed time or a status from another order.
 fn State.last_branch(mut s: State, number: u64, point: str, all: Vec<repo.Run>) {
-    let at = s.reader.watches.find_index(|w| w.number == number) ?? return
-    s.reader.watches[at].last = .None
+    let at = s.reader.tracked.find_index(|w| w.number == number) ?? return
+    s.reader.tracked[at].last = .None
     let ix = s.at(number) ?? return
     let l = s.here.lines[ix].clone()
-    if !s.watching(s.reader.watches[at].message) || point != l.point() || l.answer == "" || s.at_work(l) { return }
+    if !s.watching(s.reader.tracked[at].message) || point != l.point() || l.answer == "" || s.at_work(l) { return }
     let last = all.find_index(|x| x.text == repo.LAST_LOOK) ?? return
     let r = all[last]
     let .Some(tip) = r.tip else { return }
@@ -60,19 +62,19 @@ fn State.last_branch(mut s: State, number: u64, point: str, all: Vec<repo.Run>) 
         commits.push(c.sha.clone())
     }
     if !commits.contains(tip.sha) { return }
-    s.reader.watches[at].first = first
-    s.reader.watches[at].commits = commits
-    s.reader.watches[at].last = .Some(r.clone())
-    s.reader.watches[at].answer = l.answer.clone()
-    s.reader.watches[at].orders = l.orders.clone()
+    s.reader.tracked[at].first = first
+    s.reader.tracked[at].commits = commits
+    s.reader.tracked[at].last = .Some(r.clone())
+    s.reader.tracked[at].answer = l.answer.clone()
+    s.reader.tracked[at].orders = l.orders.clone()
 }
 
 /// The fallback to an unnumbered answer or order is useful on the screen
 /// but never chooses work to send. Check the actual chat after git answers.
 pub fn State.finished(s: State, message: str, t: talk.State, starting: bool = true) -> Option<repo.Finished> {
     if !s.at_host(t) || !s.watching(message) || (starting && (s.unsaved || s.changed)) || s.reader.loose { return .None }
-    let at = s.reader.watches.find_index(|w| w.message == message) ?? return .None
-    let w = s.reader.watches[at]
+    let at = s.reader.tracked.find_index(|w| w.message == message) ?? return .None
+    let w = s.reader.tracked[at]
     let .Some(last) = w.last else { return .None }
     let ix = s.at(w.number) ?? return .None
     let l = s.here.lines[ix]
@@ -83,18 +85,21 @@ pub fn State.finished(s: State, message: str, t: talk.State, starting: bool = tr
     let a = t.said[answer]
     if !(a.who is .Ai) || a.open || a.cut || a.trouble != "" || !a.numbers(t.examples.before(a.id)).contains(l.number) || !l.current(t.said, answer) { return .None }
     let me = t.said.find_index(|x| !x.echo && x.id == message) ?? return .None
-    if !talk.is_the_line(talk.line_of(t.said[me].words()).0, l.words) { return .None }
+    // A selection can follow the same first line. Compare the complete text
+    // of the host's message with the one we actually sent, only in memory.
+    let request = t.said[me]
+    if request.cut || request.open || request.trouble != "" || request.words() != w.prompt { return .None }
     let named = false
     for i in me + 1..answer {
         for o in t.said[i].orders {
             if o.helper == last.helper && w.orders.any(|g| g.id == o.id && g.helper == o.helper && g.from <= w.first && g.rest >= last.to) && talk.label_of(o.label).0 == [l.number] { named = true }
         }
     }
-    if !named || l.made[0].store == "" { return .None }
-    if l.made.any(|m| m.helper != last.helper || m.path != l.made[0].path || m.store != l.made[0].store || m.merge || m.was != "" || (m.far != repo.Far.Here && m.far != repo.Far.Server)) { return .None }
+    if !named || l.made[0].store_id == "" { return .None }
+    if l.made.any(|m| m.helper != last.helper || m.path != l.made[0].path || m.store_id != l.made[0].store_id || m.merge || m.was != "" || (m.far != repo.Far.Here && m.far != repo.Far.Server)) { return .None }
     let .Some(tip) = last.tip else { return .None }
     if w.commits.len() != l.made.len() || !w.commits.all(|id| l.made.any(|m| m.sha == id)) { return .None }
-    .Some(repo.Finished { number: l.number, message: message.clone(), answer: l.answer.clone(), helper: last.helper.clone(), folder: last.folder.clone(), project: l.made[0].path.clone(), store: l.made[0].store.clone(), linux: s.edits.source.linux.clone(), tip: tip.clone(), commits: [m.sha.clone() for m in l.made] })
+    .Some(repo.Finished { number: l.number, message: message.clone(), answer: l.answer.clone(), helper: last.helper.clone(), folder: last.folder.clone(), project: l.made[0].path.clone(), store_id: l.made[0].store_id.clone(), linux: s.edits.source.linux.clone(), tip: tip.clone(), commits: [m.sha.clone() for m in l.made] })
 }
 
 /// The card and a request to send must agree on the answer for every commit.
