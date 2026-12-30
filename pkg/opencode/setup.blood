@@ -2,7 +2,8 @@
 ///
 ///     no file ──the program starts (`renew_texts`)──▶ the texts, "chat": "" ──the person connects (`set_up`)──▶ the texts, "chat": "ses_…"
 ///
-/// `chat.json` holds both. The text about the folder is for every AI, so it does not wait for opencode (#32). Tests: setup_tests.blood.
+/// `chat.json` holds both, and is read once each time: between two reads another program can hold it. One that is held is asked for again (app/host.blood), one
+/// that is damaged is left as it is (#838). The text about the folder is for every AI, so it does not wait for opencode (#32). Tests: setup_tests.blood.
 namespace opencode
 
 /// What the program was told about opencode by its surroundings.
@@ -34,7 +35,8 @@ pub fn outside() -> Outside needs { std.sys.Env, std.sys.Fs } {
     Outside { url: std.sys.Env.var("WORKSPACE_OPENCODE_URL") ?? "", password: std.sys.Env.var("WORKSPACE_OPENCODE_PASSWORD") ?? "", file: "${state}/opencode/service.json", program, shared: std.sys.Env.var("WSLENV") ?? "" }
 }
 
-pub struct NotSetUp { why: str }
+/// `held`: another program has `chat.json` at the moment, and nothing is known. `chat`: the conversation, when only the texts could not be written.
+pub struct NotSetUp { why: str, held: bool = false, chat: str = "" }
 
 /// A text that opencode reads by itself: its file below the folder of the workspace, and what stands in it. `code`: a program, which is written whole each time.
 pub struct Paper { path: str, text: str, code: bool = false }
@@ -48,40 +50,58 @@ pub struct SetUp { chat: str, left: Vec<Left> }
 
 /// Writes these texts and gives the conversation an id, or gives back the one that is there.
 pub fn set_up(folder: str, papers: Vec<Paper>) -> SetUp needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { NotSetUp } {
-    let there = conversation(folder)?
-    let chat = if there == "" { new_id("ses") } else { there }
-    SetUp { chat, left: write_texts(folder, papers, chat)? }
+    let known = known_in(folder)?
+    let chat = if known.chat == "" { new_id("ses") } else { known.chat.clone() }
+    SetUp { chat, left: write_texts(folder, papers, known, chat)? }
 }
 
-/// Writes these texts and leaves the conversation as it is, also when there is none yet.
-pub fn renew_texts(folder: str, papers: Vec<Paper>) -> Vec<Left> needs { std.sys.Fs } fails { NotSetUp } { write_texts(folder, papers, conversation(folder)?)? }
+/// Writes the texts and leaves the conversation as it is. `alone`: those of a workspace that has none yet.
+pub fn renew_texts(folder: str, alone: Vec<Paper>, papers: Vec<Paper>) -> SetUp needs { std.sys.Fs } fails { NotSetUp } {
+    let known = known_in(folder)?
+    SetUp { chat: known.chat.clone(), left: write_texts(folder, if known.chat == "" { alone } else { papers }, known, known.chat)? }
+}
 
-/// Empty: opencode was not connected yet. A `chat.json` that says nothing of it was damaged, and a new id would lose the conversation.
-priv fn conversation(folder: str) -> str needs { std.sys.Fs } fails { NotSetUp } {
+/// What stands in `chat.json`. `chat`: empty before the person connected. `wrote`: the texts that this program wrote last, by their files.
+struct Known { raw: Option<str> = .None, chat: str = "", wrote: std.Map<str, str> = std.Map.new<str, str>() }
+
+/// One that says nothing of a conversation was damaged, and a new id in it would lose the old one.
+fn known_in(folder: str) -> Known needs { std.sys.Fs } fails { NotSetUp } {
     let path = "${folder}/chat.json"
-    let named: Option<str> = try {
-        if !std.sys.Fs.exists(path)? { return "" }
-        let doc = std.json.Doc.parse(std.sys.Fs.read_text(path)?)?
-        match doc.root().get("chat") { .Some(v) => match v.as_str() { .Some(id) => .Some(id.clone()), .None => .None }, .None => .None }
-    } catch { _ => .None }
-    match named { .Some(id) => id, .None => fail NotSetUp { why: "The chat could not be set up: ${path} names no conversation" } }
+    let raw = try {
+        if !std.sys.Fs.exists(path)? { return Known {} }
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail NotSetUp { why: "Another program holds ${path} at the moment. The chat is there again as soon as it can be read", held: true }
+        std.Malformed { .. } => ""
+    }
+    try {
+        let doc = std.json.Doc.parse(raw)?
+        if doc.root().get("chat") is .Some(v) && v.as_str() is .Some(id) {
+            let known = Known { raw: .Some(raw.clone()), chat: id.clone() }
+            if doc.root().get("wrote") is .Some(all) {
+                let it = all.fields()
+                while it.next(all) is .Some(f) { known.wrote.insert(f.key_str(), f.value.as_str() ?? "") }
+            }
+            return known
+        }
+    } catch { std.json.Bad { .. } => {} }
+    fail NotSetUp { why: "${path} names no conversation. Delete it to begin a new one; the old one stays in opencode" }
 }
 
 /// What a new version of the program brings is joined with what the person changed (`files.renewed`): `chat.json` keeps the text that was written last (#83, #104).
-priv fn write_texts(folder: str, papers: Vec<Paper>, chat: str) -> Vec<Left> needs { std.sys.Fs } fails { NotSetUp } {
+priv fn write_texts(folder: str, papers: Vec<Paper>, known: Known, chat: str) -> Vec<Left> needs { std.sys.Fs } fails { NotSetUp } {
     let left: Vec<Left> = []
     try {
         let path = "${folder}/chat.json"
-        let there = std.sys.Fs.exists(path)?
         let wrote: Vec<str> = []
         if chat != "" { install(folder, for_chat(chat))? }
         for p in papers {
             if p.code { install(folder, p)?; continue }
-            if renew(folder, p, if there { wrote_in(folder, p.path) } else { "" }, mut left)? { wrote.push("${std.json.encode(p.path)}:${std.json.encode(p.text)}") }
+            if renew(folder, p, known.wrote.lookup(p.path) ?? "", mut left)? { wrote.push("${std.json.encode(p.path)}:${std.json.encode(p.text)}") }
         }
         let text = "{\"chat\":\"${chat}\",\"wrote\":{${std.text.join(wrote, ",")}}}\n"
-        if !there || (text_of(path)? ?? "") != text { std.sys.Fs.make_dir_all(folder)?; std.sys.Fs.write(path, std.bytes.of_str(text))? }
-    } catch { std.sys.IoError { path, .. } => fail NotSetUp { why: "What the AI reads could not be written: ${path}" } }
+        if known.raw != .Some(text.clone()) { std.sys.Fs.make_dir_all(folder)?; std.sys.Fs.write(path, std.bytes.of_str(text))? }
+    } catch { std.sys.IoError { path, .. } => fail NotSetUp { why: "What the AI reads could not be written: ${path}", chat: known.chat.clone() } }
     left
 }
 
@@ -113,16 +133,6 @@ priv fn write_whole(folder: str, p: Paper) needs { std.sys.Fs } fails { std.sys.
 priv fn text_of(path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
     try { .Some(std.text.from_utf8(bytes)?.clone()) } catch { std.Malformed { .. } => .None }
-}
-
-/// The id of the conversation, empty when the chat was never connected.
-pub fn chat_id(folder: str) -> str needs { std.sys.Fs } {
-    try { let doc = std.json.Doc.parse(std.sys.Fs.read_text("${folder}/chat.json")?)?; word(doc.root(), "chat") } catch { _ => "" }
-}
-
-/// The text that this program wrote there last.
-priv fn wrote_in(folder: str, path: str) -> str needs { std.sys.Fs } {
-    try { let doc = std.json.Doc.parse(std.sys.Fs.read_text("${folder}/chat.json")?)?; word_in(doc.root(), "wrote", path) } catch { _ => "" }
 }
 
 /// An id for something new: "ses" for a conversation, "msg" for something said.
