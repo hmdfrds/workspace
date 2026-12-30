@@ -61,6 +61,14 @@ The lead's numbered paragraphs show the words of the original [line](today.md#3-
 
 The [two releases tested](https://github.com/hmdfrds/workspace-evidence/blob/d4607e80670a27926fad56f0e2cbe90354979366/docs/design/trials/123-stop/corrections.md) handle a separate next-turn queue differently. The checks coordinate the window and opencode. They cannot undo a tool's work or protect against another program changing the plugin.
 
+### Coming back after three days
+
+Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
+
+[Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready. If a correction is still waiting, **Go on** releases it. A separate next-turn message stays in OpenCode’s queue. A [usage limit](#a-usage-limit) keeps its own deadline.
+
+The plugin checks before the first step takes words from the inbox and at a model request, including compaction. The [window](../../pkg/opencode/control.blood) waits for that decision. If it cannot confirm the decision, use **Check**. A server already running without this control may have started work before Workspace connects. The control cannot cancel a command that has already run or prevent a script restored separately by the server.
+
 ### A usage limit
 
 **Usage limit · 3 Jan 09:15** gives the local time of the next attempt. If the clock cannot give a local time the line says UTC. Keep writing in the field. A picture still being read goes back to the unsent messages. Nothing you type during the wait goes out by itself.
