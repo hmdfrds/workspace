@@ -1,0 +1,98 @@
+/// The first moment of the store (#867): what a power cut leaves of it, and two windows at once. The cuts themselves run on the simulated disk, where
+/// what nobody waited for can be lost; the rest against the real git.
+namespace history
+
+priv const ZEROS: str = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+
+test "a store that was cut while it was made is made anew, and pages are kept" {
+    provide { std.sys.Host } {
+        // No HEAD yet, one without words, one full of zeros, settings full of zeros, all but whole, and a folder without anything.
+        for left in ["config", "HEAD ", "HEAD zeros", "config zeros", "whole", "nothing"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = State { folder: dir.path().replace("\\", "/") }
+            let half = "History.new/History"
+            std.sys.Fs.make_dir_all("${s.folder}/History.new")?
+            if left != "nothing" { let _ = asked(here(), "${s.folder}/History.new", ["init", "--quiet", "--bare", "--template="])? }
+            match left {
+                "config" => std.sys.Fs.remove("${s.folder}/${half}/HEAD")?
+                "HEAD " => write(s.folder, "${half}/HEAD", "")?
+                "HEAD zeros" => write(s.folder, "${half}/HEAD", ZEROS)?
+                "config zeros" => write(s.folder, "${half}/config", ZEROS)?
+                _ => {}
+            }
+            types(mut s, "Wiki/a.md", "", "one", 1_000_000)?
+            keeps_it(mut s, here(), 2_000_000)
+            std.test.assert_eq_str(left, s.trouble, "")
+            std.test.assert_eq_str(left, lines(s.folder, "Wiki/a.md")?, "you: one")
+            assert !std.sys.Fs.exists("${s.folder}/History.new")?
+        }
+    }
+}
+
+test "an empty folder with the name of the store does not stand in its way" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        std.sys.Fs.make_dir_all("${s.folder}/History")?
+        types(mut s, "Wiki/a.md", "", "one", 1_000_000)?
+        keeps_it(mut s, here(), 2_000_000)
+        assert s.trouble == "" && lines(s.folder, "Wiki/a.md")? == "you: one"
+        // A store that holds something never gives way, whoever was faster.
+        write(s.folder, "late/HEAD", "x")?
+        write(s.folder, "late/config", "x")?
+        assert try { placed("${s.folder}/late", "${s.folder}/History")?; false } catch { std.sys.IoError { .. } => true }
+        assert lines(s.folder, "Wiki/a.md")? == "you: one"
+    }
+}
+
+test "while another window makes the store it is left alone, and the page is kept a little later" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        types(mut s, "Wiki/a.md", "", "one", 1_000_000)?
+        write(s.folder, "History.new/History/HEAD", "of the other one")?
+        let theirs = std.sys.Fs.lock_path("${s.folder}/History.new/History")?
+        keeps_it(mut s, here(), 2_000_000)
+        let said = s.trouble.clone()
+        let there = files.held("${s.folder}/History.new/History/HEAD") ?? .None
+        std.sys.Fs.Lock.release(move theirs)
+        std.test.assert_eq_str("said", said, "another window is making ${s.folder}/History")
+        assert there == .Some("of the other one")
+        keeps_it(mut s, here(), 3_000_000)
+        assert s.trouble == "" && lines(s.folder, "Wiki/a.md")? == "you: one"
+    }
+}
+
+/// Written as git does it: nobody waits for the disk.
+priv fn quick(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, std.bytes.of_str(text).view_of())?
+}
+
+test "wherever the power goes, the store is whole or not there" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let whole = 0u64
+        let none = 0u64
+        for at in 0u64..14 { for before in [true, false] { for seed in 0u64..std.sim.CUT_CRASH_SEEDS {
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            std.sys.Fs.make_dir_all("/w/History.new/History/refs")?
+            quick("/w/History.new/History/config", "[core]")?
+            quick("/w/History.new/History/HEAD", "ref: refs/heads/main")?
+            let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before })?
+            try { placed("/w/History.new/History", "/w/History")? } catch { std.sys.IoError { .. } => {} }
+            let _ = std.sim.Disk.run(std.sim.SimOp.CutCrash { seed })?
+            if !std.sys.Fs.exists("/w/History")? { none += 1; continue }
+            whole += 1
+            let what = "at ${at}, before ${before}, seed ${seed}"
+            std.test.assert_eq_str(what, files.held("/w/History/HEAD")? ?? "no text", "ref: refs/heads/main")
+            std.test.assert_eq_str(what, files.held("/w/History/config")? ?? "no text", "[core]")
+            std.test.assert_msg(std.sys.Fs.exists("/w/History/refs")?, what)
+        } } }
+        // Both ends were seen.
+        assert whole > 0 && none > 0
+    }
+}
