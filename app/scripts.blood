@@ -16,7 +16,13 @@ struct Allowed { path: str, sum: str }
 enum Script { Missing, Asks { sum: str, code: str }, Printed { code: str, text: str, why: str } }
 
 /// `seen` and `asked` by the path of a script, "Wiki/servers.ts"; `asked`: when, in ms. `waits`: with the worker now. `open`: the runs whose last lines are shown.
-/// `unsaved`: `allowed` is newer than its file.
+/// `unsaved`: `allowed` is newer than its file. `taken`: the file was read, or there is none; before that nothing is written over it, and `meanwhile` holds the paths
+/// that were decided here. `refused`: the disk did not give or take it, and the next look tries again. `told`: that was said.
+///
+///     not taken ──read, or not there──▶ taken ──"Allow" or taken back──▶ unsaved ──written──▶ taken
+///        └──held: the next look──┘                                         └──refused: the next look──┘
+///
+/// Tests: allowed_tests.blood (#838).
 pub struct Scripts {
     sign: str = ""
     seen: std.Map<str, Script> = std.Map.new<str, Script>()
@@ -26,6 +32,10 @@ pub struct Scripts {
     open: Vec<str> = []
     allowed: Vec<Allowed> = []
     unsaved: bool = false
+    taken: bool = false
+    meanwhile: Vec<str> = []
+    refused: bool = false
+    told: bool = false
     jobs: Vec<script.Job> = []
 }
 
@@ -100,7 +110,7 @@ priv fn State.allow_script(mut s: State, path: str, sum: str) {
     if !(s.scripts.seen.lookup(path) is .Some(.Asks { sum: now, .. }) && now == sum) { return }
     s.scripts.allowed.retain(|a| a.path != path)
     s.scripts.allowed.push(Allowed { path: path.clone(), sum: sum.clone() })
-    s.scripts.unsaved = true
+    s.scripts.decided(path)
     let _ = s.scripts.seen.remove(path)
     let _ = s.scripts.asked.remove(path)
 }
@@ -108,12 +118,17 @@ priv fn State.allow_script(mut s: State, path: str, sum: str) {
 /// From Settings: it asks again before it runs, and what it runs ends.
 fn State.take_back(mut s: State, path: str) {
     s.scripts.allowed.retain(|a| a.path != path)
-    s.scripts.unsaved = true
+    s.scripts.decided(path)
     let _ = s.scripts.seen.remove(path)
     let _ = s.scripts.asked.remove(path)
     let up = [r.key.clone() for r in s.scripts.runs if r.ended == 0 && script.said_in(r.key)[0] == path]
     for key in up { s.scripts.jobs.push(.Stop { key: key.clone() }) }
     s.ask_live()
+}
+
+priv fn Scripts.decided(mut x: Scripts, path: str) {
+    x.unsaved = true
+    if !x.taken { x.meanwhile.push(path.clone()) }
 }
 
 /// For Settings: every script that was allowed, by its name, with what it runs. One that runs something is there also when its page is gone.
@@ -179,19 +194,46 @@ fn State.ask_scripts(mut s: State, now: i64, front: bool) {
 /// no permission along. One that cannot be opened allows nothing.
 fn State.begin_scripts(mut s: State) needs { std.sys.Fs, std.sys.Random, vault.Vault } {
     s.scripts.sign = try { script.sum_of(std.enc.base64_str(std.sys.Random.bytes(24)?, .Standard))[0..32].clone() } catch { _ => "" }
-    let text = vault.held(s.allowed_file()) ?? ""
+    s.read_allowed()
+}
+
+/// What was decided here before the file could be read is newer than the file.
+priv fn State.read_allowed(mut s: State) needs { std.sys.Fs, vault.Vault } {
+    if s.scripts.taken { return }
+    let text = try { vault.held(s.allowed_file())? ?? "" } catch { std.sys.IoError { .. } => {
+        s.scripts.refused = true
+        s.tell_refused("Which scripts are allowed cannot be read now: ${s.allowed_file()}. Until then each one asks")
+        return
+    } }
+    s.scripts.taken = true
+    s.scripts.told = false
+    let meanwhile = std.mem.replace(mut s.scripts.meanwhile, [])
     for line in text.split("\n") {
         let at = line.find(" ") ?? continue
-        s.scripts.allowed.push(Allowed { sum: line[0..at].clone(), path: line[at + 1..line.len].clone() })
+        let path = line[at + 1..line.len].clone()
+        if !meanwhile.contains(path) { s.scripts.allowed.push(Allowed { sum: line[0..at].clone(), path }) }
     }
+}
+
+priv fn State.tell_refused(mut s: State, why: str) {
+    if !s.scripts.told { s.note = why.clone() }
+    s.scripts.told = true
 }
 
 priv fn State.allowed_file(s: State) -> str { "${s.folder}/scripts.allowed" }
 
 fn State.keep_scripts(mut s: State) needs { std.sys.Fs, vault.Vault } {
-    if !s.scripts.unsaved { return }
-    s.scripts.unsaved = false
-    try { vault.hold(s.allowed_file(), std.text.join(["${a.sum} ${a.path}" for a in s.scripts.allowed], "\n"))? } catch { vault.NotKept { why } => s.note = "Which scripts are allowed could not be saved, so after the next start it is as before. ${why}" }
+    if s.scripts.refused { return }
+    s.read_allowed()
+    if !s.scripts.taken || !s.scripts.unsaved { return }
+    try {
+        vault.hold(s.allowed_file(), std.text.join(["${a.sum} ${a.path}" for a in s.scripts.allowed], "\n"))?
+        s.scripts.unsaved = false
+        s.scripts.told = false
+    } catch { vault.NotKept { why } => {
+        s.scripts.refused = true
+        s.tell_refused("Which scripts are allowed could not be saved. It is tried again as long as the window is open. ${why}")
+    } }
 }
 
 /// The worker that runs the scripts, with everything they start. When the window closes, all of that ends with it. While something runs it looks ten times a
