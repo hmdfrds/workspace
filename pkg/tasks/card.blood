@@ -6,7 +6,7 @@ namespace tasks
 
 /// A box on the page of a day, as the program tells it. `when`: how one says that day.
 @derive(Eq)
-pub struct Box { day: str, when: str, line: str }
+pub struct Box { day: str, when: str, line: str, row: u64 = 0 }
 
 /// `landed` is present only when git could say where the work is.
 /// A line that the AI was given, with or without a box, and its word: "not pushed". `menu`: it stands in the menu. `over`: it has landed.
@@ -28,6 +28,8 @@ pub struct Card {
     when: str = ""
     /// The exact box or title, including a reason. Only a box has a position on its day.
     line: str = ""
+    /// Row in the page, and position among the boxes for a reason.
+    row: u64 = 0
     box_at: u64 = 0
     blocks: Vec<Block> = []
     was: str = ""
@@ -70,7 +72,7 @@ fn State.card_with_date(s: State, t: Task, dated: std.Map<str, u64>) -> Card {
 /// `ix`: its place among all boxes, the newest day first. On one day the pages stand first, the newest at the top, and then the boxes as on
 /// their page.
 priv fn Card.of_box(b: Box, words: str, ix: u64) -> Card {
-    Card { key: "${b.day} ${words}", day: b.day.clone(), when: b.when.clone(), line: b.line.clone(), words: words.clone(), tags: markdown.tags_in(words), now: if markdown.is_ticked(b.line) { .Done } else { .Open }, date: markdown.date_in(b.line), rank: "${b.day} 0${999_999 - std.num.min(ix, 899_999)}" }
+    Card { key: "${b.day} ${words}", day: b.day.clone(), when: b.when.clone(), line: b.line.clone(), row: b.row, words: words.clone(), tags: markdown.tags_in(words), now: if markdown.is_ticked(b.line) { .Done } else { .Open }, date: markdown.date_in(b.line), rank: "${b.day} 0${999_999 - std.num.min(ix, 899_999)}" }
 }
 
 /// The words as one reads them, without the date and the signs of Markdown. Words that are nothing else stay as they are.
@@ -289,8 +291,11 @@ fn State.tick(mut s: State, key: str) -> Option<Out> {
         s.tasks[ix].done = if done { "yes" } else { "" }
         s.tasks[ix].unsaved = true
         s.wants.push(.Keep { file: k.card.file.clone() })
-        let all: Vec<Turned> = if done { [Turned { day: b.day.clone(), line: b.line.clone(), to: markdown.ticked(b.line, true) } for b in s.boxes_of(key) if !markdown.is_ticked(b.line)] } else { s.way_back(key) }
-        return s.turn_with(move k, all)
+        let all: Vec<Turned> = if done { [Turned { day: b.day.clone(), row: b.row, line: b.line.clone(), to: markdown.ticked(b.line, true) } for b in s.boxes_of(key) if !markdown.is_ticked(b.line)] } else { s.way_back(key) }
+        s.after_save(key, all)
+        k.card.turned = all
+        s.keep_card(move k)
+        return .None
     }
     s.turn(move k, |line| markdown.ticked(line, done))
 }
@@ -332,9 +337,11 @@ pub fn State.gave(mut s: State, key: str) {
 fn State.tick_due(mut s: State, key: str) -> Option<Out> {
     if !s.due.any(|c| c.key == key) { return .None }
     let out = s.tick(key)
+    let all = match out { .Some(.Turn { all }) => all.clone(), _ => [] }
+    for k in s.kept { if k.card.file == key { all = k.card.turned.clone() } }
     s.kept.retain(|k| k.card.key != key)
     s.arrange()
-    s.settled(Settled { key: key.clone(), ticked: true, all: match out { .Some(.Turn { all }) => all.clone(), _ => [] } })
+    s.settled(Settled { key: key.clone(), ticked: true, all })
     out
 }
 
@@ -346,10 +353,12 @@ fn State.undate(mut s: State, key: str) -> Option<Out> {
     if s.task_at(c.file) is .Some(ix) {
         let line = s.tasks[ix].line()
         if markdown.date_in(line) is .Some(_) { was.title = .Some((line.clone(), markdown.without_date(line))); s.retitle(ix, line, markdown.without_date(line)) }
-        if c.dated is .Some(b) { was.all = [Turned { day: b.day.clone(), line: b.line.clone(), to: markdown.without_date(b.line) }] }
-    } else { was.all = [Turned { day: c.day.clone(), line: c.line.clone(), to: markdown.without_date(c.line) }] }
+        if c.dated is .Some(b) { was.all = [Turned { day: b.day.clone(), row: b.row, line: b.line.clone(), to: markdown.without_date(b.line) }] }
+    } else { was.all = [Turned { day: c.day.clone(), row: c.row, line: c.line.clone(), to: markdown.without_date(c.line) }] }
     let all = was.all.clone()
+    let save = was.title.is_some()
     s.settled(move was)
+    if save { s.after_save(key, all); return .None }
     if all.len() == 0 { .None } else { .Some(.Turn { all }) }
 }
 
@@ -371,7 +380,8 @@ fn State.unsettle(mut s: State, key: str) -> Option<Out> {
         if was.ticked { s.tasks[at].done = ""; s.tasks[at].unsaved = true; s.wants.push(.Keep { file: key.clone() }); s.arrange() }
         if was.title is .Some((line, to)) { s.retitle(at, to, line) }
     }
-    let all = [Turned { day: x.day.clone(), line: x.to.clone(), to: x.line.clone() } for x in was.all]
+    let all = [Turned { day: x.day.clone(), row: x.row, line: x.to.clone(), to: x.line.clone() } for x in was.all]
+    if was.title.is_some() || was.ticked && s.task_at(key).is_some() { s.after_save(key, all); return .None }
     if all.len() == 0 { .None } else { .Some(.Turn { all }) }
 }
 
@@ -381,10 +391,12 @@ fn State.delete(mut s: State, key: str) -> Option<Out> {
     if k.card.is_away() { return .None }
     k.card.now = .Deleted
     if k.card.file != "" {
-        s.wants.push(.Drop { file: k.card.file.clone() })
         // An open box with its words would come up as a new card beside the deleted one.
-        let all = [Turned { day: b.day.clone(), line: b.line.clone(), to: markdown.without_box(b.line) } for b in s.boxes_of(key) if !markdown.is_ticked(b.line)]
-        return s.turn_with(move k, all)
+        let all = [Turned { day: b.day.clone(), row: b.row, line: b.line.clone(), to: markdown.without_box(b.line) } for b in s.boxes_of(key) if !markdown.is_ticked(b.line)]
+        s.wants.push(.Drop { file: k.card.file.clone(), all: all.clone() })
+        k.card.turned = all
+        s.keep_card(move k)
+        return .None
     }
     s.turn(move k, |line| markdown.without_box(line))
 }
@@ -393,7 +405,13 @@ fn State.undo(mut s: State, key: str) -> Option<Out> {
     let k = s.find(key) ?? return .None
     if k.card.now != Now.Deleted { return if k.card.now == Now.Done { s.tick(key) } else { .None } }
     k.card.now = if s.dropped.any(|t| t.file == k.card.file && t.done != "") { .Done } else { .Open }
-    if k.card.file != "" { s.wants.push(.Return { file: k.card.file.clone() }); let all = s.way_back(key); return s.turn_with(move k, all) }
+    if k.card.file != "" {
+        let all = s.way_back(key)
+        s.wants.push(.Return { file: k.card.file.clone(), all })
+        // A refused move still needs the original lines on the next Undo.
+        s.keep_card(move k)
+        return .None
+    }
     let was = k.card.was.clone()
     if markdown.is_ticked(was) { k.card.now = .Done }
     s.turn(move k, |_| was.clone())
@@ -402,27 +420,21 @@ fn State.undo(mut s: State, key: str) -> Option<Out> {
 /// What the last click on this page did to its boxes, the other way round. Is that forgotten, the newest box counts: an older one with the same
 /// words can have been done before.
 priv fn State.way_back(s: State, key: str) -> Vec<Turned> {
-    for k in s.kept { if k.card.key == key { return [Turned { day: x.day.clone(), line: x.to.clone(), to: x.line.clone() } for x in k.card.turned] } }
+    for k in s.kept { if k.card.key == key { return [Turned { day: x.day.clone(), row: x.row, line: x.to.clone(), to: x.line.clone() } for x in k.card.turned] } }
     let all = s.boxes_of(key)
     if all.len() == 0 || !markdown.is_ticked(all[0].line) { return [] }
-    [Turned { day: all[0].day.clone(), line: all[0].line.clone(), to: markdown.ticked(all[0].line, false) }]
-}
-
-/// Keeps the card of a page in its place, and changes its boxes with it.
-priv fn State.turn_with(mut s: State, move k: Kept, move all: Vec<Turned>) -> Option<Out> {
-    k.card.turned = all.clone()
-    s.keep_card(move k)
-    if all.len() == 0 { .None } else { .Some(.Turn { all }) }
+    [Turned { day: all[0].day.clone(), row: all[0].row, line: all[0].line.clone(), to: markdown.ticked(all[0].line, false) }]
 }
 
 priv fn State.turn(mut s: State, move k: Kept, next: |str| -> str) -> Option<Out> {
     let line = k.card.line.clone()
     let to = next(line)
     let day = k.card.day.clone()
+    let row = k.card.row
     k.card.was = line.clone()
     k.card.line = to.clone()
     s.keep_card(move k)
-    .Some(.Turn { all: [Turned { day, line, to }] })
+    .Some(.Turn { all: [Turned { day, row, line, to }] })
 }
 
 /// From outside: a line could not be changed, because it is another one by now or its file cannot be written. Its card is again what the page

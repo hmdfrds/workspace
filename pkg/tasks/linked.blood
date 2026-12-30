@@ -1,0 +1,186 @@
+/// A click can change more than one file. Remember which boxes wait for which saved task.
+/// Only a person using a card or the menu prepares these changes. A command never prepares one.
+/// Tests: linked_tests.blood and app/linked_box_tests.blood.
+namespace tasks
+
+/// A tick or date can still be waiting for the task's ordinary save. A refused move has no retry.
+pub struct Saving { file: str, all: Vec<Turned> }
+
+/// All edits on one day are made in a single copy of its page.
+@derive(std.Json, Eq)
+pub struct OnDay { day: str, edits: Vec<markdown.BoxEdit> = [] }
+
+@derive(Copy, Eq, std.Json)
+pub enum SavedAs { Kept, Deleted, Restored }
+
+@derive(std.Json, Eq)
+pub struct After {
+    file: str
+    result: SavedAs
+    mark: str
+    days: Vec<OnDay> = []
+}
+
+@derive(std.Json, Eq)
+struct Waiting { tasks: Vec<After> = [] }
+
+pub struct Links {
+    saving: Vec<Saving> = []
+    loaded: bool = false
+    known: str = ""
+    waiting: Waiting = Waiting {}
+    dirty: bool = false
+}
+
+fn State.after_save(mut s: State, file: str, all: Vec<Turned>) {
+    s.links.saving.retain(|x| x.file != file)
+    if all.len() > 0 { s.links.saving.push(Saving { file: file.clone(), all: all.clone() }) }
+}
+
+priv fn State.box_file(s: State) -> str { "${s.folder}/pending-boxes.json" }
+
+priv fn State.box_text(s: State) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(s.box_file())? { std.sys.Fs.read_text(s.box_file())? } else { "" }
+}
+
+/// An unreadable list may be the only record of a half-finished click. Leave it in place.
+priv fn State.read_links(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.links.loaded { return true }
+    let text = try { s.box_text()? } catch { std.sys.IoError { .. } => {
+        s.said.trouble = "The boxes waiting for their days could not be read: ${s.box_file()}"
+        return false
+    } }
+    if text != "" {
+        let queue = try { std.json.decode<Waiting>(text)? } catch { std.json.Bad { .. } => {
+            s.said.trouble = "The list of waiting boxes is damaged: ${s.box_file()}"
+            return false
+        } }
+        for item in queue.tasks {
+            if file_of("Tasks/${item.file}") is .None {
+                s.said.trouble = "A waiting box has an invalid task name: ${s.box_file()}"
+                return false
+            }
+        }
+        s.links.waiting = queue
+    }
+    s.links.known = text
+    s.links.loaded = true
+    true
+}
+
+priv fn State.store_links(mut s: State, queue: Waiting) -> bool needs { std.sys.Fs } {
+    let next = "${std.json.encode(queue)}\n"
+    try {
+        let found = s.box_text()?
+        if found != next {
+            if found != s.links.known {
+                s.said.trouble = "The list of waiting boxes changed elsewhere. Open Workspace again."
+                return false
+            }
+            files.put(s.box_file(), next)?
+        }
+    } catch { std.sys.IoError { .. } => {
+        s.said.trouble = "The boxes waiting for their days could not be saved: ${s.box_file()}"
+        return false
+    } }
+    s.links.known = next
+    s.links.waiting = queue.clone()
+    s.links.dirty = false
+    true
+}
+
+priv fn proof(raw: str) -> str { std.enc.base64_str(fingerprint(raw), .Standard) }
+
+/// Write this first. If the program stops here the task's old bytes grant no change to a day.
+fn State.before_boxes(mut s: State, file: str, raw: str, result: SavedAs, all: Vec<Turned>) -> bool needs { std.sys.Fs } {
+    if all.len() == 0 { return true }
+    if !s.read_links() { return false }
+    let item = After { file: file.clone(), result, mark: proof(raw) }
+    for x in all {
+        let .Some(edit) = markdown.box_edit(x.row, x.line, x.to) else {
+            s.said.trouble = "The box on ${x.day} could not be changed."
+            return false
+        }
+        if item.days.find_index(|d| d.day == x.day) is .Some(ix) { item.days[ix].edits.push(edit) }
+        else { item.days.push(OnDay { day: x.day.clone(), edits: [edit] }) }
+    }
+    if s.links.waiting.tasks.contains(item) { return true }
+    let next = s.links.waiting.clone()
+    next.tasks.push(item)
+    s.store_links(next)
+}
+
+fn State.before_keep(mut s: State, ix: u64) -> bool needs { std.sys.Fs } {
+    let file = s.tasks[ix].file.clone()
+    let at = s.links.saving.find_index(|x| x.file == file) ?? return true
+    let all = s.links.saving[at].all.clone()
+    s.before_boxes(file, s.tasks[ix].raw(), .Kept, all)
+}
+
+/// An address alone is not the file that was on the card. A replacement at the same path stays result it is.
+fn State.before_move(mut s: State, file: str, deleted: bool, all: Vec<Turned>) -> str needs { std.sys.Fs } {
+    if all.len() == 0 { return "" }
+    let changed = "This task changed. Check it again before moving it."
+    let known = if deleted {
+        let ix = s.task_at(file) ?? return changed
+        s.tasks[ix].known.clone()
+    } else {
+        let ix = s.dropped.find_index(|t| t.file == file) ?? return changed
+        s.dropped[ix].known.clone()
+    }
+    let dir = if deleted { "${s.folder}/Tasks" } else { "${s.folder}/Tasks/Deleted" }
+    match one(dir, file) {
+        .Ok(.Some(raw)) => if raw != known { s.refresh(); return changed }
+        .Ok(.None) => { s.refresh(); return changed }
+        .Err(why) => return why.clone()
+    }
+    let result = if deleted { SavedAs.Deleted } else { SavedAs.Restored }
+    if s.before_boxes(file, known, result, all) { "" } else { s.said.trouble.clone() }
+}
+
+/// Check the file independently of a return code, including after a restart. An inaccessible file proves neither result.
+priv fn State.matches_task(s: State, item: After) -> Option<bool> needs { std.sys.Fs } {
+    let dir = "${s.folder}/Tasks"
+    let live = match one(dir, item.file) { .Ok(x) => x.clone(), .Err(_) => return .None }
+    let here = live is .Some(raw) && proof(raw) == item.mark
+    if item.result == SavedAs.Kept { return .Some(here) }
+    if item.result == SavedAs.Deleted && live.is_some() { return .Some(false) }
+    match one("${dir}/Deleted", item.file) {
+        .Ok(old) => if item.result == SavedAs.Restored { .Some(here && old is .None) }
+            else { .Some(old is .Some(words) && proof(words) == item.mark) }
+        .Err(_) => .None
+    }
+}
+
+/// Only these requests can leave Tasks. A failed save that will be tried again waits for that save.
+pub fn State.ready_boxes(mut s: State) -> Vec<After> needs { std.sys.Fs } {
+    if s.folder == "" || !s.read_links() { return [] }
+    let ready: Vec<After> = []
+    let keep: Vec<After> = []
+    for item in s.links.waiting.tasks {
+        if !(s.task_at(item.file) is .Some(ix) && s.tasks[ix].unsaved) {
+            match s.matches_task(item) {
+                .Some(true) => ready.push(item.clone())
+                .Some(false) => { s.links.dirty = true; continue }
+                .None => s.said.trouble = "Waiting to check Tasks/${item.file} before changing a box."
+            }
+        }
+        keep.push(item.clone())
+    }
+    s.links.waiting.tasks = keep
+    ready
+}
+
+/// Forget just the days that answered. If the last write fails, the same day can recognise its own result.
+pub fn State.answered_box(mut s: State, item: After, day: str) {
+    let ix = s.links.waiting.tasks.find_index(|x| x.file == item.file && x.result == item.result && x.mark == item.mark && x.days.any(|d| d.day == day)) ?? return
+    s.links.waiting.tasks[ix].days.retain(|d| d.day != day)
+    s.links.dirty = true
+}
+
+pub fn State.keep_links(mut s: State) needs { std.sys.Fs } {
+    if !s.links.dirty { return }
+    s.links.waiting.tasks.retain(|x| x.days.len() > 0)
+    let waiting = s.links.waiting.clone()
+    let _ = s.store_links(waiting)
+}
