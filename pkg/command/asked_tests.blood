@@ -1,0 +1,84 @@
+/// The questions of ssh and git, word for word as they came in the trials (workspace-evidence, docs/design/trials/173-ssh), and what is given for them.
+namespace command
+
+test "a login gets a password, a key gets its phrase, and every other question gets nothing (#173)" {
+    for q in ["me@127.0.0.1's password: ", "(me@shop.test) Password: ", "(me@shop.test) Password for me@shop.test:", "Password for 'https://me@shop.test': "] { std.test.assert_eq_str(q, "${question(q) == Question.Password}", "true") }
+    for q in ["Enter passphrase: ", "Enter passphrase for key '/home/me/.ssh/id': ", "Enter passphrase for \"C:/k\": ", "Enter passphrase for \"k\" (empty for no passphrase): ", "Enter same passphrase again: "] { std.test.assert_eq_str(q, "${question(q) == Question.Phrase}", "true") }
+    for q in [
+        "", "\n", ":",
+        "The authenticity of host 'password: (127.0.0.1)' can't be established.\nED25519 key fingerprint is SHA256:kqq7.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ",
+        "Please type 'yes', 'no' or the fingerprint: ",
+        "(me@shop.test) Verification code: ", "Enter PIN for ED25519-SK key /k: ", "Username for 'https://shop.test': ",
+        "Allow use of key password?\nKey fingerprint SHA256:x.",
+        // A server wants a new password, or the phrase of a key.
+        "Enter me@shop.test's new password: ", "(me@shop.test) New password: ", "(me@shop.test) Enter passphrase for key '/home/me/.ssh/id': ",
+    ] { std.test.assert_eq_str(q, "${question(q) == Question.Other}", "true") }
+}
+
+fn given(folder: str, once: str, text: str) -> str needs { std.sys.Fs, vault.Vault } {
+    try { answer(folder, "login", once, text)? } catch { Refused { why } => "no: ${why}", vault.NotKept { why } => "not kept: ${why}" }
+}
+
+test "a server gets a password once in a run, and never after a key was opened (#173)" {
+    provide { std.sys.Host, vault.Vault } {
+        if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let _ = vault.keep(dir.path(), "login", "hunter2")?
+        let once = "${dir.path()}/once"
+        let (login, key) = ("me@shop.test's password: ", "Enter passphrase for key '/k': ")
+        // Without the file nothing is given: whoever starts the program with a question of their own gets no password.
+        assert given(dir.path(), once, login).starts_with("no: A password is given once")
+        std.sys.Fs.write(once, [])?
+        // Another question does not use it up.
+        assert given(dir.path(), once, "Continue (yes/no)? ").contains("fingerprint") && given(dir.path(), once, "Verification code: ").contains("nobody answered it: Verification code:")
+        assert given(dir.path(), once, login) == "hunter2"
+        assert given(dir.path(), once, login).starts_with("no: A password is given once")
+        std.sys.Fs.write(once, [])?
+        assert given(dir.path(), once, key) == "hunter2" && given(dir.path(), once, key) == "hunter2"
+        assert given(dir.path(), once, login).starts_with("no: A password is given once")
+    }
+}
+
+test "ssh gets the name of the secret and never its value, in Windows and in a Linux (#173)" {
+    let vars = asks("C:/Ana B/W", "login", "C:/t/secret.exe", "C:/tmp/once")
+    let own: Vec<(str, str)> = [("SSH_ASKPASS", "C:/other.exe"), ("WORKSPACE_FOLDER", "C:/old")]
+    let all: Vec<str> = ["SSH_ASKPASS=C:/t/secret.exe", "SSH_ASKPASS_REQUIRE=force", "WORKSPACE_ASKED=login", "WORKSPACE_ASKED_ONCE=C:/tmp/once", "WORKSPACE_FOLDER=C:/Ana B/W"]
+    assert started(order_of(["SSH_ASKPASS=login", "--", "ssh", "x"])?, vars, own).env is .Some(env) && env == all
+    // The path of the program is turned into one of the Linux; what the program of Windows reads again there stays as it is.
+    all.push("WSLENV=SSH_ASKPASS/up:SSH_ASKPASS_REQUIRE/u:WORKSPACE_ASKED:WORKSPACE_ASKED_ONCE:WORKSPACE_FOLDER")
+    assert started(order_of(["--linux", "Ubuntu", "SSH_ASKPASS=login", "--", "ssh", "x"])?, vars, own).env is .Some(there) && there == all
+}
+
+test "a program of OpenSSH is told to ask once, before every word of the caller, and no other program is told anything (#173)" {
+    let vars = asks("C:/W", "login", "C:/t/secret.exe", "C:/tmp/once")
+    for program in ["ssh", "scp.exe", "C:\\Windows\\System32\\OpenSSH\\SFTP.EXE", "/usr/bin/ssh"] {
+        assert started(order_of(["SSH_ASKPASS=login", "--", program.clone(), "-o", "NumberOfPasswordPrompts=3", "x"])?, vars, []).args == ["-o", "NumberOfPasswordPrompts=1", "-o", "NumberOfPasswordPrompts=3", "x"]
+    }
+    for program in ["git", "ssh-keygen", "my-ssh", "C:/ssh/tool.exe"] { assert started(order_of(["SSH_ASKPASS=login", "--", program.clone(), "x"])?, vars, []).args == ["x"] }
+    assert started(order_of(["PW=login", "--", "ssh", "x"])?, [("PW", "v")], []).args == ["x"]
+    assert started(order_of(["--linux", "Ubuntu", "SSH_ASKPASS=login", "--", "ssh", "x"])?, vars, []).args == ["-d", "Ubuntu", "--exec", "env", "ssh", "-o", "NumberOfPasswordPrompts=1", "x"]
+}
+
+test "a real program finds the file for one password, it is gone afterwards, and what it prints has dots (#173)" {
+    provide { std.sys.Host, vault.Vault } {
+        if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let _ = vault.keep(dir.path(), "login", "hunter2")?
+        let e = ran(dir.path(), ["SSH_ASKPASS=login", "--", "cmd.exe", "/c", "(if exist %WORKSPACE_ASKED_ONCE% echo there)& set WORKSPACE_ASKED& set SSH_ASKPASS& echo hunter2"])?
+        let lines = e.out.lines()
+        assert lines[0] == "there" && lines[1] == "WORKSPACE_ASKED=login" && lines[lines.len() - 1] == "••••"
+        // The dots of the last line are the only ones: no variable has the value.
+        assert e.out.split("••••").len() == 2 && e.out.contains("SSH_ASKPASS_REQUIRE=force")
+        assert e.err == ""
+        // The words come only when ssh itself had an error, and only when it had got the password: the file is gone then.
+        for (line, says) in [("del %WORKSPACE_ASKED_ONCE%& exit 255", true), ("exit 255", false), ("del %WORKSPACE_ASKED_ONCE%& exit 1", false)] {
+            let said = ran(dir.path(), ["SSH_ASKPASS=login", "--", "cmd.exe", "/c", line.clone()])?.err
+            assert said.contains("Do not try again") == says
+        }
+        let once = lines[2]["WORKSPACE_ASKED_ONCE=".len..lines[2].len].clone()
+        assert once.contains("workspace-asked-") && !(std.sys.Fs.exists(once) ?? true)
+        assert why_not(dir.path(), ["SSH_ASKPASS=login", "SSH_ASKPASS=login", "--", "cmd.exe"]).contains("Only one secret")
+    }
+}
