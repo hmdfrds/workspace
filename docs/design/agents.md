@@ -15,9 +15,13 @@ Chat follows you from page to page on the right. It is one conversation with the
 
 Enter sends. Shift+Enter starts a new line. **Reply** puts the subject above the field for one message. Remove the subject with × and keep what you wrote. F6 moves the keys between the field and the page without sending.
 
-The field keeps a draft in `draft.json`. It includes the subject. Clearing removes the draft. Sending puts the message in its place, with its ID, before it goes out. It stays there until OpenCode tells of it. After a restart it stands above the field as **Not confirmed**. Nothing goes out by itself, and **Send again** uses the same ID, which OpenCode takes only once. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went (`pkg/chat/kept.blood`).
+The field and its subject live in `draft.json`. Clearing the field removes the draft. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went ([kept.blood](../../pkg/chat/kept.blood)).
 
-Without a connection the words stay in the field. A failed send can come back into an empty field. Newer typing and its selection stay intact. For messages still waiting above the field, retry the same words, edit them or dismiss them. A refused reply keeps its subject, even on restart. Clear the subject to send it as a new message. An unchanged retry in the same conversation uses the same ID, also after a restart. Only an acknowledgement from that conversation clears the warning (`pkg/chat/posted.blood`).
+**Send** saves the words, subject, message ID, chat and store before a worker gets them. If the file cannot be read or written, the words stay with you. A refused message returns to an empty field. Newer typing and its selection stay intact. If an earlier draft becomes readable while you type, a different subject or an earlier retry stays above the field.
+
+**Not confirmed** means the message may have arrived. Nothing goes out by itself on restart. Check the chat first. **Send again** uses that row's ID in the original chat, even if another row has the same words. Editing the words or clearing the subject makes a new message. Dismissing the row cannot stop work already under way.
+
+For a [reply to a line](today.md#a-request-can-outlast-its-answer), Chat keeps a confirmed post until the line has its ID on disk. If the program stops between the saves, it finishes on the next start without sending again ([posted.blood](../../pkg/chat/posted.blood)). If the original line is gone, the reply stays in the chat and Workspace tells you.
 
 ### While the AI works
 

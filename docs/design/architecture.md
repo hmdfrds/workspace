@@ -20,6 +20,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
 - **Giving a task is a request.** Tasks verifies the selected page after saving. Sent keeps the line and message ID before Chat queues it. Only OpenCode can confirm receipt. See [the handoff](tasks.md#7-what-the-ai-is-told).
 - **Delivery and work are separate.** Sent keeps [a first request](../../pkg/sent/delivery.blood) in `conversations.json` until the host reports its user ID. [The receipt](../../pkg/talk/receipts.blood) identifies the chat and store. An older history page must also answer the current connection. A local echo cannot confirm anything. A missing message proves nothing. Only the person can retry, with the saved ID and the same inputs. No copy of the selection goes into the file.
+- **One saved owner for each post.** [Chat](../../pkg/chat/kept.blood) saves typed messages before they go out. A receipt for a reply moves it to `Filing`. [Sent](../../pkg/sent/replies.blood) saves that ID on the original line. Chat retires the post after that save. If the line is missing in the fully read conversation, Workspace reports it and leaves the reply in the chat. A restart can see both copies and finishes the same steps without sending. No rollback of a line depends on memory (#763).
 - **One reader per connected chat.** A [conversation](../../pkg/sent/conversation.blood) holds the lines, the requests still waiting for a receipt, the last finished message and any disputed commits. Its key is the OpenCode store and chat ID together. The folder owns the next number. A switch replaces the reader. A result from an earlier reader cannot finish the new reader's work, even after a switch back. See the [window tests](../../app/line_owner_tests.blood) and [worker tests](../../pkg/sent/conversation_tests.blood).
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
@@ -244,7 +245,22 @@ stateDiagram-v2
 
 ## Many projects
 
-**A quick question never waits behind a long search** (#751, `app/behind.blood`, `Job.queue`). What a click wants takes git some milliseconds; a search through all the code of a project takes up to some seconds, and the Map wants one for each. So the two stand in different lines, each with two workers ("Bulkhead pattern", learn.microsoft.com/azure/architecture/patterns/bulkhead).
+**A quick question never waits behind a long search** (#751, `app/behind.blood`, `Job.queue`). What a click wants takes git some milliseconds; a search through all the code of a project takes up to some seconds, and the Map wants one for each. So the two stand in different lines ("Bulkhead pattern", learn.microsoft.com/azure/architecture/patterns/bulkhead).
+
+**In both lines each project has its turn** (#751, `app/turns.blood`). A project that hangs, or a large one, holds up its own questions and no others.
+
+```mermaid
+flowchart LR
+  G[a question] --> W{"room for its project<br/>and at its place?"}
+  W -->|no| W2[waits] -->|one of them is over| W
+  W -->|yes| D[a task of its own asks git] --> O[over]
+```
+
+- **A place** is Windows, or one Linux. When a whole Linux hangs, the others go on. A question about several projects has a place of its own, for it can hang on any of them: when they stood among the others, one silent project kept the pages waiting 10.1 s in place of 3.0. The council gave them a third line; a place does the same without one.
+- **Two quick questions at once for a project, and one search.** With one, a click on a change would wait behind a long story of the same project.
+- **Four at once for a place.** [`repo` of Google](https://gerrit.googlesource.com/git-repo/) asks up to eight repositories at once, the git of VS Code five.
+- Refused by the [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): rounds over all projects (each waits for the slowest one), an `sh` that stays open in the Linux (joined questions are as quick), and a list of silent projects (one that hangs has its own tasks and no more).
+- **One task keeps the line, and starts another when there is something to ask.** The first try had 24 workers that stood ready for the worst case. A window at rest took 163 MB in place of 135, and `app/quiet.ps1` refused it. Threads that have nothing to do for 5 s go back to Windows (Blood 0.0.25, `CARRIER_IDLE_NS`).
 
 **What does not wait for each other travels together** (#751, `git.ask_all`). Before, each search of a project waited for the one before it.
 

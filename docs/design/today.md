@@ -55,11 +55,15 @@ The lead starts a paragraph with the number of the line, outside fenced code. Wh
 
 A read can split an example between messages. Only a paragraph outside the example can name a line. A tool step or the rest of the example alone cannot answer a line when the chat goes quiet. If the saved message starts partway through a numbered answer, Today asks for its beginning first.
 
-Only an explicit number in a finished answer to the current assignment can supply a reason. **Needs you** and **Put off** show what the lead wrote. They grant no permission. Opening a request keeps it. Replying clears it, and a failed send restores it. New work on the line or a dismissal retires that request.
+Only an explicit number in a finished answer to the current assignment can supply a reason. **Needs you** and **Put off** show what the lead wrote. They grant no permission. Opening a request keeps it. New work on the line or a dismissal retires that request.
+
+A reply clears the reason when the host confirms its ID in the same chat and store. Until then the earlier answer stays available. A copy drawn when you press Enter cannot confirm delivery. A [reply awaiting confirmation](agents.md) can arrive after a restart.
+
+Only an addressed reply carries a line number. If the last paragraph of a plain message looks like `(line 1)`, Workspace preserves the paragraph and adds `(plain chat)` for the host. The window hides this extra line ([lines.blood](../../pkg/talk/lines.blood)).
 
 ### One quiet line
 
-The clock starts when the first message gets an ID. A reply, a new assignment and a helper starting or finishing count as activity. Opening the line, changing its label, polling and replaying the chat leave that time alone. Without a recorded activity time, the program cannot say how long the line has been idle.
+The clock starts when the first message arrives. A confirmed reply, a new assignment and a helper starting or finishing count as activity. Opening the line, changing its label, polling and replaying the chat leave that time alone. Without a recorded activity time, the program cannot say how long the line has been idle.
 
 An active helper, a running command, a missing connection or a gap in the chat prevents a new idle verdict. A line with helpers also needs a current commit check with no surviving commits. A failed check is tried again.
 
@@ -133,6 +137,10 @@ Compare the last commit, the index and the file in that checkout. Count each fil
 ## 7. What the AI is asked
 
 `app/assistant.blood` gives the lead the rules. The line number identifies the request within chat. It stays out of files, commits, branch names and pull requests. The number of an issue is a separate thing.
+
+For choices inside a request, the lead is asked to follow the existing design and make reversible decisions. The answer starts with what it chose, unless danger or missing work comes first. Separate numbered answers need a blank line between them. Pushing, merging, deleting, publishing, spending money and expanding the request still need permission.
+
+For a large order the lead is asked to start one helper, check its report and show one useful piece before starting the rest. The preview gives the result and its link, without a line number. It comes before the next helper calls in the same response, so it leaves the line open. If the same fault comes back twice, the lead should prove the cause and try one repair there. It asks for help if it cannot prove the cause or that repair fails. These are instructions, and a model can miss them ([#137](https://github.com/hmdfrds/workspace/issues/137)).
 
 Only when you ask what remains does the lead read `open-today.json` once, even after a summary. The count at the end must match. A missing, incomplete or oversized list gives no answer. An empty list means only that the save the lead read was empty. A later save may have failed.
 
