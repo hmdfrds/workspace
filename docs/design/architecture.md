@@ -245,6 +245,17 @@ stateDiagram-v2
 
 **A quick question never waits behind a long search** (#751, `app/behind.blood`, `Job.queue`). What a click wants takes git some milliseconds; a search through all the code of a project takes up to some seconds, and the Map wants one for each. So the two stand in different lines, each with two workers ("Bulkhead pattern", learn.microsoft.com/azure/architecture/patterns/bulkhead).
 
+**What does not wait for each other travels together** (#751, `git.ask_all`). Before, each search of a project waited for the one before it.
+
+```mermaid
+flowchart LR
+  F[the files of the project] --> S["all searches for the kinds<br/>of code that it has, two side by side"] --> W[the files that count, whole] --> A["Java only: the types above them,<br/>one level after the other"]
+```
+
+- **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
+- **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
+- **Two side by side**, for a search has threads of its own ([council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): on Windows 7.5 s with two and 9.1 to 9.3 s with four).
+
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 
 ```mermaid
