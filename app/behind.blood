@@ -61,7 +61,7 @@ pub enum Job {
     Linuxes
     /// The window in which a person chooses a folder, in Windows or in the home folder of this Linux.
     Choose { linux: str }
-    /// Looks for old passwords in the notes of a folder.
+    /// Looks for old passwords in the notes of a folder, and moves them out.
     Secrets(secrets.Job)
     Talk(talk.Job)
     /// Keeps the changes of the pages, and reads them. `door` and `chat`: who can say whether the AI made one.
@@ -97,8 +97,9 @@ pub fn Job.queue(j: Job) -> Queue {
         // It can take 10 s, and there only the next copy waits for it.
         .Backup(_) | .Ask { .. } => .Copies
         .Branch(.Before { .. }) | .Talk(_) | .Repo { job: .Marks { .. }, .. } => .Ai
-        .Open { .. } | .Show { .. } | .Edit { .. } | .Picture { job: pictures.Job { from: .File { .. }, .. }, .. } => .Far
-        .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Send(_) | .Today(_) | .Tasks(_) | .Wiki(_) | .Secrets(_) => .Files
+        // Any folder can be typed for the old passwords, and to look through thousands of notes takes seconds (#836).
+        .Open { .. } | .Show { .. } | .Edit { .. } | .Secrets(_) | .Picture { job: pictures.Job { from: .File { .. }, .. }, .. } => .Far
+        .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Send(_) | .Today(_) | .Tasks(_) | .Wiki(_) => .Files
         .Map { job: .Uses { .. }, .. } | .Callers { .. } | .Fits { .. } | .Watch(_) | .Asks { .. } => .Code
         .Branch(.Check { .. }) | .Repo { .. } | .Map { .. } | .Linuxes | .History { .. } => .Git
     }
@@ -182,7 +183,7 @@ fn Job.retired(j: Job, a: Around) -> Option<u64> {
 
 /// One worker: takes work until the window closes. What was given away before that and not begun is left out, except what
 /// writes or sends something.
-pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
+pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
         if std.tasks.scope_cancelled() && !job.is_owed() { continue }
@@ -194,12 +195,13 @@ pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.S
 /// It writes or sends something that the person has done, so it is done also after the window is closed.
 fn Job.is_owed(j: Job) -> bool {
     if j is .Picture { job, .. } { return !(job.from is .Disk) }
+    if j is .Secrets(job) { return job.is_owed() }
     j is .Branch(.Before { .. }) || j is .Talk(_) || j is .Rename { .. } || j is .History { .. }
 }
 
 /// The worker that stays with opencode, with one at a time: the next one that is given ends the one before and waits for its end, so that nothing
 /// of it is told after the first word of the next (issue #348). Test: host_tests.blood.
-pub fn follow_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
+pub fn follow_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     let next = taken(jobs)
     loop {
         let .Some(.Talk(job)) = move std.mem.replace(mut next, .None) else { return }
@@ -218,7 +220,7 @@ fn talk_behind(job: talk.Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
 priv fn taken(jobs: std.sync.Channel<Job>) -> Option<Job> needs { std.tasks.Tasks } { try { .Some(jobs.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
 
 /// Does one piece of work and tells the window. A failure is told too, in words for the person at the screen.
-priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
+priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     // The scene reader counts completions. Even skipped work has exactly one empty reply.
     if job.retired(around) is .Some(visit) { let _ = tell.try_send(.Within { visit, all: [] }); return }
     match move job {
@@ -263,7 +265,7 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Ask { linux } => { let _ = try std.sys.Fs.exists(wsl.Place { distro: linux.clone(), path: "/" }.outside()) }
         .Linuxes => { let _ = tell.try_send(.Settings(.Linuxes(wsl.names()))) }
         .Choose { linux } => { let _ = tell.try_send(.Settings(chosen(linux, around.window))) }
-        .Secrets(j) => { let _ = tell.try_send(.Secrets(.Read(secrets.do_job(j)))) }
+        .Secrets(j) => { let _ = tell.try_send(.Secrets(secrets.do_job(j))) }
         .Branch(j) => branch_behind(move j, around, tell)
         .Talk(j) => talk_behind(j, around, tell)
         // Has a worker of its own (`scripts_behind`).
