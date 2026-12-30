@@ -33,6 +33,16 @@ One line counts the steps and any failures. Open it to see the details. A short 
 
 The lead's numbered paragraphs show the words of the original [line](today.md#3-the-words). The paragraph stays in the answer. A change card opens the files. It can show missing information, test results and whether later edits make those results stale. A list of changed pages shows three first. Click to see the rest.
 
+### Pause, Go on and Stop
+
+**Pause** is available while the Lead or a helper is working. A step already under way can finish. Helpers can report and ask you a question. The Lead makes no new model request and nobody in this chat can start another helper. You can type. **Go on** asks the Lead to read the reports and your last instructions. Your unsent words stay in the field.
+
+**Stop** ends the helpers first and the Lead last. A correction you already sent while the Lead was writing can continue once. If you paused first, **Go on** is needed for that correction. A message queued in opencode for another turn stays there. **Check** reads the decision again. It can finish an interrupted Stop. It never sends a second Go on.
+
+[The server control](../../pkg/opencode/policy.blood) runs in `.opencode/plugins/workspace-chat.js`. Workspace writes that file in full when it sets up the chat. Each server keeps its own decision for this folder and chat, even when the window closes. A new connection or Check invalidates older clicks. [Stop](../../pkg/opencode/stop.blood) checks both the running jobs and the active sessions. Each interrupt also checks the current decision and parent chain at the server. A missing or unconfirmed control leaves the chat open for reading.
+
+The [two releases tested](https://github.com/hmdfrds/workspace-evidence/blob/d4607e80670a27926fad56f0e2cbe90354979366/docs/design/trials/123-stop/corrections.md) handle a separate next-turn queue differently. The checks coordinate the window and opencode. They cannot undo a tool's work or protect against another program changing the plugin.
+
 ### Reading an answer
 
 A file read can interrupt a code example. Chat keeps numbers, links, pictures and footnotes inside it as text, even across messages. **Copy** adds no fence or line title. If the first message could continue an earlier example, it stays literal until the earlier page arrives (`pkg/talk/lines.blood`).
