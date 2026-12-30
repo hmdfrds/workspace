@@ -11,25 +11,71 @@
 /// just these words lie among the deleted ones: a page too many can be deleted once more, and lost words are lost (#570).
 ///
 /// Nothing in the middle of a password gets here, for such a page is not saved at all. A full disk can refuse this file too: then the words are only on the
-/// screen, as they were without it. Tests: unsaved_tests.blood, wiki/disk_tests.blood, tasks/disk_tests.blood, today/today_tests.blood, app/notes_tests.blood.
+/// screen, as they were without it.
+///
+/// A disk can also do what it says it did not: the file server of a Linux stops, Windows gives the call up, and for a while nothing can be read either (#111). So
+/// the words of the last try are remembered here. When the page holds them later, they are ours and no change by somebody else, and what was typed on goes
+/// over them (#860). Tests: unsaved_tests.blood, wiki/disk_tests.blood, tasks/disk_tests.blood, today/today_tests.blood, app/notes_tests.blood.
 namespace files
 
-/// `path`: below the folder of the workspace. `known`: what the file held when it was last read or written.
+/// `path`: below the folder of the workspace. `known`: what the file held when it was last read or written. `ours`: the last try since then, which can stand there.
 @derive(std.Json, Eq)
-pub struct Unsaved { path: str, known: str, text: str }
+pub struct Unsaved { path: str, known: str, text: str, ours: Vec<Tried> = [] }
+
+/// `wrote` has more in it than `typed` when somebody else had written in other lines: those never stood on the screen here.
+@derive(std.Json, Eq)
+struct Tried { wrote: str, typed: str }
+
+/// The page could be read, and holds this ("" also when it is not there). Now we know which one it is.
+priv fn Unsaved.settle(mut u: Unsaved, file: str, there: str, mut acts: Vec<Act>) {
+    if there != u.known && u.ours.find_index(|x| x.wrote == there || x.wrote.trim() == "" && there == "") is .Some(ix) {
+        // The history has to know whose words they are.
+        acts.push(Act { path: file.clone(), was: bytes_of(u.known), now: bytes_of(there) })
+        // Not `there`: the lines of somebody else in it would count as deleted here.
+        u.known = u.ours[ix].typed.clone()
+    }
+    u.ours = []
+}
+
+/// None: there is no file.
+priv fn bytes_of(text: str) -> Option<Vec<u8>> { if text == "" { .None } else { .Some(std.bytes.of_str(text)) } }
 
 @derive(std.Json)
 priv struct Waiting { pages: Vec<Unsaved> = [] }
 
+priv struct Held { page: Unsaved, said: str }
+
 /// The pages of one area that are stuck, each with the words that say so. `over`: those that are saved by now and still stand in the file.
-pub struct Stuck { all: Vec<(str, str)> = [], over: Vec<str> = [] }
+pub struct Stuck { all: Vec<Held> = [], over: Vec<str> = [] }
 
 /// What is said as long as one of them is. "" for nothing.
-pub fn Stuck.say(w: Stuck) -> str { if w.all.len() > 0 { w.all[0].1.clone() } else { "" } }
+pub fn Stuck.say(w: Stuck) -> str { if w.all.len() > 0 { w.all[0].said.clone() } else { "" } }
+
+/// Saves a page in which somebody types, and keeps the words here when the disk says no. None then, and `say` has the reason. `what`: "This page". `known`: what its
+/// owner read or wrote last, which stays the same as long as it is stuck. `empties`: as for `keep`.
+pub fn Stuck.keep(mut w: Stuck, folder: str, path: str, known: str, typed: str, what: str, mut acts: Vec<Act>, empties: bool = false) -> Option<Kept> needs { std.sys.Fs } {
+    let file = "${folder}/${path}"
+    let u = match w.all.find_index(|x| x.page.path == path) { .Some(ix) => w.all[ix].page.clone(), .None => Unsaved { path: path.clone(), known: known.clone(), text: "" } }
+    u.text = typed.clone()
+    let wrote: Vec<str> = []
+    try {
+        std.sys.Fs.make_dir_all(folder_of(file))?
+        if u.ours.len() > 0 {
+            if !std.sys.Fs.exists(file)? { u.settle(file, "", mut acts) } else if held(file)? is .Some(there) { u.settle(file, there, mut acts) }
+        }
+        let now = keep_as(file, u.known, typed, mut acts, empties, mut wrote)?
+        w.free(folder, path)
+        .Some(now)
+    } catch { std.sys.IoError { path: at, .. } => {
+        for x in wrote { u.ours.push(Tried { wrote: x.clone(), typed: typed.clone() }) }
+        w.hold(folder, u, "${what} could not be saved: ${at}")
+        .None
+    } }
+}
 
 pub fn Stuck.hold(mut w: Stuck, folder: str, move u: Unsaved, said: str) needs { std.sys.Fs } {
-    w.all.retain(|x| x.0 != u.path)
-    w.all.push((u.path.clone(), said.clone()))
+    w.all.retain(|x| x.page.path != u.path)
+    w.all.push(Held { page: u.clone(), said: said.clone() })
     w.over.retain(|path| path != u.path)
     // One that cannot be read now may hold words of other pages, so nothing goes over it. The same words are tried again and again.
     let all = try { waiting(folder)? } catch { std.sys.IoError { .. } => return }
@@ -41,8 +87,8 @@ pub fn Stuck.hold(mut w: Stuck, folder: str, move u: Unsaved, said: str) needs {
 
 /// The page is on the disk.
 pub fn Stuck.free(mut w: Stuck, folder: str, path: str) needs { std.sys.Fs } {
-    if w.all.any(|x| x.0 == path) {
-        w.all.retain(|x| x.0 != path)
+    if w.all.any(|x| x.page.path == path) {
+        w.all.retain(|x| x.page.path != path)
         w.over.push(path.clone())
     }
     w.clear(folder)
@@ -63,13 +109,15 @@ pub fn save_waiting(folder: str, mut acts: Vec<Act>) -> str needs { std.sys.Fs }
     if aside != "" { return damaged_note("The words that could not be saved last time", aside) }
     if all.len() == 0 { return "" }
     let (saved, left, notes): (Vec<str>, Vec<Unsaved>, Vec<str>) = ([], [], [])
-    for u in all {
+    for x in all {
+        let u = x.clone()
         let path = "${folder}/${u.path}"
         try {
             std.sys.Fs.make_dir_all(folder_of(path))?
             let gone = !std.sys.Fs.exists(path)?
             if gone && thrown_away(folder, u)? { continue }
             let disk: Option<str> = if gone { .Some(u.known.clone()) } else { held(path)? }
+            if disk is .Some(there) { u.settle(path, there, mut acts) }
             if disk is .Some(there) && joined(u.known, there, u.text) is .Some(_) {
                 let now = keep(path, u.known, u.text, mut acts)?
                 if now.aside != "" { notes.push(aside_note(now.aside)) }

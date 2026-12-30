@@ -1,0 +1,115 @@
+/// Two reads of one conversation can finish in either order (#855).
+/// Exercise the job itself, including the question that comes back with the tests.
+namespace workspace
+
+priv fn read_tests(job: talk.Job, outcome: str) -> Vec<talk.Told> needs { http.Client, http.ClientStubCtrl, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let replies: Vec<talk.Told> = []
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on_get("/api/session/ses_shop/message/m1", 200, r#"{"data":{"time":{"created":1728000000000}}}"#)
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api/session?parentID=ses_shop&limit=100" }, 200, r#"{"data":[]}"#)
+    // Use equal start times. They cannot tell a current read from a late one.
+    let failed = outcome == "failed"
+    let text = if failed { "1 failed, 3 passed in 0.7s" } else { "4 passed in 0.6s" }
+    let one = shell_result("pytest", "../shop", 4, text, if failed { 1 } else { 0 })
+    let answer = if outcome == "empty" { "" } else { "{\"type\":\"assistant\",\"time\":{\"created\":1728000060000},\"content\":[${one}]}" }
+    http.ClientStubCtrl.on_get("/api/session/ses_shop/message", if outcome == "unavailable" { 503 } else { 200 }, "{\"data\":[${answer}]}")
+    opencode.do_job(job, opencode.Outside {}, |move t: talk.Told| { replies.push(move t) })
+    assert replies.len() == (if outcome == "unavailable" { 0 } else { 1 })
+    replies
+}
+
+/// A simulated reply needs a real question, also when the reply is meant to be dropped.
+fn last_check(d: desk.Desk<State, Msg>, round: u64) -> talk.TestRead {
+    let jobs = d.s.chat.jobs
+    for back in 0..jobs.len() {
+        if jobs[jobs.len() - back - 1] is .Ask { what: .Tests { read, .. }, .. } && read.round == round {
+            assert read.request > 0
+            return read
+        }
+    }
+    assert false
+    talk.TestRead { round, request: 0 }
+}
+
+priv fn two_checks(mut d: desk.Desk<State, Msg>) -> Vec<talk.Job> {
+    parcel_price(mut d, 1)
+    d.send(.Chat(.Told(.Round { busy: true, helpers: [], questions: [] })))
+    d.send(.Chat(.Told(.Round { busy: false, helpers: [], questions: [] })))
+    assert d.s.changes.jobs.any(|j| j is .Since { round: 1, .. })
+    parcel_price(mut d, 1)
+    let jobs = [j.clone() for j in d.s.chat.jobs if j is .Ask { what: .Tests { .. }, .. }]
+    assert jobs.len() == 2
+    jobs
+}
+
+test "a successful read of the same tests cannot be overwritten by an earlier one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        for latest in ["failed", "passed", "empty"] {
+            for reverse in [false, true] {
+                let d = asking_prices()
+                let jobs = two_checks(mut d)
+                let first = read_tests(jobs[0], if latest == "failed" { "passed" } else { "failed" })
+                let second = read_tests(jobs[1], latest)
+                d.send(.Chat(.Told(if reverse { second[0].clone() } else { first[0].clone() })))
+                hear(mut d)
+                d.send(.Chat(.Told(if reverse { first[0].clone() } else { second[0].clone() })))
+                hear(mut d)
+                let want = match latest { "failed" => "1 of 4 tests failed", "passed" => "4 tests passed", _ => "No test was seen" }
+                assert d.words().contains(want)
+                assert d.s.changes.reports[0].seen is .Some(s) && s.runs is .Some(runs) && (if latest == "empty" { runs.len() == 0 } else { runs.len() == 1 && runs[0].failed == (latest == "failed") })
+            }
+        }
+    }
+}
+
+test "a lost later read does not erase an earlier failure or make it current" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let d = asking_prices()
+        let jobs = two_checks(mut d)
+        let first = read_tests(jobs[0], "failed")
+        assert read_tests(jobs[1], "unavailable").len() == 0
+        d.send(.Chat(.Told(first[0].clone())))
+        hear(mut d)
+        assert d.words().contains("1 of 4 tests failed")
+        assert d.words().contains("Earlier results")
+        assert d.s.changes.reports[0].seen is .Some(s) && s.earlier && s.runs is .Some(runs) && runs.len() == 1 && runs[0].failed
+        d.send(.Chat(.Open { round: 1 }))
+        hear(mut d)
+        assert d.words().contains("Earlier results")
+    }
+}
+
+test "after another edit the earlier failure is still there, with the later edit and the missing read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        for late in [false, true] {
+            let d = asking_prices()
+            let jobs = two_checks(mut d)
+            let prior = read_tests(jobs[1], "failed")
+            if !late { d.send(.Chat(.Told(prior[0].clone()))) }
+            let draft = repo.Draft { entry: repo.Entry { sha: "b2", title: "Changed since 14:05", draft: true }, size: repo.Size { files: 1 } }
+            d.send(.Changes(.Git(.Since { round: 1, all: [repo.Changed { name: "shop", path: "C:/shop", draft, newest: 1_728_000_360_000 }] })))
+            if late { d.send(.Chat(.Told(prior[0].clone()))) }
+            hear(mut d)
+            assert d.words().contains("1 of 4 tests failed") && d.words().contains("Earlier results")
+            assert d.words().contains("Files changed after 1 run began")
+            assert d.s.changes.reports[0].seen is .Some(s) && s.earlier && s.runs is .Some(runs) && runs.len() == 1 && runs[0].edits == repo.Edits.After
+            let last = last_check(d, 1)
+            d.send(.Chat(.Told(.Tests { read: last, all: [] })))
+            hear(mut d)
+            assert !d.words().contains("Earlier results") && d.words().contains("No test was seen")
+        }
+    }
+}
+
+test "a late pull may use the marks of the same work but never those of a later question" {
+    for busy in [true, false] {
+        let d = asking_prices()
+        d.send(.Chat(.Told(.Round { busy, helpers: [], questions: [] })))
+        d.send(.Chat(.Told(.One { said: talk.Said { id: "a1", who: .Ai, bits: [.Words { text: "Pulled." }] } })))
+        d.send(.Chat(.Told(.One { said: parcel_words("m2") })))
+        if !busy { parcel_mark(mut d, 2) }
+        assert d.s.changes.round.id == (if busy { 1 } else { 2 })
+        d.send(.Chat(.Told(.Pulled { source: talk.Source { chat: "ses_shop" }, answer: "a1" })))
+        assert d.s.changes.jobs.any(|j| j is .Came { answer: "a1", .. }) == busy
+    }
+}
