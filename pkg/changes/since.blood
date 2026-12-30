@@ -1,12 +1,23 @@
 /// What is different in the projects since the person last wrote to the AI, whoever changed it, and how that is opened. git finds it
-/// (pkg/git/since.blood), the chat shows it below the answer. The decision: issue #34, "The second part". Tests: since_tests.blood.
+/// (pkg/git/since.blood), the chat shows it below the answer. The decision: issue #34, "The second part". Tests: since_tests.blood and app/round_owner_tests.blood.
 namespace changes
 
 /// A project in which something is different. `wrong`: why nobody can say what. `musts`: what has to be read. The others as in `repo.Changed`.
 pub struct Differs { name: str, path: str, newest: i64 = 0, gone: i64 = 0, size: repo.Size, wrong: str = "", musts: Vec<str> = [], commits: Vec<str> = [], loose: bool = false }
 
+/// A comparison number comes back from Git. Keep its owner and its results in
+/// one place. Earlier answers of the same conversation can still be useful.
+pub struct Report {
+    source: talk.Source
+    all: Vec<repo.Changed> = []
+    /// What was told in the comparison and under individual answers, by commit.
+    brought: Vec<str> = []
+    under: Vec<str> = []
+}
+
 /// The time from one message to the AI to the next.
 pub struct Round {
+    source: talk.Source = talk.Source {}
     id: u64 = 0
     /// The newest message; none as long as nothing was heard of the chat.
     message: Option<str> = .None
@@ -29,20 +40,45 @@ pub struct Round {
 /// A round as it lies in `round.json` (app/round.blood), so that a program that was closed while the AI worked still tells what changed since the message (issue #109).
 /// `day` is counted as in `std.time`.
 @derive(std.Json)
-pub struct KeptRound { message: str = "", began: i64 = 0, day: i64 = 0, hour: u8 = 0, minute: u8 = 0, marks: Vec<repo.Mark> = [] }
+pub struct KeptRound { source: talk.Source, message: str, began: i64 = 0, day: i64 = 0, hour: u8 = 0, minute: u8 = 0, marks: Vec<repo.Mark> = [] }
 
 /// The round that can be kept, by its number; 0 before its marks are there.
-pub fn State.round_ready(s: State) -> u64 { if s.round.marks is .Some(_) && s.round.at is .Some(_) && s.round.from != "" && s.round.lacks == "" { s.round.id } else { 0 } }
+pub fn State.round_ready(s: State) -> u64 { if s.round.source.chat != "" && s.round.marks is .Some(_) && s.round.at is .Some(_) && s.round.from != "" && s.round.lacks == "" { s.round.id } else { 0 } }
 
 /// For the file. Without the hour the title could not be made again.
 pub fn State.round_to_keep(s: State) -> Option<KeptRound> {
     let (.Some(marks), .Some(at)) = (s.round.marks.clone(), s.round.at.clone()) else { return .None }
     if s.round_ready() == 0 { return .None }
-    .Some(KeptRound { message: s.round.from.clone(), began: s.round.began, day: std.time.days_from_civil(at.day), hour: at.hour, minute: at.minute, marks: marks.clone() })
+    .Some(KeptRound { source: s.round.source.clone(), message: s.round.from.clone(), began: s.round.began, day: std.time.days_from_civil(at.day), hour: at.hour, minute: at.minute, marks: marks.clone() })
 }
 
 /// What was in the file when the program opened.
 pub fn State.recall(mut s: State, move kept: KeptRound) { s.kept_round = .Some(kept) }
+
+/// Zero names no report. A switch never recycles a number, even on the way back.
+priv fn State.number_for(mut s: State, source: talk.Source) -> u64 {
+    s.reports.push(Report { source: source.clone() })
+    s.reports.len()
+}
+
+pub fn State.owns(s: State, round: u64) -> bool {
+    round > 0 && round <= s.reports.len() && s.reports[round - 1].source == s.round.source && s.round.message is .Some(_)
+}
+
+/// The next connection may reach the very same store. Keep the marks, not a copy of the projects.
+pub fn State.pause(mut s: State) {
+    let old = std.mem.replace(mut s.round, Round {})
+    if old.id != 0 { s.parked.push(move old) }
+}
+
+priv fn State.choose_round(mut s: State, source: talk.Source) {
+    if s.round.source == source && s.round.message is .Some(_) { return }
+    s.pause()
+    s.round = match s.parked.find_index(|r| r.source == source) {
+        .Some(ix) => try { s.parked.remove(ix)? } catch { std.NotFound { .. } => return }
+        .None => Round { source: source.clone() }
+    }
+}
 
 /// The round that the last program began goes on. What was not committed at its marks lay in a folder that went with that program, so there the commit
 /// below it counts, and the card says that older work is in it too.
@@ -50,25 +86,32 @@ priv fn State.resume(mut s: State, move k: KeptRound, working: bool) {
     let at = repo.Moment { day: std.time.civil_from_days(k.day), hour: k.hour, minute: k.minute }
     let marks = k.marks.clone()
     for ix in 0..marks.len() { if marks[ix].wrong == "" && marks[ix].sha != marks[ix].head { marks[ix].sha = marks[ix].head.clone(); marks[ix].lacks = repo.OLDER_TOO.clone() } }
-    s.round = Round { id: 1, message: .Some(k.message.clone()), from: k.message.clone(), marks: .Some(marks), began: k.began, title: "Changed since ${when_of(.Some(at), s.facts.now)}", at: .Some(at), working, due: !working }
+    let id = s.number_for(k.source)
+    s.round = Round { id, source: k.source.clone(), message: .Some(k.message.clone()), from: k.message.clone(), marks: .Some(marks), began: k.began, title: "Changed since ${when_of(.Some(at), s.facts.now)}", at: .Some(at), working, due: !working }
     s.ask_since()
 }
 
 /// From the program, whenever something in the chat is another one. `message` is the newest of the person, empty when there is none. Being
 /// quiet ends no round: the lead is quiet too between giving out work and hearing of it.
-pub fn State.follow(mut s: State, message: str, working: bool) {
+pub fn State.follow(mut s: State, source: talk.Source, message: str, working: bool) {
+    s.choose_round(source)
     let first = s.round.id == 0 && s.round.message is .None
-    if first && s.kept_round is .Some(k) && k.message == message { s.resume(k.clone(), working); return }
+    if first && s.kept_round is .Some(k) && k.source == source {
+        let kept = std.mem.replace(mut s.kept_round, .None)
+        if kept is .Some(old) && source.chat != "" && message != "" && old.message == message { s.resume(old.clone(), working); return }
+    }
     let ended = s.round.working && !working
     // Of what was said before the program opened nobody knows what lay there then. A message into the middle of the work belongs to it.
     let begins = if s.round.id == 0 && working { true } else if s.round.message is .Some(m) { m != message && !s.round.working } else { false }
     s.round.message = .Some(message.clone())
     s.round.working = working
     if begins {
-        s.round = Round { id: s.round.id + 1, message: .Some(message.clone()), from: message.clone(), working, lacks: if first { "only since the program was opened" } else { "" } }
+        let id = s.number_for(source)
+        s.round = Round { id, source: source.clone(), message: .Some(message.clone()), from: message.clone(), working, lacks: if first { "only since the program was opened" } else { "" } }
         s.jobs.push(.Marks { round: s.round.id, roots: s.facts.roots.clone() })
     }
-    if ended { s.round.due = true; s.ask_since() }
+    if ended { s.round.due = true }
+    if !working { s.ask_since() }
 }
 
 /// Once the marks are there, and one question at a time.
@@ -81,23 +124,39 @@ priv fn State.ask_since(mut s: State) {
     s.jobs.push(job)
 }
 
+priv fn Round.marked(mut r: Round, began: i64, at: Option<repo.Moment>, move marks: Vec<repo.Mark>) {
+    r.title = if at is .Some(m) { "Changed since ${clock(m)}" } else { "Changed since your message" }
+    r.at = at
+    r.marks = .Some(marks)
+    r.began = began
+}
+
 fn State.take_marks(mut s: State, round: u64, began: i64, at: Option<repo.Moment>, move marks: Vec<repo.Mark>) {
-    if round != s.round.id { return }
-    s.round.title = if at is .Some(m) { "Changed since ${clock(m)}" } else { "Changed since your message" }
-    s.round.at = at
-    s.round.marks = .Some(marks)
-    s.round.began = began
-    s.ask_since()
+    if round == 0 { return }
+    if round == s.round.id {
+        s.round.marked(began, at, move marks)
+        s.ask_since()
+    } else if s.parked.find_index(|r| r.id == round) is .Some(ix) {
+        s.parked[ix].marked(began, at, move marks)
+    }
 }
 
 /// What the chat shows of it. Which message a round before this one began with is not kept, so nobody asks for its tests again.
 /// `came`: what colleagues brought meanwhile. It can be there without a changed file, when it was only fetched.
 fn State.take_since(mut s: State, round: u64, move all: Vec<repo.Changed>, came: Vec<repo.Came> = []) -> Option<Out> {
+    if !s.owns(round) {
+        // The owner left during this read. Ask again when that conversation is back and quiet.
+        if s.parked.find_index(|r| r.id == round) is .Some(ix) {
+            s.parked[ix].looking = false
+            s.parked[ix].due = true
+        }
+        return .None
+    }
     if round == s.round.id { s.round.looking = false; s.ask_since() }
-    let before: Vec<str> = if s.since.lookup(round) is .Some(some) { [c.draft.entry.sha.clone() for c in some] } else { [] }
+    let before: Vec<str> = [c.draft.entry.sha.clone() for c in s.reports[round - 1].all]
     let shas: Vec<str> = []
     for c in came { for x in c.shas { shas.push(x.clone()) } }
-    let news = before != [c.draft.entry.sha.clone() for c in all] || shas != (s.brought.lookup(round) ?? [])
+    let news = before != [c.draft.entry.sha.clone() for c in all] || shas != s.reports[round - 1].brought
     if !news && (all.len() == 0 && shas.len() == 0 || round != s.round.id) { return .None }
     let musts: Vec<repo.Must> = []
     let rows: Vec<Differs> = []
@@ -109,11 +168,11 @@ fn State.take_since(mut s: State, round: u64, move all: Vec<repo.Changed>, came:
     // Every project got a mark with the message, and one that is new since then has a row (issue #107).
     let homes: Vec<str> = if round == s.round.id && s.round.marks is .Some(marks) { [m.path.clone() for m in marks] } else { [] }
     for r in rows { if !homes.contains(r.path) { homes.push(r.path.clone()) } }
-    let under = s.under.lookup(round) ?? []
+    let under = s.reports[round - 1].under
     let left = [x.clone() for x in shas if !under.contains(x)].len()
     let out = Out.Since { round, title: if all.len() > 0 { all[0].draft.entry.title.clone() } else if round == s.round.id { s.round.title.clone() } else { "" }, came: left, came_must: if left > 0 { read_of(came) } else { "" }, all: rows, homes, lacks: s.lacking(round, all), must: repo.areas_of(musts), from: if round == s.round.id { s.round.from.clone() } else { "" }, newest: newest_of(all), news }
-    s.since.insert(round, all)
-    s.brought.insert(round, shas)
+    s.reports[round - 1].all = all
+    s.reports[round - 1].brought = shas
     .Some(out)
 }
 
@@ -125,14 +184,15 @@ pub fn State.pulled(mut s: State, answer: str) {
 
 /// Nothing is told twice: neither under two answers, nor when "Changed since" was first.
 fn State.take_came(mut s: State, round: u64, answer: str, came: Vec<repo.Came>) -> Option<Out> {
-    let told = s.under.lookup(round) ?? []
-    let known = s.brought.lookup(round) ?? []
+    if !s.owns(round) { return .None }
+    let told = s.reports[round - 1].under
+    let known = s.reports[round - 1].brought
     let news: Vec<str> = []
     for c in came { for x in c.shas { if !told.contains(x) && !known.contains(x) { news.push(x.clone()) } } }
     if news.len() == 0 { return .None }
     let all = told.clone()
     for x in news { all.push(x.clone()) }
-    s.under.insert(round, all)
+    s.reports[round - 1].under = all
     .Some(.Came { answer: answer.clone(), count: news.len(), must: read_of(came) })
 }
 
@@ -165,13 +225,16 @@ priv fn newest_of(all: Vec<repo.Changed>) -> i64 {
 
 /// Opens what has changed in a round, as one entry.
 fn State.open_since(mut s: State, round: u64) {
-    let .Some(all) = s.since.lookup(round) else { return }
+    if !s.owns(round) { return }
+    let all = s.reports[round - 1].all
     s.open_parts([Part { entry: c.draft.entry.clone(), name: c.name.clone(), path: c.path.clone(), left: if c.lacks == "" || c.wrong != "" { c.draft.note.clone() } else if c.draft.note == "" { repo.raised(c.lacks) } else { "${c.draft.note}. ${repo.raised(c.lacks)}" }, round, wrong: c.wrong.clone(), load: if c.wrong == "" { .Needed } else { .Ready } } for c in all])
 }
 
 /// What is open of a round is not what lies there now.
 fn State.went_on(s: State) -> bool {
     if s.open.parts.len() == 0 || s.open.parts[0].round == 0 { return false }
-    let .Some(all) = s.since.lookup(s.open.parts[0].round) else { return false }
+    let round = s.open.parts[0].round
+    if round > s.reports.len() { return false }
+    let all = s.reports[round - 1].all
     all.len() > 0 && [c.draft.entry.sha.clone() for c in all] != [p.entry.sha.clone() for p in s.open.parts]
 }
