@@ -1,0 +1,292 @@
+/// A card and its linked checkbox live in different files. Try both orders of failure on a real disk (#713).
+namespace workspace
+
+test "a refused Delete leaves the task and its checkbox on the day" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship a parcel", [("Tasks/parcels.md", "# Ship a parcel\n"), ("Tasks/Deleted", "busy")])?
+        d.send(.Go(.Tasks))
+        d.send(.Tasks(.Delete { key: "parcels.md" }))
+        done(mut d)
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/parcels.md")? == "# Ship a parcel\n"
+        assert d.s.today.page.page.text == "- [ ] Ship a parcel"
+        assert std.sys.Fs.read_text("${dir.path()}/Today/${std.time.format_date(d.s.today.day)}.md")? == "- [ ] Ship a parcel"
+        std.sys.Fs.remove("${dir.path()}/Tasks/Deleted")?
+        d.send(.Tasks(.Delete { key: "parcels.md" }))
+        done(mut d)
+        assert d.s.today.page.page.text == "Ship a parcel"
+        assert std.sys.Fs.exists("${dir.path()}/Tasks/Deleted/parcels.md")?
+    }
+}
+
+test "a refused Undo leaves the words alone and can still bring the box back" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship a parcel", [("Tasks/parcels.md", "# Ship a parcel\n")])?
+        d.send(.Go(.Tasks))
+        d.send(.Tasks(.Delete { key: "parcels.md" }))
+        done(mut d)
+        assert d.s.today.page.page.text == "Ship a parcel"
+        let live = "${dir.path()}/Tasks/parcels.md"
+        std.sys.Fs.write(live, std.bytes.of_str("# Another task"))?
+        d.send(.Tasks(.Undo { key: "parcels.md" }))
+        done(mut d)
+        assert std.sys.Fs.read_text(live)? == "# Another task"
+        assert std.sys.Fs.exists("${dir.path()}/Tasks/Deleted/parcels.md")?
+        assert d.s.today.page.page.text == "Ship a parcel"
+        std.sys.Fs.remove(live)?
+        d.send(.Tasks(.Undo { key: "parcels.md" }))
+        done(mut d)
+        assert std.sys.Fs.read_text(live)? == "# Ship a parcel\n"
+        assert d.s.today.page.page.text == "- [ ] Ship a parcel"
+    }
+}
+
+test "a tick waiting to save waits to change the day too" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship a parcel", [("Tasks/parcels.md", "# Ship a parcel\n")])?
+        d.send(.Go(.Tasks))
+        let live = "${dir.path()}/Tasks/parcels.md"
+        std.sys.Fs.remove(live)?
+        std.sys.Fs.make_dir_all(live)?
+        d.send(.Tasks(.Tick { key: "parcels.md" }))
+        done(mut d)
+        assert d.s.tasks.tasks[0].unsaved
+        assert d.s.today.page.page.text == "- [ ] Ship a parcel"
+        std.sys.Fs.rename(live, "${dir.path()}/busy")?
+        std.sys.Fs.write(live, std.bytes.of_str("# Ship a parcel\n"))?
+        d.s.keep_all()
+        done(mut d)
+        let saved = std.sys.Fs.read_text(live)?
+        assert saved.contains("done: yes")
+        assert d.s.today.page.page.text == "- [x] Ship a parcel"
+    }
+}
+
+test "Undo restores the second row, not the identical words above it" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for linked in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let text = "Ship a parcel\n- [ ] Ship a parcel"
+            let d = on_day(dir.path(), text, if linked { [("Tasks/parcels.md", "# Ship a parcel\n")] } else { [] })?
+            d.send(.Go(.Tasks))
+            let key = d.s.tasks.cards[0].key.clone()
+            d.send(.Tasks(.Delete { key: key.clone() }))
+            done(mut d)
+            assert d.s.today.page.page.text == "Ship a parcel\nShip a parcel"
+            d.send(.Tasks(.Undo { key }))
+            done(mut d)
+            assert d.s.today.page.page.text == text
+        }
+    }
+}
+
+test "a busy second day waits for the owner and is checked again on restart" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for changed in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = dir.path()
+            let line = "- [ ] Ship a parcel"
+            let d = on_day(root, line, [("Tasks/parcels.md", "# Ship a parcel\n"), ("Today/2024-10-01.md", line.clone())])?
+            d.send(.Go(.Tasks))
+            let old = "${root}/Today/2024-10-01.md"
+            std.sys.Fs.rename(old, "${root}/old")?
+            std.sys.Fs.make_dir_all(old)?
+            d.send(.Tasks(.Delete { key: "parcels.md" }))
+            done(mut d)
+            assert d.s.today.page.page.text == "Ship a parcel"
+            assert std.sys.Fs.exists("${root}/Tasks/Deleted/parcels.md")?
+            let waiting = d.s.tasks.ready_boxes()
+            assert waiting.len() == 1 && waiting[0].clicks.len() == 1 && waiting[0].day == "2024-10-01"
+            std.sys.Fs.rename(old, "${root}/busy")?
+            std.sys.Fs.rename("${root}/old", old)?
+            let view = State.of(root, d.s.today.day)
+            view.keep_all()
+            assert std.sys.Fs.read_text(old)? == line
+            if changed { std.sys.Fs.write(old, std.bytes.of_str("- [ ] A different task"))? }
+            let owner = State.of(root, d.s.today.day)
+            owner.tasks.recover_boxes()
+            owner.keep_all()
+            let expected = if changed { "- [ ] A different task" } else { "Ship a parcel" }
+            assert std.sys.Fs.read_text(old)? == expected
+            // The old words are a new request if they come back later.
+            std.sys.Fs.write(old, std.bytes.of_str(line))?
+            let next = State.of(root, d.s.today.day)
+            next.tasks.recover_boxes()
+            next.keep_all()
+            assert std.sys.Fs.read_text(old)? == line && next.tasks.ready_boxes().len() == 0
+        }
+    }
+}
+
+test "the only record of an earlier click cannot be replaced when it cannot be read" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship\n")])?
+        d.send(.Go(.Tasks))
+        let list = "${dir.path()}/Tasks/pending-boxes.json"
+        let bad: Vec<u8> = [0xFFu8, 0xFFu8]
+        std.sys.Fs.write(list, bad)?
+        d.send(.Tasks(.Delete { key: "ship.md" }))
+        done(mut d)
+        assert std.sys.Fs.read(list)? == bad && d.s.tasks.said.trouble != ""
+        assert std.sys.Fs.exists("${dir.path()}/Tasks/ship.md")?
+        assert d.s.today.page.page.text == "- [ ] Ship"
+    }
+}
+
+test "on a busy day one click cannot make a second card beside the deleted one" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship\n"), ("Today/2024-10-01.md", "- [ ] Ship")])?
+        d.send(.Go(.Tasks))
+        let first = "${dir.path()}/Today/2024-10-01.md"
+        std.sys.Fs.rename(first, "${dir.path()}/old")?
+        std.sys.Fs.make_dir_all(first)?
+        d.send(.Tasks(.Delete { key: "ship.md" }))
+        done(mut d)
+        assert d.s.tasks.cards.len() == 1 && d.s.tasks.cards[0].now == tasks.Now.Deleted
+    }
+}
+
+test "finishing a second day survives later typing in the saved task" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship\n"), ("Today/2024-10-01.md", "- [ ] Ship")])?
+        d.send(.Go(.Tasks))
+        let first = "${dir.path()}/Today/2024-10-01.md"
+        std.sys.Fs.rename(first, "${dir.path()}/old")?
+        std.sys.Fs.make_dir_all(first)?
+        d.send(.Tasks(.Tick { key: "ship.md" }))
+        done(mut d)
+        assert d.s.today.page.page.text == "- [x] Ship"
+        d.send(.Tasks(.Open { file: "ship.md" }))
+        d.send(.Tasks(.Page(.Page { top: 0.0, stroke: .Write { text: "\nBy train" } })))
+        d.s.keep_all()
+        let saved = std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")?
+        assert saved.contains("By train") && saved.contains("done: yes")
+        std.sys.Fs.rename(first, "${dir.path()}/busy")?
+        std.sys.Fs.rename("${dir.path()}/old", first)?
+        let next = State.of(dir.path().clone(), d.s.today.day)
+        next.tasks.recover_boxes()
+        next.keep_all()
+        assert std.sys.Fs.read_text(first)? == "- [x] Ship"
+    }
+}
+
+test "a missing record can refuse a tick but cannot hold back ordinary typing" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Ship", [("Tasks/ship.md", "# Ship\n"), ("Tasks/pending-boxes.json", "broken")])?
+        d.send(.Go(.Tasks))
+        d.send(.Tasks(.Tick { key: "ship.md" }))
+        done(mut d)
+        assert d.s.tasks.said.trouble != "" && d.s.today.page.page.text == "- [ ] Ship"
+        d.send(.Tasks(.Open { file: "ship.md" }))
+        d.send(.Tasks(.Page(.Page { top: 0.0, stroke: .Write { text: "\nBy train" } })))
+        d.s.keep_all()
+        let saved = std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")?
+        assert saved.contains("By train") && !saved.contains("done:")
+    }
+}
+
+test "a task and its date in the menu change together, including Back" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for tick in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let title = "# Ship @2024-10-01"
+            let line = "- [ ] Ship @2024-10-01"
+            let d = on_day(dir.path(), line, [("Tasks/ship.md", title.clone())])?
+            assert d.s.tasks.due.len() == 1
+            d.send(.Sent(.Task { key: "ship.md", act: if tick { .Tick } else { .Away } }))
+            done(mut d)
+            let saved = std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")?
+            if tick { assert d.s.today.page.page.text == "- [x] Ship @2024-10-01" && saved.contains("done: yes") }
+            else { assert d.s.today.page.page.text == "- [ ] Ship" && saved == "# Ship" }
+            d.send(.Sent(.Task { key: "ship.md", act: .Back }))
+            done(mut d)
+            assert d.s.today.page.page.text == line
+            assert std.sys.Fs.read_text("${dir.path()}/Tasks/ship.md")? == title
+        }
+    }
+}
+
+test "a second change of the same boxes waits and a different task still works" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Other", [("Tasks/ship.md", "# Ship"), ("Tasks/second.md", "# Other"), ("Today/2024-10-01.md", "- [ ] Ship")])?
+        d.send(.Go(.Tasks))
+        let path = "${dir.path()}/Today/2024-10-01.md"
+        std.sys.Fs.rename(path, "${dir.path()}/old")?
+        std.sys.Fs.make_dir_all(path)?
+        d.send(.Tasks(.Tick { key: "ship.md" }))
+        done(mut d)
+        d.send(.Tasks(.Delete { key: "ship.md" }))
+        done(mut d)
+        assert d.s.tasks.said.trouble.contains("waiting")
+        assert std.sys.Fs.exists("${dir.path()}/Tasks/ship.md")?
+        d.send(.Tasks(.Tick { key: "second.md" }))
+        done(mut d)
+        assert d.s.today.page.page.text == "- [x] Other"
+        std.sys.Fs.rename(path, "${dir.path()}/busy")?
+        std.sys.Fs.rename("${dir.path()}/old", path)?
+        d.s.keep_all()
+        done(mut d)
+        assert std.sys.Fs.read_text(path)? == "- [x] Ship"
+        assert d.s.tasks.ready_boxes().len() == 0
+    }
+}
+
+test "two tasks waiting for the same day make one change to that file, also on restart" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for restart in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = dir.path()
+            let text = "- [ ] Ship\n- [ ] Stamps\nBy train."
+            let d = on_day(root, "Other", [("Tasks/ship.md", "# Ship"), ("Tasks/stamps.md", "# Stamps"), ("Today/2024-10-01.md", text.clone())])?
+            d.send(.Go(.Tasks))
+            done(mut d)
+            let old = "${root}/Today/2024-10-01.md"
+            std.sys.Fs.rename(old, "${root}/old")?
+            std.sys.Fs.make_dir_all(old)?
+            // Keep the last reading while the directory stands for a file we cannot write.
+            // A real sharing lock in the Windows trial still lets the worker read both rows.
+            for key in ["ship.md", "stamps.md"] {
+                assert d.s.tasks.boxes.len() == 2
+                d.send(.Tasks(.Tick { key: key.clone() }))
+                while d.s.work(0) {}
+            }
+            let waiting = d.s.tasks.ready_boxes()
+            assert waiting.len() == 1
+            assert waiting[0].clicks.len() == 2
+            assert d.s.tasks.waiting_day() == .Some("2024-10-01")
+            std.sys.Fs.rename(old, "${root}/busy")?
+            std.sys.Fs.rename("${root}/old", old)?
+            if restart {
+                let owner = State.of(root, d.s.today.day)
+                owner.tasks.recover_boxes()
+                owner.keep_all()
+                assert owner.tasks.waiting_day() is .None && owner.today.acts.len() == 1
+                assert std.sys.Fs.read_text(old)? == "- [x] Ship\n- [x] Stamps\nBy train."
+            } else {
+                std.sys.Fs.write(old, std.bytes.of_str("- [ ] Ship\n- [ ] Stamps\nBy boat."))?
+                d.s.keep_all()
+                assert d.s.tasks.waiting_day() is .None && d.s.today.acts.len() == 1
+                assert std.sys.Fs.read_text(old)? == "- [x] Ship\n- [x] Stamps\nBy boat."
+            }
+        }
+    }
+}

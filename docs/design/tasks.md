@@ -116,6 +116,19 @@ The worker lists file times and lengths, then reads new and changed files (`pkg/
 
 Days and tasks share `Pictures/`. A card can show the first picture on its page. The board asks for up to 60 distinct pictures (`pkg/tasks/card.blood`).
 
+### When one click changes several files
+
+**Delete**, **Undo**, a tick and removing a reminder can change a task and boxes on several days. A box without a task file stays entirely with Today. A command from the AI changes the task alone.
+
+1. [Tasks](../../pkg/tasks/linked.blood) records the click in `Tasks/pending-boxes.json` before it changes the task. A refused move leaves the day alone. A save still waiting on the disk keeps its boxes waiting too. An unreadable list stops a linked click. You can still type and save.
+2. Tasks checks the saved bytes and, for a move, both locations. It records that answer before releasing any day. A later edit of the body keeps the outstanding work. A second click on the same task waits. If a box is still open because a deletion is unfinished, it does not make a second card.
+3. [The window](../../app/boxes.blood) groups the confirmed clicks by day. [Today](../../pkg/today/linked.blood) checks the row, words and code fences in one copy of that page. Two claims on the same row cancel both. A changed line stops that task's edits on the day. Other tasks can still share one save. Only the saved copy takes the place of the open editor.
+4. The window checks again on a refresh, at close and when opening the folder. A busy day stays on the list. A finished day drops out. Already correct rows need no second write. After a restart a newer day may mean you undid the change yourself. Workspace leaves it alone and asks you to check it.
+
+The record keeps the file name, operation, dates, row numbers and fingerprints of the expected text. Undo of a reminder also keeps the removed dates, spaces and positions. The task body and the lines themselves stay out of the record.
+
+These are separate file saves. You can see one finish before another. The checks cannot distinguish a file replaced with identical words and the same modification time. A newer unrelated edit can also stop a recovered change. [Tests on disk](../../app/linked_box_tests.blood) cover a refused move, a delayed save and restarts.
+
 ## 7. What the AI is told
 
 Only you ask for work. Creating a task leaves the work itself for later. Sending a box gives its words. A page goes with its address so that a new title keeps the same conversation.
