@@ -396,6 +396,23 @@ Plain Markdown, which GitHub shows too. The head has the places, and the commit 
 
 **Git is asked** when a branch of a project of the page has moved, another commit is checked out, a stash came or went, a file with a proof was written, or the page names something else. Never with every look. A worker does it.
 
+### All pages at once
+
+`ws wiki check` answers for the whole wiki, for you in a terminal and for every AI (#755). Nothing on the screen moves, no page gets a mark, and nothing is stored.
+
+```mermaid
+flowchart LR
+  P[all pages] -->|25 at a time| G[git: one look at each project] --> J[each page judged by itself]
+  J --> A["says something that is gone: what the open page says in yellow"]
+  J --> B["all is there, but the code of its places is another one: the two commits to compare"]
+  J --> C[not known, and why]
+```
+
+- **One rule.** The open page and this answer use the same questions (`claims_in`) and the same judgement (`git.held_of`, `other_value`), so they cannot differ. Work that is on its way is not called out of date.
+- **It never says that a page is true.** For the second group a sentence can be wrong all the same, so its places are named to be read.
+- **Time.** 50 pages with 150 quotes in a project with 30,826 commits: 1.0 s when 2 had something gone, 6.5 s when 21 had. One page after the other took 14.9 s. After 18 s no further piece is begun, and the answer says from which page on nobody looked.
+- **No AI is told to begin with it.** Claude's smallest model, 40 made-up pages with 6 false ones, five runs each: without it, it mended 6 of 6 each time. Told to use it, it either read a quarter less and once overlooked two false pages, or found all and read no less ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/755-wiki-check/README.md)). So it is there for whoever asks, with one line in the list of commands. Not tried: a wiki with more code than a model can read through.
+
 ## 7. What the AI is told
 
 The words stand in `app/assistant.blood` and nowhere else: `ABOUT_FILES` (the form of a page and of a board, for every AI), `ABOUT_LEAD` (the leading AI) and `ABOUT_CHECKER` (the second AI). A test reads the example page in them with the program's own readers (`app/assistant_tests.blood`). Which words were tried: [trials/wiki-rules](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-rules/README.md).
@@ -467,4 +484,4 @@ Few rules on purpose. Another one comes only when a trial shows a miss it would 
 | a flow drawn from a recorded test | 1 of 10 drawn from reading was wrong; the bar was 2 (same trial) |
 | real screens of the program that say when they are old | the word would come nearly always: silent for none of 28 commits that changed nothing to see (same trial) |
 
-**What this design cannot do:** it does not mark a sentence that became false through a colleague's change until somebody clicks it, checks the page or works at that place. A mark that is right most of the time was not found in thirteen rounds.
+**What this design cannot do:** it does not mark a sentence that became false through a colleague's change until somebody clicks it, checks the page, works at that place or asks for the whole wiki (section 6). A mark that is right most of the time was not found in thirteen rounds.
