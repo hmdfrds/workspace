@@ -223,7 +223,7 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 | start until a letter is in the file | 2 s | 0.19 to 0.73 s | 0.21 to 0.71 s |
 | what 10,000 lines add to the work of a letter | 75 ms | **101 to 110 ms** | 39 to 50 ms |
 
-That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. So only the thread of the window is measured, and each letter has half a second. With ten letters in a second the old program left pictures out and looked as cheap as the new one.
+That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. So only the thread of the window is measured, and each letter has half a second. With ten letters in a second the old program left pictures out and looked as cheap as the new one. Over the 75 ms it is measured once more, and the lower number counts: in 36 runs of 30 December 2026 the same program needed 36 to 87 ms, by the machine and by chance.
 
 Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
