@@ -1,0 +1,77 @@
+/// Play interrupted families and malformed answers. The two real releases run in live_tests.blood.
+namespace opencode
+
+priv const CHILDREN: str = "/api/experimental/job?sessionID=ses_1&descendants=true&status=running&kind=subagent"
+
+priv const SWITCH: str = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=shop"
+
+priv fn moved_on(ticket: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, "{\"output\":{\"ok\":true,\"version\":1,\"chat\":\"ses_1\",\"state\":\"stopping\",\"ticket\":${std.json.encode(ticket)}}}")
+}
+
+test "Stop cuts the chat's nested helper first and never the sibling conversation (#123)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let door = here()
+        door.folder = "shop"
+        let turn = Stopping { chat: "ses_1", ticket: "start" }
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_1":{},"ses_g":{},"ses_x":{},"ses_y":{}}}"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_g", 200, r#"{"data":{"id":"ses_g","parentID":"ses_h"}}"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_h", 200, r#"{"data":{"id":"ses_h","parentID":"ses_1"}}"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_y", 200, r#"{"data":{"id":"ses_y","parentID":"ses_x"}}"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_x", 200, r#"{"data":{"id":"ses_x"}}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
+        moved_on("child")
+        assert !stop_round(door, mut turn)?
+        assert turn.interrupted == ["ses_g"]
+        // The request went through. A second observation still sees it at work.
+        assert !stop_round(door, mut turn)?
+        assert turn.interrupted.len() == 1
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_1":{}}}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[{"id":"job_new"}]}"#)
+        assert !stop_round(door, mut turn)?
+        assert turn.interrupted.len() == 1
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_1":{}}}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
+        moved_on("parent")
+        assert !stop_round(door, mut turn)?
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{}}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
+        assert stop_round(door, mut turn)?
+        assert turn.interrupted == ["ses_g", "ses_1"]
+        let calls = [r.body.clone() for r in http.ClientStubCtrl.requests() if r.method == http.Method.Post]
+        assert calls.len() == 2 && turn.ticket == "parent"
+        for ix in 0..calls.len() {
+            let .Json { data } = calls[ix] else { assert false; continue }
+            let doc = std.json.Doc.parse(data)?
+            let .Some(input) = doc.root().get("input") else { assert false; continue }
+            assert word(input, "action") == "cut" && word(input, "chat") == "ses_1"
+            assert word(input, "target") == turn.interrupted[ix]
+            assert word(input, "ticket") == (if ix == 0 { "start" } else { "child" })
+        }
+    }
+}
+
+test "Unproved ancestry is no reason to interrupt anyone or claim a quiet chat (#123)" {
+    for reply in ["{}", "bad", r#"{"data":{"id":"ses_x","parentID":"ses_1"}}"#, r#"{"data":{"id":"ses_h","parentID":"ses_h"}}"#, r#"{"data":{"id":"ses_h","parentID":8}}"#] {
+        provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_h":{}}}"#)
+            http.ClientStubCtrl.on_get("/api/session/ses_h", 200, reply)
+            http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
+            let turn = Stopping { chat: "ses_1", ticket: "now" }
+            let failed = try { let _ = stop_round(here(), mut turn)?; false } catch { NoAnswer { .. } => true }
+            assert failed && turn.interrupted.len() == 0 && !http.ClientStubCtrl.requests().any(|r| r.method == http.Method.Post)
+        }
+    }
+}
+
+test "An old module, a wrong target and an unchanged ticket cannot confirm a decision (#123)" {
+    let good = r#"{"output":{"ok":true,"version":1,"chat":"ses_1","ticket":"now","state":"paused"}}"#
+    let held = proof(good, "ses_1", "old")?
+    assert held.state == "paused" && held.ticket == "now"
+    for text in ["bad", "{}", good.replace("true", "false"), good.replace("ses_1", "ses_2"), good.replace("now", ""), good.replace("now", "old"), good.replace("paused", "maybe"), good.replace("1", "2")] {
+        assert try { let _ = proof(text, "ses_1", "old")?; false } catch { NoAnswer { .. } => true }
+    }
+}
