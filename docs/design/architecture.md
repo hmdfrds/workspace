@@ -267,12 +267,12 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  F[the files of the project] --> S["all searches for the kinds<br/>of code that it has, two side by side"] --> W[the files that count, whole] --> A["Java only: the types above them,<br/>one level after the other"]
+  F[the files of the project] --> S["all searches for the kinds<br/>of code that it has, side by side"] --> W[the files that count, whole] --> A["Java only: the types above them,<br/>one level after the other"]
 ```
 
 - **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
 - **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
-- **Two side by side**, for a search has threads of its own: four, and not one for each core, which took longer and asked for three times the memory (`pkg/git/run.blood`; [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): on Windows 7.5 s with two and 9.1 to 9.3 s with four).
+- **A search has four threads**, and not one for each core as git would take: on 32 cores that took longer and asked for three times the memory (`pkg/git/run.blood`). With 32 threads only two searches of a project were let run at once; with four that rule changed nothing any more, so it is gone.
 
 **An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
 
