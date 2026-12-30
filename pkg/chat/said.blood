@@ -109,7 +109,7 @@ priv fn without_number(label: str, lines: std.Map<u64, str>) -> str {
     if numbers.len() > 0 && numbers.all(|n| lines.contains(n)) { rest } else { label.clone() }
 }
 
-struct Turn { id: str, wide: f32, mine: bool, parts: Vec<Part>, copy: bool, high: f32, report: Option<Report> = .None, card: Option<talk.Changed> = .None, found: Option<talk.Found> = .None, pages: Vec<talk.Paged> = [], all: bool = true }
+struct Turn { id: str, wide: f32, mine: bool, parts: Vec<Part>, copy: bool, high: f32, report: Option<Report> = .None, card: Option<talk.Changed> = .None, found: Option<talk.Found> = .None, pages: Vec<talk.Paged> = [], all: bool = true, waiting: bool = false }
 
 /// The height of what stands above its pieces.
 fn Turn.head(b: Turn) -> f32 { (if b.mine { 8.0 } else { 0.0 }) + (if b.report is .Some(_) { STEP_ROW } else { 0.0 }) }
@@ -178,7 +178,10 @@ fn Turn.of(mut v: ui.View<Msg>, said: talk.Said, start: markdown.Fence, ending: 
     b.add_steps(mut v, said, said.bits.len(), steps, failed, unfolded, album)
     let key = Key { bit: said.bits.len(), piece: 0 }
     match ending {
-        .Waiting(words) => b.add_text(mut v, key, words.clone(), .Some(look.quiet()), wide, album)
+        .Waiting(words) => {
+            b.add_text(mut v, key, words.clone(), .Some(look.quiet()), wide, album)
+            b.waiting = true
+        }
         .Failed(why) => b.add_text(mut v, key, why.clone(), .Some(look.red()), wide, album)
         .None => {}
     }
@@ -249,10 +252,21 @@ priv fn has_words(said: talk.Said, ending: Ending) -> bool {
     said.bits.any(|bit| match bit { .Words { text } => text.trim() != "", .Step { .. } => true })
 }
 
+/// Only the last message from the server can be waiting for a retry. A card is ours.
+fn State.retry_index(s: State) -> Option<u64> {
+    if s.talk.control.usage is .Some(_) { return .None }
+    for back in 1..s.talk.said.len() + 1 {
+        let ix = s.talk.said.len() - back
+        let said = s.talk.said[ix]
+        if !said.is_own() { return if said.again is .Some(_) { .Some(ix) } else { .None } }
+    }
+    .None
+}
+
 /// Only the next message from the server can confirm a Stop. Our cards can stand between the step and its end.
-priv fn State.ending(s: State, ix: u64, last: str) -> Ending {
+priv fn State.ending(s: State, ix: u64, retry: Option<u64>) -> Ending {
     let said = s.talk.said[ix]
-    if s.talk.control.usage is .None && said.again is .Some(a) && said.id == last { return .Waiting(a.words(s.now)) }
+    if retry == .Some(ix) && said.again is .Some(a) { return .Waiting(a.words(s.now)) }
     if said.trouble == "" { return .None }
     if said.aborted {
         for next in ix + 1..s.talk.said.len() {
@@ -267,31 +281,50 @@ priv fn State.ending(s: State, ix: u64, last: str) -> Ending {
 
 /// Each visible message by its place in the conversation.
 fn State.shown(s: State) -> Vec<(u64, Ending)> {
-    let last = ""
-    for said in s.talk.said { if !said.is_own() { last = said.id.clone() } }
+    let retry = s.retry_index()
     let all: Vec<(u64, Ending)> = []
     for ix in 0..s.talk.said.len() {
         let said = s.talk.said[ix]
         // Of a turn that failed opencode gives the reason twice: with the answer, and with the end of the turn.
         if said.cut && said.bits.len() == 0 && said.trouble != "" && ix > 0 && said.trouble == s.talk.said[ix - 1].trouble { continue }
-        let ending = s.ending(ix, last)
+        let ending = s.ending(ix, retry)
         if has_words(said, ending) { all.push((ix, ending)) }
     }
     all
 }
 
-/// The conversation, `wide` and as high as `tall`. Only what is in sight is drawn. Gives back whether there is more below.
-fn conversation(mut v: ui.View<Msg>, s: State, wide: f32, tall: f32, album: editor.Album) -> bool needs { look.Theme } {
+/// What the line above the field needs from this frame.
+struct InSight { more: bool = false, retry: bool = false }
+
+/// The time starts the final part of a waiting answer. The rest of the
+/// reason can run below the window while that first row is still in sight.
+priv fn Turn.shows_retry(b: Turn, y: f32, tall: f32) -> bool {
+    if !b.waiting || b.parts.len() == 0 { return false }
+    let sheet = b.parts[b.parts.len() - 1].sheet
+    if sheet.rows.len() == 0 { return false }
+    let first = sheet.rows[0]
+    let top = y + b.high - sheet.high + first.y
+    top >= -0.5 && top + first.h <= tall + 0.5
+}
+
+/// The conversation, `wide` and as high as `tall`. Only what is in sight is drawn.
+fn conversation(mut v: ui.View<Msg>, s: State, wide: f32, tall: f32, album: editor.Album) -> InSight needs { look.Theme } {
     let l = laid(mut v, s, wide, tall, album)
     let bar = l.bar()
+    let y = l.y
+    let first = 0u64
+    while first + 1 < l.turns.len() && y + l.turns[first].high + GAP <= 0.0 { y += l.turns[first].high + GAP; first += 1 }
+    let end = first
+    let low = y
+    let retry = false
+    while end < l.turns.len() && low < tall {
+        let turn = l.turns[end]
+        if turn.shows_retry(low, tall) { retry = true }
+        low += turn.high + GAP
+        end += 1
+    }
     v.row("said", ui.Box { h: .Fixed(tall), pad: ui.Insets { left: SIDE, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         if l.count == 0 { v.col("none", ui.Box { h: .Fill, justify: .Center, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: SIDE, bottom: 0.0 } }) { mut v => look.say(mut v, "t", "Nothing said yet", look.SMALL, ui.FACE_REGULAR, look.quiet()) }; return }
-        let y = l.y
-        let first = 0u64
-        while first + 1 < l.turns.len() && y + l.turns[first].high + GAP <= 0.0 { y += l.turns[first].high + GAP; first += 1 }
-        let end = first
-        let low = y
-        while end < l.turns.len() && low < tall { low += l.turns[end].high + GAP; end += 1 }
         v.list("rows", ui.Box { w: .Fixed(wide), h: .Fill }, ui.ListAt { first: l.from + first, end: l.from + end, anchor: l.from + first, top: y, sticky: .None, count: l.count }) { mut v =>
             let at = y
             for ix in first..end { l.turns[ix].draw(mut v, l.from + ix, at, tall, album); at += l.turns[ix].high + GAP }
@@ -299,7 +332,7 @@ fn conversation(mut v: ui.View<Msg>, s: State, wide: f32, tall: f32, album: edit
         look.edge(mut v, bar, s.hand, .Fixed(SIDE))
     }
     v.on_input() { move e => if bar.turn(s.hand, e) is .Some((hand, to)) { .Send(l.scroll(s, move hand, to)) } else { .Pass } }
-    l.count > 0 && !l.ends()
+    InSight { more: l.count > 0 && !l.ends(), retry }
 }
 
 priv fn Turn.draw(b: Turn, mut v: ui.View<Msg>, ix: u64, y: f32, tall: f32, album: editor.Album) needs { look.Theme } {
