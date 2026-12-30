@@ -23,6 +23,14 @@ The field and its subject live in `draft.json`. Clearing the field removes the d
 
 For a [reply to a line](today.md#a-request-can-outlast-its-answer), Chat keeps a confirmed post until the line has its ID on disk. If the program stops between the saves, it finishes on the next start without sending again ([posted.blood](../../pkg/chat/posted.blood)). If the original line is gone, the reply stays in the chat and Workspace tells you.
 
+### Choosing a model
+
+Click the model below the field. **Choosing…** stays there until OpenCode answers. You can send a message right away. Chat saves it, then waits for the answer to that choice. A refused choice, a pause, a limit, a lost connection or closing the window keeps the words for you. A confirmation that the message already arrived prevents a second send. [How the field works](../../pkg/chat/models.blood) · [Waiting messages](../../pkg/chat/posted.blood)
+
+Without a model set for the chat or an available one for the Lead, Workspace asks for the most recent assistant message. A change of agent or an idle marker can come after it. [Which model answers](../../pkg/opencode/accounts.blood)
+
+When connecting an account, a service can offer presets and allow a value of your own. Type in the field or click a preset to fill it. With a fixed list you can only pick from the list. [Account forms](../../pkg/chat/choose.blood)
+
 ### Sending pictures
 
 **Preparing pictures** keeps the message above the field. **Cancel** takes it back. A second message waits for you to press Enter again. Editing the waiting message, closing the window or losing the connection cancels the send.

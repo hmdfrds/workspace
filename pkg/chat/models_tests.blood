@@ -48,10 +48,11 @@ test "what answers stands in the field, and a click on another one takes it for 
     d.give(.Activate { id: field().child("under").child("model") })
     assert !d.words().contains("one\n") && d.words().contains("OpenAI") && d.words().contains("How long GPT thinks")
     d.give(.Activate { id: look.inside_of(page().child("list")).child("row").index(1) })
-    match last(d) { .Choose(c) => assert c.provider == "openai" && c.id == "mini" && c.effort == "", _ => assert false }
+    match last(d) { .Choose { model: c, .. } => assert c.provider == "openai" && c.id == "mini" && c.effort == "", _ => assert false }
     assert d.s.chat.models.page is .Closed && d.words().contains("GPT mini")
+    told(mut d, .Selected { ticket: 1 })
     // Before opencode has settled for the folder it has no services, and then nothing is known.
-    d.s.chat.models.asked = false
+    told(mut d, all_of(.None))
     told(mut d, .Here { now: .None, chose: false, models: [], services: [] })
     assert !d.words().contains("Connect an account") && !d.words().contains("GPT mini")
     // The words that were typed before stay, and the keys are back.
@@ -65,6 +66,101 @@ priv fn prompts(d: desk.Desk<Table, Msg>) -> Vec<str> {
     ids
 }
 
+priv fn switching() -> desk.Desk<Table, Msg> {
+    let d = opened()
+    d.send(.Models(.Choose(talk.Chosen { provider: "openai", id: "mini" })))
+    d
+}
+
+test "#161 a refusal keeps the line and newer typing, and a late success sends nothing" {
+    let d = switching()
+    d.s.chat.say("reply", Draft { words: "Count", line: 9, about: "Stock" })
+    d.type("another question")
+    told(mut d, .Selected { ticket: 1, refusal: .Some("Model gone") })
+    assert d.s.chat.draft.page.text == "another question" && d.words().contains("Model gone")
+    let all = d.s.chat.unsent()
+    assert all.len() == 1 && all[0].id == "reply" && all[0].draft.line == 9 && all[0].draft.words == "Count"
+    assert !d.s.chat.talk.said.any(|x| x.id == "reply")
+    told(mut d, .Selected { ticket: 1 })
+    assert prompts(d).len() == 0
+}
+
+test "#161 an old choice cannot release a new message on reconnect, even to the same chat" {
+    let d = switching()
+    d.s.chat.say("first", Draft { words: "Keep me" })
+    d.send(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" }))
+    assert d.s.chat.draft.page.text == "Keep me"
+    d.send(.Models(.Open))
+    d.send(.Models(.Choose(talk.Chosen { provider: "openai", id: "mini" })))
+    d.s.chat.assigned("next", 12, "Count the shelves", [])
+    told(mut d, .Selected { ticket: 1 })
+    assert prompts(d).len() == 0
+    told(mut d, .Selected { ticket: 2 })
+    assert prompts(d) == ["next"]
+}
+
+test "#161 only messages that still need sending go to the chosen model, with their pictures" {
+    let d = switching()
+    d.s.chat.say("early", Draft { words: "Retry" })
+    d.s.chat.say("late", Draft { words: "Check the label" }, [talk.Picture { name: "label.png", uri: "sample" }])
+    d.send(.Told(.Accepted(talk.Receipt { id: "early", chat: "ses_1", linux: "" })))
+    d.send(.Models(.Open))
+    assert d.s.chat.models.page is .Closed && d.words().contains("Choosing GPT mini")
+    told(mut d, .Selected { ticket: 1 })
+    assert prompts(d) == ["late"]
+    for job in d.s.chat.jobs {
+        if job is .Ask { what: .Say { text, files, .. }, .. } {
+            assert text == "Check the label" && files.len() == 1 && files[0].uri == "sample"
+        }
+    }
+}
+
+test "#161 pause, stop, a usage limit or closing can overtake a model choice" {
+    for event in ["pause", "stop", "limit", "close"] {
+        let d = switching()
+        d.s.chat.say("a", Draft { words: "Wait" })
+        d.s.chat.talk.busy = true
+        if event == "limit" {
+            d.send(.Told(.Limited { source: d.s.chat.talk.origin(), usage: .Some(talk.Usage { at: 90_000 }) }))
+        } else if event == "close" { d.s.chat.cancel_sends() }
+        else {
+            d.send(.Control(if event == "pause" { talk.Action.Pause } else { talk.Action.Stop }))
+            assert d.s.chat.jobs.any(|j| j is .Control { .. })
+        }
+        assert d.s.chat.draft.page.text == "Wait"
+        told(mut d, .Selected { ticket: 1 })
+        assert prompts(d).len() == 0 && !d.s.chat.on_way("a")
+    }
+}
+
+test "#161 a long list keeps its field, every preset and Go on within reach" {
+    let d = opened()
+    let options = [("shop-${n}", "Shop ${n}") for n in 0..40]
+    let way = talk.Way { kind: .Here, id: "profile", label: "Profile", fields: [
+        talk.Field { key: "region", title: "Region", need: true, value: "north-west", choices: options, custom: true }
+    ] }
+    d.send(.Models(.Service { id: "shop" }))
+    d.send(.Models(.Way(way)))
+    let list = page().child("list")
+    let row = look.inside_of(list).child("field").index(0)
+    let field = row.child("e")
+    let r = d.at(list)
+    assert d.at(field).w > 150.0
+    assert d.bar_fault(list) == ""
+    d.give(.Focus { id: field })
+    for n in 0..40 {
+        d.key(.Tab)
+        let id = row.child("choice").index(n)
+        let at = d.at(id)
+        std.test.assert_msg(d.scene.focused() == id && at.y >= r.y - 0.5 && at.y + at.h <= r.y + r.h + 0.5, "region ${n}")
+    }
+    d.key(.Enter)
+    d.key(.Tab)
+    assert d.scene.focused() == look.inside_of(list).child("go").child("b")
+    d.key(.Enter)
+    match last(d) { .Use { answers, .. } => assert answers == [("region", "shop-39")], _ => assert false }
+}
+
 test "#161 a service can take a typed region as well as one on its list" {
     let d = opened()
     let way = talk.Way { kind: .Here, id: "profile", label: "Profile", fields: [
@@ -73,7 +169,7 @@ test "#161 a service can take a typed region as well as one on its list" {
     ] }
     d.send(.Models(.Service { id: "shop" }))
     d.send(.Models(.Way(way)))
-    let row = page().child("field")
+    let row = look.inside_of(page().child("list")).child("field")
     let edit = row.index(0).child("e")
     d.give(.Focus { id: edit })
     assert d.scene.focused() == edit
@@ -90,24 +186,31 @@ test "#161 a message waits for the choice of model before it" {
     let d = opened()
     assert d.s.chat.talk.can_send()
     d.send(.Models(.Choose(talk.Chosen { provider: "openai", id: "mini" })))
-    assert last(d) is .Choose(_)
+    assert last(d) is .Choose { .. }
     d.s.chat.assigned("msg_a", 11, "Count the shelves", [])
     assert prompts(d).len() == 0
     told(mut d, .Done { service: "" })
     told(mut d, .Changed)
+    told(mut d, all_of(.None))
+    told(mut d, .Selected { ticket: 2 })
     assert prompts(d).len() == 0
+    told(mut d, .Selected { ticket: 1 })
+    told(mut d, .Selected { ticket: 1 })
+    assert prompts(d) == ["msg_a"]
 }
 
 test "how long it thinks is chosen too, and the keys alone are enough" {
     let d = opened()
     d.give(.Activate { id: look.inside_of(page().child("list")).child("efforts").child("r").index(0).child("low") })
-    match last(d) { .Choose(c) => assert c.id == "gpt" && c.effort == "low", _ => assert false }
+    match last(d) { .Choose { model: c, .. } => assert c.id == "gpt" && c.effort == "low", _ => assert false }
+    told(mut d, .Selected { ticket: 1 })
     d.give(.Activate { id: field().child("under").child("model") })
     d.wait(100)
     d.type("mini open")
     assert d.s.chat.models.found().len() == 1
     d.key(.Enter)
-    match last(d) { .Choose(c) => assert c.id == "mini", _ => assert false }
+    match last(d) { .Choose { model: c, .. } => assert c.id == "mini", _ => assert false }
+    told(mut d, .Selected { ticket: 2 })
     d.give(.Activate { id: field().child("under").child("model") })
     d.wait(100)
     d.key(.Escape)
@@ -118,7 +221,7 @@ test "what the server refuses is said, and what counts is asked for again" {
     let d = opened()
     d.send(.Models(.Choose(talk.Chosen { provider: "openai", id: "mini" })))
     d.s.chat.models.asked = false
-    told(mut d, .Failed { why: "opencode answered 404", look: false, service: "" })
+    told(mut d, .Selected { ticket: 1, refusal: .Some("opencode answered 404") })
     assert d.words().contains("opencode answered 404") && last(d) is .Look
     // What only kept it from looking is over with the next look.
     d.give(.Activate { id: field().child("under").child("model") })
@@ -144,6 +247,7 @@ test "a free model of opencode is no account, until the person chooses it" {
     d.send(.Models(.Back))
     d.send(.Models(.Choose(free.clone())))
     assert d.words().contains("Big Pickle") && !d.words().contains("Connect an account")
+    told(mut d, .Selected { ticket: 1 })
     // An account of any service is enough.
     services[0].accounts.push(talk.Account { id: "cred_1", name: "Me" })
     told(mut d, .Here { now: .Some(free.clone()), chose: false, models, services })
@@ -220,12 +324,12 @@ test "a sign-in opens the browser, is looked at until it is done, and leads to t
     d.give(.Activate { id: page().child("way").index(0).child("go") })
     // Its second question is there only for an own server.
     assert d.words().contains("Where") && !d.words().contains("Its address")
-    d.give(.Activate { id: page().child("field").index(0).child("choice").index(1) })
+    d.give(.Activate { id: look.inside_of(page().child("list")).child("field").index(0).child("choice").index(1) })
     assert d.words().contains("Its address")
-    d.give(.Activate { id: page().child("go").child("b") })
+    d.give(.Activate { id: look.inside_of(page().child("list")).child("go").child("b") })
     assert d.words().contains("Its address: this is needed") && !(last(d) is .Begin { .. })
-    d.give(.Activate { id: page().child("field").index(0).child("choice").index(0) })
-    d.give(.Activate { id: page().child("go").child("b") })
+    d.give(.Activate { id: look.inside_of(page().child("list")).child("field").index(0).child("choice").index(0) })
+    d.give(.Activate { id: look.inside_of(page().child("list")).child("go").child("b") })
     match last(d) { .Begin { service, way, answers } => assert service == "github-copilot" && way == "device" && answers == [("type", "github.com"), ("server", "x")], _ => assert false }
     told(mut d, .Begun { attempt: attempt() })
     match d.s.outs[0] { .Link { to } => assert to.text() == "https://github.com/login/device", _ => assert false }
@@ -288,7 +392,7 @@ test "a key comes from the clipboard and is never on the screen" {
     let d = opened()
     d.send(.Models(.Service { id: "zoo" }))
     d.give(.Activate { id: page().child("way").index(0).child("go") })
-    d.give(.Activate { id: page().child("go").child("b") })
+    d.give(.Activate { id: look.inside_of(page().child("list")).child("go").child("b") })
     assert d.s.outs[d.s.outs.len() - 1] is .Secret
     d.s.chat.secret("a sentence that was copied")
     d.scene.invalidate()
