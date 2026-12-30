@@ -110,7 +110,8 @@ pub fn Job.queue(j: Job) -> Queue {
 pub struct Queues { files: std.sync.Channel<Job>, git: std.sync.Channel<Word>, code: std.sync.Channel<Word>, ai: std.sync.Channel<Job>, follow: std.sync.Channel<Job>, person: std.sync.Channel<Job>, outside: std.sync.Channel<Job>, scripts: std.sync.Channel<Job>, calls: std.sync.Channel<Job>, copies: std.sync.Channel<Job>, far: std.sync.Channel<Job> }
 
 pub fn Queues.new() -> Queues { Queues { files: std.sync.Channel.new<Job>(0), git: std.sync.Channel.new<Word>(0), code: std.sync.Channel.new<Word>(0), ai: std.sync.Channel.new<Job>(0), follow: std.sync.Channel.new<Job>(0), person: std.sync.Channel.new<Job>(0), outside: std.sync.Channel.new<Job>(0), scripts: std.sync.Channel.new<Job>(0), calls: std.sync.Channel.new<Job>(0), copies: std.sync.Channel.new<Job>(0), far: std.sync.Channel.new<Job>(0) } }
-pub fn Queues.give(q: Queues, move job: Job) { let _ = match job.queue() { .Files => q.files.try_send(move job), .Git => { let _ = q.git.try_send(.Given(move job)); return }, .Code => { let _ = q.code.try_send(.Given(move job)); return }, .Ai => q.ai.try_send(move job), .Follow => q.follow.try_send(move job), .Person => q.person.try_send(move job), .Outside => q.outside.try_send(move job), .Scripts => q.scripts.try_send(move job), .Calls => q.calls.try_send(move job), .Copies => q.copies.try_send(move job), .Far => q.far.try_send(move job) } }
+/// The end of the program counts what it has to wait for (`Job.holds`).
+pub fn Queues.give(q: Queues, around: Around, move job: Job) { if job.holds() { around.hold() }; let _ = match job.queue() { .Files => q.files.try_send(move job), .Git => { let _ = q.git.try_send(.Given(move job)); return }, .Code => { let _ = q.code.try_send(.Given(move job)); return }, .Ai => q.ai.try_send(move job), .Follow => q.follow.try_send(move job), .Person => q.person.try_send(move job), .Outside => q.outside.try_send(move job), .Scripts => q.scripts.try_send(move job), .Calls => q.calls.try_send(move job), .Copies => q.copies.try_send(move job), .Far => q.far.try_send(move job) } }
 /// Nothing more is taken; the workers end when they have looked through what is left.
 pub fn Queues.close(q: Queues) { std.sync.Channel.close(q.files); std.sync.Channel.close(q.git); std.sync.Channel.close(q.code); std.sync.Channel.close(q.ai); std.sync.Channel.close(q.follow); std.sync.Channel.close(q.person); std.sync.Channel.close(q.outside); std.sync.Channel.close(q.scripts); std.sync.Channel.close(q.calls); std.sync.Channel.close(q.copies); std.sync.Channel.close(q.far) }
 pub fn Queues.release(move q: Queues) {
@@ -141,6 +142,18 @@ pub struct Around {
     waited: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     visit: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     visiting: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    /// How much was given and is not over yet that the end of the program waits for (crew.blood).
+    owed: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+}
+
+fn Around.hold(a: Around) { let _ = a.owed.fetch_add(1, .AcqRel) }
+fn Around.free(a: Around) { let _ = a.owed.fetch_sub(1, .AcqRel) }
+
+/// A worker has this job from a line. After the window is closed only what is owed is still begun. What it found is told before it counts as over.
+fn Around.takes(a: Around, move job: Job, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
+    let held = job.holds()
+    if !std.tasks.scope_cancelled() || job.is_owed() { do_job(move job, a, tell); a.wake() }
+    if held { a.free() }
 }
 
 /// Publish the oldest search still wanted by each view BEFORE handing out its jobs.
@@ -186,9 +199,7 @@ fn Job.retired(j: Job, a: Around) -> Option<u64> {
 pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-        if std.tasks.scope_cancelled() && !job.is_owed() { continue }
-        do_job(move job, around, tell)
-        around.wake()
+        around.takes(move job, tell)
     }
 }
 
@@ -197,6 +208,19 @@ fn Job.is_owed(j: Job) -> bool {
     if j is .Picture { job, .. } { return !(job.from is .Disk) }
     if j is .Secrets(job) { return job.is_owed() }
     j is .Branch(.Before { .. }) || j is .Talk(_) || j is .Rename { .. } || j is .History { .. }
+}
+
+/// The program waits for this one at its end, once it has begun or when it is owed. The others only read, for a window that is gone, and a project that hangs
+/// takes a minute for it: they end with the program, and so does the git that they started, with all it has started itself (std/sys/win_process.blood:16, 0.0.25; #879).
+/// Without a `_`, so that a new one is thought of here.
+fn Job.holds(j: Job) -> bool {
+    match j {
+        .Repo { .. } | .Callers { .. } | .Fits { .. } | .Ahead { .. } | .Watch(_) | .Asks { .. } | .About(_) | .Came(_) | .Places(_) | .Survey(_) | .Map { .. } | .Reach(_) => false
+        .Find { .. } | .Today(_) | .Tasks(_) | .Wiki(_) | .Collect { .. } | .Linuxes | .Ask { .. } => false
+        // A window in which nobody will choose any more. To stay with opencode ends when it is told to. The worker of the scripts holds for all of them.
+        .Choose { .. } | .Talk(.Follow { .. }) | .Script { .. } => false
+        .Branch(_) | .Open { .. } | .Show { .. } | .Edit { .. } | .Rename { .. } | .Picture { .. } | .Send(_) | .Secrets(_) | .Talk(_) | .History { .. } | .Backup(_) => true
+    }
 }
 
 /// The worker that stays with opencode, with one at a time: the next one that is given ends the one before and waits for its end, so that nothing
