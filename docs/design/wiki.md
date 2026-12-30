@@ -209,7 +209,7 @@ A click on that line shows the page with red and green, the signs and colours of
 - **Above it only what is drawn is compared.** A quote of code that was renewed below an unchanged sentence says nothing to you. Nor does the head.
 - "Put back" brings back the old words of one place, or a whole board. Ctrl+Z takes that back.
 - When you leave the page, it counts as seen. Not one that another program changed while it was open and that you did not look at since (#389).
-- What was seen last stands in `seen.json` as whole texts: only a text can be shown again and put back. What you write on top of a change of somebody else is joined into it, so your own words are never news to you (`State.own`, `pkg/wiki/seen.blood`).
+- What was seen last stands in `seen.json` as whole texts: only a text can be shown again and put back. While that file cannot be read, nothing is told and nothing goes over it; a damaged one is put aside and said (#765). Without it every page counts as seen: a new workspace, or a copy. What you write on top of a change of somebody else is joined into it, so your own words are never news to you (`State.own`, `pkg/wiki/seen.blood`).
 - A board in a box of a diagram on the page counts too. It stands below the page, "In a box of the diagram above:".
 
 ## 3. The rules
