@@ -1,0 +1,189 @@
+/// Two real decodes of the same file. The window receives the results in the order chosen here (#800).
+namespace workspace
+
+priv fn decoded(mut d: desk.Desk<State, Msg>) -> Msg needs { std.sys.Fs } {
+    let replies: Vec<Msg> = []
+    for job in move std.mem.replace(mut d.s.jobs, []) {
+        match move job {
+            .Picture { read, job } => replies.push(.Picture(read.decode(move job)))
+            other => d.s.jobs.push(move other)
+        }
+    }
+    assert replies.len() == 1
+    replies[0].clone()
+}
+
+test "a picture read for a previous visit never fills a new one, in either order (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for old_first in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = with_board(dir.path())?
+            d.send(.Go(.Today))
+            finish(mut d)
+            assert outside(mut d, "show Wiki/ui/a.md").starts_with("Status.Shown")
+            let older = decoded(mut d)
+            d.send(.Hide)
+            std.sys.Fs.write("${dir.path()}/Pictures/a.png", square(20)?)?
+            assert outside(mut d, "show Wiki/ui/a.md").starts_with("Status.Shown")
+            let newer = decoded(mut d)
+            if old_first { d.send(older); d.send(newer) } else { d.send(newer); d.send(older) }
+            finish(mut d)
+            let .Some(.Ready(p)) = d.s.shown[0].in.album.shown.lookup("Pictures/a.png") else { assert false; return }
+            std.test.assert_msg(p.w == 20.0, "new visit has ${p.w.to_i64()} pixels, expected 20")
+            assert state_of(d, "Pictures/a.png") == "not here"
+        }
+    }
+}
+
+test "an answer waiting for the window cannot fill the same page opened again (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let page = "# Poster\n![](../Pictures/a.png)"
+        std.sys.Fs.make_dir_all("${dir.path()}/Pictures")?
+        std.sys.Fs.write("${dir.path()}/Pictures/a.png", square(12)?)?
+        let d = on_disk(dir.path(), [("Wiki/a.md", page.clone())])?
+        d.send(.Go(.Wiki))
+        d.send(.Wiki(.Found { turn: d.s.wiki.turn, files: wiki.Files { order: "- [Poster](a.md)\n", pages: [wiki.Page.of("a.md", .Some(page.clone()))] } }))
+        done(mut d)
+        let older = decoded(mut d)
+        d.send(older)
+        // The reply has arrived. Leave and come back before work hands the pixels to the window.
+        d.send(.Go(.Today))
+        assert state_of(d, "Pictures/a.png") == "not here"
+        std.sys.Fs.write("${dir.path()}/Pictures/a.png", square(24)?)?
+        d.send(.Go(.Wiki))
+        finish(mut d)
+        std.test.assert_eq_str("new read", state_of(d, "Pictures/a.png"), "24 x 24")
+    }
+}
+
+test "a retry leaves its reason in place and only one question is in flight (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        let path = "Pictures/banner.png"
+        d.s.today.page = editor.State.of("Today", "![](../Pictures/banner.png)")
+        d.s.gather()
+        finish(mut d)
+        assert state_of(d, path) == "not found"
+        d.s.ask_again()
+        d.s.ask_again()
+        let slow = decoded(mut d)
+        assert state_of(d, path) == "not found"
+        d.s.today.page = editor.State.of("Today", "")
+        d.s.gather()
+        std.sys.Fs.make_dir_all("${dir.path()}/Pictures")?
+        std.sys.Fs.write("${dir.path()}/${path}", square(15)?)?
+        d.s.today.page = editor.State.of("Today", "![](../Pictures/banner.png)")
+        d.s.gather()
+        let now = decoded(mut d)
+        d.send(slow.clone())
+        done(mut d)
+        assert state_of(d, path) == "coming"
+        d.send(now)
+        d.send(slow)
+        finish(mut d)
+        assert state_of(d, path) == "15 x 15" && d.s.images().len() == 1
+    }
+}
+
+test "the card and the page can both be reading the first picture at the same path (#800)" {
+    provide { ui.WindowHost } {
+        let s = State.of("", std.time.civil_from_days(20_000))
+        let path = "Pictures/order.png"
+        let .Some(big) = s.album.request(path) else { assert false; return }
+        let .Some(tiny) = s.shots.request(path) else { assert false; return }
+        assert big == tiny
+        let page = PictureRead { to: .Page, number: big }
+        let card = PictureRead { to: .Page, number: tiny, small: true }
+        s.hang(Decoded { read: card, told: pictures.Told { path: path.clone(), wrong: "gone" } }, 0)
+        assert s.album.waits(path, big) && !s.shots.waits(path, tiny)
+        s.hang(Decoded { read: page, told: pictures.Told { path: path.clone(), w: 1, h: 1, shown_w: 1, shown_h: 1, pixels: [0, 0, 0, 0] } }, 0)
+        assert s.album.shown.lookup(path) is .Some(.Ready(_)) && s.shots.shown.lookup(path) is .Some(.Wrong { why, .. }) && why == "gone"
+    }
+}
+
+test "a paste that finished after leaving still reports the file without keeping the pixels (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.s.paste_held([.Png(square(7)?)])
+        let path = markdown.pictures_in("Today", d.s.today.page.page.text)[0].clone()
+        let reply = decoded(mut d)
+        d.send(.Go(.Wiki))
+        d.send(reply)
+        finish(mut d)
+        assert state_of(d, path) == "not here" && d.s.images().len() == 0
+        assert d.s.pastes.lookup(std.text.ascii_lower_str(path)) is .Some(.Saved)
+        assert std.sys.Fs.read("${dir.path()}/${path}")? == square(7)?
+    }
+}
+
+/// Only the work that would reach a picture worker now.
+priv fn pictures_out(mut d: desk.Desk<State, Msg>) -> Vec<Job> {
+    let all: Vec<Job> = []
+    d.s.hand_out() { move j => if j is .Picture { .. } { all.push(move j) } }
+    all
+}
+
+priv fn bring_pictures(mut d: desk.Desk<State, Msg>, move jobs: Vec<Job>) needs { std.sys.Fs } {
+    for j in move jobs { match move j {
+        .Picture { read, job } => d.send(.Picture(read.decode(move job)))
+        _ => { assert false }
+    } }
+}
+
+test "coming back before the paste is written cannot leave not found on the page (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let file = "${dir.path()}/parcel.png"
+        std.sys.Fs.write(file, square(17)?)?
+        let d = on_disk(dir.path(), [])?
+        d.s.paste_held([.File { path: file.clone() }])
+        let path = markdown.pictures_in("Today", d.s.today.page.page.text)[0].clone()
+        let paste = pictures_out(mut d)
+        assert paste.len() == 1 && paste[0].queue() is .Far && paste[0].is_owed()
+        d.send(.Go(.Wiki))
+        assert state_of(d, path) == "not here"
+        d.send(.Go(.Today))
+        assert state_of(d, path) == "coming"
+        // The local disk answers before a copy from another drive.
+        assert pictures_out(mut d).len() == 0
+        assert pictures_out(mut d).len() == 0
+        bring_pictures(mut d, move paste)
+        done(mut d)
+        let later = pictures_out(mut d)
+        assert later.len() == 1 && !later[0].is_owed()
+        bring_pictures(mut d, move later)
+        done(mut d)
+        std.test.assert_eq_str("after the copy", state_of(d, path), "17 x 17")
+    }
+}
+
+test "only a read of the paste waits, and leaving retires even that read (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.s.paste_held([.File { path: "${dir.path()}/missing.png" }])
+        let paste = pictures_out(mut d)
+        let page = d.s.today.page.page.text.clone()
+        d.s.today.page = editor.State.of("Today", "")
+        d.s.gather()
+        d.s.today.page = editor.State.of("Today", "${page}\n![](../Pictures/other.png)")
+        d.s.gather()
+        let others = pictures_out(mut d)
+        assert others.len() == 1 && others[0] is .Picture { job, .. } && job.path == "Pictures/other.png"
+        d.s.today.page = editor.State.of("Today", "")
+        d.s.gather()
+        bring_pictures(mut d, move paste)
+        done(mut d)
+        assert pictures_out(mut d).len() == 0
+        assert d.s.pastes.lookup("pictures/missing.png") is .Some(.Lost) && d.s.lost.len() == 1
+    }
+}
