@@ -22,6 +22,7 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **Delivery and work are separate.** Sent keeps [a first request](../../pkg/sent/delivery.blood) in `conversations.json` until the host reports its user ID. [The receipt](../../pkg/talk/receipts.blood) identifies the chat and store. An older history page must also answer the current connection. A local echo cannot confirm anything. A missing message proves nothing. Only the person can retry, with the saved ID and the same inputs. No copy of the selection goes into the file.
 - **One snapshot per send.** [The window](../../app/attachments.blood) waits for the named pastes and keeps a single send in progress. A worker [captures](../../pkg/opencode/pictures.blood) the files in order. Chat or Sent saves a fingerprint with the request before OpenCode receives those same bytes. Neither recovery file holds the bytes. The reading ticket stays in memory. A cancelled or late read has no message to send (#768).
 - **One saved owner for each post.** [Chat](../../pkg/chat/kept.blood) saves typed messages before they go out. A receipt for a reply moves it to `Filing`. [Sent](../../pkg/sent/replies.blood) saves that ID on the original line. Chat retires the post after that save. If the line is missing in the fully read conversation, Workspace reports it and leaves the reply in the chat. A restart can see both copies and finishes the same steps without sending. No rollback of a line depends on memory (#763).
+- **A recovery copy holds words only.** If the ordinary draft save fails, [Chat keeps a second copy when it can](agents.md#2-chat). Only a save to the main draft can let a typed message leave (#831).
 - **One reader per connected chat.** A [conversation](../../pkg/sent/conversation.blood) holds the lines, the requests still waiting for a receipt, the last finished message and any disputed commits. Its key is the OpenCode store and chat ID together. The folder owns the next number. A switch replaces the reader. A result from an earlier reader cannot finish the new reader's work, even after a switch back. See the [window tests](../../app/line_owner_tests.blood) and [worker tests](../../pkg/sent/conversation_tests.blood).
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
@@ -242,14 +243,19 @@ The built program in a real window on the same PC, 30 December 2026. All the wor
 
 A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, and 0.3 s of that is the wait before a page is saved.
 
-**On every pull request**, `app/quick.ps1` starts the built program three times and types into it:
+**On every pull request**, `app/quick.ps1` starts the built program and types into it:
 
-| | Limit | Before #720 | With #720 |
+| | Limit | Before #720 (0.7.0) | Since (0.8.0 to 0.11.0) |
 |---|---|---|---|
-| start until a letter is in the file | 2 s | 0.19 to 0.73 s | 0.21 to 0.71 s |
-| what 10,000 lines add to the work of a letter | 75 ms | **101 to 110 ms** | 39 to 50 ms |
+| start until a letter is in the file | 2 s | 0.19 to 0.73 s | 0.21 to 1.37 s |
+| what 10,000 lines add to the work of a letter, in yardsticks | 13 | **18.6 to 25.8** | 7.6 to 11.1 |
 
-That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. So only the thread of the window is measured, and each letter has half a second. With ten letters in a second the old program left pictures out and looked as cheap as the new one. Over the 75 ms it is measured once more, and the lower number counts: in 36 runs of 30 December 2026 the same program needed 36 to 87 ms, by the machine and by chance.
+- **The yardstick** is a fixed piece of work that the same machine does just before and after: to walk through 10,000 lines and their words. GitHub gives six kinds of processors, on which the same program needs up to twice as long. In milliseconds a slow program on a quick machine looked like a quick one on a slow machine, and about once in 70 builds a program without a fault was called too slow (#837).
+- **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
+- **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
+- **Only the thread of the window counts, and each letter has half a second.** That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. With ten letters in a second the old program left pictures out and looked as cheap as the new one.
+
+Measured 108 times on 23 machines on 30 December 2026: all 16 measurements of 0.7.0 were red, and none of the 92 others was over the limit for a letter. A new version of .NET can change the yardstick; then the limit is measured anew.
 
 Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
