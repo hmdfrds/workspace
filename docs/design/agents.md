@@ -23,7 +23,11 @@ Without a connection the words stay in the field. A failed send can come back in
 
 The line above the field says what is happening, such as **Thinking**, **Reading**, **Writing**, a running command, helpers at work, a retry or **Waiting for you**. Elapsed time appears after five seconds. Ten seconds of silence turns it yellow. The moving dots pause for a question and disappear at rest (`pkg/chat/doing.blood`).
 
-A group of tool steps appears as one line with counts of steps and failures. Open it for details. The lead's numbered paragraphs show the words of the original [line](today.md#3-the-words). The paragraph stays in the answer. A change card opens the files. It can show missing information, test results and whether later edits make those results stale. A list of changed pages shows three first. Click to see the rest.
+Each helper report takes one line. **Failed** and **Left running** say how the helper reported. Click the arrow or press Enter or Space to read or close that report. A live question still has its own place above the field.
+
+One line counts the steps and any failures. Open it to see the details. A short update can share the count when the whole update fits. It must be plain text marked `commentary` just before completed steps. Text with a question mark (`?`, `？` or `؟`), a line number or formatting stays separate. A request without a question mark can share the line, so every word must stay visible. An [unlabelled answer](https://github.com/hmdfrds/workspace-evidence/blob/567922302902b243d158eee4de0598274cccbabe/docs/design/trials/139-still-chat/phases.md) keeps its own space.
+
+The lead's numbered paragraphs show the words of the original [line](today.md#3-the-words). The paragraph stays in the answer. A change card opens the files. It can show missing information, test results and whether later edits make those results stale. A list of changed pages shows three first. Click to see the rest.
 
 ### Reading an answer
 
