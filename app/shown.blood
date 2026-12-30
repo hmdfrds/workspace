@@ -11,7 +11,7 @@ namespace workspace
 /// What became of the wish to show something. `Offered`: somebody has the keys on the page in the middle, so a line above it asks them.
 enum Shows { Now, Offered, Nowhere { why: str } }
 
-/// `keys`: what had them when it came.
+/// `keys`: where the first visit returns them, even after another visit or a preview.
 /// `missing`: what the address names that the open page does not have.
 struct Trip { address: addresses.Address, in: State, keys: Keys = Keys {}, missing: str = "" }
 
@@ -60,14 +60,17 @@ fn State.show_on_map(mut s: State, address: addresses.Address, move there: map.T
 
 /// Puts it over the page. Whoever writes there is asked first.
 priv fn State.cover(mut s: State, address: addresses.Address, move to: State, move own: ui.Cmds<Msg>, mut cmds: ui.Cmds<Msg>, asked: bool) -> Shows {
-    if !asked && (s.front() != Front.Page || s.writes_in_middle()) { s.offered = .Some(address.clone()); return .Offered }
+    if !asked && (s.front() != Front.Page || s.has_preview() || s.writes_in_middle()) { s.offered = .Some(address.clone()); return .Offered }
     to.visits = []
     if !asked { s.offered = .None }
     let name = address.place()
     // `State.follow_code` goes on without it (issue #658).
     let missing = if name != "" && (address is .Code { .. } || address is .Change { .. }) { "A change and a file are shown as a whole, without \"#${name}\"." } else { "" }
+    let keys = s.behind_visit()
+    let chat = s.shown.len() > 0 && keys.id == s.chat.field_id()
     s.take_away()
-    s.shown = [Trip { address: address.clone(), in: move to, keys: s.above.now.clone(), missing }]
+    s.shown = [Trip { address: address.clone(), in: move to, keys, missing }]
+    if chat { s.give_back(s.shown[0].keys.clone(), mut cmds) }
     s.pass_shown(move own, mut cmds, false)
     .Now
 }
@@ -117,7 +120,7 @@ fn visit_id(id: u64) -> ui.Id { root_id().child("middle").child("shown").index(i
 /// Draws it, with the way back above it.
 priv fn trip(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } {
     let .Visit(id) = s.shown[0].in.receiver else { return }
-    v.key(.Escape, ui.Mods {}, .Hide)
+    if !s.has_preview() { v.key(.Escape, ui.Mods {}, .Hide) }
     v.col_at("shown", id, ui.Box { h: .Fill }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed(SHOWN_BAR), align: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             look.button(mut v, "back", "Back", false, .Hide)
@@ -149,10 +152,18 @@ fn State.shown_came(s: State) -> Option<str> {
     }
 }
 
-/// Back: what lies below is there as it was. The keys go where they were before the button took them, or where they were when this came.
+/// Only the first visit can see the original field and its selection. A second one may see the keys
+/// of the first visit's file or find bar. The chat stays in the window and keeps its selection itself.
+priv fn State.behind_visit(s: State) -> Keys {
+    if s.shown.len() == 0 { return s.above.now.clone() }
+    if s.chat.draft.keys { return Keys { id: s.chat.field_id() } }
+    s.shown[0].keys.clone()
+}
+
+/// Back returns the keys to the same field, however many places were shown.
 fn State.hide_shown(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.shown.len() == 0 { return }
-    let keys = if s.chat.draft.keys { s.above.now.clone() } else { s.shown[0].keys.clone() }
+    let keys = s.behind_visit()
     s.take_away()
     if keys.id != ui.Id.none() { s.give_back(keys, mut cmds) }
 }
@@ -270,20 +281,25 @@ fn State.look_on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.shown.len() == 0 { return }
     let seeks = is_find(msg)
     let bar = opens_bar(msg)
+    let before = s.preview_in_visit()
     let own = answer(mut s.shown[0].in, move msg, ui.Cmds.new<Msg>())
+    // The window holds the keys of the original page or chat, even when the preview shows the whole file.
+    let after = s.preview_in_visit()
+    if !before && after { s.lend_keys(false) }
+    if before && !after { s.give_back(s.above.beside.clone(), mut cmds) }
     let long = if s.shown[0].in.page_here() is .Some(p) && p.find is .Some(words) { words.len } else { 0 }
     if bar is .Some(id) && long > 0 { s.mark_words(id, long) }
     s.pass_shown(move own, mut cmds, seeks)
 }
 
-/// What it wants next. Its own messages come back to it, and only what a click asks of the rest of the program goes on. `seeks`: the person pressed Ctrl+F,
-/// and only then it gets the keys.
+/// Its messages come back to it. Only a click in a preview or Ctrl+F can take the keys.
 priv fn State.pass_shown(mut s: State, move own: ui.Cmds<Msg>, mut cmds: ui.Cmds<Msg>, seeks: bool) {
     let to = s.shown[0].in.receiver
+    let preview: Option<ui.Id> = if s.preview_in_visit() { .Some(s.preview_keys()) } else { .None }
     own.drain() { move e =>
         match move e {
             .Send { msg } => if goes_out(msg) { cmds.send(move msg) } else if !is_mark(msg) { cmds.send(to.wrap(move msg)) }
-            .Focus { key } => if seeks { cmds.focus(key) }
+            .Focus { key } => if seeks || preview == .Some(key) { cmds.focus(key) }
             other => cmds.push((move other).map(|move m: Msg| -> Msg { if m is .Quiet { move m } else { to.wrap(move m) } }))
         }
     }
@@ -300,7 +316,7 @@ priv fn State.take_over(mut s: State) {
 }
 
 /// A question for the AI, what the person writes about, and another place of the program.
-priv fn goes_out(msg: Msg) -> bool { msg is .Chat(.Ask { .. }) || msg is .Chat(.About(_)) || msg is .Go(_) || msg is .Sent(_) }
+priv fn goes_out(msg: Msg) -> bool { msg is .Chat(.Ask { .. }) || msg is .Chat(.Append { .. }) || msg is .Chat(.About(_)) || msg is .Go(_) || msg is .Sent(_) }
 
 /// What the program remembers of a visit.
 priv fn is_mark(msg: Msg) -> bool { msg is .Settings(_) || msg is .Chat(_) || msg is .Search(_) }
@@ -310,7 +326,11 @@ priv fn is_mark(msg: Msg) -> bool { msg is .Settings(_) || msg is .Chat(_) || ms
 fn only_visits(msg: Msg) -> bool {
     match msg {
         .Changes(_) | .Large(_) | .Told { .. } | .Reached { .. } | .CallEnds { .. } | .ClickSlow { .. } => true
-        .Aside(m) => m is .Told { .. }
+        .Aside(m) => match m {
+            .Page(p) => only_looks(p)
+            .Told { .. } | .Close | .All | .Scroll { .. } | .Map => true
+        }
+        .Card(_) => true
         .Map(m) => !(m is .Take(_) || m is .Writing || m is .Words(_) || m is .Put || m is .DropNote)
         .Today(.Page { m, .. }) | .Today(.Other { m, .. }) | .Tasks(.Page(m)) | .Wiki(.Page(m)) => only_looks(m)
         .Today(m) => match m {
@@ -330,7 +350,7 @@ fn only_visits(msg: Msg) -> bool {
         // The keys and the buttons of the window, and what belongs to it and to no page.
         .Start | .Minute | .Go(_) | .SwitchPane | .Previous | .Find | .Quick(_) | .NewTask | .Tag(_) | .Note { .. } | .Heard { .. } | .Quiet | .Focus | .There | .Fold(_) | .Named(_) | .Left | .Keys(_) | .Hide | .Stay | .Look(_) | .StopClick => false
         .Picture(_) | .Collected { .. } | .CopyBoard { .. } | .Packed(_) | .Untidy | .Renamed { .. } | .Resume { .. } | .Shown(_) | .Within { .. } | .Asked(_) | .Answered { .. } | .Came { .. } | .Script(_) | .Made(_) => false
-        .Search(_) | .Secrets(_) | .Settings(_) | .Sent(_) | .History(_) | .Backup(_) | .Card(_) | .Chat(_) | .Agents(_) => false
+        .Search(_) | .Secrets(_) | .Settings(_) | .Sent(_) | .History(_) | .Backup(_) | .Chat(_) | .Agents(_) => false
     }
 }
 
@@ -340,10 +360,10 @@ priv fn is_find(msg: Msg) -> bool { msg is .Today(.Page { m: .Find { .. }, .. })
 priv fn only_looks(m: editor.Msg) -> bool {
     match m {
         .Page { stroke, .. } => match stroke { .Put { .. } | .Hold { .. } | .Pull { .. } | .Drop | .Pick { .. } | .All | .Copy | .Scroll => true, .Write { .. } | .Lay { .. } | .Enter | .Erase { .. } | .Tick { .. } | .Move { .. } | .Box | .Cut | .Paste | .Undo | .Redo => false }
-        // A button writes into the chat, and that lies outside.
-        .Link { address } => !(addresses.read("", address) is .Ask { .. })
+        // A button can append words to the real draft through `goes_out`. It never sends them.
+        .Link { .. } | .Foot { .. } | .Place { .. } => true
         .Bar { .. } | .Find { .. } | .Keys(_) | .Secret { .. } | .Large { .. } | .Close | .Tail { .. } => true
-        .Tag { .. } | .Box { .. } | .Send | .Give | .Board { .. } | .Foot { .. } | .Place { .. } => false
+        .Tag { .. } | .Box { .. } | .Send | .Give | .Board { .. } => false
     }
 }
 
@@ -351,7 +371,7 @@ priv fn only_looks(m: editor.Msg) -> bool {
 /// Only the files of those commits are shared. Reads of the map itself go to the map that asked.
 fn shared_answer(msg: Msg) -> bool {
     if msg is .Map(m) { return m is .Touched { .. } }
-    !(msg is .Reached { .. })
+    !(msg is .Reached { .. } || msg is .Aside(_) || msg is .Card(_))
 }
 
 /// A worker's answer never counts as the person going on.
@@ -363,10 +383,11 @@ fn is_told(msg: Msg) -> bool {
         .Tasks(m) => m is .Read(_)
         .Wiki(m) => m is .Found { .. }
         .Aside(m) => m is .Told { .. }
+        .Card(_) => true
         .Told { .. } | .Reached { .. } => true
         // What only the window of the person asks for, or nobody.
         .Start | .Minute | .Go(_) | .SwitchPane | .Previous | .Find | .Quick(_) | .NewTask | .Tag(_) | .Note { .. } | .Heard { .. } | .Quiet | .Focus | .There | .Fold(_) | .Named(_) | .Left | .Keys(_) | .Hide | .Stay | .Look(_) | .StopClick => false
         .Picture(_) | .Collected { .. } | .CopyBoard { .. } | .Packed(_) | .Large(_) | .Untidy | .Renamed { .. } | .Resume { .. } | .Shown(_) | .Within { .. } | .Asked(_) | .Answered { .. } | .Came { .. } | .Script(_) | .Made(_) | .CallEnds { .. } | .ClickSlow { .. } => false
-        .Search(_) | .Secrets(_) | .Settings(_) | .Sent(_) | .History(_) | .Backup(_) | .Card(_) | .Chat(_) | .Agents(_) => false
+        .Search(_) | .Secrets(_) | .Settings(_) | .Sent(_) | .History(_) | .Backup(_) | .Chat(_) | .Agents(_) => false
     }
 }
