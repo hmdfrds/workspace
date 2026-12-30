@@ -1,0 +1,116 @@
+/// Evidence of work comes from whole pages, including the helpers' pages (#858).
+namespace opencode
+
+priv const EMPTY_HISTORY: str = r#"{"data":[],"cursor":{}}"#
+
+priv fn history_page(rows: str, next: str = "") -> str {
+    let cursor = if next == "" { "{}" } else { "{\"next\":${std.json.encode(next)}}" }
+    "{\"data\":[${rows}],\"cursor\":${cursor}}"
+}
+
+priv fn command_page(id: str, page: str, cursor: str = "") needs { http.ClientStubCtrl } {
+    let tail = if cursor == "" { "order=desc" } else { "cursor=${escaped(cursor)}" }
+    let target = "/api/session/${id}/message?limit=100&${tail}"
+    http.ClientStubCtrl.on(.Get, .Target { target }, 200, page)
+}
+
+priv fn descendants_of(id: str, page: str) needs { http.ClientStubCtrl } {
+    let target = "/api/session?parentID=${id}&limit=100"
+    http.ClientStubCtrl.on(.Get, .Target { target }, 200, page)
+}
+
+priv fn prepared(page: str, children: str = EMPTY_HISTORY) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on_get("/api/session/ses_1/message/msg_0", 200, r#"{"data":{"id":"msg_0","type":"user","text":"run","time":{"created":100}}}"#)
+    descendants_of("ses_1", children)
+    command_page("ses_1", page)
+}
+
+/// Use the same worker as the card. If nothing can be established there is no test report.
+priv fn work_checked(what: talk.Ask) -> Vec<talk.Told> needs { http.Client } {
+    let answers: Vec<talk.Told> = []
+    do_ask(here(), "ses_1", what, |move t: talk.Told| { answers.push(move t) })
+    answers
+}
+
+priv fn checked_tests() -> Vec<talk.Told> needs { http.Client } {
+    work_checked(.Tests { read: talk.TestRead { round: 4, request: 8 }, from: "msg_0" })
+}
+
+test "a valid empty history answers, a broken message or helper list never does" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        prepared(EMPTY_HISTORY)
+        let seen = checked_tests()
+        assert seen.len() == 1 && seen[0] is .Tests { all, .. } && all.len() == 0
+        for bad in ["", "{", "{}", "[]", r#"{"data":null,"cursor":{}}"#, r#"{"data":{},"cursor":{}}"#, r#"{"data":[{}],"cursor":{}}"#, r#"{"data":[],"cursor":{"next":23}}"#] {
+            prepared(bad)
+            assert checked_tests().len() == 0
+            prepared(EMPTY_HISTORY, bad)
+            assert checked_tests().len() == 0
+        }
+    }
+}
+
+test "a pass on the first page cannot stand for a failure on a missing second page" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let first = history_page(answer_with(400, step("pytest -q", 430, "4 passed in 0.6s")), "older")
+        let failed = history_page(answer_with(200, step("pytest", 210, "1 failed, 3 passed in 0.7s", "\"exit\":1")))
+        prepared(first)
+        command_page("ses_1", failed, "older")
+        let seen = checked_tests()
+        assert seen.len() == 1 && seen[0] is .Tests { all, .. } && all.len() == 2 && all[0].passed == 4 && all[1].bad()
+        prepared(first)
+        command_page("ses_1", "{", "older")
+        assert checked_tests().len() == 0
+    }
+}
+
+test "a second helper nobody could read rules out saying that the helpers only pulled" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let pull = history_page(answer_with(200, step("git pull", 240, "")))
+        let ask = talk.Ask.Pulled { answer: "answer", spans: [talk.Span { helper: "ses_1", from: 100 }, talk.Span { helper: "ses_2", from: 100 }] }
+        prepared(pull)
+        descendants_of("ses_2", EMPTY_HISTORY)
+        command_page("ses_2", EMPTY_HISTORY)
+        assert work_checked(ask).len() == 1
+        prepared(pull)
+        descendants_of("ses_2", EMPTY_HISTORY)
+        command_page("ses_2", "{}")
+        assert work_checked(ask).len() == 0
+    }
+}
+
+test "a commit list cannot be complete with an unreadable page of a helper" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let helpers = history_page(r#"{"id":"ses_2","time":{"updated":400}}"#)
+        prepared(EMPTY_HISTORY, helpers)
+        descendants_of("ses_2", EMPTY_HISTORY)
+        command_page("ses_2", "[]")
+        let result = work_checked(.Commits { turn: 19, number: 47, spans: [talk.Span { helper: "ses_1", from: 100 }] })
+        assert result.len() == 1 && result[0] is .Commits { turn: 19, number: 47, all: .None }
+    }
+}
+
+test "a message created earlier can stand between a helper and its newer test run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        prepared(EMPTY_HISTORY, history_page(r#"{"id":"ses_2","time":{"updated":400}}"#))
+        descendants_of("ses_2", EMPTY_HISTORY)
+        // An older queued message that was delivered after the command. Pages are in sequence order.
+        command_page("ses_2", history_page(r#"{"id":"queued","time":{"created":90},"type":"user","text":"one more"}"#, "earlier"))
+        command_page("ses_2", history_page(answer_with(200, step("pytest", 210, "1 failed in 0.7s", "\"exit\":1"))), "earlier")
+        let seen = checked_tests()
+        assert seen.len() == 1 && seen[0] is .Tests { all, .. } && all.len() == 1 && all[0].bad()
+    }
+}
+
+test "a helper can be on the next page of sessions" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        prepared(EMPTY_HISTORY, history_page("", "more"))
+        let page = history_page(r#"{"id":"ses_2","time":{"updated":400}}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session?limit=100&cursor=more" }, 200, page)
+        descendants_of("ses_2", EMPTY_HISTORY)
+        command_page("ses_2", history_page(answer_with(200, step("pytest", 210, "1 failed in 0.7s", "\"exit\":1"))))
+        let seen = checked_tests()
+        assert seen.len() == 1 && seen[0] is .Tests { all, .. } && all.len() == 1 && all[0].bad()
+    }
+}
