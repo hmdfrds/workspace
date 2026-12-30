@@ -235,6 +235,10 @@ A good fetch that brings nothing still writes the names, so its time counts. A f
 
 ## 5. The opened change
 
+**A read belongs to one opening** (#817). A person opens a change, goes back and opens it again. Even an error for the first read cannot finish the second one. [Changes](../../pkg/changes/opened.blood) numbers each part’s file list, each file read and the [preview of a link](../../pkg/changes/peek.blood) with the same counter it uses for callers. [Git](../../pkg/git/git.blood) returns the number on success and failure. A direct read without a view has number zero and can finish no opening.
+
+[Back](../../pkg/changes/steps.blood) keeps an answer already on the screen. If the old file was still being read, Back asks again with a fresh number. The same goes for returning from [a finding](../../pkg/changes/review.blood). This is separate from [which view](architecture.md#show-and-back) asked. [Tests](../../pkg/changes/opening_tests.blood) deliver old successes and failures for the same commit and file.
+
 One page, one click away. Nothing unfolds in the list itself.
 
 1. **Heading:** your sentence, or the title. Below it the project, who, when, where it is, the commit. A change that was opened from the picture has its title there, and when a line of your page or a task asked for it, that sentence stands on top of the rest with its day (#142). A click leads there, and "Check" gets it word for word. When helpers of two lines can have made the commit, nothing stands there.
