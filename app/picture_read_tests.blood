@@ -4,8 +4,10 @@ namespace workspace
 priv fn decoded(mut d: desk.Desk<State, Msg>) -> Msg needs { std.sys.Fs } {
     let replies: Vec<Msg> = []
     for job in move std.mem.replace(mut d.s.jobs, []) {
-        if job is .Picture(j) { replies.push(.Picture(pictures.do_job(j.clone()))) }
-        else { d.s.jobs.push(move job) }
+        match move job {
+            .Picture { read, job } => replies.push(.Picture(read.decode(move job)))
+            other => d.s.jobs.push(move other)
+        }
     }
     assert replies.len() == 1
     replies[0].clone()
@@ -54,5 +56,69 @@ test "an answer waiting for the window cannot fill the same page opened again (#
         d.send(.Go(.Wiki))
         finish(mut d)
         std.test.assert_eq_str("new read", state_of(d, "Pictures/a.png"), "24 x 24")
+    }
+}
+
+test "a retry leaves its reason in place and only one question is in flight (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        let path = "Pictures/banner.png"
+        d.s.today.page = editor.State.of("Today", "![](../Pictures/banner.png)")
+        d.s.gather()
+        finish(mut d)
+        assert state_of(d, path) == "not found"
+        d.s.ask_again()
+        d.s.ask_again()
+        let slow = decoded(mut d)
+        assert state_of(d, path) == "not found"
+        d.s.today.page = editor.State.of("Today", "")
+        d.s.gather()
+        std.sys.Fs.make_dir_all("${dir.path()}/Pictures")?
+        std.sys.Fs.write("${dir.path()}/${path}", square(15)?)?
+        d.s.today.page = editor.State.of("Today", "![](../Pictures/banner.png)")
+        d.s.gather()
+        let now = decoded(mut d)
+        d.send(slow.clone())
+        done(mut d)
+        assert state_of(d, path) == "coming"
+        d.send(now)
+        d.send(slow)
+        finish(mut d)
+        assert state_of(d, path) == "15 x 15" && d.s.images().len() == 1
+    }
+}
+
+test "the card and the page can both be reading the first picture at the same path (#800)" {
+    provide { ui.WindowHost } {
+        let s = State.of("", std.time.civil_from_days(20_000))
+        let path = "Pictures/order.png"
+        let .Some(big) = s.album.request(path) else { assert false; return }
+        let .Some(tiny) = s.shots.request(path) else { assert false; return }
+        assert big == tiny
+        let page = PictureRead { to: .Page, number: big }
+        let card = PictureRead { to: .Page, number: tiny, small: true }
+        s.hang(Decoded { read: card, told: pictures.Told { path: path.clone(), wrong: "gone" } }, 0)
+        assert s.album.waits(path, big) && !s.shots.waits(path, tiny)
+        s.hang(Decoded { read: page, told: pictures.Told { path: path.clone(), w: 1, h: 1, shown_w: 1, shown_h: 1, pixels: [0, 0, 0, 0] } }, 0)
+        assert s.album.shown.lookup(path) is .Some(.Ready(_)) && s.shots.shown.lookup(path) is .Some(.Wrong { why, .. }) && why == "gone"
+    }
+}
+
+test "a paste that finished after leaving still reports the file without keeping the pixels (#800)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.s.paste_held([.Png(square(7)?)])
+        let path = markdown.pictures_in("Today", d.s.today.page.page.text)[0].clone()
+        let reply = decoded(mut d)
+        d.send(.Go(.Wiki))
+        d.send(reply)
+        finish(mut d)
+        assert state_of(d, path) == "not here" && d.s.images().len() == 0
+        assert d.s.pastes.lookup(std.text.ascii_lower_str(path)) is .Some(.Saved)
+        assert std.sys.Fs.read("${dir.path()}/${path}")? == square(7)?
     }
 }
