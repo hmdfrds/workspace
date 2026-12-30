@@ -332,3 +332,82 @@ test "with opencode: two workers sending the same ID leave one message and one a
         std.test.assert_eq_str("concurrent retry", std.text.join(passed, ", "), "two posts, receipt, quiet, one message, one answer, empty inbox")
     }
 }
+
+/// A 2048 × 3413 black bitmap. Its pixel array starts at byte 2048, so the
+/// complete file is exactly 20 MiB. The server may resize it before storage.
+priv fn black_picture() -> Vec<u8> {
+    let bmp = Vec.filled(PICTURE_BYTES, 0u8)
+    bmp[0] = 66
+    bmp[1] = 77
+    bmp[4] = 64
+    bmp[5] = 1
+    bmp[11] = 8
+    bmp[14] = 40
+    bmp[19] = 8
+    bmp[22] = 85
+    bmp[23] = 13
+    bmp[26] = 1
+    bmp[28] = 24
+    bmp
+}
+
+/// Same sender and endpoint as a normal request. Keep the item in the inbox
+/// so no provider is involved. Read the stored file out of the receipt.
+priv fn stored_picture(door: talk.Door, chat: str, pictures: talk.Pictures, expected: str) -> bool needs { http.Client } fails { NoAnswer, std.json.Bad } {
+    let id = new_id("msg")
+    let body = prompt_of(id, "Check the label", pictures.files, door.linux)
+    let response = ask(door, .Post, "/api/session/${chat}/prompt", "${body[0..body.len - 1]},\"resume\":false}")?
+    if !accepted(response, chat, id, "Check the label", door.linux) { return false }
+    let doc = std.json.Doc.parse(response)?
+    let data = doc.root().get("data") ?? return false
+    let payload = data.get("payload") ?? return false
+    let files = payload.get("files") ?? return false
+    let all = files.elems()
+    let part = all.next(files) ?? return false
+    if word(part, "name") != pictures.files[0].name || !word(part, "mime").starts_with("image/") || all.next(files) is .Some(_) { return false }
+    let saved = word(part, "data")
+    saved != "" && (expected == "" || saved == expected)
+}
+
+test "with opencode: a replaced PNG and a 20 MiB picture travel as snapshots (#768)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        std.sys.Fs.write("${folder}/label.png", std.enc.base64_decode_vec_with(std.bytes.of_str(png).view_of(), .Standard, .Lenient)?)?
+        let .Ok(small) = capture(folder, ["label.png"]) else { assert false; return }
+        std.sys.Fs.write("${folder}/label.png", [0u8])?
+        std.sys.Fs.write("${folder}/parcel.bmp", black_picture())?
+        let start = std.sys.Clock.now()
+        let .Ok(large) = capture(folder, ["parcel.bmp"]) else { assert false; return }
+        let elapsed = (std.sys.Clock.now() - start) / 1_000_000
+        std.sys.Stdio.eprintln("20 MiB picture read, encoded and checked in ${elapsed} ms")
+        assert capture(folder, ["label.png", "parcel.bmp"]) is .Err(why) && why.contains("20 MiB")
+        let s = talk.State { chat: chat.clone() }
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let passed: Vec<str> = []
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            if until(mut s, told, |s| s.link == talk.Link.Ready) && s.door is .Some(door) {
+                try {
+                    if stored_picture(door, chat, small, png)? { passed.push("original PNG") }
+                    if stored_picture(door, chat, large, "")? { passed.push("20 MiB") }
+                } catch {
+                    NoAnswer { why, .. } => std.sys.Stdio.eprintln(short(why))
+                    std.json.Bad { .. } => std.sys.Stdio.eprintln("Unreadable picture receipt")
+                }
+            }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.test.assert_eq_str("pictures in receipts", std.text.join(passed, ", "), "original PNG, 20 MiB")
+    }
+}
