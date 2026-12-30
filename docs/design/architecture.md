@@ -92,6 +92,9 @@ stateDiagram-v2
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
   somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
   shown would change the map below.
+- **Reading a preview keeps Back** (#802). A code card or a footnote stays with [the visit](../../app/shown.blood) that opened it. Escape closes the whole file, the preview and the visit in that order. Back returns to the original field and selection, including when a new visit replaced a file or a find bar. The chat can keep the keys throughout.
+  - [The preview](../../pkg/aside/aside.blood) knows where it came from. Only the ordinary page can offer edits or checks. Ask on a card puts a link after the draft in the actual chat, even if some words were selected. It sends nothing.
+  - [The worker](../../app/behind.blood) returns each proof, card and follow-up to the page or visit that asked. Its local number still has to match. A new visit can start counting at one. [Tests](../../app/visit_preview_tests.blood) reuse the same numbers.
 - **Each map gets its own replies** (#789). The window puts the page or a visit number on the job. A reply or timer for a visit goes only to that visit (`Receiver.wrap`, `Within`). Back ends it. Open asks again on the page.
   A commit's files are shared when the page asked for them. The visit already copied the record of that question. Each map traces its own missing notes. A move found by a visit changes only the copy on screen. The two maps still take turns under one limit for the project.
 - **An image belongs to one read** (#800). [The window](../../app/pictures.blood) gives a worker the receiver, the album for the page or for cards, and the [album’s read number](../../pkg/editor/album.blood). The worker returns all three. The window checks them just before making an image. Leaving and asking for the same file again starts a new read.
@@ -338,6 +341,28 @@ stateDiagram-v2
 - **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
 - **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
 - **The program ends without a worker that never comes back** (`app/crew.blood`). After the window is closed the workers have 75 seconds, for a program that one of them has started may take a minute; then the last words are kept, and the program ends.
+
+## When the program ends by itself
+
+A fault in Blood cannot be caught: the whole program ends, whichever worker had it. So every function that reads a text from outside is tried with damaged texts at every pull request ([STRUCTURE.md](../STRUCTURE.md), rule 7). For the fault that nobody knows yet there is a question at the next start (#794). Without it a text that is read at the start ended the program within a second, at every start and without a word.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Everything
+  Everything --> Question: a fault within a minute after the start
+  Question --> Everything: "Read everything"
+  Question --> Pages: "Only my pages"
+  Question --> Question: closed without an answer
+  Pages --> Question: the next start, whatever happened
+```
+
+- **The question is a window of its own, before anything is read.** So nothing that is read can end it.
+- **"Only my pages" leaves out what others have written**, the projects and the chat. The settings keep the list of projects, and what was seen in Changes stays as it was.
+- **The pages are read and saved as always.** Opening them unread, one at a time, was the first idea. Then an area could save what it had never read.
+- Another version of the program asks nothing, for it may have the repair.
+- **What it does not help against:** a page that ends the program at every start. The question then says that a page did it, and shows the report. The page has to be mended or moved away by hand.
+
+The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
 
 ## Where the window stands
 
