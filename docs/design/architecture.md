@@ -122,7 +122,7 @@ sequenceDiagram
 | `ws show ADDRESS` | "On the screen: ...", or why not. The disk or git gets twenty seconds to say whether it is there |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
-One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives.
+One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
 Only the Show handler gets the controls of the screen. A live block in a page can ask about open tasks or a place on the map. It has no way to send a change through that reader.
 
 | Exit | Outcome | What it means |
