@@ -1,0 +1,163 @@
+/// The entries of a list, also those that stand in another entry: what their sign is, what belongs to what, and how one is moved in or out (#793,
+/// docs/design/page-blocks.md, "A list in a list"). An entry that is moved in is no task, whatever its sign: `kind_of` alone says that.
+/// Tests: entries_tests.blood.
+namespace markdown
+
+pub fn Kind.is_entry(k: Kind) -> bool { k == Kind.Bullet || k == Kind.Number || k == Kind.Open || k == Kind.Done }
+
+/// The sign that a line outside of code shows, and how many bytes stand before its words: as `kind_of`, and also the sign of an entry behind spaces.
+/// The caret, the drawing and whoever wants the words of a line ask here. Whoever looks for a task or a heading asks `kind_of`.
+pub fn kind_shown(line: str) -> (Kind, u64) {
+    if line.len == 0 || (line.byte(0) != ' ' && line.byte(0) != '\t') { return kind_of(line) }
+    let deep = margin_bytes(line, line.len * TAB)
+    let (kind, mark) = kind_of(line[deep..line.len])
+    if kind.is_entry() { (kind, deep + mark) } else { (Kind.Plain, 0) }
+}
+
+priv const TAB: u64 = 4
+
+/// How far a line is moved in, a tab as four spaces.
+pub fn margin_of(line: str) -> u64 {
+    let b: [u8] = line
+    let (at, deep) = (0u64, 0u64)
+    while at < b.len && (b[at] == ' ' || b[at] == '\t') { deep += if b[at] == '\t' { TAB } else { 1 }; at += 1 }
+    deep
+}
+
+/// How many bytes at the beginning of a line make up so much margin.
+pub fn margin_bytes(line: str, margin: u64) -> u64 {
+    let b: [u8] = line
+    let (at, deep) = (0u64, 0u64)
+    while at < b.len && deep < margin && (b[at] == ' ' || b[at] == '\t') { deep += if b[at] == '\t' { TAB } else { 1 }; at += 1 }
+    at
+}
+
+/// An entry to which more can belong. `sign`: how many bytes its dot or number has, without a box: so far is an entry in it moved in further.
+/// `nth`: its number as it is counted, for one with a number.
+@derive(Copy, Eq, Show)
+pub struct OpenEntry { margin: u64, sign: u64, kind: Kind, nth: u64 = 0 }
+
+/// Goes through the lines of a page and knows the entries that are open: each one stands in the one before it. What is moved in by two spaces and more
+/// belongs to an entry, as it is copied for other programs (html.blood). How deep an entry is follows from this and not from the number of its spaces.
+pub struct OpenEntries { open: Vec<OpenEntry> = [] }
+
+/// The line `line`, which `kind_shown` calls `kind`. Whether it is an entry, or a further line of one: then the last open one is meant.
+pub fn OpenEntries.next(mut l: OpenEntries, line: str, kind: Kind, place: Place) -> bool {
+    if kind.is_entry() {
+        let margin = margin_of(line)
+        let (_, over) = l.leave(margin)
+        let own = line[margin_bytes(line, margin)..line.len]
+        let number = number_of(own)
+        // The first number is as it is written, and the others are counted, so that an entry can be put between them (CommonMark, "Lists").
+        let nth = if number is .Some((n, _)) { if over is .Some(e) && e.kind == Kind.Number { e.nth + 1 } else { n } } else { 0 }
+        l.open.push(OpenEntry { margin, sign: if number is .Some((_, mark)) { mark } else { 2 }, kind, nth })
+        return true
+    }
+    // Most lines of most pages.
+    if l.open.len() == 0 || place == Place.Inside { return false }
+    let margin = margin_of(line)
+    // An empty line ends nothing.
+    if margin == line.len { return false }
+    if place == Place.Outside && kind == Kind.Plain && margin > 1 { let _ = l.leave(margin); return true }
+    l.past(margin)
+    false
+}
+
+/// A block, or a line around code, that is moved in belongs to its entry, and another one ends the list.
+pub fn OpenEntries.past(mut l: OpenEntries, margin: u64) { if margin < 2 { l.open = [] } }
+
+/// Closes the entries in which nothing can stand that is moved in so far. How many stay open, and the last one that was closed: the one before, at the same depth.
+priv fn OpenEntries.leave(mut l: OpenEntries, margin: u64) -> (u64, Option<OpenEntry>) {
+    let over: Option<OpenEntry> = .None
+    while l.open.len() > 0 && margin < l.open[l.open.len() - 1].margin + 2 { over = .Some(l.open[l.open.len() - 1]); l.open.truncate(l.open.len() - 1) }
+    (l.open.len(), over)
+}
+
+/// Whether the first line that the caret or the selection covers is an entry.
+pub fn Page.on_entry(p: Page) -> bool {
+    let (from, to) = p.line(p.lines().0)
+    kind_shown(p.text[from..to]).0.is_entry() && !p.in_code(from)
+}
+
+/// Moves the entries that the caret or the selection covers into the entry before them, or `out` of the one they stand in, with everything that belongs to
+/// them. One step back undoes it. Nothing happens when there is no entry before them, or when they stand in none.
+pub fn Page.move_entry(mut p: Page, out: bool) {
+    if !p.on_entry() { return }
+    let (from, last) = p.lines()
+    let lines = [l.clone() for l in p.text.split("\n")]
+    // What is open above the first covered line.
+    let (list, fence, ix, at) = (OpenEntries {}, Fence {}, 0u64, 0u64)
+    while at < from { let _ = list.next(lines[ix], kind_shown(lines[ix]).0, fence.next(lines[ix])); at += lines[ix].len + 1; ix += 1 }
+    let begin = ix
+    // The one that stands furthest out says how far all of them go, so that they stay to each other as they are.
+    let (least, end) = (margin_of(lines[ix]), ix)
+    while at <= last && ix < lines.len() {
+        if fence.next(lines[ix]) == Place.Outside && kind_shown(lines[ix]).0.is_entry() { least = std.num.min(least, margin_of(lines[ix])) }
+        at += lines[ix].len + 1
+        ix += 1
+        end = ix
+    }
+    // And what belongs to them. Empty lines only when more of it follows.
+    while ix < lines.len() {
+        let inside = fence.long > 0
+        let empty = lines[ix].trim() == ""
+        if !inside && !empty && margin_of(lines[ix]) < least + 2 { break }
+        let _ = fence.next(lines[ix])
+        ix += 1
+        if inside || !empty { end = ix }
+    }
+    let was = list.open.clone()
+    let (left, over) = list.leave(least)
+    let (goal, before): (u64, Option<OpenEntry>) = if out {
+        if least == 0 { return }
+        // It comes behind the one it stood in.
+        if left > 0 { (was[left - 1].margin, .Some(was[left - 1])) } else { (0, .None) }
+    } else {
+        let above = over ?? return
+        // As far in as the entries that stand there already.
+        if left + 1 < was.len() { (was[left + 1].margin, .Some(was[left + 1])) } else { (above.margin + above.sign, .None) }
+    }
+    if goal == least || (goal > least) == out { return }
+    let made: Vec<str> = []
+    let (caret, anchor) = (p.caret, p.anchor)
+    let (to_caret, to_anchor) = (caret, anchor)
+    let (old_at, new_at) = (from, from)
+    let (code, nth, wider) = (Fence {}, if before is .Some(e) { e.nth } else { 0 }, 0u64)
+    for n in begin..end {
+        let level = code.next(lines[n]) == Place.Outside && margin_of(lines[n]) == least && kind_shown(lines[n]).0.is_entry()
+        if level { nth += 1 }
+        let line = if level { signed(lines[n], before, nth) } else { lines[n].clone() }
+        let further = if level { 0 } else { wider }
+        // With a wider sign, what stands in the entry goes that much further: for GitHub it would be a list of its own otherwise.
+        if level { wider = if line.len > lines[n].len { line.len - lines[n].len } else { 0 } }
+        let next = if line == "" { "" } else { shifted_line(line, least, goal + further) }
+        // A place stays as far from the end of its line as it was.
+        if caret >= old_at && caret <= old_at + lines[n].len { to_caret = new_at + next.len - std.num.min(old_at + lines[n].len - caret, next.len) }
+        if anchor >= old_at && anchor <= old_at + lines[n].len { to_anchor = new_at + next.len - std.num.min(old_at + lines[n].len - anchor, next.len) }
+        old_at += lines[n].len + 1
+        new_at += next.len + 1
+        made.push(next)
+    }
+    p.replace(from, old_at - 1, std.text.join(made, "\n"))
+    p.put(to_caret, to_anchor)
+}
+
+/// The line with `to` margin in place of `from`, and as much more as it had. What a tab was wider stays as spaces.
+priv fn shifted_line(line: str, from: u64, to: u64) -> str {
+    if to >= from { return "${" ".repeat(to - from)}${line}" }
+    let cut = margin_bytes(line, from - to)
+    let gone = margin_of(line[0..cut])
+    "${" ".repeat(if gone > from - to { gone - (from - to) } else { 0 })}${line[cut..line.len]}"
+}
+
+/// The entry with the sign that it has behind `before`, which it follows now: a dot goes on with the numbers, and a number with the dots. A box stays one,
+/// and none comes by itself: that would be a task that nobody wrote.
+priv fn signed(line: str, before: Option<OpenEntry>, nth: u64) -> str {
+    let (kind, mark) = kind_shown(line)
+    if kind != Kind.Bullet && kind != Kind.Number { return line.clone() }
+    let deep = margin_bytes(line, line.len * TAB)
+    let counts = match before { .Some(e) => e.kind == Kind.Number, .None => kind == Kind.Number }
+    if !counts && kind == Kind.Bullet { return line.clone() }
+    let sign = if !counts { "- " } else if kind == Kind.Number { "${nth}${line[mark - 2..mark]}" } else { "${nth}. " }
+    "${line[0..deep]}${sign}${line[mark..line.len]}"
+}

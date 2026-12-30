@@ -63,12 +63,25 @@ When the cells of a table do not fit beside each other, something gives way, in 
 - Browsers break no word at all ("auto" layout of [CSS Tables](https://www.w3.org/TR/css-tables-3/#computing-column-measures)), and GitHub scrolls sideways instead. A page here has one way to move.
 - [Counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wide-tables/README.md) in 6,416 real tables: 682 come to step 3. Giving the narrow columns all they want already in step 1 was tried and made more lines, not fewer.
 
+## A list in a list
+
+An entry can stand in another one, as deep as one likes (#793). 7 to 25 % of the documents of four projects have that ([counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/lists-in-lists/README.md)).
+
+- **Two questions in place of one.** "Is this a task, a heading, the end of a list?" is `kind_of`, and only a line at the edge of the page can be one. "Which sign does this line show, and where do its words begin?" is `kind_shown` (`pkg/markdown/entries.blood`): the drawing, the caret and whoever wants the words of a line ask it. So a box in an entry is drawn and can be ticked, and is still no task (#374).
+- **What belongs to what** is known by `OpenEntries` alone: the entries that are open while one goes through the lines. An entry moved in by two spaces and more stands in the one before it, and its sign stands below the words of that one. So 2, 3 and 4 spaces look the same. The drawing and the keys ask the same one.
+- **Tab and Shift+Tab** move an entry in and out with everything that belongs to it, in one step for Ctrl+Z. It takes the sign of the list it comes into: a dot goes on with the numbers. A box stays a box, and none comes by itself. Enter on an empty entry and Backspace before its first letter move it out too.
+- In a list Tab always belongs to the entry, also when that cannot go further: one Tab too many must not lead to a button. Everywhere else it goes to the next part of the window.
+- Never more than half of the width goes to the steps, for the chat is narrow.
+
+**Left out:** a list or a quote inside a quote: 44 lines in 4,312 documents.
+
 ## The tests that would break it
 
 1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width (`pkg/editor/blocks_tests.blood`).
 2. A search in the code: outside of the one file, nobody asks whether something is a table, a picture or a board (`app/blocks_tests.blood`).
 3. A click, the search and the lines beside it in a table that is wider than the text (`pkg/editor/tables_tests.blood`).
-4. A page of 2,000 lines with 50 blocks: a letter typed takes 3.5 ms (`pkg/editor/typing_tests.blood`).
+4. The caret goes letter by letter through a list with 2, 3 and 4 spaces, numbers, boxes, a further line and code, and stands in no sign (`pkg/markdown/entries_tests.blood`).
+5. A page of 2,000 lines with 50 blocks: a letter typed takes 3.5 ms (`pkg/editor/typing_tests.blood`).
 
 ## Limits
 
