@@ -38,7 +38,7 @@ pkg/
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
   desk/         works an area with keys and mouse, for tests only
-  trial/        small git repositories, for tests only
+  trial/        small git repositories, for tests only; it stands on `wsl`, for one can lie in a Linux
   odd/          texts damaged at random, for the tests of whatever reads text from outside
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
 docs/           what is built and why; docs/design has the agreed design of each area, and it changes in the same pull request as the code
