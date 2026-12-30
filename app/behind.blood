@@ -36,9 +36,9 @@ pub enum Job {
     /// Looks for what a call wants to show (reach.blood).
     Reach(Reach)
     /// Looks who still asks for an endpoint that a commit took away.
-    Callers(repo.Callers)
+    Callers { to: Receiver, job: repo.Callers }
     /// Whether two versions still work together.
-    Fits(repo.Fits)
+    Fits { to: Receiver, job: repo.Fits }
     /// Looks what landed before its other half in another project.
     Ahead(repo.Ahead)
     /// Looks whether a main line still asks for what another one stopped to answer.
@@ -98,7 +98,7 @@ pub fn Job.queue(j: Job) -> Queue {
         .Talk(_) | .Repo { job: .Marks { .. }, .. } => .Ai
         .Open { .. } | .Show { .. } | .Edit { .. } | .Picture { job: pictures.Job { from: .File { .. }, .. }, .. } => .Far
         .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Send(_) | .Today(_) | .Tasks(_) | .Wiki(_) | .Secrets(_) => .Files
-        .Map { job: .Uses { .. }, .. } | .Callers(_) | .Fits(_) | .Watch(_) | .Asks { .. } => .Code
+        .Map { job: .Uses { .. }, .. } | .Callers { .. } | .Fits { .. } | .Watch(_) | .Asks { .. } => .Code
         .Repo { .. } | .Map { .. } | .Linuxes | .History { .. } => .Git
     }
 }
@@ -126,10 +126,39 @@ pub fn Queues.release(move q: Queues) {
     std.sync.Channel.release(move far)
 }
 
-/// What a worker knows about this computer: what git is started with, and where opencode is. `waited`: the oldest search for callers that somebody still waits for
-/// (`changes.State.waited_for`); the window writes it, and the workers look. `window`: the window of this program as Windows knows it, and `shell` as Blood knows it, 0 without one.
-/// `own`: what programs of the person are started with, and `room`: a folder that is gone after the program; both for scripts.
-pub struct Around { env: Vec<str>, out: opencode.Outside, own: Vec<str> = [], room: str = "", window: u64 = 0, shell: u64 = 0, waited: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0) }
+/// What a worker knows about this computer. `window` and `shell` are the handles in Windows and Blood.
+/// `own` and `room` are the environment and temporary folder for scripts.
+pub struct Around {
+    env: Vec<str>
+    out: opencode.Outside
+    own: Vec<str> = []
+    room: str = ""
+    window: u64 = 0
+    shell: u64 = 0
+    waited: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    visit: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    visiting: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+}
+
+/// Publish the oldest search still wanted by each view BEFORE handing out its jobs.
+/// A new visit's number is published last. A worker that sees that number sees its starting point too.
+/// Only this window writes these values. Nobody reuses a visit's number.
+fn Around.wait_for(a: Around, s: State) {
+    a.waited.store(s.changes.waited_for(), .Release)
+    if s.shown.len() > 0 && s.shown[0].in.receiver is .Visit(id) {
+        a.visiting.store(s.shown[0].in.changes.waited_for(), .Release)
+        a.visit.store(id, .Release)
+    } else { a.visit.store(0, .Release) }
+}
+
+/// A search for an entire branch lasts as long as its view. Stopping early saves work.
+/// `Receiver.wrap` and the local request number still decide where a finished answer goes.
+fn Around.wanted(a: Around, to: Receiver, j: repo.Callers) -> bool {
+    match to {
+        .Page => j.base != "" || j.request >= a.waited.load(.Acquire)
+        .Visit(id) => id != 0 && id == a.visit.load(.Acquire) && (j.base != "" || j.request >= a.visiting.load(.Acquire))
+    }
+}
 
 /// One worker: takes work until the window closes. What was given away before that and not begun is left out, except what
 /// writes or sends something.
@@ -193,8 +222,11 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
             let answer = git.do_job(j, around.env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) })
             let _ = tell.try_send(to.wrap(git_told(move answer)))
         }
-        .Callers(j) => { let _ = tell.try_send(.Changes(.Callers { request: j.request, sha: j.sha.clone(), found: calls.callers(j, around.env, || j.base != "" || j.request >= around.waited.load(.Acquire)) })) }
-        .Fits(j) => { let _ = tell.try_send(.Changes(.Fitted(calls.unmet(j, around.env)))) }
+        .Callers { to, job: j } => {
+            let found = calls.callers(j, around.env, || around.wanted(to, j))
+            let _ = tell.try_send(to.wrap(.Changes(.Callers { request: j.request, sha: j.sha.clone(), found })))
+        }
+        .Fits { to, job: j } => { let _ = tell.try_send(to.wrap(.Changes(.Fitted(calls.unmet(j, around.env))))) }
         .Ahead(j) => { let _ = tell.try_send(.Changes(.Ahead(calls.ahead(j, around.env)))) }
         .Watch(j) => { let _ = tell.try_send(.Changes(.Watched(calls.watch(j, around.env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) })))) }
         .Asks { to, job: j } => { let _ = tell.try_send(to.wrap(.Card(.Asked(calls.around(j, around.env))))) }

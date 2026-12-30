@@ -86,9 +86,11 @@ stateDiagram-v2
 - A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
 - Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
 - What is shown has two workers of its own, so a project that hangs on the page of the person holds up no call.
-- **The page of the person reads for both.** What is shown has a copy of all that Changes knows. That is one value (`pkg/changes/facts.blood`), so nobody can forget a part of it: a list of fields once left out who asked for a change (#701). When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
-  takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
-  for what it alone wants: an opened change, a comparison, the files of its map.
+- **Changes lends project facts** (#670, #701). The page reads the projects, their trees and the uncommitted work. A visit takes what is known in [one value](../../pkg/changes/facts.blood). It can [borrow more](../../pkg/changes/guest.blood) as results come in. Reading them for the visit marks nothing as seen.
+- **Every question has a return address** (#811). The page and two successive visits can each ask question 1 about the same commit. The list of callers in other projects can change between those questions.
+  - [The worker](../../app/behind.blood) returns files, search results, callers and comparisons to the view that asked. [The window](../../app/shown.blood) checks the visit number and the area checks its own question. Back ends the visit, even if a worker finishes later.
+  - The page checks the branches for both. A visit that borrows a pending batch of commit sizes gets its reply too. A visit measuring its own batch waits for that one. Measurements from `ws changes` add to the page's cache and finish neither batch.
+  - A search for callers checks between projects whether its view still needs it. The page and visit can stop independently. [Tests](../../app/change_reply_tests.blood) return the same two questions in reverse order.
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
   somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
   shown would change the map below.
