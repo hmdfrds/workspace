@@ -40,46 +40,24 @@ test "a question about several projects takes no room from one about a single on
     assert begun.len() == 4 && s.waiting.len() == 1 && s.waiting[0].subject().place == SEVERAL
 }
 
-/// What the workers can take now. They would wait at the end; this does not.
-priv fn taken_now(t: Turns) -> u64 {
-    let n = 0u64
-    while t.ready.try_recv() is .Ok(_) { n += 1 }
-    n
-}
-
-test "after the window is closed only what is owed is done, one after the other, and then the workers can go" {
-    let t = Turns.new(Limits { each: 1, most: 4 })
-    for _ in 0..2 { t.give(last_word()) }
-    for _ in 0..2 { t.give(about("shop")) }
-    assert taken_now(t) == 2
-    t.close()
-    t.give(about("ui"))
-    // The second of what is owed still waits for the first.
-    assert taken_now(t) == 0 && !std.sync.Channel.is_closed(t.ready)
-    t.over(about("shop").subject())
-    assert !std.sync.Channel.is_closed(t.ready)
-    t.over(last_word().subject())
-    assert taken_now(t) == 1 && std.sync.Channel.is_closed(t.ready)
-    t.release()
-}
-
-/// A folder in which every look waits until the gate is open.
-priv layer Silent(gate: std.sync.Channel<bool>): std.sys.Fs needs { std.sys.Fs } {
+/// Folders in which every look waits until their gate is open. `held` hears of each that waits at the second one.
+priv layer Silent(gate: std.sync.Channel<bool>, last: std.sync.Channel<bool>, held: std.sync.Channel<bool>): std.sys.Fs needs { std.sys.Fs } {
     fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
         if path.contains("/hangs") { hang(gate) }
+        if path.contains("/later") { let _ = held.try_send(true); hang(last) }
         std.sys.Fs.stat(path)?
     }
     ..
 }
 
-/// The last five letters of each folder that is told of, at most so many.
-priv fn told_now(told: std.sync.Channel<Msg>, most: u64) -> str {
-    let all = ""
-    for _ in 0..most { match told.recv_timeout(20_000_000_000) { .Ok(.Settings(.Checked { asked, .. })) => all.push(asked[asked.len - 5..asked.len]), _ => break } }
-    all
+/// The last five letters of each folder that is told of, and "words" for the history; at most so many.
+priv fn told_now(told: std.sync.Channel<Msg>, most: u64, wait: u64 = 20_000_000_000) -> str {
+    let all: Vec<str> = []
+    for _ in 0..most { match told.recv_timeout(wait) { .Ok(.Settings(.Checked { asked, .. })) => all.push(asked[asked.len - 5..asked.len].clone()), .Ok(.History(_)) => all.push("words"), _ => break } }
+    std.text.join(all, " ")
 }
 
-test "while one project does not answer, the workers tell of all others, and of it as soon as it does (#751)" {
+test "a project that does not answer holds up no other one, and at the end nothing that is owed (#751)" {
     provide { std.sys.Host, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
@@ -91,8 +69,11 @@ test "while one project does not answer, the workers tell of all others, and of 
         let stop = std.sync.Channel.new<bool>(0)
         let gone = std.sync.Channel.new<bool>(0)
         let gate = std.sync.Channel.new<bool>(0)
-        let (others, itself) = ("", "")
-        provide { Silent(gate) } {
+        let last = std.sync.Channel.new<bool>(0)
+        let held = std.sync.Channel.new<bool>(0)
+        let (others, itself, owed, rest) = ("", "", "", "")
+        let waiting = 0u64
+        provide { Silent(gate, last, held) } {
             scope {
                 let all = fork { crew(queues, around, tell, stop, gone) }
                 for _ in 0..3 { queues.give(about("${folder}/hangs")) }
@@ -101,17 +82,51 @@ test "while one project does not answer, the workers tell of all others, and of 
                 others = told_now(told, 9)
                 std.sync.Channel.close(gate)
                 itself = told_now(told, 3)
+                // All the room of Windows is taken by what hangs, so these words and the last question wait when the window is closed.
+                for ix in 0..4 { queues.give(about("${folder}/later${ix}")) }
+                for _ in 0..4 { if held.recv_timeout(20_000_000_000) is .Ok(_) { waiting += 1 } }
+                for _ in 0..2 { queues.give(last_word()) }
+                queues.give(about("${folder}/never"))
                 std.sync.Channel.close(stop)
+                owed = told_now(told, 2)
+                std.sync.Channel.close(last)
                 std.tasks.Task.join_ok(move all)
+                rest = told_now(told, 9, 0)
             }
         }
         std.sync.Channel.release(move stop)
         std.sync.Channel.release(move gone)
         std.sync.Channel.release(move gate)
+        std.sync.Channel.release(move last)
+        std.sync.Channel.release(move held)
         std.sync.Sink.release(move tell)
         Queues.release(move queues)
         std.sync.Channel.release(move told)
-        assert others.len == 45 && !others.contains("hangs")
-        std.test.assert_eq_str("afterwards", itself, "hangshangshangs")
+        assert others.len == 9 * 5 + 8 && !others.contains("hangs")
+        std.test.assert_eq_str("as soon as it does", itself, "hangs hangs hangs")
+        assert waiting == 4
+        std.test.assert_eq_str("the window is closed", owed, "words words")
+        assert rest.len == 4 * 5 + 3 && !rest.contains("never")
+    }
+}
+
+test "what was asked just before the window closed is left, and what is owed is done" {
+    provide { std.sys.Host, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let words = std.sync.Channel.new<Word>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let _ = words.try_send(.Given(about("nowhere")))
+        let _ = words.try_send(.Given(last_word()))
+        std.sync.Channel.close(words)
+        scope {
+            std.tasks.scope_token().cancel()
+            keep_turns(words, Limits { each: 1, most: 4 }, around, tell)
+        }
+        let all = told_now(told, 2, 0)
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.sync.Channel.release(move words)
+        std.test.assert_eq_str("told", all, "words")
     }
 }

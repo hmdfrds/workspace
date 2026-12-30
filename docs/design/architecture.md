@@ -252,13 +252,14 @@ stateDiagram-v2
 flowchart LR
   G[a question] --> W{"room for its project<br/>and at its place?"}
   W -->|no| W2[waits] -->|one of them is over| W
-  W -->|yes| R[ready] --> D[a worker asks git]
+  W -->|yes| D[a task of its own asks git] --> O[over]
 ```
 
 - **A place** is Windows, or one Linux. When a whole Linux hangs, the others go on. A question about several projects has a place of its own, for it can hang on any of them: when they stood among the others, one silent project kept the pages waiting 10.1 s in place of 3.0. The council gave them a third line; a place does the same without one.
 - **Two quick questions at once for a project, and one search.** With one, a click on a change would wait behind a long story of the same project.
 - **Four at once for a place.** [`repo` of Google](https://gerrit.googlesource.com/git-repo/) asks up to eight repositories at once, the git of VS Code five.
-- Refused by the [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): rounds over all projects (each waits for the slowest one), an `sh` that stays open in the Linux (joined questions are as quick), and a list of silent projects (one that hangs has its own workers and no more).
+- Refused by the [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): rounds over all projects (each waits for the slowest one), an `sh` that stays open in the Linux (joined questions are as quick), and a list of silent projects (one that hangs has its own tasks and no more).
+- **One task keeps the line, and starts another when there is something to ask.** The first try had 24 workers that stood ready for the worst case. A window at rest took 163 MB in place of 135, and `app/quiet.ps1` refused it. Threads that have nothing to do for 5 s go back to Windows (Blood 0.0.25, `CARRIER_IDLE_NS`).
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 

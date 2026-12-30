@@ -1,10 +1,12 @@
 /// Whose turn it is among the questions to git (#751). They wait here until their project has room, so one that hangs, or a large one, holds up its own
 /// questions and no others:
 ///
-///     waits ──room for its project and at its place──▶ ready ──a worker is free──▶ worked on ──▶ gone, and the next one has room
+///     waits ──room for its project and at its place──▶ worked on, by a task of its own ──▶ over, and the next one has room
 ///
-/// A place is Windows, or one Linux: when a whole Linux hangs, the others go on. That many run at once, and one repository is asked for one thing after the
-/// other, is how others do it who look at many (`repo status` of Google: `DEFAULT_LOCAL_JOBS`, at most 8; VS Code's git: `_initialStatusLimiter`, 5).
+/// One task keeps the line and starts the others when they are needed. Workers that stood ready for the worst case took 28 MB of a window at rest
+/// (#766, app/quiet.ps1: 163 MB with 24 of them, 135 before).
+///
+/// A place is Windows, or one Linux: when a whole Linux hangs, the others go on. That many run at once, and one repository is asked for one thing after the other, is how others do it who look at many (`repo status` of Google: `DEFAULT_LOCAL_JOBS`, at most 8; VS Code's git: `_initialStatusLimiter`, 5).
 /// Council of 30 December 2026: workspace-evidence, docs/design/rounds/many-projects. Tests: turns_tests.blood.
 namespace workspace
 
@@ -14,10 +16,14 @@ struct Subject { place: str, project: str }
 priv const SEVERAL: str = "*"
 
 /// `each`: so many run at once for one project, and `most` for one place [choice: 4 as the council took it, #751].
+@derive(Copy)
 struct Limits { each: u64, most: u64 }
 
-/// `running`: one for each piece that is ready or worked on.
-struct Standing { limits: Limits, waiting: Vec<Job> = [], running: Vec<Subject> = [], closing: bool = false }
+/// `running`: one for each piece that is worked on.
+struct Standing { limits: Limits, waiting: Vec<Job> = [], running: Vec<Subject> = [] }
+
+/// What the one that keeps the line hears.
+pub enum Word { Given(Job), Over(Subject) }
 
 fn Job.subject(j: Job) -> Subject {
     let path = match j {
@@ -54,34 +60,32 @@ fn Standing.over(mut s: Standing, of: Subject) {
     if s.running.find_index(|r| r.project == of.project && r.place == of.place) is .Some(ix) { let _ = s.running.remove(ix) ?? return }
 }
 
-/// The line itself. `ready` is what the workers take from. So many `workers` that those of two places can hang and the third place goes on.
-pub struct Turns { workers: u64, priv standing: std.sync.Shared<std.sync.Mutex<Standing>>, priv ready: std.sync.Channel<Job> }
-
-fn Turns.new(move limits: Limits) -> Turns { Turns { workers: 3 * limits.most, standing: std.sync.Shared.new_mutex<Standing>(Standing { limits }), ready: std.sync.Channel.new<Job>(0) } }
-
-/// Hands on what has room now. Under the same lock as the change before it: between them somebody could close the line, and a last word would be lost.
-priv fn Turns.go_on(t: Turns, mut s: Standing) {
-    for job in move s.due() { let _ = t.ready.try_send(move job) }
-    if s.closing && s.waiting.len() == 0 { std.sync.Channel.close(t.ready) }
-}
-
-fn Turns.give(t: Turns, move job: Job) {
-    let new: Vec<Job> = [move job]
-    std.sync.Shared.with_mutex<Standing, ()>(t.standing, |mut s: Standing| -> () {
-        if !s.closing { for j in move std.mem.replace(mut new, []) { s.waiting.push(move j) } }
-        t.go_on(mut s)
-    })
-}
-
-fn Turns.over(t: Turns, of: Subject) { std.sync.Shared.with_mutex<Standing, ()>(t.standing, |mut s: Standing| -> () { s.over(of); t.go_on(mut s) }) }
-
-/// Nothing more is taken. What nobody will see goes, and the workers end when they have done the rest.
-fn Turns.close(t: Turns) {
-    std.sync.Shared.with_mutex<Standing, ()>(t.standing, |mut s: Standing| -> () { s.closing = true; s.waiting.retain(|j| j.is_owed()); t.go_on(mut s) })
-}
-
-fn Turns.release(move t: Turns) {
-    let Turns { standing, ready, .. } = move t
-    std.sync.Shared.release_mutex<Standing>(move standing)
+/// Keeps the line until it is closed: hears what is asked and what is over, and starts a task for whatever has room now. Nobody else touches `Standing`, so
+/// it needs no lock.
+fn keep_turns(words: std.sync.Channel<Word>, limits: Limits, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
+    let s = Standing { limits }
+    // A task cannot be given what somebody owns, so it takes it from here: as many tasks as pieces.
+    let ready = std.sync.Channel.new<Job>(0)
+    scope {
+        let begun: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        loop {
+            let word = try { words.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+            match move word { .Given(job) => s.waiting.push(move job), .Over(of) => s.over(of) }
+            // Every task has to be joined once. When nothing runs any more, none of them is waited for.
+            if s.running.len() == 0 { for one in move begun { std.tasks.Task.join_ok(move one) }; begun = [] }
+            for job in move s.due() { let _ = ready.try_send(move job); begun.push_linear(fork { take_turn(ready, words, around, tell) }) }
+        }
+        // The window is closed. What is owed and still had no room is done here, whatever hangs; the rest nobody will see.
+        for job in move std.mem.replace(mut s.waiting, []) { if job.is_owed() { do_job(move job, around, tell) } }
+        for one in move begun { std.tasks.Task.join_ok(move one) }
+    }
     std.sync.Channel.release(move ready)
+}
+
+/// One turn. To be over is its last word, and in a closed line nobody needs it.
+priv fn take_turn(ready: std.sync.Channel<Job>, words: std.sync.Channel<Word>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell } {
+    let .Ok(job) = move ready.try_recv() else { return }
+    let of = job.subject()
+    if !std.tasks.scope_cancelled() || job.is_owed() { do_job(move job, around, tell); around.wake() }
+    let _ = words.try_send(.Over(move of))
 }
