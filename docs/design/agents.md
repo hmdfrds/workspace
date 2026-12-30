@@ -19,7 +19,7 @@ The field and its subject live in `draft.json`. Clearing the field saves an empt
 
 If `draft.json` cannot be read or replaced, [Chat](../../pkg/chat/recovery.blood) keeps the latest safe edit in `draft-recovery.json` when it can. This includes clearing the field. Both files leave out open and half-typed passwords.
 
-- Words begun before the first read go below the earlier words. A different subject or a retry stays separate.
+- Words begun before the first read go below the earlier words. A different subject or a retry stays separate, even if the words are identical. During password entry Chat keeps the last safe field with its retry ID. A receipt retires that retry without disturbing newer typing.
 - After a good read, the edit replaces that version. If another program changed it, Workspace keeps that program’s copy beside it and names the file.
 - Chat saves the resolved draft in the recovery file before replacing `draft.json`. A restart between the two writes cannot append the same words twice. Once the draft is saved, Chat removes the recovery file. Nothing is sent.
 - If neither file can be written, copy the words before closing the window. A warning appears when the save fails while the window is open.
