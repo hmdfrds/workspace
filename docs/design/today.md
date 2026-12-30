@@ -60,13 +60,15 @@ Only an explicit number in a finished answer to the current assignment can suppl
 
 A reply clears the reason when the host confirms its ID in the same chat and store. Until then the earlier answer stays available. A copy drawn when you press Enter cannot confirm delivery. A [reply awaiting confirmation](agents.md) can arrive after a restart.
 
-Only an addressed reply carries a line number. If the last paragraph of a plain message looks like `(line 1)`, Workspace preserves the paragraph and adds `(plain chat)` for the host. The window hides this extra line ([lines.blood](../../pkg/talk/lines.blood)).
+Give and Reply carry a line number. If the last paragraph of a plain message looks like `(line 1)`, Workspace preserves the paragraph and adds `(plain chat)` for the host. The window hides this extra line ([lines.blood](../../pkg/talk/lines.blood)).
+
+**Reply** gets its own ID and keeps the first message ID as its address. If another task uses the same number, [its helpers and answers](../../pkg/sent/hear_tests.blood) stay off the first line. A [saved reply](../../pkg/sent/replies.blood) to a missing line stays in the field, even if the same number and title appear again.
 
 ### Coming back after three days
 
 [The chat](agents.md#coming-back-after-three-days) tells Today which message or helper it stopped. The line gets a dot and says **stopped**. The same line appears in **Waiting for you**. It keeps that word when other lines get busy or the chat falls quiet. A partial reply cannot become the answer by waiting.
 
-Only the latest message on a line and its current helpers count. A question still takes precedence. While [the chat](agents.md#pause-go-on-and-stop) lists that message as stopped, an answer to another task cannot finish this line by mentioning its number. **Reply** gets its own ID and keeps the first one as its address. A [saved reply](../../pkg/sent/replies.blood) to a missing line stays in the field, even if the same number and title appear again. See [the two tasks together](../../app/tasks_live_tests.blood).
+Only the latest message on a line and its current helpers count. A question still takes precedence. While [the chat](agents.md#pause-go-on-and-stop) lists that message as stopped, an answer to another task cannot finish this line by mentioning its number. See [the two tasks together](../../app/tasks_live_tests.blood).
 
 ### One quiet line
 
