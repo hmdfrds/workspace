@@ -78,4 +78,4 @@ What it is not: **a wall.** A script that you allowed can do everything that you
 
 `pkg/markdown/live.blood` reads the block and the button, `pkg/editor/live.blood` draws them, `app/live.blood` answers. Tests: `live_tests.blood` beside the first two, `app/live_block_tests.blood` and `app/made_tests.blood`.
 
-Scripts: `pkg/script` reads and runs them and knows no window, `app/scripts.blood` has the permission, the buttons and the worker. Tests: `script_tests.blood`, `run_tests.blood`, `live_tests.blood` (the real engine, only on a computer that has opencode) `app/scripts_tests.blood` and `app/allowed_tests.blood`.
+Scripts: `pkg/script` reads and runs them and knows no window, `app/scripts.blood` has the permission, the buttons and the worker. Tests: `script_tests.blood`, `run_tests.blood`, `live_tests.blood` (the real engine, only on a computer that has opencode), `app/scripts_tests.blood` and `app/allowed_tests.blood`.
