@@ -243,6 +243,8 @@ stateDiagram-v2
 
 ## Many projects
 
+**A quick question never waits behind a long search** (#751, `app/behind.blood`, `Job.queue`). What a click wants takes git some milliseconds; a search through all the code of a project takes up to some seconds, and the Map wants one for each. So the two stand in different lines, each with two workers ("Bulkhead pattern", learn.microsoft.com/azure/architecture/patterns/bulkhead).
+
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 
 ```mermaid
