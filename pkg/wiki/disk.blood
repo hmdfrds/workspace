@@ -1,5 +1,5 @@
 /// The wiki on the disk. A page is a Markdown file anywhere in `Wiki`. Order and nesting are in `Wiki/SUMMARY.md`
-/// (order.blood) and nowhere else: every change reads that file, changes it and writes it, so two quick changes, or one by another program in
+/// (order.blood) and nowhere else: every change (due.blood) reads that file, changes it and writes it, so two quick changes, or one by another program in
 /// between, never undo each other. Deleted pages lie in `Wiki/Deleted`.
 ///
 /// Title, link text, file name: the title of a page is its first heading. Its file is named after the first title and
@@ -89,7 +89,7 @@ pub fn State.take_page(mut s: State, path: str, raw: Option<str>) {
         .None => s.put(p)
     }
     s.turn += 1
-    s.order = Order.whole(s.order.text(), s.pages)
+    s.arrange()
     if s.written() is .Some(ix) { s.page.now(s.pages[ix].text.clone()) }
 }
 
@@ -166,7 +166,7 @@ pub enum Want {
     Board { path: str, known: str, text: str }
 }
 
-/// The page that was deleted last: its name in `Deleted`, and SUMMARY.md before and after.
+/// The page that was deleted last: its name in `Deleted`, and SUMMARY.md before and after, once the line went (due.blood).
 pub struct Dropped { path: str, bin: str, before: str, after: str }
 
 /// Does what was asked for in `State.wants`. True when there was something.
@@ -179,9 +179,10 @@ pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
 priv fn State.do_want(mut s: State, want: Want) needs { std.sys.Fs } {
     let dir = "${s.folder}/Wiki"
     match want {
-        .Keep { path } => if !s.halfway(path) { s.keep(path) }
+        .Keep { path } => if !s.halfway(path) { s.keep(path); s.settle() }
         .Move { id, step } => {
-            let _ = s.reorder() { _, mut o => let _ = o.carry(id, step) }
+            s.owe(.Carry { id: id.clone(), step: step.clone() })
+            s.settle()
             s.reveal(s.open.clone())
         }
         .New { under, title } => {
@@ -198,7 +199,8 @@ priv fn State.do_want(mut s: State, want: Want) needs { std.sys.Fs } {
             s.adding = false
             s.draft = ""
             let step = if under == "" { Step.End } else { Step.Into { id: under.clone() } }
-            let _ = s.reorder() { _, mut o => let _ = o.carry(path, step) }
+            s.owe(.Carry { id: path.clone(), step })
+            s.settle()
             s.show(path)
             let end = s.page.page.text.len
             s.page.page.put(end, end)
@@ -217,8 +219,9 @@ priv fn State.do_want(mut s: State, want: Want) needs { std.sys.Fs } {
                 let _ = s.pages.remove(at) ?? Page { path: "" }
             }
             let next = s.beside(id)
-            let (before, after) = s.reorder() { _, mut o => let _ = o.take(id) }
-            s.dropped = .Some(Dropped { path, bin, before, after })
+            s.dropped = .Some(Dropped { path, bin, before: "", after: "" })
+            s.owe(.Take { id: id.clone() })
+            s.settle()
             s.show(next)
         }
         .Bring { path, text } => {
@@ -230,12 +233,15 @@ priv fn State.do_want(mut s: State, want: Want) needs { std.sys.Fs } {
                 s.put(Page.of(free, files.held("${dir}/${free}")?))
             } catch { std.sys.IoError { path, .. } => { s.said.trouble = "This page could not come back: ${path}"; return } }
             // Where SUMMARY.md still names it, there it stands again; else at the end.
-            let _ = s.reorder() { _, mut _o => {} }
+            s.owe(.Stand)
+            s.settle()
             if s.dropped is .Some(d) && d.path == path { s.dropped = .None }
             s.show(free)
             if free != path { s.said.note = "There is another page ${path} now, so this one came back as ${free}." }
         }
         .Return => {
+            // Its line may be gone although that was called refused, and then its place is known now.
+            s.settle()
             let .Some(d) = s.dropped.clone() else { return }
             if d.bin != "" {
                 try {
@@ -245,14 +251,13 @@ priv fn State.do_want(mut s: State, want: Want) needs { std.sys.Fs } {
                 } catch { std.sys.IoError { path, .. } => { s.said.trouble = "This page could not come back: ${path}"; return } }
             }
             s.dropped = .None
-            let was = Order.whole(d.before, s.pages)
-            let (now, _) = s.reorder() { now, mut o => if now == d.after { o = was.clone() } }
-            if now != d.after { s.said.note = "SUMMARY.md was changed in the meantime, so the place of this page is not known any more." }
+            if !s.spare() { s.owe(.Back { before: d.before.clone(), after: d.after.clone() }) }
+            s.settle()
             s.show(d.path)
         }
         .Board { path, known, text } => {
             try { s.save("${dir}/${path}", known, text)? } catch { std.sys.IoError { path, .. } => { s.said.trouble = "This board could not be put back: ${path}"; return } }
-            s.said.trouble = s.stuck.say()
+            s.said.trouble = s.unsaved()
             s.turn += 1
             s.boards.insert(path.clone(), text.clone())
             s.join_boards()
@@ -260,38 +265,13 @@ priv fn State.do_want(mut s: State, want: Want) needs { std.sys.Fs } {
     }
 }
 
-/// Changes the order as it is on the disk at this moment, and writes it when that made a difference. Gives back what
-/// SUMMARY.md held before and holds now.
-priv fn State.reorder(mut s: State, change: (str, mut Order) -> ()) -> (str, str) needs { std.sys.Fs } {
-    s.turn += 1
-    // A new page is shown even when the order cannot be read.
-    s.order = Order.whole(s.order.text(), s.pages)
-    let path = "${s.folder}/Wiki/SUMMARY.md"
-    let was = try { read_order(s.folder)? } catch {
-        std.sys.IoError { path, .. } => { s.said.trouble = "The order of the pages could not be read: ${path}"; return ("", "") }
-        std.Malformed { .. } => { s.said.trouble = ODD_ORDER; return ("", "") }
-    }
-    let o = Order.whole(was, s.pages)
-    change(was, mut o)
-    let text = o.text()
-    let trouble = try {
-        if text != was { std.sys.Fs.make_dir_all("${s.folder}/Wiki")?; s.save(path, was, text)? }
-        ""
-    } catch { std.sys.IoError { path, .. } => "The order of the pages could not be saved: ${path}" }
-    // The order is saved: a page that is not is still said (#370).
-    s.said.trouble = if trouble != "" { trouble.clone() } else { s.stuck.say() }
-    let now = if trouble == "" { text } else { was.clone() }
-    s.order = Order.whole(now, s.pages)
-    (was, now)
-}
-
-/// Saves one page, and its title in SUMMARY.md when that was changed here.
+/// Saves one page. Its title is due in SUMMARY.md when that was changed here (`State.settle`).
 priv fn State.keep(mut s: State, path: str) needs { std.sys.Fs } {
     let .Some(ix) = s.page_at(path) else { return }
     if !s.pages[ix].unsaved { return }
     let p = s.pages[ix].clone()
     let saved = s.stuck.keep(s.folder, "Wiki/${path}", p.known, p.text, "This page", mut s.acts)
-    s.said.trouble = s.stuck.say()
+    s.said.trouble = s.unsaved()
     let now = saved ?? return
     if now.aside != "" { s.said.note = files.aside_note(now.aside) }
     if now.again { s.said.note = "Another program removed or moved ${path}. It was written again with your text." }
@@ -304,19 +284,20 @@ priv fn State.keep(mut s: State, path: str) needs { std.sys.Fs } {
         if s.written() == .Some(ix) { s.page.now(now.text.clone()) }
     }
     if p.title == "" || p.title == markdown.title_of(p.known) { return }
-    let _ = s.reorder() { _, mut o => for at in 0..o.lines.len() { if o.lines[at].page && o.lines[at].path == path { o.lines[at].words = words_of(p.title) } } }
+    s.owe(.Name { path: path.clone(), title: p.title.clone() })
 }
 
 pub fn State.keep_all(mut s: State) needs { std.sys.Fs } {
     s.stuck.clear(s.folder)
     for path in [p.path.clone() for p in s.pages if p.unsaved] { if !s.halfway(path) { s.keep(path) } }
+    s.settle()
 }
 
 /// Somebody is typing a password into this page at the moment (`editor.State.halfway`).
 priv fn State.halfway(s: State, path: str) -> bool { s.written() is .Some(ix) && s.pages[ix].path == path && s.page.halfway() }
 
 /// Writes a file, and tells when another program had changed it.
-priv fn State.save(mut s: State, path: str, known: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn State.save(mut s: State, path: str, known: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let aside = files.write(path, known, text, mut s.acts)?
     if aside != "" { s.said.note = files.aside_note(aside) }
 }

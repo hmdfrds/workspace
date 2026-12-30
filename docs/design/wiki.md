@@ -302,7 +302,7 @@ stateDiagram-v2
 
 ![Coloured notes](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/wiki-coloured-notes.png?raw=true)
 
-**Order.** `Wiki/SUMMARY.md` (`pkg/wiki/order.blood`). The AI puts a page where it belongs, you drag it elsewhere. The program sorts nothing.
+**Order.** `Wiki/SUMMARY.md` (`pkg/wiki/order.blood`). The AI puts a page where it belongs, you drag it elsewhere. The program sorts nothing. When that file refuses for a moment, the tree shows what you did all the same, a red line says that it is not saved, and it is tried again with every look (`pkg/wiki/due.blood`, #851).
 
 | | |
 |---|---|
