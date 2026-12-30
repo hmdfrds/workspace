@@ -262,6 +262,17 @@ flowchart LR
 - Refused by the [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): rounds over all projects (each waits for the slowest one), an `sh` that stays open in the Linux (joined questions are as quick), and a list of silent projects (one that hangs has its own tasks and no more).
 - **One task keeps the line, and starts another when there is something to ask.** The first try had 24 workers that stood ready for the worst case. A window at rest took 163 MB in place of 135, and `app/quiet.ps1` refused it. Threads that have nothing to do for 5 s go back to Windows (Blood 0.0.25, `CARRIER_IDLE_NS`).
 
+**What does not wait for each other travels together** (#751, `git.ask_all`). Before, each search of a project waited for the one before it.
+
+```mermaid
+flowchart LR
+  F[the files of the project] --> S["all searches for the kinds<br/>of code that it has, two side by side"] --> W[the files that count, whole] --> A["Java only: the types above them,<br/>one level after the other"]
+```
+
+- **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
+- **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
+- **Two side by side**, for a search has threads of its own ([council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): on Windows 7.5 s with two and 9.1 to 9.3 s with four).
+
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 
 ```mermaid
