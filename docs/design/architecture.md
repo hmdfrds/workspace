@@ -256,10 +256,9 @@ stateDiagram-v2
   known --> searched: somebody comes, and the stamp is blind
 ```
 
-- **The stamp** (`pkg/map/ground.blood`): the commit, the names of all files, and for each changed file when it was written and how long it is.
-- **Blind** is a stamp that cannot say everything: more than 200 changed files, or a project whose settings start a program to compare files.
+- **The stamp** (`pkg/map/ground.blood`): the commit, the names of all files, and for each changed file when it was written and how long it is, or that it is gone. A file that git was told not to compare (`git update-index --assume-unchanged`, `--skip-worktree`) counts like a changed one, for `git status` never names it.
+- **Blind** is a stamp that cannot say everything: more than 200 such files, or a project whose settings start a program to compare files.
 - **An answer for an older stamp is dropped.** What was found before stays while a search runs, and also when it fails.
-- Not seen: a file that somebody told git to take for unchanged (`git update-index --assume-unchanged`). Git says so to every other page too.
 
 ## When files do not answer
 

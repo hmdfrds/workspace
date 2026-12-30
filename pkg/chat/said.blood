@@ -33,6 +33,7 @@ priv fn State.links_in(s: State, limit: u64, links: |str, markdown.Fence| -> Vec
     let all: Vec<str> = []
     for back in 1..s.talk.said.len() + 1 {
         let x = s.talk.said[s.talk.said.len() - back]
+        if s.closed_report(x) { continue }
         let fence = s.talk.examples.before(x.id)
         for ix in 0..x.bits.len() {
             let .Words { text } = x.bits[ix] else { continue }
@@ -86,7 +87,7 @@ priv fn readable(text: str, who: talk.Who = .Ai, start: markdown.Fence = markdow
 
 /// One piece of the conversation as it stands on the screen: rows of text, one line about steps, or the line of the page that the text below is
 /// about. `color`: for words that are not said by the AI or the person.
-struct Part { key: Key, text: str, sheet: editor.Sheet, color: Option<ui.Color> = .None, steps: str = "", about: str = "" }
+struct Part { key: Key, text: str, sheet: editor.Sheet, color: Option<ui.Color> = .None, steps: Option<Steps> = .None, about: str = "" }
 
 /// What an answer says, cut where it begins with the number of a line, and the words of that line before each piece. A number that nobody knows
 /// stays where it is: "404: not found".
@@ -108,15 +109,15 @@ priv fn without_number(label: str, lines: std.Map<u64, str>) -> str {
     if numbers.len() > 0 && numbers.all(|n| lines.contains(n)) { rest } else { label.clone() }
 }
 
-struct Turn { id: str, wide: f32, mine: bool, name: str, parts: Vec<Part>, copy: bool, high: f32, card: Option<talk.Changed> = .None, found: Option<talk.Found> = .None, pages: Vec<talk.Paged> = [], all: bool = true }
+struct Turn { id: str, wide: f32, mine: bool, parts: Vec<Part>, copy: bool, high: f32, report: Option<Report> = .None, card: Option<talk.Changed> = .None, found: Option<talk.Found> = .None, pages: Vec<talk.Paged> = [], all: bool = true }
 
 /// The height of what stands above its pieces.
-fn Turn.head(b: Turn) -> f32 { (if b.mine { 8.0 } else { 0.0 }) + (if b.name != "" { STEP_ROW } else { 0.0 }) }
+fn Turn.head(b: Turn) -> f32 { (if b.mine { 8.0 } else { 0.0 }) + (if b.report is .Some(_) { STEP_ROW } else { 0.0 }) }
 fn Turn.is_own(b: Turn) -> bool { b.card is .Some(_) || b.found is .Some(_) || b.pages.len() > 0 }
 
 /// `again`: the last one, for which opencode waits: in the place of the red line that only says why it waits.
 fn Turn.of(mut v: ui.View<Msg>, said: talk.Said, start: markdown.Fence, again: str, unfolded: bool, lines: std.Map<u64, str>, room: f32, album: editor.Album) -> Turn needs { look.Theme } {
-    let b = Turn { id: said.id.clone(), wide: room, mine: said.who == talk.Who.Me, name: "", parts: [], copy: said.who == talk.Who.Ai && !said.open, high: 0.0 }
+    let b = Turn { id: said.id.clone(), wide: room, mine: said.who == talk.Who.Me, parts: [], copy: said.who == talk.Who.Ai && !said.open, high: 0.0 }
     if said.found is .Some(f) { b.found = .Some(f.clone()); b.high = found_high(f); return b }
     if said.changed is .Some(whole) {
         let c = whole.rest()
@@ -130,7 +131,12 @@ fn Turn.of(mut v: ui.View<Msg>, said: talk.Said, start: markdown.Fence, again: s
         b.high = STEP_ROW * (if b.all { b.pages.len() } else { PAGES + 1 }).to_f32()
         return b
     }
-    if said.who is .Helper { name, .. } { b.name = without_number(name, lines); b.high += STEP_ROW }
+    if said.who is .Helper { name, left, .. } {
+        let r = report_of(said, name, left, lines, unfolded)
+        b.report = .Some(r)
+        b.high = b.head()
+        if !unfolded { return b }
+    }
     let color: Option<ui.Color> = if said.who == talk.Who.Note { .Some(look.quiet()) } else { .None }
     let wide = if b.mine { room - 24.0 } else { room }
     if b.mine { b.high += 16.0 }
@@ -142,7 +148,7 @@ fn Turn.of(mut v: ui.View<Msg>, said: talk.Said, start: markdown.Fence, again: s
         match said.bits[ix] {
             .Words { text } => {
                 // What was done before these words stands above them, in one line.
-                b.add_steps(mut v, ix, steps, failed, unfolded, album)
+                b.add_steps(mut v, said, ix, steps, failed, unfolded, album)
                 steps = []; failed = 0
                 if b.mine {
                     let (words, number) = talk.line_of(text)
@@ -167,7 +173,7 @@ fn Turn.of(mut v: ui.View<Msg>, said: talk.Said, start: markdown.Fence, again: s
             }
         }
     }
-    b.add_steps(mut v, said.bits.len(), steps, failed, unfolded, album)
+    b.add_steps(mut v, said, said.bits.len(), steps, failed, unfolded, album)
     if again != "" { b.add_text(mut v, Key { bit: said.bits.len(), piece: 0 }, again, .Some(look.quiet()), wide, album) }
     else if said.trouble != "" { b.add_text(mut v, Key { bit: said.bits.len(), piece: 0 }, said.trouble.clone(), .Some(look.red()), wide, album) }
     b
@@ -182,14 +188,48 @@ priv fn Turn.add_text(mut b: Turn, mut v: ui.View<Msg>, key: Key, text: str, col
 
 priv fn Turn.add_row(mut b: Turn, move part: Part) { b.high += part.sheet.high; b.parts.push(move part) }
 
+priv struct Steps { first: u64, line: str, open: bool }
+
+priv fn step_font() -> ui.Font { ui.Font.sized(look.SMALL, ui.FACE_REGULAR) }
+
+/// The provider's phase belongs to the words, and even commentary can be
+/// a question. The row may carry all those words or leave them in place.
+/// Never replace a link, a password, a numbered reply or part of an example.
+priv fn Part.update(p: Part, mut v: ui.View<Msg>, said: talk.Said, first: u64, end: u64, count: str, wide: f32) -> Option<str> {
+    if first == 0 || p.key.bit + 1 != first || said.who != talk.Who.Ai || said.open || said.again is .Some(_) || said.trouble != "" { return .None }
+    let .Words { text, interim: true } = said.bits[first - 1] else { return .None }
+    if p.text != text.trim() || p.sheet.rows.len() != 1 || p.sheet.rows[0].kind != markdown.Kind.Plain { return .None }
+    // The editor cuts inline marks on demand. A word with hidden signs
+    // can look like one plain span but it covers only part of the source.
+    let pieces = p.sheet.pieces(p.text, 0)
+    if pieces.len() != 1 { return .None }
+    let span = pieces[0]
+    if span.from != 0 || span.to != p.text.len || span.look != markdown.Look.Plain || span.how != (markdown.How {}) { return .None }
+    if text.contains("||") || text.contains("?") || text.contains("？") || text.contains("؟") || talk.label_of(p.text).0.len() > 0 { return .None }
+    for i in first..end { if !(said.bits[i] is .Step { state: .Done, .. }) { return .None } }
+    let line = "${p.text} · ${count}"
+    if v.measure_text(line, step_font()) <= wide - ARROW { .Some(line) } else { .None }
+}
+
 /// "4 steps". What it does right now stands below the conversation (doing.blood). Unfolded, every step has its line. `end`: the bit behind the last one.
 /// The first one of them gives the key, for more can come.
-priv fn Turn.add_steps(mut b: Turn, mut v: ui.View<Msg>, end: u64, steps: Vec<str>, failed: u64, unfolded: bool, album: editor.Album) needs { look.Theme } {
+priv fn Turn.add_steps(mut b: Turn, mut v: ui.View<Msg>, said: talk.Said, end: u64, steps: Vec<str>, failed: u64, unfolded: bool, album: editor.Album) needs { look.Theme } {
     if steps.len() == 0 { return }
-    let key = Key { bit: end - steps.len(), piece: 0 }
+    let first = end - steps.len()
+    let key = Key { bit: first, piece: 0 }
     let count = if steps.len() == 1 { "1 step" } else { "${steps.len()} steps" }
     let line = if failed > 0 { "${count}, ${failed} failed" } else { count }
-    b.add_row(Part { key, text: "", sheet: editor.Sheet { rows: [], rulers: [], high: STEP_ROW }, steps: line })
+    if !unfolded && b.parts.len() > 0 {
+        let last = b.parts.len() - 1
+        if b.parts[last].update(mut v, said, first, end, line, b.wide) is .Some(short) {
+            // Keep the same place as the words when the width changes.
+            key = b.parts[last].key
+            line = short
+            b.high -= b.parts[last].sheet.high
+            b.parts.truncate(last)
+        }
+    }
+    b.add_row(Part { key, text: "", sheet: editor.Sheet { rows: [], rulers: [], high: STEP_ROW }, steps: .Some(Steps { first, line, open: unfolded }) })
     if unfolded { b.add_text(mut v, Key { piece: 1, ..key }, std.text.join(steps, "\n"), .Some(look.quiet()), b.wide, album) }
 }
 
@@ -248,12 +288,10 @@ priv fn Turn.draw(b: Turn, mut v: ui.View<Msg>, ix: u64, y: f32, tall: f32, albu
     v.col_at("one", ix, ui.Box { w: .Fixed(b.wide), h: .Fixed(b.high + GAP) }) { mut v =>
         v.col("b", ui.Box { h: .Fixed(b.high), style: v.style(box) }) { mut v =>
             let at = y + b.head()
-            if b.name != "" {
-                v.row("name", ui.Box { h: .Fixed(STEP_ROW), align: .Center }) { mut v => look.say(mut v, "t", "Report: ${b.name}", look.SMALL, ui.FACE_MEDIUM, look.quiet()) }
-            }
+            if b.report is .Some(r) { report_line(mut v, b.id, r, b.wide) }
             for p in 0..b.parts.len() {
                 let part = b.parts[p]
-                if part.steps != "" { steps_line(mut v, b.id, part.steps, p) } else if part.about != "" { about_line(mut v, part.about, p) } else { v.col_at("text", p, ui.Box { h: .Fixed(part.sheet.high) }) { mut v => words(mut v, part, at, tall, album) } }
+                if part.steps is .Some(steps) { steps_line(mut v, b.id, steps) } else if part.about != "" { about_line(mut v, part.about, p) } else { v.col_at("text", p, ui.Box { h: .Fixed(part.sheet.high) }) { mut v => words(mut v, part, at, tall, album) } }
                 at += part.sheet.high
             }
         }
@@ -369,10 +407,10 @@ priv fn about_line(mut v: ui.View<Msg>, words: str, p: u64) needs { look.Theme }
     v.row_at("about", p, ui.Box { h: .Fixed(STEP_ROW), align: .Center }) { mut v => look.brief(mut v, "t", words, ui.FACE_REGULAR, look.quiet()) }
 }
 
-priv fn steps_line(mut v: ui.View<Msg>, id: str, line: str, p: u64) needs { look.Theme } {
-    v.row_at("steps", p, ui.Box { h: .Fixed(STEP_ROW), align: .Center, gap: 6.0 }) { mut v =>
-        v.on_click(.Unfold { id: id.clone() })
-        look.icon(mut v, "i", "chevron.right", 10.0, look.quiet())
-        v.text_box("t", line, .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(look.SMALL, ui.FACE_REGULAR), color: .Some(look.quiet()), clip_children: true }))
+priv fn steps_line(mut v: ui.View<Msg>, id: str, steps: Steps) needs { look.Theme } {
+    let box = disclosure(mut v, true)
+    v.row_at("steps:${id}", steps.first, box) { mut v =>
+        arrow(mut v, id, steps.open, "steps", look.quiet())
+        v.text_box("t", steps.line, .Fill, .Fixed(18.0), v.style(ui.Style { font: step_font(), color: .Some(look.quiet()), clip_children: true }))
     }
 }
