@@ -141,6 +141,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    (`docs/blood-style.md`, "Visibility").
 6. **Files by concept**, about 100 to 500 lines. The file named like the package holds `State`, `Msg` and `on` and is the
    one to read first. No `utils`, no `common`.
+   `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.
    `look` has tests for its colours; the rest of it is drawn in the tests of every area.
    A package that reads text from outside (code, a message of git, a page, an answer of the AI) gives each of its readers to `odd_tests.blood`, which damages
