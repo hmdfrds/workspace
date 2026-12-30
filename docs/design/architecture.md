@@ -55,7 +55,8 @@ flowchart LR
   lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
 - **Open goes where the person is reading** (#791). Following a link can lead to another file or commit. [Open and quick notes ask the page for one address](../../app/pages.blood). It can name a page, a Map box or file, or a single commit with all its known digits. A heading stays with its own document.
   - If there is no single address, Open keeps the visit and says why. This includes a comparison or two projects with the same name. A note then has no link.
-  - During a lookup the visit stays on screen. Back ends that lookup. Its result cannot take over another destination. An independent click on the original page can still finish.
+  - The [destination](../../pkg/addresses/addresses.blood) also remembers the Git store. A name that now leads to another project cannot replace the one on screen. Only the address is written into a note.
+  - During a lookup the visit stays on screen. Back or another choice ends that lookup. An independent click on the original page can still finish.
   - A first edit can reach the ordinary page only after it opens. The [tests](../../app/open_visit_tests.blood) also cover a second click before Git answers.
 - **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
   has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
