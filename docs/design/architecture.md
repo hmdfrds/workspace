@@ -53,7 +53,11 @@ flowchart LR
 - **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
 - **It is complete.** What a page needs to be seen as it is (pictures, boards, proofs, git), each of the two windows asks and holds itself, through one function (`State.ask_workers`, `app/work.blood`). What is no page is there only once: the chat, the
   lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
-- Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
+- **Open goes where the person is reading** (#791). Following a link can lead to another file or commit. [Open and quick notes ask the page for one address](../../app/pages.blood). It can name a page, a Map box or file, or a single commit with all its known digits. A heading stays with its own document.
+  - If there is no single address, Open keeps the visit and says why. This includes a comparison or two projects with the same name. A note then has no link.
+  - The [destination](../../pkg/addresses/addresses.blood) also remembers the Git store. A name that now leads to another project cannot replace the one on screen. Only the address is written into a note.
+  - During a lookup the visit stays on screen. Back or another choice ends that lookup. An independent click on the original page can still finish.
+  - A first edit can reach the ordinary page only after it opens. The [tests](../../app/open_visit_tests.blood) also cover a second click before Git answers.
 - **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
   has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
 
@@ -90,6 +94,8 @@ stateDiagram-v2
   shown would change the map below.
 - **Each map gets its own replies** (#789). The window puts the page or a visit number on the job. A reply or timer for a visit goes only to that visit (`Receiver.wrap`, `Within`). Back ends it. Open asks again on the page.
   A commit's files are shared when the page asked for them. The visit already copied the record of that question. Each map traces its own missing notes. A move found by a visit changes only the copy on screen. The two maps still take turns under one limit for the project.
+- **Each visit has one identity** (#795). The window gives a visit its number before it follows the first link. The controls, Map reads, link lookups and timers use that number.
+  The page below and a second visit can both be waiting for their own first click. The result and its timeout go only to the view that asked. Back ends the visit. An outside call still gets one answer when a newer one replaces it.
 - **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for first, by git or on the disk, and the page stays until it is found; after half a second a line
   says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
