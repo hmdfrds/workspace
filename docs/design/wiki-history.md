@@ -32,6 +32,7 @@ While the next version loads, the last difference stays visible. The restore but
 A git store in the folder `History` of the workspace folder, without any folder of files: the words go in as bytes (`git fast-import`) and come out as bytes (`git cat-file`). So it can write nowhere but into this store, and nothing of the person's git (line ends, hooks, signature, attributes) can touch them. A worker does it.
 
 - **Not called `.git`, on purpose.** opencode looks above its folder for `.git` and `.hg` and takes what it finds as another project, named after its first commit (opencode 2.6.4, `packages/core/src/project.ts:57`, `:249`, `:377`). The one lasting chat must not come to stand in another project. What would really happen to the chat was not tried; this way the question does not arise.
+- **Made in one step.** `git init` does not wait for the disk: a power cut in the first moment leaves a `HEAD` that is missing or full of zeros, and git never takes such a folder again. So the store is made in `History.new`, put on the disk, and then renamed (`pkg/history/begin.blood`, #867).
 - **What is kept:** all `.md` and `.board` files, and the `.json` files of `Map`. Not `secrets.json`, `chat.json` or `settings.json`. Not the pictures: they are never changed, and what is deleted lies in `Deleted`.
 - **It never leaves the computer.** There is no server, and the program pushes nothing.
 - **Who made it:**
@@ -78,7 +79,7 @@ The scripts: [trials/wiki-history](https://github.com/hmdfrds/workspace-evidence
 
 ## States
 
-- **The store:** not there (it is made), ready, busy (another window was faster: `fast-import` refuses, and the next time everything is kept), broken, or the name `History` is taken by something else (said where the history is shown; writing pages goes on, and what waits is tried again every minute).
+- **The store:** not there (it is made), being made by another window (tried again a minute later), ready, busy (another window was faster: `fast-import` refuses, and the next time everything is kept), broken, or the name `History` is taken by something else (said where the history is shown; writing pages goes on, and what waits is tried again every minute).
 - **A page:** as kept, changed by you, changed by somebody else. Not allowed: from "changed by you" to "changed by somebody else" without keeping yours first.
 
 ## The tests that would break it
@@ -86,9 +87,10 @@ The scripts: [trials/wiki-history](https://github.com/hmdfrds/workspace-evidence
 1. You type, and before the minute is over the AI writes the same page: two entries, in this order, with the right names.
 2. The person's own git settings ask for a signature, a hook and other line ends: a version comes back with the same bytes all the same.
 3. The program is killed while it writes into `History`: the pages are whole, and the next start goes on.
-4. No git on the computer: pages are written as before, and "History" says why it is empty.
+4. The power goes while `History` is made for the first time: it is whole or not there, and the next try makes it (`begin_tests.blood`).
+5. No git on the computer: pages are written as before, and "History" says why it is empty.
 
-They are in `pkg/history/history_tests.blood`.
+The others are in `pkg/history/history_tests.blood`.
 
 For "Old versions": the AI writes a board that is not open while you type on a page. The old board comes back, your words stay, and the list shows three changes with the right names (`app/past_tests.blood`).
 

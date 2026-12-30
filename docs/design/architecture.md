@@ -284,7 +284,7 @@ The disk can also refuse a write, because it is full or another program holds th
 
 Refused: a journal for all files together, as a database has. The pages are plain files that other programs change too, so it could not promise more than this, and only one kind of click needs it.
 
-`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. `app/refused_tests.blood` lets the disk refuse everything from one write on and then work again. Not tried: the history, which git writes, and a real disk.
+`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. `app/refused_tests.blood` lets the disk refuse everything from one write on and then work again. The history is written by git: `pkg/history/begin_tests.blood` cuts the power while it is made for the first time (#867), and git was killed at 66 random moments without losing a version (#873). With a real Linux whose file server stopped eleven times while somebody typed, 777 saves were refused and every line stands on the page once (#860). Not tried: a real power cut.
 
 ## Many projects
 
@@ -326,6 +326,10 @@ flowchart LR
 
 - One project that cannot be read loses its own answer and no other (`pkg/git/side_tests.blood`).
 - The red alarm compares each main line with itself in the same way. Who still calls what is gone is looked for one after the other: it is rare, and reads all projects.
+
+**What comes late still counts** (#881). The pages look every 20 seconds, and git may take a minute. A question about a folder is therefore out once, and its answer counts whenever it comes, as long as the folder is still there: `State.owed` in [Changes](../../pkg/changes/asking.blood) and on the [Map](../../pkg/map/map.blood). A number for each look is right only where the question itself becomes another one, as for a comparison. Before that, a project whose git needed more than 20 seconds never showed its uncommitted work, and each look asked again beside the last one. The Wiki reads all its files the same way since #887 (`State.ask` in [Wiki](../../pkg/wiki/wiki.blood)): once at a time, and once more when somebody asked or something was written here meanwhile.
+
+**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason. That holds inside a Linux too, where several questions travel together: each has its own minute there (`timeout`, coreutils), and ends its own git when the trip is cut off ([`ask.blood`](../../pkg/git/ask.blood)).
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 
@@ -369,7 +373,7 @@ stateDiagram-v2
 - **It is one layer in front of all files**, for the workers and the window. An area only sees a call that failed with `TimedOut`.
 - **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
 - **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
-- **The program ends without a worker that never comes back** (`app/crew.blood`). After the window is closed the workers have 75 seconds, for a program that one of them has started may take a minute; then the last words are kept, and the program ends.
+- **The program ends without what nobody will see** (`app/crew.blood`, #879). After the window is closed it waits for what is owed: a message, a new name in the pages, the history, a copy. That has 75 seconds, for a program that a worker has started may take a minute. What only reads is not waited for (`Job.holds` in `app/behind.blood`), and Windows ends its git with the program. Then the last words are kept.
 
 ## When the program ends by itself
 

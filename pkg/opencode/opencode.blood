@@ -9,7 +9,7 @@
 ///
 /// opencode does not repeat events that were missed. So the stream of events is opened first and the messages are read
 /// second, after every gap; an event only says what has to be read again.
-/// sessions.blood: who is at work and who waits. screen.blood: opencode's own screen.
+/// pieces.blood: which words of an answer are new. sessions.blood: who is at work and who waits. screen.blood: opencode's own screen.
 /// Tests: opencode_tests.blood for requests, live_tests.blood for a real opencode, which runs only when asked to.
 namespace opencode
 
@@ -172,7 +172,8 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
         e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
     }
     defer http.HttpStream.close(move events)
-    let (said, mark) = page_of(door, chat, "")?
+    let pieces = Pieces {}
+    let (said, mark) = read_page(door, chat, "", mut pieces)?
     // What waits is none of the messages yet. Without it a word of the person would vanish from the screen.
     let late: Vec<talk.Said> = try { inbox(door, chat)?.people } catch { NoAnswer { .. } => [] }
     for one in late { if !said.any(|x| x.id == one.id) { said.push(one.clone()) } }
@@ -183,7 +184,7 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
         let event = try { events.next_sse(mut parser)? } catch { e => fail NoAnswer { why: "The connection to opencode was lost (${e.describe()})" } }
         match event {
             .None => return
-            .Some(e) => try { heard(door, chat, since, std.json.Doc.parse(e.data)?, tell)? } catch {
+            .Some(e) => try { heard(door, chat, since, std.json.Doc.parse(e.data)?, mut pieces, tell)? } catch {
                 NoAnswer { why, .. } => fail NoAnswer { why }
                 std.json.Bad { .. } => {}
             }
@@ -195,7 +196,7 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
 priv const ROUNDS: [str; 8] = ["session.created", "session.viewed", "session.renamed", "session.archived", "session.deleted", "session.execution.", "permission.", "form."]
 
 /// What an event means. Unknown ones mean nothing.
-fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } fails { NoAnswer } {
+fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, mut pieces: Pieces, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } fails { NoAnswer } {
     let kind = word(doc.root(), "type")
     let session = word_in(doc.root(), "data", "sessionID")
     if kind == "model.updated" || kind.starts_with("integration.") || kind.starts_with("credential.") || (kind == "session.model.selected" && session == chat) { tell(.Account(.Changed)); return }
@@ -218,27 +219,42 @@ fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, tell: |move 
             }
         }
         if kind == "session.text.delta" {
-            tell(.More { id: message, text: word_in(doc.root(), "data", "delta") })
+            match pieces.of(message, number_in(doc.root(), "data", "ordinal")) {
+                .New => tell(.More { id: message, text: word_in(doc.root(), "data", "delta") })
+                .Again => read_again(door, chat, message, mut pieces, tell)
+                .Known => {}
+            }
         } else if message != "" && (kind == "session.step.started" || kind == "session.text.started" || kind == "session.reasoning.started") {
             // The words come in pieces after this. Read now, the message can hold some of them already, and they would stand there twice (issue #426).
             tell(.More { id: message, text: "" })
         } else if kind == "session.reasoning.ended" {
             // Thoughts are not shown.
         } else if message != "" && !kind.ends_with(".delta") && !kind.ends_with(".progress") {
-            // Taken back between the event and now: then there is nothing to show.
-            let one = try { read_one(ask(door, .Get, "/api/session/${chat}/message/${message}", "")?) } catch { NoAnswer { .. } => .None }
-            if one is .Some(said) { tell(.One { said, source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } }) }
+            read_again(door, chat, message, mut pieces, tell)
         } else if kind.starts_with("session.execution.") || kind == "session.inbox.delivered" || kind == "session.synthetic" || kind == "session.compaction.ended" {
             // These do not say which message is new.
-            let (said, _) = page_of(door, chat, "?limit=10&order=desc")?
+            let (said, _) = read_page(door, chat, "?limit=10&order=desc", mut pieces)?
             for one in said { tell(.One { said: one.clone(), source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } }) }
         } else if kind == "session.revert.committed" {
-            let (said, mark) = page_of(door, chat, "")?
+            let (said, mark) = read_page(door, chat, "", mut pieces)?
             let snapshot = first_control(door, chat)
             tell(.Ready { door: door.clone(), chat: chat.clone(), said, mark, control: snapshot })
         }
     }
     if ROUNDS.any(|r| kind.starts_with(r)) { tell(look_at(door, chat, since)?) }
+}
+
+/// The newest page of the chat that is followed. What was read is counted here, so that no reader can forget it.
+priv fn read_page(door: talk.Door, chat: str, what: str, mut pieces: Pieces) -> (Vec<talk.Said>, str) needs { http.Client } fails { NoAnswer } {
+    let (said, mark) = page_of(door, chat, what)?
+    for one in said { pieces.take(one) }
+    (said, mark)
+}
+
+priv fn read_again(door: talk.Door, chat: str, message: str, mut pieces: Pieces, tell: |move talk.Told| -> ()) needs { http.Client } {
+    // Taken back between the event and now: then there is nothing to show.
+    let one = try { read_one(ask(door, .Get, "/api/session/${chat}/message/${message}", "")?) } catch { NoAnswer { .. } => .None }
+    if one is .Some(said) { pieces.take(said); tell(.One { said, source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } }) }
 }
 
 priv fn read_one(text: str) -> Option<talk.Said> {
