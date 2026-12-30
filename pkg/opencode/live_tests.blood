@@ -254,6 +254,23 @@ test "a request, a busy Lead or a new helper after Stop still fails the check (#
     assert restarted(s, 0, ["red"])
 }
 
+/// Which part of a correction failed, without logging a ticket or message.
+priv fn buttons(s: talk.State) -> str {
+    let state = match s.control.state {
+        .Open => "open"
+        .Paused => "paused"
+        .Waiting => "waiting"
+        .Queued => "queued"
+        .Stopping => "stopping"
+        .Unknown => "unknown"
+    }
+    "${state}, pending ${s.pending is .Some(_)}, send ${s.can_send()}, stop ${s.offers(.Stop)}"
+}
+
+priv fn received(s: talk.State, id: str) -> bool {
+    s.said.any(|m| m.who == talk.Who.Me && !m.echo && m.id == id)
+}
+
 const STOPPED: str = "ready, speaks, stopped, stays quiet, speaks again, waits, answered, only once"
 
 /// #423. Until then the message lay at opencode, and the old order went on when something else woke the AI.
@@ -270,22 +287,38 @@ test "with opencode: Stop ends a long answer, and what was written meanwhile is 
         let tell = told.sink()
         let s = talk.State { chat: chat.clone() }
         let passed: Vec<str> = []
+        let detail = ""
         scope {
             let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
             if until(mut s, told, |s| s.link == talk.Link.Ready) { passed.push("ready") }
             // With nothing written meanwhile Stop is the end, and nobody answers.
-            does(s, .Say { id: new_id("msg"), text: "Use production. SLOW" }, out, tell)
+            does(s, .Say { id: new_id("msg"), text: "Use production. WATCH ${chat} SLOW" }, out, tell)
             if until(mut s, told, |s| speaks(s)) { passed.push("speaks") }
             push_button(mut s, .Stop, out, tell)
             if until(mut s, told, |s| stands(s) && s.can_send()) { passed.push("stopped") }
             passed.push(still_quiet(mut s, told, "stays quiet"))
-            does(s, .Say { id: new_id("msg"), text: "Use production again. SLOW" }, out, tell)
-            if until(mut s, told, |s| speaks(s)) { passed.push("speaks again") }
-            does(s, .Say { id: new_id("msg"), text: "no, use staging" }, out, tell)
+            let next = new_id("msg")
+            does(s, .Say { id: next.clone(), text: "Use production again. WATCH ${chat} SLOW" }, out, tell)
+            if until(mut s, told, |s| speaks(s) && received(s, next)) { passed.push("speaks again") }
+            let correction = new_id("msg")
+            let before = buttons(s)
+            let sent = false
+            if s.ask(.Say { id: correction.clone(), text: "no, use staging" }) is .Some(job) {
+                do_job(job, out, |move t: talk.Told| {
+                    sent = t is .Accepted(r) && r.chat == chat && r.id == correction
+                    let _ = tell.try_send(move t)
+                })
+            }
             let door = s.door.clone() ?? talk.Door { url: "", password: "" }
-            if try { inbox(door, chat)?.people.len() == 1 } catch { NoAnswer { .. } => false } { passed.push("waits") }
+            let waiting = try {
+                let rows = inbox(door, chat)?.people
+                rows.len() == 1 && rows[0].id == correction
+            } catch { NoAnswer { .. } => false }
+            if sent && waiting { passed.push("waits") }
             push_button(mut s, .Stop, out, tell)
-            if until(mut s, told, |s| says(s, "Stand-in reply to: no, use staging") && !s.busy && s.can_send()) { passed.push("answered") }
+            let pressed = s.pending is .Some(_)
+            detail = "${before}, accepted ${sent}, waiting ${waiting}, pressed ${pressed}"
+            if until(mut s, told, |s| received(s, correction) && says(s, "Stand-in reply to: no, use staging") && !s.busy && s.can_send()) { passed.push("answered") }
             // It is not answered for a second time, and the old order does not go on.
             passed.push(still_quiet(mut s, told, "only once"))
             std.tasks.scope_token().cancel()
@@ -293,7 +326,10 @@ test "with opencode: Stop ends a long answer, and what was written meanwhile is 
         }
         std.sync.Sink.release(move tell)
         std.sync.Channel.release(move told)
-        std.test.assert_eq_str("Stop ${s.why}", std.text.join(passed, ", "), STOPPED)
+        let calls = requests(chat)?
+        let result = "${detail}, then ${buttons(s)}, requests ${calls.total}, streams ${calls.streaming}"
+        std.test.assert_eq_str("Stop ${s.why} ${s.control.why} (${result})", std.text.join(passed, ", "), STOPPED)
+        assert calls.total == 3 && calls.streaming == 0
     }
 }
 
