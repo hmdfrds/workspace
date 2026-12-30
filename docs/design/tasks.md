@@ -136,6 +136,10 @@ If another program replaces the pending list, Workspace stops using the old one 
 3. [The window](../../app/boxes.blood) groups the confirmed clicks by day. [Today](../../pkg/today/linked.blood) checks the row, words and code fences in one copy of that page. Two claims on the same row cancel both. A changed line stops that task's edits on the day. Other tasks can still share one save. Only the saved copy takes the place of the open editor.
 4. The window checks again on a refresh, at close and when opening the folder. A busy day stays on the list. A finished day drops out. Already correct rows need no second write. After a restart a newer day may mean you undid the change yourself. Workspace leaves it alone and asks you to check it.
 
+If the disk refuses a [list write](../../pkg/tasks/pending.blood), Tasks reads it back. The exact new text counts as saved. If even the check fails, the next look compares the file with both versions. A different list belongs to someone else and stays untouched.
+
+A click that could not be recorded needs another click. For a task already accepted, changes to the list stay in memory and get another try. Its warning goes when the check or save succeeds. A refused move still says why it failed. [The window test](../../app/refused_tests.blood) tries both kinds of refusal at each write.
+
 The record keeps the file name, operation, dates, row numbers and fingerprints of the expected text. Undo of a reminder also keeps the removed dates, spaces and positions. The task body and the lines themselves stay out of the record.
 
 These are separate file saves. You can see one finish before another. The checks cannot distinguish a file replaced with identical words and the same modification time. A newer unrelated edit can also stop a recovered change. [Tests on disk](../../app/linked_box_tests.blood) cover a refused move, a delayed save and restarts.
