@@ -67,6 +67,8 @@ The clock starts when the first message arrives. A confirmed reply, a new assign
 
 An active helper, a running command, a missing connection or a gap in the chat prevents a new idle verdict. A line with helpers also needs a current commit check with no surviving commits. A failed check is tried again.
 
+During a [usage limit](agents.md#a-usage-limit), the affected lines stay **with the AI** without a dot. The wait covers their latest message or the report from a helper still assigned to them. A question still asks for attention. The wait leaves the activity clock alone.
+
 The normal quiet checks can show **no answer** before the hour. After two quiet checks, Workspace checks one helper at a time for commands it left running. Both its jobs and its activity, including descendants, must have stopped. A failed check leaves the wait in place. An empty job list proves nothing about success.
 
 ## 4. The page

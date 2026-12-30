@@ -5,8 +5,60 @@ priv const CHILDREN: str = "/api/experimental/job?sessionID=ses_1&descendants=tr
 
 priv const SWITCH: str = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=shop"
 
+test "A limit needs a usable deadline and an assignment, read in one snapshot (#124)" {
+    let usage = r#"{"at":177300000,"messages":["m1","m2"],"helpers":["ses_h"]}"#
+    let text = r#"{"output":{"ok":true,"version":2,"chat":"ses_1","ticket":"now","state":"open","usage":VALUE}}"#
+    let good = proof(text.replace("VALUE", usage), "ses_1", "old")?
+    let .Some(u) = good.usage else { assert false; return }
+    assert u.at == 177300000 && u.messages == ["m1", "m2"] && u.helpers == ["ses_h"]
+    assert proof(text.replace("VALUE", "null"), "ses_1", "old")?.usage is .None
+    for bad in ["{}", "false", "[]", usage.replace("177300000", "0"), usage.replace("177300000", "9223372036855"), usage.replace("\"m2\"", "2"), usage.replace("ses_h", ""), usage.replace("[\"ses_h\"]", "null"), r#"{"at":1,"messages":[],"helpers":[]}"#] {
+        assert try { let _ = proof(text.replace("VALUE", bad), "ses_1", "old")?; false } catch { NoAnswer { .. } => true }
+    }
+}
+
+test "Only a notice from this chat asks for the wait, without changing the controls (#124)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let door = here()
+        door.folder = "shop"
+        let reply = r#"{"output":{"ok":true,"version":2,"chat":"ses_1","ticket":"same","state":"open","usage":{"at":177300000,"messages":[],"helpers":["ses_h"]}}}"#
+        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply)
+        let all: Vec<talk.Told> = []
+        for session in ["ses_2", "ses_1"] {
+            let notice = std.json.Doc.parse("{\"type\":\"rpc.workspaceChat.usage\",\"data\":{\"sessionID\":\"${session}\"}}")?
+            heard(door, "ses_1", 0, notice, |move t: talk.Told| { all.push(move t) })?
+        }
+        assert all.len() == 1
+        let .Limited { source, usage: .Some(u) } = all[0] else { assert false; return }
+        assert source.chat == "ses_1" && u.helpers == ["ses_h"] && u.local is .Some(_)
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1
+        let .Json { data } = requests[0].body else { assert false; return }
+        assert word_in(std.json.Doc.parse(data)?.root(), "input", "action") == "look"
+    }
+}
+
+test "An interruption checks for a wait that Check found between events, a shutdown leaves it alone (#124)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let door = here()
+        door.folder = "shop"
+        let s = talk.State { chat: "ses_1", link: .Ready, door: .Some(door.clone()) }
+        s.control.usage = .Some(talk.Usage { at: 177_300_000, messages: ["m"] })
+        server("", "")
+        quiet("ses_1")
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=10&order=desc" }, 200, r#"{"data":[]}"#)
+        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, r#"{"output":{"ok":true,"version":2,"chat":"ses_1","ticket":"same","state":"open","usage":null}}"#)
+        for reason in ["shutdown", "user"] {
+            let event = std.json.Doc.parse("{\"type\":\"session.execution.interrupted\",\"data\":{\"sessionID\":\"ses_1\",\"reason\":\"${reason}\"}}")?
+            heard(door, "ses_1", 0, event, |move t: talk.Told| { s.hear(move t) })?
+            assert s.can_send() == (reason == "user")
+        }
+        assert [r.url.clone() for r in http.ClientStubCtrl.requests() if r.method == http.Method.Post].len() == 1
+    }
+}
+
 priv fn moved_on(ticket: str) needs { http.ClientStubCtrl } {
-    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, "{\"output\":{\"ok\":true,\"version\":1,\"chat\":\"ses_1\",\"state\":\"stopping\",\"ticket\":${std.json.encode(ticket)}}}")
+    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, "{\"output\":{\"ok\":true,\"version\":2,\"usage\":null,\"chat\":\"ses_1\",\"state\":\"stopping\",\"ticket\":${std.json.encode(ticket)}}}")
 }
 
 test "Stop cuts the chat's nested helper first and never the sibling conversation (#123)" {
@@ -68,10 +120,10 @@ test "Unproved ancestry is no reason to interrupt anyone or claim a quiet chat (
 }
 
 test "An old module, a wrong target and an unchanged ticket cannot confirm a decision (#123)" {
-    let good = r#"{"output":{"ok":true,"version":1,"chat":"ses_1","ticket":"now","state":"paused"}}"#
+    let good = r#"{"output":{"ok":true,"version":2,"usage":null,"chat":"ses_1","ticket":"now","state":"paused"}}"#
     let held = proof(good, "ses_1", "old")?
     assert held.state == "paused" && held.ticket == "now"
-    for text in ["bad", "{}", good.replace("true", "false"), good.replace("ses_1", "ses_2"), good.replace("now", ""), good.replace("now", "old"), good.replace("paused", "maybe"), good.replace("1", "2")] {
+    for text in ["bad", "{}", good.replace("true", "false"), good.replace("ses_1", "ses_2"), good.replace("now", ""), good.replace("now", "old"), good.replace("paused", "maybe"), good.replace("\"version\":2", "\"version\":1")] {
         assert try { let _ = proof(text, "ses_1", "old")?; false } catch { NoAnswer { .. } => true }
     }
 }
