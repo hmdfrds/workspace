@@ -88,6 +88,8 @@ stateDiagram-v2
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
   somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
   shown would change the map below.
+- **Each map gets its own replies** (#789). The window puts the page or a visit number on the job. A reply or timer for a visit goes only to that visit (`Receiver.wrap`, `Within`). Back ends it. Open asks again on the page.
+  A commit's files are shared when the page asked for them. The visit already copied the record of that question. Each map traces its own missing notes. A move found by a visit changes only the copy on screen. The two maps still take turns under one limit for the project.
 - **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for first, by git or on the disk, and the page stays until it is found; after half a second a line
   says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.

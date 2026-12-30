@@ -12,9 +12,10 @@ namespace map
 @derive(Copy, Eq)
 pub struct Spot { ground: u64, box: u64 }
 
-/// The file that is open. `trail` are the addresses of the files from which somebody came here, one after the other; `uses_from`
+/// One opening waits for exactly one answer (`reading`), even when the same file is opened twice.
+/// `trail` are the addresses of the files from which somebody came here, one after the other; `uses_from`
 /// and `users_from` are the first names in the rows "Uses" and "Used by".
-pub struct Opened { trail: Vec<str> = [], uses_from: u64 = 0, users_from: u64 = 0, spot: Spot, path: str, lines: Vec<repo.Line> = [], note: repo.LineNote = .None, reading: bool = true, top: f32 = -1.0, hand: look.Hand = look.Hand {} }
+pub struct Opened { trail: Vec<str> = [], uses_from: u64 = 0, users_from: u64 = 0, spot: Spot, path: str, lines: Vec<repo.Line> = [], note: repo.LineNote = .None, reading: Option<u64> = .None, top: f32 = -1.0, hand: look.Hand = look.Hand {} }
 
 pub struct State {
     /// The folder of the workspace, and where the map stands in the window: at the same place as Changes, because both
@@ -27,6 +28,8 @@ pub struct State {
     /// The files of a commit. A commit never changes, so none is asked for twice.
     touched: std.Map<str, Vec<repo.File>> = std.Map.new<str, Vec<repo.File>>()
     asked: std.Map<str, bool> = std.Map.new<str, bool>()
+    /// A missing place is looked up in this map's own projects. A visit must not inherit a wait for another map.
+    traced: std.Map<str, bool> = std.Map.new<str, bool>()
     only: Vec<changes.Only> = []
     title: str = ""
     view: View = whole()
@@ -62,6 +65,8 @@ pub struct State {
     target: Option<Spot> = .None
     /// The box that the keys have chosen.
     chosen: Option<Spot> = .None
+    /// A new number for each file read on this map. The window returns the answer to this map alone.
+    openings: u64 = 0
     file: Option<Opened> = .None
     /// Why the last link led nowhere.
     said: look.Notice = look.Notice {}
@@ -85,7 +90,7 @@ pub enum Msg {
     Uses { store: str, stamp: str, uses: Uses, lost: bool = false }
     Gone { project: str, old: str, new: str }
     Touched { files: Vec<(str, Vec<repo.File>)> }
-    Lines { path: str, file: str, lines: Vec<repo.Line>, note: repo.LineNote }
+    Lines { opening: u64, lines: Vec<repo.Line>, note: repo.LineNote }
     /// From outside: a place that was just looked for and found (reach.blood).
     Brought { ground: Ground, box: u64 }
     /// From outside: a link of the AI, below `Map/`, and a change of Changes that is shown alone.
@@ -142,9 +147,6 @@ priv const COMMITS: u64 = 1_000
 
 pub fn State.ground_id(s: State) -> ui.Id { s.home.child("changes").child("main").child("ground") }
 
-/// The number of the questions that a map over the page asks. Those of the page count from 1 (`changes.State.turn`).
-pub const OF_GUEST: u64 = 1_000_000_000
-
 /// The map of what is shown over the page (app/shown.blood). It has no project yet: the one that is looked for comes with the answer, as it is now (`Msg.Brought`). A copy of all boxes took
 /// 140 ms for 534,266 of them, and that long the window stood still (#670).
 pub fn State.to_show(s: State) -> State {
@@ -162,7 +164,7 @@ priv fn State.seek_rest(mut s: State, c: changes.State) {
         let store = all[ix].store.clone()
         if s.sought.contains(store) || s.grounds.any(|g| g.project.store == store) { continue }
         s.sought.push(store)
-        s.jobs.push(.Ground { turn: OF_GUEST, project: all[ix].clone(), home: s.folder.clone(), area: frame_of(ix, all.len()) })
+        s.jobs.push(.Ground { turn: c.turn, project: all[ix].clone(), home: s.folder.clone(), area: frame_of(ix, all.len()) })
     }
 }
 
@@ -243,8 +245,8 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
         .Beside => s.come_here()
         .Drawn => cmds.focus(s.ground_id())
         .Ground { turn, ground } => {
-            // What an earlier one asked for can be older than what this one was opened with.
-            if s.guest { if turn != OF_GUEST || !s.sought.contains(ground.project.store) { return .None } } else if turn != c.turn { return .None }
+            // A visit asks once for each missing project. The page below can ask again on each refresh.
+            if s.guest { if !s.sought.contains(ground.project.store) { return .None } } else if turn != c.turn { return .None }
             s.take_ground(move ground, c)
         }
         .Brought { ground, box } => {
@@ -270,10 +272,10 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
             s.join_calls()
         }
         .Touched { files } => { for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }; s.mark(c) }
-        .Lines { path, file, lines, note } => {
+        .Lines { opening, lines, note } => {
             let .Some(f) = s.file else { return .None }
-            if f.path != file || s.grounds[f.spot.ground].project.path != path { return .None }
-            s.file = .Some(Opened { lines, note, reading: false, ..f.clone() })
+            if f.reading != .Some(opening) { return .None }
+            s.file = .Some(Opened { lines, note, reading: .None, ..f.clone() })
         }
         .Show { address } => { s.put(); s.said = look.Notice {}; s.lead(address, c, mut cmds) }
         .Only { only, title } => {
@@ -421,8 +423,9 @@ priv fn State.go(mut s: State, spot: Spot, c: changes.State, mut cmds: ui.Cmds<M
     let fresh = first == "" && s.counts_work(c) && g.work.any(|f| f.path == b.path && f.what == repo.Happened.New)
     // With files that are not committed, the disk is newer than the last commit.
     if s.counts_work(c) && g.work.any(|f| f.path == b.path) { last = "" }
-    s.file = .Some(Opened { spot, path: b.path.clone() })
-    s.jobs.push(.Lines { project: g.project.clone(), file: b.path.clone(), old, first, last, fresh })
+    s.openings += 1
+    s.file = .Some(Opened { spot, path: b.path.clone(), reading: .Some(s.openings) })
+    s.jobs.push(.Lines { opening: s.openings, project: g.project.clone(), file: b.path.clone(), old, first, last, fresh })
 }
 
 /// The way from the open file to another one. A file that was passed before ends it, so that nobody goes in circles on the way back.
