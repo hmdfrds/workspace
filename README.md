@@ -57,7 +57,7 @@ back, also of what the AI took away.
 | `open-today.json` | the last saved list of open Today lines for the chat, made from `conversations.json` and the menu |
 | `draft.json` | the chat draft, its subject and messages that still need confirmation |
 | `draft-recovery.json` | the last safe edit when Chat could not read or replace its draft. [How it comes back](docs/design/agents.md#2-chat) |
-| `round.json` | what lay in the projects at your last message to the AI, so that "Changed since" comes also when the program was closed meanwhile; the store, chat, message, time and Git marks |
+| `round.json` | the start of the last comparison, with the store, chat, first and latest message IDs, time and Git marks |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
 | `written.json` | what the program wrote into the pages in the last minute, by check sums, so that your words stay yours when the power goes; most of the time it is not there |
 | `unsaved.json` | words that could not be saved because another program held the file; the next start saves them and takes this file away. A full disk can refuse this one too |
