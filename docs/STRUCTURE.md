@@ -40,6 +40,7 @@ pkg/
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only; it stands on `wsl`, for one can lie in a Linux
   odd/          texts damaged at random, for the tests of whatever reads text from outside
+  refused/      a disk that says no to one file, for the tests of whatever saves something
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
 docs/           what is built and why; docs/design has the agreed design of each area, and it changes in the same pull request as the code
 ```
