@@ -23,7 +23,7 @@ public class Loans extends Base<Loan> implements LoansApi {
     }
 
     @Data
-    public static class Loan { private String title; @JsonIgnore private int count; public boolean isOpen() { return true; } public String getName() { return ""; } }
+    public static class Loan { private String title; private String übergabe; @JsonIgnore private int count; public boolean isOpen() { return true; } public String getName() { return ""; } }
 
     record Order(@NotNull String größe, List<Map<String, Integer>> lines) {}
 }
