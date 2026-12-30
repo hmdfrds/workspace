@@ -321,6 +321,7 @@ flowchart LR
 
 - `AGENTS.md` is written at the first start and renewed at each one, also without opencode (`renew_texts` in `pkg/opencode/setup.blood`). What the person changed in it stays.
 - Tried with Claude Code and its smallest model on made-up projects, with the rules loaded: a task, a correction in the wiki and a note on the map were right each time (2 of 2 each). "What came in" and "show me the page" went through `ws.exe` 6 of 6 times, and 0 of 3 times without that part of the text.
+- Tasks from a day go through `ws.exe tasks from`, never through a file: the window knows which line has a task already. Of twenty made-up days that were asked for twice, 19 were right with it and 11 without ([the days](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/42-daily-tasks/any-ai.md)).
 - The page of the day belongs to the person. "The page is written by the person" was not enough: all three wrote into it. "Never change it, also not when you are asked to" was kept 3 of 3 times. It is a rule, not a lock: only opencode has a lock for it.
 - Refused: a server for tools (MCP). It would be a second way to the same actions, to be set up in each AI, and nothing in the trial needed it.
 - Not tried: Codex and other AIs, and a Linux inside of Windows.
