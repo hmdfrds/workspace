@@ -337,6 +337,28 @@ stateDiagram-v2
 - **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
 - **The program ends without a worker that never comes back** (`app/crew.blood`). After the window is closed the workers have 75 seconds, for a program that one of them has started may take a minute; then the last words are kept, and the program ends.
 
+## When the program ends by itself
+
+A fault in Blood cannot be caught: the whole program ends, whichever worker had it. So every function that reads a text from outside is tried with damaged texts at every pull request ([STRUCTURE.md](../STRUCTURE.md), rule 7). For the fault that nobody knows yet there is a question at the next start (#794). Without it a text that is read at the start ended the program within a second, at every start and without a word.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Everything
+  Everything --> Question: a fault within a minute after the start
+  Question --> Everything: "Read everything"
+  Question --> Pages: "Only my pages"
+  Question --> Question: closed without an answer
+  Pages --> Question: the next start, whatever happened
+```
+
+- **The question is a window of its own, before anything is read.** So nothing that is read can end it.
+- **"Only my pages" leaves out what others have written**, the projects and the chat. The settings keep the list of projects, and what was seen in Changes stays as it was.
+- **The pages are read and saved as always.** Opening them unread, one at a time, was the first idea. Then an area could save what it had never read.
+- Another version of the program asks nothing, for it may have the repair.
+- **What it does not help against:** a page that ends the program at every start. The question then says that a page did it, and shows the report. The page has to be mended or moved away by hand.
+
+The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
+
 ## Where the window stands
 
 The window opens where it was closed, maximised when it was (#421).
