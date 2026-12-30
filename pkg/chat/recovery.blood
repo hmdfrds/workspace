@@ -1,7 +1,7 @@
 /// A refused ordinary save (#831). The extra file is a draft, never permission to send.
 /// Before the first read it holds independent words. Once the earlier file can be read, keep the resolved
 /// draft here before writing it to draft.json. A stop after either write cannot append the same words twice.
-/// Tests: recovery_tests.blood.
+/// Tests: recovery_tests.blood, late_tests.blood.
 namespace chat
 
 /// None means that the earlier file could not be read, even to tell whether it was empty.
@@ -10,6 +10,10 @@ pub struct PendingDraft { before: Option<str>, next: Kept }
 
 @derive(Eq)
 pub enum Recovery { Unchecked, Clear, Waiting(PendingDraft) }
+
+/// What was given to each file last, when the disk said no. It can have taken it all the same, and then it is ours and no other program's (#864, as #860 for
+/// the pages: `files.Stuck`).
+pub struct Tried { draft: Option<Kept> = .None, copy: Option<PendingDraft> = .None }
 
 fn State.spare(s: State) -> str { "${s.folder}/draft-recovery.json" }
 
@@ -47,7 +51,7 @@ fn State.read_spare(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError }
 /// under its own name, whether it arrived before this start or during a failed save.
 fn State.base_draft(mut s: State) -> Kept needs { std.sys.Fs } fails { std.sys.IoError } {
     let all = s.read_primary()?
-    if s.recovery is .Waiting(r) && r.before is .Some(before) && r.next != all && before != version_of(all) && std.sys.Fs.exists(s.path())? {
+    if s.recovery is .Waiting(r) && r.before is .Some(before) && r.next != all && before != version_of(all) && !(s.tried.draft is .Some(t) && t == all) && std.sys.Fs.exists(s.path())? {
         s.note = files.aside_note(files.set_aside(s.path())?)
         return Kept { field: Draft {} }
     }
@@ -64,8 +68,13 @@ priv fn State.record(mut s: State, now: Kept) -> bool needs { std.sys.Fs } {
     try {
         let there = s.read_copy()?
         if !(there is .Waiting(w) && w == next) {
-            if there != Recovery.Clear && there != s.recovery { return false }
+            if there != Recovery.Clear {
+                if there != s.recovery && !(there is .Waiting(w) && s.tried.copy is .Some(t) && w == t) { return false }
+                // It stays ours when the disk refuses this one too.
+                s.recovery = there.clone()
+            }
             std.sys.Fs.make_dir_all(s.folder)?
+            s.tried.copy = .Some(next.clone())
             files.put(s.spare(), "${std.json.encode(next)}\n")?
         }
         s.recovery = .Waiting(move next)
@@ -117,7 +126,13 @@ fn State.keep_draft(mut s: State) needs { std.sys.Fs } {
         s.release()
         return
     }
-    if now == s.kept || s.put_draft(now) { s.screen_only = false; return }
+    if now == s.kept {
+        // The file can hold a send that was refused and never left.
+        if s.tried.draft.is_some() { let _ = s.put_draft(now) }
+        s.screen_only = false
+        return
+    }
+    if s.put_draft(now) { s.screen_only = false; return }
     if !s.record(now) { s.on_screen(); return }
     s.screen_only = false
     s.draft_note("Chat kept a recovery copy.")
@@ -127,10 +142,12 @@ fn State.put_draft(mut s: State, now: Kept) -> bool needs { std.sys.Fs } {
     try {
         let empty = now.field.words == "" && now.posted.len() == 0
         std.sys.Fs.make_dir_all(s.folder)?
+        s.tried.draft = .Some(now.clone())
         // Save a clear too. A crash can lose a removal and bring the old request
         // back. After the write, even a file left behind has no words.
         files.put(s.path(), if empty { "" } else { "${std.json.encode(now)}\n" })?
         s.kept = now.clone()
+        s.tried.draft = .None
         if empty { try { std.sys.Fs.remove(s.path())? } catch { std.sys.IoError { .. } => {} } }
         true
     } catch { std.sys.IoError { .. } => false }
