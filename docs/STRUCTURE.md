@@ -21,7 +21,7 @@ pkg/
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
   backup/       copies the whole workspace once a day        |
-  shares/       notices a Linux whose files do not answer    |
+  shares/       the files of a Linux: their names, and silence|
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, files and folders, crashes    |
   script/       runs the scripts of pages, and ends them    /
@@ -38,7 +38,7 @@ pkg/
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
   desk/         works an area with keys and mouse, for tests only
-  trial/        small git repositories, for tests only
+  trial/        small git repositories, for tests only; it stands on `wsl`, for one can lie in a Linux
   odd/          texts damaged at random, for the tests of whatever reads text from outside
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
 docs/           what is built and why; docs/design has the agreed design of each area, and it changes in the same pull request as the code
@@ -147,7 +147,8 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    A package that reads text from outside (code, a message of git, a page, an answer of the AI) gives each of its readers to `odd_tests.blood`, which damages
    texts at random: a fault cannot be caught in Blood, so one odd file would end the whole program (#794). A new reader is one more line there.
    `app/odd_tests.blood` draws the whole window with such texts and works it with random keys and clicks (#809): a new place is one more line in `random_place`.
-   `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`.
+   `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`,
+   which asks it on Windows and inside a Linux (#827).
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 
