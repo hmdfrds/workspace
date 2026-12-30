@@ -183,7 +183,7 @@ One quiet minute, Today open with 60 lines, on the same PC on 29 December 2026:
 | calls to Windows for files and pipes | 1,189 | 27,590 | 3,550 |
 | memory of its own | 114 MB | 174 MB | 176 MB |
 
-**On every pull request**, `app/quiet.ps1` gives the program 15 seconds to settle and measures the next 20. The same visible window of the program it started must be there at both readings. A missing, minimised or replaced window fails the check (#692). The check cannot see a window hide and return between readings.
+**On every pull request**, `app/quiet.ps1` gives the program 15 seconds to settle and measures the next 20. The same visible window of the program it started must be there at both readings. A missing, minimised or replaced window fails the check (#692). The check cannot see a window hide and return between readings. What the program has started counts too, and the log names it. A program that is older than its "parent" is not counted: Windows had given the number of an ended program to ours (#785).
 
 The runner draws with the processor. [Three runs before and three with the check](https://github.com/hmdfrds/workspace-evidence/blob/cf825151d07cc81acc5608d8379426267626d1b0/docs/design/trials/692-window/README.md) on 29 December 2026 stayed within the same limits.
 
