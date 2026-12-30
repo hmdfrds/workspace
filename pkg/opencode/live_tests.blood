@@ -160,16 +160,16 @@ test "with opencode: Stop ends a long answer, and what was written meanwhile is 
             // With nothing written meanwhile Stop is the end, and nobody answers.
             does(s, .Say { id: new_id("msg"), text: "Use production. SLOW" }, out, tell)
             if until(mut s, told, |s| speaks(s)) { passed.push("speaks") }
-            does(s, .Stop, out, tell)
-            if until(mut s, told, |s| stands(s)) { passed.push("stopped") }
+            push_button(mut s, .Stop, out, tell)
+            if until(mut s, told, |s| stands(s) && s.can_send()) { passed.push("stopped") }
             passed.push(still_quiet(mut s, told, "stays quiet"))
             does(s, .Say { id: new_id("msg"), text: "Use production again. SLOW" }, out, tell)
             if until(mut s, told, |s| speaks(s)) { passed.push("speaks again") }
             does(s, .Say { id: new_id("msg"), text: "no, use staging" }, out, tell)
             let door = s.door.clone() ?? talk.Door { url: "", password: "" }
-            if try { waiting(door, chat)?.len() == 1 } catch { NoAnswer { .. } => false } { passed.push("waits") }
-            does(s, .Stop, out, tell)
-            if until(mut s, told, |s| says(s, "Stand-in reply to: no, use staging") && !s.busy) { passed.push("answered") }
+            if try { inbox(door, chat)?.people.len() == 1 } catch { NoAnswer { .. } => false } { passed.push("waits") }
+            push_button(mut s, .Stop, out, tell)
+            if until(mut s, told, |s| says(s, "Stand-in reply to: no, use staging") && !s.busy && s.can_send()) { passed.push("answered") }
             // It is not answered for a second time, and the old order does not go on.
             passed.push(still_quiet(mut s, told, "only once"))
             std.tasks.scope_token().cancel()
@@ -178,6 +178,65 @@ test "with opencode: Stop ends a long answer, and what was written meanwhile is 
         std.sync.Sink.release(move tell)
         std.sync.Channel.release(move told)
         std.test.assert_eq_str("Stop ${s.why}", std.text.join(passed, ", "), STOPPED)
+    }
+}
+
+priv fn push_button(mut s: talk.State, act: talk.Action, out: Outside, tell: std.sync.Sink<talk.Told>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    if s.press(act) is .Some(job) { do_job(job, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+}
+
+priv fn long_order(colour: str) -> talk.Ask needs { std.sys.Clock, std.sys.Random } {
+    .Say { id: new_id("msg"), text: "CALL subagent {\"agent\":\"general\",\"description\":\"Check ${colour} box\",\"prompt\":\"Check the ${colour} apples SLOW\"}" }
+}
+
+/// #123. The Lead goes idle first. One helper can finish its 300 words, then two must be stopped.
+test "with opencode: Pause lets a helper finish and Stop reaches both helpers of an idle chat" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let s = talk.State { chat: chat.clone() }
+        let passed: Vec<str> = []
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            if until(mut s, told, |s| s.can_send()) { passed.push("ready") }
+            does(s, long_order("green"), out, tell)
+            if until(mut s, told, |s| !s.busy && s.helpers.len() == 1 && tools(s) == 1) { passed.push("one") }
+            push_button(mut s, .Pause, out, tell)
+            if until(mut s, told, |s| s.control.state == talk.Run.Paused && s.helpers.len() == 1) { passed.push("paused") }
+            if until_for(mut s, told, 55, |s| !s.working() && s.said.any(|x| x.who is .Helper { .. } && x.words().contains("word 300"))) { passed.push("finished") }
+            if !s.can_send() && !until_for(mut s, told, 2, |s| says(s, "Stand-in reply")) { passed.push("no answer") }
+            // A reconnect gets there before an old click. Check can see Pause, never issue another Go on.
+            if s.door.clone() is .Some(door) {
+                let _ = first_control(door, chat)
+                push_button(mut s, .Go, out, tell)
+                if until(mut s, told, |s| s.pending is .None) && s.control.state == talk.Run.Unknown { passed.push("stale") }
+                push_button(mut s, .Check, out, tell)
+                if until(mut s, told, |s| s.pending is .None) && s.control.state == talk.Run.Paused { passed.push("held") }
+            }
+            push_button(mut s, .Go, out, tell)
+            if until(mut s, told, |s| s.can_send() && !s.busy && says(s, "Read my latest instructions and the reports first.")) { passed.push("continued") }
+            does(s, long_order("red"), out, tell)
+            if until(mut s, told, |s| !s.busy && s.helpers.len() == 1 && tools(s) == 2) { passed.push("one") }
+            does(s, long_order("blue"), out, tell)
+            if until(mut s, told, |s| !s.busy && s.helpers.len() == 2 && tools(s) == 3) { passed.push("two") }
+            push_button(mut s, .Pause, out, tell)
+            if until(mut s, told, |s| s.control.state == talk.Run.Paused && s.helpers.len() == 2) { passed.push("paused") }
+            push_button(mut s, .Stop, out, tell)
+            if until(mut s, told, |s| s.can_send() && !s.working()) { passed.push("stopped") }
+            passed.push(still_quiet(mut s, told, "quiet"))
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.test.assert_eq_str("Pause ${s.why} ${s.control.why}", std.text.join(passed, ", "), "ready, one, paused, finished, no answer, stale, held, continued, one, two, paused, stopped, quiet")
     }
 }
 
@@ -317,7 +376,7 @@ test "with opencode: two workers sending the same ID leave one message and one a
                             let replies = [x.id.clone() for x in history if x.who == talk.Who.Ai && !x.open && x.words().contains(answer)]
                             if people == [id.clone()] { passed.push("one message") }
                             if replies.len() == 1 { passed.push("one answer") }
-                            if waiting(door, chat)?.len() == 0 { passed.push("empty inbox") }
+                            if inbox(door, chat)?.people.len() == 0 { passed.push("empty inbox") }
                         } catch { NoAnswer { why, .. } => std.sys.Stdio.eprintln(why) }
                     }
                 }
