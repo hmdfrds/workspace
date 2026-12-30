@@ -113,6 +113,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Ctrl+F | [Find in the days](find-in-page.md) |
 | Ctrl+L | Add or remove a box |
 | `[]` then Space | Make an empty box at the start of a line |
+| Tab, Shift+Tab in a list | Move the entry in or out. One in another entry is no task. |
 | Ctrl+Shift+N | Write a line from the current place |
 | Ctrl+Shift+F | Open [Search](search.md) above this page |
 
