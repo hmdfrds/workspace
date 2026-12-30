@@ -479,6 +479,11 @@ Few rules on purpose. Another one comes only when a trial shows a miss it would 
 | a row in "Waiting for you" for a lost value | about once in two years [count]; the yellow line says it |
 | a reason beside a setting in the code | it would write into files that belong to a whole team |
 | boxes that light up when the mouse rests on a commit | a box names no files, so most could not answer |
+| old versions with a password in them, thrown away one by one | a password goes into the vault before a page is saved |
+| pictures in the history | the daily copy keeps them, also those that were changed or thrown away |
+| changes told for a board outside of the folder `Wiki` | boards lie in `Wiki`, and every AI is told so |
+| "the words of a proof are gone" on older days and in the chat | a day says what was so on that day; the window says it when one looks |
+| "2026. " at the start of a line as plain words | it is a numbered list in every Markdown (CommonMark, "List items") |
 | a decision for one release | no such decision exists; the table after a click shows each release |
 | "what if this fails?" for a new call between projects | 2 of 20 calls were mended later for just that; the bar was 5 ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-last-four/README.md)) |
 | a flow drawn from a recorded test | 1 of 10 drawn from reading was wrong; the bar was 2 (same trial) |

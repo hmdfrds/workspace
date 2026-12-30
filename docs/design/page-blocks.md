@@ -48,12 +48,29 @@ Lines of words are no blocks: caret, selection and breaking of lines are the edi
 
 CodeMirror 6 does it this way: a piece of the text is replaced by a widget with a few fixed questions (`toDOM`, `eq`, `estimatedHeight`; `src/decoration.ts:106` to `:135`, version 6.43.15).
 
+## A table keeps its words whole
+
+When the cells of a table do not fit beside each other, something gives way, in this order (#784, `Sheet.lay_table` in `pkg/editor/tables.blood`):
+
+| | What gives way |
+|---|---|
+| 1 | long cells break between their words; each column gets its share of what it wants more |
+| 2 | the free space beside the words, 6 in place of 12 |
+| 3 | the table leaves the column of text and stands in the middle of the page: up to 1,088 wide, and wider only when a word would break otherwise |
+| 4 | the words of the widest columns: a path or an address breaks, "Fee" does not |
+
+- A place says two widths (`editor.Width`): that of the text, and the most that a table may take. In the chat both are the same, so step 3 is left out there.
+- Browsers break no word at all ("auto" layout of [CSS Tables](https://www.w3.org/TR/css-tables-3/#computing-column-measures)), and GitHub scrolls sideways instead. A page here has one way to move.
+- [Counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wide-tables/README.md) in 6,416 real tables: 682 come to step 3. Giving the narrow columns all they want already in step 1 was tried and made more lines, not fewer.
+
 ## The tests that would break it
 
 1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width (`pkg/editor/blocks_tests.blood`).
 2. A search in the code: outside of the one file, nobody asks whether something is a table, a picture or a board (`app/blocks_tests.blood`).
-3. A page of 2,000 lines with 50 blocks: a letter typed takes 3.5 ms (`pkg/editor/typing_tests.blood`).
+3. A click, the search and the lines beside it in a table that is wider than the text (`pkg/editor/tables_tests.blood`).
+4. A page of 2,000 lines with 50 blocks: a letter typed takes 3.5 ms (`pkg/editor/typing_tests.blood`).
 
 ## Limits
 
+- An old version of a page and "Changed since you last saw it" show their tables in the column of text: step 3 is left out there too.
 - The chat asks for the 20 newest pictures and boards; older ones are links. The window holds 256 pictures at most.
