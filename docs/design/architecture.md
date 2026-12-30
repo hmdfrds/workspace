@@ -49,7 +49,8 @@ flowchart LR
 
 - **What the AI shows covers the page and does not touch it.** It is a second window with the same pages (`app/shown.blood`): it saves nothing, marks
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
-- **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
+- **It never takes the keys.** If somebody is writing on the page, or Search, a quick note or a small window has the keys, Workspace offers the address. The person can open it in their own time.
+- **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
 - **It is complete.** What a page needs to be seen as it is (pictures, boards, proofs, git), each of the two windows asks and holds itself, through one function (`State.ask_workers`, `app/work.blood`). What is no page is there only once: the chat, the
   lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
@@ -61,14 +62,21 @@ stateDiagram-v2
     [*] --> Looking: ws show Changes/shop/1a2b3c4
     Looking --> Arriving: it is there, the page is covered
     Looking --> [*]: Absent, there is no such page, commit or file
-    Looking --> [*]: Offered, for somebody writes
+    Looking --> [*]: Offered, the person has the keys
     Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
-    Arriving --> [*]: Shown, all of it is on the screen
-    Arriving --> [*]: Missing, the page has no such heading
+    Arriving --> Drawing: the area has answered
     Arriving --> [*]: Refused, the person went on
-    Arriving --> [*]: Unavailable, git could not read its files, or 20 s are over. It stays on the screen
+    Arriving --> [*]: Unavailable, the time is up
+    Drawing --> Drawing: the host has not accepted the frame yet
+    Drawing --> Arriving: a fresh read began, the same time limit holds
+    Drawing --> [*]: Shown, the start of the target is in view
+    Drawing --> [*]: Missing, the page is in view without the requested part
+    Drawing --> [*]: Unavailable, the read failed or the target cannot be seen
+    Drawing --> [*]: Refused, the person went on
 ```
 
+- A page names a control and its pane (`State.landmark` in `app/pages.blood`). For a heading the editor names the row by its byte in the text, so wrapping can change. For a day it also names the date. Changes points to the title of the open change. Map points to the file after its lines arrive, or supplies a rectangle inside the map. The reader distinguishes notes (an empty file, different line endings) from failures (binary, too large or missing).
+- The window checks the start against the pane, the room below Back and the size of the window (`app/visible.blood`, `pkg/look/target.blood`). The window waits while Blood has a frame to submit. The reply concerns that one layout. It promises neither the whole document nor that somebody looked at it. Another program can cover Workspace.
 - "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
 - A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
 - A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
@@ -121,7 +129,7 @@ sequenceDiagram
 | `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. An AI inside a Linux gets the paths of that Linux (#734) |
 | `ws wiki check` | which pages of the wiki say something that the code no longer has, on which only the code has moved on, and what could not be looked at ([wiki.md](wiki.md), section 6) |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
-| `ws show ADDRESS` | "On the screen: ...", or why not. The disk or git gets twenty seconds to say whether it is there |
+| `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
