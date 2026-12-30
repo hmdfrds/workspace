@@ -329,7 +329,7 @@ flowchart LR
 
 **What comes late still counts** (#881). The pages look every 20 seconds, and git may take a minute. A question about a folder is therefore out once, and its answer counts whenever it comes, as long as the folder is still there: `State.owed` in [Changes](../../pkg/changes/asking.blood) and on the [Map](../../pkg/map/map.blood). A number for each look is right only where the question itself becomes another one, as for a comparison. Before that, a project whose git needed more than 20 seconds never showed its uncommitted work, and each look asked again beside the last one.
 
-**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason.
+**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason. That holds inside a Linux too, where several questions travel together: each has its own minute there (`timeout`, coreutils), and ends its own git when the trip is cut off ([`ask.blood`](../../pkg/git/ask.blood)).
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 

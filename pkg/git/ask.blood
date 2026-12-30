@@ -59,16 +59,26 @@ priv fn ask_from(env: Vec<str>, path: str, all: Vec<Question>, ix: u64, to: u64,
     }
 }
 
+/// So many seconds git may take for one answer, as in `command`. In a Linux `timeout` sees to it, a part of coreutils and of busybox: it ends git with whatever git
+/// has started, and the other answers of the trip are not lost (#881). Where a Linux has none, the end of the trip is the end for all.
+priv const ANSWERS_IN: u64 = 60
+/// The trip may take as long as its questions, those that run side by side counted once, and a Linux that slept needs some seconds to wake [choice: 20, as in `wsl.home`].
+fn trip_seconds(questions: u64) -> u64 { (questions + ASKED_AT_ONCE - 1) / ASKED_AT_ONCE * ANSWERS_IN + 20 }
+
 /// What the sh of the Linux does. The answers wait in its memory, in a new folder that only this person can read. The folder goes however the sh ends:
 /// a trip that is cut off ends it with a signal, and without the traps the folder stayed in 36 of 40 (#751). So its name is known before it is made.
 /// `d` is empty as long as there is no folder of ours. sh waits with a signal until `mkdir` is over, but `wait` ends at once (POSIX, "Signals and Error Handling").
-priv const BEGIN: str = "d=\ntrap 'rm -rf \"$$d\"' EXIT\ntrap 'exit 1' HUP INT TERM PIPE\nfor at in /dev/shm \"$${TMPDIR:-/tmp}\"; do\n  d=$$(mktemp -u \"$$at/workspace-XXXXXXXXXX\") && (umask 077; mkdir \"$$d\") 2>/dev/null && break\n  d=\ndone\n[ \"$$d\" ] || exit 9\none() { n=$$1; shift; \"$$@\" >\"$$d/$$n.out\" 2>\"$$d/$$n.err\"; echo $$? >\"$$d/$$n.end\"; }\n"
+priv const BEGIN: str = "d=\ntrap 'rm -rf \"$$d\"' EXIT\ntrap 'exit 1' HUP INT TERM PIPE\nfor at in /dev/shm \"$${TMPDIR:-/tmp}\"; do\n  d=$$(mktemp -u \"$$at/workspace-XXXXXXXXXX\") && (umask 077; mkdir \"$$d\") 2>/dev/null && break\n  d=\ndone\n[ \"$$d\" ] || exit 9\n"
+
+/// One question, in an sh of its own. `timeout` makes a group of its own of git and whatever git starts, which no signal for the trip reaches. So this sh hands it on, or git would go on in the
+/// Linux after the trip was cut off (#881). A program in the background gets no input unless it is given one: that is what 3 is for.
+priv const ONE: str = "one() {\n  n=$$1; shift\n  trap 'kill $$! 2>/dev/null; exit 1' HUP INT TERM PIPE\n  { $$limit \"$$@\" <&3 3<&- >\"$$d/$$n.out\" 2>\"$$d/$$n.err\" & } 3<&0\n  wait $$!; echo $$? >\"$$d/$$n.end\"\n}\n"
 
 /// Before each answer: how git ended, and how many bytes the answer and the complaint have.
 priv const TELL: str = "tell() {\n  s=$$(wc -c <\"$$d/$$1.out\")\n  if [ $$s -gt $$most ]; then : >\"$$d/$$1.out\"; echo big >\"$$d/$$1.end\"; s=0; fi\n  echo $$(cat \"$$d/$$1.end\") $$s $$(wc -c <\"$$d/$$1.err\")\n  cat \"$$d/$$1.out\" \"$$d/$$1.err\"\n}\n"
 
-fn script_of(words: Vec<Vec<str>>, inputs: Vec<str>, most: u64 = MOST_SAID) -> str {
-    let s = "most=${most}\n${BEGIN}${TELL}"
+fn script_of(words: Vec<Vec<str>>, inputs: Vec<str>, most: u64 = MOST_SAID, seconds: u64 = ANSWERS_IN) -> str {
+    let s = "most=${most}\nlimit=\ncommand -v timeout >/dev/null && limit='timeout ${seconds}'\n${BEGIN}${ONE}${TELL}"
     for ix in 0..words.len() {
         let line = "one ${ix} ${std.text.join([quoted(w) for w in words[ix]], " ")}"
         s.push(if inputs[ix] == "" { "${line} </dev/null &\n" } else { "printf %s ${quoted(inputs[ix])} | ${line} &\n" })
@@ -91,7 +101,9 @@ priv fn ask_there(env: Vec<str>, path: str, distro: str, all: Vec<Question>) -> 
         let at = args.find_index(|a| a == "--exec") ?? 0
         words.push([args[ix].clone() for ix in at + 1..args.len()])
     }
-    let (raw, wrong) = told_by_sh(wsl.command(distro, "sh", ["-s"], .Some(env.clone())), path, script_of(words, [q.input.clone() for q in all]))
+    let trip = wsl.command(distro, "sh", ["-s"], .Some(env.clone()))
+    std.sys.timeout(mut trip, trip_seconds(all.len()) * 1_000_000_000)
+    let (raw, wrong) = told_by_sh(trip, path, script_of(words, [q.input.clone() for q in all]))
     // Whoever was cut off may have told half of an answer.
     if wrong != "" { return [Reply { why: wrong.clone() } for _ in all] }
     parted_replies(path, all, raw)
@@ -128,6 +140,8 @@ fn parted_replies(path: str, all: Vec<Question>, raw: Vec<u8>) -> Vec<Reply> {
         at = std.num.min(mid + repo.to_number(head[2]), raw.len())
         if head[0] == "big" { replies.push(Reply { why: TOO_BIG, big: true }); continue }
         let code = std.num.min(repo.to_number(head[0]), 255).to_u8()
+        // So `timeout` says that the time was over, and the one of busybox: that it ended git with a signal (128 + 15).
+        if code == 124 || code == 143 { replies.push(Reply { why: no_start(.TimedOut) }); continue }
         replies.push(Reply { said: std.text.from_utf8_lossy(raw[from..mid]), why: wrong_in(path, q.args, .Code(code), std.text.from_utf8_lossy(raw[mid..at])) })
     }
     replies
