@@ -1,0 +1,74 @@
+/// An answer that is read while its pieces come: every word stands there once (#870). The names and numbers are those of a real opencode, see pieces.blood;
+/// the same with one that runs is in live_tests.blood, "who comes in the middle of an answer".
+namespace opencode
+
+/// What the server says about the answer from now on, in its page and alone. `parts`: its paragraphs.
+priv fn server_has(parts: Vec<str>, over: bool) needs { http.ClientStubCtrl } {
+    let texts: Vec<str> = ["{\"type\":\"text\",\"text\":\"${p}\"}" for p in parts]
+    let one = "{\"id\":\"msg_1\",\"type\":\"assistant\",\"content\":[${std.text.join(texts, ",")}],\"time\":{\"created\":5${if over { ",\"completed\":9" } else { "" }}}}"
+    http.ClientStubCtrl.on_get("/api/session/ses_1/message/msg_1", 200, "{\"data\":${one}}")
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=10&order=desc" }, 200, "{\"data\":[${one}]}")
+}
+
+/// An event that names no message, so that the newest page is read.
+priv const READ: str = "session.inbox.delivered"
+
+/// An event that names the message, so that it is read alone.
+priv const STEP: str = "session.tool.called"
+
+/// What stands on the screen after these: `READ`, `STEP`, or a piece as "0:words" with the number of its paragraph.
+priv fn shown_after(events: Vec<str>) -> talk.State needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    let s = talk.State { link: .Ready, chat: "ses_1", door: .Some(here()) }
+    let pieces = Pieces {}
+    for event in events {
+        let text = if event == READ { "{\"type\":\"${READ}\",\"data\":{\"sessionID\":\"ses_1\"}}" } else if event == STEP { "{\"type\":\"${STEP}\",\"data\":{\"sessionID\":\"ses_1\",\"assistantMessageID\":\"msg_1\"}}" } else {
+            "{\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"ses_1\",\"assistantMessageID\":\"msg_1\",\"ordinal\":${event[0..1]},\"delta\":\"${event[2..event.len]}\"}}"
+        }
+        let doc = std.json.Doc.parse(text) ?? continue
+        try { heard(here(), "ses_1", 0, doc, mut pieces, |move t: talk.Told| { s.hear(move t) })? } catch { NoAnswer { .. } => {} }
+    }
+    s
+}
+
+test "an answer that is finished takes no piece that comes late (#870)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        server_has(["Orders 2."], true)
+        let s = shown_after([READ, "0:Orders ", "0:2."])
+        assert s.said.len() == 1 && !s.said[0].open
+        std.test.assert_eq_str("words", s.said[0].words(), "Orders 2.")
+        // The page alone: for a finished answer nothing is asked again.
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "an answer that was read in the middle of a paragraph is read again for each piece of it, and goes on by itself in the next one (#870)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        // Two of the three pieces were in the page already.
+        server_has(["The login page"], false)
+        let s = shown_after(["0:The ", READ, "0:login ", "0:page"])
+        std.test.assert_eq_str("in the middle", s.said[0].words(), "The login page")
+        assert s.said[0].open && http.ClientStubCtrl.requests().len() == 3
+        // The same when the message was read alone, for a tool that began beside it.
+        std.test.assert_eq_str("for a tool", shown_after(["0:The ", STEP, "0:login ", "0:page"]).said[0].words(), "The login page")
+        assert http.ClientStubCtrl.requests().len() == 6
+        // A second paragraph that nobody has read: its pieces are added, and nothing is asked for.
+        let next = shown_after([READ, "1: is", "1: new"])
+        std.test.assert_eq_str("the next one", next.said[0].words(), "The login page is new")
+        assert http.ClientStubCtrl.requests().len() == 7
+    }
+}
+
+test "a paragraph that began without a word when it was read, and one that is over by then (#870)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        server_has(["First.", ""], false)
+        let p = Pieces {}
+        let said = read_one("{\"data\":{\"id\":\"msg_1\",\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"First.\"},{\"type\":\"tool\",\"name\":\"read\"},{\"type\":\"text\",\"text\":\"\"}],\"time\":{\"created\":5}}}")
+        assert said is .Some(one) && one.open && one.texts == 2
+        if said is .Some(one) { p.take(one) }
+        assert p.of("msg_1", .Some(0)) is .Known && p.of("msg_1", .Some(1)) is .Again && p.of("msg_1", .Some(2)) is .New
+        // Another answer, and an opencode that names no paragraph.
+        assert p.of("msg_2", .Some(0)) is .New && p.of("msg_1", .None) is .New
+        // A piece of the first paragraph changes nothing.
+        std.test.assert_eq_str("known", shown_after([READ, "0:First."]).said[0].words(), "First.")
+    }
+}

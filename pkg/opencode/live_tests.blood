@@ -333,6 +333,67 @@ test "with opencode: Stop ends a long answer, and what was written meanwhile is 
     }
 }
 
+/// The words of the newest answer.
+priv fn newest_words(s: talk.State) -> str { for ix in 0..s.said.len() { let m = s.said[s.said.len() - 1 - ix]; if m.who == talk.Who.Ai { return m.words() } }; "" }
+
+/// #870. The one who comes reads the answer as far as it is, and pieces of just these words can wait already.
+test "with opencode: who comes in the middle of an answer reads every word once, and the rest as it comes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let whole = ""
+        for n in 1..400 { whole = "${whole}word ${n} " }
+        let s = talk.State { chat: chat.clone() }
+        let wrong: Vec<str> = []
+        let grew = 0u64
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            if !until(mut s, told, |s| s.link == talk.Link.Ready) { wrong.push("not ready") }
+            does(s, .Say { id: new_id("msg"), text: "Count for me. SLOW" }, out, tell)
+            if !until(mut s, told, |s| speaks(s)) { wrong.push("does not speak") }
+            // Again and again, each time at another moment of the answer.
+            for come in 0..5 {
+                let later = std.sync.Channel.new<talk.Told>(0)
+                let tells = later.sink()
+                let x = talk.State { chat: chat.clone() }
+                scope {
+                    let two = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tells.try_send(move t) }) }
+                    if !until(mut x, later, |x| x.link == talk.Link.Ready && newest_words(x) != "") { wrong.push("${come}: not ready") }
+                    let first = newest_words(x).len
+                    let end = std.sys.Clock.now() + 1_500_000_000
+                    while std.sys.Clock.now() < end {
+                        while later.try_recv() is .Ok(told) {
+                            x.hear(move told)
+                            let now = newest_words(x)
+                            if !whole.starts_with(now) && wrong.len() < 3 { wrong.push("${come}: ${now}") }
+                        }
+                        std.time.sleep(std.time.millis(10))
+                    }
+                    if newest_words(x).len >= first + 21 { grew += 1 }
+                    std.tasks.scope_token().cancel()
+                    std.tasks.Task.join_ok(move two)
+                }
+                std.sync.Sink.release(move tells)
+                std.sync.Channel.release(move later)
+            }
+            push_button(mut s, .Stop, out, tell)
+            if !until(mut s, told, |s| stands(s)) { wrong.push("does not stop") }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.test.assert_eq_str("grew ${grew} times", std.text.join(wrong, " | "), "")
+        assert grew == 5
+    }
+}
+
 priv fn push_button(mut s: talk.State, act: talk.Action, out: Outside, tell: std.sync.Sink<talk.Told>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if s.press(act) is .Some(job) { do_job(job, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
 }
