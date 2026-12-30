@@ -1,14 +1,16 @@
 /// What the person sent and opencode has not told of yet, so that a message that could not be sent keeps its own words, its own line of the page
 /// and its id (issue #356). Nothing here is sent by itself.
 ///
-///     say ──▶ Way ──opencode tells of it──▶ Taken ──it tells who is at work, or the connection is lost──▶ gone
+///     send ─▶ Way ──opencode tells of it──▶ Taken ──next poll or disconnect──▶ gone
+///              │                         └▶ Filing (reply) ──line saved──▶ gone
 ///              └──could not be sent──▶ gone   the numbered request and its ID belong to Sent
 ///                                  ──▶ Field  nothing else stood in the field
 ///                                  ──▶ Above  something did, and that is left alone
 ///     Above ──"Edit", with an empty field──▶ Field
 ///           ──"Send again"──▶ Page, until it goes out in the same moment
 ///     Page, Field, Above ──sent again, word for word──▶ Way, with the same id
-///                        ──opencode tells of it after all, or it is taken away──▶ gone
+///                        ──opencode tells of a reply after all──▶ Filing
+///                        ──another message arrives after all, or it is taken away──▶ gone
 ///     Way, Page ──the program ends, or the power goes──▶ Above, `unsure`: after the next start (kept.blood, issue #719)
 ///
 /// The same id, because opencode gives back the message that it has under an id and adds no second one (`packages/protocol/src/groups/session.ts:388`,
@@ -22,20 +24,21 @@ namespace chat
 pub struct Posted { id: str, draft: Draft, source: talk.Source, given: bool = false, stand: Post = Post.Way, unsure: bool = false }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Post { Way, Taken, Page, Field, Above }
+pub enum Post { Way, Taken, Filing, Page, Field, Above }
 
-/// The id that these words have to go out with again, when they could not be sent before.
-pub fn State.id_of(s: State, draft: Draft) -> Option<str> {
-    for p in s.posted { if p.stand != Post.Way && p.stand != Post.Taken && p.id != "" && p.draft == draft && p.source == s.talk.origin() { return .Some(p.id.clone()) } }
-    .None
+/// Send again names one post. Two messages can have the very same words.
+/// A receipt between the click and the worker retires this retry.
+pub fn State.retrying(s: State, id: str, draft: Draft, source: talk.Source) -> bool {
+    s.posted.any(|p| p.id == id && p.source == source && p.draft == draft && (p.stand == Post.Page || p.stand == Post.Field))
 }
 
 /// Nobody knows yet whether opencode has it.
 pub fn State.on_way(s: State, id: str) -> bool { s.posted.any(|p| p.stand == Post.Way && p.id == id) }
 
 fn State.post(mut s: State, id: str, draft: Draft, given: bool) {
-    s.posted.retain(|p| p.id != id)
-    s.posted.push(Posted { id: id.clone(), draft: draft.clone(), source: s.talk.origin(), given })
+    let source = s.talk.origin()
+    s.posted.retain(|p| p.id != id || p.source != source)
+    s.posted.push(Posted { id: id.clone(), draft: draft.clone(), source, given })
 }
 
 /// What could not be sent finds its place. The field takes it only when nothing is begun there: words for one line never get among those for another.
@@ -85,11 +88,21 @@ fn State.arrived(mut s: State, told: talk.Told) {
 priv fn State.has_come(mut s: State, r: talk.Receipt) {
     let ix = s.posted.find_index(|p| p.id == r.id && p.source.chat == r.chat && p.source.linux == r.linux) ?? return
     let p = s.posted[ix].clone()
-    // That the AI is at it comes a moment later.
-    if p.stand == Post.Way { s.posted[ix].stand = .Taken; return }
-    // What was changed in the field since is another message.
     if p.stand == Post.Field && s.begun() == p.draft { s.clear_field() }
-    s.posted.retain(|x| x.id != r.id || x.source != p.source)
+    if !p.given && p.draft.line != 0 {
+        // The window retires this post only after Sent saves the ID.
+        s.posted[ix].stand = .Filing
+    } else if p.stand == Post.Way || p.stand == Post.Taken {
+        s.posted[ix].stand = .Taken
+    } else { s.posted.retain(|x| x.id != r.id || x.source != p.source) }
+}
+
+/// The conversation can be ahead of the draft file after a restart. A
+/// failed message may also be back in the field beside new words.
+pub fn State.filed(mut s: State, id: str, source: talk.Source) {
+    let ix = s.posted.find_index(|p| p.id == id && p.source == source) ?? return
+    if s.posted[ix].stand == Post.Field && s.begun() == s.posted[ix].draft { s.clear_field() }
+    s.posted.retain(|p| p.id != id || p.source != source)
 }
 
 fn State.clear_field(mut s: State) {
@@ -102,15 +115,15 @@ fn State.clear_field(mut s: State) {
 pub fn State.unsent(s: State) -> Vec<Posted> { [p.clone() for p in s.posted if p.stand == Post.Above] }
 
 /// A click on one of them.
-fn State.pick(mut s: State, act: Pick, draft: Draft) -> Option<Out> {
-    let ix = s.posted.find_index(|p| p.stand == Post.Above && p.draft == draft) ?? return .None
-    let p = s.posted[ix].clone()
+fn State.pick(mut s: State, act: Pick, p: Posted) -> Option<Out> {
+    let ix = s.posted.find_index(|x| x.stand == Post.Above && x == p) ?? return .None
     match act {
         .Again => {
             if s.talk.link != talk.Link.Ready { return .None }
-            // Away at once, so that a second click does not make a second order of it. Its id is found by its words (`id_of`).
+            if p.id != "" && p.source != s.talk.origin() { s.note = "Not sent. Return to the original chat first."; return .None }
+            // A second click cannot send it twice.
             if p.id == "" { s.drop_above(ix) } else { s.posted[ix].stand = .Page }
-            return s.send(p.draft.clone())
+            return s.send(p.draft.clone(), p.id)
         }
         .Edit => if s.is_idle() { s.drop_above(ix); s.fill(p) }
         .Drop => s.drop_above(ix)
