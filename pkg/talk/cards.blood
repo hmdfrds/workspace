@@ -74,17 +74,81 @@ pub fn State.card_for(s: State, round: u64) -> Option<Changed> {
     }
 }
 
-fn State.tested(mut s: State, round: u64, move all: Vec<repo.Tested>) {
-    let at = s.locate(round) ?? return
+/// One comparison can ask many times, even when the files have not changed.
+/// The worker returns this pair with its result (#855).
+@derive(Copy, Eq)
+pub struct TestRead { round: u64, request: u64 }
+
+/// At most one result is kept. An unanswered read can never clear a failure.
+/// `through` includes all reads from before this card or its project list.
+pub struct Checks {
+    asked: u64 = 0
+    through: u64 = 0
+    runs: Option<Vec<repo.Tested>> = .None
+}
+
+pub fn Checks.earlier(c: Checks) -> bool { c.runs.is_some() && c.through < c.asked }
+
+/// Only the original conversation can start a read. The card can await
+/// its words on an older page when the comparison comes back.
+pub fn State.change_card(mut s: State, move card: Changed, news: bool) -> Option<Job> {
+    let id = "round-${card.round}"
+    card.others = s.others(card.from)
+    if news {
+        s.said.retain(|x| x.id != id)
+        s.leave_out(id)
+        if !card.any() { return .None }
+    }
+    let read = TestRead { round: card.round, request: s.last_read + 1 }
+    let job = if card.rows.len() > 0 && card.from != "" { s.ask(.Tests { read, from: card.from.clone() }) } else { .None }
+    let request = if job.is_some() { read.request } else { 0u64 }
+    if news {
+        if request > 0 { card.tests = Checks {} }
+        card.tests.ask(request)
+        s.said.push(Said { id, who: .Note, changed: .Some(move card) })
+    } else {
+        let at = s.locate(card.round) ?? return .None
+        match at {
+            .Here(i) => s.said[i].refresh_card(move card, request)
+            .Older(i) => s.cards.apart[i].said.refresh_card(move card, request)
+            .Away { .. } => return .None
+        }
+    }
+    if job.is_some() { s.last_read = read.request }
+    move job
+}
+
+/// Keep earlier observations only when the command still refers to the
+/// same project folders. Compare them again with the new file times.
+priv fn Said.refresh_card(mut x: Said, move card: Changed, request: u64) {
+    let old = std.mem.replace(mut x.changed, .None) ?? return
+    card.tests = if old.homes == card.homes && old.from == card.from { std.mem.replace(mut old.tests, Checks {}) } else { Checks {} }
+    card.tests.ask(request)
+    x.changed = .Some(move card)
+}
+
+priv fn Checks.ask(mut c: Checks, request: u64) {
+    if request == 0 { return }
+    if c.asked == 0 { c.through = request - 1 }
+    c.asked = request
+}
+
+pub fn State.tested(mut s: State, read: TestRead, move all: Vec<repo.Tested>) -> bool {
+    let at = s.locate(read.round) ?? return false
     match at {
-        .Here(i) => s.said[i].with_tests(move all)
-        .Older(i) => s.cards.apart[i].said.with_tests(move all)
-        .Away { owner, row } => s.parked[owner].apart[row].said.with_tests(move all)
+        .Here(i) => s.said[i].with_tests(read.request, move all)
+        .Older(i) => s.cards.apart[i].said.with_tests(read.request, move all)
+        .Away { owner, row } => s.parked[owner].apart[row].said.with_tests(read.request, move all)
     }
 }
 
-priv fn Said.with_tests(mut x: Said, move all: Vec<repo.Tested>) {
-    let card = std.mem.replace(mut x.changed, .None) ?? return
-    card.tests = .Some(move all)
+priv fn Said.with_tests(mut x: Said, request: u64, move all: Vec<repo.Tested>) -> bool {
+    let card = std.mem.replace(mut x.changed, .None) ?? return false
+    let take = request > card.tests.through && request <= card.tests.asked
+    if take {
+        card.tests.through = request
+        card.tests.runs = .Some(move all)
+    }
     x.changed = .Some(move card)
+    take
 }
