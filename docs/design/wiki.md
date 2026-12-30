@@ -359,6 +359,22 @@ People sign in with their library card. A lost card is refused.[^lost]
 
 ![](login.board)
 
+### All pages at once
+
+`ws wiki check` answers for the whole wiki, for you in a terminal and for every AI (#755). Nothing on the screen moves, no page gets a mark, and nothing is stored.
+
+```mermaid
+flowchart LR
+  P[all pages] -->|25 at a time| G[git: one look at each project] --> J[each page judged by itself]
+  J --> A["says something that is gone: what the open page says in yellow"]
+  J --> B["all is there, but the code of its places is another one"]
+  J --> C[not known, and why]
+```
+
+- **One rule.** The open page and this answer use the same questions (`claims_in`) and the same judgement (`git.held_of`, `other_value`), so they cannot differ. Work that is on its way is not called out of date.
+- **It never says that a page is true.** For the second group a sentence can be wrong all the same, so its places are named to be read.
+- **Time.** 50 pages with 150 quotes in a project with 30,826 commits: 1.0 s when 2 had something gone, 6.5 s when 21 had. One page after the other took 14.9 s. After 18 s no further piece is begun, and the answer says from which page on nobody looked.
+
 ## Decided
 
 - 12 December 2026: signed in for [twelve hours](../Map/library-backend/src/main/resources/application.yml "session.hours = 12"). "Night shift lost their work."
@@ -467,4 +483,4 @@ Few rules on purpose. Another one comes only when a trial shows a miss it would 
 | a flow drawn from a recorded test | 1 of 10 drawn from reading was wrong; the bar was 2 (same trial) |
 | real screens of the program that say when they are old | the word would come nearly always: silent for none of 28 commits that changed nothing to see (same trial) |
 
-**What this design cannot do:** it does not mark a sentence that became false through a colleague's change until somebody clicks it, checks the page or works at that place. A mark that is right most of the time was not found in thirteen rounds.
+**What this design cannot do:** it does not mark a sentence that became false through a colleague's change until somebody clicks it, checks the page, works at that place or asks for the whole wiki (section 6). A mark that is right most of the time was not found in thirteen rounds.
