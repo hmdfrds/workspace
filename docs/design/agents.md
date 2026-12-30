@@ -41,6 +41,7 @@ When an answer breaks a web address just before `#login`, chat keeps the address
 |---|---|
 | End | New words stay in view. |
 | First | The message just sent or opened goes towards the top. A long answer grows below. |
+| Reveal | When you open a report or steps at the end, the last words stay in view if they fit. A long list opens from its first row. |
 | Here | Scrolling holds the words you chose in place. **To the end** returns to the newest words. **New below** says more has arrived. |
 
 Only nearby messages need layout. Moving to the start asks for older ones. Following a line also asks for earlier messages until it finds its answer or reaches the limit of what OpenCode can supply.
