@@ -146,6 +146,8 @@ Only you ask for work. Creating a task leaves the work itself for later. Sending
 
 **Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
 
+**Stop** in the chat interrupts the [current work and its helpers](agents.md#pause-go-on-and-stop). It applies to the whole chat. Changes already made stay in place. You can give a different task next. Its answer belongs to its own line. An answer alone leaves the task open.
+
 Workspace saves the line number and the message ID together before [asking the chat to send](../../app/giving.blood). If that save fails, nothing goes out. A reply that could not be saved leaves the earlier answer in place. The copy of open lines for the AI can be made again. Its failure alone does not stop the request.
 
 **Try again.** Give the same task in the same chat to reuse its message ID. Workspace compares the saved request, selected text, [picture contents in the message](agents.md#sending-pictures) and the task revision. OpenCode receives those pictures with the message. It still reads the task page later. If the request changed, check the chat before dismissing the unconfirmed row. A new order can start a second run. Dismissing a row cannot cancel either run.
