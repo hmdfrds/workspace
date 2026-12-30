@@ -5,33 +5,86 @@ priv const CHILDREN: str = "/api/experimental/job?sessionID=ses_1&descendants=tr
 
 priv const SWITCH: str = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=shop"
 
-test "The first control waits for the age check and keeps the old correction out of a fresh question (#125)" {
+priv const HELD: str = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"second","state":"stopped","usage":null,"stopped":{"messages":["m1"],"helpers":[]}}}"#
+priv const STEER: str = r#"{"data":[{"sessionID":"ses_1","id":"m2","type":"user","delivery":"steer","payload":{"text":"Use production again. SLOW"}}]}"#
+
+/// The second prompt opens the same chat without rotating its ticket.
+/// Its inbox entry is visible before the first word of the new answer.
+test "a new question during an interruption check still lets the person correct it and Stop (#839)" {
+    provide { std.sys.Host, http.Client.Stub(.empty()) } {
+        let door = here()
+        door.folder = "shop"
+        let later = HELD.replace(r#""state":"stopped""#, r#""state":"open""#).replace(r#""serial":4"#, r#""serial":5"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, STEER)
+        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, later)
+        let s = talk.State { chat: "ses_1", link: .Ready, door: .Some(door.clone()) }
+        s.control = talk.Control { instance: "run", serial: 3, ticket: "second" }
+        let note = controls_for(door, "ses_1", proof(HELD, "ses_1", "")?)?
+        let source = s.origin()
+        s.hear(.Observed { source, control: note })
+        s.hear(.One { said: talk.Said { id: "m2", who: .Me, bits: [.Words { text: "Use production again. SLOW" }] } })
+        s.hear(.Round { busy: true, helpers: [], questions: [] })
+        s.hear(.More { id: "a2", text: "word 3 " })
+        assert speaks(s)
+        let sends = s.ask(.Say { id: "m3", text: "no, use staging" }) is .Some(_)
+        let stops = s.press(.Stop) is .Some(_)
+        std.test.assert_eq_str("During the second answer", "Send ${sends}, Stop ${stops}", "Send true, Stop true")
+        assert s.control.serial == 5 && s.control.stopped.messages == ["m1"]
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2 && requests[0].method == http.Method.Get
+        let .Json { data } = requests[1].body else { assert false; return }
+        assert word_in(std.json.Doc.parse(data)?.root(), "input", "action") == "look"
+    }
+}
+
+test "The first control waits for the age check and opens an empty inbox (#125)" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
         let door = here()
         door.folder = "shop"
         let checking = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"first","state":"checking","usage":null,"stopped":null}}"#
-        let stopped = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"second","state":"stopped","usage":null,"stopped":{"messages":["m1"],"helpers":[]}}}"#
         http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, checking)
         // A stub route keeps answering until the server changes.
         assert try { let _ = control(door, "ses_1", "read")?; false } catch { NoAnswer { starting, .. } => starting }
         http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, stopped)
-        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/inbox" }, 200, r#"{"data":[{"sessionID":"ses_1","id":"m2","type":"user","delivery":"steer","payload":{"text":"Check again."}}]}"#)
+        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD)
+        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, r#"{"data":[]}"#)
         let current = first_control(door, "ses_1")
-        assert current.state == talk.Run.Waiting && current.stopped.messages == ["m1"]
+        assert current.state == talk.Run.Open && current.stopped.messages == ["m1"]
         assert current.ticket == "second" && current.instance == "run" && current.serial == 4
         assert http.ClientStubCtrl.requests().len() == 3
     }
 }
 
-test "a quiet parent can hold an order even before the cancelled helper wakes it (#125)" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"second","state":"idle","usage":null,"stopped":null}}"#)
-        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, r#"{"data":[{"sessionID":"ses_1","id":"m2","type":"user","delivery":"queue","payload":{"text":"Next."}}]}"#)
-        let current = first_control(door, "ses_1")
-        assert current.state == talk.Run.Queued && current.stopped.messages.len() == 0
+test "a stopped chat still holds a correction and a quiet parent still holds a queued order (#125, #839)" {
+    let idle = HELD.replace(r#""state":"stopped""#, r#""state":"idle""#).replace(r#"{"messages":["m1"],"helpers":[]}"#, "null")
+    for (reply, people, state) in [(HELD.clone(), STEER.clone(), talk.Run.Waiting), (idle.clone(), STEER.replace("steer", "queue"), .Queued)] {
+        provide { std.sys.Host, http.Client.Stub(.empty()) } {
+            let door = here()
+            door.folder = "shop"
+            let held = proof(reply, "ses_1", "")?
+            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, people)
+            http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply.replace("\"serial\":4", "\"serial\":5"))
+            let current = controls_for(door, "ses_1", held)?
+            assert current.state == state && current.serial == 5
+            assert current.ticket == "second"
+            if state == talk.Run.Waiting { assert current.stopped.messages == ["m1"] }
+            else { assert current.stopped.messages.len() == 0 }
+        }
+    }
+}
+
+test "a check cannot borrow another window's decision or an earlier reading (#839)" {
+    let open = HELD.replace("\"state\":\"stopped\"", "\"state\":\"open\"")
+    let next = open.replace("\"serial\":4", "\"serial\":5")
+    for reply in [next.replace("run", "other"), next.replace("second", "third"), open.clone(), open.replace("\"serial\":4", "\"serial\":3"), "{}"] {
+        provide { std.sys.Host, http.Client.Stub(.empty()) } {
+            let door = here()
+            door.folder = "shop"
+            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, STEER)
+            http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply)
+            assert try { let _ = controls_for(door, "ses_1", proof(HELD, "ses_1", "")?)?; false } catch { NoAnswer { .. } => true }
+            assert http.ClientStubCtrl.request_count() == 2
+        }
     }
 }
 
