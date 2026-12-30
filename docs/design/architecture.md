@@ -67,6 +67,7 @@ stateDiagram-v2
     Arriving --> Drawing: the area has answered
     Arriving --> [*]: Refused, the person went on
     Arriving --> [*]: Unavailable, the time is up
+    Drawing --> Drawing: the host has not accepted the frame yet
     Drawing --> Arriving: a fresh read began, the same time limit holds
     Drawing --> [*]: Shown, the start of the target is in view
     Drawing --> [*]: Missing, the page is in view without the requested part
@@ -75,7 +76,7 @@ stateDiagram-v2
 ```
 
 - A page names a control and its pane (`State.landmark` in `app/pages.blood`). For a heading the editor names the row by its byte in the text, so wrapping can change. For a day it also names the date. Changes points to the title of the open change. Map points to the file after its lines arrive, or supplies a rectangle inside the map. The reader distinguishes notes (an empty file, different line endings) from failures (binary, too large or missing).
-- The window checks the start against the pane, the room below Back and the size of the window (`app/visible.blood`, `pkg/look/target.blood`). The reply concerns that one layout. It promises neither the whole document nor that somebody looked at it. Another program can cover Workspace.
+- The window checks the start against the pane, the room below Back and the size of the window (`app/visible.blood`, `pkg/look/target.blood`). The window waits while Blood has a frame to submit. The reply concerns that one layout. It promises neither the whole document nor that somebody looked at it. Another program can cover Workspace.
 - "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
 - A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
 - A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
