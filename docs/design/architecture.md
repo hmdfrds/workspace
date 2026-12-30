@@ -273,6 +273,17 @@ stateDiagram-v2
 - **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
 - The history has the same two moments, a minute of quiet and ten minutes at most (`pkg/history/history.blood`).
 
+## When the power goes in the middle of a click
+
+One file is written whole or not at all (`files.put`, `files.save`). A click can change two, and the power can go between them. Two rules hold for that (#846):
+
+- **What must agree is written down first.** A task and its box on the day: `Tasks/pending-boxes.json` says what is still to be done, and the next start does it (`pkg/tasks/linked.blood`). When the power goes again meanwhile, the start after that does it.
+- **Everything else is written in the order in which the state between the two does no harm.** A note goes to the deleted ones before it leaves the map, so for a moment it is in both. A secret keeps its old name beside the new one before a single page is changed. A deleted page of the wiki can keep its line in the tree, which says "missing" until it is deleted there too. A tag with its new name in some files gets it in the rest when it is asked once more.
+
+Refused: a journal for all files together, as a database has. The pages are plain files that other programs change too, so it could not promise more than this, and only one kind of click needs it.
+
+`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. Not tried: the history, which git writes, and a real disk.
+
 ## Many projects
 
 **A quick question never waits behind a long search** (#751, `app/behind.blood`, `Job.queue`). What a click wants takes git some milliseconds; a search through all the code of a project takes up to some seconds, and the Map wants one for each. So the two stand in different lines ("Bulkhead pattern", learn.microsoft.com/azure/architecture/patterns/bulkhead).
