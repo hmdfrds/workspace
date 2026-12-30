@@ -141,12 +141,12 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    (`docs/blood-style.md`, "Visibility").
 6. **Files by concept**, about 100 to 500 lines. The file named like the package holds `State`, `Msg` and `on` and is the
    one to read first. No `utils`, no `common`.
-   `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.
    `look` has tests for its colours; the rest of it is drawn in the tests of every area.
    A package that reads text from outside (code, a message of git, a page, an answer of the AI) gives each of its readers to `odd_tests.blood`, which damages
    texts at random: a fault cannot be caught in Blood, so one odd file would end the whole program (#794). A new reader is one more line there.
    `app/odd_tests.blood` draws the whole window with such texts and works it with random keys and clicks (#809): a new place is one more line in `random_place`.
+   `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`.
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 
