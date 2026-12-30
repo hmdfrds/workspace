@@ -4,7 +4,14 @@
 /// one that has a window. It protects against accidents: whoever writes the value in another form on purpose gets to see it.
 ///
 /// An AI inside of a Linux (WSL) starts the same program, says `--linux "$$WSL_DISTRO_NAME:$$PATH"`, and the command runs in that Linux.
-/// What it prints comes at its end, all at once. Tests: command_tests.blood.
+///
+/// Apart from the dots a command behaves as if it had been started without this (#777): what it prints comes at once, what is piped in arrives, and when
+/// this program is ended, so is everything the command has started.
+///
+///     runs ──it ends──▶ what it said last is read ──▶ ended; what it has left behind on purpose stays
+///      └──this program is ended, or nobody reads any more──▶ the job of Windows ends it with all it has started
+///
+/// Tests: command_tests.blood. Input, Ctrl+C and the end from outside need real programs: workspace-evidence, docs/design/trials/777-as-it-comes.
 namespace command
 
 /// One call, as it was written.
@@ -31,6 +38,12 @@ secret.exe names
 
 /// Ends as the program did, or with 125 when it was not started, as `env` and `docker run` do.
 priv const NOT_STARTED: u8 = 125
+/// Nobody reads any more: what a shell says of a program that ended for that reason (128 and SIGPIPE).
+priv const NOT_READ: u8 = 141
+/// So long one output is waited for before the other one has its turn, so no line is later than this [choice].
+priv const TURN: u64 = 20_000_000
+/// The command has ended. If something it left behind holds its output open, no end comes, and this long nothing more was said [choice].
+priv const SILENT: u64 = 100_000_000
 
 pub fn main() -> u8 {
     provide { std.sys.Host, vault.Vault } {
@@ -40,12 +53,13 @@ pub fn main() -> u8 {
         let folder = std.sys.Env.var("WORKSPACE_FOLDER") ?? "${std.sys.home_dir() ?? "."}/Workspace"
         try {
             if args == ["names"] { say("${std.text.join(vault.names(folder)?, "\n")}\n"); return 0 }
-            let e = run(folder, order_of(args)?)?
-            // Whoever does not read it to its end is no fault of the command.
-            try { std.sys.Stdio.write_out(e.out)?; std.sys.Stdio.write_err_bytes(e.err)? } catch { std.sys.IoError { .. } => {} }
-            e.code
+            // Ctrl+C reaches the command by itself, in the same console. It may need a moment to tidy up, and this program ends when the command has.
+            let keys = std.sys.Signals.open([.Int, .Quit])?
+            defer { try { keys.close()? } catch { std.sys.IoError { .. } => {} } }
+            run(folder, order_of(args)?, |to, bytes| try { match to { .Out => std.sys.Stdio.write_out(bytes)?, .Err => std.sys.Stdio.write_err_bytes(bytes)? }; true } catch { std.sys.IoError { .. } => false })?
         } catch {
             Refused { why } => { std.sys.Stdio.eprintln(why); NOT_STARTED }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Windows did not answer."); NOT_STARTED }
             vault.NotKept { why } => { std.sys.Stdio.eprintln(why); NOT_STARTED }
         }
     }
@@ -87,10 +101,12 @@ priv fn is_name(word: str) -> bool {
     b.len() > 0 && !(b[0] >= '0' && b[0] <= '9') && !b.any(|c| !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
 }
 
-/// What a program printed, without the values, and how it ended.
-struct Ended { out: Vec<u8>, err: Vec<u8>, code: u8 }
+/// The two outputs of a program.
+@derive(Copy, Eq)
+enum To { Out, Err }
 
-fn run(folder: str, o: Order) -> Ended needs { std.sys.Env, std.sys.Fs, std.sys.Process, vault.Vault } fails { Refused, vault.NotKept } {
+/// Runs it and says how it ended. `say` gets what it prints, as it comes and without the values, and answers whether somebody still reads.
+fn run(folder: str, o: Order, say: |To, [u8]| -> bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, vault.Vault } fails { Refused, vault.NotKept } {
     let values: Vec<(str, str)> = []
     for (name, secret) in o.secrets {
         // Whoever has the wrong name finds the right one at once.
@@ -98,10 +114,55 @@ fn run(folder: str, o: Order) -> Ended needs { std.sys.Env, std.sys.Fs, std.sys.
         values.push((name.clone(), vault.value(folder, secret)?))
     }
     let own = [(std.text.from_utf8_lossy(e.key.view_of()), std.text.from_utf8_lossy(e.value.view_of())) for e in std.sys.Env.vars_bytes()]
-    let out = try { std.sys.run_bytes(started(o, values, own), 0)? } catch { std.sys.IoError { .. } => fail Refused { why: not_started(o) } }
-    let hidden = forms([value.clone() for (_, value) in values])
-    if out.truncated { fail Refused { why: "${o.program} printed too much and was stopped." } }
-    Ended { out: without(out.stdout, hidden), err: without(out.stderr, hidden), code: match out.status { .Code { code } => code, _ => NOT_STARTED } }
+    try { pass(started(o, values, own), [value.clone() for (_, value) in values], say)? } catch { std.sys.IoError { .. } => fail Refused { why: not_started(o) } }
+}
+
+/// One output of a program that runs.
+struct Pipe { to: To, dots: Dots, open: bool = true }
+
+/// Waits this long for something to be printed there, and hands it on. False: nothing came.
+priv fn Pipe.read(mut p: Pipe, mut child: std.sys.IoChild, ns: u64, mut read: bool, say: |To, [u8]| -> bool) -> bool {
+    if !p.open { return false }
+    let got = std.bytes.Bytes.new()
+    let some = try { match p.to { .Out => child.read_stdout_within(mut got, ns)?, .Err => child.read_stderr_within(mut got, ns)? } } catch {
+        std.sys.IoError { kind, .. } => { if kind != std.sys.IoKind.TimedOut { p.open = false }; return false }
+    }
+    if some == 0 { p.open = false }
+    let shown = p.dots.shown(got.view_of(), !p.open)
+    if shown.len() > 0 && !say(p.to, shown) { read = false }
+    some > 0
+}
+
+/// No more comes, so what still waited is no value.
+priv fn Pipe.finish(mut p: Pipe, say: |To, [u8]| -> bool) {
+    let left = p.dots.shown([], true)
+    if left.len() > 0 { let _ = say(p.to, left) }
+}
+
+/// Starts it and hands on what it prints until it has ended. Fails when it does not start.
+fn pass(command: std.sys.Command, values: Vec<str>, say: |To, [u8]| -> bool) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
+    // `own_group`: the job of Windows, which ends with this program however that ends (std/sys/process/capture.blood, `spawn_io`).
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })?
+    let out = Pipe { to: .Out, dots: Dots { hidden: forms(values) } }
+    let err = Pipe { to: .Err, dots: Dots { hidden: forms(values) } }
+    let read = true
+    let ended: Option<std.sys.Exit> = .None
+    while read {
+        // First whether it is over, and then what it said: the other way round the last words could come in between.
+        if ended is .None { ended = try { child.try_wait()? } catch { std.sys.IoError { .. } => .Some(.Unknown) } }
+        let ns = if ended is .Some(_) { SILENT } else { TURN }
+        let some = out.read(mut child, if out.open { ns } else { 0 }, mut read, say)
+        if err.read(mut child, if out.open { 0 } else { ns }, mut read, say) { some = true }
+        if ended is .Some(_) && (!some || (!out.open && !err.open)) { break }
+        // It has closed both and goes on.
+        if ended is .None && !out.open && !err.open { ended = try { child.wait_within(1_000_000_000)? } catch { std.sys.IoError { .. } => .Some(.Unknown) } }
+    }
+    let .Some(exit) = ended else { std.sys.IoChild.abort(move child); return NOT_READ }
+    out.finish(say)
+    err.finish(say)
+    // It came to its end by itself, so what it has left behind was meant to stay (as in pkg/opencode/starter.blood).
+    match std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child: kept, .. } = move e; std.sys.IoChild.abort(move kept) } }
+    match exit { .Code { code } => code, _ => NOT_STARTED }
 }
 
 /// Blood starts no script of Windows by itself, for no quoting is safe there (CVE-2024-24576), and npm, npx, ng and mvn are such scripts (#173).
@@ -181,20 +242,44 @@ priv fn in_base64(value: str) -> Vec<Form> {
 
 const DOTS: str = "••••"
 
-/// What was printed, with dots where one of these stands.
-fn without(printed: [u8], hidden: Vec<Form>) -> Vec<u8> {
+/// Puts dots where one of these stands, in a text that comes in pieces. What could still become one waits for the next piece.
+struct Dots { hidden: Vec<Form>, rest: Vec<u8> = [] }
+
+/// All that is sure after this piece. `last`: no more comes.
+fn Dots.shown(mut d: Dots, piece: [u8], last: bool) -> Vec<u8> {
+    let text = move std.mem.replace(mut d.rest, [])
+    text.push_bytes(piece)
     let all: Vec<u8> = []
     let at = 0u64
-    while at < printed.len() {
-        let found = hidden.find_index(|h| printed[at] == h.bytes[0] && at + h.bytes.len() <= printed.len() && printed[at..at + h.bytes.len()] == h.bytes[0..h.bytes.len()])
-        if found is .Some(i) {
-            // Not a part of the dots before it, when two values stand side by side.
-            if hidden[i].before && all.len() > 0 && all[all.len() - 1] < 0x80 { all.truncate(all.len() - 1) }
-            all.push_bytes(std.bytes.of_str(DOTS))
-            at = std.num.min(at + hidden[i].bytes.len() + if hidden[i].after { 1 } else { 0 }, printed.len())
-        } else { all.push(printed[at]); at += 1 }
+    let waits = false
+    while at < text.len() {
+        let found: Option<u64> = .None
+        // The longest come first: a shorter one counts only when no longer one can stand here.
+        for i in 0..d.hidden.len() {
+            let form = d.hidden[i].bytes
+            if text[at] != form[0] { continue }
+            let there = std.num.min(form.len(), text.len() - at)
+            if text[at..at + there] != form[0..there] { continue }
+            if there == form.len() { found = .Some(i); break }
+            if !last { waits = true; break }
+        }
+        if waits { break }
+        let .Some(i) = found else { all.push(text[at]); at += 1; continue }
+        let to = at + d.hidden[i].bytes.len()
+        // The sign behind it has not come yet.
+        if d.hidden[i].after && to == text.len() && !last { waits = true; break }
+        // Not a part of the dots before it, when two values stand side by side.
+        if d.hidden[i].before && all.len() > 0 && is_sign(all[all.len() - 1]) { all.truncate(all.len() - 1) }
+        all.push_bytes(std.bytes.of_str(DOTS))
+        at = if d.hidden[i].after && to < text.len() && is_sign(text[to]) { to + 1 } else { to }
     }
+    // The next piece could begin with a value that shares this sign.
+    if !last && all.len() > 0 && is_sign(all[all.len() - 1]) && d.hidden.any(|h| h.before) { at -= 1; all.truncate(all.len() - 1) }
+    d.rest = std.slice.to_vec(text[at..text.len()])
     all
 }
+
+/// One of the 64 of base64. Text is made of them too, so the last letter of a piece waits; a line end does not.
+priv fn is_sign(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '+' || b == '/' }
 
 priv fn say(text: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => {} } }

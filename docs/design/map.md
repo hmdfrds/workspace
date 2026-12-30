@@ -227,6 +227,8 @@ Not built yet, and left to #312: one card for a screen, a controller and an enti
 
 Everything works without animation. The lights change at once.
 
+**Reading a file** (#789). Each opening has its own number on this map. The first matching answer gives the lines or the reason they could not be read. A different range, even a second look at the same path, gets a new number. Closing the file ends the wait. This keeps a late failure from replacing newer lines. The window sends the answer only to the map that asked ([how visits work](architecture.md#show-and-back)).
+
 ## 7. Where each fact of the drawing comes from, and the order to build
 
 | Fact | Source | State |

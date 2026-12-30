@@ -51,6 +51,14 @@ The lead's numbered paragraphs show the words of the original [line](today.md#3-
 
 The [two releases tested](https://github.com/hmdfrds/workspace-evidence/blob/d4607e80670a27926fad56f0e2cbe90354979366/docs/design/trials/123-stop/corrections.md) handle a separate next-turn queue differently. The checks coordinate the window and opencode. They cannot undo a tool's work or protect against another program changing the plugin.
 
+### A usage limit
+
+**Usage limit · 3 Jan 09:15** gives the local time of the next attempt. If the clock cannot give a local time the line says UTC. Keep writing in the field. A picture still being read goes back to the unsent messages. Nothing you type during the wait goes out by itself.
+
+When opencode reports a timed usage limit on the Lead's first attempt, [the server](../../pkg/opencode/policy.blood) lets that step try once more. A new login can take effect in the meantime. **Go on** before the time keeps the original wait. **Pause** through that time prevents the retry. **Stop** cancels it. Questions from helpers still come through.
+
+A restart keeps the deadline. The server checks the same order or helper report, agent and model and records the attempt before it goes out. If the server ends during that attempt, delivery is uncertain and the program waits for you. Another refusal, a missing or unusable delay, a spending cap or a sign-in problem stays visible.
+
 ### Reading an answer
 
 A file read can interrupt a code example. Chat keeps numbers, links, pictures and footnotes inside it as text, even across messages. **Copy** adds no fence or line title. If the first message could continue an earlier example, it stays literal until the earlier page arrives (`pkg/talk/lines.blood`).

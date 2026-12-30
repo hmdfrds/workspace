@@ -240,6 +240,53 @@ test "with opencode: Pause lets a helper finish and Stop reaches both helpers of
     }
 }
 
+/// One timed refusal. A quick Pause and Go on must leave the retry to the original step.
+test "with opencode: one retry at the usage limit even after Pause and Go on (#124)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let s = talk.State { chat: chat.clone() }
+        let passed: Vec<str> = []
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            if until(mut s, told, |s| s.can_send()) { passed.push("ready") }
+            let id = new_id("msg")
+            does(s, .Say { id: id.clone(), text: "LIMIT ${id}" }, out, tell)
+            // A page can already show the retry when the server's control notice is still on its way.
+            if until(mut s, told, |s| s.busy && s.control.usage is .Some(_) && s.said.any(|m| m.again is .Some(_))) && !s.can_send() {
+                if s.control.usage is .Some(u) && u.messages == [id.clone()] && u.helpers.len() == 0 { passed.push("waiting") }
+                push_button(mut s, .Pause, out, tell)
+                if until(mut s, told, |s| s.control.state == talk.Run.Paused) { passed.push("paused") }
+                push_button(mut s, .Go, out, tell)
+                if until(mut s, told, |s| s.pending is .None && s.control.state == talk.Run.Open) && !s.can_send() { passed.push("same wait") }
+            }
+            if until_for(mut s, told, 10, |s| s.can_send() && !s.busy && says(s, "Request 2 on time")) { passed.push("answered") }
+            if !until_for(mut s, told, 1, |s| says(s, "Request 3") || says(s, "instructions and the reports first")) { passed.push("quiet") }
+            // Another client ends the next wait. A shutdown would leave it open for recovery.
+            if s.can_send() && s.door.clone() is .Some(door) {
+                let next = new_id("msg")
+                does(s, .Say { id: next.clone(), text: "LIMIT ${next}" }, out, tell)
+                if until_for(mut s, told, 5, |s| s.busy && s.control.usage is .Some(u) && u.messages == [next.clone()]) {
+                    try { let _ = ask(door, .Post, "/api/session/${chat}/interrupt", r#"{"resume":false}"#)? } catch { NoAnswer { why, .. } => passed.push(why) }
+                    if until_for(mut s, told, 6, |s| s.can_send() && !s.busy) { passed.push("interrupted") }
+                }
+            }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.test.assert_eq_str("Limit ${s.why} ${s.control.why}", std.text.join(passed, ", "), "ready, waiting, paused, same wait, answered, quiet, interrupted")
+    }
+}
+
 /// Both have to be there: opencode in Windows with a home made for the test, and one in the Linux of WORKSPACE_WSL (issue #348).
 test "both places: Windows and a Linux each keep their own chat and sessions, and going back finds them again" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {

@@ -49,7 +49,8 @@ flowchart LR
 
 - **What the AI shows covers the page and does not touch it.** It is a second window with the same pages (`app/shown.blood`): it saves nothing, marks
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
-- **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
+- **It never takes the keys.** If somebody is writing on the page, or Search, a quick note or a small window has the keys, Workspace offers the address. The person can open it in their own time.
+- **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
 - **It is complete.** What a page needs to be seen as it is (pictures, boards, proofs, git), each of the two windows asks and holds itself, through one function (`State.ask_workers`, `app/work.blood`). What is no page is there only once: the chat, the
   lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
 - Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
@@ -61,14 +62,21 @@ stateDiagram-v2
     [*] --> Looking: ws show Changes/shop/1a2b3c4
     Looking --> Arriving: it is there, the page is covered
     Looking --> [*]: Absent, there is no such page, commit or file
-    Looking --> [*]: Offered, for somebody writes
+    Looking --> [*]: Offered, the person has the keys
     Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
-    Arriving --> [*]: Shown, all of it is on the screen
-    Arriving --> [*]: Missing, the page has no such heading
+    Arriving --> Drawing: the area has answered
     Arriving --> [*]: Refused, the person went on
-    Arriving --> [*]: Unavailable, git could not read its files, or 20 s are over. It stays on the screen
+    Arriving --> [*]: Unavailable, the time is up
+    Drawing --> Drawing: the host has not accepted the frame yet
+    Drawing --> Arriving: a fresh read began, the same time limit holds
+    Drawing --> [*]: Shown, the start of the target is in view
+    Drawing --> [*]: Missing, the page is in view without the requested part
+    Drawing --> [*]: Unavailable, the read failed or the target cannot be seen
+    Drawing --> [*]: Refused, the person went on
 ```
 
+- A page names a control and its pane (`State.landmark` in `app/pages.blood`). For a heading the editor names the row by its byte in the text, so wrapping can change. For a day it also names the date. Changes points to the title of the open change. Map points to the file after its lines arrive, or supplies a rectangle inside the map. The reader distinguishes notes (an empty file, different line endings) from failures (binary, too large or missing).
+- The window checks the start against the pane, the room below Back and the size of the window (`app/visible.blood`, `pkg/look/target.blood`). The window waits while Blood has a frame to submit. The reply concerns that one layout. It promises neither the whole document nor that somebody looked at it. Another program can cover Workspace.
 - "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
 - A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
 - A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
@@ -80,6 +88,8 @@ stateDiagram-v2
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
   somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
   shown would change the map below.
+- **Each map gets its own replies** (#789). The window puts the page or a visit number on the job. A reply or timer for a visit goes only to that visit (`Receiver.wrap`, `Within`). Back ends it. Open asks again on the page.
+  A commit's files are shared when the page asked for them. The visit already copied the record of that question. Each map traces its own missing notes. A move found by a visit changes only the copy on screen. The two maps still take turns under one limit for the project.
 - **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for first, by git or on the disk, and the page stays until it is found; after half a second a line
   says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
 - An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
@@ -121,7 +131,7 @@ sequenceDiagram
 | `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. An AI inside a Linux gets the paths of that Linux (#734) |
 | `ws wiki check` | which pages of the wiki say something that the code no longer has, on which only the code has moved on, and what could not be looked at ([wiki.md](wiki.md), section 6) |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
-| `ws show ADDRESS` | "On the screen: ...", or why not. The disk or git gets twenty seconds to say whether it is there |
+| `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
@@ -183,7 +193,7 @@ One quiet minute, Today open with 60 lines, on the same PC on 29 December 2026:
 | calls to Windows for files and pipes | 1,189 | 27,590 | 3,550 |
 | memory of its own | 114 MB | 174 MB | 176 MB |
 
-**On every pull request**, `app/quiet.ps1` gives the program 15 seconds to settle and measures the next 20. The same visible window of the program it started must be there at both readings. A missing, minimised or replaced window fails the check (#692). The check cannot see a window hide and return between readings.
+**On every pull request**, `app/quiet.ps1` gives the program 15 seconds to settle and measures the next 20. The same visible window of the program it started must be there at both readings. A missing, minimised or replaced window fails the check (#692). The check cannot see a window hide and return between readings. What the program has started counts too, and the log names it. A program that is older than its "parent" is not counted: Windows had given the number of an ended program to ours (#785).
 
 The runner draws with the processor. [Three runs before and three with the check](https://github.com/hmdfrds/workspace-evidence/blob/cf825151d07cc81acc5608d8379426267626d1b0/docs/design/trials/692-window/README.md) on 29 December 2026 stayed within the same limits.
 
@@ -267,12 +277,23 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  F[the files of the project] --> S["all searches for the kinds<br/>of code that it has, two side by side"] --> W[the files that count, whole] --> A["Java only: the types above them,<br/>one level after the other"]
+  F[the files of the project] --> S["all searches for the kinds<br/>of code that it has, side by side"] --> W[the files that count, whole] --> A["Java only: the types above them,<br/>one level after the other"]
 ```
 
 - **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
 - **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
-- **Two side by side**, for a search has threads of its own ([council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): on Windows 7.5 s with two and 9.1 to 9.3 s with four).
+- **A search has four threads**, and not one for each core as git would take: on 32 cores that took longer and asked for three times the memory (`pkg/git/run.blood`). With 32 threads only two searches of a project were let run at once; with four that rule changed nothing any more, so it is gone.
+
+**An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
+
+| ten projects, seconds | in a Linux | on Windows |
+|---|---|---|
+| what lies in them, before a message | 2.3 to 2.7, now **0.6 to 0.7** | 0.8, now **0.3** |
+| what is different after the answer | 1.3, now **0.6** | 0.5, now **0.3** |
+| what colleagues brought meanwhile | 1.2, now **0.6** | 0.3, now **0.1** |
+
+- One project that cannot be read loses its own answer and no other (`pkg/git/side_tests.blood`).
+- The red alarm compares each main line with itself in the same way. Who still calls what is gone is looked for one after the other: it is rare, and reads all projects.
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 

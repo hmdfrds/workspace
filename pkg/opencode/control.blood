@@ -3,7 +3,39 @@
 /// Tests in control_tests.blood and live_tests.blood.
 namespace opencode
 
-priv struct Hold { state: str, ticket: str }
+priv struct Hold { state: str, ticket: str, usage: Option<talk.Usage> }
+
+priv fn ids_in(n: std.json.DocNode, key: str) -> Vec<str> fails { NoAnswer } {
+    let bad = NoAnswer { why: "Could not tell which work is waiting." }
+    let .Some(list) = n.get(key) else { fail bad }
+    if !list.is_array() { fail bad }
+    let ids: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(item) {
+        let id = item.as_str() ?? ""
+        if id == "" { fail bad }
+        ids.push(id)
+    }
+    ids
+}
+
+priv fn waiting(reply: std.json.DocNode) -> Option<talk.Usage> fails { NoAnswer } {
+    let bad = NoAnswer { why: "Could not check the usage limit." }
+    let .Some(usage) = reply.get("usage") else { fail bad }
+    if usage.is_null() { return .None }
+    let at = number_in(reply, "usage", "at") ?? 0
+    if at <= 0 || at > 9_223_372_036_854 { fail bad }
+    let messages = ids_in(usage, "messages")?
+    let helpers = ids_in(usage, "helpers")?
+    if messages.len() == 0 && helpers.len() == 0 { fail bad }
+    .Some(talk.Usage { at, messages, helpers })
+}
+
+priv fn local_usage(move usage: Option<talk.Usage>) -> Option<talk.Usage> needs { std.sys.Clock } {
+    let .Some(u) = move usage else { return .None }
+    u.local = try { .Some(std.time.local(std.time.Timestamp { ns: u.at * 1_000_000 })?) } catch { std.sys.IoError { .. } => .None }
+    .Some(u)
+}
 
 /// A read can be repeated on a cold start. A click can never be repeated on a timeout.
 priv fn proof(text: str, chat: str, before: str) -> Hold fails { NoAnswer } {
@@ -12,15 +44,15 @@ priv fn proof(text: str, chat: str, before: str) -> Hold fails { NoAnswer } {
     let .Some(reply) = doc.root().get("output") else { fail error }
     let state = word(reply, "state")
     let ticket = word(reply, "ticket")
-    if !yes(reply, "ok") || number_in(doc.root(), "output", "version") != .Some(1) || word(reply, "chat") != chat || ticket == "" || ticket == before { fail error }
+    if !yes(reply, "ok") || number_in(doc.root(), "output", "version") != .Some(2) || word(reply, "chat") != chat || ticket == "" || ticket == before { fail error }
     if state != "open" && state != "paused" && state != "stopping" && state != "stopped" { fail error }
-    Hold { state, ticket }
+    Hold { state, ticket, usage: waiting(reply)? }
 }
 
 priv fn control(door: talk.Door, chat: str, action: str, ticket: str = "", target: str = "") -> Hold needs { http.Client } fails { NoAnswer } {
-    if door.folder == "" || chat == "" || (action != "read" && ticket == "") { fail NoAnswer { why: "Check the chat first." } }
+    if door.folder == "" || chat == "" || (action != "read" && action != "look" && ticket == "") { fail NoAnswer { why: "Check the chat first." } }
     let route = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=${escaped(door.folder)}"
-    let body = "{\"input\":{\"chat\":${std.json.encode(chat)},\"version\":1,\"action\":${std.json.encode(action)},\"ticket\":${std.json.encode(ticket)},\"target\":${std.json.encode(target)}}}"
+    let body = "{\"input\":{\"chat\":${std.json.encode(chat)},\"version\":2,\"action\":${std.json.encode(action)},\"ticket\":${std.json.encode(ticket)},\"target\":${std.json.encode(target)}}}"
     let held = proof(ask(door, .Post, route, body)?, chat, ticket)?
     let expected = match action { "pause" => "paused", "stop" | "cut" => "stopping", "end" => "stopped", "go" | "listen" => "open", _ => held.state.clone() }
     if held.state != expected { fail NoAnswer { why: "The chat changed." } }
@@ -57,7 +89,7 @@ priv fn inbox(door: talk.Door, chat: str) -> Inbox needs { http.Client } fails {
     result
 }
 
-priv fn controls_for(door: talk.Door, chat: str, held: Hold) -> talk.Control needs { http.Client } fails { NoAnswer } {
+priv fn controls_for(door: talk.Door, chat: str, held: Hold) -> talk.Control needs { http.Client, std.sys.Clock } fails { NoAnswer } {
     let state: talk.Run = match held.state {
         "open" => talk.Run.Open
         "paused" => .Paused
@@ -65,7 +97,7 @@ priv fn controls_for(door: talk.Door, chat: str, held: Hold) -> talk.Control nee
         "stopped" => after_stop(inbox(door, chat)?)
         _ => .Unknown
     }
-    talk.Control { state, ticket: held.ticket.clone() }
+    talk.Control { state, ticket: held.ticket.clone(), usage: local_usage(held.usage.clone()) }
 }
 
 priv fn wait_a_bit(ms: u64) needs { std.tasks.Tasks, std.sys.Clock } fails { NoAnswer } {

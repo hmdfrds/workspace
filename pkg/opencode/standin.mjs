@@ -6,6 +6,7 @@
 //   lead, "why …" with (line 47)      -> "47: Because …"
 //   lead, "<what> in <folder>" (…)    -> an order "47: <what>" to a helper, then, when that is done, "47: Done."
 //   helper, "WORK 47 <what> in <folder>" -> one commit in that folder
+//   "LIMIT <message id>"             -> a four-second usage limit, then the number of the request
 //   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
 //   anything else                     -> "Stand-in reply to: …"
 import http from 'node:http'
@@ -49,12 +50,29 @@ function delta({ said, calls }) {
   return { ...(said.length > 0 && { content: said.join('\n') }), ...(tools.length > 0 && { tool_calls: tools }) }
 }
 
+// A distinct order per run. Count the provider requests even when a second message wakes the chat.
+const limits = new Map()
+function limited(messages, reply) {
+  const order = messages.filter(m => m.role === 'user').map(words).findLast(t => /^LIMIT msg_\w+$/.test(t))
+  if (!order) return
+  if (!limits.has(order)) {
+    limits.set(order, { at: performance.now(), count: 1 })
+    reply.writeHead(429, { 'content-type': 'application/json', 'retry-after': '4' })
+    reply.end(JSON.stringify({ error: { code: 'GoUsageLimitError', type: 'GoUsageLimitError', message: 'Weekly usage limit reached.' } }))
+    return
+  }
+  const test = limits.get(order)
+  return `Request ${++test.count} ${performance.now() - test.at >= 4000 ? 'on time' : 'too early'}`
+}
+
 http.createServer((asked, reply) => {
   let body = ''
   asked.on('data', part => body += part)
   asked.on('end', async () => {
     if (asked.method === 'GET') return reply.setHeader('content-type', 'application/json').end(JSON.stringify({ object: 'list', data: [{ id: 'stand-in', object: 'model' }] }))
     const { messages } = JSON.parse(body)
+    const check = limited(messages, reply)
+    if (reply.writableEnded) return
     const send = choice => reply.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'stand-in', choices: [{ index: 0, ...choice }] })}\n\n`)
     reply.writeHead(200, { 'content-type': 'text/event-stream' })
     if (slow(messages)) {
@@ -66,7 +84,7 @@ http.createServer((asked, reply) => {
       send({ delta: {}, finish_reason: 'stop' })
       return reply.end('data: [DONE]\n\n')
     }
-    const told = delta(answer(messages))
+    const told = check ? { content: check } : delta(answer(messages))
     send({ delta: { role: 'assistant', ...told } })
     send({ delta: {}, finish_reason: told.tool_calls ? 'tool_calls' : 'stop' })
     reply.end('data: [DONE]\n\n')
