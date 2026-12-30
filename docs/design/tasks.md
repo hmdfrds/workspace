@@ -116,6 +116,17 @@ The worker lists file times and lengths, then reads new and changed files (`pkg/
 
 Days and tasks share `Pictures/`. A card can show the first picture on its page. The board asks for up to 60 distinct pictures (`pkg/tasks/card.blood`).
 
+### A tick on the day
+
+The box changes on screen at once. [Today](../../pkg/today/boxes.blood) compares the previous day with what you are saving. A click or a typed tick can close the task. Undo before saving cancels it. If the same request appears twice on one day, both copies must be ticked. Adding or removing a copy, moving a line or reloading a file gives no order to change a task.
+
+1. [Tasks](../../pkg/tasks/from_box.blood) records the day, a fingerprint of the words, the number of copies, the tick, the file and its version in `Tasks/pending-boxes.json`. If Tasks has yet to load, the page cannot be identified or the list cannot be saved, you get a warning. You can still save the day.
+2. [The window](../../app/boxes.blood) asks the task worker to read again after the save. An older reply cannot release the tick. If you close the window first, the next start can finish the check.
+3. A draft still waiting on either file holds the change. Only the named day counts. A copy saved beside it cannot tick a task. A line above the box can move it. The same words must still belong to the same single page.
+4. An agreeing task needs no write. Otherwise Tasks checks its contents, file identity and last write time before changing the tick. A replacement, a new part or different words can stop the change. A busy file gets another try.
+
+If another program replaces the pending list, Workspace stops using the old one and asks you to reopen the folder. An editor outside Workspace can still change a link after the worker reads it, or write between the last check and the save. A change that leaves the same identity, time and text looks the same. [Tests on disk](../../app/saved_day_tests.blood) cover the order of saves and restarts. [Task tests](../../pkg/tasks/from_box_tests.blood) cover a late reply and a second part.
+
 ### When one click changes several files
 
 **Delete**, **Undo**, a tick and removing a reminder can change a task and boxes on several days. A box without a task file stays entirely with Today. A command from the AI changes the task alone.
