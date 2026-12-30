@@ -1,0 +1,188 @@
+/// Restart when draft.json stays busy past close. A non-empty directory in its place refuses reads,
+/// replacement and removal on every platform. The real Windows sharing test is in the trial for #831.
+namespace chat
+
+priv fn hold_draft(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${folder}/draft.json"
+    if std.sys.Fs.exists(path)? { std.sys.Fs.rename(path, "${folder}/busy")? }
+    std.sys.Fs.make_dir_all(path)?
+    files.put("${path}/held", "busy")?
+}
+
+priv fn release_draft(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove_tree("${folder}/draft.json")?
+    if std.sys.Fs.exists("${folder}/busy")? { std.sys.Fs.rename("${folder}/busy", "${folder}/draft.json")? }
+}
+
+priv fn opened_draft(folder: str) -> State needs { std.sys.Fs } {
+    let s = State { folder: folder.clone() }
+    s.restore()
+    s
+}
+
+test "a second close with the earlier draft still unread keeps both edits once (#831)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.path().clone()
+        let old = Kept { field: Draft { words: "Keep this" } }
+        files.put("${path}/draft.json", std.json.encode(old))?
+        hold_draft(path)?
+        let s = opened_draft(path)
+        assert s.last == Last.Unread
+        s.paste("After lunch")
+        s.keep()
+        let next = opened_draft(path)
+        assert next.last == Last.Unread
+        std.test.assert_eq_str("while busy", next.begun().words, "After lunch")
+        next.paste(" on Friday")
+        next.keep()
+        assert std.sys.Fs.read_text("${path}/busy")? == std.json.encode(old)
+        release_draft(path)?
+        for _ in 0..3 {
+            let free = opened_draft(path)
+            std.test.assert_eq_str("after release", free.begun().words, "Keep this\n\nAfter lunch on Friday")
+            assert free.jobs.len() == 0 && free.unsent().len() == 0
+            free.keep()
+        }
+    }
+}
+
+test "an edit and an intentional clear both survive a refused replacement (#831)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for clear in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let path = dir.path().clone()
+            let s = opened_draft(path)
+            s.paste("keep this")
+            s.keep()
+            hold_draft(path)?
+            if clear { s.clear_field() } else { s.paste(" until Friday") }
+            s.keep()
+            release_draft(path)?
+            for _ in 0..2 {
+                let free = opened_draft(path)
+                std.test.assert_eq_str("clear ${clear}", free.begun().words, if clear { "" } else { "keep this until Friday" })
+                assert free.jobs.len() == 0
+                free.keep()
+            }
+            if clear { assert in_file(path)? == "" }
+        }
+    }
+}
+
+test "new words on a different subject never take over an earlier retry (#831)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.path().clone()
+        let old = Draft { words: "one", line: 47, about: "earlier" }
+        let source = talk.Source { chat: "old", linux: "test" }
+        let retry = Posted { id: "m1", source, draft: old.clone(), stand: .Field, pictures: "one photo" }
+        files.put("${path}/draft.json", std.json.encode(Kept { field: old.clone(), posted: [retry.clone()] }))?
+        hold_draft(path)?
+        let s = opened_draft(path)
+        let next = Draft { words: "two", place: "Wiki/x.md", about: "new" }
+        s.take_back(next)
+        s.keep()
+        release_draft(path)?
+        for _ in 0..2 {
+            let free = opened_draft(path)
+            assert free.begun() == next && free.jobs.len() == 0
+            let others = free.unsent()
+            let above = Posted { stand: .Above, ..retry.clone() }
+            assert others.len() == 1 && others[0] == above
+            free.keep()
+        }
+    }
+}
+
+test "a confirmed reply must not come back as an unconfirmed send after a refused save (#831)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = dir.path().clone()
+        let s = opened_draft(path)
+        let source = s.talk.origin()
+        s.posted.push(Posted { id: "m1", source: source.clone(), draft: Draft { words: "one", line: 47, about: "earlier" } })
+        s.keep()
+        assert in_file(path)?.contains("m1")
+        hold_draft(path)?
+        // The host confirmed the message and Sent saved its answer before the next draft save.
+        s.filed("m1", source)
+        s.keep()
+        release_draft(path)?
+        let free = opened_draft(path)
+        assert free.jobs.len() == 0 && free.unsent().len() == 0 && free.posted.len() == 0
+        free.keep()
+        assert in_file(path)? == ""
+    }
+}
+
+test "a held file keeps the last safe words through an unfinished password (#831)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for more in [" ||unfinished", " ||unfinished||"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let path = dir.path().clone()
+            hold_draft(path)?
+            let s = opened_draft(path)
+            s.paste("visible")
+            s.keep()
+            s.paste(more.clone())
+            s.keep()
+            release_draft(path)?
+            let free = opened_draft(path)
+            std.test.assert_eq_str("latest safe words", free.begun().words, "visible")
+            free.keep()
+            assert !in_file(path)?.contains("unfinished")
+        }
+    }
+}
+
+/// Use the real path into recovery. Each cut discards the window and starts again from the simulated disk.
+priv fn cut_draft(at: u64, late: bool, seed: u64, clear: bool) -> u64 needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    std.sys.Fs.make_dir_all("/w")?
+    let path = "/w/draft.json"
+    let old = std.json.encode(Kept { field: Draft { words: "one" } })
+    if clear { files.put(path, old)? }
+    let s = State { folder: "/w" }
+    if clear { s.restore() }
+    hold_draft("/w")?
+    if clear { s.clear_field() } else { s.paste("two") }
+    s.keep()
+    release_draft("/w")?
+    files.put(path, old)?
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: !late })?
+    let tries = opened_draft("/w")
+    tries.keep()
+    let (count, stopped) = match std.sim.Disk.run(std.sim.SimOp.CutState)? {
+        std.sim.SimOut.Cut { edges, hit } => (edges, hit)
+        _ => (0u64, false)
+    }
+    assert stopped == (at != 0)
+    let _ = std.sim.Disk.run(std.sim.SimOp.CutCrash { seed })?
+    for _ in 0..2 {
+        let next = opened_draft("/w")
+        assert next.jobs.len() == 0 && next.unsent().len() == 0
+        std.test.assert_eq_str("clear ${clear}, cut ${at}, late ${late}, seed ${seed}", next.begun().words, if clear { "" } else { "one\n\ntwo" })
+        next.keep()
+    }
+    count
+}
+
+test "an interruption before or after each recovery write never copies a question twice (#831)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        for clear in [false, true] {
+            let count = cut_draft(0, false, 0, clear)?
+            assert count > 0
+            for at in 1..count + 1 {
+                for late in [false, true] {
+                    for seed in 0..12u64 { let _ = cut_draft(at, late, seed, clear)? }
+                }
+            }
+        }
+    }
+}
