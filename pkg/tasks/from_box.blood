@@ -1,0 +1,120 @@
+/// A person ticked an existing box on a day. The task follows only after Today can prove that save.
+/// The list in linked.blood holds both directions of travel. Tests: from_box_tests.blood, app/saved_day_tests.blood.
+namespace tasks
+
+@derive(std.Json, Eq)
+struct FromBox {
+    day: str
+    /// The known words and the exact rows after the change. Neither keeps the person's words.
+    wish: str
+    rows: str
+    done: bool
+    file: str
+    mark: str
+}
+
+/// Equal boxes on one day are one request. They count as done when every one is ticked.
+priv struct SetOfBoxes { words: str, rows: str = "", done: bool = true }
+
+priv fn groups(lines: Vec<markdown.BoxLine>) -> Vec<SetOfBoxes> {
+    let by = std.Map.new<str, u64>()
+    let all: Vec<SetOfBoxes> = []
+    for line in lines {
+        let words = markdown.known_by(markdown.words_of(line.text))
+        if !by.contains(words) {
+            by.insert(words.clone(), all.len())
+            all.push(SetOfBoxes { words: words.clone() })
+        }
+        let ix = by.lookup(words) ?? continue
+        all[ix].rows.push("${line.row} ${line.text}\n")
+        if !markdown.is_ticked(line.text) { all[ix].done = false }
+    }
+    all
+}
+
+/// Called only before a save that started with the person editing a day. A new or removed row alone
+/// cannot finish a task. A retry can update the expected rows but must never choose a replacement task.
+pub fn State.before_day(mut s: State, day: str, was: Vec<markdown.BoxLine>, next: Vec<markdown.BoxLine>) needs { std.sys.Fs } {
+    if was.len() == 0 || next.len() == 0 || s.tasks.len() == 0 { return }
+    let old = std.Map.new<str, bool>()
+    for group in groups(was) { old.insert(group.words.clone(), group.done) }
+    let changed = [g.clone() for g in groups(next) if old.lookup(g.words) == .Some(!g.done)]
+    if changed.len() == 0 || !s.read_links() { return }
+    let queue = s.links.waiting.clone()
+    for group in changed {
+        let wish = proof(group.words)
+        let file = s.homes.single(day, group.words) ?? continue
+        let ix = s.task_at(file) ?? continue
+        let task = s.tasks[ix]
+        if queue.ticks.find_index(|x| x.file == file) is .Some(at) {
+            let prior = queue.ticks[at]
+            if prior.day == day && prior.wish == wish && prior.done == group.done {
+                queue.ticks[at].rows = proof(group.rows)
+            } else if prior.day != day || prior.wish != wish {
+                s.said.note = "Another box for Tasks/${file} is still waiting. Check the task."
+            }
+            continue
+        }
+        if (task.done != "") == group.done { continue }
+        if task.unsaved || s.halfway(file) || s.busy_boxes(file) || s.unread.any() {
+            s.said.note = "Check Tasks/${file}. Its box changed while the task was busy."
+            continue
+        }
+        queue.ticks.push(FromBox { day: day.clone(), wish, rows: proof(group.rows), done: group.done, file, mark: proof(task.known) })
+    }
+    if queue != s.links.waiting { let _ = s.store_links(queue) }
+}
+
+/// One check of the saved file per day. The first task listing may arrive after the day.
+pub fn State.days_to_check(s: State) -> Vec<str> {
+    let all: Vec<str> = []
+    if s.links.listed && !s.unread.any() {
+        for c in s.links.waiting.ticks { if !all.contains(c.day) { all.push(c.day.clone()) } }
+    }
+    all
+}
+
+pub fn State.waiting_tick(s: State) -> Option<str> {
+    if s.links.waiting.ticks.len() == 0 { .None } else { .Some(s.links.waiting.ticks[0].day.clone()) }
+}
+
+enum Follow { Finished, Wait, Different }
+
+/// A confirmed repeat is harmless. For a new write the owner, observed version and saved rows must all match.
+/// The same conditional write as for an edit through the door keeps the check next to the write.
+fn State.follow_tick(mut s: State, click: FromBox, all: Vec<SetOfBoxes>) -> Follow needs { std.sys.Fs } {
+    let row = all.find_index(|g| proof(g.words) == click.wish) ?? return .Different
+    let group = all[row]
+    if group.done != click.done || proof(group.rows) != click.rows { return .Different }
+    let file = s.homes.single(click.day, group.words) ?? return .Different
+    if file != click.file { return .Different }
+    let ix = s.task_at(file) ?? return .Different
+    if s.tasks[ix].unsaved || s.halfway(file) || s.writing_reason(file) { return .Wait }
+    let now = match one("${s.folder}/Tasks", file) {
+        .Ok(.Some(text)) => text.clone()
+        .Ok(.None) => return .Different
+        .Err(_) => return .Wait
+    }
+    let page = Task.of(file, now)
+    if (page.done != "") == click.done { return .Finished }
+    if proof(now) != click.mark || now != s.tasks[ix].known { return .Different }
+    page.done = if click.done { "yes" } else { "" }
+    match s.write_seen(file, now, page.raw(), false) {
+        .Done { .. } => .Finished
+        .No { .. } | .Unknown { .. } | .Unavailable { .. } => .Wait
+    }
+}
+
+pub fn State.saved_day(mut s: State, day: str, boxes: Vec<markdown.BoxLine>) needs { std.sys.Fs } {
+    let all = groups(boxes)
+    let clicks = [c.clone() for c in s.links.waiting.ticks if c.day == day]
+    for click in clicks {
+        match s.follow_tick(click, all) {
+            .Wait => continue
+            .Different => s.said.note = "The box or Tasks/${click.file} changed. The task was left alone."
+            .Finished => {}
+        }
+        s.links.waiting.ticks.retain(|c| c.file != click.file)
+        s.links.dirty = true
+    }
+}
