@@ -6,6 +6,7 @@
 //   lead, "why …" with (line 47)      -> "47: Because …"
 //   lead, "<what> in <folder>" (…)    -> an order "47: <what>" to a helper, then, when that is done, "47: Done."
 //   helper, "WORK 47 <what> in <folder>" -> one commit in that folder
+//   "WATCH <chat id>" in an order   -> GET /requests/<chat id> counts its requests and open slow replies
 //   "LIMIT <message id>"             -> a four-second usage limit, then the number of the request
 //   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
 //   anything else                     -> "Stand-in reply to: …"
@@ -50,6 +51,20 @@ function delta({ said, calls }) {
   return { ...(said.length > 0 && { content: said.join('\n') }), ...(tools.length > 0 && { tool_calls: tools }) }
 }
 
+// Count once per provider request. Both the Lead's history and its helpers' orders carry the same mark.
+const watches = new Map()
+function watch(messages, reply) {
+  const chat = messages.filter(m => m.role === 'user').map(m => words(m).match(/\bWATCH (ses_\w+)\b/)?.[1]).find(Boolean)
+  if (!chat) return
+  const seen = watches.get(chat) ?? { total: 0, streaming: 0 }
+  watches.set(chat, seen)
+  seen.total++
+  if (slow(messages)) {
+    seen.streaming++
+    reply.once('close', () => { seen.streaming-- })
+  }
+}
+
 // A distinct order per run. Count the provider requests even when a second message wakes the chat.
 const limits = new Map()
 function limited(messages, reply) {
@@ -69,8 +84,11 @@ http.createServer((asked, reply) => {
   let body = ''
   asked.on('data', part => body += part)
   asked.on('end', async () => {
+    const count = asked.method === 'GET' && asked.url.match(/^\/requests\/(ses_\w+)$/)
+    if (count) return reply.setHeader('content-type', 'application/json').end(JSON.stringify(watches.get(count[1]) ?? { total: 0, streaming: 0 }))
     if (asked.method === 'GET') return reply.setHeader('content-type', 'application/json').end(JSON.stringify({ object: 'list', data: [{ id: 'stand-in', object: 'model' }] }))
     const { messages } = JSON.parse(body)
+    watch(messages, reply)
     const check = limited(messages, reply)
     if (reply.writableEnded) return
     const send = choice => reply.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'stand-in', choices: [{ index: 0, ...choice }] })}\n\n`)
