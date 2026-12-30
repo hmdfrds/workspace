@@ -1,0 +1,83 @@
+/// A send with pictures waits for just its own pastes, then for a single
+/// worker read. Chat owns the unsent draft. Its ticket dies on edit, cancel,
+/// receipt, reconnect or close. Tests in picture_post_tests.blood.
+namespace workspace
+
+pub enum Paste { Writing, Saved, Lost }
+
+pub struct ReadingPictures {
+    ticket: u64
+    connection: u64
+    paths: Vec<str>
+    assignment: Option<Assignment>
+    running: bool = false
+}
+
+fn State.read_pictures(mut s: State, move paths: Vec<str>, draft: chat.Draft, retry: str, move assignment: Option<Assignment>) needs { std.sys.Fs } {
+    let given = assignment is .Some(_)
+    if assignment is .Some(a) && s.reading_pictures.any(|x| x.assignment is .Some(b) && a.day == b.day && a.words == b.words && s.chat.preparing(x.ticket)) {
+        s.note = "Already preparing the pictures for this line."
+        return
+    }
+    s.last_picture_read += 1
+    let ticket = s.last_picture_read
+    let why = s.chat.prepare_pictures(ticket, draft, retry, given)
+    if why != "" {
+        if !given { s.chat.take_back(draft, retry) }
+        s.note = "Not sent. ${why}"
+        return
+    }
+    s.reading_pictures.push(ReadingPictures { ticket, connection: s.chat.talk.connection, paths, assignment })
+}
+
+/// A pasted file from another drive may still be on the Far queue. A read of
+/// the same name for a thumbnail says nothing about the success of that paste.
+fn State.request_pictures(mut s: State) {
+    for read in move std.mem.replace(mut s.reading_pictures, []) {
+        if !s.chat.preparing(read.ticket) { continue }
+        if !read.running {
+            let waiting = false
+            let lost = ""
+            let required: Vec<str> = []
+            for path in read.paths {
+                match s.pastes.lookup(std.text.ascii_lower_str(path)) {
+                    .Some(.Writing) => waiting = true
+                    .Some(.Lost) => lost = path.clone()
+                    .Some(.Saved) => required.push(path.clone())
+                    .None => {}
+                }
+            }
+            if lost != "" {
+                s.return_message(read.ticket, "Could not save ${lost}. Paste the picture again.")
+                continue
+            }
+            if !waiting {
+                s.jobs.push(.Collect { ticket: read.ticket, folder: s.folder.clone(), paths: std.mem.replace(mut read.paths, []), required })
+                read.running = true
+            }
+        }
+        s.reading_pictures.push(move read)
+    }
+}
+
+priv fn State.return_message(mut s: State, ticket: u64, why: str) {
+    let .Some(p) = s.chat.finish_pictures(ticket) else { return }
+    if !p.given { s.chat.take_back(p.draft, p.id) }
+    s.note = "Not sent. ${why}"
+}
+
+/// Both routes check the target and save the ID and proof after the wait.
+fn State.collected(mut s: State, ticket: u64, move result: std.Result<talk.Pictures, str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let ix = s.reading_pictures.find_index(|x| x.ticket == ticket && x.running) ?? return
+    let read = try { s.reading_pictures.remove(ix)? } catch { std.NotFound { .. } => return }
+    if s.chat.talk.connection != read.connection { s.return_message(ticket, "The chat changed. Check it first."); return }
+    let ready: Option<talk.Pictures> = match move result {
+        .Err(why) => { s.return_message(ticket, why); return }
+        .Ok(pictures) => .Some(move pictures)
+    }
+    let .Some(p) = s.chat.finish_pictures(ticket) else { return }
+    match read.assignment {
+        .Some(a) => s.assign(a, move ready)
+        .None => s.deliver(p.draft, p.source, p.id, move ready)
+    }
+}
