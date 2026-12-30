@@ -25,7 +25,7 @@ priv const ASKED_AT_ONCE: u64 = 4
 pub const PROJECTS_AT_ONCE: u64 = 4
 
 /// One answer for each question, in their order.
-pub fn ask_all(env: Vec<str>, path: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Process } {
+pub fn ask_all(env: repo.Env, path: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Process } {
     if all.len() > 1 && wsl.place_of(path) is .Some(p) { return ask_there(env, path, p.distro, all) }
     let replies = [Reply {} for _ in all]
     let from = 0u64
@@ -38,10 +38,10 @@ pub fn ask_all(env: Vec<str>, path: str, all: Vec<Question>) -> Vec<Reply> needs
 }
 
 /// Starts git for the question `ix`, then for the next ones, and only then waits for its answer.
-priv fn ask_from(env: Vec<str>, path: str, all: Vec<Question>, ix: u64, to: u64, mut replies: Vec<Reply>) needs { std.sys.Process } {
+priv fn ask_from(env: repo.Env, path: str, all: Vec<Question>, ix: u64, to: u64, mut replies: Vec<Reply>) needs { std.sys.Process } {
     if ix == to { return }
     let args = all[ix].args.clone()
-    let begun: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command(env, path, args, []))?) } catch { std.sys.IoError { kind, .. } => { replies[ix].why = no_start(kind); .None } }
+    let begun: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command(env, path, args, []))?) } catch { std.sys.IoError { kind, .. } => { replies[ix] = no_answer(env, kind); .None } }
     match move begun {
         .None => ask_from(env, path, all, ix + 1, to, mut replies)
         .Some(started) => {
@@ -53,8 +53,8 @@ priv fn ask_from(env: Vec<str>, path: str, all: Vec<Question>, ix: u64, to: u64,
             ask_from(env, path, all, ix + 1, to, mut replies)
             replies[ix] = try {
                 let out = std.sys.PipeChild.close(move child)?
-                Reply { said: out.stdout.clone(), why: wrong_in(path, args, out.status, out.stderr) }
-            } catch { std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.Other(std.os.EFBIG) { Reply { why: TOO_BIG, big: true } } else { Reply { why: no_start(kind) } } }
+                Reply { said: out.stdout.clone(), why: wrong_in(env, path, args, out.status, out.stderr) }
+            } catch { std.sys.IoError { kind, .. } => no_answer(env, kind) }
         }
     }
 }
@@ -93,7 +93,7 @@ fn script_of(words: Vec<Vec<str>>, inputs: Vec<str>, most: u64 = MOST_SAID, seco
 /// For sh everything between two `'` is what it is.
 priv fn quoted(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
 
-priv fn ask_there(env: Vec<str>, path: str, distro: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Process } {
+priv fn ask_there(env: repo.Env, path: str, distro: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Process } {
     // The same command as for one alone, without what starts it from outside.
     let words: Vec<Vec<str>> = []
     for q in all {
@@ -101,12 +101,12 @@ priv fn ask_there(env: Vec<str>, path: str, distro: str, all: Vec<Question>) -> 
         let at = args.find_index(|a| a == "--exec") ?? 0
         words.push([args[ix].clone() for ix in at + 1..args.len()])
     }
-    let trip = wsl.command(distro, "sh", ["-s"], .Some(env.clone()))
+    let trip = wsl.command(distro, "sh", ["-s"], .Some(env.all.clone()))
     std.sys.timeout(mut trip, trip_seconds(all.len()) * 1_000_000_000)
     let (raw, wrong) = told_by_sh(trip, path, script_of(words, [q.input.clone() for q in all]))
     // Whoever was cut off may have told half of an answer.
-    if wrong != "" { return [Reply { why: wrong.clone() } for _ in all] }
-    parted_replies(path, all, raw)
+    if wrong != "" { env.miss(); return [Reply { why: wrong.clone() } for _ in all] }
+    parted_replies(env, path, all, raw)
 }
 
 /// What this sh writes when it is given `script`, and why not all of it may be there.
@@ -123,7 +123,7 @@ fn told_by_sh(cmd: std.sys.Command, path: str, script: str) -> (Vec<u8>, str) ne
 }
 
 /// What `script_of` wrote, taken apart.
-fn parted_replies(path: str, all: Vec<Question>, raw: Vec<u8>) -> Vec<Reply> {
+fn parted_replies(env: repo.Env, path: str, all: Vec<Question>, raw: Vec<u8>) -> Vec<Reply> {
     let replies: Vec<Reply> = []
     let at = 0u64
     for q in all {
@@ -131,6 +131,7 @@ fn parted_replies(path: str, all: Vec<Question>, raw: Vec<u8>) -> Vec<Reply> {
         while end < raw.len() && raw[end] != '\n' { end += 1 }
         let head = std.text.from_utf8_lossy(raw[at..end]).split(" ")
         if end == raw.len() || head.len() != 3 {
+            env.miss()
             replies.push(Reply { why: "git stopped without saying why" })
             at = raw.len()
             continue
@@ -141,8 +142,8 @@ fn parted_replies(path: str, all: Vec<Question>, raw: Vec<u8>) -> Vec<Reply> {
         if head[0] == "big" { replies.push(Reply { why: TOO_BIG, big: true }); continue }
         let code = std.num.min(repo.to_number(head[0]), 255).to_u8()
         // So `timeout` says that the time was over, and the one of busybox: that it ended git with a signal (128 + 15).
-        if code == 124 || code == 143 { replies.push(Reply { why: no_start(.TimedOut) }); continue }
-        replies.push(Reply { said: std.text.from_utf8_lossy(raw[from..mid]), why: wrong_in(path, q.args, .Code(code), std.text.from_utf8_lossy(raw[mid..at])) })
+        if code == 124 || code == 143 { replies.push(no_answer(env, .TimedOut)); continue }
+        replies.push(Reply { said: std.text.from_utf8_lossy(raw[from..mid]), why: wrong_in(env, path, q.args, .Code(code), std.text.from_utf8_lossy(raw[mid..at])) })
     }
     replies
 }
