@@ -1,0 +1,117 @@
+namespace workspace
+
+/// A question about one project, by its folder.
+priv fn about(path: str) -> Job { .Repo(.Check { folder: path.clone() }) }
+
+priv fn about_several() -> Job { .Repo(.People { paths: ["shop", "ui"] }) }
+
+/// What was typed last goes into the history.
+priv fn last_word() -> Job { .History { job: .Every { folder: "", deleted: false, now: 0 }, door: .None, chat: "" } }
+
+/// The folders of these questions.
+priv fn folders_in(jobs: Vec<Job>) -> str { std.text.join([j.subject().project.clone() for j in jobs], " ") }
+
+test "a project that hangs keeps only its own questions waiting (#751)" {
+    let s = Standing { limits: Limits { each: 1, most: 4 }, waiting: [about("shop"), about("shop"), about("ui"), about("shop"), about("docs")] }
+    std.test.assert_eq_str("at once", folders_in(s.due()), "shop ui docs")
+    s.over(about("ui").subject())
+    assert s.due().len() == 0 && s.waiting.len() == 2
+    s.over(about("shop").subject())
+    std.test.assert_eq_str("one after the other", folders_in(s.due()), "shop")
+    assert s.waiting.len() == 1
+}
+
+test "of a project two quick questions run at once, so a click waits behind no long story" {
+    let s = Standing { limits: Limits { each: 2, most: 4 }, waiting: [about("shop"), about("shop"), about("shop")] }
+    std.test.assert_eq_str("two", folders_in(s.due()), "shop shop")
+}
+
+test "a Linux in which all hang holds up neither Windows nor another Linux" {
+    let s = Standing { limits: Limits { each: 1, most: 2 }, waiting: [about("//wsl.localhost/One/${ix}") for ix in 0..4] }
+    assert s.due().len() == 2
+    for path in ["C:/shop", "//wsl.localhost/Two/shop", "C:/ui", "C:/docs"] { s.waiting.push(about(path)) }
+    std.test.assert_eq_str("elsewhere", folders_in(s.due()), "C:/shop //wsl.localhost/Two/shop C:/ui")
+    assert s.waiting.len() == 3
+}
+
+test "a question about several projects takes no room from one about a single one" {
+    let s = Standing { limits: Limits { each: 1, most: 2 }, waiting: [about_several(), about_several(), about_several(), about("shop"), about("ui")] }
+    let begun = s.due()
+    assert begun.len() == 4 && s.waiting.len() == 1 && s.waiting[0].subject().place == SEVERAL
+}
+
+/// What the workers can take now. They would wait at the end; this does not.
+priv fn taken_now(t: Turns) -> u64 {
+    let n = 0u64
+    while t.ready.try_recv() is .Ok(_) { n += 1 }
+    n
+}
+
+test "after the window is closed only what is owed is done, one after the other, and then the workers can go" {
+    let t = Turns.new(Limits { each: 1, most: 4 })
+    for _ in 0..2 { t.give(last_word()) }
+    for _ in 0..2 { t.give(about("shop")) }
+    assert taken_now(t) == 2
+    t.close()
+    t.give(about("ui"))
+    // The second of what is owed still waits for the first.
+    assert taken_now(t) == 0 && !std.sync.Channel.is_closed(t.ready)
+    t.over(about("shop").subject())
+    assert !std.sync.Channel.is_closed(t.ready)
+    t.over(last_word().subject())
+    assert taken_now(t) == 1 && std.sync.Channel.is_closed(t.ready)
+    t.release()
+}
+
+/// A folder in which every look waits until the gate is open.
+priv layer Silent(gate: std.sync.Channel<bool>): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path.contains("/hangs") { hang(gate) }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+/// The last five letters of each folder that is told of, at most so many.
+priv fn told_now(told: std.sync.Channel<Msg>, most: u64) -> str {
+    let all = ""
+    for _ in 0..most { match told.recv_timeout(20_000_000_000) { .Ok(.Settings(.Checked { asked, .. })) => all.push(asked[asked.len - 5..asked.len]), _ => break } }
+    all
+}
+
+test "while one project does not answer, the workers tell of all others, and of it as soon as it does (#751)" {
+    provide { std.sys.Host, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let queues = Queues.new()
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let stop = std.sync.Channel.new<bool>(0)
+        let gone = std.sync.Channel.new<bool>(0)
+        let gate = std.sync.Channel.new<bool>(0)
+        let (others, itself) = ("", "")
+        provide { Silent(gate) } {
+            scope {
+                let all = fork { crew(queues, around, tell, stop, gone) }
+                for _ in 0..3 { queues.give(about("${folder}/hangs")) }
+                // More than may run at once, so each has to make room for the next.
+                for ix in 0..9 { queues.give(about("${folder}/shop${ix}")) }
+                others = told_now(told, 9)
+                std.sync.Channel.close(gate)
+                itself = told_now(told, 3)
+                std.sync.Channel.close(stop)
+                std.tasks.Task.join_ok(move all)
+            }
+        }
+        std.sync.Channel.release(move stop)
+        std.sync.Channel.release(move gone)
+        std.sync.Channel.release(move gate)
+        std.sync.Sink.release(move tell)
+        Queues.release(move queues)
+        std.sync.Channel.release(move told)
+        assert others.len == 45 && !others.contains("hangs")
+        std.test.assert_eq_str("afterwards", itself, "hangshangshangs")
+    }
+}

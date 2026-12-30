@@ -1,0 +1,87 @@
+/// Whose turn it is among the questions to git (#751). They wait here until their project has room, so one that hangs, or a large one, holds up its own
+/// questions and no others:
+///
+///     waits ──room for its project and at its place──▶ ready ──a worker is free──▶ worked on ──▶ gone, and the next one has room
+///
+/// A place is Windows, or one Linux: when a whole Linux hangs, the others go on. That many run at once, and one repository is asked for one thing after the
+/// other, is how others do it who look at many (`repo status` of Google: `DEFAULT_LOCAL_JOBS`, at most 8; VS Code's git: `_initialStatusLimiter`, 5).
+/// Council of 30 December 2026: workspace-evidence, docs/design/rounds/many-projects. Tests: turns_tests.blood.
+namespace workspace
+
+/// What a piece of work asks. `project`: its folder, or nothing when it asks several. Those have a place of their own, for each can hang on any project.
+struct Subject { place: str, project: str }
+
+priv const SEVERAL: str = "*"
+
+/// `each`: so many run at once for one project, and `most` for one place [choice: 4 as the council took it, #751].
+struct Limits { each: u64, most: u64 }
+
+/// `running`: one for each piece that is ready or worked on.
+struct Standing { limits: Limits, waiting: Vec<Job> = [], running: Vec<Subject> = [], closing: bool = false }
+
+fn Job.subject(j: Job) -> Subject {
+    let path = match j {
+        .Repo(r) | .Shown(r) => r.path()
+        .Map(m) => m.path()
+        .History { .. } => "history"
+        _ => ""
+    }
+    if path == "" { return Subject { place: SEVERAL.clone(), project: "" } }
+    Subject { place: match wsl.place_of(path) { .Some(p) => p.distro.clone(), .None => "" }, project: path }
+}
+
+/// Takes out what may begin now, the oldest first. What has no room is passed by.
+fn Standing.due(mut s: Standing) -> Vec<Job> {
+    let all: Vec<Job> = []
+    let ix = 0u64
+    while ix < s.waiting.len() {
+        let of = s.waiting[ix].subject()
+        let own = 0u64
+        let there = 0u64
+        for r in s.running {
+            if of.project != "" && r.project == of.project { own += 1 }
+            if r.place == of.place { there += 1 }
+        }
+        if own >= s.limits.each || there >= s.limits.most { ix += 1; continue }
+        s.running.push(of)
+        all.push(s.waiting.remove(ix) ?? break)
+    }
+    all
+}
+
+/// One of these is over.
+fn Standing.over(mut s: Standing, of: Subject) {
+    if s.running.find_index(|r| r.project == of.project && r.place == of.place) is .Some(ix) { let _ = s.running.remove(ix) ?? return }
+}
+
+/// The line itself. `ready` is what the workers take from. So many `workers` that those of two places can hang and the third place goes on.
+pub struct Turns { workers: u64, priv standing: std.sync.Shared<std.sync.Mutex<Standing>>, priv ready: std.sync.Channel<Job> }
+
+fn Turns.new(move limits: Limits) -> Turns { Turns { workers: 3 * limits.most, standing: std.sync.Shared.new_mutex<Standing>(Standing { limits }), ready: std.sync.Channel.new<Job>(0) } }
+
+/// Hands on what has room now. Under the same lock as the change before it: between them somebody could close the line, and a last word would be lost.
+priv fn Turns.go_on(t: Turns, mut s: Standing) {
+    for job in move s.due() { let _ = t.ready.try_send(move job) }
+    if s.closing && s.waiting.len() == 0 { std.sync.Channel.close(t.ready) }
+}
+
+fn Turns.give(t: Turns, move job: Job) {
+    let new: Vec<Job> = [move job]
+    std.sync.Shared.with_mutex<Standing, ()>(t.standing, |mut s: Standing| -> () {
+        if !s.closing { for j in move std.mem.replace(mut new, []) { s.waiting.push(move j) } }
+        t.go_on(mut s)
+    })
+}
+
+fn Turns.over(t: Turns, of: Subject) { std.sync.Shared.with_mutex<Standing, ()>(t.standing, |mut s: Standing| -> () { s.over(of); t.go_on(mut s) }) }
+
+/// Nothing more is taken. What nobody will see goes, and the workers end when they have done the rest.
+fn Turns.close(t: Turns) {
+    std.sync.Shared.with_mutex<Standing, ()>(t.standing, |mut s: Standing| -> () { s.closing = true; s.waiting.retain(|j| j.is_owed()); t.go_on(mut s) })
+}
+
+fn Turns.release(move t: Turns) {
+    let Turns { standing, ready, .. } = move t
+    std.sync.Shared.release_mutex<Standing>(move standing)
+    std.sync.Channel.release(move ready)
+}
