@@ -1,0 +1,229 @@
+/// What was actually handed to the chat worker, in the real folder (#768).
+namespace workspace
+
+const PHOTO_WORDS: str = "Check the label\n![](Pictures/parcel.png)"
+
+test "a picture that appears or vanishes between starts cannot go under the same message ID" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for had in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/Pictures/parcel.png"
+            std.sys.Fs.make_dir_all("${dir.path()}/Pictures")?
+            if had { std.sys.Fs.write(path, square(8)?)? }
+            let first = started(dir.path())?
+            first.s.chat.paste(PHOTO_WORDS.clone())
+            first.send(.Chat(.Send))
+            finish(mut first)
+            assert outgoing(first).len() == 1
+            let id = outgoing(first)[0].0.clone()
+            if had { std.sys.Fs.rename(path, "${path}.old")? } else { std.sys.Fs.write(path, square(8)?)? }
+            let next = started(dir.path())?
+            assert next.s.chat.unsent().len() == 1
+            next.send(.Chat(.Unsent { act: .Again, post: next.s.chat.unsent()[0].clone() }))
+            finish(mut next)
+            assert outgoing(next).len() == 0
+            assert waiting_in(dir.path())?.contains(id) && waiting_in(dir.path())?.contains("parcel.png")
+        }
+    }
+}
+
+test "a newly pasted picture cannot be sent while the only copy is with the worker" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = started(dir.path())?
+        d.s.chat.paste("Check the label")
+        d.s.paste_held([.Png(square(8)?)], true)
+        d.send(.Chat(.Send))
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0
+        finish(mut d)
+        assert outgoing(d).len() == 1
+    }
+}
+
+test "giving the same day line after replacing its picture cannot reuse its ID" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/Pictures/parcel.png"
+        std.sys.Fs.make_dir_all("${dir.path()}/Pictures")?
+        std.sys.Fs.write(path, square(8)?)?
+        let first = started(dir.path())?
+        order_parcel(mut first, PHOTO_WORDS)
+        finish(mut first)
+        assert outgoing(first).len() == 1
+        let id = outgoing(first)[0].0.clone()
+        std.sys.Fs.write(path, square(20)?)?
+        let next = started(dir.path())?
+        order_parcel(mut next, PHOTO_WORDS)
+        finish(mut next)
+        assert outgoing(next).len() == 0 && next.s.sent.here.pending.len() == 1
+        assert next.s.sent.here.pending[0].id == id
+    }
+}
+
+test "a changed picture needs an explicit new message, even with the same words" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/Pictures/parcel.png"
+        std.sys.Fs.make_dir_all("${dir.path()}/Pictures")?
+        std.sys.Fs.write(path, square(8)?)?
+        let first = started(dir.path())?
+        first.s.chat.paste(PHOTO_WORDS.clone())
+        first.send(.Chat(.Send))
+        finish(mut first)
+        let id = outgoing(first)[0].0.clone()
+        let same = started(dir.path())?
+        same.send(.Chat(.Unsent { act: .Again, post: same.s.chat.unsent()[0].clone() }))
+        finish(mut same)
+        assert outgoing(same) == outgoing(first)
+        let text = waiting_in(dir.path())?
+        assert text.contains(id) && !text.contains("base64") && !text.contains(std.enc.base64_str(square(8)?, .Standard))
+        std.sys.Fs.write(path, square(20)?)?
+        let next = started(dir.path())?
+        next.send(.Chat(.Unsent { act: .Again, post: next.s.chat.unsent()[0].clone() }))
+        finish(mut next)
+        assert outgoing(next).len() == 0 && next.s.chat.unsent()[0].stand == chat.Post.Changed
+        let later = started(dir.path())?
+        later.send(.Chat(.Unsent { act: .Edit, post: later.s.chat.unsent()[0].clone() }))
+        finish(mut later)
+        assert outgoing(later).len() == 0 && later.s.chat.draft.page.text == PHOTO_WORDS
+        later.send(.Chat(.Send))
+        finish(mut later)
+        assert outgoing(later).len() == 1 && outgoing(later)[0].0 != id && outgoing(later)[0].1 == PHOTO_WORDS
+    }
+}
+
+test "an outside paste waits for its own write even when a thumbnail comes first, and a second message stays put" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for saved in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/label.png"
+            if saved { std.sys.Fs.write(path, square(8)?)? }
+            let d = started(dir.path())?
+            d.s.paste_held([.File { path: path.clone() }], true)
+            assert d.s.jobs.any(|j| j is .Picture(_) && j.queue() is .Far)
+            d.send(.Chat(.Send))
+            d.send(.Picture(pictures.Told { path: "Pictures/label.png", small: true, wrong: "not found" }))
+            let _ = d.s.work(0)
+            assert !d.s.jobs.any(|j| j is .Collect { .. }) && outgoing(d).len() == 0
+            assert d.s.chat.unsent()[0].stand is .Preparing(_)
+            d.s.chat.paste("Now make it blue")
+            d.send(.Chat(.Send))
+            order_parcel(mut d)
+            assert outgoing(d).len() == 0 && d.s.sent.here.pending.len() == 0 && d.s.chat.draft.page.text == "Now make it blue"
+            if !saved {
+                // A different file claimed this name while the pasted file could not be read.
+                std.sys.Fs.make_dir_all("${dir.path()}/Pictures")?
+                std.sys.Fs.write("${dir.path()}/Pictures/label.png", square(20)?)?
+            }
+            finish(mut d)
+            assert d.s.chat.draft.page.text == "Now make it blue"
+            if saved {
+                assert outgoing(d).len() == 1 && outgoing(d)[0].1.contains("label.png")
+                d.send(.Chat(.Send))
+                finish(mut d)
+                assert outgoing(d).len() == 2 && outgoing(d)[1].1 == "Now make it blue"
+            } else { assert outgoing(d).len() == 0 && d.s.chat.unsent()[0].draft.words.contains("label.png") }
+        }
+    }
+}
+
+test "a late picture read cannot send after cancel, edit, disconnection, Stop or close" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for action in ["Cancel", "Edit", "Disconnect", "Stop", "Close", "Restart"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = started(dir.path())?
+            d.s.chat.paste(PHOTO_WORDS.clone())
+            d.send(.Chat(.Send))
+            let _ = d.s.work(0)
+            assert d.s.jobs.any(|j| j is .Collect { .. }) && d.s.chat.unsent().len() == 1
+            assert !waiting_in(dir.path())?.contains("Preparing")
+            if action == "Cancel" || action == "Edit" {
+                d.send(.Chat(.Unsent { act: if action == "Edit" { chat.Pick.Edit } else { chat.Pick.Drop }, post: d.s.chat.unsent()[0].clone() }))
+            } else if action == "Disconnect" { d.send(.Chat(.Told(.Down { why: "off" }))) }
+            else if action == "Stop" { d.send(.Chat(.Stop)) }
+            else if action == "Close" { d.s.hold_back(); d.s.keep_all() }
+            if action != "Restart" {
+                finish(mut d)
+                assert outgoing(d).len() == 0 && !d.s.chat.preparing_any()
+            }
+            let next = started(dir.path())?
+            finish(mut next)
+            assert outgoing(next).len() == 0 && !next.s.chat.preparing_any()
+            assert next.s.chat.draft.page.text == PHOTO_WORDS || next.s.chat.unsent().any(|p| p.draft.words == PHOTO_WORDS)
+        }
+    }
+}
+
+test "the receipt of a retry during its picture read takes it out of the queue" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = started(dir.path())?
+        d.s.chat.paste(PHOTO_WORDS.clone())
+        d.send(.Chat(.Send))
+        finish(mut d)
+        let next = started(dir.path())?
+        let p = next.s.chat.unsent()[0].clone()
+        next.send(.Chat(.Unsent { act: .Again, post: p.clone() }))
+        let _ = next.s.work(0)
+        assert next.s.chat.preparing_any()
+        next.send(.Chat(.Told(.Accepted(talk.Receipt { id: p.id.clone(), chat: p.source.chat.clone(), linux: p.source.linux.clone() }))))
+        finish(mut next)
+        assert outgoing(next).len() == 0 && next.s.chat.unsent().len() == 0 && waiting_in(dir.path())? == ""
+    }
+}
+
+test "a refusal to save before or after the picture read keeps the reply in the field" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for before in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let first = interrupted(dir.path())?
+            let d = started(dir.path(), [from_host(first), parcel_question()])?
+            let path = "${dir.path()}/draft.json"
+            if before { std.sys.Fs.make_dir_all(path)? }
+            d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+            d.s.chat.paste(PHOTO_WORDS.clone())
+            d.send(.Chat(.Send))
+            let _ = d.s.work(0)
+            assert d.s.chat.preparing_any() == !before
+            if !before {
+                std.sys.Fs.rename(path, "${path}.earlier")?
+                std.sys.Fs.make_dir_all(path)?
+            }
+            finish(mut d)
+            assert outgoing(d).len() == 0 && d.s.sent.here.lines[0].answer == "method"
+            assert d.s.chat.draft.page.text == PHOTO_WORDS && d.s.chat.about is .Some(a) && a.line == 1
+        }
+    }
+}
+
+test "a cancelled read cannot complete the next send or hold a message for an unrelated paste" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = started(dir.path())?
+        d.s.paste_held([.File { path: "${dir.path()}/slow.png" }])
+        d.s.chat.paste(PHOTO_WORDS.clone())
+        d.send(.Chat(.Send))
+        let _ = d.s.work(0)
+        let .Some(first) = d.s.reading_pictures.clone() else { assert false; return }
+        assert first.running
+        d.send(.Chat(.Unsent { act: .Edit, post: d.s.chat.unsent()[0].clone() }))
+        d.s.chat.paste("\nUse the small scales")
+        d.send(.Chat(.Send))
+        let _ = d.s.work(0)
+        d.send(.Collected { ticket: first.ticket, result: .Err("late") })
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0 && d.s.chat.preparing_any()
+        finish(mut d)
+        assert outgoing(d).len() == 1 && outgoing(d)[0].1.contains("Use the small scales")
+    }
+}
