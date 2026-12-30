@@ -6,6 +6,7 @@
 //   lead, "why …" with (line 47)      -> "47: Because …"
 //   lead, "<what> in <folder>" (…)    -> an order "47: <what>" to a helper, then, when that is done, "47: Done."
 //   helper, "WORK 47 <what> in <folder>" -> one commit in that folder
+//   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
 //   anything else                     -> "Stand-in reply to: …"
 import http from 'node:http'
 
@@ -39,6 +40,9 @@ function answer(messages) {
   return { said, calls }
 }
 
+// Only the last message counts: after a Stop opencode sends the one before it once more, together with what was written meanwhile.
+const slow = messages => messages.at(-1)?.role === 'user' && /\bSLOW$/.test(words(messages.at(-1)).trim())
+
 // As the chat format has it: words and tools can be in one answer.
 function delta({ said, calls }) {
   const tools = calls.map(([name, input], index) => ({ index, id: `c${Date.now()}-${index}`, type: 'function', function: { name, arguments: JSON.stringify(input) } }))
@@ -48,11 +52,21 @@ function delta({ said, calls }) {
 http.createServer((asked, reply) => {
   let body = ''
   asked.on('data', part => body += part)
-  asked.on('end', () => {
+  asked.on('end', async () => {
     if (asked.method === 'GET') return reply.setHeader('content-type', 'application/json').end(JSON.stringify({ object: 'list', data: [{ id: 'stand-in', object: 'model' }] }))
-    const told = delta(answer(JSON.parse(body).messages))
+    const { messages } = JSON.parse(body)
     const send = choice => reply.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'stand-in', choices: [{ index: 0, ...choice }] })}\n\n`)
     reply.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (slow(messages)) {
+      for (let n = 1; n <= 300 && !reply.destroyed; n++) {
+        send({ delta: { role: 'assistant', content: `word ${n} ` } })
+        await new Promise(go => setTimeout(go, 100))
+      }
+      if (reply.destroyed) return
+      send({ delta: {}, finish_reason: 'stop' })
+      return reply.end('data: [DONE]\n\n')
+    }
+    const told = delta(answer(messages))
     send({ delta: { role: 'assistant', ...told } })
     send({ delta: {}, finish_reason: told.tool_calls ? 'tool_calls' : 'stop' })
     reply.end('data: [DONE]\n\n')

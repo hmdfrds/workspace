@@ -13,6 +13,8 @@ pub struct Ground {
     parts: Vec<Part> = []
     /// Which box uses which, files both (uses.blood). Empty until it was read.
     uses: Vec<(u64, u64)> = []
+    /// The last search for that got no answer. What was found before stays.
+    lost: bool = false
     /// The addresses that files answer and ask for, with the box in place of the file.
     offers: Vec<calls.Address> = []
     asks: Vec<calls.Address> = []
@@ -22,14 +24,16 @@ pub struct Ground {
     /// files were written.
     work: Vec<repo.File> = []
     stamp: str = ""
+    /// The stamp does not say everything, so an import can be another one under the same stamp.
+    blind: bool = false
     note: str = ""
     wrong: str = ""
 }
 
 pub enum Job {
     Ground { turn: u64, project: repo.Project, home: str, area: Area }
-    /// Which file uses which.
-    Uses { project: repo.Project }
+    /// Which file uses which. `stamp` is that of the ground it is wanted for, and comes back with the answer.
+    Uses { project: repo.Project, stamp: str }
     /// Where a file or folder went that is not there any more.
     Gone { project: repo.Project, path: str }
     /// The files that these commits changed.
@@ -39,13 +43,15 @@ pub enum Job {
 }
 
 priv const PLAIN: u64 = 4 * 1024 * 1024     // the largest file that is shown
+/// So many changed files are asked when they were written; each question into a Linux takes 4 ms [choice].
+priv const STAMPED: u64 = 200
 
 /// Reads what a job asks for. Slow, so it runs in a worker. `env` is what git is started with (`git.env_of`).
 pub fn do_job(job: Job, env: Vec<str>) -> Msg needs { std.sys.Fs, std.sys.Process } {
     match job {
         .Ground { turn, project, home, area } => .Ground { turn, ground: read_ground(env, project, home, area) }
         // Without the lines the map is still a map; what is wrong with the project is told by its ground.
-        .Uses { project } => .Uses { store: project.store.clone(), uses: try { read_uses(env, project.path)? } catch { repo.Error { .. } => Uses {} } }
+        .Uses { project, stamp } => try { let uses = read_uses(env, project.path)?; .Uses { store: project.store.clone(), stamp: stamp.clone(), uses } } catch { repo.Error { .. } => .Uses { store: project.store.clone(), stamp: stamp.clone(), uses: Uses {}, lost: true } }
         .Gone { project, path } => .Gone { project: project.name.clone(), old: path.clone(), new: try { moved_to(env, project.path, path)? } catch { repo.Error { .. } => "" } }
         .Touched { path, shas } => .Touched { files: try { git.read_files(env, path, shas)? } catch { repo.Error { .. } => [] } }
         .Lines { project, file, old, first, last, fresh } => {
@@ -67,15 +73,16 @@ priv fn fill_in(mut g: Ground, env: Vec<str>, home: str, area: Area) needs { std
     let at = 0u64
     // A file in conflict is listed three times.
     while at < listed.len { let name = git.piece(listed, mut at); if files.len() == 0 || files[files.len() - 1] != name { files.push(name) } }
-    if git.own_filters(g.project) { g.note = "${g.project.name}: changes that are not committed are not shown, because its own git settings start a program for that" } else {
+    if git.own_filters(g.project) { g.note = "${g.project.name}: changes that are not committed are not shown, because its own git settings start a program for that"; g.blind = true } else {
         let now = git.status(env, g.project.path)?
         g.work = now.files
         g.stamp = "${now.head}\n"
         let known = std.Map.new<str, bool>()
         if g.work.any(|f| f.what == repo.Happened.New) { for f in files { known.insert(f.clone(), true) } }
         for f in g.work { if f.what == repo.Happened.New && !known.contains(f.path) { files.push(f.path.clone()) } }
-        // Their imports may be others than at the last look. With more files than this, the later ones wait for a commit.
-        for ix in 0..std.num.min(g.work.len(), 200) { try { let x = std.sys.Fs.stat("${g.project.path}/${g.work[ix].path}")?; g.stamp = "${g.stamp}${g.work[ix].path} ${x.modified.ns} ${x.len}\n" } catch { std.sys.IoError { .. } => {} } }
+        // Their imports may be others than at the last look.
+        g.blind = g.work.len() > STAMPED
+        for ix in 0..std.num.min(g.work.len(), STAMPED) { try { let x = std.sys.Fs.stat("${g.project.path}/${g.work[ix].path}")?; g.stamp = "${g.stamp}${g.work[ix].path} ${x.modified.ns} ${x.len}\n" } catch { std.sys.IoError { .. } => {} } }
     }
     let named = "${home}/Map/${g.project.name}.json"
     let text = ""

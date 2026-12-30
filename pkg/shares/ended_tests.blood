@@ -1,0 +1,168 @@
+/// Tests of ended.blood. A read of a pipe on which nobody writes stands in for a file server that stopped: Windows itself holds the thread, without an end. That
+/// the calls to such a server hang and end in the same way was measured with a real one (trials/wsl-share-silent in workspace-evidence).
+namespace shares
+
+priv shareable extern service Pipes {
+    @target(os = "windows")
+    fn make(@ptr mut read: [u64], @ptr mut write: [u64], security: u64, size: u32) -> i32 = "CreatePipe";
+    @target(os = "windows")
+    fn read(pipe: u64, @ptr mut to: [u8], room: u32, @ptr mut read: [u32], overlapped: u64) -> i32 = "ReadFile";
+    @target(os = "windows")
+    fn write(pipe: u64, @ptr from: [u8], size: u32, @ptr mut wrote: [u32], overlapped: u64) -> i32 = "WriteFile";
+    @target(os = "windows")
+    fn error() -> u32 = "GetLastError";
+    @target(os = "windows")
+    fn shut(handle: u64) -> i32 = "CloseHandle";
+}
+
+struct Pipe { read: u64, write: u64 }
+
+fn pipe() -> Pipe needs { Pipes, std.test.Asserts } {
+    let (read, write) = ([0u64], [0u64])
+    assert Pipes.make(mut read, mut write, 0, 0) != 0
+    Pipe { read: read[0], write: write[0] }
+}
+fn shut(p: Pipe) needs { Pipes } { let _ = Pipes.shut(p.read); let _ = Pipes.shut(p.write) }
+
+/// What Windows says when the read has come back. 0: it read something.
+fn stuck(p: u64) -> u32 needs { Pipes } {
+    let (to, count) = ([0u8; 8], [0u32])
+    if Pipes.read(p, mut to, 8, mut count, 0) != 0 { 0 } else { Pipes.error() }
+}
+
+/// Every step of a call hangs: `exists` has one, `read` three, as open, read and close. They follow each other at once: then the word to Windows that ended the
+/// first one hangs too, until the second one has ended.
+priv layer Hanging(p: u64): std.sys.Fs needs { std.sys.Fs, Pipes } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } { let e = stuck(p); if e != 0 { fail std.sys.io_of(std.sys.win32_error_to_errno(e), path) }; true }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let _ = stuck(p)
+        let _ = stuck(p)
+        // The word of the last step is another one.
+        let _ = stuck(p)
+        fail std.sys.io(std.sys.IoKind.NotFound, path)
+    }
+    ..
+}
+
+/// Before, this never came back. On a computer with one core it still does not when the guard is not waited for (`BLOOD_THREADS=1`).
+test "a call that Windows never ends comes back as one that was given up, and its Linux is named" {
+    if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+    let silence = Silence.new()
+    let there = std.sync.Channel.new<bool>(0)
+    let over = std.sync.Channel.new<bool>(0)
+    defer { Silence.release(move silence); std.sync.Channel.release(move there); std.sync.Channel.release(move over) }
+    let (began, again) = (false, false)
+    let (one, more) = ("", "")
+    let named: Vec<str> = []
+    provide { std.sys.Host, std.tasks.PoolTasks, Threads, Pipes } {
+        let p = pipe()
+        provide { Hanging(p.read) } { provide { Patient(silence) } {
+            scope {
+                let guard = fork { silence.watch_as(there, over, 10_000_000, LIMIT) }
+                began = there.recv_timeout(20_000_000_000) is .Err(.Closed)
+                one = said(try std.sys.Fs.exists("//wsl.localhost/Ubuntu/home/ana"))
+                named = silence.names()
+                // What hangs in one step after the other is ended in each.
+                again = silence.answers("ubuntu")
+                more = said(try std.sys.Fs.read("//wsl.localhost/Ubuntu/home/ana/a"))
+                std.sync.Channel.close(over)
+                std.tasks.Task.join_ok(move guard)
+            }
+        } }
+        // Not before: a test that stops in there waits for the guard, and nobody ends it.
+        assert began && again && one == "Operation timed out" && named == ["Ubuntu"]
+        assert more == "Operation timed out" && silence.names() == ["Ubuntu"] && silence.out() == 0
+        shut(p)
+    }
+}
+
+fn said<T>(got: Result<T, std.sys.IoError>) -> str { match got { .Ok(_) => "an answer", .Err(e) => e.kind.message().clone() } }
+
+/// This Linux answers again.
+fn Silence.answers(s: Silence, linux: str) -> bool {
+    let number = s.lets(linux, 0, u64.MAX / 2) ?? return false
+    !s.heard(number, .None, u64.MAX / 2).0
+}
+fn Silence.out(s: Silence) -> u64 { std.sync.Shared.with_mutex<Known, u64>(s.known, |mut k: Known| -> u64 { k.out.len() }) }
+fn Silence.ended(s: Silence) -> u64 { std.sync.Shared.with_mutex<Known, u64>(s.known, |mut k: Known| -> u64 { [1u64 for x in k.out if x.ended].len() }) }
+
+fn given() -> std.sys.IoKind { std.sys.io_of(std.os.EINTR, "").kind }
+
+/// A thread that is in no call of Windows stands for one that Windows does not let go.
+test "the Linux is named after 20 s also when the call does not come back, and asked again a minute later" {
+    if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+    let silence = Silence.new()
+    defer Silence.release(move silence)
+    provide { Threads } {
+        let first = silence.lets("Ubuntu", this_thread(), 5)
+        assert first is .Some(1)
+        silence.end_long(5 + LIMIT - 1)
+        assert silence.names() == [] && silence.ended() == 0
+        silence.end_long(5 + LIMIT)
+        assert silence.names() == ["Ubuntu"] && silence.ended() == 1 && silence.lets("ubuntu", 0, 5 + LIMIT) is .None
+        // Each second again, but not for ever, and the minute still counts from the first time.
+        for x in 1..=30 { silence.end_long(5 + LIMIT + x * LOOK) }
+        assert silence.lets("Ubuntu", 0, 5 + LIMIT + AGAIN - 1) is .None
+        let next = silence.lets("Ubuntu", 0, 5 + LIMIT + AGAIN)
+        assert next is .Some(2)
+        // That one has an answer. The first one is still out, and says nothing new when it ends.
+        assert !silence.heard(2, .None, 5 + LIMIT + AGAIN + 1).0 && silence.names() == [] && silence.out() == 1
+        silence.end_long(5 + LIMIT + AGAIN + 2)
+        assert silence.names() == []
+        let (given_up, ends) = silence.heard(1, .Some(given()), 5 + LIMIT + AGAIN + 3)
+        assert given_up && ends.len() == MOST && silence.names() == [] && silence.out() == 0
+        rest(ends)
+    }
+}
+
+/// One byte every millisecond.
+fn drip(pipe: u64, there: std.sync.Channel<bool>, over: std.sync.Channel<bool>) needs { Pipes, std.sys.Clock } {
+    std.sync.Channel.close(there)
+    let count = [0u32]
+    while over.recv_timeout(1_000_000) is .Err(.Timeout) { let _ = Pipes.write(pipe, [1], 1, mut count, 0) }
+}
+
+/// The guard never rests here, so it tells Windows many times in the moment in which the call comes back.
+test "what was to end a call never ends the next one of the same thread" {
+    if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+    let silence = Silence.new()
+    let there = std.sync.Channel.new<bool>(0)
+    let wets = std.sync.Channel.new<bool>(0)
+    let over = std.sync.Channel.new<bool>(0)
+    defer { Silence.release(move silence); std.sync.Channel.release(move there); std.sync.Channel.release(move wets); std.sync.Channel.release(move over) }
+    let (ended, hit) = (0u64, 0u64)
+    provide { std.sys.Host, std.tasks.PoolTasks, Threads, Pipes } {
+        let (dry, wet) = (pipe(), pipe())
+        provide { Hanging(dry.read) } { provide { Patient(silence) } {
+            scope {
+                let guard = fork { silence.watch_as(there, over, 1000, LIMIT) }
+                let water = fork { drip(wet.write, wets, over) }
+                let _ = there.recv_timeout(20_000_000_000)
+                let _ = wets.recv_timeout(20_000_000_000)
+                for _ in 0..300 {
+                    if said(try std.sys.Fs.exists("//wsl.localhost/Ubuntu/home/ana")) == "Operation timed out" { ended += 1 }
+                    if stuck(wet.read) != 0 { hit += 1 }
+                    let _ = silence.answers("Ubuntu")
+                }
+                std.sync.Channel.close(over)
+                std.tasks.Task.join_ok(move guard)
+                std.tasks.Task.join_ok(move water)
+            }
+        } }
+        shut(dry)
+        shut(wet)
+    }
+    assert ended == 300 && hit == 0
+}
+
+test "another Linux is not held up, and a call that was ended and still has an answer counts as one" {
+    let silence = Silence.new()
+    defer Silence.release(move silence)
+    provide { Threads } {
+        let (one, two) = (silence.lets("Ubuntu", 0, 0) ?? 0, silence.lets("Debian", 0, LIMIT) ?? 0)
+        silence.end_long(LIMIT)
+        assert silence.names() == ["Ubuntu"] && silence.ended() == 1
+        assert !silence.heard(two, .Some(std.sys.IoKind.NotFound), LIMIT).0 && silence.names() == ["Ubuntu"]
+        assert !silence.heard(one, .None, LIMIT).0 && silence.names() == [] && silence.out() == 0
+    }
+}

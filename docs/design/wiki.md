@@ -119,7 +119,7 @@ A click opens the small window of `pkg/aside`: the places, each with "develop ha
 
 ![Check this page, in the window under the title](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/2026-12-26-check-this-page.png?raw=true)
 
-The head of a page is for the program and the AI, so it is folded. "Edit", or the arrow upwards from the title, leads into it.
+The head of a page is for the program and the AI, so it is folded. "Edit", or the arrow upwards from the title, leads into it. It stands between two lines `---` at the top, and its first line that is no remark is `word:`. A line of ordinary words in it makes all of it text of the page (`pkg/markdown/head.blood`). What is folded is never told as changed, and what is shown always is (#213).
 
 **Each sentence is judged by itself (#301).** For each proof and each decided value the first line that is true decides:
 
@@ -325,7 +325,7 @@ stateDiagram-v2
   Joined --> Typed: it could not be written
   Beside --> Same: the other version is moved to "sign-in (2).md", and that is said
   Beside --> Typed: it could not be moved or written
-  Typed --> Same: the file is gone, so the words are written anew
+  Typed --> Same: another program removed or moved the file, so the words are written anew, and that is said
 ```
 
 | What happened | What becomes of it |

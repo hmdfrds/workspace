@@ -1,9 +1,10 @@
-/// What stands in the field and was not sent, in the file `draft.json` beside `chat.json`: it is there again after the window was closed or the power
-/// went (issue #387). The file is what the field is.
+/// The words that only the chat has, in the file `draft.json` beside `chat.json`: what stands in the field, and what was sent and opencode has not told of
+/// (posted.blood). They are there again after the window was closed or the power went (issues #387, #719). The file is what these two are.
 ///
-///     as on the disk ──typed──▶ changed ──typing pauses──▶ due ──`work`──▶ as on the disk
+///     as on the disk ──typed──▶ changed ──typing pauses, or two seconds──▶ due ──`work`──▶ as on the disk
 ///                    ──pasted, or put there by the program──▶ due
 ///                    ──sent or emptied──────────────────────▶ due: without words there is no file
+///                    ──a message goes out, comes back or is told of──▶ due (`owes`)
 ///     due ──a password is open or half typed, or the disk says no──▶ changed: the file keeps the words from before, and the next `keep` tries again
 ///
 /// The words of the last time come out of the file once (`Last`, issue #655):
@@ -11,15 +12,28 @@
 ///     Waiting ──read, or there is no file, or it is damaged and went aside──▶ Taken: from now on the file is what the field is
 ///             ──the disk says no──▶ Unread: said once. Nothing goes over the file, and every look and every `keep` asks for it again ──▶ Taken
 ///
+/// A message is in the file before it goes out, in the one write that empties the field: the program saves after `say` and gives the work away after that
+/// (`State.work` and `State.hand_out` in app/work.blood). This is the "transactional outbox" (microservices.io). Nothing of it is sent by itself after a
+/// start: the person sees it, and opencode takes the same id only once.
+///
 /// Not covered: the program ends while the file still cannot be read. Then the old words are safe, and what was typed since is lost.
 ///
 /// That the disk said no is not told, for the words stand on the screen. The AI may not write the file (`app/assistant.blood`, the rights of the lead).
-/// Tests: kept_tests.blood, and through the whole program app/notes_tests.blood.
+/// Tests: kept_tests.blood, and through the whole program app/notes_tests.blood and app/unconfirmed_tests.blood.
 namespace chat
 
 /// `line`, `about`, `place` and `told`: what the next message is about (`About`).
 @derive(std.Json, Eq)
 pub struct Draft { words: str = "", line: u64 = 0, about: str = "", place: str = "", told: str = "" }
+
+/// The whole file. Without a `field` it is none of ours.
+@derive(std.Json, Eq)
+pub struct Kept { field: Draft, posted: Vec<Posted> = [] }
+
+fn Draft.target(d: Draft) -> Option<About> {
+    if d.line == 0 && d.place == "" && d.told == "" { return .None }
+    .Some(About { line: d.line, words: d.about.clone(), place: d.place.clone(), told: d.told.clone() })
+}
 
 @derive(Eq)
 pub enum Last { Waiting, Unread, Taken }
@@ -27,70 +41,89 @@ pub enum Last { Waiting, Unread, Taken }
 priv fn State.path(s: State) -> str { "${s.folder}/draft.json" }
 
 /// The field as it would stand in the file. Only a line to reply to, without a word, is nothing.
-priv fn State.begun(s: State) -> Draft {
+fn State.begun(s: State) -> Draft {
     if s.draft.page.text.trim() == "" { return Draft {} }
     let words = s.draft.page.text.clone()
     match s.about { .Some(a) => Draft { words, line: a.line, about: a.words.clone(), place: a.place.clone(), told: a.told.clone() }, .None => Draft { words } }
 }
 
-/// After every message: a changed field is looked at again when typing may have paused, as a page is.
+/// After every message: a changed field is looked at again when typing may have paused, and saved at the latest after the same time as a page (editor/pace.blood).
 fn State.watch_field(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let now = s.begun()
-    if s.resting || s.due || now == s.kept { return }
+    if s.resting || s.due || now == s.kept.field { return }
     s.resting = true
-    cmds.after(std.time.millis(300), .Rest { then: now })
+    cmds.after(std.time.millis(editor.PAUSE), .Rest { then: now })
 }
 
 fn State.rest(mut s: State, then: Draft) {
     s.resting = false
-    if s.begun() == then { s.due = true }
+    if s.begun() == then || s.looks * editor.PAUSE >= editor.LATEST { s.due = true; s.looks = 0 } else { s.looks += 1 }
 }
 
-/// Writes the field when it is due. Between every two pictures, so it looks at one word only.
-pub fn State.work(mut s: State) needs { std.sys.Fs } { if s.due { s.keep() } }
+/// The messages as they stand in the file. A line of a page is not here: it stays there, and Sent has its number and its id. Nor is a password that could
+/// not be put away. What went back into the field is in the file as the field, and only its id is news, as long as its words stand there.
+priv fn State.held(s: State) -> Vec<Posted> {
+    let field = s.begun()
+    field.words = field.words.trim().clone()
+    [p.clone() for p in s.posted if !p.given && p.stand != Post.Taken && (p.stand != Post.Field || p.id != "" && p.draft == field) && !is_open(p.draft.whole())]
+}
+
+/// Whether the file does not know yet what became of a message. Asked of the messages themselves, so no place that changes one can forget to say it.
+/// What the disk refused is tried again with the next `keep`, and not between every two pictures.
+priv fn State.owes(s: State) -> bool { s.posted.len() + s.offered.len() > 0 && s.held() != s.offered }
+
+/// Writes the words when that is due. Between every two pictures, so without a message it looks at one word only.
+pub fn State.work(mut s: State) needs { std.sys.Fs } { if s.due || s.owes() { s.keep() } }
 
 /// The same with the look at all files, and at the end of the program.
 pub fn State.keep(mut s: State) needs { std.sys.Fs } {
     s.due = false
-    let now = s.begun()
-    if now == s.kept || s.is_open() { return }
+    s.offered = s.held()
+    let now = s.words()
+    if now == s.kept { return }
     if s.last != Last.Taken {
         s.restore()
         if s.last != Last.Taken { return }
-        now = s.begun()
+        s.offered = s.held()
+        now = s.words()
     }
     try {
-        if now.words != "" { std.sys.Fs.make_dir_all(s.folder)?; files.put(s.path(), "${std.json.encode(now)}\n")? }
+        if now.field.words != "" || now.posted.len() > 0 { std.sys.Fs.make_dir_all(s.folder)?; files.put(s.path(), "${std.json.encode(now)}\n")? }
         else if std.sys.Fs.exists(s.path())? { std.sys.Fs.remove(s.path())? }
         s.kept = now
     } catch { std.sys.IoError { .. } => {} }
 }
 
+/// What the file has to be. While a password is typed in the field, the words from before it stay there.
+priv fn State.words(s: State) -> Kept { Kept { field: if is_open(s.draft.page.text) { s.kept.field.clone() } else { s.begun() }, posted: s.offered.clone() } }
+
 /// A password stands in it that has no name yet, or the beginning of one, in whichever line. A page is saved with a beginning that was left standing; here
 /// even that is not, because nobody would look for it in this file.
-priv fn State.is_open(s: State) -> bool {
-    if s.value() is .Some(_) { return true }
+priv fn is_open(text: str) -> bool {
+    if markdown.value_in(text) is .Some(_) { return true }
     let end = 0u64
-    for line in s.draft.page.text.split("\n") {
+    for line in text.split("\n") {
         end += line.len
-        if line.contains("||") && (markdown.Page { text: s.draft.page.text.clone(), caret: end, anchor: end }).half_typed() { return true }
+        if line.contains("||") && (markdown.Page { text: text.clone(), caret: end, anchor: end }).half_typed() { return true }
         end += 1
     }
     false
 }
 
-/// Puts the words of the last time into the field, once, when the lines of the page are known. The line that they reply to comes along only when it still
-/// has the same words: a reply must not go to another one. A damaged file goes aside, for the next words would go over it (#646).
+/// The subject travels with the words, even if the owning chat has yet to connect.
+/// A damaged file goes aside before another save (#646).
 pub fn State.restore(mut s: State) needs { std.sys.Fs } {
     if s.last == Last.Taken { return }
     try {
         let text = if std.sys.Fs.exists(s.path())? { files.held(s.path())? ?? "damaged" } else { "" }
-        let d = if text.trim() == "" { Draft {} } else {
-            try { std.json.decode<Draft>(text)? } catch { std.json.Bad { .. } => { s.note = files.damaged_note(LAST_WORDS, files.set_aside(s.path())?); Draft {} } }
+        let all = if text.trim() == "" { Kept { field: Draft {} } } else {
+            try { std.json.decode<Kept>(text)? } catch { std.json.Bad { .. } => { s.note = files.damaged_note(LAST_WORDS, files.set_aside(s.path())?); Kept { field: Draft {} } } }
         }
+        let d = all.field.clone()
         let late = s.last == Last.Unread
         s.last = .Taken
-        s.kept = d.clone()
+        s.recall(all.posted)
+        s.kept = move all
         if d.words == "" { return }
         if late { s.note = "${LAST_WORDS} could be read now. They are in the field of the chat" }
         s.take_up(d)
@@ -102,6 +135,19 @@ pub fn State.restore(mut s: State) needs { std.sys.Fs } {
 
 priv const LAST_WORDS: str = "The words that were not sent last time"
 
+/// What had not come back when the program ended stands above the field. What was sent since is newer.
+priv fn State.recall(mut s: State, posted: Vec<Posted>) {
+    let all: Vec<Posted> = []
+    for p in posted {
+        let gone = p.stand == Post.Way || p.stand == Post.Page
+        all.push(Posted { stand: if gone { Post.Above } else { p.stand }, unsure: p.unsure || gone, ..p.clone() })
+    }
+    for p in s.posted { all.push(p.clone()) }
+    s.posted = move all
+    // The file has them. Without this one that opencode tells of now would never be taken out of it.
+    s.offered = s.held()
+}
+
 /// What was typed before the file could be read stays, below the old words, and so does what it is about.
 priv fn State.take_up(mut s: State, d: Draft) {
     if !s.is_idle() {
@@ -110,6 +156,6 @@ priv fn State.take_up(mut s: State, d: Draft) {
         return
     }
     s.draft.page = markdown.Page { caret: d.words.len, anchor: d.words.len, text: d.words.clone() }
-    let same = d.line != 0 && s.lines.lookup(d.line) is .Some(words) && words == d.about
-    if same || d.line == 0 && (d.place != "" || d.told != "") { s.about = .Some(About { line: d.line, words: d.about.clone(), place: d.place.clone(), told: d.told.clone() }) }
+    // A reply stays a reply even while its owner is absent. Sent checks the target before it goes out.
+    s.about = d.target()
 }

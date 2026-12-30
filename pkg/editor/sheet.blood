@@ -1,17 +1,17 @@
 /// Where every letter of a page stands: lines broken to the width of the page, and the way back from a point to a
-/// letter. The whole page is broken anew for every picture: 0.1 ms for 100 lines, 0.9 ms for 1,000 and 8.2 ms for
-/// 10,000 lines (2026-12-24, release build, each with bold, code, a link and a tag), below the 16 ms of one picture.
+/// letter. The whole page is broken anew for every picture and every key, so nothing can be out of date: 0.3 ms for 100 lines and 8 ms
+/// for 10,000 (2026-12-30, release build, each with bold, code, a link and a tag). So a sheet keeps only its rows. What stands in a line is cut again when it is drawn (`Sheet.pieces`): keeping it for all lines took as long again (#20).
 /// Measures letters through `ui.View.measure_text` and draws the words of a row. What is drawn and not written, a table, a picture or a difference,
 /// is a block: blocks.blood. Tests: editor_tests.blood, sheet_tests.blood, highlights_tests.blood and reading_tests.blood. How long it takes: typing_tests.blood.
 namespace editor
 
-/// One row on the screen: the bytes `from..to` of the page, beginning in the piece `span` of `Sheet.marks`. A long line of
-/// text is several rows. `block`: this row shows the piece `part` of that one of `Sheet.blocks`, above its words or, when the row is `.Drawn`, in
+/// One row on the screen: the bytes `from..to` of the page. A long line of text is several rows. The pieces of a row of words are cut again when somebody
+/// asks for them (`Sheet.pieces`); `edge` says that the line opens or closes a block of code. Those of a row that is drawn are kept, and begin with the piece `span` of `Sheet.marks`. `block`: this row shows the piece `part` of that one of `Sheet.blocks`, above its words or, when the row is `.Drawn`, in
 /// their place. `below`: so much of its height is for what the program says there (others.blood). `inset`: so far are its words moved in. `number`: that of an
 /// entry in a list, as it is counted. `colored`: it is code whose language is known. `note`: it belongs to this coloured note, and `titled`: its title is drawn
 /// in place of the sign (markdown/note.blood).
 @derive(Copy)
-pub struct Row { from: u64, to: u64, line: u64, kind: markdown.Kind, first: bool, y: f32, h: f32, span: u64, block: Option<u64> = .None, part: u64 = 0, below: f32 = 0.0, inset: f32 = 0.0, number: u64 = 0, colored: bool = false, note: Option<markdown.Note> = .None, titled: bool = false }
+pub struct Row { from: u64, to: u64, line: u64, kind: markdown.Kind, first: bool, y: f32, h: f32, span: u64, block: Option<u64> = .None, part: u64 = 0, below: f32 = 0.0, inset: f32 = 0.0, number: u64 = 0, colored: bool = false, note: Option<markdown.Note> = .None, titled: bool = false, edge: bool = false }
 
 /// How one kind of line looks: letters, height of a row, free space above it, and how far the text is moved in.
 @derive(Copy)
@@ -65,34 +65,82 @@ pub fn Ruler.learn<M>(mut r: Ruler, mut v: ui.View<M>, c: u32) -> f32 {
     w
 }
 
+/// How far a row goes on with plain letters: to the byte `to`, where it is `x` wide. `gap`: behind its last space, where it was `x_gap` wide; 0 without one.
+@derive(Copy)
+struct Run { to: u64, x: f32, gap: u64 = 0, x_gap: f32 = 0.0 }
+
+/// Goes over the letters `from..to` of a row that is `x` wide, as far as they are plain, measured and fit into `room`. A space never makes a row too wide.
+/// A plain letter can have an accent after it, so it ends before one that another letter follows.
+fn Ruler.run(r: Ruler, b: [u8], from: u64, to: u64, x: f32, room: f32) -> Run {
+    let plain: [f32] = r.plain
+    // The letter before one that is not plain may belong to it. Nobody looks further than one byte behind the piece: a line can be as long as a book.
+    let far = std.num.min(to + 1, b.len)
+    let other = std.bytes.find_non_ascii(b, from, far)
+    let end = if other == far { to } else { std.num.max(other, from + 1) - 1 }
+    let (at, wide, gap, x_gap): (u64, f32, u64, f32) = (from, x, 0, 0.0)
+    while at < end {
+        let c = b[at]
+        let w = plain[c.to_u64()]
+        if w < 0.0 { break }
+        let next = wide + w
+        at += 1
+        if c == ' ' { gap = at; x_gap = next } else if next > room { at -= 1; break }
+        wide = next
+    }
+    Run { to: at, x: wide, gap, x_gap }
+}
+
 /// Below zero: not measured yet.
 fn Ruler.width(r: Ruler, c: u32) -> f32 {
     if c < 128 { r.plain[c.to_u64()] } else { r.rare.get(c) ?? -1.0 }
 }
 
 /// A text broken into rows of the width `wide`. `dir`: the folder that its links are seen from. `tight`: for reading in the narrow chat, with short
-/// gaps and none above the first row. No block is higher than `tall`. `gone`:
-/// for each of `Marks.notes`, whether the words of its first place are not in the code any more. `dead`: for each of `Marks.links`, whether it leads
-/// to a page of the wiki that is not there (`Album.dead`), and `nowhere`: to a commit that git does not know (`Album.nowhere`). `names`: what the boxes of its boards are called, in
+/// gaps and none above the first row. No block is higher than `tall`. `marks`: the pieces and links of what is drawn. `notes`: its footnotes, and `gone`:
+/// for each of them, whether the words of its first place are not in the code any more. `names`: what the boxes of its boards are called, in
 /// small letters, and the address of each. `lit`: the board on which a box is
 /// lit, here or in the text beside it (blocks.blood). `found`: where the words of the search stand, and at which of these places one is (find.blood).
-pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, marks: markdown.Marks = markdown.Marks {}, high: f32, wide: f32 = 0.0, tall: f32 = TALL, dir: str = "", tight: bool = false, blocks: Vec<Block> = [], gone: Vec<bool> = [], dead: Vec<bool> = [], nowhere: Vec<bool> = [], others: Vec<Other> = [], names: Vec<(str, str)> = [], lit: str = "", stops: std.Map<u64, Stops> = std.Map.new<u64, Stops>(), found: Vec<(u64, u64)> = [], here: Option<u64> = .None, reading: look.Reading = look.Reading {} }
+pub struct Sheet { rows: Vec<Row>, rulers: Vec<Ruler>, marks: markdown.Marks = markdown.Marks {}, notes: Vec<markdown.Footnote> = [], high: f32, wide: f32 = 0.0, tall: f32 = TALL, dir: str = "", tight: bool = false, blocks: Vec<Block> = [], gone: Vec<bool> = [], others: Vec<Other> = [], names: Vec<(str, str)> = [], lit: str = "", stops: std.Map<u64, Stops> = std.Map.new<u64, Stops>(), found: Vec<(u64, u64)> = [], here: Option<u64> = .None, reading: look.Reading = look.Reading {} }
 
 priv const DIGIT: f32 = 9.0       // room for the third digit of a number, and each further one
 priv const EMPTY_ROW: f32 = 8.0   // an empty line of a tight sheet
 
+/// The pieces of one line, for whoever goes over its rows one after the other: a line can be as long as a book.
+struct Cut { line: Option<u64> = Option<u64>.None, marks: markdown.Marks = markdown.Marks {} }
+
 /// The pieces of a row that can be seen.
-pub fn Sheet.pieces(s: Sheet, row: u64) -> Vec<markdown.Span> {
+pub fn Sheet.pieces(s: Sheet, text: str, row: u64) -> Vec<markdown.Span> { s.pieces_after(text, row, mut Cut {}) }
+
+/// The same after a row whose line was cut into `c`.
+fn Sheet.pieces_after(s: Sheet, text: str, row: u64, mut c: Cut) -> Vec<markdown.Span> {
     let r = s.rows[row]
-    s.between(r.from, r.to, r.span)
+    if r.kind == markdown.Kind.Drawn { return s.between(r.from, r.to, r.span) }
+    if c.line != .Some(r.line) {
+        let m = markdown.Marks { first: s.marks.first, last: s.marks.last }
+        let to = markdown.end_of_line(text, r.line)
+        let place = if r.edge { markdown.Place.Edge } else if r.kind == markdown.Kind.Code { markdown.Place.Inside } else { markdown.Place.Outside }
+        cut_line(mut m, text, r.line + (if place == markdown.Place.Outside { markdown.kind_of(text[r.line..to]).1 } else { 0 }), to, place, s.notes)
+        c = Cut { line: .Some(r.line), marks: m }
+    }
+    within(c.marks.spans, 0, r.from, r.to)
 }
 
-/// The same for the words `from..to`, which begin in the piece `span`.
-fn Sheet.between(s: Sheet, from: u64, to: u64, span: u64) -> Vec<markdown.Span> {
+/// What the numbers in the pieces of this row lead to (`Span.link`), after `pieces_after` was asked for it.
+fn Sheet.links_of(s: Sheet, row: u64, c: Cut) -> view Vec<markdown.Lead> { if s.rows[row].kind == markdown.Kind.Drawn { s.marks.links } else { c.marks.links } }
+
+/// Cuts the words `from..to` of a line. Laying the page out and drawing it ask the same, so that both see the same pieces.
+priv fn cut_line(mut m: markdown.Marks, text: str, from: u64, to: u64, place: markdown.Place, notes: Vec<markdown.Footnote>) {
+    match place { .Edge => m.add(from, to, .Sign, markdown.How {}), .Inside => m.add(from, to, .Plain, markdown.How {}), .Outside => m.cut(text, from, to, markdown.How {}, notes) }
+}
+
+/// The pieces of the words `from..to` of what is drawn, which begin with the piece `span`.
+fn Sheet.between(s: Sheet, from: u64, to: u64, span: u64) -> Vec<markdown.Span> { within(s.marks.spans, span, from, to) }
+
+priv fn within(spans: Vec<markdown.Span>, first: u64, from: u64, to: u64) -> Vec<markdown.Span> {
     let pieces: Vec<markdown.Span> = []
-    let ix = span
-    while ix < s.marks.spans.len() && s.marks.spans[ix].from < to {
-        let p = s.marks.spans[ix]
+    let ix = first
+    while ix < spans.len() && spans[ix].from < to {
+        let p = spans[ix]
         if !p.hidden && p.to > from { pieces.push(markdown.Span { from: std.num.max(p.from, from), to: std.num.min(p.to, to), ..p }) }
         ix += 1
     }
@@ -130,8 +178,8 @@ pub fn Sheet.of<M>(mut v: ui.View<M>, text: str, width: f32, tight: bool, first:
     }
     s.rulers.push(Ruler.stands(FOOT))
     s.rulers.push(Ruler.stands(BUTTON_AIR))
-    s.marks.notes = markdown.footnotes_in(dir, text, start)
-    s.gone = [n.proofs.len() > 0 && album.gone.contains(n.proofs[0].key()) for n in s.marks.notes]
+    s.notes = markdown.footnotes_in(dir, text, start)
+    s.gone = [n.proofs.len() > 0 && album.gone.contains(n.proofs[0].key()) for n in s.notes]
     if album.other.len() > 0 { s.others = others_in(text, dir, album) }
     let fence = start.clone()
     // How far the words of the last entry of a list are moved in, while its lines go on.
@@ -144,12 +192,12 @@ pub fn Sheet.of<M>(mut v: ui.View<M>, text: str, width: f32, tight: bool, first:
     let quoted = false
     let from = 0u64
     loop {
-        let to = end_of(text, from)
+        let to = markdown.end_of_line(text, from)
         // A block may be written between fences, so the line that opens one is asked for too.
         let free = fence.free()
         let place = fence.next(text[from..to])
         let (kind, mark) = if place != markdown.Place.Outside { (markdown.Kind.Code, 0u64) } else { markdown.kind_of(text[from..to]) }
-        let span = s.marks.spans.len()
+        let (span, links) = (s.marks.spans.len(), s.marks.links.len())
         if free && s.put_block(mut v, text, from, to, album, said) is .Some(end) {
             fence = markdown.Fence {}
             if end >= text.len { break }
@@ -158,7 +206,7 @@ pub fn Sheet.of<M>(mut v: ui.View<M>, text: str, width: f32, tight: bool, first:
             from = end + 1
             continue
         }
-        match place { .Edge => s.marks.add(from, to, .Sign, markdown.How {}), .Inside => s.marks.add(from, to, .Plain, markdown.How {}), .Outside => s.marks.cut(text, from + mark, to) }
+        cut_line(mut s.marks, text, from + mark, to, place, s.notes)
         let own = face_of(kind, reading).inset
         if kind == markdown.Kind.Number { nth = .Some(if nth is .Some(n) { n + 1 } else if markdown.number_of(text[from..to]) is .Some((n, _)) { n } else { 0 }); if nth is .Some(n) { own += std.num.max("${n}".len, 2).to_f32() * DIGIT - 2.0 * DIGIT } }
         let margin = margin_of(text, from, to)
@@ -181,21 +229,22 @@ pub fn Sheet.of<M>(mut v: ui.View<M>, text: str, width: f32, tight: bool, first:
         }
         // Not in the chat, which has no folder, and not while somebody writes in the line: then it is not saved yet (`Page.half_typed`).
         if place == markdown.Place.Outside && dir != "" && text[from..to].contains("||") && !s.marks.touched(from, to) && s.marks.open(text, span, to) { s.say_open(to, own) }
+        s.forget(above, span, links, place == markdown.Place.Edge)
         if s.others.len() > 0 { s.leave_room(to) }
         if to >= text.len { break }
         from = to + 1
     }
     s.names = s.boxes_named(album)
-    s.dead = [album.dead(dir, l.address) for l in s.marks.links]
-    s.nowhere = [album.nowhere(dir, l.address) for l in s.marks.links]
     s.lit = album.lit()
     s
 }
 
-priv fn end_of(text: [u8], from: u64) -> u64 {
-    let at = from
-    while at < text.len && text[at] != 10 { at += 1 }
-    at
+/// The pieces of the line whose rows begin with `above` were asked for where it is broken, and are not kept: a page of 10,000 lines has 110,000 of them, a picture
+/// shows those of forty lines, and the room for all took more time than cutting them (#20: 4.2 ms and 1.9 ms).
+fn Sheet.forget(mut s: Sheet, above: u64, span: u64, links: u64, edge: bool = false) {
+    for ix in above..s.rows.len() { s.rows[ix].edge = edge }
+    s.marks.spans.truncate(span)
+    s.marks.links.truncate(links)
 }
 
 /// With how many spaces a line begins that has words.
@@ -210,27 +259,29 @@ fn Sheet.wrap<M>(mut s: Sheet, mut v: ui.View<M>, text: str, line: u64, start: u
     let at = start
     let ix = span          // the piece that `at` is in, and the one that the row begins in
     let ix_row = span
+    let b: [u8] = text
+    // The piece and its ruler stay the same for many letters, and a page has 700,000 of them (#20).
+    let piece = markdown.Span { from: start, to: start }
+    let ruler = 0u64
     while at < to {
-        // A plain letter can have an accent after it. Only break before the whole grapheme.
-        let first = std.text.decode_char(text, at)
-        while s.marks.spans[ix].to <= at { ix += 1 }
-        let piece = s.marks.spans[ix]
-        let w = if piece.hidden { 0.0f32 } else { s.rulers[ruler_ix(kind, piece)].learn(mut v, first.c) }
-        let here = at + first.len
-        let end = if first.c < 128 && (here == to || text.byte(here) < 128) { here } else { std.num.min(std.text.next_grapheme(text, at), to) }
+        if at >= piece.to {
+            while s.marks.spans[ix].to <= at { ix += 1 }
+            piece = s.marks.spans[ix]
+            ruler = ruler_ix(kind, piece)
+        }
+        if !piece.hidden && piece.look != markdown.Look.Button {
+            let run = s.rulers[ruler].run(b[0..to], at, std.num.min(piece.to, to), x, room)
+            x = run.x
+            at = run.to
+            if run.gap > 0 { gap = run.gap; x_gap = run.x_gap }
+            if at >= piece.to { continue }
+            if at >= to { break }
+        }
+        // One letter that is none of the plain ones, does not fit, or was not measured yet.
+        let end = std.num.min(std.text.next_grapheme(text, at), to)
+        let w = s.grapheme(mut v, text, at, end, kind, ix)
         // A button is broken only when it is wider than a row.
-        let space = first.c == 32 && end == here && piece.look != markdown.Look.Button
-        // Keep the rulers usable for unmeasured rows and blocks, even inside a compound grapheme.
-        while here < end {
-            let c = std.text.decode_char(text, here)
-            while s.marks.spans[ix].to <= here { ix += 1 }
-            let p = s.marks.spans[ix]
-            if !p.hidden { w += s.rulers[ruler_ix(kind, p)].learn(mut v, c.c) }
-            here += c.len
-        }
-        if end > at + first.len && end <= piece.to && !piece.hidden {
-            w = s.wide_of(mut v, text[at..end], kind, piece)
-        }
+        let space = b[at] == ' ' && end == at + 1 && piece.look != markdown.Look.Button
         if x + w > room && !space && at > from {
             let cut = if gap > from { gap } else { at }
             x = if gap > from { x - x_gap } else { 0.0 }
@@ -244,6 +295,22 @@ fn Sheet.wrap<M>(mut s: Sheet, mut v: ui.View<M>, text: str, line: u64, start: u
         if space { gap = at; x_gap = x }
     }
     s.add(from, to, line, kind, from == start, ix_row, if from == start { inset - lead } else { inset })
+}
+
+/// How wide the letters `from..to` are, which are one for the reader and begin in the piece `span`. Each of them is measured alone too, for the rulers are
+/// what rows and blocks that were not measured are asked with.
+priv fn Sheet.grapheme<M>(mut s: Sheet, mut v: ui.View<M>, text: str, from: u64, to: u64, kind: markdown.Kind, span: u64) -> f32 {
+    let (w, at, ix, letters): (f32, u64, u64, u64) = (0.0, from, span, 0)
+    while at < to {
+        let c = std.text.decode_char(text, at)
+        while s.marks.spans[ix].to <= at { ix += 1 }
+        let p = s.marks.spans[ix]
+        if !p.hidden { w += s.rulers[ruler_ix(kind, p)].learn(mut v, c.c) }
+        at += c.len
+        letters += 1
+    }
+    let first = s.marks.spans[span]
+    if letters > 1 && to <= first.to && !first.hidden { s.wide_of(mut v, text[from..to], kind, first) } else { w }
 }
 
 fn Sheet.add(mut s: Sheet, from: u64, to: u64, line: u64, kind: markdown.Kind, first: bool, span: u64, inset: f32 = 0.0) {
@@ -270,12 +337,12 @@ pub fn Sheet.x_of(s: Sheet, text: str, row: u64, caret: u64) -> f32 {
     let r = s.rows[row]
     let x: f32 = 0.0
     let from = r.from
-    if s.stops.lookup(row) is .Some(stops) {
+    if s.stops.get_view(row) is .Some(stops) {
         for (at, right) in stops.edges { if at >= caret { return x }; x = right }
         if caret <= stops.end { return x }
         from = stops.end
     }
-    for p in s.pieces(row) {
+    for p in s.pieces(text, row) {
         let at = std.num.max(from, p.from)
         while at < std.num.min(caret, p.to) {
             let c = std.text.decode_char(text, at)
@@ -287,10 +354,13 @@ pub fn Sheet.x_of(s: Sheet, text: str, row: u64, caret: u64) -> f32 {
 }
 
 /// The same as it is drawn: whole pieces are measured, for letters stand closer beside some others.
-pub fn Sheet.drawn_x<M>(s: Sheet, mut v: ui.View<M>, text: str, row: u64, caret: u64) -> f32 {
+pub fn Sheet.drawn_x<M>(s: Sheet, mut v: ui.View<M>, text: str, row: u64, caret: u64) -> f32 { s.drawn_in(mut v, text, row, caret, s.pieces(text, row)) }
+
+/// The same in a row whose pieces are known.
+fn Sheet.drawn_in<M>(s: Sheet, mut v: ui.View<M>, text: str, row: u64, caret: u64, pieces: Vec<markdown.Span>) -> f32 {
     if s.stops.contains(row) { return s.x_of(text, row, caret) }
     let x: f32 = 0.0
-    for p in s.pieces(row) { if caret > p.from { x += s.wide_of(mut v, text[p.from..std.num.min(caret, p.to)], s.rows[row].kind, p) } }
+    for p in pieces { if caret > p.from { x += s.wide_of(mut v, text[p.from..std.num.min(caret, p.to)], s.rows[row].kind, p) } }
     x
 }
 
@@ -301,7 +371,7 @@ pub fn Sheet.place(s: Sheet, text: str, row: u64, x: f32) -> u64 {
     let left: f32 = 0.0
     let at = r.to
     let from = r.from
-    if s.stops.lookup(row) is .Some(stops) {
+    if s.stops.get_view(row) is .Some(stops) {
         for (here, right) in stops.edges {
             if x < (left + right) / 2.0 { at = here; break }
             left = right
@@ -309,7 +379,7 @@ pub fn Sheet.place(s: Sheet, text: str, row: u64, x: f32) -> u64 {
         from = stops.end
     }
     if at == r.to && from < r.to {
-        for p in s.pieces(row) {
+        for p in s.pieces(text, row) {
             if at < r.to { break }
             let here = std.num.max(from, p.from)
             while here < p.to {
@@ -349,7 +419,7 @@ priv fn under_selection(ink: ui.Color, from: u64, to: u64, start: u64, end: u64)
 fn Sheet.code_of(s: Sheet, mut v: ui.View<Msg>, text: str, line: u64, from: u64, to: u64, start: u64 = 0, end: u64 = 0) needs { look.Theme } {
     let font = s.font(.Code)
     let (start, end) = if s.here is .Some(ix) { s.found[ix] } else { (start, end) }
-    let words = boardview.code_words(text[line..end_of(text, line)], board_style().ink)
+    let words = boardview.code_words(text[line..markdown.end_of_line(text, line)], board_style().ink)
     let at = line
     for n in 0..words.len() {
         let (first, last) = (std.num.max(at, from), std.num.min(at + words[n].0.len, to))
@@ -372,26 +442,30 @@ fn corners(pieces: Vec<markdown.Span>, ix: u64) -> ui.CornerRadii {
     ui.CornerRadii.new(left, right, right, left)
 }
 
-/// Draws words piece by piece. The space at which a line was broken is left out: the toolkit would cut the row for it.
-fn words_of(mut v: ui.View<Msg>, s: Sheet, text: str, kind: markdown.Kind, pieces: Vec<markdown.Span>, color: ui.Color, start: u64 = 0, end: u64 = 0) needs { look.Theme } {
+/// Draws words piece by piece. `links`: what they lead to. The space at which a line was broken is left out: the toolkit would cut the row for it.
+fn words_of(mut v: ui.View<Msg>, s: Sheet, text: str, kind: markdown.Kind, pieces: Vec<markdown.Span>, color: ui.Color, start: u64 = 0, end: u64 = 0, links: Vec<markdown.Lead> = [], album: Album = Album {}) needs { look.Theme } {
     let (start, end) = if s.here is .Some(ix) { s.found[ix] } else { (start, end) }
     for ix in 0..pieces.len() {
         let p = pieces[ix]
+        let address = if p.look == markdown.Look.Link { links[p.link].address.clone() } else { "" }
+        // To a commit that git does not know.
+        let nowhere = address != "" && album.nowhere(s.dir, address)
+        let code = if address != "" { s.code_behind(links[p.link]) } else { "" }
         if p.look == markdown.Look.Foot { foot(mut v, s, text, ix, p); continue }
-        if on_button(p) { if ix == 0 || !on_button(pieces[ix - 1]) || pieces[ix - 1].link != p.link { button(mut v, s, text, kind, pieces, ix) }; continue }
+        if on_button(p) { if ix == 0 || !on_button(pieces[ix - 1]) || pieces[ix - 1].link != p.link { button(mut v, s, text, kind, pieces, ix, links[p.link].address) }; continue }
         let words = if ix + 1 == pieces.len() { text[p.from..p.to].trim_end().clone() } else { text[p.from..p.to].clone() }
         // The ground of code is too near to the quiet colour of what is done.
         // The name of a box leads to it, as a link does: `Cards`.
         let name = if p.look == markdown.Look.Code && !s.marks.touched(if p.from > 0 { p.from - 1 } else { 0 }, p.to + 1) && s.names.find_index(|n| n.0 == std.text.lower(words)) is .Some(at) { s.names[at].1.clone() } else { "" }
-        let shade = if name != "" { look.accent() } else { match p.look { .Link => if s.nowhere[p.link] { color } else if s.dead[p.link] { look.quiet() } else { look.accent() }, .Tag => look.accent(), .Secret => look.cyan(), .Sign => look.quiet(), .Code => if kind == markdown.Kind.Done { look.soft() } else { color }, _ => color } }
+        let shade = if name != "" { look.accent() } else { match p.look { .Link => if nowhere { color } else if album.dead(s.dir, address) { look.quiet() } else { look.accent() }, .Tag => look.accent(), .Secret => look.cyan(), .Sign => look.quiet(), .Code => if kind == markdown.Kind.Done { look.soft() } else { color }, _ => color } }
         let bg: Option<ui.Color> = if p.look == markdown.Look.Code { .Some(look.line()) } else { .None }
         // Inline code paints its own opaque ground above the selection.
         if bg is .None { shade = under_selection(shade, p.from, p.to, start, end) }
         let font = s.font(kind, p)
         let across = if p.how.struck { v.measure_text(words, font) } else { 0.0 }
         v.stack_at("p", ix, ui.Box { w: .Hug, style: v.style(ui.Style { bg, radii: .Some(corners(pieces, ix)) }) }) { mut v =>
-            if p.live && s.code_behind(p) == "" && !(p.look == markdown.Look.Link && s.nowhere[p.link]) {
-                v.on_click(match p.look { .Tag => .Tag { name: words.clone() }, .Secret => .Secret { name: markdown.name_of(words) }, _ => .Link { address: s.marks.links[p.link].address.clone() } })
+            if p.live && code == "" && !nowhere {
+                v.on_click(match p.look { .Tag => .Tag { name: words.clone() }, .Secret => .Secret { name: markdown.name_of(words) }, _ => .Link { address: address.clone() } })
             }
             if name != "" { v.on_click(.Link { address: name }) }
             s.mark_found(mut v, text, p.from, p.from + words.len, font)
@@ -399,6 +473,6 @@ fn words_of(mut v: ui.View<Msg>, s: Sheet, text: str, kind: markdown.Kind, piece
             if p.how.struck { look.bar_at(mut v, "struck", 0.0, font.size_pt * 0.75, across, 1.0, shade) }
         }
         // One with words of the code is a proof (footnotes.blood).
-        if p.live && s.code_behind(p) != "" { if s.proves(p) { proved_link(mut v, s, text, p) } else { place_link(mut v, s.code_behind(p)) } }
+        if p.live && code != "" { if links[p.link].title.trim() != "" { proved_link(mut v, s, text, p, links[p.link]) } else { place_link(mut v, code) } }
     }
 }
