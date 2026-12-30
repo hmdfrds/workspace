@@ -45,8 +45,9 @@ docs/           what is built and why; docs/design has the agreed design of each
 ```
 
 Dependencies go downwards only, and `package.blood` names them. The program knows every area. No area knows the program,
-another area, or the world outside. The exceptions: `map` shows what `changes` found, in the same frame, and reads the lines
-of a file with `git`, in its own `do_job`; `map` draws who asks whom, which `calls` reads from the code; and `calls` reads commits with `git`.
+another area, or the world outside. The exceptions: `map` shows what `changes` found in the same frame. Their menu speaks `changes.Filter`.
+Only the window passes those actions to `changes.Msg` (#825, `app/borders_tests.blood`). The map reads the lines
+of a file with `git` in its own `do_job`. On the map `calls` supplies who asks whom and itself reads commits with `git`.
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
 data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it; who

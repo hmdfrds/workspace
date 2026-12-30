@@ -310,6 +310,10 @@ in develop, Ben
 
 ## 7. Keys and clicks
 
+**The shared menu (#825).** Changes owns the panel in both places. Map can open Time or Person, use the panel and stop a comparison. It passes a `changes.Filter` to the window. The menu asks Blood for the keys when it opens a field. Escape closes the menu first, also during a visit.
+
+Each opening of Person asks Git for names in the current projects. Only its own reply counts. Until then the menu has the authors in the stories and any names read for the same folders. The mark follows a name when the order changes. Git looks at up to 2,000 commits per project (`pkg/git/work.blood`, `read_people`). The menu is a filter over known names.
+
 | | |
 |---|---|
 | Up, Down, Page up, Page down, Home, End | move over rows and over the lines that fold |
