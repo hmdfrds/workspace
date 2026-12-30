@@ -15,9 +15,9 @@ Chat follows you from page to page on the right. It is one conversation with the
 
 Enter sends. Shift+Enter starts a new line. **Reply** puts the subject above the field for one message. Remove the subject with × and keep what you wrote. F6 moves the keys between the field and the page without sending.
 
-The field and its subject live in `draft.json`. Clearing the field removes the draft. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went ([kept.blood](../../pkg/chat/kept.blood)).
+The field and its subject live in `draft.json`. Clearing the field saves an empty draft before removing the file. Even if the removal is lost, the earlier words stay gone. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went ([kept.blood](../../pkg/chat/kept.blood)).
 
-If `draft.json` stays busy through a restart, [Chat](../../pkg/chat/recovery.blood) keeps the latest safe edit in `draft-recovery.json` when it can. This includes clearing the field. Both files leave out open and half-typed passwords.
+If `draft.json` cannot be read or replaced, [Chat](../../pkg/chat/recovery.blood) keeps the latest safe edit in `draft-recovery.json` when it can. This includes clearing the field. Both files leave out open and half-typed passwords.
 
 - Words begun before the first read go below the earlier words. A different subject or a retry stays separate.
 - After a good read, the edit replaces that version. If another program changed it, Workspace keeps that program’s copy beside it and names the file.

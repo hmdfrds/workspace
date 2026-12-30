@@ -8,6 +8,7 @@ namespace chat
 @derive(std.Json, Eq)
 pub struct PendingDraft { before: Option<str>, next: Kept }
 
+@derive(Eq)
 pub enum Recovery { Unchecked, Clear, Waiting(PendingDraft) }
 
 fn State.spare(s: State) -> str { "${s.folder}/draft-recovery.json" }
@@ -24,74 +25,73 @@ fn State.safe_field(s: State) -> Draft {
     s.kept.field.clone()
 }
 
-/// Read at most once, also when draft.json stays busy for several looks.
+/// Read a typed copy. Only the initial load can move a damaged file aside.
+priv fn State.read_copy(s: State) -> Recovery needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    if !std.sys.Fs.exists(s.spare())? { return .Clear }
+    let text = files.held(s.spare())? ?? ""
+    .Waiting(std.json.decode<PendingDraft>(text)?)
+}
+
+/// Take these words into the field once, even when draft.json stays busy for several looks.
 fn State.read_spare(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !(s.recovery is .Unchecked) { return }
-    if std.sys.Fs.exists(s.spare())? {
-        let text = files.held(s.spare())? ?? ""
-        let restored: Option<PendingDraft> = try { .Some(std.json.decode<PendingDraft>(text)?) } catch { std.json.Bad { .. } => .None }
-        if restored is .Some(r) {
-            s.recovery = .Waiting(r.clone())
-            s.take_draft(r.next, false)
-            return
-        }
+    if s.recovery != Recovery.Unchecked { return }
+    let copy: Recovery = try { s.read_copy()? } catch { std.json.Bad { .. } => {
         s.note = files.damaged_note("The words waiting to be saved", files.set_aside(s.spare())?)
-    }
-    s.recovery = .Clear
+        .Clear
+    } }
+    if copy is .Waiting(r) { s.take_draft(r.next, false) }
+    s.recovery = move copy
 }
 
-/// The copy was taken after a good read. It replaces that version alone. A later edit made
-/// elsewhere stays in a named file, as for two edits of a page. Never line-merge a delivery ID.
-fn State.replaces(mut s: State, mut all: Kept) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if s.recovery is .Waiting(r) && r.before is .Some(before) {
-        if r.next != all && before != version_of(all) && std.sys.Fs.exists(s.path())? {
-            s.note = files.aside_note(files.set_aside(s.path())?)
-            all = Kept { field: Draft {} }
-        }
-        return true
+/// A resolved copy replaces only the file it saw. A third version goes beside it,
+/// under its own name, whether it arrived before this start or during a failed save.
+fn State.base_draft(mut s: State) -> Kept needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = s.read_primary()?
+    if s.recovery is .Waiting(r) && r.before is .Some(before) && r.next != all && before != version_of(all) && std.sys.Fs.exists(s.path())? {
+        s.note = files.aside_note(files.set_aside(s.path())?)
+        return Kept { field: Draft {} }
     }
-    false
-}
-
-/// Verify a recovery copy before changing or removing it. An unread or replaced
-/// file may contain an edit that this window has never seen.
-priv fn State.ours(s: State) -> bool needs { std.sys.Fs } {
-    try {
-        if !std.sys.Fs.exists(s.spare())? { return s.recovery is .Clear }
-        if s.recovery is .Waiting(w) {
-            let text = files.held(s.spare())? ?? return false
-            return std.json.decode<PendingDraft>(text)? == w
-        }
-        false
-    } catch { _ => false }
+    all
 }
 
 /// Capture the latest safe field even when the original file is still unreadable.
 /// Reuse the original basis on a second close under the same lock.
 priv fn State.record(mut s: State, now: Kept) -> bool needs { std.sys.Fs } {
-    if s.recovery is .Unchecked || !s.ours() { return false }
+    if s.recovery is .Unchecked { return false }
     let before: Option<str> = if s.last == Last.Taken { .Some(version_of(s.kept)) }
         else if s.recovery is .Waiting(w) { w.before.clone() } else { .None }
     let next = PendingDraft { before, next: now.clone() }
-    if s.recovery is .Waiting(w) && w == next { return true }
     try {
-        std.sys.Fs.make_dir_all(s.folder)?
-        files.put(s.spare(), "${std.json.encode(next)}\n")?
+        let there = s.read_copy()?
+        if !(there is .Waiting(w) && w == next) {
+            if there != Recovery.Clear && there != s.recovery { return false }
+            std.sys.Fs.make_dir_all(s.folder)?
+            files.put(s.spare(), "${std.json.encode(next)}\n")?
+        }
         s.recovery = .Waiting(move next)
         true
-    } catch { std.sys.IoError { .. } => false }
+    } catch { _ => false }
 }
 
 priv fn State.release(mut s: State) needs { std.sys.Fs } {
-    if !(s.recovery is .Waiting(_)) || !s.ours() { return }
     try {
-        if std.sys.Fs.exists(s.spare())? { std.sys.Fs.remove(s.spare())? }
+        let there = s.read_copy()?
+        if there != Recovery.Clear {
+            if there != s.recovery { return }
+            std.sys.Fs.remove(s.spare())?
+        }
         s.recovery = .Clear
-    } catch { std.sys.IoError { .. } => {} }
+    } catch { _ => {} }
+}
+
+/// Work hands these words to the window once. Saving the field after a refused
+/// send must not hide either the refusal or the place that still has the words.
+fn State.draft_note(mut s: State, note: str) {
+    s.note = if s.note == "" { note.clone() } else { "${s.note} ${note}" }
 }
 
 priv fn State.on_screen(mut s: State) {
-    if !s.screen_only { s.note = "The latest chat edit is only on screen. Copy it before closing Workspace." }
+    if !s.screen_only { s.draft_note("This edit is only on screen. Copy it before closing.") }
     s.screen_only = true
 }
 
@@ -109,7 +109,7 @@ fn State.keep_draft(mut s: State) needs { std.sys.Fs } {
         // must see a replacement, never another request to append the same words.
         if !s.record(now) { s.on_screen(); return }
         s.screen_only = false
-        if !s.still_ours(now) { return }
+        s.kept = try { s.base_draft()? } catch { std.sys.IoError { .. } => return }
         if now != s.kept && !s.put_draft(now) { return }
         s.release()
         return
@@ -117,28 +117,18 @@ fn State.keep_draft(mut s: State) needs { std.sys.Fs } {
     if now == s.kept || s.put_draft(now) { s.screen_only = false; return }
     if !s.record(now) { s.on_screen(); return }
     s.screen_only = false
-    s.note = "Chat kept the latest edit in draft-recovery.json. It will try the draft again."
-}
-
-/// Do not publish a recovered draft over another edit made while this window was open.
-priv fn State.still_ours(mut s: State, now: Kept) -> bool needs { std.sys.Fs } {
-    try {
-        let all = s.read_primary()?
-        if all == s.kept || all == now { return true }
-        s.note = "The draft changed elsewhere. Your edit is in draft-recovery.json. Reopen Workspace."
-        false
-    } catch { std.sys.IoError { .. } => false }
+    s.draft_note("Chat kept a recovery copy.")
 }
 
 fn State.put_draft(mut s: State, now: Kept) -> bool needs { std.sys.Fs } {
     try {
         let empty = now.field.words == "" && now.posted.len() == 0
-        if !empty || s.recovery is .Waiting(_) {
-            std.sys.Fs.make_dir_all(s.folder)?
-            files.put(s.path(), "${std.json.encode(now)}\n")?
-        }
-        if empty && std.sys.Fs.exists(s.path())? { std.sys.Fs.remove(s.path())? }
+        std.sys.Fs.make_dir_all(s.folder)?
+        // Save a clear too. A crash can lose a removal and bring the old request
+        // back. After the write, even a file left behind has no words.
+        files.put(s.path(), if empty { "" } else { "${std.json.encode(now)}\n" })?
         s.kept = now.clone()
+        if empty { try { std.sys.Fs.remove(s.path())? } catch { std.sys.IoError { .. } => {} } }
         true
     } catch { std.sys.IoError { .. } => false }
 }
