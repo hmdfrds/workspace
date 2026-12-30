@@ -3,6 +3,8 @@
 // page it follows "# Lines from the page" of lead.md to the letter.
 //
 //   "CALL <tool> {…}"                 -> uses that tool, then "Tool said: …"
+//   "LINES" on a task                -> the line numbers visible in this request
+//   A task adds "The page: Tasks/…" between its title and (line 47).
 //   lead, "why …" with (line 47)      -> "47: Because …"
 //   lead, "<what> in <folder>" (…)    -> an order "47: <what>" to a helper, then, when that is done, "47: Done."
 //   helper, "WORK 47 <what> in <folder>" -> one commit in that folder
@@ -13,6 +15,7 @@
 import http from 'node:http'
 
 const words = m => typeof m?.content === 'string' ? m.content : (m?.content || []).map(c => c.text || '').join(' ')
+const assigned = text => text.match(/([^\n]*)(?:\nThe page: Tasks\/[^\n]+)?\n\n\(line (\d+)\)/)
 // The commit that a helper was sent for, on its way or made.
 function work(order, done) {
   const [, line, what, folder] = order
@@ -23,6 +26,11 @@ function work(order, done) {
 // The words of a person and the report of a helper are both messages of the user for the AI (packages/core/src/session/runner/to-llm-message.ts:383,
 // v2.6.4), and they can come together. So all that is new since the AI spoke last gets its answer, not only the last of it (issue #671).
 function answer(messages) {
+  const last = messages.at(-1)
+  if (last?.role === 'user' && assigned(words(last))?.[1] === 'LINES') {
+    const lines = messages.filter(m => m.role === 'user').map(m => assigned(words(m))?.[2]).filter(Boolean)
+    return { said: [`${lines.at(-1)}: Orders ${lines.join(', ')}.`], calls: [] }
+  }
   const spoke = messages.findLastIndex(m => m.role === 'assistant')
   const fresh = messages.slice(spoke + 1), heard = fresh.filter(m => m.role === 'user').map(words), results = fresh.filter(m => m.role === 'tool').map(words)
   const order = messages.filter(m => m.role === 'user').map(words).map(t => t.match(/WORK (\d+) (.*) in (\S+)/)).find(Boolean)
@@ -32,7 +40,7 @@ function answer(messages) {
   const ordered = messages[spoke]?.tool_calls?.some(c => /^\d+: /.test(JSON.parse(c.function.arguments).description || ''))
   for (const text of results) said.push(ordered ? 'A helper is at it.' : `Tool said: ${text.slice(0, 200)}`)
   for (const text of heard) {
-    const call = text.match(/CALL (\S+) (\{.*\})/s), ready = text.match(/READY (\d+)/), line = text.match(/([^\n]*)\n\n\(line (\d+)\)/)
+    const call = text.match(/CALL (\S+) (\{.*\})/s), ready = text.match(/READY (\d+)/), line = assigned(text)
     if (call) calls.push([call[1], JSON.parse(call[2])])
     else if (ready) said.push(`${ready[1]}: Done.`)
     else if (!line) said.push(`Stand-in reply to: ${text.slice(-60)}`)
@@ -43,7 +51,12 @@ function answer(messages) {
 }
 
 // Only the last message counts: after a Stop opencode sends the one before it once more, together with what was written meanwhile.
-const slow = messages => messages.at(-1)?.role === 'user' && /\bSLOW$/.test(words(messages.at(-1)).trim())
+function slow(messages) {
+  const last = messages.at(-1)
+  if (last?.role !== 'user') return false
+  const text = words(last).trim()
+  return /\bSLOW$/.test(assigned(text)?.[1] ?? text)
+}
 
 // As the chat format has it: words and tools can be in one answer.
 function delta({ said, calls }) {
