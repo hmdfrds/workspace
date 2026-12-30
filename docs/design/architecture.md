@@ -369,7 +369,7 @@ stateDiagram-v2
 - **It is one layer in front of all files**, for the workers and the window. An area only sees a call that failed with `TimedOut`.
 - **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
 - **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
-- **The program ends without what nobody will see** (`app/crew.blood`, #879). After the window is closed it waits for what is owed: a message, a new name in the pages, the history, a copy. That has 75 seconds, for a program that a worker has started may take a minute. What only reads is not waited for (`Job.holds` in `app/behind.blood`), and Windows ends its git with the program. Then the last words are kept
+- **The program ends without what nobody will see** (`app/crew.blood`, #879). After the window is closed it waits for what is owed: a message, a new name in the pages, the history, a copy. That has 75 seconds, for a program that a worker has started may take a minute. What only reads is not waited for (`Job.holds` in `app/behind.blood`), and Windows ends its git with the program. Then the last words are kept.
 
 ## When the program ends by itself
 
