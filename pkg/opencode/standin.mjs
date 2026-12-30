@@ -11,6 +11,7 @@
 //   "WATCH <chat id>" in an order   -> GET /requests/<chat id> counts its requests and open slow replies
 //   "LIMIT <message id>"             -> a four-second usage limit, then the number of the request
 //   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
+//   "QUICK" as the last word heard    -> the same, up to a hundred in a second: some always come between two requests of a test
 //   anything else                     -> "Stand-in reply to: …"
 import http from 'node:http'
 
@@ -51,11 +52,11 @@ function answer(messages) {
 }
 
 // Only the last message counts: after a Stop opencode sends the one before it once more, together with what was written meanwhile.
-function slow(messages) {
+function pause(messages) {
   const last = messages.at(-1)
-  if (last?.role !== 'user') return false
+  if (last?.role !== 'user') return 0
   const text = words(last).trim()
-  return /\bSLOW$/.test(assigned(text)?.[1] ?? text)
+  return { SLOW: 100, QUICK: 10 }[(assigned(text)?.[1] ?? text).match(/\b(SLOW|QUICK)$/)?.[1]] ?? 0
 }
 
 // As the chat format has it: words and tools can be in one answer.
@@ -72,7 +73,7 @@ function watch(messages, reply) {
   const seen = watches.get(chat) ?? { total: 0, streaming: 0 }
   watches.set(chat, seen)
   seen.total++
-  if (slow(messages)) {
+  if (pause(messages) > 0) {
     seen.streaming++
     reply.once('close', () => { seen.streaming-- })
   }
@@ -106,10 +107,11 @@ http.createServer((asked, reply) => {
     if (reply.writableEnded) return
     const send = choice => reply.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'stand-in', choices: [{ index: 0, ...choice }] })}\n\n`)
     reply.writeHead(200, { 'content-type': 'text/event-stream' })
-    if (slow(messages)) {
-      for (let n = 1; n <= 300 && !reply.destroyed; n++) {
+    const between = pause(messages)
+    if (between > 0) {
+      for (let n = 1; n <= 30000 / between && !reply.destroyed; n++) {
         send({ delta: { role: 'assistant', content: `word ${n} ` } })
-        await new Promise(go => setTimeout(go, 100))
+        await new Promise(go => setTimeout(go, between))
       }
       if (reply.destroyed) return
       send({ delta: {}, finish_reason: 'stop' })
