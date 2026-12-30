@@ -280,9 +280,11 @@ One file is written whole or not at all (`files.put`, `files.save`). A click can
 - **What must agree is written down first.** A task and its box on the day: `Tasks/pending-boxes.json` says what is still to be done, and the next start does it (`pkg/tasks/linked.blood`). When the power goes again meanwhile, the start after that does it.
 - **Everything else is written in the order in which the state between the two does no harm.** A note goes to the deleted ones before it leaves the map, so for a moment it is in both. A secret keeps its old name beside the new one before a single page is changed. A deleted page of the wiki can keep its line in the tree, which says "missing" until it is deleted there too. A tag with its new name in some files gets it in the rest when it is asked once more.
 
+The disk can also refuse a write, because it is full or another program holds the file, and now and then it does what it says it refused. The window stays open and tries again, and there a third rule holds: **a try that is made again does the same as one that is made once** (#850). `pkg/map/notes.blood` remembers the page of its last try: when it stands on the disk, the edits in it are done.
+
 Refused: a journal for all files together, as a database has. The pages are plain files that other programs change too, so it could not promise more than this, and only one kind of click needs it.
 
-`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. Not tried: the history, which git writes, and a real disk.
+`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. `app/refused_tests.blood` lets the disk refuse everything from one write on and then work again. Not tried: the history, which git writes, and a real disk.
 
 ## Many projects
 
