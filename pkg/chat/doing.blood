@@ -7,7 +7,7 @@
 /// Tests: doing_tests.blood.
 namespace chat
 
-/// `Rests`: nothing is said. `Helps`: so many helpers. `Tries`: opencode asks the provider again at this time, in milliseconds.
+/// `Rests`: nothing is said. `Helps`: so many helpers. `Tries`: the time of the next attempt as it is shown now.
 @derive(Eq)
 pub enum Doing {
     Rests
@@ -15,7 +15,7 @@ pub enum Doing {
     Held(str)
     Limit(str)
     Runs { tool: str, about: str }
-    Tries { at: i64 }
+    Tries(str)
     Helps { count: u64 }
     Writes
     Thinks
@@ -46,12 +46,12 @@ pub fn State.doing(s: State) -> Doing {
     }
     if s.waiting() is .Some(_) { return .Waits }
     if s.talk.control.usage is .Some(u) { return .Limit(limit_time(u)) }
+    if s.retry_index() is .Some(ix) && s.talk.said[ix].again is .Some(a) { return .Tries(a.when(s.now)) }
     // What was sent and what the AI is at come from opencode one after the other: until it told of both, the message counts.
     if !s.working() { return if s.posted.any(|p| p.stand == Post.Way || p.stand == Post.Taken) { .Thinks } else { .Rests } }
     let helps = s.talk.helpers.len()
     if s.talk.busy && s.answer_now() is .Some(ix) {
         let said = s.talk.said[ix]
-        if said.again is .Some(a) { return .Tries { at: a.at } }
         for bit in said.bits {
             let .Step { tool, about, state } = bit else { continue }
             if state != talk.StepState.Running { continue }
@@ -82,26 +82,36 @@ priv fn State.answer_now(s: State) -> Option<u64> {
 
 /// The time, in milliseconds, as often as the program has one. True when the line looks different now: at rest never (issue #405).
 pub fn State.tick(mut s: State, now: i64) -> bool {
-    let beat = now / BEAT != s.now / BEAT
+    let before = s.now
+    let beat = now / BEAT != before / BEAT
     s.now = now
     let doing = s.doing()
     if doing != s.pulse.doing { s.pulse.doing = doing; s.pulse.since = now; return true }
-    beat && doing.moves()
+    if doing.moves() { return beat }
+    // A question can take the line while the message still names a wait.
+    if !(doing is .Tries(_)) && s.retry_index() is .Some(ix) && s.talk.said[ix].again is .Some(a) {
+        return a.when(before) != a.when(now)
+    }
+    false
 }
 
 /// In how many milliseconds the line looks different again. At rest never.
 pub fn State.until_beat(s: State) -> Option<u64> { if s.doing().moves() { .Some((BEAT - s.now % BEAT).to_u64()) } else { .None } }
 
 /// Something is at work, and not the person.
-priv fn Doing.moves(d: Doing) -> bool { d != Doing.Rests && d != Doing.Waits && !(d is .Held(_)) && !(d is .Limit(_)) }
+priv fn Doing.moves(d: Doing) -> bool {
+    match d {
+        .Rests | .Waits | .Held(_) | .Limit(_) | .Tries(_) => false
+        .Runs { .. } | .Helps { .. } | .Writes | .Thinks => true
+    }
+}
 
 /// "Running npm test", without the dots.
-fn Doing.words(d: Doing, now: i64) -> str {
+fn Doing.words(d: Doing) -> str {
     match d {
         .Rests => ""
         .Waits => "Waiting for you"
-        .Held(words) | .Limit(words) => words.clone()
-        .Tries { at } => talk.Again { at, why: "" }.words(now)
+        .Held(words) | .Limit(words) | .Tries(words) => words.clone()
         .Helps { count } => if count == 1 { "A helper is at work" } else { "${count} helpers are at work" }
         .Writes => "Writing"
         .Thinks => "Thinking"
@@ -139,17 +149,18 @@ pub const DOING: f32 = 28.0
 priv const DOT: f32 = 4.0
 priv const DOTS: f32 = 3.0 * DOT + 2.0 * DOT
 
-/// The line, `wide` at most. It always has its height, so nothing jumps when the AI begins or ends. `more`: there is something below what is in sight
+/// The line, `wide` at most. It always has its height, so nothing jumps when the AI begins or ends. `place.more` means there is more below the visible part
 /// of the conversation, and the button at its end goes there (issue #512).
-fn doing_line(mut v: ui.View<Msg>, s: State, wide: f32, more: bool) needs { look.Theme } {
+fn doing_line(mut v: ui.View<Msg>, s: State, wide: f32, place: InSight) needs { look.Theme } {
+    let more = place.more
     v.row("doing", ui.Box { w: .Fixed(wide), h: .Fixed(DOING), align: .Center, gap: look.WITHIN }) { mut v =>
         // The words above it are cut off here.
         if more { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, wide, 1.0), fill: look.line() }) }
         let doing = s.doing()
         let button = if !more { "" } else if s.has_news() { "New below ↓" } else { "To the end ↓" }
-        if doing == Doing.Rests { v.space(); to_the_end(mut v, button, s.has_news()); return }
-        if doing is .Limit(label) {
-            look.brief(mut v, "t", label, ui.FACE_REGULAR, look.quiet())
+        if doing == Doing.Rests || (place.retry && doing is .Tries(_)) { v.space(); to_the_end(mut v, button, s.has_news()); return }
+        if doing is .Limit(_) || doing is .Tries(_) {
+            look.brief(mut v, "t", doing.words(), ui.FACE_REGULAR, look.quiet())
             v.space()
             to_the_end(mut v, button, s.has_news())
             return
@@ -161,7 +172,7 @@ fn doing_line(mut v: ui.View<Msg>, s: State, wide: f32, more: bool) needs { look
         let font = ui.Font.sized(look.SMALL, ui.FACE_REGULAR)
         let rest = wide - (if moves { DOTS + look.WITHIN } else { 0.0 }) - (if time != "" { v.measure_text(time, font) + look.WITHIN } else { 0.0 })
             - (if button != "" { v.measure_text(button, button_font()) + 2.0 * PILL + look.WITHIN } else { 0.0 })
-        let words = look.cut_short(mut v, doing.words(s.now), rest, font)
+        let words = look.cut_short(mut v, doing.words(), rest, font)
         // The dots that move say already that there is more.
         if moves && words.ends_with("…") { words = words[0..words.len - "…".len].clone() }
         look.say_with(mut v, "t", words, font, if moves { look.soft() } else { look.yellow() })

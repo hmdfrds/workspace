@@ -33,7 +33,9 @@ Workspace waits for a paste, then [reads the pictures](../../pkg/opencode/pictur
 
 ### While the AI works
 
-The line above the field says what is happening, such as **Thinking**, **Reading**, **Writing**, a running command, helpers at work, a retry or **Waiting for you**. Elapsed time appears after five seconds. Ten seconds of silence turns it yellow. The moving dots pause for a question and disappear at rest (`pkg/chat/doing.blood`).
+The line above the field says what is happening, such as **Thinking**, **Reading**, **Writing**, a running command, helpers at work or **Waiting for you**. Elapsed time appears after five seconds. Ten seconds of silence turns it yellow. The moving dots pause for a question and disappear at rest (`pkg/chat/doing.blood`).
+
+If the provider cannot be reached, the last answer says when OpenCode will try again and why. The dots stop. When the time scrolls out of sight, the line above the field shows it until you scroll back. A question still comes first.
 
 Each helper report takes one line. **Failed** and **Left running** say how the helper reported. Click the arrow or press Enter or Space to read or close that report. A live question still has its own place above the field.
 
