@@ -1,0 +1,88 @@
+/// Which project a choice in Settings is about. These commands only read
+/// local facts. No network, credentials, hooks or text from git in an error.
+namespace publish
+
+const CHECK: str = "Open a project on its starting branch first."
+const ONE_SERVER: str = "This needs one HTTPS address on GitHub, the same for reading and pushing."
+
+/// Never use the shortened project name as an address, nor ask a second
+/// checkout which branch the person was looking at in Settings.
+pub fn inspect(env: Vec<str>, folder: str, p: repo.Project) -> (Option<repo.Target>, str) needs { std.sys.Fs, std.sys.Process } {
+    let id = identity(env, p.path, p.store) ?? return (.None, CHECK)
+    let branch = branch_at(env, p.store) ?? return (.None, CHECK)
+    let server = server_at(env, p.store) ?? return (.None, ONE_SERVER)
+    (.Some(repo.Target { folder: folder.clone(), path: p.path.clone(), store: p.store.clone(), identity: id, server, base: branch }), "")
+}
+
+/// Windows file IDs are unavailable on WSL shares. Ask the Linux holding
+/// the directory for its device, inode and birth time (GNU stat). A missing
+/// identity, link, or a different checkout cannot use a saved choice.
+fn identity(env: Vec<str>, path: str, store: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if path == "" || store == "" || (std.sys.Fs.exists("${store}/shallow") ?? true) { return .None }
+    if wsl.place_of(store) is .Some(p) {
+        let .Some(root) = wsl.place_of(path) else { return .None }
+        if p.distro != root.distro || p.path != "${root.path}/.git" { return .None }
+        let cmd = wsl.command(p.distro, "/usr/bin/env", ["LC_ALL=C", "/usr/bin/stat", "--format=%d %i %.9W %F", "--", p.path.clone()], .Some(outside(env)))
+        let id = read_one(cmd) ?? return .None
+        let parts = [v.clone() for v in id.split(" ")]
+        if parts.len() != 4 || parts[1] == "0" || parts[2] == "0" || parts[2].starts_with("0.") || parts[3] != "directory" { return .None }
+        return .Some("linux ${id}")
+    }
+    try {
+        let id = std.sys.Fs.stat(store)?.file_id() ?? return .None
+        if std.sys.Fs.stat("${path}/.git")?.file_id() != .Some(id) { return .None }
+        .Some(repo.disk_id(id))
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Compare with what Git observed when it assigned the commits. In Linux
+/// this is the full path including the distribution. The worker also checks
+/// the device, inode and birth time again before any push.
+pub fn store_id(t: repo.Target) -> str {
+    if wsl.place_of(t.store) is .Some(_) { t.store.clone() } else { t.identity.clone() }
+}
+
+/// The full name, even with a tag of the same name.
+fn branch_at(env: Vec<str>, store: str) -> Option<str> needs { std.sys.Process } {
+    let line = local_git(env, store, ["symbolic-ref", "-q", "HEAD"]) ?? return .None
+    if !line.starts_with("refs/heads/") { return .None }
+    let name = line[11..line.len].clone()
+    if !branch_name(name) || tip_at(env, store, name) is .None { return .None }
+    .Some(name)
+}
+
+fn tip_at(env: Vec<str>, store: str, name: str) -> Option<str> needs { std.sys.Process } {
+    let sha = local_git(env, store, ["rev-parse", "--verify", "refs/heads/${name}"]) ?? return .None
+    if repo.is_full_sha(sha) { .Some(sha) } else { .None }
+}
+
+fn branch_name(name: str) -> bool {
+    if name.len > 160 || name.starts_with("-") || name.contains("..") || name == "HEAD" { return false }
+    for word in name.split("/") { if !part(word) || word.starts_with(".") || word.ends_with(".") || word.ends_with(".lock") { return false } }
+    name != ""
+}
+
+priv fn part(word: str) -> bool {
+    if word == "" || word == "." || word == ".." { return false }
+    for b in std.bytes.of_str(word) { if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.') { return false } }
+    true
+}
+
+/// A URL, never a remote name, a value with a password, or a program.
+/// Only a direct HTTPS address is supported. The transport checks it again.
+fn github(url: str) -> bool {
+    let start = "https://github.com/"
+    if !url.starts_with(start) || url.len > 180 { return false }
+    let words = [s.clone() for s in url[start.len..url.len].clone().split("/")]
+    words.len() == 2 && part(words[0]) && part(words[1]) && !words[1].contains("..") && words[1] != ".git"
+}
+
+/// Check the literal and both effective directions, including all push URLs
+/// (git-remote(1), get-url). A multi-line answer cannot equal one address.
+fn server_at(env: Vec<str>, store: str) -> Option<str> needs { std.sys.Process } {
+    let server = local_git(env, store, ["config", "--local", "--no-includes", "--get-all", "remote.origin.url"]) ?? return .None
+    if !github(server) { return .None }
+    if local_git(env, store, ["remote", "get-url", "--all", "origin"]) != .Some(server.clone()) { return .None }
+    if local_git(env, store, ["remote", "get-url", "--all", "--push", "origin"]) != .Some(server.clone()) { return .None }
+    .Some(server)
+}
