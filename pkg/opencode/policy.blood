@@ -1,0 +1,198 @@
+/// The policy runs where a report can wake the Lead, even if the window is closed.
+/// OpenCode 2.6.4 and 2.7.0 load this server plugin with the workspace. Only this chat is its owner.
+/// The window reads a fresh ticket at every connection. The ticket prevents replay. It is not a credential.
+namespace opencode
+
+const CONTROL_FILE: str = ".opencode/plugins/workspace-chat.js"
+
+fn for_chat(chat: str) -> Paper { Paper { path: CONTROL_FILE, text: POLICY.replace("__CHAT__", std.json.encode(chat)), code: true } }
+
+priv const POLICY: str = r#"// Workspace writes this file. The server owns the pause even when the window is closed.
+import { randomUUID } from 'node:crypto'
+const chat = __CHAT__
+const object = {type:'object', additionalProperties:true}
+
+export default {
+  id: 'workspace-chat',
+  async setup(ctx) {
+    const key = 'hold/' + chat
+    let {state,limit} = await ctx.storage.get(key) ?? {state:'open',limit:null}
+    if (!['open','paused','stopping','stopped'].includes(state)) state = 'paused'
+    const sleeping = () => limit && !limit.spent
+    let restored = !!limit
+    let release
+    let ticket = randomUUID()
+
+    // Two callers can present the same ticket while the first save is still in flight.
+    let last = Promise.resolve()
+    const ordered = f => {
+      const job = last.then(f)
+      last = job.catch(() => {})
+      return job
+    }
+    const put = async (next, rotate = true, usage = limit) => {
+      const changed = !!sleeping() !== !!(usage && !usage.spent)
+      await ctx.storage.set(key, {state:next, limit:usage})
+      state = next
+      limit = usage
+      if (!usage) { restored = false; release?.() }
+      if (rotate) ticket = randomUUID()
+      if (changed) await rpc.events.emit('usage', {sessionID:chat})
+    }
+
+    const own = async id => {
+      const seen = new Set()
+      while (id) {
+        if (id === chat) return true
+        if (seen.has(id)) throw Error('Invalid parent')
+        seen.add(id)
+        const reply = await ctx.session.get({sessionID:id})
+        const session = reply.data ?? reply
+        if (session.id !== id) throw Error('Unknown parent')
+        id = session.parentID
+      }
+      return false
+    }
+    await ctx.permission.hook('evaluate', async e => {
+      if (state === 'open' || e.action !== 'subagent') return
+      if (await own(e.sessionID).catch(() => true)) {
+        e.effect = 'deny'
+        e.message = 'The person stopped new helpers.'
+      }
+    })
+    // A retry belongs to one step. A helper reports to the Lead and never starts its own timer.
+    const work = async () => {
+      const reply = await ctx.session.context({sessionID:chat})
+      const rows = reply.data ?? reply
+      const turn = rows.slice(rows.findLastIndex(m => m.type === 'idle') + 1)
+      const report = m => m.type === 'synthetic' && m.metadata?.source === 'subagent'
+      return {
+        id:turn.findLast(m => m.type === 'user' || report(m))?.id,
+        messages:turn.filter(m => m.type === 'user').map(m => m.id),
+        helpers:turn.filter(report).map(m => m.metadata.childID).filter(Boolean)
+      }
+    }
+    const sameModel = e => e.model.id === limit.model && e.model.providerID === limit.provider && e.agent === limit.agent
+    const clear = () => put(state, false, null)
+    const stop = sessionID => ctx.session.interrupt({sessionID,resume:false})
+    await ctx.session.hook('retry', async e => {
+      if (e.sessionID !== chat) return
+      // A different error on the last attempt must not buy another try.
+      if (limit) { e.decision = {retry:false}; return }
+      const {status,type,retryAfterMs:wait} = e.error
+      if (status !== 429 || !['provider.go-limit','provider.free-limit','provider.quota'].includes(type)) return
+      const delay = Math.max(wait, e.decision.retry ? e.decision.delay : 0)
+      e.decision = {retry:false}
+      if (e.attempt !== 2 || !Number.isSafeInteger(wait) || wait <= 0 ||
+          !Number.isSafeInteger(delay) || delay > 2147483647) return
+      const order = await work()
+      if (!order.id || (!order.messages.length && !order.helpers.length)) return
+      await ordered(async () => {
+        if (state !== 'open' || limit) return
+        await put(state, false, {at:Date.now()+delay, spent:false, ...order,
+          model:e.model.id, provider:e.model.providerID, agent:e.agent})
+        e.decision = {retry:true,delay}
+      })
+    })
+
+    // OpenCode waits on the running server. Only a restarted server has lost that timer.
+    // No callback can send a message. The same request still has to pass the check below.
+    await ctx.session.hook('experimental.step', async e => {
+      if (e.sessionID !== chat || !limit) return
+      if (!restored) {
+        if (limit.spent) await ordered(clear)
+        return
+      }
+      const held = limit
+      if (held.spent || held.id !== (await work()).id) {
+        await stop(chat)
+        return
+      }
+      if (held !== limit) return
+      const left = held.at - Date.now()
+      if (left > 0) {
+        await new Promise(done => {
+          const timer = setTimeout(done, Math.min(left,2147483647))
+          release = () => { clearTimeout(timer); done() }
+        })
+        release = undefined
+      }
+    })
+    await ctx.session.hook('experimental.idle', e => {
+      if (e.sessionID === chat && limit?.spent) return ordered(clear)
+    })
+
+    // A helper report is still delivered. Its wake must not reach the provider.
+    await ctx.session.hook('model.request', async e => {
+      if (e.sessionID === chat && limit && e.kind === 'primary') {
+        const order = await work()
+        return ordered(async () => {
+          if (!sleeping() || state !== 'open' || !sameModel(e) || limit.at > Date.now() || limit.id !== order.id) {
+            if (sleeping()) await clear()
+            await stop(chat)
+            return
+          }
+          await put(state, false, {...limit,spent:true})
+          restored = false
+        })
+      }
+      if (state === 'open' || (state === 'paused' && e.sessionID !== chat)) return
+      if (await own(e.sessionID).catch(() => false)) await stop(e.sessionID)
+    })
+    // A different client can interrupt the turn. Shutdown leaves it open for recovery.
+    const reconcile = async () => {
+      if (sleeping() && limit.id !== (await work()).id) await clear()
+    }
+    await ctx.session.hook('prompt', e => {
+      if (e.sessionID !== chat || (!limit && state !== 'stopped')) return
+      return ordered(async () => {
+        await reconcile()
+        if (sleeping()) throw Error('Usage limit. Keep the message and send it later.')
+        if (state === 'stopped' || (restored && limit?.spent)) await put('open', false, null)
+      })
+    })
+
+    const view = ok => ({ok,chat,state,ticket,version:2,
+      usage:sleeping() ? {at:limit.at,messages:limit.messages,helpers:limit.helpers} : null})
+    const take = async input => {
+      if (input?.chat !== chat || input?.version !== 2) return {ok:false}
+      const result = await ctx.session.get({sessionID:chat})
+      const owner = result.data ?? result
+      if (owner.id !== chat || owner.location?.directory !== ctx.location.directory) return {ok:false}
+      if (input.action === 'read' || input.action === 'look') await reconcile()
+      // After a new connection or Check an earlier click may still be on its way.
+      if (input.action === 'read') {
+        ticket = randomUUID()
+        return view(true)
+      }
+      if (input.action === 'look') return view(true)
+      if (input.ticket !== ticket) return view(false)
+      const free = state === 'open' || state === 'stopped'
+      if (input.action === 'pause' && free) await put('paused')
+      else if (input.action === 'stop') await put('stopping', true, null)
+      else if (input.action === 'cut' && state === 'stopping') {
+        if (typeof input.target !== 'string' || !await own(input.target)) return view(false)
+        await ctx.session.interrupt({sessionID:input.target, resume:false})
+        ticket = randomUUID()
+      }
+      else if (input.action === 'end' && state === 'stopping') await put('stopped')
+      else if ((input.action === 'go' && state === 'paused') ||
+               (input.action === 'listen' && state === 'stopped')) {
+        const before = state
+        await put('open')
+        try {
+          if (input.action === 'listen') await ctx.session.interrupt({sessionID:chat, resume:true})
+          else if (!sleeping()) await ctx.session.synthetic({sessionID:chat, delivery:'steer',
+            text:'Go on with the work I paused. Read my latest instructions and the reports first.'})
+        } catch (e) {
+          await put(before)
+          throw e
+        }
+      } else return view(false)
+      return view(true)
+    }
+    const rpc = await ctx.rpc.register({id:'workspaceChat',methods:{control:{input:object,output:object}},events:{usage:{schema:object}}},
+      {control:input => ordered(() => take(input))})
+  }
+}
+"#

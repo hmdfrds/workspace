@@ -7,7 +7,7 @@ priv fn seen_page(text: str, caret: Option<u64>) -> str {
     let rows: Vec<str> = []
     for ix in 0..sheet.rows.len() {
         let row = ""
-        for p in sheet.pieces(ix) { row.push(text[p.from..p.to]) }
+        for p in sheet.pieces(text, ix) { row.push(text[p.from..p.to]) }
         rows.push(row)
     }
     std.text.join(rows, "\n")
@@ -72,7 +72,7 @@ test "a broken row begins with the right piece" {
     let v = ui.View.new<Msg>(64, 1440.0, 900.0)
     let sheet = Sheet.of(mut v, text, WIDE, false)
     let all = ""
-    for ix in 0..sheet.rows.len() { for p in sheet.pieces(ix) { assert p.how.bold == (p.from >= 202 && p.to <= 405); all.push(text[p.from..p.to]) } }
+    for ix in 0..sheet.rows.len() { for p in sheet.pieces(text, ix) { assert p.how.bold == (p.from >= 202 && p.to <= 405); all.push(text[p.from..p.to]) } }
     assert all == "${"word ".repeat(40)}${"bold ".repeat(40)}end link"
 }
 
@@ -100,7 +100,7 @@ test "a bar in a cell is seen without its backslash, and a file name in a link w
     let text = "in [`A.java`](a.md), [`a` and `b`](b.md) and [``](c.md)"
     std.test.assert_eq_str("link", seen_page(text, .None), "in A.java, `a` and `b` and ``")
     let s = Sheet.of(mut v, text, WIDE, false)
-    let live = [p for p in s.marks.spans if p.live && p.link == 0]
+    let live = [p for p in s.pieces(text, 0) if p.live && p.link == 0]
     assert live.len() == 1 && text[live[0].from..live[0].to] == "A.java" && live[0].look == markdown.Look.Link
 }
 
@@ -111,4 +111,52 @@ test "code that was cut at a bar is one box, round at its ends (#374)" {
     let cell = [p.clone() for p in s.marks.spans if !p.hidden && p.from > 12]
     let told = ["${table[cell[ix].from..cell[ix].to]}: ${corners(cell, ix).tl} ${corners(cell, ix).tr} ${corners(cell, ix).br} ${corners(cell, ix).bl}" for ix in 0..cell.len()]
     std.test.assert_eq_str("corners", std.text.join(told, "; "), "see : 4.0 4.0 4.0 4.0; p : 4.0 0.0 0.0 4.0; | q: 0.0 4.0 4.0 0.0;  and : 4.0 4.0 4.0 4.0; r: 4.0 4.0 4.0 4.0")
+}
+
+test "continued code keeps links and footnotes literal until its closing line (#662)" {
+    let v = ui.View.new<Msg>(64, 1440.0, 900.0)
+    let start = markdown.Fence {}
+    let _ = start.next("~~~md")
+    let text = "# Inside\n[^a]: Example\n[Copy](a.md)\n~~~\n\n# Outside\n[^b]: Real"
+    let sheet = Sheet.of(mut v, text, WIDE, true, 1, 0, Album {}, "", TALL, look.Reading {}, .None, start)
+    // In chat the fence itself has no row.
+    for ix in 0..3u64 { assert sheet.rows[ix].kind == markdown.Kind.Code }
+    assert sheet.marks.links.len() == 0
+    assert sheet.rows.any(|r| r.kind == markdown.Kind.Title)
+    assert sheet.notes.len() == 1 && sheet.notes[0].name == "b"
+}
+
+/// The pieces are not kept, and are cut again for whoever asks (`Sheet.pieces`). So each has to lead where its own line says, on every line of the page.
+test "each row has the pieces of its own line, also behind other links, code, tables and footnotes" {
+    let v = ui.View.new<Msg>(64, 1440.0, 900.0)
+    let text = "[one](1.md) and [two](2.md) ${"many words ".repeat(20)}[three](3.md)\n- [ ] a [four](4.md)[^n]\n~~~\n[no](no.md) `code`\n~~~\n| [five](5.md) | b |\n|---|---|\n| [six](6.md) | `x` |\n\n# [seven](7.md)\n[^n]: See [eight](8.md)\n[Do it](ask:9.md) and `end`"
+    let s = Sheet.of(mut v, text, 300.0, false, 1, 0, Album {}, "Wiki")
+    let (seen, code): (Vec<str>, Vec<str>) = ([], [])
+    let c = Cut {}
+    for ix in 0..s.rows.len() {
+        let pieces = s.pieces(text, ix)
+        // Asked in the order of the rows, a line is cut only once.
+        let after = s.pieces_after(text, ix, mut c)
+        assert after.len() == pieces.len()
+        for n in 0..pieces.len() {
+            let p = pieces[n]
+            assert after[n].from == p.from && after[n].to == p.to && after[n].link == p.link && !p.hidden && p.from >= s.rows[ix].from && p.to <= s.rows[ix].to
+            if p.look == markdown.Look.Link || p.look == markdown.Look.Button { seen.push("${text[p.from..p.to]} ${s.links_of(ix, c)[p.link].address}") }
+            if p.look == markdown.Look.Code { code.push(text[p.from..p.to].clone()) }
+            if p.look == markdown.Look.Foot { assert s.notes[p.link].name == "n" }
+        }
+    }
+    std.test.assert_eq_str("links", std.text.join(seen, ", "), "one 1.md, two 2.md, three 3.md, four 4.md, five 5.md, six 6.md, seven 7.md, eight 8.md, Do it ask:9.md")
+    std.test.assert_eq_str("code", std.text.join(code, ", "), "x, end")
+    // Only what is drawn keeps its pieces, and the three links of the table and the footnote.
+    assert s.marks.spans.len() < 30 && s.marks.links.len() == 3
+}
+
+test "the lines that open and close a block of code are signs, and what stands between them is not" {
+    let v = ui.View.new<Msg>(64, 1440.0, 900.0)
+    let text = "a\n```\n**b**\n```\nc"
+    let s = Sheet.of(mut v, text, WIDE, false)
+    let looks = [s.pieces(text, ix)[0].look for ix in 0..s.rows.len()]
+    assert looks == [markdown.Look.Plain, markdown.Look.Sign, markdown.Look.Plain, markdown.Look.Sign, markdown.Look.Plain]
+    std.test.assert_eq_str("code", text[s.pieces(text, 2)[0].from..s.pieces(text, 2)[0].to], "**b**")
 }

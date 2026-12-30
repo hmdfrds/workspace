@@ -8,19 +8,19 @@ const DAY: i64 = 86_400
 fn local(at: i64) -> Option<std.time.DateTime> needs { std.sys.Clock } { try { .Some(std.time.local(std.time.Timestamp { ns: at * 1_000_000_000 })?) } catch { std.sys.IoError { .. } => .None } }
 
 /// The question again, with what the last answer said.
-fn again(t: trial.Trial, was: repo.Watched, now: i64 = NOW) -> repo.Watched needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn again(t: trial.Trial, was: repo.Watched, now: i64 = NOW) -> repo.Watched needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let since = std.Map.new<str, str>()
     for k in was.since.keys() { since.insert(k.clone(), was.since.lookup(k) ?? "") }
-    watch(repo.Watch { folders: [if std.sys.Fs.exists("${t.folder}/here") ?? false { "${t.folder}/here" } else { t.folder.clone() }], since, mains: [m.clone() for m in was.mains], broken: [b.clone() for b in was.broken] }, t.env, now, |at| local(at))
+    watch(repo.Watch { roots: repo.Roots { folders: [if std.sys.Fs.exists("${t.folder}/here") ?? false { "${t.folder}/here" } else { t.folder.clone() }], left_out: [] }, since, mains: [m.clone() for m in was.mains], broken: [b.clone() for b in was.broken] }, t.env, now, |at| local(at))
 }
 
-fn first(t: trial.Trial, now: i64 = NOW) -> repo.Watched needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { again(t, repo.Watched { since: std.Map.new<str, str>(), mains: [], broken: [] }, now) }
+fn first(t: trial.Trial, now: i64 = NOW) -> repo.Watched needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } { again(t, repo.Watched { since: std.Map.new<str, str>(), mains: [], broken: [] }, now) }
 
 /// "shop: page.ts in ui still calls GET /api/goods/*/price", and "?" behind it when it may be mended already.
 fn said(w: repo.Watched) -> str { std.text.join(["${b.name}: ${repo.still_calls(b.callers)}${if b.as_of is .Some(_) { "?" } else { "" }}" for b in w.broken], " | ") }
 
 test "a page that calls what a main line stopped to answer is found, until one of them is mended" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
@@ -79,7 +79,7 @@ test "a page that calls what a main line stopped to answer is found, until one o
 }
 
 test "a commit that is gone because somebody wrote the history anew is forgotten, with its alarm (issue #386)" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
@@ -102,8 +102,37 @@ test "a commit that is gone because somebody wrote the history anew is forgotten
     }
 }
 
+test "a commit whose files git cannot read says nothing, so the alarm stays until it can (#386, #751)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        t.start("ui")?
+        let _ = t.commit("ui", ASKING, "page.ts", "Ana", NOW - 30 * DAY)?
+        let _ = t.commit("shop", ANSWERING, "Shop.java", "Ana", NOW - 30 * DAY)?
+        let _ = t.commit("shop", ANSWERING.replace("/price", "/cost"), "Shop.java", "Ana", NOW - 3 * DAY)?
+        let w = first(t)
+        let alarm = "shop: page.ts in ui still calls GET /api/goods/*/price"
+        std.test.assert_eq_str("before", said(w), alarm)
+        // The commits are all there; only the list of files of the older one is not.
+        let list = t.run("shop", ["rev-parse", "HEAD~1^{tree}"])
+        let file = "${t.folder}/shop/.git/objects/${list[0..2]}/${list[2..list.len]}"
+        std.sys.Fs.rename(file, "${file}.away")?
+        let _ = t.commit("ui", "More")?
+        w = again(t, w)
+        std.test.assert_eq_str("cannot be read", said(w), alarm)
+        assert [m.missed for m in w.mains] == [true, false]
+        std.sys.Fs.rename("${file}.away", file)?
+        let _ = t.commit("shop", ANSWERING, "Shop.java", "Ana", NOW)?
+        w = again(t, w)
+        std.test.assert_eq_str("mended", said(w), "")
+        assert !w.mains.any(|m| m.missed)
+    }
+}
+
 test "a branch that is merged later and has the old address is found too" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
@@ -121,7 +150,7 @@ test "a branch that is merged later and has the old address is found too" {
 }
 
 test "of a project that nobody has fetched since, it is only said as of then" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
@@ -152,7 +181,7 @@ test "of a project that nobody has fetched since, it is only said as of then" {
 
 /// Both projects have a server. The shop there takes the address away, and the page is mended or not. `steps`: what this computer fetches, and when.
 /// `clone`: when the shop was cloned, ten days before NOW when nothing is said.
-fn told_after(t: trial.Trial, steps: Vec<(str, i64)>, mended: bool, clone: i64 = 1_699_136_000, logged: bool = true) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+fn told_after(t: trial.Trial, steps: Vec<(str, i64)>, mended: bool, clone: i64 = 1_699_136_000, logged: bool = true) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     t.start("server/shop")?
     t.start("server/ui")?
     let _ = t.commit("server/ui", ASKING, "page.ts", "Ana", NOW - 30 * DAY)?
@@ -166,12 +195,12 @@ fn told_after(t: trial.Trial, steps: Vec<(str, i64)>, mended: bool, clone: i64 =
         let _ = t.commit("server/ui", ASKING.replace("/price", "/cost"), "page.ts", "Ana", NOW - 3 * DAY)?
         let _ = t.run("here/ui", ["fetch", "-q"])
     }
-    if !logged { std.sys.Fs.rename("${t.folder}/here/shop/.git/logs", "${t.folder}/away")? }
+    if !logged { let _ = t.run("here/shop", ["reflog", "expire", "--expire=all", "--all"]) }
     said(first(t))
 }
 
 test "a commit that was pushed later than it was made is red only when the page was fetched after it arrived" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let env = git.env_of(std.sys.Env.vars_bytes())

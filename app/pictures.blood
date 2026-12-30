@@ -1,10 +1,10 @@
 /// The pictures on the page that is on the screen and in the chat, and the small ones on the cards of Tasks: which ones there are, asking for them, and giving
 /// them to the window. The files are read and written by workers (package `pictures`), and what is ready is drawn (`editor.Album`).
 ///
-/// A picture goes from not here to `Coming`, and from there to `Ready` or `Wrong`; `Wrong` is asked again with every look.
+/// The album numbers each read. A missing picture keeps its reason during a retry. At most one read is current for each place in the album.
 /// It leaves when its page does, for the window holds 256 at most (Blood 0.0.21, `win/d3d12_win.c`, MAX_IMAGES); of the cards 60 have theirs. So a file
 /// that another program replaced under the same name is seen when the page is opened again. Boards stand in the same album, and boards.blood reads them.
-/// Tests: pictures_tests.blood.
+/// Tests: pictures_tests.blood, picture_read_tests.blood.
 namespace workspace
 
 /// Which of its proofs are gone is looked for behind the window, and the answer comes on the page with its pictures.
@@ -33,10 +33,21 @@ priv fn State.links_here(s: State) -> Vec<str> {
     all
 }
 
+/// The return address travels all the way to `hang`. The visit can change between the worker's answer and the next draw.
+/// Each album numbers its own reads. The decoder only needs the file and the size.
+@derive(Copy)
+pub struct PictureRead { to: Receiver, number: u64, small: bool = false }
+pub struct Decoded { read: PictureRead, told: pictures.Told }
+
+fn PictureRead.decode(r: PictureRead, move job: pictures.Job) -> Decoded needs { std.sys.Fs } {
+    Decoded { read: r, told: pictures.do_job(move job) }
+}
+
 /// Twice as many pixels as points, for screens that are set to 200 %. `small`: for a card.
-priv fn State.picture(s: State, path: str, move from: pictures.From, small: bool = false) -> Job {
+priv fn State.picture(s: State, path: str, number: u64, move from: pictures.From, small: bool = false) -> Job {
     let (w, h) = if small { (tasks.PICTURE_W, tasks.PICTURE_H) } else { (editor.WIDE, editor.TALL) }
-    .Picture(pictures.Job { folder: s.folder.clone(), path: path.clone(), from: move from, w: w * 2.0, h: h * 2.0, small })
+    let job = pictures.Job { folder: s.folder.clone(), path: path.clone(), from: move from, w: w * 2.0, h: h * 2.0 }
+    .Picture { read: PictureRead { to: s.receiver, number, small }, job: move job }
 }
 
 /// Asks for what is on the screen and is not here yet, and lets go of what the page, the chat or the cards do not show any more.
@@ -46,7 +57,7 @@ fn State.gather(mut s: State) {
     if s.place == Place.Tasks && s.tasks.opened == "" {
         let (free, missing) = renew(mut s.shots, s.tasks.shots(), false)
         for image in free { s.wants.push(.Free { image }) }
-        for path in missing { s.jobs.push(s.picture(path, .Disk, true)) }
+        for (path, number) in missing { s.jobs.push(s.picture(path, number, .Disk, true)) }
     }
     let page: Option<Vec<str>> = if s.place == Place.Today { .Some(s.today.shots()) } else { match s.page_here() { .Some(p) => .Some(markdown.shown_in(p.dir, p.page.text)), .None => .None } }
     // Where there is no page, what the last one showed stays for the way back.
@@ -63,38 +74,74 @@ fn State.gather(mut s: State) {
     s.album.live = live
     let (free, missing) = renew(mut s.album, paths, keep)
     for image in free { s.wants.push(.Free { image }) }
-    for path in missing { if !markdown.is_board(path) { s.jobs.push(s.picture(path, .Disk)) } }
+    for (path, number) in missing { s.jobs.push(s.picture(path, number, .Disk)) }
 }
 
 /// Makes an album hold these pictures, and no others unless it is to `keep` them. What comes out: the images to let go of, and the pictures to ask for.
-priv fn renew(mut a: editor.Album, paths: Vec<str>, keep: bool) -> (Vec<ui.ImageId>, Vec<str>) {
+priv fn renew(mut a: editor.Album, paths: Vec<str>, keep: bool) -> (Vec<ui.ImageId>, Vec<(str, u64)>) {
     let free: Vec<ui.ImageId> = []
-    let missing: Vec<str> = []
+    let missing: Vec<(str, u64)> = []
     for path in a.shown.keys() {
         if keep || paths.contains(path) { continue }
         if a.shown.lookup(path) is .Some(.Ready(p)) { free.push(p.image) }
         let _ = a.shown.remove(path)
     }
-    for path in paths { if !a.shown.contains(path) { a.shown.insert(path.clone(), .Coming); missing.push(path.clone()) } }
+    for path in paths {
+        if a.shown.contains(path) { continue }
+        if markdown.is_board(path) { a.shown.insert(path.clone(), .Drawing) }
+        else if a.request(path) is .Some(number) { missing.push((path.clone(), number)) }
+    }
     (free, missing)
 }
 
-/// What was wrong may be right by now.
+/// What was wrong may be right by now. A retry is still one read even when two looks overlap.
 fn State.ask_again(mut s: State) {
-    for path in s.album.shown.keys() { if !markdown.is_board(path) && s.album.shown.lookup(path) is .Some(.Wrong { why: _ }) { s.jobs.push(s.picture(path, .Disk)) } }
-    for path in s.shots.shown.keys() { if s.shots.shown.lookup(path) is .Some(.Wrong { why: _ }) { s.jobs.push(s.picture(path, .Disk, true)) } }
+    for path in s.album.shown.keys() {
+        if !markdown.is_board(path) && s.album.request(path) is .Some(number) { s.jobs.push(s.picture(path, number, .Disk)) }
+    }
+    for path in s.shots.shown.keys() {
+        if s.shots.request(path) is .Some(number) { s.jobs.push(s.picture(path, number, .Disk, true)) }
+    }
 }
 
-/// The answer of a worker. Its page may be gone by now, but a picture that is lost is told wherever one is.
-fn State.hang(mut s: State, move told: pictures.Told, window: u64) needs { ui.WindowHost } {
-    if told.lost { s.lost.push(told.path.clone()) }
-    let now = if told.small { s.shots.shown.lookup(told.path) } else { s.album.shown.lookup(told.path) }
-    if now is .None || now is .Some(.Ready(_)) { return }
+/// A disk read can be asked for again while the copy is still under way on another drive.
+/// The window holds the job only while this very slot is waiting. This also covers cards and visits.
+fn State.needs_picture(s: State, read: PictureRead, path: str) -> bool {
+    if read.to == s.receiver { return s.waits_for_picture(read, path) }
+    s.shown.len() > 0 && read.to == s.shown[0].in.receiver && s.shown[0].in.waits_for_picture(read, path)
+}
+
+priv fn State.waits_for_picture(s: State, read: PictureRead, path: str) -> bool {
+    if read.small { s.shots.waits(path, read.number) } else { s.album.waits(path, read.number) }
+}
+
+/// The result of saving a paste belongs to the person even after leaving the page. Only the pixels belong to a view.
+fn State.hang(mut s: State, move reply: Decoded, window: u64) needs { ui.WindowHost } {
+    let read = reply.read
+    if reply.told.pasted {
+        s.pastes.insert(std.text.ascii_lower_str(reply.told.path), if reply.told.lost { Paste.Lost } else { Paste.Saved })
+        if reply.told.lost { s.lost.push(reply.told.path.clone()) }
+    }
+    if !s.needs_picture(read, reply.told.path) { return }
+    if read.to == s.receiver { s.hold(read, move reply.told, window) }
+    else { s.shown[0].in.hold(read, move reply.told, window) }
+}
+
+/// The images that the window holds for this album and the one of the cards.
+fn State.images(s: State) -> Vec<ui.ImageId> {
+    let all: Vec<ui.ImageId> = []
+    for path in s.album.shown.keys() { if s.album.shown.get_view(path) is .Some(.Ready(p)) { all.push(p.image) } }
+    for path in s.shots.shown.keys() { if s.shots.shown.get_view(path) is .Some(.Ready(p)) { all.push(p.image) } }
+    all
+}
+
+/// An image takes a slot in the window. Reject an old reply before making one.
+priv fn State.hold(mut s: State, read: PictureRead, move told: pictures.Told, window: u64) needs { ui.WindowHost } {
     let next: editor.Shown = if told.wrong != "" { .Wrong { why: told.wrong.clone() } } else {
         let image = ui.ImageId { raw: ui.WindowHost.image(window, 0, told.pixels, told.shown_w.to_u64(), told.shown_h.to_u64()).to_u32() }
         if image.is_none() && window != 0 { .Wrong { why: "more pictures than one page can show" } } else { .Ready(editor.Picture { image, w: told.w.to_f32(), h: told.h.to_f32() }) }
     }
-    if told.small { s.shots.shown.insert(told.path.clone(), move next) } else { s.album.shown.insert(told.path.clone(), move next) }
+    if read.small { s.shots.shown.insert(told.path.clone(), move next) } else { s.album.shown.insert(told.path.clone(), move next) }
 }
 
 /// Puts the pictures of the clipboard on the page or into the field of the chat, each in a line of its own. The link stands there at once, and a worker
@@ -111,11 +158,11 @@ fn State.paste_held(mut s: State, move all: Vec<desktop.Held>, chat: bool = fals
         if chat && from is .File { path } && !markdown.is_picture(path) { s.paste(true, "`${s.place_for_ai(path)}` "); continue }
         if from is .File { path } && !markdown.is_picture(path) { s.note = "Only pictures can be put here. ${std.path.file_name(path) ?? path} is none."; continue }
         let path = s.free_name("Pictures/${pictures.name_of(from, time, n)}")
-        s.given.push(std.text.ascii_lower_str(path))
+        let .Some(number) = s.album.request(path) else { continue }
+        s.pastes.insert(std.text.ascii_lower_str(path), Paste.Writing)
         n += 1
-        s.album.shown.insert(path.clone(), .Coming)
-        s.jobs.push(s.picture(path, move from))
-        s.paste(chat, "![](${markdown.way(dir, path)})")
+        s.jobs.push(s.picture(path, number, move from))
+        s.paste(chat, "![](${addresses.way(dir, path)})")
     }
 }
 
@@ -125,17 +172,11 @@ priv fn State.place_for_ai(s: State, path: str) -> str {
     if s.chat.talk.door is .Some(d) && d.linux != "" { match wsl.place_of(near) { .Some(p) => if p.distro == d.linux { p.path.clone() } else { near }, .None => wsl.drive(near) } } else { near }
 }
 
-/// The pictures in a message, as whole paths, for the AI to see. One that was put there a moment ago may not be written yet, and then opencode says
-/// so. Any other that is not there stays a word of the message, for with it nothing of the message would arrive.
-fn State.pictures_of(s: State, text: str) -> Vec<str> needs { std.sys.Fs } {
-    ["${s.folder}/${p}" for p in markdown.shown_in("", text) if markdown.is_picture(p) && (s.given.contains(std.text.ascii_lower_str(p)) || (std.sys.Fs.exists("${s.folder}/${p}") ?? false))]
-}
-
 /// `path`, or with a number behind the name: "a-2.png". For Windows, a.png and A.PNG are one file.
 priv fn State.free_name(s: State, path: str) -> str needs { std.sys.Fs } {
     let dot = std.text.rfind(path, ".") ?? path.len
     let free = path.clone()
     let n = 2u64
-    while s.given.contains(std.text.ascii_lower_str(free)) || s.album.shown.contains(free) || (std.sys.Fs.exists("${s.folder}/${free}") ?? false) { free = "${path[0..dot]}-${n}${path[dot..path.len]}"; n += 1 }
+    while s.pastes.contains(std.text.ascii_lower_str(free)) || s.album.shown.contains(free) || (std.sys.Fs.exists("${s.folder}/${free}") ?? false) { free = "${path[0..dot]}-${n}${path[dot..path.len]}"; n += 1 }
     free
 }

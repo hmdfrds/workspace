@@ -14,7 +14,35 @@ test "a call names variables and secrets, and the words behind the two strokes a
     for wrong in wrongs { assert refused(wrong) != "" }
 }
 
-fn hide(text: str, values: Vec<str>) -> str { std.text.from_utf8_lossy(without(std.bytes.of_str(text), forms(values))) }
+/// In one piece, cut in two at every place, and byte by byte: it is the same each time (#777).
+fn hide(text: str, values: Vec<str>) -> str needs { std.test.Asserts } {
+    let bytes: [u8] = text
+    let whole = in_pieces([std.slice.to_vec(bytes)], values)
+    for at in 0..bytes.len() { std.test.assert_eq_str("${text} cut at ${at}", in_pieces([std.slice.to_vec(bytes[0..at]), std.slice.to_vec(bytes[at..bytes.len()])], values), whole) }
+    std.test.assert_eq_str("${text} byte by byte", in_pieces([[b] for b in bytes], values), whole)
+    whole
+}
+
+fn in_pieces(pieces: Vec<Vec<u8>>, values: Vec<str>) -> str {
+    let dots = Dots { hidden: forms(values) }
+    let all: Vec<u8> = []
+    for p in pieces { all.push_bytes(dots.shown(p, false)) }
+    all.push_bytes(dots.shown([], true))
+    std.text.from_utf8_lossy(all)
+}
+
+fn next(mut dots: Dots, text: str) -> str { std.text.from_utf8_lossy(dots.shown(std.bytes.of_str(text), false)) }
+
+test "what cannot become a value any more is shown at once, and the rest as soon as it is clear (#777)" {
+    let dots = Dots { hidden: forms(["hunter2x"]) }
+    std.test.assert_eq_str("a line", next(mut dots, "Started in 2 s\n"), "Started in 2 s\n")
+    // A question has no line end. Nobody could answer it if it waited for one.
+    std.test.assert_eq_str("a question", next(mut dots, "Go on? "), "Go on? ")
+    std.test.assert_eq_str("half of a value", next(mut dots, "pw hunt"), "pw ")
+    std.test.assert_eq_str("the other half", next(mut dots, "er2x\n"), "••••\n")
+    std.test.assert_eq_str("the beginning of a value that is none", next(mut dots, "a hunt"), "a ")
+    std.test.assert_eq_str("the rest", next(mut dots, "s\n"), "hunts\n")
+}
 
 test "a value is dots wherever it was printed, also in JSON, in an address and line by line" {
     assert hide("pw hunter2, hunter22 and hunte", ["hunter2"]) == "pw ••••, ••••2 and hunte"
@@ -24,6 +52,28 @@ test "a value is dots wherever it was printed, also in JSON, in an address and l
     let key = "-----BEGIN KEY-----\nabcdefghij\nxyz\n-----END KEY-----\n"
     assert hide("got ${key}line abcdefghij, xyz", [key]) == "got ••••line ••••, xyz"
     assert hide("", ["x"]) == "" && hide("é•ü", ["ü"]) == "é•••••"
+}
+
+/// What `curl -v -u` prints of a login.
+fn login(user: str, value: str, after: str) -> str { "> Authorization: Basic ${std.enc.base64_str(std.bytes.of_str("${user}${value}${after}"), .Standard)}\r\n" }
+
+test "a value inside of a login of the web is dots, and nothing of it is left at its ends (#402)" {
+    // Made here: written out, a look for secrets in the repository takes it for a real one.
+    std.test.assert_eq_str("the example of #402", hide(login("app:", "hunter2", ""), ["hunter2"]), "> Authorization: Basic YXBwO••••=\r\n")
+    // Two values of the same length leave the same behind, whatever stands around them: so what is left tells nothing of them.
+    for (one, two) in [("hunter2", "~q9+/=Z"), ("hunter", "Zq9+/="), ("hunt", "~~~~"), ("hunter22", "ÿÿÿÿ")] {
+        for user in ["", "a:", "ab:", "app:"] {
+            for after in ["", "b", "bc", "bcd"] {
+                let left = hide(login(user, one, after), [one.clone()])
+                std.test.assert_eq_str("${user}${one}${after}", left, hide(login(user, two, after), [two.clone()]))
+                assert left.contains("Basic ") && left.contains("••••") && left.ends_with("\r\n")
+            }
+        }
+    }
+    // Two values side by side share a sign; what is left can still be read.
+    assert hide(std.enc.base64_str(std.bytes.of_str("hunter2passw0rd"), .Standard), ["hunter2", "passw0rd"]) == "••••••••"
+    // The signs of a short one stand in ordinary words.
+    assert hide("YWJj abc", ["abc"]) == "YWJj ••••"
 }
 
 test "the program gets the value in its variable only, and nothing else around it changes" {
@@ -36,31 +86,112 @@ test "the program gets the value in its variable only, and nothing else around i
     assert l.env is .Some(there) && there == ["Path=C:/x", "PW=v=1", "WSLENV=A/p:PW/u"]
 }
 
+/// What a program printed, and how it ended.
+struct Ended { out: str, err: str, code: u8 }
+
+fn ran(folder: str, args: Vec<str>) -> Ended needs { std.sys.Env, std.sys.Fs, std.sys.Process, vault.Vault } fails { Refused, vault.NotKept } {
+    let out: Vec<u8> = []
+    let err: Vec<u8> = []
+    let code = run(folder, order_of(args)?, |to, bytes| { match to { .Out => out.push_bytes(bytes), .Err => err.push_bytes(bytes) }; true })?
+    Ended { out: std.text.from_utf8_lossy(out), err: std.text.from_utf8_lossy(err), code }
+}
+
+fn why_not(folder: str, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, vault.Vault } {
+    try { let _ = ran(folder, args)?; "" } catch { Refused { why } => why, vault.NotKept { why } => why }
+}
+
 test "a real program has the value, prints dots, and ends as it ended" {
     provide { std.sys.Host, vault.Vault } {
-        if std.os.target_os() != 2 { return }
+        if std.os.target_os() != 2 { std.test.skip("only on Windows") }
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let _ = vault.keep(dir.path(), "db", "hunter2")?
-        let e = run(dir.path(), order_of(["PW=db", "--", "cmd.exe", "/c", "echo %PW%& echo no %PW% 1>&2& if %PW%==hunter2 exit 7"])?)?
-        assert std.text.from_utf8_lossy(e.out).trim() == "••••" && std.text.from_utf8_lossy(e.err).trim() == "no ••••" && e.code == 7
-        assert (try { let _ = run(dir.path(), order_of(["PW=dbb", "--", "cmd.exe"])?)?; "" } catch { Refused { why } => why, vault.NotKept { why } => why }).contains("There are: db")
-        assert (try { let _ = run(dir.path(), order_of(["PW=db", "--", "no-such-program"])?)?; "" } catch { Refused { why } => why, vault.NotKept { why } => why }).contains("could not be started")
+        let e = ran(dir.path(), ["PW=db", "--", "cmd.exe", "/c", "echo %PW%& echo no %PW% 1>&2& if %PW%==hunter2 exit 7"])?
+        assert e.out.trim() == "••••" && e.err.trim() == "no ••••" && e.code == 7
+        assert why_not(dir.path(), ["PW=dbb", "--", "cmd.exe"]).contains("There are: db")
+        assert why_not(dir.path(), ["PW=db", "--", "no-such-program"]).contains("no-such-program could not be started. If it is a script (.cmd, .bat), write `-- cmd.exe /c no-such-program` and its arguments.")
+        // What the sentence says is true: the script has the value, and prints dots.
+        let script = "${dir.path()}/tool.cmd"
+        std.sys.Fs.write(script, std.bytes.of_str("@echo got %PW% %1\r\n"))?
+        assert ran(dir.path(), ["PW=db", "--", "cmd.exe", "/c", script.replace("/", "\\"), "x"])?.out.trim() == "got •••• x"
     }
 }
 
+/// A command for the shell of this system.
+fn in_shell(windows: str, linux: str) -> std.sys.Command {
+    let here = std.os.target_os() == 2
+    let cmd = std.sys.command(if here { "cmd.exe" } else { "sh" })
+    std.sys.arg(mut cmd, if here { "/c" } else { "-c" })
+    std.sys.arg(mut cmd, if here { windows } else { linux })
+    cmd.timeout_ns = 0
+    cmd
+}
+
+test "what a program prints is there while it runs, on both outputs (#777)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        for to in [To.Out, To.Err] {
+            // The program says "second" only when it finds the file, and the file is made when "first" was shown.
+            let go = "${dir.path()}/${if to == To.Out { "out" } else { "err" }}"
+            let there = go.replace("/", "\\")
+            let one = if to == To.Out { "echo first" } else { "echo first 1>&2" }
+            let said = ""
+            let code = pass(in_shell("${one}& (for /l %i in (1,1,20) do @if not exist ${there} ping -n 2 127.0.0.1 1>&2)& if exist ${there} (echo second) else (echo late)", "${one}; for i in $$(seq 100); do [ -e ${go} ] || sleep 0.1; done; if [ -e ${go} ]; then echo second; else echo late; fi"), ["x7"], |from, bytes| {
+                said.push(std.text.from_utf8_lossy(bytes))
+                if from == to && said.contains("first") { try { std.sys.Fs.write(go, [])? } catch { std.sys.IoError { .. } => {} } }
+                true
+            })?
+            assert code == 0 && said.contains("second") && !said.contains("late")
+        }
+    }
+}
+
+test "a program that ends in the middle of what could be a value loses nothing (#777)" {
+    provide { std.sys.Host } {
+        let said = ""
+        // What cmd prints this way has no line end, so the last sign waits until the end is known.
+        let code = pass(in_shell("<nul set /p=a hunt& exit 3", "printf 'a hunt'; exit 3"), ["hunter2x"], |_, bytes| { said.push(std.text.from_utf8_lossy(bytes)); true })?
+        assert said == "a hunt" && code == 3
+    }
+}
+
+test "a program that leaves another one behind ends at once, also when that one holds the output (#777)" {
+    provide { std.sys.Host } {
+        let began = std.sys.Clock.now()
+        let said = ""
+        let code = pass(in_shell("start /b waitfor /t 8 nobody777& <nul set /p=a hunt& exit 3", "sleep 8 & printf 'a hunt'; exit 3"), ["hunter2x"], |_, bytes| { said.push(std.text.from_utf8_lossy(bytes)); true })?
+        assert said == "a hunt" && code == 3
+        assert std.sys.Clock.now() - began < 6_000_000_000
+    }
+}
+
+test "when nobody reads any more the program is ended (#777)" {
+    provide { std.sys.Host } {
+        let began = std.sys.Clock.now()
+        let times = 0u64
+        let code = pass(in_shell("echo a& ping -n 30 127.0.0.1", "echo a; sleep 29"), ["x7"], |_, _| { times += 1; false })?
+        assert code == NOT_READ && times == 1
+        assert std.sys.Clock.now() - began < 15_000_000_000
+    }
+}
+
+test "a program of a Linux, and cmd.exe itself, are not taken for scripts of Windows" {
+    assert not_started(order_of(["--linux", "Ubuntu", "PW=db", "--", "npm"])?) == "npm could not be started."
+    assert not_started(order_of(["PW=db", "--", "CMD.exe", "/c", "x"])?) == "CMD.exe could not be started." && not_started(order_of(["PW=db", "--", "cmd"])?) == "cmd could not be started."
+}
+
 /// Starts a Linux, so it runs only where WORKSPACE_WSL names one that is there for tests.
-test "live: a program inside a Linux has the value too, with every sign and all lines" {
+test "linux: a program inside a Linux has the value too, with every sign and all lines" {
     provide { std.sys.Host, vault.Vault } {
         let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
-        if linux == "" { return }
+        if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let value = "a b\"c'$$HOME\\x&%PATH%\nline two ü\n"
         let _ = vault.keep(dir.path(), "key", value)?
-        let e = run(dir.path(), order_of(["--linux", "${linux}:/usr/bin:/bin", "K=key", "--", "sh", "-c", "printf %s \"$$K\"; printf %s \"$$K\" | sha256sum; exit 3"])?)?
-        let sum = std.text.from_utf8_lossy(e.out)
-        assert sum.starts_with("••••") && sum.contains(SUM) && e.code == 3
+        let e = ran(dir.path(), ["--linux", "${linux}:/usr/bin:/bin", "K=key", "--", "sh", "-c", "printf %s \"$$K\"; printf %s \"$$K\" | sha256sum; exit 3"])?
+        assert e.out.starts_with("••••") && e.out.contains(SUM) && e.code == 3
     }
 }
 

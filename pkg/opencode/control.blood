@@ -1,0 +1,147 @@
+/// The window presents the ticket that the server issued for this chat and decision.
+/// Only a fresh observation or the acknowledgement of that click can update the controls.
+/// Tests in control_tests.blood and live_tests.blood.
+namespace opencode
+
+priv struct Hold { state: str, ticket: str, usage: Option<talk.Usage> }
+
+priv fn ids_in(n: std.json.DocNode, key: str) -> Vec<str> fails { NoAnswer } {
+    let bad = NoAnswer { why: "Could not tell which work is waiting." }
+    let .Some(list) = n.get(key) else { fail bad }
+    if !list.is_array() { fail bad }
+    let ids: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(item) {
+        let id = item.as_str() ?? ""
+        if id == "" { fail bad }
+        ids.push(id)
+    }
+    ids
+}
+
+priv fn waiting(reply: std.json.DocNode) -> Option<talk.Usage> fails { NoAnswer } {
+    let bad = NoAnswer { why: "Could not check the usage limit." }
+    let .Some(usage) = reply.get("usage") else { fail bad }
+    if usage.is_null() { return .None }
+    let at = number_in(reply, "usage", "at") ?? 0
+    if at <= 0 || at > 9_223_372_036_854 { fail bad }
+    let messages = ids_in(usage, "messages")?
+    let helpers = ids_in(usage, "helpers")?
+    if messages.len() == 0 && helpers.len() == 0 { fail bad }
+    .Some(talk.Usage { at, messages, helpers })
+}
+
+priv fn local_usage(move usage: Option<talk.Usage>) -> Option<talk.Usage> needs { std.sys.Clock } {
+    let .Some(u) = move usage else { return .None }
+    u.local = try { .Some(std.time.local(std.time.Timestamp { ns: u.at * 1_000_000 })?) } catch { std.sys.IoError { .. } => .None }
+    .Some(u)
+}
+
+/// A read can be repeated on a cold start. A click can never be repeated on a timeout.
+priv fn proof(text: str, chat: str, before: str) -> Hold fails { NoAnswer } {
+    let error = NoAnswer { why: "The chat control did not confirm the change." }
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => fail error }
+    let .Some(reply) = doc.root().get("output") else { fail error }
+    let state = word(reply, "state")
+    let ticket = word(reply, "ticket")
+    if !yes(reply, "ok") || number_in(doc.root(), "output", "version") != .Some(2) || word(reply, "chat") != chat || ticket == "" || ticket == before { fail error }
+    if state != "open" && state != "paused" && state != "stopping" && state != "stopped" { fail error }
+    Hold { state, ticket, usage: waiting(reply)? }
+}
+
+priv fn control(door: talk.Door, chat: str, action: str, ticket: str = "", target: str = "") -> Hold needs { http.Client } fails { NoAnswer } {
+    if door.folder == "" || chat == "" || (action != "read" && action != "look" && ticket == "") { fail NoAnswer { why: "Check the chat first." } }
+    let route = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=${escaped(door.folder)}"
+    let body = "{\"input\":{\"chat\":${std.json.encode(chat)},\"version\":2,\"action\":${std.json.encode(action)},\"ticket\":${std.json.encode(ticket)},\"target\":${std.json.encode(target)}}}"
+    let held = proof(ask(door, .Post, route, body)?, chat, ticket)?
+    let expected = match action { "pause" => "paused", "stop" | "cut" => "stopping", "end" => "stopped", "go" | "listen" => "open", _ => held.state.clone() }
+    if held.state != expected { fail NoAnswer { why: "The chat changed." } }
+    held
+}
+
+priv fn unavailable(why: str) -> talk.Control { talk.Control { state: .Unknown, why: why.clone() } }
+
+/// One read decides both what is visible and whether the person asked to steer the current turn.
+/// A queued order belongs to its next turn in opencode. Reports are never orders.
+priv struct Inbox { people: Vec<talk.Said> = [], queued: bool = false }
+
+priv fn after_stop(i: Inbox) -> talk.Run {
+    if i.queued { .Queued } else if i.people.len() > 0 { .Waiting } else { .Open }
+}
+
+priv fn inbox(door: talk.Door, chat: str) -> Inbox needs { http.Client } fails { NoAnswer } {
+    let text = ask(door, .Get, "/api/session/${chat}/inbox", "")?
+    let bad = NoAnswer { why: "Could not check the waiting messages." }
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => fail bad }
+    let .Some(data) = doc.root().get("data") else { fail bad }
+    if !data.is_array() { fail bad }
+    let result = Inbox {}
+    let it = data.elems()
+    while it.next(data) is .Some(n) {
+        if word(n, "sessionID") != chat || word(n, "type") == "" { fail bad }
+        if word(n, "type") != "user" { continue }
+        let id = word(n, "id")
+        let delivery = word(n, "delivery")
+        if id == "" || (delivery != "steer" && delivery != "queue") { fail bad }
+        if delivery == "queue" { result.queued = true }
+        result.people.push(talk.Said { id, who: .Me, bits: [.Words { text: word_in(n, "payload", "text") }] })
+    }
+    result
+}
+
+priv fn controls_for(door: talk.Door, chat: str, held: Hold) -> talk.Control needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+    let state: talk.Run = match held.state {
+        "open" => talk.Run.Open
+        "paused" => .Paused
+        "stopping" => .Stopping
+        "stopped" => after_stop(inbox(door, chat)?)
+        _ => .Unknown
+    }
+    talk.Control { state, ticket: held.ticket.clone(), usage: local_usage(held.usage.clone()) }
+}
+
+priv fn wait_a_bit(ms: u64) needs { std.tasks.Tasks, std.sys.Clock } fails { NoAnswer } {
+    try { std.tasks.sleep(std.time.millis(ms.to_i64()))? } catch { std.tasks.Cancelled { .. } => fail NoAnswer { why: "The check was cancelled." } }
+}
+
+priv fn first_control(door: talk.Door, chat: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+    // The session can exist before its local plugin is ready. Bound the cold start, then offer Check.
+    let until = std.sys.Clock.now() + 6_000_000_000
+    let delay = 50u64
+    loop {
+        try { return controls_for(door, chat, control(door, chat, "read")?)? } catch {
+            NoAnswer { starting, .. } => if !starting || std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
+        }
+        try { wait_a_bit(delay)? } catch { NoAnswer { .. } => return unavailable("Check the chat") }
+        delay = std.num.min(500, delay * 2)
+    }
+}
+
+/// A lost acknowledgement means Check. Reading the server again cannot issue a second Go on.
+fn apply_control(door: talk.Door, r: talk.Click) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+    let chat = r.source.chat
+    if r.source.linux != door.linux || chat == "" { return unavailable("The chat changed") }
+    try {
+        match r.act {
+            .Pause => controls_for(door, chat, control(door, chat, "pause", r.ticket)?)?
+            .Go => {
+                let pending = inbox(door, chat)?
+                if pending.queued { return unavailable("Message queued in opencode") }
+                if r.from == talk.Run.Waiting && pending.people.len() == 0 { return controls_for(door, chat, control(door, chat, "read")?)? }
+                let action = if r.from == talk.Run.Waiting { "listen" } else { "go" }
+                controls_for(door, chat, control(door, chat, action, r.ticket)?)?
+            }
+            .Stop => finish_stop(door, chat, control(door, chat, "stop", r.ticket)?.ticket, r.from == talk.Run.Open)?
+            .Check => {
+                let current = control(door, chat, "read")?
+                if current.state == "stopping" { finish_stop(door, chat, current.ticket, false)? }
+                else { controls_for(door, chat, current)? }
+            }
+        }
+    } catch { NoAnswer { .. } => unavailable(match r.act {
+        .Pause => "Pause is not confirmed"
+        .Go => "Go on is not confirmed"
+        .Stop => "Stop is not confirmed"
+        .Check => "Chat controls unavailable"
+    }) }
+}

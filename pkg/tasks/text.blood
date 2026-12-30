@@ -1,0 +1,196 @@
+/// Markdown changes requested through the window and History (#686, #699). The caller supplies words and observed
+/// versions. Only Tasks reads or changes the header. A join is one undoable edit of the destination.
+/// Tests: text_tests.blood.
+namespace tasks
+
+enum Revision { Replace { before: str, text: str }, Append(str), Join(Observed), Earlier(str) }
+
+/// A passage in the one editable body, in UTF-8 bytes.
+struct Passage { from: u64, to: u64, put: str }
+
+priv fn normalized(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n") }
+
+priv fn problem(text: str) -> str {
+    if text.starts_with(files.MARK) || text.contains("\0") { return "Use plain Markdown." }
+    if text.split("\n").any(|line| markdown.before_values(line) != line) { return "Keep passwords in Secrets." }
+    if text.starts_with("---\n") && Task.of("", text).text != text { return "Only change the text below the task header." }
+    ""
+}
+
+/// A free file name can still be the first number on a later part. Before creating a task
+/// from a request or a line of Today, check all live claims, including those from another editor.
+fn State.read_owners(mut s: State) -> str needs { std.sys.Fs } {
+    let seen = files.changed("${s.folder}/Tasks", [])
+    if incomplete(seen) { return "Could not check every task." }
+    // learn keeps a draft. It cannot tell us who owns this line if the disk says something different.
+    for t in s.tasks {
+        if t.unsaved && !seen.read.any(|pair| pair.0.name == t.file && pair.1 == t.known) {
+            return "A task has changes that have not been saved."
+        }
+    }
+    s.learn(seen)
+    s.writes += 1
+    ""
+}
+
+/// The name is the create condition. A repeat cannot take the name of another task or one in Deleted.
+fn State.create(mut s: State, task: str, text: str) -> Answer needs { std.sys.Fs } {
+    let bad = Answer.No { why: "Use a free task address like Tasks/20261224-163012.md." }
+    let file = file_of(task) ?? return bad
+    if !number_of_page(file[0..file.len - 3]) { return bad }
+    let date = "${file[0..4]}-${file[4..6]}-${file[6..8]}"
+    let day = std.time.parse_date(date) ?? return bad
+    let hour = std.num.parse_u64(file[9..11]) ?? return bad
+    let minute = std.num.parse_u64(file[11..13]) ?? return bad
+    let second = std.num.parse_u64(file[13..15]) ?? return bad
+    if std.time.format_date(day) != date || hour >= 24 || minute >= 60 || second >= 60 { return bad }
+    let words = normalized(text)
+    let why = problem(words)
+    if why != "" { return .No { why } }
+    if !words.starts_with("# ") || task_words(words[0..std.text.find(words, "\n") ?? words.len]) == "" { return .No { why: "Start the task with # and a title." } }
+    let now = match s.snapshot(file) {
+        .Err(reason) => return .Unavailable { why: reason.clone() }
+        .Ok(value) => value.clone()
+    }
+    if now.deleted.is_some() || now.draft.is_some() { return .No { why: "Check ${task} and Deleted. That name is in use." } }
+    if now.live is .Some(current) {
+        if current != words { return .No { why: "Another task has this address: ${task}." } }
+        return .Done { already: true }
+    }
+    if s.reason.is_some() || s.changing.is_some() { return .No { why: "Somebody is writing a reason. Finish it first." } }
+    let trouble = s.read_owners()
+    if trouble != "" { return .Unavailable { why: trouble } }
+    if s.number_taken(file) { return .No { why: "An open or split task still uses this number." } }
+    s.publish(file, words)
+}
+
+/// Shared with tasks from Today. Creation either claims a free name or leaves the existing file alone.
+fn State.publish(mut s: State, file: str, text: str) -> Answer needs { std.sys.Fs } {
+    let dir = "${s.folder}/Tasks"
+    let path = "${dir}/${file}"
+    let from = s.acts.len()
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        files.create(path, text, mut s.acts)?
+    } catch { std.sys.IoError { kind, .. } => {
+        s.by_ai(from)
+        if kind is .Exists { return .No { why: "The name Tasks/${file} was taken." } }
+        return s.uncertain(file)
+    } }
+    s.by_ai(from)
+    s.confirm_words(file, text)
+}
+
+/// Count overlapping matches as well. Start the next search one character past the start, not past the end.
+priv fn exact(body: str, before: str, text: str) -> std.Result<Passage, str> {
+    let old = normalized(before)
+    if old == "" { return .Err("Name one passage, or use append.") }
+    let (pos, from, count) = (0u64, 0u64, 0u64)
+    while pos < body.len {
+        let at = try { std.text.find_from(body, old, pos)? } catch { std.NotFound { .. } => break }
+        from = at
+        count += 1
+        pos = at + 1
+        while pos < body.len && !body.is_char_boundary(pos) { pos += 1 }
+    }
+    if count != 1 { return .Err("Found that passage ${count} times. Give one exact passage with enough words around it.") }
+    let to = from + old.len
+    if ui.doc.boundary(body, from, .Before) != from || ui.doc.boundary(body, to, .After) != to { return .Err("Include the whole character in the passage.") }
+    .Ok(Passage { from, to, put: normalized(text) })
+}
+
+priv fn State.passage(mut s: State, file: str, body: str, revision: Revision) -> std.Result<Passage, Answer> needs { std.sys.Fs } {
+    let put = match revision {
+        .Replace { before, text } => match exact(body, before, text) {
+            .Ok(change) => return .Ok(change.clone())
+            .Err(why) => return .Err(.No { why: why.clone() })
+        }
+        .Append(text) => {
+            if text == "" { return .Err(.No { why: "Give the words to add." }) }
+            normalized(text)
+        }
+        .Earlier(raw) => return .Ok(Passage { from: 0, to: body.len, put: Task.of(file, normalized(raw)).text.clone() })
+        .Join(source) => {
+            let other = match s.check(source.task, source.version) {
+                .Stop(answer) => return .Err(answer.clone())
+                .Ready { file: name, before, .. } => {
+                    if name == file { return .Err(.No { why: "Choose two different tasks." }) }
+                    if before.draft.is_some() { return .Err(.No { why: "The source has unsaved changes." }) }
+                    let raw = before.live ?? return .Err(.No { why: "The source task is deleted." })
+                    Task.of(name, raw).text.clone()
+                }
+            }
+            if other.trim() == "" { return .Err(.No { why: "The source page has no text." }) }
+            if body.contains(other) { return .Err(.No { why: "This page already contains those words. Both tasks stay in place." }) }
+            let space = if body == "" || body.ends_with("\n\n") { "" } else if body.ends_with("\n") { "\n" } else { "\n\n" }
+            "${space}${other}"
+        }
+    }
+    .Ok(Passage { from: body.len, to: body.len, put })
+}
+
+/// Only the open editor can ask for this edit. The selected revision may have a different header.
+pub fn State.restore_words(mut s: State, at: Observed, raw: str) -> Answer needs { std.sys.Fs } {
+    if s.opened == "" || at.task != "Tasks/${s.opened}" || s.halfway(s.opened) { return .No { why: "Open the task again." } }
+    s.revise(at, .Earlier(raw.clone()))
+}
+
+/// Use a private copy of the editor's undo stack until the disk has confirmed the change.
+fn State.revise(mut s: State, at: Observed, revision: Revision) -> Answer needs { std.sys.Fs } {
+    let (file, raw) = match s.check(at.task, at.version) {
+        .Stop(answer) => return answer.clone()
+        .Ready { file, before, .. } => {
+            if before.draft.is_some() { return .No { why: "This task has unsaved changes. Save it first." } }
+            let words = before.live ?? return .No { why: "This task is deleted: ${at.task}" }
+            (file.clone(), words.clone())
+        }
+    }
+    let saved = Task.of(file, raw)
+    let body = saved.text.clone()
+    let restoring = revision is .Earlier(_)
+    if restoring && s.page.page.text != body { return .No { why: "The words of this task changed." } }
+    let edit = match s.passage(file, body, revision) { .Ok(value) => value.clone(), .Err(answer) => return answer.clone() }
+    let page = if s.opened != file { s.left.take(file, body) }
+        else if s.page.page.text == body { s.page.page.clone() }
+        else { s.page.page.now(body.clone()) }
+    if restoring { page.put_all(edit.put) } else { page.revise(edit.from, edit.to, edit.put) }
+    if page.text == body { return .Done { already: true } }
+    let why = problem(page.text)
+    if why != "" { return .No { why } }
+    let next = Task { text: page.text.clone(), ..saved }.raw()
+    if Task.of(file, next).text != page.text { return .No { why: "Check the task header first." } }
+    let answer = s.write_seen(file, raw, next, !restoring)
+    if answer is .Done { .. } {
+        if s.opened == file { s.page.page = page.clone() } else { s.left.put(file, page) }
+    }
+    answer
+}
+
+fn State.write_seen(mut s: State, file: str, seen: str, next: str, ai: bool) -> Answer needs { std.sys.Fs } {
+    let from = s.acts.len()
+    let saved = files.replace_seen("${s.folder}/Tasks/${file}", seen, next, mut s.acts)
+    if ai { s.by_ai(from) }
+    match saved {
+        .Changed => { s.forget(file); .No { why: "Tasks/${file} changed. Inspect it and ask the person before another change." } }
+        .Unreadable => { s.forget(file); .Unavailable { why: "Could not read Tasks/${file}." } }
+        .Refused => .No { why: "Could not save Tasks/${file}." }
+        .Unknown => s.uncertain(file)
+        .Saved => s.confirm_words(file, next)
+    }
+}
+
+priv fn State.confirm_words(mut s: State, file: str, text: str) -> Answer needs { std.sys.Fs } {
+    let now = try { files.held("${s.folder}/Tasks/${file}")? } catch { std.sys.IoError { .. } => .None }
+    if !(now is .Some(words) && words == text) { return s.uncertain(file) }
+    s.forget(file)
+    s.take_one(file, now)
+    .Done { already: false }
+}
+
+priv fn State.uncertain(mut s: State, file: str) -> Answer {
+    s.forget(file)
+    s.stamps.retain(|x| x.name != file)
+    s.writes += 1
+    s.refresh()
+    .Unknown { why: "Could not confirm the save of Tasks/${file}. Check it and ask before trying again." }
+}

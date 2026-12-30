@@ -16,7 +16,7 @@ Use Blood 0.0.25 from the repository root with `WORKSPACE_LIVE` unset. Save comm
 | Check | How to repeat it |
 | --- | --- |
 | [Desk](../pkg/desk/desk.blood) | Use the first command below for simulated input and outline text. The [twelve scenes](../app/theme_tests.blood) switch colors directly. [Settings](../app/settings_choice_tests.blood) clicks each visible row, saves and reloads from a temporary folder. Include [interrupted reviews and failed saves](../app/interruption_tests.blood). |
-| Windows offscreen | The second command samples [Allow once](../app/native_palette_tests.blood) and checks [caret positions](../app/caret_tests.blood). The first command can include a test that returns early without the native flag. Count the ten printed Allow once measurements from the second command and inspect the caret results. |
+| Windows offscreen | The second command samples [Allow once](../app/native_palette_tests.blood) and checks [caret positions](../app/caret_tests.blood). Without the native flag such a test is counted as skipped. Count the ten printed Allow once measurements from the second command and inspect the caret results. |
 | Live window | Record physical input, monitor, Windows settings and outcome. Mark skipped or unseen cases **unchecked**. |
 
 Run in a fresh PowerShell session. The Windows checks use offscreen surfaces at 1× and 2×. Physical input and display scaling need a separate run.

@@ -1,0 +1,167 @@
+/// A person gives a line, sometimes with a page. No line number or chat entry
+/// until the work on the page has finished. Tests: giving_tests.blood, boxes_tests.blood.
+namespace workspace
+
+pub struct Assignment {
+    day: str
+    words: str
+    more: str = ""
+    key: str = ""
+    page: Option<tasks.Attachment> = .None
+    connection: u64 = 0
+    branch_epoch: Option<u64> = .None
+}
+
+fn State.give(mut s: State, move a: Assignment) {
+    if markdown.value_in(a.words) is .Some(_) || markdown.value_in(a.more) is .Some(_) {
+        s.note = "Not sent, for a password stands in it. ${s.unkept}"
+        return
+    }
+    if s.wait_for_chat() { return }
+    s.wants.push(.Assign(Assignment { connection: s.chat.talk.connection, branch_epoch: s.branch_epoch(), ..a }))
+}
+
+/// A click can wait behind a page save. Check both when it arrives and before reserving a line.
+priv fn State.wait_for_chat(mut s: State) -> bool {
+    if !s.chat.ready() || s.chat.talk.can_send() { return false }
+    s.note = "Not sent. Check the chat first."
+    true
+}
+
+fn State.assign(mut s: State, a: Assignment, move ready: Option<talk.Pictures> = .None) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if s.wait_for_chat() { return }
+    if s.chat.preparing_any() { s.note = chat.WAIT_FOR_PICTURES.clone(); return }
+    if s.chat.talk.connection != a.connection { s.note = "Not sent. The chat changed. Check it first."; return }
+    let parts: Vec<str> = [a.words.clone()]
+    if a.more != "" { parts.push(a.more.clone()) }
+    if a.page is .Some(page) {
+        let why = s.tasks.ready_for_ai(page)
+        if why != "" { s.note = "Not sent. ${why}"; return }
+        parts.push(tasks.page_line(page.file))
+    }
+    let body = std.text.join(parts, "\n")
+    let pictures = match move ready {
+        .Some(all) => all
+        .None => {
+            let paths = markdown.pictures_in("", body)
+            if paths.len() > 0 {
+                s.read_pictures(move paths, chat.Draft { words: a.words.clone() }, "", .Some(a.clone()))
+                return
+            }
+            talk.Pictures {}
+        }
+    }
+    let source = if s.chat.ready() && s.chat.talk.door is .Some(_) { s.chat.talk.origin() } else { talk.Source {} }
+    let id = opencode.new_id("msg")
+    let request = sent.Request {
+        day: a.day.clone(), words: a.words.clone(), id: id.clone(),
+        proof: proof_of(body, pictures.proof, a.page)
+    }
+    let prepared = s.sent.prepare(source, move request)
+    let r = match prepared {
+        .Err(why) => { s.note = "Not sent. ${why}"; return }
+        .Ok(.None) => return
+        .Ok(.Some(value)) => value.clone()
+    }
+    if s.chat.on_way(r.id) { return }
+    s.for_branch(r.id, r.id == id, a.branch_epoch)
+    s.name_lines()
+    s.chat.assigned(r.id, r.number, body, move pictures.files)
+    s.tell_changes()
+    if a.key != "" { s.tasks.gave(a.key) }
+}
+
+/// The first words alone do not identify the selection. Bind the complete prompt,
+/// picture contents and task revision. Never copy the selection to the lines file.
+priv fn proof_of(body: str, pictures: str, page: Option<tasks.Attachment>) -> str {
+    let source = ""
+    if page is .Some(p) && p.mark is .Some(mark) { source = std.enc.base64_str(mark, .Standard) }
+    let parts: Vec<str> = [body.clone(), source]
+    if pictures != "" { parts.push(pictures.clone()) }
+    let encoded = std.json.encode(parts)
+    let bytes: [u8] = encoded
+    std.enc.base64_str(std.crypto.sha256(bytes), .Standard)
+}
+
+/// Typed replies have a field to return to. A first assignment stays on its page.
+fn State.deliver(mut s: State, draft: chat.Draft, source: talk.Source, retry: str = "", move ready: Option<talk.Pictures> = .None) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    // The host may have confirmed this exact post since the click.
+    if retry != "" && !s.chat.retrying(retry, draft, source) {
+        if source != s.chat.talk.origin() || !s.chat.talk.said.any(|x| !x.echo && x.id == retry && x.who == talk.Who.Me) { s.note = "Check the earlier message in the chat. Nothing was sent again." }
+        return
+    }
+    let why = ""
+    if !s.chat.ready() || source != s.chat.talk.origin() { why = "The chat changed. Check it first." }
+    else if !s.chat.talk.can_send() { why = "Check the chat first." }
+    else if s.chat.preparing_any() { s.chat.take_back(draft, retry); s.note = chat.WAIT_FOR_PICTURES.clone(); return }
+    else if draft.line != 0 { why = s.sent.can_reply(source, draft.line, draft.about) }
+    if why == "" {
+        let pictures = match move ready {
+            .Some(all) => all
+            .None => {
+                let paths = markdown.pictures_in("", draft.whole())
+                if paths.len() > 0 { s.read_pictures(move paths, draft, retry, .None); return }
+                talk.Pictures {}
+            }
+        }
+        let id = if retry == "" { opencode.new_id("msg") } else { retry.clone() }
+        why = s.chat.submit(id, draft, move pictures)
+    }
+    if why != "" {
+        s.chat.take_back(draft, retry)
+        s.note = "Not sent. ${why}"
+        return
+    }
+    s.tell_changes()
+}
+
+/// On a receipt or after a restart, attach the reply before reading the
+/// answer. A refusal by the disk leaves the confirmed post in draft.json.
+fn State.read_replies(mut s: State) {
+    for p in s.chat.posted {
+        if p.stand == chat.Post.Filing { s.sent.replied(p.source, p.draft.line, p.draft.about, p.id, s.chat.talk.said) }
+    }
+}
+
+/// A crash after saving the line can leave the same ID in both files.
+fn State.saved_replies(mut s: State) {
+    let done: Vec<(str, talk.Source)> = []
+    for p in s.chat.posted {
+        if p.given || p.draft.line == 0 || p.id == "" { continue }
+        match s.sent.filing(p.source, p.draft.line, p.draft.about, p.id) {
+            .Wait => continue
+            .Missing => {
+                if p.stand != chat.Post.Filing { continue }
+                s.note = "The reply reached the chat. Its original line could not be found."
+            }
+            .Saved => {}
+        }
+        done.push((p.id.clone(), p.source.clone()))
+    }
+    for (id, source) in move done { s.chat.filed(id, source) }
+}
+
+/// The window closes in the moment of an Enter, and nothing is sent any more: the words go back to where they are kept (#719).
+fn State.hold_back(mut s: State) {
+    s.chat.cancel_sends()
+    s.withdraw_sends()
+    s.wants = []
+}
+
+/// Input, worker replies, then the save can all happen in one poll. A refused
+/// model choice applies to these words too. Other work keeps its order.
+fn State.withdraw_sends(mut s: State) {
+    s.branches.fresh = []
+    s.reading_pictures = .None
+    for want in move std.mem.replace(mut s.wants, []) {
+        if want is .Say { draft, retry, .. } { s.chat.take_back(draft, retry) }
+        else if !(want is .Assign(_)) { s.wants.push(move want) }
+    }
+}
+
+/// Look for the original user message, including older pages. Never send here.
+fn State.check_delivery(mut s: State, r: sent.Request) {
+    if !s.chat.talk.follows(s.sent.here.source.chat, s.sent.here.source.linux) { s.note = "Delivery unconfirmed. Return to the original chat first."; return }
+    s.chat.show(r.id)
+    s.note = "Delivery unconfirmed. Give the same line to retry. Dismissing it cannot stop work."
+}

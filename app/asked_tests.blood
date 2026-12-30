@@ -11,12 +11,46 @@ fn hands(d: desk.Desk<State, Msg>) -> str {
     "${d.s.address_here()} | ${id.bits} ${at.x} ${at.y} ${at.h} | chat ${d.s.chat.draft.page.caret} ${d.s.chat.draft.page.anchor} ${d.s.chat.draft.page.text} | wiki ${d.s.wiki.page.page.caret} ${d.s.wiki.page.top} | tasks ${d.s.tasks.at} ${d.s.tasks.top} ${d.s.tasks.opened} ${d.s.tasks.page.page.caret} ${d.s.tasks.draft} | today ${d.s.today.page.page.caret} | visits ${d.s.visits.len()}"
 }
 
+/// Assertions name the domain result. Formatting and exit codes are tested in pkg/ws.
+fn described(r: door.Reply) -> str { "${r.status} ${r.text}" }
+
+fn ask_window(number: u64, words: Vec<str>) -> Msg { .Asked(Asked { number, command: command(words) }) }
+
 /// Says one thing from outside, and gives everything that comes later its time. "" is no answer.
 fn outside(mut d: desk.Desk<State, Msg>, words: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
-    d.send(.Asked(Asked { number: 7, said: words.replace(" ", "\0") }))
+    d.send(ask_window(7, [w.clone() for w in words.split(" ")]))
     for _ in 0..12 { done(mut d); d.wait(300) }
     let all = std.mem.replace(mut d.s.answers, [])
-    std.text.join([if n == 7 { t.clone() } else { "for somebody else" } for (n, t) in all], " and ")
+    std.text.join([if n == 7 { described(t) } else { "for somebody else" } for (n, t) in all], " and ")
+}
+
+/// An inspection is an ordinary request. A missing version fails the following command.
+fn inspected(mut d: desk.Desk<State, Msg>, task: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    d.send(ask_window(7, ["tasks", "inspect", task.clone()]))
+    done(mut d)
+    let all = std.mem.replace(mut d.s.answers, [])
+    if all.len() == 1 && all[0].0 == 7 && all[0].1.status == .Read { all[0].1.version.clone() } else { "" }
+}
+
+test "the window needs an observed version, and a list cannot renew a spent one (#680)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "Today", [(FIRST, "# Parcel")])?
+        let before = hands(d)
+        assert outside(mut d, "tasks inspect Tasks/nothing.md").starts_with("Status.Absent")
+        assert outside(mut d, "tasks inspect Today/2026-12-24.md").starts_with("Status.Refused")
+        assert outside(mut d, "tasks delete ${FIRST}").starts_with("Status.Refused")
+        let old = inspected(mut d, FIRST)
+        assert door.valid_version(old)
+        let order = "tasks delete ${FIRST} ${old}"
+        assert outside(mut d, order).starts_with("Status.Done") && outside(mut d, order).starts_with("Status.Already")
+        let deleted = inspected(mut d, FIRST)
+        assert deleted != old && outside(mut d, "tasks undo ${FIRST} ${deleted}").starts_with("Status.Done")
+        assert outside(mut d, "tasks").contains(FIRST)
+        assert inspected(mut d, FIRST) != old && outside(mut d, order).starts_with("Status.Refused")
+        assert hands(d) == before && std.sys.Fs.read_text("${dir.path()}/${FIRST}")? == "# Parcel"
+    }
 }
 
 test "whatever is asked or changed from outside, the person goes on typing where they are (#528)" {
@@ -34,22 +68,24 @@ test "whatever is asked or changed from outside, the person goes on typing where
             d.type("Hel")
             let before = hands(d)
             for (said, answer) in [
-                ("tasks tick ${FIRST}", "0Done."), ("tasks tick ${FIRST}", "0It was so already."), ("tasks untick ${FIRST}", "0Done."),
-                ("tasks delete ${SECOND}", "0Done."), ("tasks tick ${SECOND}", "1This task is deleted: ${SECOND}"), ("tasks undo ${SECOND}", "0Done."),
+                ("tasks tick ${FIRST}", "Status.Done Done."), ("tasks tick ${FIRST}", "Status.Already It was so already."), ("tasks untick ${FIRST}", "Status.Done Done."),
+                ("tasks delete ${SECOND}", "Status.Done Done."), ("tasks tick ${SECOND}", "Status.Refused This task is deleted: ${SECOND}"), ("tasks undo ${SECOND}", "Status.Done Done."),
             ] {
-                std.test.assert_eq_str(said, outside(mut d, said), answer)
+                let version = inspected(mut d, if said.ends_with(FIRST) { FIRST } else { SECOND })
+                std.test.assert_eq_str(said, outside(mut d, "${said} ${version}"), answer)
                 std.test.assert_eq_str("the hands after ${said}", hands(d), before)
             }
             let told = outside(mut d, "tasks")
-            assert told.starts_with("03 open") && told.contains("- [Try the login](${FIRST})") && told.contains("[Call the bank](Today/")
-            assert outside(mut d, "help") == "0${HELP}"
-            for said in ["sing", "tasks sing ${FIRST}", "tasks tick", "show", ""] { std.test.assert_msg(outside(mut d, said).starts_with("1Not understood"), said) }
+            assert told.starts_with("Status.Read 3 open") && told.contains("- [Try the login](${FIRST})") && told.contains("[Call the bank](Today/")
+            assert outside(mut d, "help") == "Status.Read ${command_help()}"
+            for said in ["sing", "tasks sing ${FIRST}", "tasks tick", "show", ""] { std.test.assert_msg(outside(mut d, said).starts_with("Status.Refused Not understood"), said) }
             std.test.assert_eq_str("the hands after the questions", hands(d), before)
             d.type("lo")
             assert (if place == "chat" { d.s.chat.draft.page.text } else { d.s.tasks.draft }) == "Hello"
             // The page of the day is the same letter for letter, and a tick says who made it.
             assert std.sys.Fs.read_text(page)? == words
-            assert outside(mut d, "tasks tick ${FIRST}") == "0Done." && std.sys.Fs.read_text("${dir.path()}/${FIRST}")?.contains("done: yes (AI)")
+            let version = inspected(mut d, FIRST)
+            assert outside(mut d, "tasks tick ${FIRST} ${version}") == "Status.Done Done." && std.sys.Fs.read_text("${dir.path()}/${FIRST}")?.contains("done: yes (AI)")
         }
     }
 }
@@ -60,14 +96,56 @@ test "show answers what the person sees, also for a page that was written a mome
         defer std.test.TempDir.close_quiet(move dir)
         let d = on_day(dir.path(), "words", [(FIRST, "# Try the login")])?
         d.key(.F { n: 6 })
-        assert outside(mut d, "show ${FIRST}") == "0On the screen: Try the login" && d.s.middle() == Middle.Shown
+        assert outside(mut d, "show ${FIRST}") == "Status.Shown On the screen: Try the login" && d.s.middle() == Middle.Shown
         escape(mut d)
         std.sys.Fs.write("${dir.path()}/${SECOND}", std.bytes.of_str("# Just written"))?
-        assert outside(mut d, "show ${SECOND}") == "0On the screen: Just written" && d.s.middle() == Middle.Shown
+        assert outside(mut d, "show ${SECOND}") == "Status.Shown On the screen: Just written" && d.s.middle() == Middle.Shown
         escape(mut d)
         // What is not there is said once, and covers nothing.
         let none = outside(mut d, "show Tasks/none.md")
-        assert none.starts_with("1") && !none.contains(" and 1") && d.s.middle() == Middle.Page
+        assert none == "Status.Absent There is no page Tasks/none.md in this workspace." && d.s.middle() == Middle.Page
+    }
+}
+
+test "show says when the page has no such heading, and shows the page (#639)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "words", [(FIRST, "# Pack the boxes\n## Labels\nOne on each side.")])?
+        d.key(.F { n: 6 })
+        assert outside(mut d, "show ${FIRST}#Labels") == "Status.Shown On the screen: Pack the boxes" && d.s.middle() == Middle.Shown
+        escape(mut d)
+        d.send(ask_window(7, ["show", "${FIRST}#Stamps"]))
+        // As long as it is looked for there is no answer. The time for that is over.
+        for _ in 0..3 { done(mut d); d.wait(300) }
+        assert d.s.answers.len() == 0
+        d.s.shown[0].in.spot = .Some(Spot { page: FIRST.clone(), name: "Stamps", by: 1 })
+        for _ in 0..3 { done(mut d); d.wait(300) }
+        assert d.s.answers.len() == 1 && d.s.middle() == Middle.Shown
+        std.test.assert_eq_str("said", described(d.s.answers[0].1), "Status.Missing The page is on the screen: Pack the boxes. But: ${missing("Stamps")}")
+    }
+}
+
+test "the open tasks are told together with a day that could not be read (#639)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_day(dir.path(), "- [ ] Call the bank", [])?
+        assert !outside(mut d, "tasks").contains("could not be read")
+        d.s.today.unread.trouble = "The days before could not be read: Today/2024-10-02.md"
+        for due in [false, true] { d.s.answer_asked(7, .List { due }) }
+        assert d.s.answers.len() == 2 && d.s.answers.all(|a| a.1.status == .Partial && a.1.text.starts_with("The days before could not be read: Today/2024-10-02.md\n"))
+        // Pages with bytes that are no text are left out, and that is said as well (#646).
+        d.s.today.unread = look.Notice { note: "This page is not plain text and is left out: 2024-10-02.md" }
+        // The very first answer after the damage says it, once, and the first one after the repair does not.
+        std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
+        std.sys.Fs.write("${dir.path()}/Tasks/b.md", [0x23u8, 0x20u8, 0xFFu8])?
+        let day = "This page is not plain text and is left out: 2024-10-02.md\n"
+        for due in [false, true] { d.s.answer_asked(8, .List { due }) }
+        for ix in 2u64..4 { assert d.s.answers[ix].1.status == .Partial && d.s.answers[ix].1.text.starts_with("${day}This task is not plain text and is left out: b.md\n") && d.s.answers[ix].1.text.split("b.md").len() == 2 }
+        std.sys.Fs.write("${dir.path()}/Tasks/b.md", std.bytes.of_str("# Water the plants\n"))?
+        d.s.answer_asked(9, .List { due: false })
+        assert d.s.answers[4].1.text.starts_with(day) && d.s.answers[4].1.text.split("left out").len() == 2 && d.s.answers[4].1.text.contains("[Water the plants](Tasks/b.md)")
     }
 }
 
@@ -79,17 +157,9 @@ test "show does not take the page from somebody who writes on it" {
         d.give(.Focus { id: d.s.today.page_id() })
         d.type("a")
         looked(mut d)
-        assert outside(mut d, "show ${FIRST}").starts_with("1Not on the screen yet") && d.s.middle() == Middle.Page
+        assert outside(mut d, "show ${FIRST}").starts_with("Status.Offered Not on the screen yet") && d.s.middle() == Middle.Page
         // One that leads nowhere takes nothing away from the one that waits.
-        assert outside(mut d, "show Tasks/nowhere.md").starts_with("1There is no") && d.s.offered == FIRST
-    }
-}
-
-test "an answer that is too long says that it is not all, and breaks no letter" {
-    assert cut("0short") == "0short"
-    for before in ["0", "0a", "0ab"] {
-        let text = cut("${before}${std.text.repeat("日", 30_000)}")
-        assert text.len <= door.ROOM && text.len > door.ROOM - 4 && text.ends_with("日\nThis is not all: the rest did not fit.")
+        assert outside(mut d, "show Tasks/nowhere.md").starts_with("Status.Absent There is no") && offer_of(d) == FIRST
     }
 }
 
@@ -103,7 +173,7 @@ test "a call that comes while the button on Search is down does not finish what 
     let row = d.at(root_id().child("places").child("search"))
     d.give(.Down { x: row.x + 20.0, y: row.y + 10.0 })
     looked(mut d, true)
-    d.send(.Asked(Asked { number: 7, said: "tasks" }))
+    d.send(ask_window(7, ["tasks"]))
     // A server of a page tells its last lines twice a second.
     d.send(.Script(.Says { key: "Wiki/a.ts start", lines: ["up"] }))
     d.give(.Up { x: row.x + 20.0, y: row.y + 10.0 })
@@ -113,66 +183,123 @@ test "a call that comes while the button on Search is down does not finish what 
     assert d.s.today.page.page.text.ends_with("\n@friday")
 }
 
+/// The disk has this task as the window knows it.
+priv fn orders_read(d: desk.Desk<State, Msg>) -> Outcome { .Page(Paper { page: to_there("Tasks/orders.md"), text: .Some(d.s.tasks.tasks[0].known.clone()) }) }
+
 /// Two calls, and only time goes by between them. What each hears, by its number.
-priv fn heard_after(mut d: desk.Desk<State, Msg>, ms: u64) -> str {
-    for _ in 0..ms / 100 { d.wait(100) }
-    let all = std.mem.replace(mut d.s.answers, [])
-    std.text.join(["${n} ${t}" for (n, t) in all], " | ")
-}
-
-priv const GONE: str = "1Not on the screen any more: the person went back, or something else was shown since."
-
 test "an older call that still looks for its page covers nothing that came after it" {
     // The person writes, so the newer one is offered, and the offer stays.
     let d = in_the_middle("@friday")
     looked(mut d)
-    d.send(.Asked(Asked { number: 7, said: "show\0Tasks/none.md" }))
-    d.send(.Asked(Asked { number: 8, said: "show\0Tasks/orders.md" }))
-    std.test.assert_eq_str("offered", heard_after(mut d, 300), "8 1Not on the screen yet. A line above the page offers it, so that nobody loses what they are typing. | 7 ${GONE}")
-    assert d.s.offered == "Tasks/orders.md"
+    d.send(ask_window(7, ["show", "Tasks/none.md"]))
+    let old = d.s.calls
+    d.send(ask_window(8, ["show", "Tasks/orders.md"]))
+    looked_for(mut d, orders_read(d))
+    std.test.assert_eq_str("offered", hears(mut d, 300), "7 Status.Refused ${REPLACED} | 8 Status.Offered ${OFFERED}")
+    d.send(.Reached { id: old, to: missed("There is none.", true) })
+    std.test.assert_eq_str("once", hears(mut d, 300), "")
+    assert offer_of(d) == "Tasks/orders.md"
     // Nobody writes there, so the newer one stands on the screen and stays when the page of the older one appears.
     let d = in_the_middle("chat")
     looked(mut d)
-    d.send(.Asked(Asked { number: 7, said: "show\0Tasks/late.md" }))
-    d.send(.Asked(Asked { number: 8, said: "show\0Tasks/orders.md" }))
-    d.s.tasks.tasks.push(tasks.Task.of("late.md", "# Late"))
-    std.test.assert_eq_str("shown", heard_after(mut d, 500), "7 ${GONE} | 8 0On the screen: Parcel 1")
-    assert d.s.shown[0].address == "Tasks/orders.md"
+    d.send(ask_window(7, ["show", "Tasks/late.md"]))
+    let old = d.s.calls
+    d.send(ask_window(8, ["show", "Tasks/orders.md"]))
+    looked_for(mut d, orders_read(d))
+    d.send(.Reached { id: old, to: .Page(Paper { page: to_there("Tasks/late.md"), text: .Some("# Late") }) })
+    std.test.assert_eq_str("shown", hears(mut d, 500), "7 Status.Refused ${REPLACED} | 8 Status.Shown On the screen: Parcel 1")
+    assert d.s.shown[0].address.text() == "Tasks/orders.md"
     // Whoever goes back before it was read is not shown it again.
-    d.send(.Asked(Asked { number: 9, said: "show\0Tasks/orders.md" }))
+    d.send(ask_window(9, ["show", "Tasks/orders.md"]))
+    looked_for(mut d, orders_read(d))
     escape(mut d)
-    std.test.assert_eq_str("back", heard_after(mut d, 500), "9 ${GONE}")
+    std.test.assert_eq_str("back", hears(mut d, 500), "9 Status.Refused Not on the screen any more: the person went on.")
     assert d.s.shown.len() == 0
 }
 
-priv fn of_git(wrong: str) -> Msg { .Changes(.Git(.Files { sha: "abcdef123456", commits: [], files: [], musts: [], blind: "", wrong: wrong.clone() })) }
+/// Waits for the answer to a question from outside, with the work behind the window done in between.
+priv fn answer_with(mut d: desk.Desk<State, Msg>, around: Around, said: str) -> str needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell } {
+    d.s.answers = []
+    d.send(ask_window(5, [w.clone() for w in said.split(" ")]))
+    for _ in 0..40 { settle(mut d, around); if d.s.answers.len() > 0 { return described(d.s.answers[0].1) }; d.wait(300) }
+    "no answer"
+}
 
-test "a change is on the screen when git has it, and one that is not there covers nothing" {
-    let d = review_window()
-    d.send(.Go(.Today))
-    d.key(.F { n: 6 })
-    looked(mut d)
-    d.send(.Asked(Asked { number: 1, said: "show\0Changes/shop/abcdef123456" }))
-    std.test.assert_eq_str("git was not heard yet", heard_after(mut d, 1_000), "")
-    assert d.s.middle() == Middle.Shown
-    d.send(of_git(""))
-    assert heard_after(mut d, 300).starts_with("1 0On the screen: ")
-    escape(mut d)
-    d.send(.Asked(Asked { number: 2, said: "show\0Changes/shop/abcdef123456" }))
-    d.wait(300)
-    d.send(of_git("This project has no commit abcdef123456"))
-    std.test.assert_eq_str("git has it not", heard_after(mut d, 300), "2 1shop: This project has no commit abcdef123456")
-    assert d.s.middle() == Middle.Page
-    d.send(.Asked(Asked { number: 3, said: "show\0Changes/nowhere/abcdef123456" }))
-    std.test.assert_eq_str("no such project", heard_after(mut d, 500), "3 1There is no such change in your projects.")
-    assert d.s.middle() == Middle.Page
-    // Git hangs.
-    d.send(.Asked(Asked { number: 4, said: "show\0Changes/shop/abcdef123456" }))
-    std.test.assert_eq_str("nobody knows", heard_after(mut d, 21_000), "4 3On the screen, but git has not answered yet whether it exists: Changes/shop/abcdef123456")
+test "a change and a place are shown whatever was open before: nothing, Settings, the Map or Changes (#654)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let own = trial.at(dir.path(), around.env)?
+        own.start("work/shop")?
+        let sha = own.commit("work/shop", "Keep the user", "a.txt", "Ben")?
+        own.start("work/api")?
+        let _ = own.commit("work/api", "Send the user", "b.txt", "Ana")?
+        let folder = "${dir.path()}/Workspace"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("${folder}/settings.json", std.bytes.of_str("{ \"projects\": [\"${dir.path().replace("\\", "/")}/work\"] }"))?
+        for (name, before) in [("nothing", Place.Today), ("Settings", Place.Settings), ("the Map", Place.Map), ("Changes", Place.Changes)] { for (address, place) in [("Changes/shop/${sha}", Place.Changes), ("Map/shop/a.txt", Place.Map)] {
+            // Each in a window of its own: the first one must not have looked for the second.
+            let d: desk.Desk<State, Msg> = desk.of(State.of(folder, std.time.civil_from_days(20_000)))
+            d.s.wants.push(.Look)
+            settle(mut d, around)
+            if before == Place.Today { assert d.s.changes.facts.found.len() == 0 } else {
+                d.send(.Go(before))
+                settle(mut d, around)
+                d.send(.Go(.Today))
+                settle(mut d, around)
+            }
+            let marks = std.sys.Fs.read_text("${folder}/settings.json")?
+            std.test.assert_eq_str("after ${name}", answer_with(mut d, around, "show ${address}"), "Status.Shown On the screen: ${address}")
+            assert d.s.shown.len() == 1 && d.s.shown[0].in.place == place && d.s.place == Place.Today
+            // From there the person goes on to everything else: all projects are there, and nothing says that it still reads (#670).
+            if place == Place.Changes { d.send(.Shown([.Changes(.Back)])) }
+            settle(mut d, around)
+            let visit = d.s.shown[0].in
+            let count = if place == Place.Changes { visit.changes.facts.trees.len() } else { visit.map.grounds.len() }
+            std.test.assert_msg(count == 2 && !visit.changes.busy(), "after ${name}: ${count} in ${address}")
+            std.test.assert_eq_str("nothing counts as seen", std.sys.Fs.read_text("${folder}/settings.json")?, marks)
+        } }
+    }
+}
+
+test "a commit with one wrong digit is not shown as another one, and a line or a day that cannot be shown is said (#658)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let own = trial.at(dir.path(), around.env)?
+        own.start("work/shop")?
+        let sha = own.commit("work/shop", "Keep the user", "a.txt", "Ben")?
+        let folder = "${dir.path()}/Workspace"
+        std.sys.Fs.make_dir_all("${folder}/Today")?
+        std.sys.Fs.write("${folder}/Today/2024-10-05.md", [0xFFu8, 0xFEu8, 0u8])?
+        std.sys.Fs.write("${folder}/settings.json", std.bytes.of_str("{ \"projects\": [\"${dir.path().replace("\\", "/")}/work\"] }"))?
+        let d: desk.Desk<State, Msg> = desk.of(State.of(folder, std.time.civil_from_days(20_000)))
+        d.s.wants.push(.Look)
+        settle(mut d, around)
+        let wrong = "${sha[0..sha.len - 1]}${if sha.ends_with("0") { "1" } else { "0" }}"
+        let said = answer_with(mut d, around, "show Changes/shop/${wrong}")
+        std.test.assert_eq_str("the wrong one", said, "Status.Absent There is no commit ${wrong} in shop.")
+        assert d.s.shown.len() == 0
+        std.test.assert_eq_str("the right one", answer_with(mut d, around, "show Changes/shop/${sha}"), "Status.Shown On the screen: Changes/shop/${sha}")
+        for place in ["Changes/shop/${sha}", "Map/shop/a.txt"] {
+            std.test.assert_eq_str("a line", answer_with(mut d, around, "show ${place}#L99"), "Status.Missing The page is on the screen: ${place}#L99. But: A change and a file are shown as a whole, without \"#L99\".")
+        }
+        // The project is there, the file is not (#670).
+        std.test.assert_eq_str("no such file", answer_with(mut d, around, "show Map/shop/src/nowhere.txt"), "Status.Absent There is no shop/src/nowhere.txt on the map.")
+        // What the call before it showed stays as it is.
+        assert d.s.shown.len() == 1 && d.s.shown[0].address.text() == "Map/shop/a.txt#L99"
+        let day = answer_with(mut d, around, "show Today/2024-10-05.md")
+        std.test.assert_eq_str("could not read the day", day, "Status.Unavailable Could not read Today/2024-10-05.md.")
+        assert d.s.middle() == Middle.Page
+        let empty = answer_with(mut d, around, "show Today/2024-10-07.md")
+        std.test.assert_msg(empty.starts_with("Status.Shown "), empty)
+    }
 }
 
 test "who asks a place in the code is told from outside, with real projects, and nothing on the screen moves" {
-    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
@@ -191,19 +318,102 @@ test "who asks a place in the code is told from outside, with real projects, and
         settle(mut d, around)
         d.type("Hel")
         let before = hands(d)
-        d.send(.Asked(Asked { number: 7, said: "about\0Map/api/Users.java" }))
+        d.send(ask_window(7, ["about", "Map/api/Users.java"]))
         settle(mut d, around)
         assert d.s.answers.len() == 1 && d.s.answers[0].0 == 7
-        let text = d.s.answers[0].1.clone()
+        assert d.s.answers[0].1.status == .Read
+        let text = d.s.answers[0].1.text.clone()
         // All five of them, and no link that only the small window follows.
-        for w in ["0**Users.java**", "**Asked by**"] { std.test.assert_eq_str("it says ${w}", if text.contains(w) { w } else { text }, w) }
+        for w in ["**Users.java**", "**Asked by**"] { std.test.assert_eq_str("it says ${w}", if text.contains(w) { w } else { text }, w) }
         for w in ["own:", " more", "Nobody"] { std.test.assert_eq_str("it does not say ${w}", if text.contains(w) { text } else { "" }, "") }
         for n in 0..5 { assert text.contains("[l${n}.ts](Map/shop/src/login/l${n}.ts)") }
         d.s.answers = []
-        d.send(.Asked(Asked { number: 8, said: "about\0Map/nowhere/x" }))
+        d.send(ask_window(8, ["about", "Map/nowhere/x"]))
         settle(mut d, around)
-        assert d.s.answers.len() == 1 && d.s.answers[0].1.starts_with("1")
+        assert d.s.answers.len() == 1 && d.s.answers[0].1.status == .Unavailable
         std.test.assert_eq_str("the hands", hands(d), before)
         assert d.s.card.open is .None && d.s.aside.open is .None
+    }
+}
+
+test "a change and a file that came a moment ago are shown, whatever was read before (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let heard: Vec<str> = []
+        for (name, before) in [("Settings", Place.Settings), ("the Map", Place.Map), ("Changes", Place.Changes)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+            let own = trial.at(dir.path(), around.env)?
+            own.start("work/shop")?
+            let _ = own.commit("work/shop", "Keep the user", "a.txt", "Ben")?
+            let folder = "${dir.path()}/Workspace"
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.Fs.write("${folder}/settings.json", std.bytes.of_str("{ \"projects\": [\"${dir.path().replace("\\", "/")}/work\"] }"))?
+            let d: desk.Desk<State, Msg> = desk.of(State.of(folder, std.time.civil_from_days(20_000)))
+            d.s.wants.push(.Look)
+            settle(mut d, around)
+            d.send(.Go(before))
+            settle(mut d, around)
+            d.send(.Go(.Today))
+            settle(mut d, around)
+            // While nobody looks a file and its commit come into the project that is known, and then a second project.
+            for (project, place) in [("shop", "Changes"), ("shop", "Map"), ("api", "Changes"), ("web", "Map")] {
+                if project != "shop" { own.start("work/${project}")? }
+                let sha = own.commit("work/${project}", "Ask for users", "${place}.txt", "Ana")?
+                let address = if place == "Map" { "Map/${project}/${place}.txt" } else { "Changes/${project}/${sha}" }
+                let said = answer_with(mut d, around, "show ${address}")
+                if place == "Map" && !(d.s.shown.len() == 1 && d.s.shown[0].in.map.file is .Some(f) && f.path == "Map.txt") { heard.push("another file, ${name}") }
+                if said != "Status.Shown On the screen: ${address}" { heard.push("${address}, ${name}: ${said[0..std.num.min(said.len, 60)]}") }
+                d.key(.Escape)
+                settle(mut d, around)
+            }
+        }
+        std.test.assert_eq_str("each is shown", std.text.join(heard, "|"), "")
+    }
+}
+
+test "a commit of a merged branch opens as the change that landed, and nobody says no while a project cannot be read (#670)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let own = trial.at(dir.path(), around.env)?
+        own.start("work/shop")?
+        // Older ones are not in the picture.
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let _ = own.commit("work/shop", "Keep the user", "a.txt", "Ben", now - 300)?
+        let folder = "${dir.path()}/Workspace"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("${folder}/settings.json", std.bytes.of_str("{ \"projects\": [\"${own.folder}/work\", \"${own.folder}/old\"] }"))?
+        std.sys.Fs.make_dir_all("${own.folder}/old")?
+        let d: desk.Desk<State, Msg> = desk.of(State.of(folder, std.time.civil_from_days(20_000)))
+        d.s.wants.push(.Look)
+        settle(mut d, around)
+        d.send(.Go(.Changes))
+        settle(mut d, around)
+        d.send(.Go(.Today))
+        settle(mut d, around)
+        // The person's page has the picture of before the merge.
+        let _ = own.run("work/shop", ["switch", "-q", "-c", "round-prices"])
+        let side = own.commit("work/shop", "Round prices", "b.txt", "Ana", now - 200)?
+        let _ = own.run("work/shop", ["switch", "-q", "main"])
+        let _ = own.run("work/shop", ["merge", "-q", "--no-ff", "-m", "Merge branch 'round-prices'", "round-prices"], "Ana", now - 100)
+        let merge = own.run("work/shop", ["rev-parse", "HEAD"])
+        for sha in [side.clone(), merge.clone()] {
+            std.test.assert_eq_str("shown", answer_with(mut d, around, "show Changes/shop/${sha}"), "Status.Shown On the screen: Changes/shop/${sha}")
+            let c = d.s.shown[0].in.changes
+            std.test.assert_eq_str("its change", std.text.join(["${p.entry.sha} ${p.files.len()}" for p in c.open.parts], " "), "${merge} 1")
+            // The page of the person is as it was: what is new waits there until it is looked at.
+            assert !d.s.changes.facts.trees.any(|t| t.boxes.any(|b| b.entry.sha == merge))
+            d.key(.Escape)
+            settle(mut d, around)
+        }
+        // A second one with this name, whose files a cut of the power has emptied.
+        own.start("old/shop")?
+        own.write("old/shop/.git/HEAD", "")?
+        let said = answer_with(mut d, around, "show Changes/shop/0123456789ab")
+        std.test.assert_msg(said.starts_with("Status.Unavailable Nobody can say whether it is there. ") && said.ends_with("/old/shop: Its git repository is damaged"), said)
+        assert d.s.shown.len() == 0
+        assert answer_with(mut d, around, "show Changes/shop/${merge}").starts_with("Status.Shown ")
     }
 }

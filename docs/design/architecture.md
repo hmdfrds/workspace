@@ -15,18 +15,95 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 | **show** | brings an address on the screen, with a way back | mark something as seen or done |
 | **change** | does something, and says whether it is so now | say "done" when it is not so, show a page, take the keys |
 
-- **A change names its thing and how it shall be afterwards**: `Tick Tasks/20261224-163012.md`, never "turn the third one round". So whoever says it twice undoes nothing.
-- **The disk comes first.** What did not get into the file is not so on the screen either, and nothing waits to be saved. The answer is the one of the disk. Whoever got no answer says the same again and hears "already".
+- **A change names its target, its condition and the desired result.** Creation needs a free name or a checked line of Today. For an existing task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
+- **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
+- **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
+- **Giving a task is a request.** Tasks verifies the selected page after saving. Sent keeps the line and message ID before Chat queues it. Only OpenCode can confirm receipt. See [the handoff](tasks.md#7-what-the-ai-is-told).
+- **Delivery and work are separate.** Sent keeps [a first request](../../pkg/sent/delivery.blood) in `conversations.json` until the host reports its user ID. [The receipt](../../pkg/talk/receipts.blood) identifies the chat and store. An older history page must also answer the current connection. A local echo cannot confirm anything. A missing message proves nothing. Only the person can retry, with the saved ID and the same inputs. No copy of the selection goes into the file.
+- **One snapshot per send.** [The window](../../app/attachments.blood) waits for the named pastes and keeps a single send in progress. A worker [captures](../../pkg/opencode/pictures.blood) the files in order. Chat or Sent saves a fingerprint with the request before OpenCode receives those same bytes. Neither recovery file holds the bytes. The reading ticket stays in memory. A cancelled or late read has no message to send (#768).
+- **One saved owner for each post.** [Chat](../../pkg/chat/kept.blood) saves typed messages before they go out. A receipt for a reply moves it to `Filing`. [Sent](../../pkg/sent/replies.blood) saves that ID on the original line. Chat retires the post after that save. If the line is missing in the fully read conversation, Workspace reports it and leaves the reply in the chat. A restart can see both copies and finishes the same steps without sending. No rollback of a line depends on memory (#763).
+- **One reader per connected chat.** A [conversation](../../pkg/sent/conversation.blood) holds the lines, the requests still waiting for a receipt, the last finished message and any disputed commits. Its key is the OpenCode store and chat ID together. The folder owns the next number. A switch replaces the reader. A result from an earlier reader cannot finish the new reader's work, even after a switch back. See the [window tests](../../app/line_owner_tests.blood) and [worker tests](../../pkg/sent/conversation_tests.blood).
 - **The history says who asked**: what the AI had done through the program is by the AI.
 - No web server, no program in the background.
+
+## An address
+
+An address is a text only where somebody reads it: on a page, in the chat, in a command of `ws.exe`. Everywhere else it is a value, with the names as the disk has them
+(`pkg/addresses`, #728).
+
+```mermaid
+flowchart LR
+  T["Map/C%23/src/a%20b.cs"] -->|read| V["Code: C#/src/a b.cs"] -->|text| T
+  V --> F["one match in State.follow opens it"]
+```
+
+- **Read once and written once.** What the program writes leads back to the same thing, whatever it is called: a test does it with every sign that a name can have.
+- **Everything that can be opened is one word of `Address`**: a page, a file, a change, a place in the code, a place on this page, the web, a button for the AI, a button of a
+  script, a path outside, nowhere. `State.follow` names each of them, so the compiler asks there about a new one.
+- **Whatever an AI or a person writes is read**: with `%20` or with a space, with `<>` around it, a real path of the disk. A `%` that begins no sign stays one.
+- **Nothing outside of the workspace is opened by it.** `..`, `\`, `:` and their `%` forms are looked at after they were read.
+- VS Code does the same, for the same reason ([vscode-uri](https://github.com/microsoft/vscode-uri#readme), read on 30 December 2026).
+- Refused: more care at each of the seven places that took addresses apart. A test refuses a second one (`app/borders_tests.blood`).
 
 ## Show, and back
 
 - **What the AI shows covers the page and does not touch it.** It is a second window with the same pages (`app/shown.blood`): it saves nothing, marks
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
-- **It never takes the keys.** When somebody has them on the page, a line above it asks first: "The AI wants to show you ...", with the title.
-- Looking around in it and following a link stay in it. "Open", or the first letter written there, goes to that page as a link does.
-- An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it.
+- **It never takes the keys.** If somebody is writing on the page, or Search, a quick note or a small window has the keys, Workspace offers the address. The person can open it in their own time.
+- **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
+- **It is complete.** What a page needs to be seen as it is (pictures, boards, proofs, git), each of the two windows asks and holds itself, through one function (`State.ask_workers`, `app/work.blood`). What is no page is there only once: the chat, the
+  lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
+- **Open goes where the person is reading** (#791). Following a link can lead to another file or commit. [Open and quick notes ask the page for one address](../../app/pages.blood). It can name a page, a Map box or file, or a single commit with all its known digits. A heading stays with its own document.
+  - If there is no single address, Open keeps the visit and says why. This includes a comparison or two projects with the same name. A note then has no link.
+  - The [destination](../../pkg/addresses/addresses.blood) also remembers the Git store. A name that now leads to another project cannot replace the one on screen. Only the address is written into a note.
+  - During a lookup the visit stays on screen. Back or another choice ends that lookup. An independent click on the original page can still finish.
+  - A first edit can reach the ordinary page only after it opens. The [tests](../../app/open_visit_tests.blood) also cover a second click before Git answers.
+- **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
+  has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> Looking: ws show Changes/shop/1a2b3c4
+    Looking --> Arriving: it is there, the page is covered
+    Looking --> [*]: Absent, there is no such page, commit or file
+    Looking --> [*]: Offered, the person has the keys
+    Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
+    Arriving --> Drawing: the area has answered
+    Arriving --> [*]: Refused, the person went on
+    Arriving --> [*]: Unavailable, the time is up
+    Drawing --> Drawing: the host has not accepted the frame yet
+    Drawing --> Arriving: a fresh read began, the same time limit holds
+    Drawing --> [*]: Shown, the start of the target is in view
+    Drawing --> [*]: Missing, the page is in view without the requested part
+    Drawing --> [*]: Unavailable, the read failed or the target cannot be seen
+    Drawing --> [*]: Refused, the person went on
+```
+
+- A page names a control and its pane (`State.landmark` in `app/pages.blood`). For a heading the editor names the row by its byte in the text, so wrapping can change. For a day it also names the date. Changes points to the title of the open change. Map points to the file after its lines arrive, or supplies a rectangle inside the map. The reader distinguishes notes (an empty file, different line endings) from failures (binary, too large or missing).
+- The window checks the start against the pane, the room below Back and the size of the window (`app/visible.blood`, `pkg/look/target.blood`). The window waits while Blood has a frame to submit. The reply concerns that one layout. It promises neither the whole document nor that somebody looked at it. Another program can cover Workspace.
+- "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
+- A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
+- A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
+- Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
+- What is shown has two workers of its own, so a project that hangs on the page of the person holds up no call.
+- **The page of the person reads for both.** What is shown has a copy of all that Changes knows. That is one value (`pkg/changes/facts.blood`), so nobody can forget a part of it: a list of fields once left out who asked for a change (#701). When somebody goes on from there to the list of changes or to the map, the page below asks git, and the copy
+  takes over each answer (`pkg/changes/guest.blood`). So nothing is read twice, "Reading" stands there only while somebody reads, and nothing counts as seen by that. The copy asks only
+  for what it alone wants: an opened change, a comparison, the files of its map.
+- **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
+  somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
+  shown would change the map below.
+- **Reading a preview keeps Back** (#802). A code card or a footnote stays with [the visit](../../app/shown.blood) that opened it. Escape closes the whole file, the preview and the visit in that order. Back returns to the original field and selection, including when a new visit replaced a file or a find bar. The chat can keep the keys throughout.
+  - [The preview](../../pkg/aside/aside.blood) knows where it came from. Only the ordinary page can offer edits or checks. Ask on a card puts a link after the draft in the actual chat, even if some words were selected. It sends nothing.
+  - [The worker](../../app/behind.blood) returns each proof, card and follow-up to the page or visit that asked. Its local number still has to match. A new visit can start counting at one. [Tests](../../app/visit_preview_tests.blood) reuse the same numbers.
+- **Each map gets its own replies** (#789). The window puts the page or a visit number on the job. A reply or timer for a visit goes only to that visit (`Receiver.wrap`, `Within`). Back ends it. Open asks again on the page.
+  A commit's files are shared when the page asked for them. The visit already copied the record of that question. Each map traces its own missing notes. A move found by a visit changes only the copy on screen. The two maps still take turns under one limit for the project.
+- **An image belongs to one read** (#800). [The window](../../app/pictures.blood) gives a worker the receiver, the album for the page or for cards, and the [album’s read number](../../pkg/editor/album.blood). The worker returns all three. The window checks them just before making an image. Leaving and asking for the same file again starts a new read.
+  - A retry keeps the error visible. A second look while it runs starts no other retry. Boards are drawn separately. Saving a paste still reports success or failure after the page has gone. A new read of that name waits for the paste. Other files go ahead. On close only the paste has to finish. [Tests](../../app/picture_read_tests.blood) return two real images in both orders.
+- **Each visit has one identity** (#795). The window gives a visit its number before it follows the first link. The controls, Map reads, link lookups and timers use that number.
+  The page below and a second visit can both be waiting for their own first click. The result and its timeout go only to the view that asked. Back ends the visit. An outside call still gets one answer when a newer one replaces it.
+- **A click asks the same question** (`app/clicked.blood`). What the window knows opens at once. Anything else is looked for first, by git or on the disk, and the page stays until it is found; after half a second a line
+  says "Looking for ..." with "Stop". Another click, "Stop" or going to another place ends it, and so do 20 s. A call from outside and a click do not end each other.
+- An address that leads nowhere covers nothing, and whoever asked hears why. One with a heading goes to it; when the page has no such heading, the page is shown and the answer says so.
 - It is a copy of that moment. When the page was changed since, a click or a letter that would change it only opens it as it is now, and a line says so.
 
 Refused: *going to the page and back again.* Leaving a page finishes what is written on it (a half typed `@friday` becomes a date, a password is
@@ -34,50 +111,294 @@ sealed) and marks changes as seen, and each page would have to put all of that b
 
 ## The door
 
-`ws.exe` stands beside the program. It hands its words to the open window and prints the answer, from cmd, PowerShell and a Linux in Windows (WSL):
+`ws.exe` stands beside the program. It sends one request to the open window. A terminal gets the answer in words. Lead gets the outcome and the words separately.
 
 ```mermaid
 sequenceDiagram
     participant T as ws.exe (terminal, AI)
     participant W as the open window
     participant D as the files
-    T->>W: tasks tick Tasks/20261224-163012.md
-    Note over W: looks at the door once per turn, every 16 ms
-    W->>D: between two pictures
-    D-->>W: written
-    W-->>T: 0 Done.
+    T->>W: tasks inspect Tasks/20261224-163012.md
+    W->>D: Read this task and its deleted copy
+    W-->>T: Open, with a version
+    T->>W: tasks tick Tasks/20261224-163012.md VERSION
+    Note over W: looks at the door at each turn, ten times a second at rest
+    W->>D: Recheck version and save between two pictures
+    D-->>W: Read back the result
+    W-->>T: Done, with a short explanation
 ```
 
 | Word | Answer |
 |---|---|
-| `ws tasks`, `ws tasks due` | the open tasks, each with its address |
-| `ws tasks tick ADDRESS`, `untick`, `delete`, `undo` | "Done.", "It was so already.", or why not |
+| `ws tasks`, `ws tasks due` | the open tasks, each with its address. A missing file or day makes the answer partial |
+| `ws tasks from Today/2026-12-24.md "Order two trays"` | Add one [linked task](tasks.md#7-what-the-ai-is-told), give its existing address or explain why it could not be added |
+| `ws tasks inspect ADDRESS` | State, short title and a version. A deleted task keeps its original address. |
+| `ws tasks tick ADDRESS VERSION`, `untick`, `delete`, `undo` | The requested result, a refusal with its reason or an uncertain outcome. A list gives no permission to change a task. |
+| `ws tasks create ADDRESS TEXT` | Create one task under a free timestamp name. |
+| `ws tasks edit ADDRESS VERSION BEFORE TEXT` | Replace one exact passage in the body. Use an empty replacement to remove it. |
+| `ws tasks append ADDRESS VERSION TEXT` | Add text as given, including line breaks. |
+| `ws tasks join ADDRESS VERSION SOURCE SOURCE_VERSION` | Copy the source body into this task. Keep both pages. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
-| `ws show ADDRESS` | "On the screen: ...", or why not. A page that was written a moment ago is looked for again for two seconds, and git gets twenty to say whether a change or a place is there |
-| `ws help` | the words. They stand in the window (`app/asked.blood`), so `ws.exe` is never too old for it |
+| `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. An AI inside a Linux gets the paths of that Linux (#734) |
+| `ws wiki check` | which pages of the wiki say something that the code no longer has, on which only the code has moved on, and what could not be looked at ([wiki.md](wiki.md), section 6) |
+| `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
+| `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
+| `ws help` | the commands of this build, from `app/commands.blood` |
 
-It ends with 0: so it is. 1: refused. 2: no window is open, or too many ask at once, and nothing was said. 3: it was said and no answer came within 30 seconds, so nobody knows.
+One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
+Only the Show handler gets the controls of the screen. A live block in a page can ask about open tasks or a place on the map. It has no way to send a change through that reader.
+
+| Exit | Outcome | What it means |
+|---|---|---|
+| 0 | `Read`, `Shown`, `Done`, `Already` | An answer, a target shown, a change made, or a state already true |
+| 1 | `Partial` | Use the facts supplied. A missing source or a short answer can hide tasks, changes or callers. |
+| 1 | `Offered`, `Missing` | The person may choose to go there, or the page opened without the requested part |
+| 1 | `Refused`, `Absent`, `Unavailable` | The request was declined, a complete lookup found nothing, or the program could not check |
+| 2 | `Unavailable`, `Refused` | Nothing was sent, for example when there is no open window |
+| 3 | `Unknown` | A request may have taken effect. Check the result before doing anything else. |
+
+For multiline text, `ws --stdin` takes one UTF-8 JSON array on a single line followed by end of input. For example, `["tasks","create","Tasks/20261224-163012.md","# Parcel\n\nOrder two trays"]`. The [plugin](../../app/lead_tool.blood) sends every call this way. Task text stays off the process command line. A second line, an incomplete array or a request too large for the pipe stops before delivery.
+
+The shipped plugin checks OpenCode's edit permission for each destination. It refuses direct edits in Tasks and Today by Lead and helpers, even with an old grant in a custom profile. Other programs and commands run by a helper can still write files.
+
+[The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
+The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
+
+For Lead, `ws.exe` fits the reply into 8 KiB, including the status and JSON escapes. The smaller limit keeps a [hundred-change example](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/agents-516/architecture-incoming.json) in one answer. A shorter list changes the exit code too.
+OpenCode can still cut out the middle after the tool returns. Before a request or summary, the [plugin](../../app/lead_tool.blood) checks the Workspace results going to Lead. It replaces an unreadable result with `Unknown` in that request alone. The saved conversation, the output limit and other tools stay as they were.
 
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
   `open.lock`, the file that the window holds as long as it runs.
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
-- **`show` says only what is so.** When git has no such change, what lay below is back and the answer is 1. When the person went back or something newer was shown, the older question is over and covers nothing.
+- **`show` says only what is so** (above). When the person went on or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
-- What takes long (`about` reads all projects) has a worker for itself, so nobody at the screen waits for it.
+- What takes long (`about`, `changes`, `projects` and `wiki check` read all projects) has a worker for itself, so nobody at the screen waits for it.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
 
+## At rest
+
+Nobody types and nothing comes: then the window sleeps (`app/sleep.blood`, #644).
+
+```mermaid
+stateDiagram-v2
+  awake: awake, looks again after 16 ms
+  asleep: asleep, 0.1 s at most
+  awake --> asleep: a look at which nothing came and nothing was done
+  asleep --> awake: a key or the mouse
+  asleep --> awake: a worker has an answer and wakes the window
+  asleep --> awake: a planned moment has come
+```
+
+- Blood's own loop has the same rule. Ours stays, for it saves pages and hands out work between two looks.
+- The 0.1 seconds are for a caller at the door, whom nobody announces. An open terminal in Agents keeps the window awake, for it is asked with every picture.
+- What it costs: a terminal waits 54 ms for `ws tasks` in place of 15, 117 at most (40 times each). Letters are in the file as soon as before, after 0.3 seconds.
+
+One quiet minute, Today open with 60 lines, on the same PC on 29 December 2026:
+
+| | 0.4.0 | 0.6.2 | now |
+|---|---|---|---|
+| graphics chip busy | 56.8 s | 0.02 s | 0.02 s |
+| processor, of one core | 10.8 % | 0.93 % | 0.13 % |
+| calls to Windows for files and pipes | 1,189 | 27,590 | 3,550 |
+| memory of its own | 114 MB | 174 MB | 176 MB |
+
+**On every pull request**, `app/quiet.ps1` gives the program 15 seconds to settle and measures the next 20. The same visible window of the program it started must be there at both readings. A missing, minimised or replaced window fails the check (#692). The check cannot see a window hide and return between readings. What the program has started counts too, and the log names it. A program that is older than its "parent" is not counted: Windows had given the number of an ended program to ours (#785).
+
+The runner draws with the processor. [Three runs before and three with the check](https://github.com/hmdfrds/workspace-evidence/blob/cf825151d07cc81acc5608d8379426267626d1b0/docs/design/trials/692-window/README.md) on 29 December 2026 stayed within the same limits.
+
+| | Limit | 0.4.0 | 0.6.2 | Before #692 | With #692 | What it catches |
+|---|---|---|---|---|---|---|
+| processor, of one core | 5 % | **195 %** | 1.4 % | 0.86 to 1.71 % | 1.25 to 1.40 % | a window that draws though nothing changes (#405) |
+| calls a second | 100 | 64 | **439** | 48 to 49 | 46 to 48 | a window that does not sleep (#644) |
+| memory | 160 MB | 68 MB | 122 MB | 124 to 127 MB | 126 to 127 MB | what somebody adds without noticing. Whoever needs more raises it, with the reason |
+
+The memory grew by 59 MB with Blood 0.0.25 (#556): 50 of them are a second store of letters for ClearType, which makes them sharper. Measured with `BLOOD_UI_CLEARTYPE=0`.
+
+## How quick it is
+
+Three limits (#20): one can write within a second after the start, also with 1,000 tasks, and in a page of 10,000 lines without a delay.
+
+```mermaid
+flowchart LR
+  A[a key, or a picture] --> B["break all lines anew,<br/>keep only the rows"] --> C["cut the 40 lines that are<br/>drawn into their pieces"]
+```
+
+- **A page is laid out anew for each key and each picture.** So nothing on the screen can be out of date. A memory of the layout beside the page was refused: it is wrong as soon as one of the things it depends on is forgotten, and there are eight (#609).
+- **A sheet keeps rows, and no pieces.** What is bold, a link or code in a line is cut again when it is drawn, by the function that broke the line (`Sheet.pieces`). To keep 110,000 pieces took longer than to cut them.
+- **What is only read is borrowed.** `std.Map.lookup` gives a copy, `get_view` does not. Today copied the whole page about ten times for each picture.
+
+The built program in a real window on the same PC, 30 December 2026. All the work of one letter, of which it stands on the screen after about half:
+
+| Lines on the page | before | now |
+|---|---|---|
+| 1,000 | 9.9 ms | 4.9 ms |
+| 2,000 | 16.1 ms | 7.3 ms |
+| 5,000 | 40.9 ms | 14.8 ms |
+| 10,000 | 75 to 86 ms | 27.6 ms |
+
+A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, and 0.3 s of that is the wait before a page is saved.
+
+**On every pull request**, `app/quick.ps1` starts the built program three times and types into it:
+
+| | Limit | Before #720 | With #720 |
+|---|---|---|---|
+| start until a letter is in the file | 2 s | 0.19 to 0.73 s | 0.21 to 0.71 s |
+| what 10,000 lines add to the work of a letter | 75 ms | **101 to 110 ms** | 39 to 50 ms |
+
+That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. So only the thread of the window is measured, and each letter has half a second. With ten letters in a second the old program left pictures out and looked as cheap as the new one. Over the 75 ms it is measured once more, and the lower number counts: in 36 runs of 30 December 2026 the same program needed 36 to 87 ms, by the machine and by chance.
+
+Not measured: a slower laptop, and a screen with more than 60 pictures a second.
+
+## When words are saved
+
+```mermaid
+stateDiagram-v2
+  saved --> waits: a letter
+  waits --> saved: 0.3 s without another letter
+  waits --> saved: 2 s after that letter
+```
+
+- **Nobody loses more than two seconds** when the power goes, also who writes without a pause (#729). One rule for Today, Wiki and Tasks (`pkg/editor/pace.blood`). The field of the chat keeps the same times (`pkg/chat/kept.blood`), looks every 0.3 s and can take 0.3 s longer.
+- **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
+- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
+- The history has the same two moments, a minute of quiet and ten minutes at most (`pkg/history/history.blood`).
+
+## Many projects
+
+**A quick question never waits behind a long search** (#751, `app/behind.blood`, `Job.queue`). What a click wants takes git some milliseconds; a search through all the code of a project takes up to some seconds, and the Map wants one for each. So the two stand in different lines ("Bulkhead pattern", learn.microsoft.com/azure/architecture/patterns/bulkhead).
+
+**In both lines each project has its turn** (#751, `app/turns.blood`). A project that hangs, or a large one, holds up its own questions and no others.
+
+```mermaid
+flowchart LR
+  G[a question] --> W{"room for its project<br/>and at its place?"}
+  W -->|no| W2[waits] -->|one of them is over| W
+  W -->|yes| D[a task of its own asks git] --> O[over]
+```
+
+- **A place** is Windows, or one Linux. When a whole Linux hangs, the others go on. A question about several projects has a place of its own, for it can hang on any of them: when they stood among the others, one silent project kept the pages waiting 10.1 s in place of 3.0. The council gave them a third line; a place does the same without one.
+- **Two quick questions at once for a project, and one search.** With one, a click on a change would wait behind a long story of the same project.
+- **Four at once for a place.** [`repo` of Google](https://gerrit.googlesource.com/git-repo/) asks up to eight repositories at once, the git of VS Code five.
+- Refused by the [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): rounds over all projects (each waits for the slowest one), an `sh` that stays open in the Linux (joined questions are as quick), and a list of silent projects (one that hangs has its own tasks and no more).
+- **One task keeps the line, and starts another when there is something to ask.** The first try had 24 workers that stood ready for the worst case. A window at rest took 163 MB in place of 135, and `app/quiet.ps1` refused it. Threads that have nothing to do for 5 s go back to Windows (Blood 0.0.25, `CARRIER_IDLE_NS`).
+
+**What does not wait for each other travels together** (#751, `git.ask_all`). Before, each search of a project waited for the one before it.
+
+```mermaid
+flowchart LR
+  F[the files of the project] --> S["all searches for the kinds<br/>of code that it has, side by side"] --> W[the files that count, whole] --> A["Java only: the types above them,<br/>one level after the other"]
+```
+
+- **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
+- **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
+- **A search has four threads**, and not one for each core as git would take: on 32 cores that took longer and asked for three times the memory (`pkg/git/run.blood`). With 32 threads only two searches of a project were let run at once; with four that rule changed nothing any more, so it is gone.
+
+**An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
+
+| ten projects, seconds | in a Linux | on Windows |
+|---|---|---|
+| what lies in them, before a message | 2.3 to 2.7, now **0.6 to 0.7** | 0.8, now **0.3** |
+| what is different after the answer | 1.3, now **0.6** | 0.5, now **0.3** |
+| what colleagues brought meanwhile | 1.2, now **0.6** | 0.3, now **0.1** |
+
+- One project that cannot be read loses its own answer and no other (`pkg/git/side_tests.blood`).
+- The red alarm compares each main line with itself in the same way. Who still calls what is gone is looked for one after the other: it is rare, and reads all projects.
+
+**What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
+
+```mermaid
+stateDiagram-v2
+  [*] --> searched: first look
+  searched --> known: the answer for this stamp
+  known --> searched: another stamp
+  searched --> lost: no answer
+  lost --> searched: somebody comes to the map
+  known --> searched: somebody comes, and the stamp is blind
+```
+
+- **The stamp** (`pkg/map/ground.blood`): the commit, the names of all files, and for each changed file when it was written and how long it is, or that it is gone. A file that git was told not to compare (`git update-index --assume-unchanged`, `--skip-worktree`) counts like a changed one, for `git status` never names it.
+- **Blind** is a stamp that cannot say everything: more than 200 such files, or a project whose settings start a program to compare files.
+- **An answer for an older stamp is dropped.** What was found before stays while a search runs, and also when it fails.
+
+## When files do not answer
+
+The files of a Linux come to Windows through a small server in that Linux. When it stops, a call ends only after 10 s, and when nothing was asked for 12 s or longer it never ends (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). A look at a project reads hundreds of files one after the other. So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> answers
+  answers --> silent: a call was given up
+  silent --> asked: a minute is over
+  asked --> answers: it came back
+  asked --> silent: it was given up
+```
+
+- **Every call has an end.** One thread looks after all calls that are out, once a second (`pkg/shares/ended.blood`). After 20 s the Linux counts as silent, and the call is ended with the way Windows has for that ([CancelSynchronousIo](https://learn.microsoft.com/en-us/windows/win32/fileio/canceling-pending-i-o-operations)). 20 s is longer than Windows takes by itself, and longer than a Linux needs to start (2.7 s, measured).
+- **While it is silent, every other call fails at once.** Other Linux systems and the files of Windows are read as always. "Not there" is an answer like any other.
+- **It is one layer in front of all files**, for the workers and the window. An area only sees a call that failed with `TimedOut`.
+- **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
+- **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
+- **The program ends without a worker that never comes back** (`app/crew.blood`). After the window is closed the workers have 75 seconds, for a program that one of them has started may take a minute; then the last words are kept, and the program ends.
+
+## When the program ends by itself
+
+A fault in Blood cannot be caught: the whole program ends, whichever worker had it. So every function that reads a text from outside is tried with damaged texts at every pull request ([STRUCTURE.md](../STRUCTURE.md), rule 7). For the fault that nobody knows yet there is a question at the next start (#794). Without it a text that is read at the start ended the program within a second, at every start and without a word.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Everything
+  Everything --> Question: a fault within a minute after the start
+  Question --> Everything: "Read everything"
+  Question --> Pages: "Only my pages"
+  Question --> Question: closed without an answer
+  Pages --> Question: the next start, whatever happened
+```
+
+- **The question is a window of its own, before anything is read.** So nothing that is read can end it.
+- **"Only my pages" leaves out what others have written**, the projects and the chat. The settings keep the list of projects, and what was seen in Changes stays as it was.
+- **The pages are read and saved as always.** Opening them unread, one at a time, was the first idea. Then an area could save what it had never read.
+- Another version of the program asks nothing, for it may have the repair.
+- **What it does not help against:** a page that ends the program at every start. The question then says that a page did it, and shows the report. The page has to be mended or moved away by hand.
+
+The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
+
+## Where the window stands
+
+The window opens where it was closed, maximised when it was (#421).
+
+```mermaid
+flowchart LR
+  A["it loses the front, or ends"] --> B["`window` in settings.json,<br/>when it is another place"] --> C["next start: put there<br/>before the first picture"]
+```
+
+- **Windows keeps the count** (`GetWindowPlacement`, `SetWindowPlacement`; `pkg/desktop/stand.blood`). A maximised window knows where it goes back to, and
+  one whose screen is gone is brought to a screen that is there.
+- **Nobody sees it move**: Blood shows its window only with the first picture, and that is drawn in the right size at once.
+- **Folded away or with F11 over the whole screen is no place.** The one before stays.
+- **It is put there twice.** On the way to a screen with another scaling Windows lets a window grow by the difference, though the place says already how
+  large it is there. The second time it stays as it is told. Not tried on two screens yet.
+- `app/quiet.ps1` gives the built program a place, makes its window large, closes it and reads what was kept, for every pull request.
+
 ## What a new page costs
 
-Counted on 29 December 2026 with a page made for it and thrown away (a number and a button): its own folder, and 20 lines in five files of the program:
-its `Dep`, its row in `app/borders_tests.blood`, its line in the menu, its message and state, and its answers in `app/pages.blood`. No other page was
-touched. It built, and 15 of the 18 tests of the menu, the pages and the order passed as they were; three that go through all pages by name or by the
-height of the menu had to know it.
+Counted on 30 December 2026 with a page made for it and thrown away (a number and a button): its own folder, and 24 lines in nine files of `app/`. No
+other page was touched.
+
+| Lines | Where |
+|---|---|
+| 11 | its answers in `app/pages.blood` |
+| 9 | `state`, `shown` (3 each), `window` (2), `edits` (1) |
+| 4 | its `Dep`, its line in the menu, its address for a short note, its row in `app/borders_tests.blood` |
+
+Nobody has to know these places by heart. The compiler named 18 of them, one after the other, and a test names a page that `PAGES` lacks. That holds only
+as long as no `match` on a page has a rest without a name, and a test refuses one (`app/borders_tests.blood`, #724). Before that, a page that was forgotten
+in `app/shown.blood` was closed by its first scroll. Two tests about the height of the menu have to know a new line in it.
 
 ## The tool of the leading AI
 
-One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). It hands two words to `ws.exe`, *what* and *address*, and gives back the answer word for word:
+One file, `.opencode/plugins/workspace.js`, that opencode loads from the folder of the workspace (`app/lead_tool.blood`). The command table supplies the arguments for each operation. The plugin sends them to `ws.exe --tool` as one array on standard input and checks the returned status, exit code and protocol. Lead gets the result and explanation. A digit or a sentence cannot confirm a change.
 
 ```mermaid
 flowchart LR
@@ -90,6 +411,26 @@ flowchart LR
 - The program writes the file whole at each start. Its rules (`lead.md`) are yours to change, and are joined with what you changed.
 - Refused: a server for tools (MCP) that would run beside the window, and a shell that may only start `ws.exe`: what a shell takes is hard to fence in.
 
+## Every other AI
+
+Claude Code, Codex or any AI that reads files and starts commands needs no connection of its own (#32).
+
+```mermaid
+flowchart LR
+  A["any AI, started in the folder"] -->|"reads at its start"| M[AGENTS.md]
+  A -->|"tasks, wiki, notes on the map"| F[the files] --> W[the open window]
+  A -->|"what came in, who asks this code, show me"| E[ws.exe] --> W
+```
+
+- `AGENTS.md` is written at the first start and renewed at each one, also without opencode (`renew_texts` in `pkg/opencode/setup.blood`). What the person changed in it stays.
+- Tried with Claude Code and its smallest model on made-up projects, with the rules loaded: a task, a correction in the wiki and a note on the map were right each time (2 of 2 each). "What came in" and "show me the page" went through `ws.exe` 6 of 6 times, and 0 of 3 times without that part of the text.
+- Tasks from a day go through `ws.exe tasks from`, never through a file: the window knows which line has a task already. Of twenty made-up days that were asked for twice, 19 were right with it and 11 without ([the days](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/42-daily-tasks/any-ai.md)).
+- The page of the day belongs to the person. "The page is written by the person" was not enough: all three wrote into it. "Never change it, also not when you are asked to" was kept 3 of 3 times. It is a rule, not a lock: only opencode has a lock for it.
+- Refused: a server for tools (MCP). It would be a second way to the same actions, to be set up in each AI, and nothing in the trial needed it.
+- Not tried: Codex and other AIs, and a Linux inside of Windows.
+
+[The trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/32-any-ai)
+
 ## What the leading AI may do
 
 Everything the program offers, through the same three doors, and it stands in the history. Changes to code go to helpers. The page of the day is only read, by every AI.
@@ -100,10 +441,11 @@ Everything the program offers, through the same three doors, and it stands in th
 |---|---|---|
 | 1 | The window: one value for what fills the middle (`app/middle.blood`) and the same questions to every page (`app/pages.blood`) | built |
 | | Show and back (`app/shown.blood`) | built |
-| 2 | Tasks: tick, untick, delete, undo with an answer that is true (`pkg/tasks/act.blood`). To give a task to the AI comes with step 3, for its answer comes from the chat | built |
+| 2 | Tasks checks the version before a state change (`pkg/tasks/act.blood`) or text edit (`pkg/tasks/text.blood`). Creation needs a free name. | built |
+| | Give a task after checking the page and saving the message ID (#696) | on screen only |
 | 3 | The door and `ws.exe` for a terminal: tasks, show and what is known of a place (`pkg/door`, `pkg/ws`, `app/asked.blood`) | built |
 | | The tool of the leading AI (`app/lead_tool.blood`) | built |
-| | "What came in, and why" (#202) | being tried |
+| | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
 | 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
 | | Scripts of their own, on Windows and Linux (`pkg/script`, `app/scripts.blood`) | built |
 | 5 | The other areas, one at a time, what is really used first | |

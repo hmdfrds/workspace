@@ -18,6 +18,9 @@ priv const FIRST: [str; 7] = ["opencode", "google-ai-plan", "openai", "anthropic
 pub struct Models {
     /// What answers the next message. None: nothing can, or nobody knows yet (`known`).
     now: Option<talk.Chosen> = .None
+    /// One outstanding change. Its ticket is never reused on reconnect.
+    ticket: u64 = 0
+    choosing: Option<talk.Chosen> = .None
     /// The person chose it for this chat.
     chose: bool = false
     /// Service by service, that of `now` first.
@@ -77,13 +80,14 @@ pub enum ModelsMsg {
 /// What the chat does for this page.
 pub enum ModelsOut {
     Ask(talk.AccountAsk)
+    Selected { refusal: Option<str> }
     /// This message again, after `CHECK`.
     Later(ModelsMsg)
     /// The field of the page takes the keys, once it is drawn; and now; and the field of the chat.
     Soon
     Keys
     Write
-    Link { address: str }
+    Link { to: addresses.Address }
     Copy { text: str }
     Secret
 }
@@ -98,7 +102,18 @@ fn Models.look(mut m: Models) -> Vec<ModelsOut> {
 fn Models.hear(mut m: Models, move told: talk.AccountTold) -> Vec<ModelsOut> {
     match move told {
         .Changed => m.look()
+        .Selected { ticket, refusal } => {
+            if ticket != m.ticket { return [] }
+            let .Some(model) = move std.mem.replace(mut m.choosing, .None) else { return [] }
+            if refusal is .Some(why) { m.wrong(why.clone()) }
+            else { m.now = .Some(model); m.chose = true }
+            let outs = m.look()
+            outs.push(.Selected { refusal })
+            outs
+        }
         .Here { now, chose, models, services } => {
+            // A change came after this read began. Only the next read can describe it.
+            if m.again { return m.looked() }
             // opencode sorts by date over all services, and in a list with their names that would be in pieces.
             let order: Vec<str> = []
             if now is .Some(c) { order.push(c.provider.clone()) }
@@ -120,7 +135,7 @@ fn Models.hear(mut m: Models, move told: talk.AccountTold) -> Vec<ModelsOut> {
             m.page = .Browser(attempt.clone())
             let outs: Vec<ModelsOut> = [.Later(.Check { id: attempt.id.clone() })]
             // With a notice the person opens it, after reading.
-            if attempt.notice == "" { outs.push(.Link { address: attempt.url.clone() }) }
+            if attempt.notice == "" { outs.push(.Link { to: .Web { url: attempt.url.clone() } }) }
             outs
         }
         .Attempt { attempt, state, why } => {
@@ -178,6 +193,7 @@ priv fn place(s: talk.Service) -> str {
 fn Models.on(mut m: Models, move msg: ModelsMsg) -> Vec<ModelsOut> {
     match move msg {
         .Open => {
+            if m.choosing is .Some(_) { return [] }
             if !(m.page is .Closed) { return m.close() }
             m.go(if m.known && !m.connected() && !m.chose { .Services } else { .Models })
             let outs = m.look()
@@ -209,12 +225,22 @@ fn Models.on(mut m: Models, move msg: ModelsMsg) -> Vec<ModelsOut> {
         .Way(way) => {
             let .Service { id } = m.page else { return [] }
             if m.busy || way.kind == talk.WayKind.Other { return [] }
-            let answers = [if f.value == "" && f.choices.len() > 0 { f.choices[0].0.clone() } else { f.value.clone() } for f in way.fields]
+            let answers = [if !f.custom && f.value == "" && f.choices.len() > 0 { f.choices[0].0.clone() } else { f.value.clone() } for f in way.fields]
             let service = id.clone()
             if way.kind == talk.WayKind.Key || way.fields.any(|f| !f.quiet) { m.go(.Form { id: service, way, answers }); return [] }
             m.connect(service, way, answers)
         }
-        .Answer { ix, text } => { if m.page is .Form { id, way, answers } && ix < answers.len() { let all = answers.clone(); all[ix] = text; m.page = .Form { id: id.clone(), way: way.clone(), answers: all } }; [] }
+        .Answer { ix, text } => {
+            if m.busy { return [] }
+            let .Form { id, way, answers } = m.page else { return [] }
+            if !shown(way, answers).contains(ix) { return [] }
+            let f = way.fields[ix]
+            if !f.custom && f.choices.len() > 0 && !f.choices.any(|p| p.0 == text) { return [] }
+            let all = answers.clone()
+            all[ix] = text
+            m.page = .Form { id: id.clone(), way: way.clone(), answers: all }
+            []
+        }
         .Go => {
             if m.busy { return [] }
             let page = m.page.clone()
@@ -228,7 +254,7 @@ fn Models.on(mut m: Models, move msg: ModelsMsg) -> Vec<ModelsOut> {
                 _ => []
             }
         }
-        .Browser => if m.page is .Browser(a) { [.Link { address: a.url.clone() }] } else { [] }
+        .Browser => if m.page is .Browser(a) { [.Link { to: .Web { url: a.url.clone() } }] } else { [] }
         .Check { id } => if m.page is .Browser(a) && a.id == id { [.Ask(.Check { attempt: a.clone() })] } else { [] }
         .Copy { text } => [.Copy { text }]
         .Remove { account } => {
@@ -266,12 +292,13 @@ priv fn Models.close(mut m: Models) -> Vec<ModelsOut> {
     outs
 }
 
-/// It counts from the next step of the AI on, also in an answer that is running, and is shown at once.
+/// Leave the current model in place until the server confirms the change.
 priv fn Models.choose(mut m: Models, c: talk.Chosen) -> Vec<ModelsOut> {
-    m.now = .Some(c.clone())
-    m.chose = true
+    if m.choosing is .Some(_) || !(m.page is .Models) { return [] }
+    m.ticket += 1
+    m.choosing = .Some(c.clone())
     m.go(.Closed)
-    [.Ask(.Choose(c.clone())), .Write]
+    [.Ask(.Choose { ticket: m.ticket, model: c.clone() }), .Write]
 }
 
 priv fn Models.connect(mut m: Models, service: str, way: talk.Way, answers: Vec<str>) -> Vec<ModelsOut> {
@@ -312,6 +339,10 @@ fn Models.model(m: Models, c: talk.Chosen) -> Option<talk.Model> { match m.all.f
 /// The name of what answers. One that is not in the list has only its short name.
 fn Models.name(m: Models) -> str {
     let .Some(c) = m.now else { return "" }
+    m.name_of(c)
+}
+
+fn Models.name_of(m: Models, c: talk.Chosen) -> str {
     let name = match m.model(c) { .Some(x) => x.name, .None => c.id.clone() }
     if c.effort == "" { name } else { "${name}, ${c.effort}" }
 }

@@ -45,6 +45,7 @@ pub struct State {
     /// The task that is open, as `Task.file`, and its page. Empty: the cards are on the screen.
     opened: str = ""
     page: editor.State = editor.State {}
+    pace: editor.Pace = editor.Pace {}
     /// The tasks that were open before it, for Ctrl+Z.
     left: editor.Left = editor.Left {}
     /// What is typed in the line on top, and whether one came there with Ctrl+N and goes back after it.
@@ -60,6 +61,8 @@ pub struct State {
     menu: Vec<Settled> = []
     /// The tasks that were deleted since the start and can come back.
     dropped: Vec<Task> = []
+    /// At most one current version and one confirmed change per recently inspected task (version.blood).
+    versions: Vec<Version> = []
     said: look.Notice = look.Notice {}
     /// What the last reading of the files could not take in.
     unread: look.Notice = look.Notice {}
@@ -73,6 +76,8 @@ pub struct State {
     again: bool = false
     /// Work on the disk that is waiting for `State.work`, and what a worker does.
     wants: Vec<Want> = []
+    /// One click can change a task and boxes on several days (linked.blood).
+    links: Links = Links {}
     jobs: Vec<Job> = []
     /// Tasks whose words the disk did not take.
     stuck: files.Stuck = files.Stuck {}
@@ -89,6 +94,10 @@ pub enum Msg {
     Open { file: str, beside: bool = false }
     /// Makes a task of this title. `open`: and shows its page.
     New { title: str, open: bool = false, day: str = "" }
+    /// Older versions of the open page.
+    History { file: str }
+    /// Visits the line that this page belongs to.
+    Origin { file: str, source: Source }
     /// Shows the parts of a request. From a page one can add another one.
     Parts { file: str, all: bool = false }
     /// Shows the tasks with this tag, or all.
@@ -135,22 +144,26 @@ pub enum Msg {
 pub enum Want {
     New { title: str, open: bool, day: str = "", part: Option<Source> = .None }
     Keep { file: str }
-    Drop { file: str }
-    Return { file: str }
+    Paired { file: str, change: CardChange, all: Vec<Turned> }
+    Drop { file: str, all: Vec<Turned> = [] }
+    Return { file: str, all: Vec<Turned> }
 }
 
 /// `to` stands in place of `line` on the page of this day.
-pub struct Turned { day: str, line: str, to: str }
+@derive(Eq)
+pub struct Turned { day: str, row: u64, line: str, to: str }
 
 /// What only the program can do.
 pub enum Out {
     Page(editor.Out)
-    /// Changes lines on the pages of the days.
+    History { path: str, title: str }
+    /// Only when there is no task file to save first.
     Turn { all: Vec<Turned> }
     /// Shows this line on the page of its day.
     Day { day: str, line: str }
+    Origin(Source)
     /// Gives this to the AI, as a line of the page of this day, or as the page "Tasks/20261224-163012.md". Answered with `State.gave`.
-    Give { key: str, day: str, words: str, more: str }
+    Give { key: str, day: str, words: str, page: Option<Attachment> = .None }
     /// The next message to the AI is about this line.
     Reply { number: u64 }
     /// Back to where one came from with Ctrl+N.
@@ -159,6 +172,16 @@ pub enum Out {
 
 /// Answers. Nothing here touches the disk: that is asked for in `wants` and `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match msg {
+        .Tick { key } | .Delete { key } | .Undo { key } | .Settle { key } | .Undate { key } | .Unsettle { key } => {
+            if s.busy_boxes(key) {
+                s.said.trouble = WAIT_FOR_DAY.clone()
+                s.wants.push(.Keep { file: key.clone() })
+                return .None
+            }
+        }
+        _ => {}
+    }
     if s.reason is .Some(_) {
         match msg {
             .Enter { .. } | .Tick { .. } | .Delete { .. } | .Undo { .. } | .Give { .. } => return .None
@@ -172,6 +195,15 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Board => { s.selection = .None; s.kept = []; s.leave(); s.at = ""; s.top = 0.0; cmds.focus(s.line_id()) }
         // A page that was just asked for is made by the next work on the disk (`State.work`).
         .Again => if s.wants.any(|w| w is .New { open, .. } && open) { cmds.after(std.time.millis(20), .Again) } else { cmds.focus(if s.opened != "" { s.page_id() } else if s.at != "" { s.list_id() } else { s.line_id() }) }
+        .History { file } => if s.opened == file && !s.writing_reason(file) {
+            s.rest()
+            if s.task_at(file) is .Some(ix) {
+                return .Some(.History { path: "Tasks/${file}", title: s.tasks[ix].title() })
+            }
+        }
+        .Origin { file, source } => if s.opened == file && s.homes.of_page(file) is .Some(r) && r.source == source {
+            return .Some(.Origin(source))
+        }
         .Parts { file, all } => s.select_parts(file, all, mut cmds)
         .Open { file, beside } => if s.task_at(file) is .Some(ix) {
             s.selection = .None
@@ -179,7 +211,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             if s.tag != "" && !markdown.tags_in(s.tasks[ix].text).contains(s.tag) { s.tag = "" }
             s.said.note = ""
             s.open_page(file)
-            if !beside { cmds.focus(s.page_id()) }
+            // What is only looked at begins at its top, and not where one goes on writing (#707).
+            if beside { s.page.look_at(0) } else { cmds.focus(s.page_id()) }
         }
         .New { title, open, day } => {
             s.selection = .None
@@ -195,7 +228,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Unsettle { key } => return s.unsettle(key)
         .Read(told) => s.take(told)
         .Page(m) => return s.write(move m, mut cmds)
-        .Keep { file, change } => if s.opened != file || change >= s.page.page.changes { s.wants.push(.Keep { file }) }
+        .Keep { file, change } => if s.pace.due(change, s.page.page.changes) || s.opened != file { s.wants.push(.Keep { file }) }
         .Draft { title } => {
             if s.selection is .Some(at) { s.drafts.insert(at.source.draft_key(), title) } else { s.draft = title }
             s.at = ""
@@ -269,11 +302,11 @@ priv fn State.take_keys(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(s.list_id())
 }
 
+/// For display only. Seeing different words gives no permission to write a task.
 /// From outside: the boxes of all days, the newest day first and those of one day as on their page, what the AI was given, and the day it is.
 pub fn State.know(mut s: State, move boxes: Vec<Box>, move given: Vec<Given>, now: std.time.Date) {
     if s.boxes == boxes && s.given == given && s.now == now { return }
     s.now = now
-    if s.boxes != boxes { s.follow_boxes(boxes) }
     s.boxes = boxes
     s.given = given
     s.arrange()
@@ -321,23 +354,17 @@ pub fn State.rest(mut s: State) {
     if s.typed(before) { s.wants.push(.Keep { file: s.opened.clone() }) }
 }
 
-/// Another title for a task, also while its page is open.
-fn State.retitle(mut s: State, ix: u64, line: str, to: str) {
-    if s.opened == s.tasks[ix].file { s.page.page.turn(line, to); s.tasks[ix].text = s.page.page.text.clone() }
-    else if markdown.with_line(s.tasks[ix].text, line, to) is .Some(text) { s.tasks[ix].text = text }
-    s.tasks[ix].unsaved = true
-    s.wants.push(.Keep { file: s.tasks[ix].file.clone() })
-    s.arrange()
-}
-
-/// Changes the open task, and asks to save it as soon as nobody typed for a third of a second.
+/// Changes the open task, and asks to save it (`editor.Pace`).
 priv fn State.write(mut s: State, move m: editor.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     // Ctrl+Enter: here the task is what the person wants, and not the line of the caret.
     if m is .Give { let file = s.opened.clone(); return s.give(file) }
     let before = s.page.page.changes
     s.page.dates = .Title(s.now)
     let out = s.page.on(move m, mut cmds)
-    if s.typed(before) { cmds.after(std.time.millis(300), .Keep { file: s.opened.clone(), change: s.page.page.changes }) }
+    if s.typed(before) {
+        let file = s.opened.clone()
+        s.pace.typed(mut cmds, s.page.page.changes, |change| .Keep { file: file.clone(), change })
+    }
     match move out { .Some(o) => .Some(.Page(move o)), .None => .None }
 }
 

@@ -20,6 +20,8 @@ pkg/
   calls/        who asks which server for what, from the code |
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
+  backup/       copies the whole workspace once a day        |
+  shares/       notices a Linux whose files do not answer    |
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, files and folders, crashes    |
   script/       runs the scripts of pages, and ends them    /
@@ -31,11 +33,13 @@ pkg/
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
-  door/         the way into the open window for a terminal and an AI, both ends of it
+  addresses/    where a link leads, and how it is written: below all of them
+  door/         the local pipe, request format and outcomes shared by the window and ws.exe
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only
+  odd/          texts damaged at random, for the tests of whatever reads text from outside
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
 docs/           what is built and why; docs/design has the agreed design of each area, and it changes in the same pull request as the code
 ```
@@ -47,7 +51,7 @@ of a file with `git`, in its own `do_job`; `map` draws who asks whom, which `cal
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
 data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it; who
 still asks for an endpoint that is gone is found by `calls`, which knows what an address is. Another AI
-server or another version control would be another package beside these, and no area but `map` would notice.
+server or another version control would be another package beside these, and of the areas only `map` would notice.
 
 `git` stays read-only. Only the window can combine a live line with a saved permission for one project.
 It gives `publish` one branch and a way to check whether that permission still holds. `settings` and `sent`
@@ -65,8 +69,9 @@ chat, and for a picture or a board seen large. What stands in a text and is draw
 A page is written, moved and removed only through `files.write`, `files.move_to` and `files.remove`. They say what was there
 before and after (`files.Act`), and `history` keeps it in a git store of its own, `History` in the folder of the workspace,
 by a worker. Whatever that store finds on the disk and nobody said is by somebody else: by the AI when one of its steps shows it
-(`opencode.wrote_since`, `history.by_ai`), or else by another program (#94, #17). `history` also shows the versions of a page, in the
-middle of the window like what is seen large, and an old text goes back through the page itself, so that Ctrl+Z takes it back.
+(`opencode.wrote_since`, `history.by_ai`), or else by another program (#94, #17). `history` also shows the versions of a page, and the
+list of everything that was changed, in the middle of the window like what is seen large. An old text goes back through the page itself
+when it is open, so that Ctrl+Z takes it back, and else through `files.write` (`app/past.blood`, #17).
 
 The place Agents is no area but a part of the program (`app/agents.blood`, `app/terminal.blood`), for it runs a program in the
 terminal of Blood and no area may start one. The sessions in it belong to opencode: `opencode/sessions.blood` reads which of them
@@ -89,6 +94,9 @@ just asks for them ([design/search.md](design/search.md)).
 What the window asks every page (draw yourself, take the keys again, which text is open, where do pasted words go, what is wrong with you) stands in
 `app/pages.blood`, one function for each question, without a `_`. So a page that lacks an answer does not build.
 
+The operations in `app/commands.blood` supply the terminal help, Lead's tool and the reads allowed on a page. The window dispatches
+a checked request in `app/asked.blood`. Only the owning area decides what happened. The terminal prints words and Lead reads the outcome as data.
+
 What the AI shows is a second window state with the same pages, made for that one look (`app/shown.blood`), so no area has to know that it is shown.
 An area whose `State` can save or mark something as seen says in `to_show` how a copy of it looks that does neither.
 
@@ -110,17 +118,19 @@ This is `ui.App` of Blood's own toolkit (`pkg/ui/step.blood`, 0.0.21) with one t
 messages: the program wraps them with `ui.View.scope` when it draws, and with `pass` (`app/window.blood`) when it answers.
 
 An area says in its own place what went wrong and what to know (`said`, a `look.Notice`). The program repeats it above every
-other area until somebody read it (`State.lines` in `app/window.blood`). What could not be read is said only by its area.
+other area until somebody read it (`State.lines` in `app/lines.blood`). What could not be read is said only by its area.
 
 ## Rules
 
 1. **One reason to change.** What changes together stands together: the drawing, the answers, the files and the tests of
    the wiki are in `pkg/wiki`. What another system decides (git, opencode, the disk) has a package of its own.
 2. **A new area is a new folder**, a `Dep` in `app/package.blood`, a row in `app/borders_tests.blood`, an entry in the menu
-   (`app/menu.blood`), in `app/window.blood` a `Place`, a `Msg`, a part of `State` and an arm in `answer`, and an answer to every
-   question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, but not a place
-   that `PAGES` lacks. It does not name these either: if the area works on the disk, a line in `State.work`, `look` and `keep_all` of
-   `app/work.blood`; if it writes pages, one in `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
+   (`app/menu.blood`), in `app/state.blood` a `Place`, a `Msg` and a part of `State`, in `app/window.blood` an arm in `answer`, in
+   `app/outs.blood` what it wants from the others, and an answer to every
+   question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, for no `match` on a
+   page has a `_`; a test holds that, and names a page that `PAGES` lacks. `Place.written` says whether somebody writes a text on it, and what is about a text
+   asks only that. Nobody names these: if the area works on the disk, a line in `State.work`, `look` and `keep_all` of
+   `app/work.blood`; if it writes pages, one in `State.gather_acts`, and its folder in `files.PAGES`; if it has slow work, one in `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.
@@ -133,6 +143,10 @@ other area until somebody read it (`State.lines` in `app/window.blood`). What co
    one to read first. No `utils`, no `common`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.
    `look` has tests for its colours; the rest of it is drawn in the tests of every area.
+   A package that reads text from outside (code, a message of git, a page, an answer of the AI) gives each of its readers to `odd_tests.blood`, which damages
+   texts at random: a fault cannot be caught in Blood, so one odd file would end the whole program (#794). A new reader is one more line there.
+   A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
+   needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 
 Where this comes from: Blood's own guide (`docs/guide/packages.md`, `docs/guide/style.md`, `docs/blood-style.md`, tag
 v0.0.21). Decided in issue #68.

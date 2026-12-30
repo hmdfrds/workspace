@@ -1,0 +1,60 @@
+/// Try the real profile and plugin with both supported engines. The model is the stand-in of pkg/opencode.
+namespace workspace
+
+/// Count only the finished replies to tool calls made by the stand-in, including a denied call.
+priv fn tool_answers(s: State) -> u64 {
+    let n = 0u64
+    for said in s.chat.talk.said {
+        if said.who != .Ai || said.open { continue }
+        for bit in said.bits { if bit is .Words { text } && text.contains("Tool said:") { n += 1 } }
+    }
+    n
+}
+
+test "with opencode: the installed plugin reserves Tasks even with an earlier grant in the person's profile (#686)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let t = trial.at(folder, git.env_of(std.sys.Env.vars_bytes()))?
+        let wiki = "  - action: edit\n    resource: \"Wiki/*\"\n    effect: allow\n"
+        let old = ABOUT_LEAD.replace(wiki, "${wiki.replace("Wiki/*", "Tasks/*")}${wiki}")
+        t.write("space/${LEAD}", old)?
+        let d: desk.Desk<State, Msg> = desk.of(State.of("${folder}/space", today.day_at(std.sys.Clock.wall())?))
+        // A configured client enables the plugin. These two calls exercise only OpenCode's own write tool.
+        d.s.ws = "${folder}/ws.exe"
+        d.send(.Start)
+        d.s.wants.push(.Connect)
+        let jobs = std.sync.Channel.new<Job>(0)
+        let talks = std.sync.Channel.new<Job>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes(), ""), out: opencode.outside() }
+        scope {
+            let one = fork { work_behind(jobs, around, tell) }
+            let two = fork { work_behind(talks, around, tell) }
+            let three = fork { work_behind(talks, around, tell) }
+            let _ = go_until(mut d, jobs, talks, told) { s, _ => s.chat.ready() }
+            for (path, n) in [("Tasks/a.md", 1u64), ("Wiki/a.md", 2u64)] {
+                d.s.wants.push(.Say { draft: chat.Draft { words: "CALL write {\"path\":\"${path}\",\"content\":\"# Parcel\"}" }, source: d.s.chat.talk.origin() })
+                let _ = go_until(mut d, jobs, talks, told, 1) { s, _ => tool_answers(s) == n && !s.chat.working() }
+            }
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(talks)
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+            std.tasks.Task.join_ok(move two)
+            std.tasks.Task.join_ok(move three)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move talks)
+        std.sync.Channel.release(move told)
+        assert old.contains("Tasks/*") && std.sys.Fs.read_text("${folder}/space/${LEAD}")? == old
+        let plugin = lead_tool(d.s.ws, d.s.folder)[0].clone()
+        assert tool_answers(d.s) == 2 && std.sys.Fs.read_text("${folder}/space/${plugin.path}")? == plugin.text
+        assert !std.sys.Fs.exists("${folder}/space/Tasks/a.md")?
+        assert std.sys.Fs.read_text("${folder}/space/Wiki/a.md")? == "# Parcel"
+    }
+}

@@ -1,6 +1,53 @@
 /// The line that says what the AI is at (issue #505), over whole turns as opencode tells them.
 namespace chat
 
+test "A usage limit says the day and the local time once and comes to rest (#124)" {
+    let d = talking()
+    let at = 177_300_000i64
+    let local = std.time.at_offset(std.time.Timestamp { ns: at * 1_000_000 }, 28_800)
+    d.send(round(true))
+    d.send(.Told(.Limited { source: d.s.chat.talk.origin(), usage: .Some(talk.Usage { at, local: .Some(local), messages: ["1"] }) }))
+    d.send(.Told(.One { said: talk.Said { id: "a", who: .Ai, open: true, again: .Some(talk.Again { at, why: "Weekly usage limit reached." }) } }))
+    let _ = passes(mut d, 1_000)
+    assert line_of(d) == "Usage limit · 3 Jan 09:15"
+    assert !d.words().contains("Trying again") && !d.words().contains("Weekly usage")
+    assert d.s.chat.until_beat() is .None && !passes(mut d, 4_000)
+    d.send(.Told(.Limited { source: d.s.chat.talk.origin(), usage: .None }))
+    d.send(.Told(.More { id: "a", text: "The orders are ready." }))
+    assert line_of(d) == "Writing"
+}
+
+test "The retry time fits beside the way back and stands still while a draft changes (#124)" {
+    let u = talk.Usage { at: 177_300_000, messages: ["1"] }
+    let d = talking()
+    d.send(.Told(.Limited { source: d.s.chat.talk.origin(), usage: .Some(u.clone()) }))
+    d.type("keep this order")
+    d.key(.Enter)
+    assert d.s.chat.draft.page.text == "keep this order" && d.s.outs.len() == 0
+    assert line_of(d) == "Usage limit · 3 Jan 01:15 UTC"
+    d.send(round(true, 1, true))
+    assert line_of(d) == "Waiting for you"
+    d.send(round(true))
+    d.send(.Told(.Limited { source: d.s.chat.talk.origin(), usage: .None }))
+    assert d.s.chat.draft.page.text == "keep this order" && d.s.outs.len() == 0
+
+    let page = reader()
+    page.s.chat.talk.control.usage = .Some(u)
+    let row = ui.key("root").child("now").child("doing")
+    for wide in [304.0f32, 260.0, 200.0, 304.0] {
+        page.s.wide = wide
+        page.scene.invalidate()
+        page.show()
+        wheel(mut page, -300.0)
+        let line = page.at(row)
+        let end = page.at(row.child("end"))
+        let text = page.at(row.child("t"))
+        assert text.w > 0.0 && text.x + text.w <= end.x + 0.5 && text.h < DOING
+        assert end.w > 0.0 && end.x + end.w <= line.x + line.w + 0.5
+        assert label(page) == "end" && page.words().contains("Usage limit")
+    }
+}
+
 fn line_id() -> ui.Id { ui.key("root").child("chat").child("now").child("doing") }
 
 /// The time goes on, as the program lets it (`State.tick`).
@@ -13,7 +60,7 @@ fn passes(mut d: desk.Desk<Table, Msg>, ms: i64) -> bool {
 
 /// What stands in the line. It is there when, and only when, there is something to say.
 fn line_of(d: desk.Desk<Table, Msg>) -> str {
-    let words = d.s.chat.doing().words(d.s.chat.now)
+    let words = d.s.chat.doing().words()
     assert (words != "") == (d.scene.rect_of(line_id().child("t")) is .Some(_))
     assert words == "" || d.words().contains(words)
     assert d.at(line_id()).h == DOING
@@ -31,13 +78,13 @@ test "from sending to the end there is no moment without the line, and it says w
     let d = talking()
     let _ = passes(mut d, 1_000_000)
     assert line_of(d) == ""
-    d.s.chat.say("m", "Does the test pass?")
+    d.s.chat.say("m", Draft { words: "Does the test pass?" })
     let words = talk.Bit.Words { text: "I look at the test first." }
     let mine = talk.Said { id: "m", who: .Me, bits: [.Words { text: "Does the test pass?" }] }
     let turn: Vec<(Msg, str)> = [
         // Another session began meanwhile: that says nothing about this message.
         (round(false), "Thinking")
-        (.Told(.One { said: mine }), "Thinking")
+        (.Told(.One { said: mine, source: d.s.chat.talk.origin() }), "Thinking")
         (round(true), "Thinking")
         (.Told(.More { id: "a", text: "" }), "Thinking")
         (.Told(.More { id: "a", text: "I look at the " }), "Writing")
@@ -84,7 +131,7 @@ test "the line goes when the connection is lost, when the message did not go out
     d.send(.Told(.One { said: talk.Said { id: "z", who: .Note, bits: [.Words { text: "Stopped." }], cut: true } }))
     d.send(round(false))
     assert line_of(d) == ""
-    d.s.chat.say("m", "again")
+    d.s.chat.say("m", Draft { words: "again" })
     let _ = passes(mut d, 100)
     assert line_of(d) == "Thinking"
     d.send(.Told(.Failed { what: .Say { id: "m", text: "again" }, why: "no" }))
@@ -93,19 +140,62 @@ test "the line goes when the connection is lost, when the message did not go out
 
 test "the same words sent twice in a row are two messages (#505)" {
     let d = talking()
-    d.s.chat.say("m", "go on")
-    d.send(.Told(.One { said: talk.Said { id: "m", who: .Me, bits: [.Words { text: "go on" }] } }))
-    assert d.s.chat.id_of("go on") is .None && !d.s.chat.on_way("m")
+    d.s.chat.say("m", Draft { words: "go on" })
+    d.send(.Told(.One { said: talk.Said { id: "m", who: .Me, bits: [.Words { text: "go on" }] }, source: d.s.chat.talk.origin() }))
+    assert !d.s.chat.retrying("m", Draft { words: "go on" }, d.s.chat.talk.origin()) && !d.s.chat.on_way("m")
     d.send(round(true))
     assert d.s.chat.posted.len() == 0
 }
 
-test "when the provider failed the line says when it goes on (#505)" {
+test "one quiet retry changes only when its words change (#393, #505)" {
     let d = talking()
     let _ = passes(mut d, 60_000)
     d.send(round(true))
     d.send(.Told(.One { said: talk.Said { id: "a", who: .Ai, open: true, again: .Some(talk.Again { at: 300_000, why: "Overloaded" }) } }))
-    assert line_of(d) == "Trying again in 4 min"
+    let _ = passes(mut d, 0)
+    assert d.words().contains("Trying again in 4 min") && d.words().split("Trying again").len() == 2
+    assert d.scene.rect_of(line_id().child("t")) is .None && bright(d) == ""
+    assert d.s.chat.until_beat() is .None && !passes(mut d, 59_999)
+    assert passes(mut d, 1) && d.words().contains("Trying again in 3 min")
+    assert passes(mut d, 120_000) && d.words().contains("Trying again in 1 min")
+    assert passes(mut d, 1) && d.words().contains("Trying again soon")
+    assert passes(mut d, 59_999) && d.words().contains("Trying again: Overloaded")
+    assert !passes(mut d, 1_000)
+    d.send(.Told(.More { id: "a", text: "Done" }))
+    assert !d.words().contains("Trying again") && line_of(d) == "Writing" && d.s.chat.until_beat() is .Some(_)
+}
+
+test "while a question has the line the retry on the message still keeps time (#393)" {
+    let d = talking()
+    d.send(round(true, 1, true))
+    d.send(.Told(.One { said: talk.Said { id: "a", who: .Ai, open: true, again: .Some(talk.Again { at: 120_000, why: "Overloaded" }) } }))
+    let _ = passes(mut d, 0)
+    assert line_of(d) == "Waiting for you" && d.words().contains("Trying again in 2 min")
+    assert !passes(mut d, 59_999)
+    assert passes(mut d, 1) && d.words().contains("Trying again in 1 min")
+    assert line_of(d) == "Waiting for you" && bright(d) == ""
+}
+
+test "a newer message also retires the short retry time (#393)" {
+    let d = talking()
+    d.send(round(true))
+    d.send(.Told(.One { said: talk.Said { id: "first", who: .Ai, open: true, again: .Some(talk.Again { at: 60_000, why: "Overloaded" }) } }))
+    d.send(.Told(.One { said: said_by(.Me, "second", "Count again") }))
+    assert !d.words().contains("Trying again") && !(d.s.chat.doing() is .Tries(_))
+}
+
+test "only when the retry scrolls out of sight does its time stand above the field (#393)" {
+    let d = reader()
+    let row = ui.key("root").child("now").child("doing")
+    tells(mut d, .One { said: talk.Said { id: "a", who: .Ai, open: true, again: .Some(talk.Again { at: 10_000, why: long("route", 18) }) } })
+    assert d.words().contains("Trying again soon") && d.scene.rect_of(row.child("t")) is .None
+    wheel(mut d, -44.0)
+    assert is_cut(d) && d.words().contains("Trying again soon") && d.scene.rect_of(row.child("t")) is .None
+    wheel(mut d, -700.0)
+    assert d.says(row.child("t")) == "Trying again soon" && !d.words().contains("route0")
+    assert d.scene.rect_of(row.child("dots")) is .None && label(d) == "end"
+    wheel(mut d, 5_000.0)
+    assert d.words().contains("route0") && d.scene.rect_of(row.child("t")) is .None
 }
 
 /// Which of the three dots are bright.
@@ -130,11 +220,14 @@ test "the dots move twice a second while the AI is at work, and an idle chat ask
     let pictures = 0u64
     for n in 1..121u64 { if passes(mut d, 50) { pictures += 1 }; if n % 10 == 0 && n <= 40 { seen.push(bright(d)) } }
     std.test.assert_eq_str("pictures in six seconds", "${pictures}", "12")
+    // The window may sleep until then (#644).
+    let soon = d.s.chat.until_beat() ?? 0
+    assert soon > 0 && soon <= 500 && !passes(mut d, soon.to_i64() - 1) && passes(mut d, 1)
     assert seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2] && seen[0] == seen[3] && seen.all(|x| x.replace(".", "") == "o")
     // It waits for the person: nothing moves.
     d.send(round(true, 0, true))
     let _ = passes(mut d, 500)
-    assert bright(d) == "" && !passes(mut d, 500)
+    assert bright(d) == "" && !passes(mut d, 500) && d.s.chat.until_beat() is .None
     // With animations turned off only the seconds count.
     d.s.calm = true
     d.send(round(true))

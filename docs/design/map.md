@@ -6,15 +6,11 @@ The issues: #93 the module, #311 the card, #312 the drawing. The scripts named b
 
 *Names from a public project; the works, the answer and the card are made up.*
 
-2026-12-27, after 10 rounds and two readings that looked for faults. For the one who builds it. Nothing of it is built, and nothing of it was run in Blood.
+**Built:** the card (section 5, #311). **Not built:** the drawing (sections 3, 4 and 6, #312). Until then the Map shows nested boxes.
 
-How to read the proofs:
+The record of the council of 27 December 2026, with every idea and what two readers found: [design.md](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/map/design.md).
 
-- **[own run]** was run for this text. Scripts: `council/map/final/m.py`, `rel.py`, `fit.py`; single commands stand beside their number.
-- **[reader]** was run by one of the two readers and not repeated. **[earlier]** was measured in a round before.
-- **[choice]** is a number or a rule that somebody had to set. **[guess]** is a guess.
-- `pkg/…`, `app/…`, `README.md`, `docs/STRUCTURE.md` are in `council/map/repo`. `foundation.md` is in `council`, `context.md` in `council/map`. Studies are texts in `council/map/dl`. Public projects are clones in `the folder of reference clones`.
-- "TB" is ThingsBoard, "DSpace" is its UI and its server together.
+"[own run]", "[reader]", "[earlier]": measured, the scripts are named there. "[choice]": a number or a rule that somebody had to set. "[guess]" is a guess. "TB" is ThingsBoard, "DSpace" is its UI and its server together.
 
 ## 1. The one idea
 
@@ -77,7 +73,7 @@ Menu on the left, chat on the right, as now. `[ ]` is lit.
 - **A work** is a folder (the main one or a worktree) that has files not committed, or a branch with commits that its main line has not. Folders with the same branch name in two projects are one work. When the program knows that a line of Today made the commits, the work has the words of that line. Else it has the name of its branch. Else "Not committed".
 - "now": a file of it was written, or a commit made, in the last five minutes [choice]. Else the time of the newest change. "now" does not claim that an AI did it. Git has only one name for both (`git log --format=%an` gives one name for all 563 commits of the program itself [reader]).
 - The newest work stands first. Six rows, then "4 more" [choice]. A work without a change for seven days [choice] lights nothing and stands in one last row, `2 older`, which a click unfolds. So forgotten worktrees do not fill the drawing.
-- The rows and lights renew every 20 seconds, the clock that the program has (`app/window.blood:455`). Only the lights and rows change; no name moves for it. While a card is open nothing changes; the line then says "Changed at 13:07. Show".
+- The rows and lights renew every 20 seconds, the clock that the program has (`LOOK` in `app/window.blood`). Only the lights and rows change; no name moves for it. While a card is open nothing changes; the line then says "Changed at 13:07. Show".
 
 Why this is the opening: "i want to be aware of what the ai actually doing if it modify the codebase" (`foundation.md`), "where each helper works at the moment" (`context.md`). It replaces "Since your last day here". That set was empty on 189 of 250 weekdays for DSpace [reader], and it repeated Changes. That "In work" is seldom empty for this person is **[guess]**: at the moment of writing the program's own repository had three folders, two of them with files not committed, and both changed `app` [own run, `git worktree list`, `git status`]. The third stands on a branch that is never merged, only for records. It would be a row for as long as it gets commits, and light nothing but the foot line.
 
@@ -103,7 +99,7 @@ From "Show on the map" in Changes, as today (`pkg/changes/entry.blood`, "map").
 - A change also says it in words, in Changes itself: `Where: orders, Order, core/auth`. "Show on the map" stands there from two places on. One place needs no picture: 55 of 74 landings of the DSpace UI that light something light one place, 73 of 197 of TB's UI [own run, `m.py`].
 - A deleted place: in the foot line, `Deleted: [coupon]`.
 - When more than half of all names are lit, the head says so: `298 of 302 places`. That is TB from 3.4 to 4.4. DSpace from 10.1 to 10.2 lights 41 of 260 [own run, `rel.py`].
-- **Nothing is held back**, not even an edit that is the same in many files. See section 10.
+- **Nothing is held back**, not even an edit that is the same in many files. Of 434 landings of TB in 2026, 24 have more than 100 files, and 12 of the first 14 are merges of the release branch, so real work [own run].
 
 ### 3.4 An answer of the AI
 
@@ -198,11 +194,12 @@ It is the same everywhere: beside a link in an answer, a page, a task or in Chan
 - **One name, one card.** A screen, a controller and an entity with the same name are one card. In TB 57 of 198 names are shared so, in DSpace 6 of 129 [own run, `m.py`]. Names that differ are not joined, and nothing is said about a link. Code folders are never joined. Two servers with the same name: the head names both.
 - **On the drawing only the touched one lights.** Pointing at it frames the others. To light all three would say that a screen changed when only its table did.
 - **What happened**: first what is lit now, else the newest change on the main line. A row opens it in Changes. `No change in the past year`, when that is so.
-- **Asks** (a screen) or **Asked by** (a controller): names and the address, never the function. The reader of addresses keeps no function. It knows the method since #112, so of two controllers with one address only the one that takes the method gets a line; both get one where the page does not say with which method it asks (`pkg/calls/answers.blood`). A controller whose interface is generated has its addresses from the `openapi.yml` of the project, by the name of the method (`pkg/calls/described.blood`, #117). In TB 293 of 934 controller functions share their address with another one of their class [reader].
+- **Asks** (a screen) or **Asked by** (a controller): names and the address, never the function. The reader of addresses keeps no function. It knows the method since #112, so of two controllers with one address only the one that takes the method gets a line; both get one where the page does not say with which method it asks (`pkg/calls/answers.blood`). A controller whose interface is generated has its addresses from the `openapi.yml` of the project, by the name of the method (`pkg/calls/described.blood`, #117). Spring has two families of annotations for an address, `@GetMapping` and `@GetExchange` with their sisters, and `pkg/repo/spring.blood` is the one list of both (#496): an interface with the second one asks, and a controller that stands on it answers. In TB 293 of 934 controller functions share their address with another one of their class [reader].
 - When nothing is found: `Nobody found who asks. Requests of shop-ui cannot be read.` or `Nobody found who asks. The reading is incomplete.` Never "nobody asks".
 - It never says that a caller is affected. A change in a service behind a controller is not seen: 151 changes of TB reach a request although no controller function changed [earlier, `r8rival/out.json`].
 - **Wiki**: pages whose `about` names this place or a folder around it. The row is there only when there is one.
 - **More** opens in place: up to five older changes, `Uses`, `Used by`, the changed files. `Used by 61 places` when there are more than ten [choice]. `No use found. The reading is incomplete.`
+  - Whoever uses an interface uses its class, when there is only one (issue #117, `pkg/map/by_type.blood`). In Spring a controller names `OrderService` and gets `OrderServiceImpl`, which no file names; of ThingsBoard 282 files had no user on the map because of that. With two classes, or one that is written on the spot, the text does not say which one it is, and there is no line.
 - A row that has nothing is not there. Rows fill as git answers; their room is kept, so nothing jumps.
 
 **As built (#311, 2026-12-27).** The card has: In work, Last on the main line, Wiki, Asks, Asked by, and the links "On the map" and "Ask". Three things came from trying it on 20 evenly picked places of public projects ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/evidence/card-trial.blood)):
@@ -230,7 +227,9 @@ Not built yet, and left to #312: one card for a screen, a controller and an enti
 
 Everything works without animation. The lights change at once.
 
-## 7. Where each fact comes from, and the order to build
+**Reading a file** (#789). Each opening has its own number on this map. The first matching answer gives the lines or the reason they could not be read. A different range, even a second look at the same path, gets a new number. Closing the file ends the wait. This keeps a late failure from replacing newer lines. The window sends the answer only to the map that asked ([how visits work](architecture.md#show-and-back)).
+
+## 7. Where each fact of the drawing comes from, and the order to build
 
 | Fact | Source | State |
 |---|---|---|
@@ -247,14 +246,7 @@ Everything works without animation. The lights change at once.
 
 **Step 0. The test of section 8**, with pictures made by a script. No code of the program.
 
-**Step 1. The card, small.** Its three rows from readings that exist: changes, asks, wiki. It is useful alone: a name in an answer says at once what happened there, and one does not leave the page. Structure: `aside` may not know `map`, for they stand in one row of the borders (`app/borders_tests.blood:11`). So:
-
-- the rule "which place is this file" goes as data into `pkg/repo`, its reading into `pkg/calls`, and `uses.blood` moves there too;
-- a new area `pkg/card` draws the card and knows neither `map` nor `aside`;
-- the program opens it from `State.follow` (`app/links.blood`), where `Map/` leads to the Map today;
-- `editor.Msg.Link` gets the same `at` that `Foot` has, so that the card knows where it belongs.
-
-The first card must read the projects: a grep for addresses took 0.8 to 2.3 s each for three large ones [reader]. The answer is kept until a commit or a file is another one.
+**Step 1. The card, small: built** (#311, `pkg/card`). It must read the projects: a grep for addresses took 0.8 to 2.3 s each for three large ones [reader]. The answer is kept until a commit or a file is another one.
 
 **Step 2. The drawing**, when step 0 was passed: columns, "In work", one change, the answer of the AI. The nested boxes, the Map's own menus of time and person, its file view and the named parts go.
 
@@ -296,36 +288,7 @@ The form of `Map/<project>.json` (line 100) and "When you are asked to name the 
 
 The Map itself sends nothing. The AI never moves the view, never names a place or a column, never lights anything that nobody asked for, and never writes that a part is safe. What it lights is marked "said by AI"; that the path exists is checked by the program, that the step is true is not.
 
-## 10. What the two readers found, and what became of it
-
-| Fault | Answer |
-|---|---|
-| "Since" as the opening is empty or repeats Changes | **Taken.** Gone, with its own mark of time. "In work" opens |
-| The test cannot fail | **Taken.** Pass line above, first question gone |
-| "The same edit everywhere" hides real changes | **Taken, further.** The rule is gone. The commit `74c0e88c` of DSpace, "readonly-context-for-slow-get-request", puts `obtainReadOnlyContext()` in place of `obtainContext()` 12 times in ten files. That changes how requests are answered [own run, `git show -m --first-parent`] |
-| The same rule costs seconds and up to 140 MB | **Taken** with it |
-| In its place, leave out changes of more than 100 files | **Refused.** Of 434 landings of TB in 2026, 24 have more. Of the first 14, 12 are merges of the release branch, so real work [own run, `m.py`]. The rule would hide the largest news |
-| It does not say what the AIs did | **Taken.** Every light has the number of its work. The menu of persons is gone |
-| "now" hides "2 open" | **Taken.** All five words are gone from the drawing |
-| "2 open" is false for fixes carried to release branches | **Taken.** Only folders in work count, not every open branch. Reading all branches is not needed |
-| One subject on several cards | **Taken**, one name, one card. **Refused:** to light all of them together. It would show a change that did not happen |
-| Silent about a change behind the controller | **Taken.** "Changed" is gone from "Asked by" |
-| Function names cannot be known | **Taken.** Controller and address only |
-| The card is a stack of panels | **Taken.** Two things and "More". **Refused:** to put the wiki row behind "More". It is one line, seldom there, and holds what the person decided |
-| The drawing is a table of names | **Half taken.** Code folders are folded. **Refused:** to hide the grey names of screens, controllers and entities. Without the rest nobody sees the spread, and that is what the study above found. "Most boxes have no name at the first look" is the weakness of today (`context.md`). The question after the test checks it |
-| "API" misses most of an API | **Taken.** "Controllers" |
-| Too much after a holiday | **Taken.** Changes does that |
-| What moves, and when | **Taken.** Said in section 4 |
-| Limits without a source | **Taken.** Most are gone. Those left are marked |
-| Notes and arrows have no place | **Taken** for notes. **Refused:** to leave arrows out. The person asked to draw on the map (`context.md`), and they exist. They show only on pointing |
-| Thirty repositories do not fit | **Taken.** Only frames with a lit place |
-| No row for what is not on main | **Taken.** The foot line |
-| Screens in the present Angular style | **Taken.** From the route |
-| The card is the large part | **Taken.** Three rows first, a package of its own, and the test before it |
-| "now" has no full data | **Taken.** Every folder is asked, and a commit counts too |
-| A click on a link has two meanings | **Taken.** Section 5 |
-
-## 11. Left out, and why
+## 10. Left out, and why
 
 - **Settings with old and new values in the card.** Changes opens the file, and the facts of a change belong there.
 - **Size by files, counts of changes, colours by age.** "Size by files says nothing useful" (`context.md`).
@@ -335,14 +298,14 @@ The Map itself sends nothing. The AI never moves the view, never names a place o
 - **Replay of time, summary of the day, tasks on the map, tests on the map.** Nobody's question in the test needs them.
 - **Three candidates with a place elsewhere:** the rule for helpers "before changing a controller, search the other repositories for its address" belongs to the rules for the AI; the list of files that the AI opened belongs to the chat; both need their own trial.
 
-## 12. What nobody has proven
+## 11. What nobody has proven
 
 - That the drawing beats a good list. Section 8.
 - That "In work" is mostly not empty, and that two numbers on a name matter. A shared place is often a shared file: in 535 of 659 pairs of the DSpace UI and 527 of 563 of its server [reader], for merged branches that were open at the same time. In the program's own two folders today it was not: both changed `app`, and no file in common [own run]. So the bottom line says which it is.
 - How many controllers of the person's own projects have no known caller. DSpace hands out its addresses while it runs, so there it is all of them (`pkg/calls/calls.blood`, head). If it is most, the row goes for that project.
 - That it is smooth in the real window, and how long the reading takes in Blood. All times here are those of git.
 
-## 13. The second candidate for the drawing
+## 12. The second candidate for the drawing
 
 ![Two candidates: only what counts, with arrows](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/design-map-answer-boxes-2026-12-27.png?raw=true)
 
@@ -359,84 +322,3 @@ Drawn after the council, when its own drawing was put on a picture with real nam
 Both have the same places, sets, card and keys, so only the last step of drawing differs. B joins three ideas that held: "Names that are not lit fold into a number" (round 3), "Lines only inside the lit set" (round 2) and "A place too big to say something names its lit parts" (round 4). The recommendation is B. Which of the two is built is for the person to say, since the map is their first wish; neither was tested with people.
 
 The card (section 5) does not depend on this and is built first.
-
-## 14. What became of every idea that held
-
-72 ideas held in ten rounds. "Section" is the one of this text.
-
-| Round | Idea | What became of it |
-|---|---|---|
-| 1 | System map: Screens, API, Server, Data | sections 3 and 4 |
-| 1 | Reach: where will I notice this change? | the lines from a screen to its controllers (4), "Used by" in the card (5). Pages for a change in the server: left out, too often wrong (11) |
-| 1 | Open work on the map: two branches in one place | the opening, "In work" (3.1). A conflict itself is said in Changes (built, #280) |
-| 1 | One lit set, and the set comes to it | the base of the design (1, 3) |
-| 1 | From a change to the screens | "Where:" in Changes (3.3) |
-| 1 | The place is a part of the wish | "Ask" puts a link into the chat (6, 9) |
-| 1 | The checked picture under an answer | 3.4 |
-| 1 | The system diagram (from power grids) | joined with the system map |
-| 1 | Two works on one course (from air traffic control) | two numbers on one name (3.1) |
-| 1 | Compared with last time (from radiology) | left out: "Since" was empty on most days or repeated Changes (3.1, 10) |
-| 1 | The answer is pinned to the diagram (from radiology reports) | 3.4 |
-| 1 | A small picture inside each opened change | words instead, "Where:", for most changes touch one place (3.3) |
-| 1 | The Map shows what you are already looking at | 3.3 to 3.5 |
-| 2 | Paste it: a text becomes the lit set | left out: the chat takes the text, and its answer lights the places |
-| 2 | Screens carry the words the users see | left out: needs the texts of each project's translations; the card has the wiki page instead |
-| 2 | It says which version it draws, and draws what is still on a branch | the time in each frame, "Not on main yet" (3.1, 4) |
-| 2 | Every screen as a picture | left out: the software would have to run for it |
-| 2 | Open work under the person's own sentences | the words of a work (3.1) |
-| 2 | Lines only inside the lit set | the arrows of candidate B (13) |
-| 3 | One picture engine for the Map and the boards | left out: a board is written by hand and the Map is read from git; they already share the drawing of boxes |
-| 3 | Names that are not lit fold into a number | code folders (4); all names in candidate B (13) |
-| 3 | New and open are one set | "In work" (3.1) |
-| 3 | Files and lines leave the Map: one file view | step 2 (7) |
-| 3 | Space shows the Map over the list you are in | the card does this without leaving the page (5) |
-| 3 | A place opens beside itself, no zoom | the card (5) |
-| 3 | Arrow keys stop only at lit places | 6 |
-| 3 | A calm pointer, and the same wheel as in Changes | 6 |
-| 3 | The Map can draw the version that runs | left out for now: belongs to Jenkins and Kubernetes (#49) |
-| 3 | Wide changes stand apart | the count in the head (3.3) |
-| 3 | The first day back lasts all day | went with "Since" |
-| 4 | The box is a part of the product, both repositories in it | left out until 16 of 20 changes are sorted right (11) |
-| 4 | A lit place shows how much of it is different | left out: one mark only, the number of the work (10) |
-| 4 | A place too big to say something names its lit parts | `core/auth` (4) |
-| 5 | Every place answers for its own past | "Last on main" and "More" in the card (5) |
-| 5 | Bright is new, pale is the rest of the day | left out by round 6: a second set existed on 5 of 45 days |
-| 5 | A note on the Map is a task that knows its place | left out: a task can hold a link to the place already |
-| 5 | The opened place says what is newly checked | left out: Changes shows the tests of a change (built, #284) |
-| 5 | A screen and the addresses it asks, joined by the function | the address yes, the function no: it cannot be known (10) |
-| 6 | Pointing and opening become one | replaced by "Pointing reads, a click holds" |
-| 6 | One kind of line: screen to controller | 4 |
-| 6 | The Map keeps no clock of its own | 3.1 |
-| 6 | The type size is fixed first | 12 points (4) |
-| 6 | Pointing reads, a click holds | 6 |
-| 6 | One way back out of everything | Esc (6) |
-| 6 | The mouse sleeps until it is moved | step 2 (7) |
-| 6 | Do these two versions fit? | left out for now: a question for the release day, belongs to Changes (#313) |
-| 6 | The same edit in many files lights nothing | refused at the end: it hid a real change (10) |
-| 7 | First change since half a year | the time of the last change in the card says it |
-| 7 | A place also says why | the wiki row of the card (5) |
-| 7 | A changed controller names its functions and who asks | names and address only (5, 10) |
-| 8 | Merged is not new | went with "Since" |
-| 8 | The address in the browser finds the place | the address stands in the card (5); typing one leads there in Search, step 4 |
-| 8 | Open work says where hands are now | "now" (3.1) |
-| 8 | A page lights its places, as an answer does | step 3, with "Show on the map" |
-| 8 | "Everybody else" in the person menu | the menu goes (7); Changes has one (`pkg/changes/menu.blood`) |
-| 8 | The way through the server | left out: too often wrong or silent (11) |
-| 9 | A meeting is news once | two numbers stand as long as both are not finished (3.1) |
-| 9 | "Leave out" one change | not needed, for nothing is held back (3.3) |
-| 9 | A digit means one thing at a time | 3.1, 3.4 |
-| 9 | The sentence speaks only when the drawing cannot | the bottom line (3) |
-| 9 | Names never move | 4; given up in candidate B, see its risk (13) |
-| 9 | The held list is a card | 5 |
-| 9 | The words are handles | pointing at a link frames its place (3.4) |
-| 9 | The first picture is the finished one | "Reading shop-api" (3.6) |
-| 9 | Setup gets its own names | the foot line "Also:" (4) |
-| 9 | An answer says which of its places changed lately | the card says it for each (5) |
-| 10 | "No caller found" says what was read | the words of the card (5) |
-| 10 | A place says what it is, in the words of its code | kind and project in the head of the card (5) |
-| 10 | The frames are the parts of the product | as in round 4 |
-| 10 | The card opens where the name stands | 5, built first |
-| 10 | What the AI opened for this answer | belongs to the chat (#314) |
-| 10 | The AI gets the same card | the sentence for helpers first (#315); the card as a command later (#32) |
-
-8 more ideas were struck and are not listed.

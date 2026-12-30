@@ -1,42 +1,163 @@
-/// The file is run as opencode would run it, by node, with git in the place of ws.exe: git ends with 1 at a word that it does not know, and says the word.
+/// Load the actual generated file in Node. Capture execFile's arguments and its response at the process boundary.
+/// Expected calls are independent of commands.blood. Swapping the bindings of delete and undo must fail.
 namespace workspace
 
-/// Stands in for opencode: takes the tool and the rules of the agents, and says one thing after the other.
-priv const STAND_IN: str = "import plugin from './workspace.mjs'
+priv const STAND_IN: str = "import assert from 'node:assert/strict'
+import child from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+const calls = []
+let response = (protocol) => [null, JSON.stringify({ protocol, result: { status: 'Read', text: '0Done.' } }), '']
+child.execFile = (program, args, options, complete) => {
+  assert.equal(program, 'C:/Example/ws.exe')
+  assert.equal(options.shell, undefined)
+  assert.equal(args[0], '--tool')
+  assert.equal(args[1], '@VERSION@')
+  assert.equal(options.env.WORKSPACE_FOLDER, 'C:/Example/Notes')
+  assert.deepEqual(args.slice(2), ['--stdin'])
+  return {stdin: {
+    on: event => assert.equal(event, 'error'),
+    end: body => {
+      calls.push(JSON.parse(body))
+      complete(...response(args[1]))
+    },
+  }}
+}
+syncBuiltinESMExports()
+const { default: plugin } = await import('./workspace.mjs')
 let tool
 const agents = { lead: { permissions: [] }, general: { permissions: [] } }
+const hooks = new Map()
+let evaluate
 await plugin.setup({
-  tool: { transform: async (f) => f({ add: (t) => { tool = t } }) },
-  agent: { transform: async (f) => f({ list: () => Object.keys(agents).map((id) => ({ id })), update: (id, change) => change(agents[id]) }) },
+  permission: {hook: async (name, check) => { assert.equal(name, 'evaluate'); evaluate = check }},
+  session: { hook: async (name, check) => hooks.set(name, check) },
+  tool: { transform: async f => f({ add: t => { tool = t } }) },
+  agent: { transform: async f => f({ list: () => Object.keys(agents).map(id => ({ id })), update: (id, change) => change(agents[id]) }) },
 })
-console.log(tool.name, tool.options.codemode, agents.lead.permissions.length, JSON.stringify(agents.general.permissions))
-for (const [input, agent] of [[{ what: 'due' }, 'lead'], [{ what: 'about', address: 'a & b' }, 'lead'], [{ what: 'tick' }, 'lead'], [{ what: 'toString', address: 'x' }, 'lead'], [{ what: 'tasks' }, 'general']]) {
-  try { console.log((await tool.execute(input, { agent })).content.split('.').slice(0, 2).join('.')) } catch (e) { console.log(e.message) }
+assert.equal(tool.name, 'workspace')
+assert.equal(tool.options.codemode, false)
+assert.deepEqual(agents.lead.permissions, [])
+assert.deepEqual(agents.general.permissions, [{action:'workspace',resource:'*',effect:'deny'}])
+for (const agent of ['lead','general','custom']) {
+  for (const effect of ['ask','allow','deny']) {
+    for (const [action, resources, protectedEdit] of [
+      ['edit', ['Tasks/a.md'], true], ['edit', ['Tasks/Deleted/a.md'], true],
+      ['edit', ['Wiki/a.md','Tasks/b.md'], true], ['edit', ['today/a.md'], true],
+      ['edit', ['C:/Example/Notes/Tasks/a.md'], true], ['edit', ['Tasks\\\\a.md'], true],
+      ['read', ['Tasks/a.md'], false], ['edit', ['Wiki/a.md'], false],
+      ['edit', ['Tasks.md','Tasks2/a.md','Wiki/Tasks/a.md','C:/Example/Other/Tasks/a.md'], false]
+    ]) {
+      const event = { agent, effect, action, resources }
+      await evaluate(event)
+      assert.equal(event.effect, protectedEdit ? 'deny' : effect)
+    }
+  }
 }
-"
-
-priv fn said_by(dir: str, ws: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    std.sys.Fs.write("${dir}/workspace.mjs", std.bytes.of_str(lead_tool(ws, "C:/Users/Ana \"B\"/Workspace")[0].text))?
-    std.sys.Fs.write("${dir}/stand-in.mjs", std.bytes.of_str(STAND_IN))?
-    let cmd = std.sys.command("node")
-    std.sys.arg(mut cmd, "${dir}/stand-in.mjs")
-    let out = std.sys.run_bytes(cmd, 0)?
-    "${std.text.from_utf8_lossy(out.stdout)}${std.text.from_utf8_lossy(out.stderr)}"
+const run = async (input, agent = 'lead') => JSON.parse((await tool.execute(input, { agent })).content)
+const version = 'v0123456789ABCDEF'
+const task = 'Tasks/1.md', map = 'Map/shop/a & b.js', day = 'Today/2027-02-05.md', line = '  - Ask the café & check prices  '
+const text = '# New title\\n\\nThe lines\\nof a page 🙂', before = 'A & B\\r\\nC', source = 'Tasks/2.md', source_version = 'v23456789ABCDEF01'
+const cases = [
+  [{what:'tasks'}, ['tasks']], [{what:'due'}, ['tasks','due']], [{what:'changes'}, ['changes']], [{what:'projects'}, ['projects']], [{what:'wiki_check'}, ['wiki','check']],
+  [{what:'about',address:map}, ['about',map]], [{what:'show',address:task}, ['show',task]],
+  [{what:'from_day',address:day,line}, ['tasks','from',day,line]],
+  [{what:'inspect',address:task}, ['tasks','inspect',task]],
+  [{what:'create',address:task,text}, ['tasks','create',task,text]],
+  [{what:'edit',address:task,version,before,text}, ['tasks','edit',task,version,before,text]],
+  [{what:'edit',address:task,version,before,text:''}, ['tasks','edit',task,version,before,'']],
+  [{what:'append',address:task,version,text}, ['tasks','append',task,version,text]],
+  [{what:'join',address:task,version,source,source_version}, ['tasks','join',task,version,source,source_version]],
+  ...['tick','untick','delete','undo'].map(what => [{what,address:task,version}, ['tasks',what,task,version]]),
+]
+assert.deepEqual([...tool.input.properties.what.enum].sort(), [...new Set(cases.map(([i]) => i.what))].sort())
+for (const [input, expected] of cases) {
+  for (const field of Object.keys(input)) assert.ok(tool.input.properties[field])
+  await run(input)
+  assert.deepEqual(calls.pop(), expected)
 }
+for (const input of [
+  {what:'create',address:task,text:45}, {what:'edit',address:task,version,before:'',text},
+  {what:'edit',address:task,version,before}, {what:'append',address:task,version,text:'a\\0b'},
+  {what:'join',address:task,version,source}, {what:'join',address:task,version,source,source_version:'no'},
+  {what:'toString'}, {what:'help'}, {what:'tick'}, {what:'delete',address:' '}, {what:'due',address:task},
+  {what:'inspect',address:task,version}, {what:'delete',address:task}, {what:'delete',address:task,version:'bad'},
+  {what:'show',address:task,line}, {what:'show',address:'x\\0y'}, {what:'tasks',other:'ignore'},
+  ...[undefined,'','two\\nlines','a\\0b','read ||value||'].map(line => ({what:'from_day',address:day,line})),
+]) await assert.rejects(run(input))
+await assert.rejects(run({what:'tasks'},'general'))
+assert.equal(calls.length, 0)
+const inspect = {what:'inspect',address:task}
+assert.equal((await run(inspect)).status, 'Unknown')
+response = protocol => [null, JSON.stringify({protocol,result:{status:'Read',text:'Open',version}}), '']
+assert.deepEqual(await run(inspect), {status:'Read',text:'Open',version})
+assert.equal((await run({what:'tasks'})).status,'Unknown')
+response = protocol => [null, JSON.stringify({protocol,result:{status:'Read',text:'Open',version:'bad'}}), '']
+assert.equal((await run(inspect)).status, 'Unknown')
+for (const [code, status, want] of [[0,'Read','Read'],[0,'Done','Done'],[1,'Partial','Partial'],[1,'Refused','Refused'],[1,'Done','Unknown'],[0,'Other','Unknown'],[2,'Unavailable','Unavailable'],[3,'Unknown','Unknown']]) {
+  response = protocol => [code ? {code} : null, JSON.stringify({protocol,result:{status,text:'0Done.'}}), '']
+  assert.equal((await run(status === 'Done' ? {what:'delete',address:task,version} : {what:'tasks'})).status, want)
+}
+response = protocol => [null, JSON.stringify({protocol,result:{status:'Done',text:'Done.'}}), '']
+assert.equal((await run({what:'tasks'})).status, 'Unknown')
+for (const raw of ['0Done.', '{', '{\"protocol\":\"old\",\"result\":{\"status\":\"Done\",\"text\":\"yes\"}}']) {
+  response = () => [null, raw, '']
+  assert.equal((await run({what:'delete',address:task,version})).status, 'Unknown')
+}
+// Inside of a Linux a report has the paths of that Linux. Those of another one, and the words of a task, stay.
+const text_of = async (input, version) => {
+  response = protocol => [null, JSON.stringify({protocol,result:{status:'Read',text:'`//wsl.localhost/Ana/home/a b` //wsl.localhost/Ana-2/x //wsl.localhost/Ana/y',version}}), '']
+  return (await run(input)).text
+}
+const both = '`//wsl.localhost/Ana/home/a b` //wsl.localhost/Ana-2/x //wsl.localhost/Ana/y'
+delete process.env.WSL_DISTRO_NAME
+assert.equal(await text_of({what:'projects'}), both)
+process.env.WSL_DISTRO_NAME = 'Ana'
+for (const what of ['projects','changes']) assert.equal(await text_of({what}), '`/home/a b` //wsl.localhost/Ana-2/x /y')
+assert.equal(await text_of(inspect, version), both)
+delete process.env.WSL_DISTRO_NAME
+response = () => [{code:'ENOENT'}, '', '']
+assert.equal((await run({what:'tasks'})).status,'Unavailable')
+response = () => [{code:'ABORT_ERR'}, '', '']
+assert.equal((await run({what:'tasks'})).status,'Unknown')
+// A cut by the runtime can keep both ends and the word Read. Only this tool's broken result changes.
+assert.deepEqual([...hooks.keys()].sort(), ['compaction','context'])
+const good = JSON.stringify({status:'Read', text:'[truncated] is the literal title'})
+const cut = good.slice(0, 28) + String.fromCharCode(10) + 'cut' + String.fromCharCode(10) + good.slice(-4)
+const part = (name, value) => ({ type:'tool-result', name, result:{type:'text', value} })
+for (const check of hooks.values()) {
+  const broken = part('workspace',cut)
+  const parts = [part('workspace',good),broken,part('read',cut),{...broken, running:true}, { ...broken, result:{type:'error',value:'declined'} }]
+  const original = {role:'tool',content:parts}
+  const user = {role:'user',content:[{type:'text',text:cut}]}
+  const event = {agent:'general',messages:[user,original]}
+  await check(event)
+  assert.equal(event.messages[1],original)
+  event.agent = 'lead'
+  await check(event)
+  assert.equal(event.messages[0],user)
+  const delivered = event.messages[1].content
+  assert.equal(JSON.parse(delivered[1].result.value).status,'Unknown')
+  for (const n of [0,2,3,4]) assert.equal(delivered[n], parts[n])
+  assert.equal(original.content[1].result.value,cut)
+  const stable = event.messages[1]
+  await check(event)
+  assert.equal(stable,event.messages[1])
+}
+console.log('ok')"
 
-test "the tool of the leading AI hands its words on one by one, says how it ended, and answers nobody else" {
+test "Lead calls every command with its own arguments and accepts only typed results (#669)" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        std.test.assert_eq_str("with git", said_by(dir.path(), "git")?, "workspace false 0 [{\"action\":\"workspace\",\"resource\":\"*\",\"effect\":\"deny\"}]
-No. git: 'tasks' is not a git command
-No. git: 'about' is not a git command
-This needs an address.
-There is no such word.
-Only the leading AI has this. Tell it what you need.
-")
-        let none = said_by(dir.path(), "${dir.path().replace("\\", "/")}/not-there.exe")?
-        std.test.assert_eq_str("no ws.exe", if none.contains("so nothing was said to the window") { "" } else { none }, "")
+        let root = dir.path()
+        std.sys.Fs.write("${root}/workspace.mjs", std.bytes.of_str(lead_tool("C:/Example/ws.exe", "C:/Example/Notes")[0].text))?
+        std.sys.Fs.write("${root}/stand-in.mjs", std.bytes.of_str(STAND_IN.replace("@VERSION@", door.PROTOCOL)))?
+        let cmd = std.sys.command("node")
+        std.sys.arg(mut cmd, "${root}/stand-in.mjs")
+        let out = std.sys.run_bytes(cmd, 0)?
+        let text = "${std.text.from_utf8_lossy(out.stdout)}${std.text.from_utf8_lossy(out.stderr)}"
+        std.test.assert_eq_str("all calls", text.trim(), "ok")
+        assert out.status is .Code(0)
     }
 }
 

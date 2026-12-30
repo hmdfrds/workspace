@@ -62,14 +62,14 @@ priv fn note_in(raw: str) -> Option<Note> {
     if ai { text = text[0..text.len - BY_AI.len].trim().clone() }
     if person { text = "${text[0..text.len - NOT_BY_AI.len]}${BY_AI}" }
     if from == "" || (to == "" && text == "") { return .None }
-    .Some(Note { raw: raw.clone(), from, to, text, ai })
+    .Some(Note { raw: raw.clone(), from: addresses.decoded(from), to: addresses.decoded(to), text, ai })
 }
 
 priv fn line_of(from: str, to: str, text: str, ai: bool) -> str {
     let words = std.text.join([w.clone() for w in text.replace("\n", " ").split(" ") if w != ""], " ")
     if to == "" && words == "" { return "" }
     if !ai && words.ends_with(BY_AI) { words = "${words[0..words.len - BY_AI.len]}${NOT_BY_AI}" }
-    "- ${from}${if to != "" { " -> ${to}" } else { "" }}: ${words}${if ai { " ${BY_AI}" } else { "" }}".trim().clone()
+    "- ${written(from)}${if to != "" { " -> ${written(to)}" } else { "" }}: ${words}${if ai { " ${BY_AI}" } else { "" }}".trim().clone()
 }
 
 /// The page after an edit. When the old line is gone meanwhile, new words are written again rather than lost.
@@ -89,7 +89,8 @@ fn State.edit(mut s: State, e: Edit) { s.change([e.clone()]) }
 
 priv fn State.change(mut s: State, edits: Vec<Edit>) {
     let page = s.page.clone()
-    for e in edits { page = edited(page, e); s.edits.push(e.clone()) }
+    // In a visit a moved note follows its file on screen only.
+    for e in edits { page = edited(page, e); if !s.guest { s.edits.push(e.clone()) } }
     s.take_page(page)
 }
 
@@ -181,64 +182,61 @@ fn State.drop_note(mut s: State) {
     if was != "" { s.edit(Edit { was }) }
 }
 
-/// A link to the open file or the place in the middle of the view. The whole
-/// map has no such address. A name shared by two projects can lead to the wrong one.
-pub fn State.for_note(s: State) -> Option<str> {
-    if s.later != "" { return .None }
-    let spot = if s.file is .Some(f) { f.spot } else { s.here(s.view) ?? return .None }
+/// One file or box, by a name that leads back to it. A visit may have read just one ground even when another project has the same name.
+pub fn State.link_here(s: State, found: Vec<repo.Found>) -> Option<addresses.Destination> {
+    if s.only.len() > 0 { return .None }
+    let spot = if s.file is .Some(f) { f.spot } else { s.here(s.view, true) ?? return .None }
     if spot.ground >= s.grounds.len() { return .None }
     let g = s.grounds[spot.ground]
     if spot.box >= g.boxes.len() || g.wrong != "" || s.grounds.count(|other| other.project.name == g.project.name) != 1 { return .None }
     let place = s.address(spot)
-    if s.find(place) == .Some(spot) { .Some(place) } else { .None }
+    let known = repo.folders_of(found)
+    if known.called(place).any(|hit| known.projects[hit.0].store != g.project.store) || s.find(place) != .Some(spot) { return .None }
+    .Some(addresses.Destination { address: .Code { path: place.clone(), place: "" }, title: place, store: g.project.store.clone() })
 }
 
-/// The name of a place, as links to the map write it.
+/// The name of a place, as `State.find` takes it.
 fn State.address(s: State, spot: Spot) -> str {
     let g = s.grounds[spot.ground]
     let b = g.boxes[spot.box]
-    if spot.box == 0 { g.project.name.clone() } else { written(g.project.name, if b.path != "" { b.path } else { b.name }) }
+    if spot.box == 0 { g.project.name.clone() } else { "${g.project.name}/${if b.path != "" { b.path } else { b.name }}" }
 }
 
-/// The signs that part a line are written as in a link, and `State.within` reads them so.
-priv fn written(project: str, place: str) -> str { "${project}/${place.replace("%", "%25").replace(": ", "%3A ").replace(" -> ", " -%3E ")}" }
+/// In a line of notes only the signs that part it are written as in a link, and `note_in` reads them so.
+priv fn written(place: str) -> str { place.replace("%", "%25").replace(": ", "%3A ").replace(" -> ", " -%3E ") }
 
 /// Looks where the notes stand, after every change of the notes or of the projects. Where a file or a folder is gone, git is
 /// asked for its new name, once for every commit that is checked out.
 fn State.settle_notes(mut s: State) {
     s.stands = [Stand { from: s.spot_of(n.from), to: if n.to == "" { .None } else { s.spot_of(n.to) } } for n in s.notes]
     for n in s.notes.clone() { for address in [n.from.clone(), n.to.clone()] {
-        let .Some((ix, rest)) = s.within(address) else { continue }
+        let .Some((ix, rest, .None)) = s.within(address) else { continue }
         let g = s.grounds[ix]
-        if rest == "" || g.wrong != "" || holds_path(g, rest) || moved_now(g, rest) != "" { continue }
-        let question = "gone ${g.project.store} ${g.stamp[0..std.text.find(g.stamp, "\n") ?? 0]} ${rest}"
-        if s.asked.contains(question) { continue }
-        s.asked.insert(question, true)
+        if g.wrong != "" || moved_now(g, rest) != "" { continue }
+        let question = "${g.project.store} ${g.stamp[0..std.text.find(g.stamp, "\n") ?? 0]} ${rest}"
+        if s.traced.contains(question) { continue }
+        s.traced.insert(question, true)
         s.jobs.push(.Gone { project: g.project.clone(), path: rest })
     } }
 }
 
 /// The box a note is about, or the one around it, or the project when nothing is left of it.
 fn State.spot_of(s: State, address: str) -> Option<Spot> {
-    let .Some((ix, rest)) = s.within(address) else { return .None }
+    let .Some((ix, rest, box)) = s.within(address) else { return .None }
+    if box is .Some(own) { return .Some(Spot { ground: ix, box: own }) }
     let g = s.grounds[ix]
-    let now = if rest == "" || holds_path(g, rest) { "" } else { moved_now(g, rest) }
-    if now != "" && s.find(written(g.project.name, now)) is .Some(spot) { return .Some(spot) }
-    if s.find(address) is .Some(spot) { .Some(spot) } else { .Some(Spot { ground: ix, box: 0 }) }
-}
-
-/// A file, a folder or a part with this name is there.
-priv fn holds_path(g: Ground, path: str) -> bool {
-    let below = "${path}/"
-    let low = path.lower()
-    g.at.contains(path) || g.boxes.any(|b| b.path.starts_with(below) || (b.kind == Kind.Part && b.name.lower() == low))
+    let now = moved_now(g, rest)
+    if now != "" && s.find("${g.project.name}/${now}") is .Some(spot) { return .Some(spot) }
+    let up = std.path.parent(rest) ?? ""
+    while up != "" { if g.at.lookup(up) is .Some(around) { return .Some(Spot { ground: ix, box: around }) }; up = std.path.parent(up) ?? "" }
+    .Some(Spot { ground: ix, box: 0 })
 }
 
 /// A commit has moved what was `old` in a project: it is `new` now, and the notes say so from now on. Without a new name
 /// they keep the old one, which may belong to another branch or to a file that is still to come.
 fn State.follow(mut s: State, project: str, old: str, new: str) {
     if new == "" { return }
-    let now = written(project, new)
+    let now = "${project}/${new}"
     let edits: Vec<Edit> = []
     for n in s.notes {
         let (a, b) = (s.names(n.from, project, old), s.names(n.to, project, old))
@@ -257,5 +255,5 @@ fn State.follow(mut s: State, project: str, old: str, new: str) {
 }
 
 priv fn State.names(s: State, address: str, project: str, path: str) -> bool {
-    s.within(address) is .Some((ix, rest)) && rest == path && s.grounds[ix].project.name == project
+    s.within(address) is .Some((ix, rest, _)) && rest == path && s.grounds[ix].project.name == project
 }

@@ -1,0 +1,121 @@
+/// A click on a link to a page, a change or a place in the code. What the window knows opens at once: nothing is claimed by that, for the page then reads the thing itself. Anything else may have
+/// come a moment ago, or be older than every picture, so the disk or git is asked with the same question as for a call from outside (reach.blood), and the page stays until it is found (#670;
+/// docs/design/architecture.md, "Show, and back").
+///
+///     follow ──known──▶ opened
+///          └──▶ looking ──there──▶ opened
+///                  ├── after half a second: "Looking for ...", with "Stop"
+///                  └── not there, Stop, another click, another place, 20 s ──▶ over
+///
+/// It has nothing to do with a call: an AI that shows something does not end what the person asked for, nor the other way round. It is asked among the questions of the page, and not with
+/// the calls, for the same reason. In what is shown (shown.blood) a click works the same way, in its own window.
+/// Tests: clicked_tests.blood, links_tests.blood.
+namespace workspace
+
+/// `beside`: the keys stay where the person writes. `slow`: it takes so long that it is said.
+/// `row`: the row of "Waiting for you" that leads there, by its commit. It has been read when the change opens, and not before. `spot`: the place on the page where it leads
+/// (`State.come`). `opening`: the project store when Open was pressed in a visit, or the empty string for a page.
+struct Click { id: u64, address: addresses.Address, beside: bool, slow: bool = false, opening: Option<str> = .None, row: str = "", spot: Option<Spot> = .None }
+
+/// Until then nothing is said, for a line that comes and goes at once is only a flicker [choice].
+priv const SLOW_MS: i64 = 500
+
+/// To a change or a place in the code, or to a page that is not known.
+fn State.follow_code(mut s: State, address: addresses.Address, beside: bool, mut cmds: ui.Cmds<Msg>, store: str = "") {
+    if address is .Code { path, .. } && s.map.shows(path, store) {
+        s.jump(.Map, mut cmds)
+        cmds.send(.Map(.Show { address: path.clone() }))
+        cmds.send(.Map(if beside { .Beside } else { .Here }))
+        return
+    }
+    if address is .Change { project, sha, .. } && s.changes.shows(project, sha, store) {
+        s.jump(.Changes, mut cmds)
+        cmds.send(.Changes(if beside { .Beside } else { .Here }))
+        cmds.send(.Changes(.Linked { project: project.clone(), sha: sha.clone(), quiet: beside }))
+        return
+    }
+    s.calls += 1
+    s.click = .Some(Click { id: s.calls, address: address.clone(), beside })
+    s.jobs.push(.Reach(s.reach_for(address, true)))
+    cmds.after(std.time.millis(SLOW_MS), .ClickSlow { id: s.calls })
+    cmds.after(std.time.millis(CALL_ENDS), .CallEnds { id: s.calls })
+}
+
+/// Even two projects with the same name and commit can be different checkouts.
+priv fn Outcome.fits(o: Outcome, store: str) -> bool {
+    match o {
+        .Place(p) => p.ground.project.store == store
+        .Change(c) => c.project.store == store
+        .Page(_) => store == ""
+        .Missed(_) => true
+    }
+}
+
+/// The worker has said what became of it. A message may have been begun since the click.
+fn State.clicked(mut s: State, c: Click, move to: Outcome, mut cmds: ui.Cmds<Msg>) {
+    let beside = c.beside || s.chat.draft.keys && s.half_typed()
+    s.click = .None
+    if c.opening is .Some(store) {
+        let .Some(now) = s.shown_place() else { s.note = NO_ONE_PLACE; return }
+        if now.address.path() != c.address.path() { return }
+        if now.store != store || !to.fits(store) {
+            s.note = "This name now leads to a different project. The visit is still open."
+            return
+        }
+    }
+    match move to {
+        .Missed(m) => s.note = repo_words(m)
+        .Page(p) => {
+            s.take_paper(p)
+            if !s.has_page(p.page) { s.note = no_page(p.page.path()); return }
+            s.follow(p.page, mut cmds, beside)
+            s.spot = c.spot.clone()
+        }
+        .Change(there) => {
+            s.jump(.Changes, mut cmds)
+            cmds.send(.Changes(if beside { .Beside } else { .Here }))
+            cmds.send(.Changes(.Brought { found: there.found.clone(), project: there.project.clone(), sha: there.sha.clone(), quiet: beside }))
+            if c.row != "" { s.row_read(c.row, mut cmds) }
+        }
+        .Place(there) => {
+            // The map puts its projects in the order of these.
+            s.changes.know_projects(there.found)
+            s.jump(.Map, mut cmds)
+            cmds.send(.Map(.Brought { ground: there.ground, box: there.box }))
+            cmds.send(.Map(if beside { .Beside } else { .Here }))
+        }
+    }
+}
+
+/// After so long somebody wants to know that it is still being looked for.
+fn State.click_slow(mut s: State, id: u64) { if s.click is .Some(c) && c.id == id { s.click = .Some(Click { slow: true, ..c.clone() }) } }
+
+/// Its time is over. False: this is not its number.
+fn State.click_ends(mut s: State, id: u64) -> bool {
+    let .Some(c) = s.click.clone() else { return false }
+    if c.id != id { return false }
+    s.click = .None
+    s.note = still_silent(c.address, called(c.address))
+    true
+}
+
+fn State.stop_click(mut s: State) {
+    s.click = .None
+    if s.shown.len() > 0 { s.shown[0].in.click = .None }
+}
+
+/// The line above the page, or "". What is shown has no lines of its own.
+fn State.looks_for(s: State) -> str {
+    let one = if s.shown.len() > 0 && s.shown[0].in.click is .Some(_) { s.shown[0].in.click.clone() } else { s.click.clone() }
+    if one is .Some(c) && c.slow { "Looking for ${called(c.address)} …" } else { "" }
+}
+
+/// Without the area, which the person knows: "shop/src/cart.ts".
+priv fn called(address: addresses.Address) -> str {
+    match address {
+        .Code { path, .. } => path.clone()
+        .Page { name, .. } => name.clone()
+        .Change { project, sha, .. } => "${project}/${sha}"
+        .File { .. } | .Here { .. } | .Web { .. } | .Ask { .. } | .Do { .. } | .Outside { .. } | .Nowhere => address.say()
+    }
+}

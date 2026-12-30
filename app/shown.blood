@@ -2,7 +2,8 @@
 ///
 /// It is a second window with the same pages, made for this one look, and it covers the middle (middle.blood). So the pages below are never told that
 /// they were left, "Back" has nothing to put back, and nothing counts as seen: what the second window wants from the disk, the settings or the
-/// history is not done. Looking around, following a link and going back stay in it. The first letter that is written there, and everything else that
+/// history is not done. What its page needs to be seen as it is, it asks and holds itself, as the first window does: pictures, boards, proofs and what git says
+/// (`State.ask_workers`). What is no page there is only once, and it is drawn from the first (`page`). Looking around, following a link and going back stay in it. The first letter that is written there, and everything else that
 /// would change something, opens the same page in the first window and is done there.
 /// Tests: shown_tests.blood.
 namespace workspace
@@ -10,64 +11,100 @@ namespace workspace
 /// What became of the wish to show something. `Offered`: somebody has the keys on the page in the middle, so a line above it asks them.
 enum Shows { Now, Offered, Nowhere { why: str } }
 
-/// `keys`: what had them when it came.
-struct Trip { address: str, in: State, keys: Keys = Keys {} }
+/// `keys`: where the first visit returns them, even after another visit or a preview.
+/// `missing`: what the address names that the open page does not have.
+struct Trip { address: addresses.Address, in: State, keys: Keys = Keys {}, missing: str = "" }
+
+fn State.guest(s: State) -> bool { s.receiver is .Visit(_) }
 
 priv const SHOWN_BAR: f32 = 48.0
 
-/// Shows a page or a change by its address, for somebody else than the person at the keyboard. It never takes the keys. `asked`: they said yes.
+/// Shows a page by its address, for somebody else than the person at the keyboard. It never takes the keys. `asked`: they said yes.
 /// Nobody is asked about an address that leads nowhere.
-fn State.show_for(mut s: State, address: str, mut cmds: ui.Cmds<Msg>, asked: bool = false) -> Shows {
-    // The line that was clicked may have been drawn before the next offer came.
-    if asked && s.offered == address { s.offered = "" }
-    let (path, _) = markdown.page_and_place(address)
-    if !can_show(path) { return .Nowhere { why: "Only a page of the workspace can be shown." } }
-    if path.starts_with("Wiki/") && s.wiki.page_at(path["Wiki/".len..path.len]) is .None { return .Nowhere { why: "There is no page ${path} in this workspace." } }
+fn State.show_for(mut s: State, address: addresses.Address, mut cmds: ui.Cmds<Msg>, asked: bool = false) -> Shows {
+    if asked { s.take_offer(address) }
+    // A change and a place of the map are looked for first (reach.blood). A picture, a board and a page of the internet are opened by other programs or in other ways.
+    if !(address is .Page { .. }) { return .Nowhere { why: "Only a page of the workspace can be shown." } }
+    if is_paper(address) && !s.has_page(address) { return .Nowhere { why: no_page(address.path()) } }
     let to = s.second()
     let own = ui.Cmds.new<Msg>()
     to.follow(address, mut own, true)
     if to.visits.len() == 0 { return .Nowhere { why: if to.note != "" { to.note.clone() } else { "Only a page of the workspace can be shown." } } }
-    if !asked && s.writes_in_middle() { s.offered = address.clone(); return .Offered }
+    s.cover(address, move to, move own, mut cmds, asked)
+}
+
+/// The person said yes to this one. The line that was clicked may have been drawn before the next offer came.
+fn State.take_offer(mut s: State, address: addresses.Address) { if s.offered is .Some(one) && one == address { s.offered = .None } }
+
+/// Shows a commit that was looked for and found (reach.blood).
+fn State.show_change(mut s: State, address: addresses.Address, there: git.There, asked: bool, mut cmds: ui.Cmds<Msg>) -> Shows {
+    let to = s.second()
+    let own = ui.Cmds.new<Msg>()
+    to.jump(.Changes, mut own)
+    own.send(.Changes(.Beside))
+    own.send(.Changes(.Brought { found: there.found.clone(), project: there.project.clone(), sha: there.sha.clone() }))
+    s.cover(address, move to, move own, mut cmds, asked)
+}
+
+/// The same for a place of the map.
+fn State.show_on_map(mut s: State, address: addresses.Address, move there: map.There, asked: bool, mut cmds: ui.Cmds<Msg>) -> Shows {
+    let to = s.second()
+    // The map puts its projects in the order of these.
+    to.changes.know_projects(there.found)
+    let own = ui.Cmds.new<Msg>()
+    to.jump(.Map, mut own)
+    own.send(.Map(.Beside))
+    own.send(.Map(.Brought { ground: there.ground, box: there.box }))
+    s.cover(address, move to, move own, mut cmds, asked)
+}
+
+/// Puts it over the page. Whoever writes there is asked first.
+priv fn State.cover(mut s: State, address: addresses.Address, move to: State, move own: ui.Cmds<Msg>, mut cmds: ui.Cmds<Msg>, asked: bool) -> Shows {
+    if !asked && (s.front() != Front.Page || s.has_preview() || s.writes_in_middle()) { s.offered = .Some(address.clone()); return .Offered }
     to.visits = []
-    if !asked { s.offered = "" }
-    s.shown = [Trip { address: address.clone(), in: move to, keys: s.above.now.clone() }]
+    if !asked { s.offered = .None }
+    let name = address.place()
+    // `State.follow_code` goes on without it (issue #658).
+    let missing = if name != "" && (address is .Code { .. } || address is .Change { .. }) { "A change and a file are shown as a whole, without \"#${name}\"." } else { "" }
+    let keys = s.behind_visit()
+    let chat = s.shown.len() > 0 && keys.id == s.chat.field_id()
+    s.take_away()
+    s.shown = [Trip { address: address.clone(), in: move to, keys, missing }]
+    if chat { s.give_back(s.shown[0].keys.clone(), mut cmds) }
     s.pass_shown(move own, mut cmds, false)
     .Now
 }
 
-/// A picture, a board and a page of the internet are opened by other programs or in other ways.
-priv fn can_show(path: str) -> bool {
-    path.starts_with("Map/") || path.starts_with("Changes/") || path.ends_with(".md") && (path.starts_with("Today/") || path.starts_with("Tasks/") || path.starts_with("Wiki/"))
-}
-
 /// The name that the person knows it by: a task has only a number in its address.
-fn State.known_as(s: State, address: str) -> str {
-    let (path, _) = markdown.page_and_place(address)
-    if path.starts_with("Tasks/") && s.tasks.task_at(path["Tasks/".len..path.len]) is .Some(ix) { return markdown.before_values(s.tasks.tasks[ix].title()) }
-    if path.starts_with("Wiki/") && s.wiki.page_at(path["Wiki/".len..path.len]) is .Some(ix) && s.wiki.pages[ix].title != "" { return markdown.before_values(s.wiki.pages[ix].title) }
-    if path.ends_with(".md") { path[0..path.len - ".md".len].clone() } else { address.clone() }
+fn State.known_as(s: State, address: addresses.Address) -> str {
+    let .Page { area, name, .. } = address else { return address.say() }
+    if area == .Tasks && s.tasks.task_at(name) is .Some(ix) { return markdown.before_values(s.tasks.tasks[ix].title()) }
+    if area == .Wiki && s.wiki.page_at(name) is .Some(ix) && s.wiki.pages[ix].title != "" { return markdown.before_values(s.wiki.pages[ix].title) }
+    let path = address.path()
+    path[0..path.len - ".md".len].clone()
 }
 
 /// The same pages as they are now. It begins at a place without an address, so every address leads somewhere else.
-priv fn State.second(s: State) -> State {
+priv fn State.second(mut s: State) -> State {
     let to = State.of(s.folder, s.today.now)
     to.place = .Agents
     to.today = s.today.to_show()
     to.tasks = s.tasks.clone()
     to.wiki = s.wiki.clone()
     to.changes = s.changes.to_show()
-    to.map = s.map.clone()
-    to.map.jobs = []
+    to.map = s.map.to_show()
     to.settings = s.settings.clone()
-    to.album = s.album.clone()
-    to.shots = s.shots.clone()
-    to.card.folders = s.card.folders.clone()
-    to.card.left_out = s.card.left_out.clone()
+    to.aside = s.aside.to_show()
+    to.card.roots = s.card.roots.clone()
     // A search below is about what lies below (editor/find.blood).
     to.today.page.find = .None
     to.tasks.page.find = .None
     to.wiki.page.find = .None
-    to.scripts.away = true
+    // Name the controls and the receiver before following the first link.
+    // Click numbers are local. A reply belongs to this visit even when another click has the same number.
+    let id = if s.call is .Some(c) { c.id } else { s.calls += 1; s.calls }
+    to.receiver = .Visit(id)
+    to.pages_in(visit_id(id).child("page"))
     to.calm = s.calm
     to.copied = s.copied.clone()
     to
@@ -78,53 +115,125 @@ priv fn State.writes_in_middle(s: State) -> bool {
     if s.place == Place.Agents { s.agents.keys } else { s.above.now.id != ui.Id.none() && !s.chat.draft.keys && s.shown.len() == 0 }
 }
 
+fn visit_id(id: u64) -> ui.Id { root_id().child("middle").child("shown").index(id) }
+
 /// Draws it, with the way back above it.
 priv fn trip(mut v: ui.View<Msg>, s: State, room: ui.Rect) needs { look.Theme } {
-    v.key(.Escape, ui.Mods {}, .Hide)
-    v.col("shown", ui.Box { h: .Fill }) { mut v =>
+    let .Visit(id) = s.shown[0].in.receiver else { return }
+    if !s.has_preview() { v.key(.Escape, ui.Mods {}, .Hide) }
+    v.col_at("shown", id, ui.Box { h: .Fill }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed(SHOWN_BAR), align: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             look.button(mut v, "back", "Back", false, .Hide)
             v.row("t", ui.Box { w: .Fill }) { mut v => look.brief(mut v, "t", "Shown by the AI", ui.FACE_REGULAR, look.quiet()) }
             look.button(mut v, "open", "Open", false, .Stay)
         }
-        v.scope("page", |move m: Msg| -> Msg { .Shown([move m]) }) { mut v => area(mut v, s.shown[0].in, ui.Rect.new(room.x, room.y + SHOWN_BAR, room.w, room.h - SHOWN_BAR)) }
+        v.scope("page", |move m: Msg| -> Msg { .Shown([move m]) }) { mut v => area(mut v, s.shown[0].in, ui.Rect.new(room.x, room.y + SHOWN_BAR, room.w, room.h - SHOWN_BAR), s) }
     }
 }
 
-/// Where it is now: a link in it may have led on.
-fn State.shown_address(s: State) -> str {
-    let here = s.shown[0].in.address_here()
-    if here != "" { here } else { s.shown[0].address.clone() }
+/// The place the person reached. The starting address contributes only a heading on the same page.
+fn State.shown_place(s: State) -> Option<addresses.Destination> {
+    if s.shown.len() == 0 { return .None }
+    let t = s.shown[0]
+    let .Some(here) = t.in.link_here() else { return .None }
+    if t.address is .Page { .. } && t.address.path() == here.address.path() { here.address = t.address.clone() }
+    .Some(here)
 }
 
-/// Whether what is shown is there: "", or why not. None: git was asked and has not answered. All other pages were there when it was opened.
+/// Whether all of what is shown has come: "", or why not. None: git was asked and has not answered, or the heading is still looked for. A page and a place of the map were there when it was opened.
 fn State.shown_came(s: State) -> Option<str> {
     if s.shown.len() == 0 { return .None }
     let there = s.shown[0].in
-    match there.place { .Changes => there.changes.link_came(), .Map => there.map.place_came(), _ => .Some("") }
+    match there.place {
+        .Changes => there.changes.link_came()
+        .Map => there.map.link_came()
+        .Today | .Tasks | .Wiki => if there.spot is .Some(_) { .None } else { .Some("") }
+        .Secrets | .Settings | .Agents => .Some("This place has no address.")
+    }
 }
 
-/// Back: what lies below is there as it was. The keys go where they were before the button took them, or where they were when this came.
+/// Only the first visit can see the original field and its selection. A second one may see the keys
+/// of the first visit's file or find bar. The chat stays in the window and keeps its selection itself.
+priv fn State.behind_visit(s: State) -> Keys {
+    if s.shown.len() == 0 { return s.above.now.clone() }
+    if s.chat.draft.keys { return Keys { id: s.chat.field_id() } }
+    s.shown[0].keys.clone()
+}
+
+/// Back returns the keys to the same field, however many places were shown.
 fn State.hide_shown(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.shown.len() == 0 { return }
-    let keys = if s.chat.draft.keys { s.above.now.clone() } else { s.shown[0].keys.clone() }
-    s.shown = []
+    let keys = s.behind_visit()
+    s.take_away()
     if keys.id != ui.Id.none() { s.give_back(keys, mut cmds) }
 }
 
-/// "Open": the person goes there, as with a link. `writes`: the caret goes where they write, and not to the heading that was shown.
-fn State.stay_there(mut s: State, mut cmds: ui.Cmds<Msg>, writes: bool = false) {
-    let address = s.shown_address()
-    let (page, _) = markdown.page_and_place(s.shown[0].address)
-    if !writes && page == address { address = s.shown[0].address.clone() }
+const NO_ONE_PLACE: str = "There is no single place to open here. Choose a page, a file or a commit."
+
+/// Open as with a link. True only for an immediate handoff. A first edit cannot go to the page underneath a failed or unfinished lookup.
+fn State.stay_there(mut s: State, mut cmds: ui.Cmds<Msg>, writes: bool = false) -> bool {
+    if s.shown.len() == 0 { return false }
+    let .Some(here) = s.shown_place() else { s.note = NO_ONE_PLACE; return false }
+    // When writing, the caret belongs at the click, even on a page reached by its heading.
+    let to = if writes && here.address is .Page { .. } { addresses.at_path(here.address.path()) } else { here.address.clone() }
+    s.follow(to, mut cmds, false, here.store)
+    if s.click is .Some(c) {
+        s.click = .Some(Click { opening: .Some(here.store.clone()), ..c.clone() })
+        return false
+    }
+    s.take_away()
+    true
+}
+
+/// It goes. Its pictures are its own, and the window holds them until it is told to let go.
+fn State.take_away(mut s: State) {
+    // An independent click on the page can outlive a visit. Open belongs to the visit it came from.
+    if s.click is .Some(c) && c.opening is .Some(_) { s.click = .None }
+    let free: Vec<ui.ImageId> = []
+    for t in s.shown { for image in t.in.images() { free.push(image) } }
+    for image in free { s.wants.push(.Free { image }) }
     s.shown = []
-    s.follow(address, mut cmds)
+}
+
+/// All files are looked at again, for what it shows too.
+fn State.look_shown(mut s: State) {
+    for ix in 0..s.shown.len() {
+        s.shown[ix].in.ask_again()
+        s.shown[ix].in.aside.look()
+        s.shown[ix].in.changes.look_at_links()
+    }
+}
+
+/// What goes on in the window of the person without a message goes on in it as well. `front`: as for `ask_places`. True when something of it is another one.
+fn State.work_shown(mut s: State, front: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if s.shown.len() == 0 { return false }
+    let some = s.shown[0].in.watch()
+    if s.shown[0].in.aside.tick(std.sys.Clock.now()) { some = true }
+    if some { s.shown[0].in.gather() }
+    s.shown[0].in.ask_places(std.sys.Clock.wall().ns / 1_000_000, front)
+    s.take_over()
+    some
+}
+
+/// Changes and the map in it need the projects, and the page of the person reads them for both (changes/guest.blood). True when more of it is on the screen.
+fn State.read_for_shown(mut s: State, now: i64) -> bool {
+    if s.shown.len() == 0 { s.changes.host(.Nothing, now); return false }
+    let wish = s.shown[0].in.changes.wish()
+    s.changes.host(wish, now)
+    let lent = s.shown[0].in.changes.borrow(s.changes)
+    let nobody = ui.Cmds.new<Msg>()
+    let some = lent.some
+    s.shown[0].in.changes_out(move lent.out, mut nobody)
+    some
 }
 
 /// Looks in it for the heading or the box that its address names (links.blood). True when something is another one on the screen.
 fn State.arrive_shown(mut s: State) -> bool needs { std.sys.Clock } {
     if s.shown.len() == 0 { return false }
+    // What was said before has nothing to do with the place.
+    s.say_shown()
     let there = s.shown[0].in.arrive()
+    if s.shown[0].in.note != "" { s.shown[0].missing = s.shown[0].in.note.clone() }
     s.say_shown()
     there
 }
@@ -135,10 +244,11 @@ priv fn State.say_shown(mut s: State) { if s.shown[0].in.note != "" { s.note = s
 /// It is a copy of the moment when it was shown. Does it still say what the page says?
 priv fn State.is_still_so(s: State) -> bool {
     let then = s.shown[0].in
-    match then.place {
-        .Tasks => !then.tasks.tasks.any(|t| (then.tasks.opened == "" || t.file == then.tasks.opened) && !s.tasks.tasks.any(|now| now.file == t.file && now.raw() == t.raw()))
-        .Wiki => then.wiki.written() is .Some(ix) && s.wiki.page_at(then.wiki.pages[ix].path) is .Some(now) && s.wiki.pages[now].text == then.wiki.pages[ix].text
-        _ => true
+    match then.place.written() {
+        .Some(.Tasks) => !then.tasks.tasks.any(|t| (then.tasks.opened == "" || t.file == then.tasks.opened) && !s.tasks.tasks.any(|now| now.file == t.file && now.raw() == t.raw()))
+        .Some(.Wiki) => then.wiki.written() is .Some(ix) && s.wiki.page_at(then.wiki.pages[ix].path) is .Some(now) && s.wiki.pages[now].text == then.wiki.pages[ix].text
+        // The day is read again for what is shown, and the others show nothing that somebody writes.
+        .Some(.Today) | .None => true
     }
 }
 
@@ -146,10 +256,16 @@ priv fn State.is_still_so(s: State) -> bool {
 fn State.shown_on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // It was closed while this was on its way.
     if s.shown.len() == 0 { return }
+    // `Shown` comes from the person. The replies of workers and the page's own messages come through `Within`.
+    // Selecting another commit or file can leave the same area and visit on the screen.
+    if !is_told(msg) && moves_on(msg) {
+        if s.call is .Some(c) && s.shown[0].in.receiver == .Visit(c.id) { s.end_call(.Refused, WENT_ON) }
+        if s.click is .Some(c) && c.opening is .Some(_) { s.click = .None }
+    }
     if !only_visits(msg) {
         let caret = if s.shown[0].in.page_here() is .Some(p) { p.page.caret } else { 0 }
         let still = s.is_still_so()
-        s.stay_there(mut cmds, true)
+        if !s.stay_there(mut cmds, true) { return }
         // Nobody deletes or changes what they have not seen.
         if !still { if s.note == "" { s.note = "This page was changed after it was shown. It is open as it is now, and nothing was done." }; return }
         // Another day has to be read first, so there the first letter only opens it.
@@ -165,31 +281,42 @@ fn State.look_on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.shown.len() == 0 { return }
     let seeks = is_find(msg)
     let bar = opens_bar(msg)
+    let before = s.preview_in_visit()
     let own = answer(mut s.shown[0].in, move msg, ui.Cmds.new<Msg>())
+    // The window holds the keys of the original page or chat, even when the preview shows the whole file.
+    let after = s.preview_in_visit()
+    if !before && after { s.lend_keys(false) }
+    if before && !after { s.give_back(s.above.beside.clone(), mut cmds) }
     let long = if s.shown[0].in.page_here() is .Some(p) && p.find is .Some(words) { words.len } else { 0 }
     if bar is .Some(id) && long > 0 { s.mark_words(id, long) }
     s.pass_shown(move own, mut cmds, seeks)
 }
 
-/// What it wants next. Its own messages come back to it, and only what a click asks of the rest of the program goes on. `seeks`: the person pressed Ctrl+F,
-/// and only then it gets the keys.
+/// Its messages come back to it. Only a click in a preview or Ctrl+F can take the keys.
 priv fn State.pass_shown(mut s: State, move own: ui.Cmds<Msg>, mut cmds: ui.Cmds<Msg>, seeks: bool) {
+    let to = s.shown[0].in.receiver
+    let preview: Option<ui.Id> = if s.preview_in_visit() { .Some(s.preview_keys()) } else { .None }
     own.drain() { move e =>
         match move e {
-            .Send { msg } => if goes_out(msg) { cmds.send(move msg) } else if !is_mark(msg) { cmds.send(.Within([move msg])) }
-            .Focus { key } => if seeks { cmds.focus(key) }
-            other => cmds.push((move other).map(|move m: Msg| -> Msg { if m is .Quiet { move m } else { .Within([move m]) } }))
+            .Send { msg } => if goes_out(msg) { cmds.send(move msg) } else if !is_mark(msg) { cmds.send(to.wrap(move msg)) }
+            .Focus { key } => if seeks || preview == .Some(key) { cmds.focus(key) }
+            other => cmds.push((move other).map(|move m: Msg| -> Msg { if m is .Quiet { move m } else { to.wrap(move m) } }))
         }
     }
     s.say_shown()
     // A link in copied words is said from the folder of its page, also when they are pasted below.
     s.copied = s.shown[0].in.copied.clone()
-    for w in move std.mem.replace(mut s.shown[0].in.wants, []) { if w is .Copy { .. } || w is .CopySecret { .. } || w is .CopyPage { .. } { s.wants.push(move w) } }
-    for j in move std.mem.replace(mut s.shown[0].in.jobs, []) { if j is .Open { .. } || j is .Edit { .. } || j is .Show { .. } { s.jobs.push(move j) } }
+    s.take_over()
 }
 
-/// A question for the AI, and another place of the program.
-priv fn goes_out(msg: Msg) -> bool { msg is .Chat(.Ask { .. }) || msg is .Go(_) || msg is .Sent(_) }
+/// What it wants from the window and the workers, but for everything that would change something.
+priv fn State.take_over(mut s: State) {
+    for w in move std.mem.replace(mut s.shown[0].in.wants, []) { if w is .Copy { .. } || w is .CopySecret { .. } || w is .CopyPage { .. } || w is .Free { .. } { s.wants.push(move w) } }
+    for j in move std.mem.replace(mut s.shown[0].in.jobs, []) { if j is .Open { .. } || j is .Edit { .. } || j is .Show { .. } || j is .Reach(_) || j is .Picture { .. } { s.jobs.push(move j) } }
+}
+
+/// A question for the AI, what the person writes about, and another place of the program.
+priv fn goes_out(msg: Msg) -> bool { msg is .Chat(.Ask { .. }) || msg is .Chat(.Append { .. }) || msg is .Chat(.About(_)) || msg is .Go(_) || msg is .Sent(_) }
 
 /// What the program remembers of a visit.
 priv fn is_mark(msg: Msg) -> bool { msg is .Settings(_) || msg is .Chat(_) || msg is .Search(_) }
@@ -198,7 +325,12 @@ priv fn is_mark(msg: Msg) -> bool { msg is .Settings(_) || msg is .Chat(_) || ms
 /// one that was forgotten here would open the page as soon as the mouse is over it.
 fn only_visits(msg: Msg) -> bool {
     match msg {
-        .Changes(_) | .Large(_) | .Picture(_) | .Told { .. } => true
+        .Changes(_) | .Large(_) | .Told { .. } | .Reached { .. } | .CallEnds { .. } | .ClickSlow { .. } => true
+        .Aside(m) => match m {
+            .Page(p) => only_looks(p)
+            .Told { .. } | .Close | .All | .Scroll { .. } | .Map => true
+        }
+        .Card(_) => true
         .Map(m) => !(m is .Take(_) || m is .Writing || m is .Words(_) || m is .Put || m is .DropNote)
         .Today(.Page { m, .. }) | .Today(.Other { m, .. }) | .Tasks(.Page(m)) | .Wiki(.Page(m)) => only_looks(m)
         .Today(m) => match m {
@@ -208,14 +340,17 @@ fn only_visits(msg: Msg) -> bool {
         .Tasks(m) => match m {
             .Board | .Again | .Open { .. } | .Read(_) | .Move { .. } | .Scrolled { .. } => true
             .Block { .. } | .Reason(_) | .SaveReason | .CancelReason | .GoOn { .. } | .UndoReason => false
-            .Page(_) | .New { .. } | .Parts { .. } | .Tag(_) | .Add { .. } | .Settle { .. } | .Undate { .. } | .Unsettle { .. } | .Keep { .. } | .Draft { .. } | .Create | .Leave | .Line | .Down | .Enter { .. } | .Tick { .. } | .Delete { .. } | .Undo { .. } | .Give { .. } | .Fold => false
+            .Page(_) | .New { .. } | .History { .. } | .Origin { .. } | .Parts { .. } | .Tag(_) | .Add { .. } | .Settle { .. } | .Undate { .. } | .Unsettle { .. } | .Keep { .. } | .Draft { .. } | .Create | .Leave | .Line | .Down | .Enter { .. } | .Tick { .. } | .Delete { .. } | .Undo { .. } | .Give { .. } | .Fold => false
         }
         .Wiki(m) => match m {
             .Here(_) | .Open { .. } | .Found { .. } | .Write | .Compare(_) | .CompareAt { .. } | .CompareBar { .. } | .Linker { .. } | .Below { .. } => true
             .Tree { act, .. } => match act { .Bar { .. } | .Point { .. } | .Keys(_) | .Show { .. } => true, .Hold { .. } | .Over { .. } | .Drop | .Stop | .Fold { .. } | .Move { .. } => false }
-            .Page(_) | .Keep { .. } | .Add { .. } | .Draft { .. } | .Create | .Leave | .Delete | .Return | .History | .Copy | .Gone | .First | .Check | .Code { .. } | .PutBack(_) | .PutBoard { .. } | .PutAgain => false
+            .Page(_) | .Keep { .. } | .Add { .. } | .Draft { .. } | .Create | .Leave | .Delete | .Return | .History | .Copy | .Old | .First | .Check | .Code { .. } | .PutBack(_) | .PutBoard { .. } | .PutAgain => false
         }
-        _ => false
+        // The keys and the buttons of the window, and what belongs to it and to no page.
+        .Start | .Minute | .Go(_) | .SwitchPane | .Previous | .Find | .Quick(_) | .NewTask | .Tag(_) | .Note { .. } | .Heard { .. } | .Quiet | .Focus | .There | .Fold(_) | .Named(_) | .Left | .Keys(_) | .Hide | .Stay | .Look(_) | .StopClick => false
+        .Picture(_) | .Collected { .. } | .CopyBoard { .. } | .Packed(_) | .Untidy | .Renamed { .. } | .Resume { .. } | .Shown(_) | .Within { .. } | .Asked(_) | .Answered { .. } | .Came { .. } | .Script(_) | .Made(_) => false
+        .Search(_) | .Secrets(_) | .Settings(_) | .Branch(_) | .Sent(_) | .History(_) | .Backup(_) | .Chat(_) | .Agents(_) => false
     }
 }
 
@@ -224,15 +359,22 @@ priv fn is_find(msg: Msg) -> bool { msg is .Today(.Page { m: .Find { .. }, .. })
 
 priv fn only_looks(m: editor.Msg) -> bool {
     match m {
-        .Page { stroke, .. } => match stroke { .Put { .. } | .Hold { .. } | .Pull { .. } | .Drop | .Pick { .. } | .All | .Copy | .Scroll => true, .Write { .. } | .Lay { .. } | .Enter | .Erase { .. } | .Tick { .. } | .Box | .Cut | .Paste | .Undo | .Redo => false }
-        // A button writes into the chat, and that lies outside.
-        .Link { address } => markdown.asked_by(address) is .None
-        .Bar { .. } | .Find { .. } | .Keys(_) | .Secret { .. } | .Large { .. } | .Close => true
-        .Tag { .. } | .Box { .. } | .Send | .Give | .Tail { .. } | .Board { .. } | .Foot { .. } | .Place { .. } => false
+        .Page { stroke, .. } => match stroke { .Put { .. } | .Hold { .. } | .Pull { .. } | .Drop | .Pick { .. } | .All | .Copy | .Scroll => true, .Write { .. } | .Lay { .. } | .Enter | .Erase { .. } | .Tick { .. } | .Move { .. } | .Box | .Cut | .Paste | .Undo | .Redo => false }
+        // A button can append words to the real draft through `goes_out`. It never sends them.
+        .Link { .. } | .Foot { .. } | .Place { .. } => true
+        .Bar { .. } | .Find { .. } | .Keys(_) | .Secret { .. } | .Large { .. } | .Close | .Tail { .. } => true
+        .Tag { .. } | .Box { .. } | .Send | .Give | .Board { .. } => false
     }
 }
 
-/// Git and the other workers answer both windows: each knows which questions are its own.
+/// A visit borrows the list of commits already asked for (`map.State.to_show`).
+/// Only the files of those commits are shared. Reads of the map itself go to the map that asked.
+fn shared_answer(msg: Msg) -> bool {
+    if msg is .Map(m) { return m is .Touched { .. } }
+    !(msg is .Reached { .. } || msg is .Aside(_) || msg is .Card(_))
+}
+
+/// A worker's answer never counts as the person going on.
 fn is_told(msg: Msg) -> bool {
     match msg {
         .Changes(m) => m is .Git(_) || m is .Callers { .. } || m is .Watched(_) || m is .Fitted(_) || m is .Ahead(_)
@@ -240,7 +382,12 @@ fn is_told(msg: Msg) -> bool {
         .Today(m) => m is .Read(_)
         .Tasks(m) => m is .Read(_)
         .Wiki(m) => m is .Found { .. }
-        .Told { .. } => true
-        _ => false
+        .Aside(m) => m is .Told { .. }
+        .Card(_) => true
+        .Told { .. } | .Reached { .. } => true
+        // What only the window of the person asks for, or nobody.
+        .Start | .Minute | .Go(_) | .SwitchPane | .Previous | .Find | .Quick(_) | .NewTask | .Tag(_) | .Note { .. } | .Heard { .. } | .Quiet | .Focus | .There | .Fold(_) | .Named(_) | .Left | .Keys(_) | .Hide | .Stay | .Look(_) | .StopClick => false
+        .Picture(_) | .Collected { .. } | .CopyBoard { .. } | .Packed(_) | .Large(_) | .Untidy | .Renamed { .. } | .Resume { .. } | .Shown(_) | .Within { .. } | .Asked(_) | .Answered { .. } | .Came { .. } | .Script(_) | .Made(_) | .CallEnds { .. } | .ClickSlow { .. } => false
+        .Search(_) | .Secrets(_) | .Settings(_) | .Branch(_) | .Sent(_) | .History(_) | .Backup(_) | .Chat(_) | .Agents(_) => false
     }
 }

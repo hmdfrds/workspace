@@ -1,6 +1,9 @@
 /// Asks the installed git about small repositories made for each test (pkg/trial).
 namespace git
 
+/// The projects in these folders, but for those of these stores.
+fn rooted(folders: Vec<str>, left_out: Vec<str> = []) -> repo.Roots { repo.Roots { folders: folders.clone(), left_out: left_out.clone() } }
+
 fn begin(folder: str) -> trial.Trial needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } { trial.at(folder, env_of(std.sys.Env.vars_bytes()))? }
 
 fn now() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
@@ -9,10 +12,19 @@ fn local(at: i64) -> Option<std.time.DateTime> needs { std.sys.Clock } { try { .
 /// What is not finished in a project, at the first look.
 fn left_in(p: repo.Project, env: Vec<str>) -> repo.Work needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { work(p, env, .None, |at| local(at)) }
 
+/// The project there as a look at all of them has it, with what is checked out.
+fn project_in(t: trial.Trial, name: str) -> repo.Project needs { std.sys.Fs, std.sys.Process } {
+    let all: Vec<repo.Found> = [find("${t.folder}/${name}")]
+    read_heads(t.env, mut all)
+    all[0].projects[0].clone()
+}
+
+/// The commit that is checked out where no branch is.
+fn loose_in(p: repo.Project) -> Vec<str> { if p.on is .Commit(sha) { [sha.clone()] } else { [] } }
+
 fn told(t: trial.Trial, name: str, ask: repo.Ask, seen: str = "") -> repo.Story needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let found = find("${t.folder}/${name}")
-    let p = found.projects[0]
-    story(p, t.env, [p.head.clone()], ask, seen, now(), |at| local(at))
+    let p = project_in(t, name)
+    story(p, t.env, loose_in(p), ask, seen, now(), |at| local(at))
 }
 
 fn titles(s: repo.Story) -> str { std.text.join([e.title.clone() for e in s.entries], " | ") }
@@ -41,8 +53,8 @@ const ALL: repo.Ask = repo.Ask { since: repo.Since.All }
 fn keys_of(entries: Vec<repo.Entry>) -> str { std.text.join([std.text.join(e.keys, "+") for e in entries], " | ") }
 
 fn keys_drawn(t: trial.Trial, name: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let p = find("${t.folder}/${name}").projects[0]
-    keys_of([b.entry.clone() for b in tree(p, t.env, repo.Viewer { heads: [p.head.clone()] }, now(), |at| local(at)).boxes])
+    let p = project_in(t, name)
+    keys_of([b.entry.clone() for b in tree(p, t.env, repo.Viewer { heads: loose_in(p) }, now(), |at| local(at)).boxes])
 }
 
 test "a change that names a pull request of another project has the same name as that pull request, and a number alone has not (issue #158)" {
@@ -200,9 +212,10 @@ test "an empty repository, a clone that is cut off, no branch checked out, and t
 
         let _ = t.run("full", ["worktree", "add", "-q", "--detach", "${t.folder}/second", two.clone()])
         t.write("second/x.txt", "x")?
-        let all = find_all(["${t.folder}/full", "${t.folder}/second"])
+        let all = find_all(rooted(["${t.folder}/full", "${t.folder}/second"]))
+        read_heads(t.env, mut all)
         let second = all[1].projects[0]
-        assert !second.first && second.head == two && second.store == all[0].projects[0].store
+        assert !second.first && second.on == repo.On.Commit(two) && second.store == all[0].projects[0].store
         assert left_in(second, t.env).words() == "1 file not committed"
         let alone = t.commit("second", "On no branch")?
         let both = story(all[0].projects[0], t.env, ["", alone.clone()], ALL, "", now(), |at| local(at))
@@ -245,6 +258,13 @@ test "nothing of a repository is started" {
         t.write("bad/.gitattributes", "*.txt filter=evil\n")?
         assert left_in(p, t.env).words().starts_with("changes that are not committed are not shown")
         assert !std.sys.Fs.exists("${t.folder}/started")?
+        // One letter of an old code page in a remark hides nothing of the settings (#401).
+        let settings = std.sys.Fs.read("${p.store}/config")?
+        let odd: Vec<u8> = ['#', 0xE9, '\n']
+        settings.append_move(odd)
+        std.sys.Fs.write("${p.store}/config", settings)?
+        assert left_in(p, t.env).words().starts_with("changes that are not committed are not shown")
+        assert !std.sys.Fs.exists("${t.folder}/started")?
     }
 }
 
@@ -268,12 +288,12 @@ test "the environment of git leads to no other repository and speaks English" {
 }
 
 /// The answer to one job, asked at noon of day 100 after 1 January 1970, by somebody whose clock is a day ahead.
-fn answer_to(t: trial.Trial, job: repo.Job) -> repo.Answer needs { std.sys.Fs, std.sys.Process } {
+fn answer_to(t: trial.Trial, job: repo.Job) -> repo.Answer needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     do_job(job, t.env, 100 * 86_400 + 43_200, |at| .Some(std.time.utc(std.time.Timestamp { ns: (at + 86_400) * 1_000_000_000 })))
 }
 
 test "every job has one answer, and its times are those of the caller" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let t = begin(dir.path())?
@@ -281,7 +301,7 @@ test "every job has one answer, and its times are those of the caller" {
         let first = t.commit("shop", "One", "a.txt", "Ana", 99 * 86_400 + 3_600)?
         let path = "${t.folder}/shop"
         let p = find(path).projects[0]
-        match answer_to(t, .Find { turn: 7, folders: [path.clone()], left_out: [], last: 60 }) {
+        match answer_to(t, .Find { turn: 7, roots: repo.Roots { folders: [path.clone()], left_out: [] }, last: 60 }) {
             .Found { turn, now, last, found } => {
                 assert turn == 7 && found[0].projects[0].name == "shop"
                 assert now is .Some(n) && std.time.days_from_civil(n.day) == 101 && n.hour == 12
@@ -297,8 +317,8 @@ test "every job has one answer, and its times are those of the caller" {
         }
         assert answer_to(t, .Work { turn: 3, project: p.clone() }) is .Work { turn: 3, work: _ }
         match answer_to(t, .Sizes { path: path.clone(), shas: [first.clone()] }) { .Sizes { sizes, .. } => assert sizes[0].known, _ => assert false }
-        match answer_to(t, .Files { path: path.clone(), sha: first.clone(), merged: false }) { .Files { files, wrong, .. } => assert files.len() == 1 && wrong == "", _ => assert false }
-        // A link names a commit by its first letters: it comes with its commit, for nobody knows its title yet.
+        match answer_to(t, .Files { path: path.clone(), sha: first.clone(), merged: false }) { .Files { files, commits, wrong, .. } => assert files.len() == 1 && commits.len() == 1 && commits[0].sha == first && wrong == "", _ => assert false }
+        // The same by its first letters. An address names it either way, so it comes with its commit, for nobody knows its title yet.
         match answer_to(t, .Files { path: path.clone(), sha: first[0..12].clone(), merged: false }) { .Files { sha, files, commits, wrong, .. } => assert sha.len == 12 && files.len() == 1 && commits.len() == 1 && commits[0].sha == first && wrong == "", _ => assert false }
         match answer_to(t, .Files { path: path.clone(), sha: "123456789012", merged: false }) { .Files { files, wrong, .. } => assert files.len() == 0 && wrong == "This project has no commit 123456789012", _ => assert false }
         match answer_to(t, .Lines { path: path.clone(), sha: first.clone(), file: "a.txt", old: "" }) { .Lines { lines, .. } => assert lines[0].text == "One", _ => assert false }

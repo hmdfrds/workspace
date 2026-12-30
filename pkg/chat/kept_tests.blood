@@ -31,8 +31,8 @@ test "words that were not sent, and the line that they reply to, are there after
         d.wait(700)
         d.s.chat.work()
         std.test.assert_eq_str("again", again(folder, [(47u64, "export as CSV")]), "keep the CSV export, please | 47 export as CSV ")
-        std.test.assert_eq_str("another line", again(folder, [(47u64, "something else")]), "keep the CSV export, please | ")
-        std.test.assert_eq_str("no line", again(folder, []), "keep the CSV export, please | ")
+        std.test.assert_eq_str("another line", again(folder, [(47u64, "something else")]), "keep the CSV export, please | 47 export as CSV ")
+        std.test.assert_eq_str("no line", again(folder, []), "keep the CSV export, please | 47 export as CSV ")
         // The end of the program does not wait for the pause.
         d.type("!")
         d.s.chat.keep()
@@ -43,7 +43,7 @@ test "words that were not sent, and the line that they reply to, are there after
         d.s.chat.work()
         std.test.assert_eq_str("sent", in_file(folder)?, "")
         // It could not be sent and is back in the field.
-        d.s.chat.take_back("keep it")
+        d.s.chat.take_back(Draft { words: "keep it" })
         d.s.chat.work()
         std.test.assert_eq_str("back", again(folder, []), "keep it | ")
         // A place on a board has no number.
@@ -97,16 +97,155 @@ test "a damaged file, and words that are begun already, change nothing in the fi
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         std.sys.Fs.write("${dir.path()}/draft.json", std.bytes.of_str("{\"words\": \"on"))?
-        std.test.assert_eq_str("damaged", again(dir.path(), []), " | ")
-        std.sys.Fs.write("${dir.path()}/draft.json", std.bytes.of_str("{\"words\": \"old\"}"))?
+        let first = State { folder: dir.path().clone() }
+        first.restore()
+        std.test.assert_eq_str("damaged", first.note, "The words that were not sent last time are in a damaged file. It is kept as it is: ${dir.path()}/draft (2).json")
+        assert first.draft.page.text == "" && std.sys.Fs.read_text("${dir.path()}/draft (2).json")? == "{\"words\": \"on" && !std.sys.Fs.exists("${dir.path()}/draft.json")?
+        std.sys.Fs.write("${dir.path()}/draft.json", std.bytes.of_str("{\"field\": {\"words\": \"old\"}}"))?
         let s = State { folder: dir.path().clone() }
         s.paste("new")
         s.restore()
-        assert s.draft.page.text == "new"
+        assert s.draft.page.text == "old\n\nnew" && s.draft.page.caret == 8 && s.note == ""
         // Only at the start: what was emptied since does not come back with the next look.
         s.clear_field()
         s.restore()
         s.keep()
         assert s.draft.page.text == "" && in_file(dir.path())? == ""
+    }
+}
+
+/// The file cannot be reached for a moment, at the `at`-th read or change. Then somebody types, and the program ends. Gives back whether anything was refused.
+priv fn held_for_a_moment(kind: str, at: u64, there: str) -> bool needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let what = "${kind} ${at}: ${there}"
+    let none = std.sim.SimFsFaults { eio_at: 0, space: 0 }
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    std.sim.Disk.faults(none)
+    std.sys.Fs.make_dir_all("/w")?
+    std.sys.Fs.write("/w/draft.json", std.bytes.of_str(there))?
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: if kind == "read" { at } else { 0 } })
+    if kind == "change" { let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: true })? }
+    let s = State { folder: "/w" }
+    s.restore()
+    let refused = s.last == Last.Unread
+    if refused { assert s.note.starts_with("The words that were not sent last time cannot be read now: /w/draft.json") }
+    s.paste("new")
+    if refused && kind == "read" {
+        // The next read is refused too, and a write would work.
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: at + 1 })
+        s.keep()
+        assert s.last == Last.Unread
+    }
+    std.sim.Disk.faults(none)
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
+    if refused { std.test.assert_eq_str("${what}: not touched", std.sys.Fs.read_text("/w/draft.json")?, there) }
+    s.keep()
+    let whole = there.ends_with("}")
+    std.test.assert_eq_str(what, again("/w", []), if !whole { "new | " } else if refused { "old\n\nnew | " } else { "oldnew | " })
+    if !whole { std.test.assert_eq_str(what, std.sys.Fs.read_text("/w/draft (2).json")?, there) }
+    refused
+}
+
+test "a file that cannot be read for a moment loses neither the old words nor the new ones (#655)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        for (kind, there) in [("read", "{\"field\": {\"words\": \"old\"}}"), ("read", "{\"field\": {\"words\": \"ol"), ("change", "{\"field\": {\"words\": \"ol")] {
+            let refused = 0u64
+            for at in 1u64..5 { if held_for_a_moment(kind, at, there)? { refused += 1 } }
+            std.test.assert_eq_str("${kind} ${there}", "${refused > 0}", "true")
+        }
+    }
+}
+
+test "as long as the file cannot be read nothing goes over it, and that is said once (#655)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        // A folder of this name is there and cannot be read, on every system.
+        let path = "${dir.path()}/draft.json"
+        std.sys.Fs.make_dir_all(path)?
+        let s = State { folder: dir.path().clone() }
+        s.restore()
+        assert s.last == Last.Unread && s.note.contains(path)
+        s.note = ""
+        s.paste("new")
+        s.keep()
+        s.restore()
+        assert s.note == "" && s.draft.page.text == "new" && std.sys.Fs.list(path)?.len() == 0
+        std.sys.Fs.remove_tree(path)?
+        std.sys.Fs.write(path, std.bytes.of_str("{\"field\": {\"words\": \"old\"}}"))?
+        // The next look brings them.
+        s.restore()
+        std.test.assert_eq_str("said", s.note, "The words that were not sent last time could be read now. They are in the field of the chat")
+        s.keep()
+        std.test.assert_eq_str("both", again(dir.path(), []), "old\n\nnew | ")
+    }
+}
+
+test "whoever writes in the field without a pause has the words in the file two seconds later (#729)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let d = with_lines()
+        d.s.chat.folder = folder.clone()
+        // How many letters are in the file after each of them, one every 0.05 seconds and what the desk needs for it.
+        let there: Vec<u64> = []
+        for _ in 0..120 {
+            d.type("a")
+            d.wait(50)
+            d.s.chat.work()
+            there.push((again(folder, []).find(" ") ?? 0))
+        }
+        assert there[20] == 0
+        // It looks every 0.3 seconds, so a little later than a page is saved, and not with every letter.
+        for ix in 0..120u64 { assert ix + 1 - there[ix] <= 50 }
+        assert there[119] < 120
+    }
+}
+
+test "a reply that comes back after typing keeps its target and its own retry ID (#763)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for id in ["", "earlier"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/draft.json"
+            std.sys.Fs.make_dir_all(path)?
+            let d = with_lines()
+            d.s.chat.folder = dir.path().clone()
+            d.s.chat.restore()
+            assert d.s.chat.last == Last.Unread
+            d.s.chat.paste("new question")
+            d.key(.Enter)
+            let next = Draft { words: "new question" }
+            assert d.s.chat.submit("new", next) != ""
+            d.s.chat.take_back(next)
+            assert d.s.chat.jobs.len() == 0
+            std.sys.Fs.rename(path, "${dir.path()}/busy")?
+            let old = csv("earlier reply")
+            let kept = Kept { field: old.clone() }
+            if id != "" { kept.posted.push(Posted { id: id.clone(), source: d.s.chat.talk.origin(), draft: old.clone(), stand: .Field }) }
+            std.sys.Fs.write(path, std.bytes.of_str(std.json.encode(kept)))?
+            d.s.chat.keep()
+            let after = State { folder: dir.path().clone() }
+            after.restore()
+            assert after.begun() == next && after.unsent().len() == 1
+            assert after.unsent()[0].draft == old && after.unsent()[0].id == id
+            assert d.s.chat.jobs.len() == 0 && after.jobs.len() == 0
+        }
+    }
+}
+
+test "a late draft above an open password is saved only once (#763)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let old = Kept { field: csv("earlier reply") }
+        std.sys.Fs.write("${dir.path()}/draft.json", std.bytes.of_str(std.json.encode(old)))?
+        let s = State { folder: dir.path().clone() }
+        s.paste("new ||unfinished")
+        s.keep()
+        assert !in_file(dir.path())?.contains("unfinished")
+        let after = State { folder: dir.path().clone() }
+        after.restore()
+        assert after.draft.page.text == "" && after.unsent().len() == 1 && after.unsent()[0].draft == old.field
     }
 }

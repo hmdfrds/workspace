@@ -1,8 +1,44 @@
-/// Which projects a folder holds. Tests: find_tests.blood.
+/// Which projects a folder holds. Tests: find_tests.blood, and unanswered_tests.blood for a Linux that is silent.
 namespace git
 
+/// What the folder `asked` holds. While the files of a Linux do not answer, each of them looks as if it were not there (pkg/shares). So the folder is asked
+/// before and after the look, and what was seen counts only when it answers both times (#111). `before`: what the last look has found, which is kept then.
+pub fn find(asked: str, before: Vec<repo.Found> = []) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
+    let silent = silent_at(asked)
+    if silent is .None {
+        let found = look_into(asked)
+        silent = silent_at(asked)
+        if silent is .None { return found }
+    }
+    let found = repo.Found { folder: asked.clone(), projects: [p.clone() for p in read_before(before, asked) if !p.beside] }
+    if silent is .Some(linux) { hush(mut found, linux) }
+    found
+}
+
+/// The Linux that holds this folder, when its files do not answer.
+priv fn silent_at(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let place = wsl.place_of(folder) ?? return .None
+    try { let _ = std.sys.Fs.exists(folder)?; .None } catch { std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.TimedOut { .Some(place.distro.clone()) } else { .None } }
+}
+
+/// Named as `project_at` names them: whether one needs more of its path in front is decided anew.
+priv fn read_before(before: Vec<repo.Found>, folder: str) -> Vec<repo.Project> {
+    let all: Vec<repo.Project> = []
+    for f in before {
+        if f.folder != folder { continue }
+        for some in [f.projects.clone(), f.left_out.clone()] { for p in some { all.push(repo.Project { name: std.path.file_name(p.path) ?? p.path.clone(), ..p.clone() }) } }
+    }
+    all
+}
+
+priv fn hush(mut found: repo.Found, linux: str) {
+    found.silent = true
+    found.wrong = "The files of ${linux} do not answer${if found.projects.len() > 0 { ". This was read before" } else { "" }}"
+    found.unread = [repo.Unread { path: found.folder.clone(), why: found.wrong.clone(), what: .Folder }]
+}
+
 /// Reads only names and small files, so that a folder with a hundred projects takes no hundred runs of git.
-pub fn find(asked: str) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
+priv fn look_into(asked: str) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
     let found = repo.Found { folder: asked.clone() }
     let linux = wsl.place_of(asked)
     // `//wsl$/` and `//wsl.localhost/` are one place, and get one name.
@@ -10,35 +46,37 @@ pub fn find(asked: str) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
     if !whole(folder) {
         // Whoever asks has made a whole path of these (`wsl.whole`), if there was a Linux to ask.
         let silent = std.os.target_os() == 2 && (folder.starts_with("~") || folder.starts_with("/"))
-        found.wrong = if silent { "This is a folder of Linux, and WSL does not answer" } else { "Give the whole path, for example C:/work/library-ui" }
-        return found
+        return closed(move found, if silent { "This is a folder of Linux, and WSL does not answer" } else { "Give the whole path, for example C:/work/library-ui" })
     }
     let kind = kind_of(folder)
     if linux is .Some(p) && !(kind is .Some(.Dir) || kind is .Some(.File)) {
         let led = wsl.real(p.distro, [p.path.clone()])
         if led.len() == 1 && led[0] != "" { folder = wsl.Place { distro: p.distro.clone(), path: led[0].clone() }.outside(); kind = kind_of(folder) }
     }
-    if kind is .None { found.wrong = match linux { .Some(p) => "There is no folder ${p.path} in ${p.distro}", .None => "There is no such folder" }; return found }
+    if kind is .None { return closed(move found, match linux { .Some(p) => "There is no folder ${p.path} in ${p.distro}", .None => "There is no such folder" }) }
     if kind is .Some(.File) { found.wrong = "This is a file, not a folder"; return found }
     if there(folder, ".git") {
-        match project_at(folder) { .Some(p) => found.projects.push(move p), .None => found.wrong = "Its git repository is damaged" }
+        match project_at(folder) { .Some(p) => found.projects.push(move p), .None => { found.wrong = DAMAGED; found.unread.push(repo.Unread { path: folder.clone(), why: DAMAGED, what: .Project }) } }
         return found
     }
-    let names = try { std.sys.Fs.list(folder)? } catch { std.sys.IoError { kind, .. } => { found.wrong = "This folder could not be read: ${kind}"; return found } }
+    let names = try { std.sys.Fs.list(folder)? } catch { std.sys.IoError { kind, .. } => return closed(move found, "This folder could not be read: ${kind}") }
     let links: Vec<str> = []
     for e in names {
         if e.kind is .File { continue }
         let path = "${folder}/${e.name}"
-        if there(path, ".git") && project_at(path) is .Some(p) { found.projects.push(p.clone()) }
-        else if !(e.kind is .Dir) && wsl.place_of(path) is .Some(p) { links.push(p.path.clone()) }
+        if !take_in(mut found, path) && !(e.kind is .Dir) && wsl.place_of(path) is .Some(p) { links.push(p.path.clone()) }
     }
     if links.len() > 0 && linux is .Some(p) {
-        for led in wsl.real(p.distro, links) {
-            let path = wsl.Place { distro: p.distro.clone(), path: led.clone() }.outside()
-            if led != "" && !found.projects.any(|x| x.path == path) && there(path, ".git") && project_at(path) is .Some(x) { found.projects.push(x.clone()) }
+        let led = wsl.real(p.distro, links)
+        // Linux did not answer.
+        if led.len() != links.len() { for l in links { found.unread.push(repo.Unread { path: wsl.Place { distro: p.distro.clone(), path: l.clone() }.outside(), why: "${p.distro} did not say where this link leads", what: .Hidden }) } }
+        for to in led {
+            let path = wsl.Place { distro: p.distro.clone(), path: to.clone() }.outside()
+            if to != "" && !found.projects.any(|x| x.path == path) { let _ = take_in(mut found, path) }
         }
     }
     if found.projects.len() > 0 { return found }
+    if found.unread.find(|u| u.what == repo.Lack.Project) is .Some(u) { found.wrong = "${std.path.file_name(u.path) ?? u.path.clone()}: ${u.why}"; return found }
     found.wrong = "There is no git repository here, nor in the folders directly under it"
     let up = folder.clone()
     loop {
@@ -50,26 +88,46 @@ pub fn find(asked: str) -> repo.Found needs { std.sys.Fs, std.sys.Process } {
     found
 }
 
+priv const DAMAGED: str = "Its git repository is damaged"
+
+/// Nobody could look into the folder itself.
+priv fn closed(move found: repo.Found, why: str) -> repo.Found {
+    found.unread.push(repo.Unread { path: found.folder.clone(), why: why.clone(), what: .Folder })
+    found.wrong = why.clone()
+    found
+}
+
+/// Whether the folder at `path` is a project. One that cannot be read is written down, for it is there all the same.
+priv fn take_in(mut found: repo.Found, path: str) -> bool needs { std.sys.Fs } {
+    let has = try { std.sys.Fs.exists("${path}/.git")? } catch { std.sys.IoError { kind, .. } => {
+        found.unread.push(repo.Unread { path: path.clone(), why: "This folder could not be read: ${kind}", what: .Hidden })
+        return false
+    } }
+    if !has { return false }
+    match project_at(path) { .Some(p) => found.projects.push(p.clone()), .None => found.unread.push(repo.Unread { path: path.clone(), why: DAMAGED, what: .Project }) }
+    true
+}
+
 priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } { try { .Some(std.sys.Fs.stat(path)?.kind) } catch { std.sys.IoError { .. } => .None } }
 
 priv fn there(folder: str, name: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("${folder}/${name}") ?? false }
 
-priv fn small(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path)?.trim().clone() } catch { _ => "" } }
+/// A little file of git, empty when it is not there. Git keeps the bytes of a title or a remark as they were written, so one letter of an old code page must not
+/// hide the rest of the file (#401).
+priv fn small(path: str) -> str needs { std.sys.Fs } { try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?).trim().clone() } catch { std.sys.IoError { .. } => "" } }
 
 /// `.git` is a folder, or a file that names one (gitrepository-layout(5), "gitfile" and "commondir").
 priv fn project_at(path: str) -> Option<repo.Project> needs { std.sys.Fs } {
     let dir = "${path}/.git"
     let link = small(dir)
     if link.starts_with("gitdir: ") { dir = beside_path(path, link[8..link.len].clone()) }
-    let head = small("${dir}/HEAD")
-    if head == "" { return .None }
+    let on = on_in(dir) ?? return .None
     let common = small("${dir}/commondir")
     let store = if common == "" { dir.clone() } else { beside_path(dir, common) }
     let real = try { std.sys.Fs.resolve(store)? } catch { std.sys.IoError { .. } => store.clone() }
     .Some(repo.Project {
         name: std.path.file_name(path) ?? path.clone(), path: path.clone(), store: real.replace("\\", "/"), dir
-        head: if head.starts_with("ref: ") { "" } else { head.clone() }, branch: if head.starts_with("ref: refs/heads/") { head[16..head.len].clone() } else { "" }
-        shallow: there(store, "shallow"), home: repo.home_in(small("${store}/config"))
+        on, shallow: there(store, "shallow"), home: repo.home_in(small("${store}/config"))
     })
 }
 
@@ -90,32 +148,46 @@ priv fn one_spelling(store: str, mut known: Vec<(std.sys.FileId, str)>) -> str n
     store.clone()
 }
 
-/// All folders together, each project once. One with a name that is taken gets the folders above it in front, until it has one of its own (repo/called.blood finds it by any of them). What is left out is known by its store,
-/// so all its worktrees go with it, also one that is made tomorrow. `beside`: with the worktrees that lie in none of the folders.
-priv fn find_all(folders: Vec<str>, left_out: Vec<str> = [], beside: bool = false) -> Vec<repo.Found> needs { std.sys.Fs, std.sys.Process } {
+/// All folders together, each project once. One with a name that is taken gets the folders above it in front, until it has one of its own (repo/called.blood finds it by any of them); a project goes before
+/// a worktree there, so no worktree takes its name. What is left out is known by its store, so all its worktrees go with it, also one that is made tomorrow. `beside`: with the worktrees that lie in none of the folders.
+priv fn find_all(roots: repo.Roots, beside: bool = false, before: Vec<repo.Found> = []) -> Vec<repo.Found> needs { std.sys.Fs, std.sys.Process } {
     let all: Vec<repo.Found> = []
     let paths: Vec<str> = []
-    let stores: Vec<str> = []
     let names: Vec<str> = []
     let known: Vec<(std.sys.FileId, str)> = []
-    for store in left_out { let _ = one_spelling(store, mut known) }
-    for folder in folders {
-        let f = find(folder)
+    for store in roots.left_out { let _ = one_spelling(store, mut known) }
+    for folder in roots.folders {
+        let f = find(folder, before)
         for ix in 0..f.projects.len() { f.projects[ix].store = one_spelling(f.projects[ix].store, mut known) }
         f.projects.retain(|p| !paths.contains(p.path.lower()))
-        f.left_out = [p.clone() for p in f.projects if left_out.contains(p.store)]
-        f.projects.retain(|p| !left_out.contains(p.store))
+        f.left_out = [p.clone() for p in f.projects if roots.left_out.contains(p.store)]
+        f.projects.retain(|p| !roots.left_out.contains(p.store))
         for p in f.left_out { paths.push(p.path.lower()) }
-        for ix in 0..f.projects.len() {
-            f.projects[ix].first = !stores.contains(f.projects[ix].store)
-            paths.push(f.projects[ix].path.lower())
-            stores.push(f.projects[ix].store.clone())
-            f.projects[ix].name = name_beside(f.projects[ix], mut names)
-        }
+        for p in f.projects { paths.push(p.path.lower()) }
         all.push(move f)
     }
-    if beside { add_beside(mut all, mut names, mut known) }
+    choose_first(mut all)
+    for first in [true, false] { for f in 0..all.len() { for ix in 0..all[f].projects.len() {
+        if all[f].projects[ix].first == first { all[f].projects[ix].name = name_beside(all[f].projects[ix], mut names) }
+    } } }
+    if beside { add_beside(mut all, mut names, mut known, before) }
     all
+}
+
+/// Of the folders of one repository the repository itself is the `first`, wherever it stands in the list, as git puts it first in its own ("The main worktree is listed first", git-worktree(1)).
+/// Without it, the one that is found first (#740).
+priv fn choose_first(mut all: Vec<repo.Found>) {
+    let chosen = std.Map.new<str, str>()
+    let itself = std.Map.new<str, bool>()
+    for f in all { for some in [f.projects.clone(), f.left_out.clone()] { for p in some {
+        let main = tree_id(p.dir) == "" && !itself.contains(p.store)
+        if main { itself.insert(p.store.clone(), true) }
+        if main || !chosen.contains(p.store) { chosen.insert(p.store.clone(), p.path.clone()) }
+    } } }
+    for f in 0..all.len() {
+        for ix in 0..all[f].projects.len() { let p = all[f].projects[ix].clone(); all[f].projects[ix].first = chosen.lookup(p.store) == .Some(p.path) }
+        for ix in 0..all[f].left_out.len() { let p = all[f].left_out[ix].clone(); all[f].left_out[ix].first = chosen.lookup(p.store) == .Some(p.path) }
+    }
 }
 
 priv fn name_beside(p: repo.Project, mut names: Vec<str>) -> str {
@@ -131,11 +203,12 @@ priv fn name_beside(p: repo.Project, mut names: Vec<str>) -> str {
 
 /// An AI makes its worktree where its tool wants it, so git's own list is asked for the others (issue #196). They stand behind the first folder of their
 /// project, and the one that git wrote into last comes first.
-priv fn add_beside(mut all: Vec<repo.Found>, mut names: Vec<str>, mut known: Vec<(std.sys.FileId, str)>) needs { std.sys.Fs } {
+priv fn add_beside(mut all: Vec<repo.Found>, mut names: Vec<str>, mut known: Vec<(std.sys.FileId, str)>, before: Vec<repo.Found>) needs { std.sys.Fs } {
     let had: Vec<str> = []
     for f in all { for p in f.projects { had.push("${p.store} ${tree_id(p.dir)}") } }
     for at in 0..all.len() {
         let firsts = [p.clone() for p in all[at].projects if p.first]
+        let came: Vec<repo.Project> = []
         for p in firsts {
             let more: Vec<(i64, repo.Project)> = []
             for (path, dir) in checkouts(p) {
@@ -151,13 +224,14 @@ priv fn add_beside(mut all: Vec<repo.Found>, mut names: Vec<str>, mut known: Vec
                 more.push((if facts_of("${dir}/index") is .Some(i) { i.modified.ns } else { 0 }, x.clone()))
             }
             more.sort_by(|a, b| b.0.cmp(a.0))
-            for (_, x) in more { let one = x.clone(); one.name = name_beside(one, mut names); all[at].projects.push(one) }
+            for (_, x) in more { came.push(x.clone()) }
         }
+        // Where they lie is read from files too.
+        if silent_at(all[at].folder) is .Some(linux) {
+            came = [p.clone() for p in read_before(before, all[at].folder) if p.beside && firsts.any(|f| f.store == p.store)]
+            came.retain(|p| !all.any(|f| f.projects.any(|q| q.path == p.path)))
+            hush(mut all[at], linux)
+        }
+        for x in came { let one = x.clone(); one.name = name_beside(one, mut names); all[at].projects.push(one) }
     }
-}
-
-/// The name that git has for a worktree, and none for the repository itself: its own files lie in `worktrees/<name>` (gitrepository-layout(5)).
-priv fn tree_id(dir: str) -> str {
-    let name = std.path.file_name(dir) ?? ""
-    if name != ".git" && (std.path.file_name(std.path.parent(dir) ?? "") ?? "") == "worktrees" { name.clone() } else { "" }
 }

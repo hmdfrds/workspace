@@ -1,0 +1,193 @@
+/// A call to show something, from its question to its answer (#670; docs/design/architecture.md, "Show, and back"). It is asked for first and opened then: a worker looks for
+/// this one page, commit or file after the question was put (`Reach.page`, git/reach.blood, map/reach.blood), and until it is found nothing on the screen becomes another one. So an
+/// AI can write a page and show it at once, and what is shown is what the disk has now. Only a day begins at Arriving.
+///
+///     call_for -> Looking -> Arriving -> Drawing -> the window answers once
+///                  absent    heading     the last layout of this visit, or why it cannot be shown
+///                  unread    file
+///                  offered   change
+///
+/// Only the newest call is alive, for an older one must not cover what came after it: whoever waits for that one hears so at once. A call never waits without
+/// work and never without an end, because one function begins it, gives its work away and plans its end.
+/// Tests: asked_tests.blood, reach_tests.blood, visible_tests.blood.
+namespace workspace
+
+/// `Arriving` waits for the page. Only `Drawing` can answer from the next frame.
+@derive(Copy, Eq)
+enum Stage { Looking, Arriving(Place), Drawing(Place) }
+
+/// `whom`: the number of the question from outside. None: the person said yes to an offer, and sees what becomes of it.
+struct Call { id: u64, whom: Option<u64>, address: addresses.Address, stage: Stage = Stage.Looking }
+
+/// The look for it. Everything it needs travels with it.
+/// `clicked`: the person waits for it (clicked.blood).
+pub struct Reach { receiver: Receiver, id: u64, to: addresses.Address, home: str, roots: repo.Roots, clicked: bool = false }
+
+/// What became of it.
+pub enum Outcome { Page(Paper), Change(git.There), Place(map.There), Missed(repo.Missed) }
+
+/// A page of Tasks or the Wiki as the disk has it. `text`: none when it is no plain text.
+pub struct Paper { page: addresses.Address, text: Option<str> }
+
+fn asks_first(address: addresses.Address) -> bool { address is .Change { .. } || address is .Code { .. } || is_paper(address) }
+
+/// It is a file that is there or not. A day has a page from its first letter on.
+fn is_paper(address: addresses.Address) -> bool { address is .Page { area: .Tasks, .. } || address is .Page { area: .Wiki, .. } }
+
+/// In which line of work it waits. A project that hangs in a call of an AI does not hold up a click on a change. A page is one short look, and never waits behind the reading of all
+/// pages (`Queue.Files` has one worker) or of all projects.
+pub fn Reach.queue(r: Reach) -> Queue { if r.clicked && !is_paper(r.to) { .Git } else { .Calls } }
+
+/// In a worker.
+fn Reach.look(r: Reach, env: Vec<str>) -> Outcome needs { std.sys.Fs, std.sys.Process } {
+    try {
+        match r.to {
+            .Page { .. } => .Page(r.page()?)
+            .Outside { path } => .Place(map.reach(env, r.roots, r.home, r.real_place(path)?)?)
+            .Code { path, .. } => .Place(map.reach(env, r.roots, r.home, path)?)
+            .Change { project, sha, .. } => .Change(git.reach(env, r.roots, project, sha)?)
+            // Nobody has to look for these.
+            .File { .. } | .Here { .. } | .Web { .. } | .Ask { .. } | .Do { .. } | .Nowhere => .Missed(repo.Missed { why: no_page(r.to.say()), sure: true })
+        }
+    } catch { repo.Missed { why, sure } => .Missed(repo.Missed { why, sure }) }
+}
+
+/// This one page, by exactly this name, whatever the areas have read so far.
+fn Reach.page(r: Reach) -> Paper needs { std.sys.Fs } fails { repo.Missed } {
+    let path = r.to.path()
+    let own = if r.to is .Page { area: .Wiki, name, .. } { wiki.is_page(name) } else { tasks.names_task(path) is .Some(_) }
+    let text = try {
+        if !own || !files.is_there(r.home, path)? { fail repo.Missed { why: no_page(path), sure: true } }
+        files.held("${r.home}/${path}")?
+    } catch {
+        std.sys.IoError { path, .. } => fail repo.Missed { why: "It could not be read: ${path}", sure: false }
+        repo.Missed { why, sure } => fail repo.Missed { why, sure }
+    }
+    // The Wiki shows such a file as what it is; Tasks leaves it out (`tasks.State.learn`).
+    if text is .None && r.to is .Page { area: .Tasks, .. } { fail repo.Missed { why: "${path} is not plain text, so it is no task.", sure: true } }
+    Paper { page: addresses.at_path(path), text }
+}
+
+/// The page of the person has it from now on, so what is shown over it has it too (`State.second`).
+fn State.take_paper(mut s: State, p: Paper) {
+    if p.page is .Page { area: .Wiki, name, .. } { s.wiki.take_page(name.clone(), p.text) }
+    else if tasks.names_task(p.page.path()) is .Some(file) && p.text is .Some(raw) { s.tasks.take_page(file, raw) }
+}
+
+/// Whether Tasks or the Wiki has this page already.
+fn State.has_page(s: State, address: addresses.Address) -> bool {
+    let .Page { area, name, .. } = address else { return false }
+    match area { .Wiki => s.wiki.page_at(name) is .Some(_), .Tasks => s.tasks.task_at(name) is .Some(_), .Today => false }
+}
+
+/// The place on the map of a file by its real path (links.blood).
+priv fn Reach.real_place(r: Reach, path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { repo.Missed } {
+    let s = git.search(r.roots, "")
+    let .Some(to) = place_by_path(s.found, path) else { fail repo.Missed { why: if s.doubt != "" { s.doubt.clone() } else { OUTSIDE.clone() }, sure: s.doubt == "" } }
+    to
+}
+
+/// What is said when it was not found.
+fn repo_words(m: repo.Missed) -> str { if m.sure { m.why.clone() } else { "Nobody can say whether it is there. ${m.why}" } }
+
+/// So long whoever asked waits. ws.exe waits longer (pkg/door/ask.blood).
+priv const CALL_ENDS: i64 = 20_000
+
+fn State.call_for(mut s: State, whom: Option<u64>, address: addresses.Address, mut cmds: ui.Cmds<Msg>) {
+    s.newest()
+    s.calls += 1
+    s.call = .Some(Call { id: s.calls, whom, address: address.clone() })
+    cmds.after(std.time.millis(CALL_ENDS), .CallEnds { id: s.calls })
+    if asks_first(address) { s.jobs.push(.Reach(s.reach_for(address, false))); return }
+    // A day has a page from its first letter on, so there is nothing to look up.
+    let shows = s.show_for(address, mut cmds, whom is .None)
+    s.opened_call(shows)
+}
+
+fn State.reach_for(s: State, address: addresses.Address, clicked: bool) -> Reach {
+    Reach { receiver: s.receiver, id: s.calls, to: address.clone(), home: s.folder.clone(), roots: s.card.roots.clone(), clicked }
+}
+
+/// Only the receiver that asked can use the local number, for a failure too.
+fn Reach.reply(r: Reach, move to: Outcome) -> Msg { r.receiver.wrap(.Reached { id: r.id, to }) }
+
+const REPLACED: str = "Not on the screen: something else was asked for since."
+
+/// What was asked for before is over.
+fn State.newest(mut s: State) { s.end_call(.Refused, REPLACED) }
+
+/// Whoever waits hears it, once.
+fn State.end_call(mut s: State, status: door.Status, text: str) {
+    let .Some(c) = s.call.clone() else { return }
+    s.call = .None
+    match c.whom { .Some(number) => s.reply(number, status, text), .None => if status != .Shown { s.note = text.clone() } }
+}
+
+/// The worker looked. An answer to a call or a click that has ended changes nothing.
+fn State.reached(mut s: State, id: u64, move to: Outcome, mut cmds: ui.Cmds<Msg>) {
+    if s.click is .Some(c) && c.id == id { s.clicked(c.clone(), move to, mut cmds); return }
+    let .Some(c) = s.call.clone() else { return }
+    if c.id != id || c.stage != Stage.Looking { return }
+    let shows = match move to {
+        .Missed(m) => { s.end_call(if m.sure { .Absent } else { .Unavailable }, repo_words(m)); return }
+        .Page(p) => {
+            if p.text is .None { s.end_call(.Unavailable, "${p.page.path()} is not plain text and cannot be shown."); return }
+            s.take_paper(p)
+            s.show_for(c.address, mut cmds, c.whom is .None)
+        }
+        .Change(there) => s.show_change(c.address, there, c.whom is .None, mut cmds)
+        .Place(there) => s.show_on_map(c.address, move there, c.whom is .None, mut cmds)
+    }
+    s.opened_call(shows)
+}
+
+priv fn State.opened_call(mut s: State, shows: Shows) {
+    let .Some(c) = s.call.clone() else { return }
+    match shows {
+        .Offered => { s.end_call(.Offered, OFFERED); return }
+        .Nowhere { why } => { s.end_call(.Refused, why); return }
+        .Now => {}
+    }
+    // The person sees the rest.
+    s.call = if c.whom is .None { .None } else { .Some(Call { stage: .Arriving(s.shown[0].in.place), ..c }) }
+}
+
+fn State.call_ends(mut s: State, id: u64) {
+    if s.click_ends(id) { return }
+    let .Some(c) = s.call.clone() else { return }
+    if c.id != id { return }
+    s.end_call(.Unavailable, if c.stage == Stage.Looking { still_silent(c.address, c.address.say()) } else { "The time to show ${c.address.say()} ran out." })
+}
+
+/// `name`: what it is called there.
+fn still_silent(address: addresses.Address, name: str) -> str { "${if is_paper(address) { "The disk" } else { "Git" }} has not answered yet whether it is there: ${name}" }
+
+const WENT_ON: str = "Not on the screen any more: the person went on."
+
+/// Once the page is ready, ask for one new layout. A worker can never say Shown.
+fn State.settle_call(mut s: State) -> bool {
+    let .Some(c) = s.call.clone() else { return false }
+    let .Arriving(place) = c.stage else { return false }
+    if !s.visiting(c.id, place) { s.end_call(.Refused, WENT_ON); return true }
+    // A failed open leaves the previous day in the reader. Never put that day under the name of the requested one.
+    if place == .Today && s.shown[0].in.today.said.trouble != "" {
+        s.end_call(.Unavailable, "Could not read ${c.address.path()}.")
+        s.take_away()
+        return true
+    }
+    if s.shown_came() is .None { return false }
+    s.call = .Some(Call { stage: .Drawing(place), ..c })
+    true
+}
+
+fn State.visiting(s: State, id: u64, place: Place) -> bool {
+    s.shown.len() == 1 && s.shown[0].in.receiver == .Visit(id) && s.shown[0].in.place == place && s.shown[0].in.middle() == Middle.Page
+}
+
+/// What whoever asked hears of a page that is on the screen. `why`: what could not be brought of it.
+fn State.on_the_screen(s: State, address: addresses.Address, why: str) -> str {
+    let title = s.shown[0].in.known_as(address)
+    if why != "" { return "Could not show ${title}. ${why}" }
+    let but = s.shown[0].missing
+    if but == "" { "On the screen: ${title}" } else { "The page is on the screen: ${title}. But: ${but}" }
+}

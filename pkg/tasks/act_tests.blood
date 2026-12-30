@@ -17,7 +17,16 @@ priv const TICKED: str = "---\ndone: yes (AI)\n---\n# One"
 
 priv fn done(a: Answer) -> bool { a is .Done { .. } }
 priv fn already(a: Answer) -> bool { a == Answer.Done { already: true } }
-priv fn why_not(a: Answer) -> str { match a { .No { why } => why.clone(), .Done { .. } => "" } }
+priv fn why_not(a: Answer) -> str { match a { .No { why } | .Unavailable { why } | .Unknown { why } => why.clone(), .Done { .. } => "" } }
+
+/// These tests model an explicit new order from the person. A replay uses the old version directly.
+fn State.latest(mut s: State, what: Do, task: str) -> Answer needs { std.sys.Fs } {
+    match s.inspect_as(task, "test-${s.writes}") {
+        .Found { version, .. } => s.act(what, task, version)
+        .Absent { why } | .No { why } => .No { why: why.clone() }
+        .Unavailable { why } => .Unavailable { why: why.clone() }
+    }
+}
 
 /// One command while the disk stops for good before its step `at`, or right after it when `late`. Then the disk works again and the same is said once more,
 /// as somebody does who got no answer. True when there was such a step.
@@ -26,14 +35,18 @@ priv fn stopped_at(what: Do, before: str, deleted: bool, after: str, at: u64, la
     std.sys.Fs.make_dir_all("/w/Tasks/Deleted")?
     std.sys.Fs.write("/w/Tasks${if deleted { "/Deleted" } else { "" }}/1.md", std.bytes.of_str(before))?
     let s = on_folder("/w")
+    assert s.inspect_as("Tasks/1.md", "first") is .Found { .. }
     let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: !late })?
-    let first = s.act(what, "Tasks/1.md")
+    let first = s.act(what, "Tasks/1.md", "first")
     let hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
     let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
     let name = "${what}, step ${at}${if late { " done and not told" } else { "" }}"
     if done(first) { std.test.assert_eq_str("${name}: said to be done", held_in("/w")?, after) }
     else { std.test.assert_eq_str("${name}: a reason, and nothing waits", "${why_not(first) != ""} ${s.tasks.any(|t| t.unsaved)} ${s.stuck.say()}", "true false ") }
-    let again = s.act(what, "Tasks/1.md")
+    if first is .No { .. } || first is .Unavailable { .. } {
+        std.test.assert_eq_str("${name}: refused means unchanged", held_in("/w")?, if deleted { "| | 1.md: ${before}" } else { "| 1.md: ${before} |" })
+    }
+    let again = s.latest(what, "Tasks/1.md")
     std.test.assert_eq_str("${name}: said again", "${done(again)} ${held_in("/w")?}", "true ${after}")
     // Here it is as in the file.
     std.test.assert_eq_str("${name}: here", std.text.join([t.raw() for t in s.tasks], ","), if what == Do.Delete { "" } else { after["| 1.md: ".len..after.len - 2].clone() })
@@ -64,12 +77,13 @@ test "what was moved before the disk stopped is the doing of the AI too, and not
             std.sys.Fs.write("/w/Tasks/1.md", std.bytes.of_str(ONE))?
             std.sys.Fs.write("/w/Tasks/Deleted/1.md", std.bytes.of_str("# Older"))?
             let s = on_folder("/w")
+            assert s.inspect_as("Tasks/1.md", "first") is .Found { .. }
             let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: true })?
-            let said = s.act(.Delete, "Tasks/1.md")
+            let said = s.act(.Delete, "Tasks/1.md", "first")
             hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit: was, .. } => was, _ => false }
             let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
             assert s.acts.all(|a| a.ai)
-            if !done(said) && s.acts.len() > 0 { halfway += 1 }
+            if !done(said) && s.acts.len() > 0 { assert said is .Unknown { .. }; halfway += 1 }
             at += 1
         }
         // The older one was moved aside and the task itself was not moved.
@@ -90,15 +104,53 @@ test "a command says how it shall be, so the second one undoes nothing" {
         defer std.test.TempDir.close_quiet(move dir)
         let s = with_files(dir.path(), [("1.md", ONE)])?
         for (what, after) in [(Do.Untick, ONE), (Do.Tick, TICKED), (Do.Untick, ONE)] {
-            let _ = s.act(what, "Tasks/1.md")
-            assert already(s.act(what, "Tasks/1.md")) && std.sys.Fs.read_text("${s.folder}/Tasks/1.md")? == after
+            let _ = s.latest(what, "Tasks/1.md")
+            assert already(s.latest(what, "Tasks/1.md")) && std.sys.Fs.read_text("${s.folder}/Tasks/1.md")? == after
         }
-        assert s.act(.Delete, "Tasks/1.md") == Answer.Done { already: false } && already(s.act(.Delete, "Tasks/1.md"))
-        assert why_not(s.act(.Tick, "Tasks/1.md")) == "This task is deleted: Tasks/1.md"
-        assert s.act(.Undo, "Tasks/1.md") == Answer.Done { already: false } && already(s.act(.Undo, "Tasks/1.md"))
+        assert s.latest(.Delete, "Tasks/1.md") == Answer.Done { already: false } && already(s.latest(.Delete, "Tasks/1.md"))
+        assert why_not(s.latest(.Tick, "Tasks/1.md")) == "This task is deleted: Tasks/1.md"
+        assert s.latest(.Undo, "Tasks/1.md") == Answer.Done { already: false } && already(s.latest(.Undo, "Tasks/1.md"))
         // A tick of the person is one too, and stays theirs.
         std.sys.Fs.write("${s.folder}/Tasks/2.md", std.bytes.of_str("---\ndone: yes\n---\n# Two"))?
-        assert already(s.act(.Tick, "Tasks/2.md")) && std.sys.Fs.read_text("${s.folder}/Tasks/2.md")? == "---\ndone: yes\n---\n# Two"
+        assert already(s.latest(.Tick, "Tasks/2.md")) && std.sys.Fs.read_text("${s.folder}/Tasks/2.md")? == "---\ndone: yes\n---\n# Two"
+    }
+}
+
+test "a lost answer can be confirmed but the same call cannot undo the person even after a lookup (#680)" {
+    provide { std.sys.Host } {
+        for (what, before, back) in [(Do.Tick, ONE, Do.Untick), (Do.Untick, TICKED, Do.Tick), (Do.Delete, ONE, Do.Undo), (Do.Undo, "", Do.Delete)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = with_files(dir.path(), [])?
+            let task = "Tasks/1.md"
+            std.sys.Fs.write("${s.folder}/Tasks/${if before == "" { "Deleted/" } else { "" }}1.md", std.bytes.of_str(if before == "" { ONE.clone() } else { before.clone() }))?
+            let old = s.version_for(task)
+            assert s.act(what, task, old) == Answer.Done { already: false }
+            let acts = s.acts.len()
+            assert already(s.act(what, task, old)) && s.version_for(task) != old
+            assert already(s.act(what, task, old)) && s.acts.len() == acts
+            assert s.act(back, task, old) is .No { .. }
+            let person = on_folder(s.folder)
+            assert done(person.latest(back, task))
+            let there = held_in(s.folder)?
+            let _ = s.told(true)
+            let _ = s.told(false)
+            let fresh = s.version_for(task)
+            assert fresh != old && s.act(what, task, old) is .No { .. }
+            std.test.assert_eq_str("${what}: nothing moved", held_in(s.folder)?, there)
+            assert s.act(what, task, fresh) == Answer.Done { already: false }
+        }
+    }
+}
+
+test "a task that was changed while it was deleted comes back as it is in the file (#639)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = with_files(dir.path(), [("1.md", ONE)])?
+        assert done(s.latest(.Delete, "Tasks/1.md"))
+        std.sys.Fs.write("${s.folder}/Tasks/Deleted/1.md", std.bytes.of_str("# Another"))?
+        assert done(s.latest(.Undo, "Tasks/1.md")) && s.tasks.len() == 1 && s.tasks[0].title() == "Another" && s.cards[0].words == "Another"
     }
 }
 
@@ -107,17 +159,17 @@ test "a deleted task comes back after Tasks was opened anew, and after the progr
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = with_files(dir.path(), [("1.md", ONE)])?
-        assert done(s.act(.Delete, "Tasks/1.md"))
+        assert done(s.latest(.Delete, "Tasks/1.md"))
         say(mut s, .Board)
         settle(mut s)
-        assert done(s.act(.Undo, "Tasks/1.md")) && keys(s.cards) == "1.md"
-        assert done(s.act(.Delete, "Tasks/1.md"))
+        assert done(s.latest(.Undo, "Tasks/1.md")) && keys(s.cards) == "1.md"
+        assert done(s.latest(.Delete, "Tasks/1.md"))
         let next = on_folder(s.folder)
-        assert already(next.act(.Delete, "Tasks/1.md")) && done(next.act(.Undo, "Tasks/1.md")) && keys(next.cards) == "1.md"
+        assert already(next.latest(.Delete, "Tasks/1.md")) && done(next.latest(.Undo, "Tasks/1.md")) && keys(next.cards) == "1.md"
         // Another one took its place meanwhile: this one stays where it is, and nothing is lost.
-        assert done(next.act(.Delete, "Tasks/1.md"))
+        assert done(next.latest(.Delete, "Tasks/1.md"))
         std.sys.Fs.write("${s.folder}/Tasks/1.md", std.bytes.of_str("# Newer"))?
-        std.test.assert_eq_str("said", why_not(next.act(.Undo, "Tasks/1.md")), "There is another task Tasks/1.md by now. The deleted one is Tasks/Deleted/1.md")
+        std.test.assert_eq_str("said", why_not(next.latest(.Undo, "Tasks/1.md")), "There is another task Tasks/1.md by now. The deleted one is Tasks/Deleted/1.md")
         std.test.assert_eq_str("both", held_in(s.folder)?, "| 1.md: # Newer | 1.md: ${ONE}")
     }
 }
@@ -129,9 +181,9 @@ test "words from outside reach no other file, and what is not there is said" {
         let s = with_files(dir.path(), [("1.md", ONE)])?
         std.sys.Fs.write("${s.folder}/Other.md", std.bytes.of_str("# Other"))?
         for task in ["1.md", "", "Tasks/", "Tasks/../Other.md", "Tasks/..\\Other.md", "Tasks/Deleted/1.md", "Tasks/C:x.md", "Today/2026-12-24.md", "Tasks/1"] {
-            for what in [Do.Tick, Do.Untick, Do.Delete, Do.Undo] { assert why_not(s.act(what, task)).contains("this is none") }
+            for what in [Do.Tick, Do.Untick, Do.Delete, Do.Undo] { assert why_not(s.latest(what, task)).contains("this is none") }
         }
-        for what in [Do.Tick, Do.Untick, Do.Delete, Do.Undo] { std.test.assert_eq_str("${what}", why_not(s.act(what, "Tasks/9.md")), "There is no task Tasks/9.md") }
+        for what in [Do.Tick, Do.Untick, Do.Delete, Do.Undo] { std.test.assert_eq_str("${what}", why_not(s.latest(what, "Tasks/9.md")), "There is no task Tasks/9.md") }
         std.test.assert_eq_str("nothing changed", held_in(s.folder)?, "| 1.md: ${ONE} |")
         assert std.sys.Fs.read_text("${s.folder}/Other.md")? == "# Other" && s.acts.len() == 0
     }
@@ -147,15 +199,15 @@ test "who writes on a task keeps the words, the caret and the page, and the hist
         say(mut s, .Open { file: "1.md" })
         say(mut s, .Page(.Page { top: 0.0, stroke: .Write { text: " more" } }))
         let caret = s.page.page.caret
-        assert s.act(.Tick, "Tasks/1.md") == Answer.Done { already: false }
+        assert s.latest(.Tick, "Tasks/1.md") == Answer.Done { already: false }
         assert s.opened == "1.md" && s.page.page.text == "# One more" && s.page.page.caret == caret && s.wants.len() == 0
         assert std.sys.Fs.read_text("${s.folder}/Tasks/1.md")? == "${TICKED} more"
         assert [a.ai for a in s.acts] == [false, true]
         // Nobody takes away the page under the hands of somebody.
-        assert why_not(s.act(.Delete, "Tasks/1.md")) == "Somebody has this task open: Tasks/1.md" && s.opened == "1.md"
+        assert why_not(s.latest(.Delete, "Tasks/1.md")) == "Somebody has this task open: Tasks/1.md" && s.opened == "1.md"
         say(mut s, .Leave)
         settle(mut s)
-        assert done(s.act(.Delete, "Tasks/1.md")) && [a.ai for a in s.acts] == [false, true, true, true]
+        assert done(s.latest(.Delete, "Tasks/1.md")) && [a.ai for a in s.acts] == [false, true, true, true]
     }
 }
 
@@ -171,7 +223,7 @@ test "words of the person that the disk did not take are not touched, and are sa
         // A folder of that name stands for a file that cannot be written.
         std.sys.Fs.remove("${s.folder}/Tasks/1.md")?
         std.sys.Fs.make_dir_all("${s.folder}/Tasks/1.md")?
-        for what in [Do.Tick, Do.Untick] { assert why_not(s.act(what, "Tasks/1.md")).starts_with("This task could not be saved") }
+        for what in [Do.Tick, Do.Untick] { assert s.latest(what, "Tasks/1.md") is .Unavailable { .. } }
         assert s.tasks[0].text == "# One more" && s.tasks[0].done == "" && s.tasks[0].unsaved
     }
 }
@@ -186,7 +238,7 @@ test "a task that the AI was given can be ticked by it, and its card goes under 
         s.gave("1.md")
         tell(mut s, [], [Given { day: "Tasks/1.md", words: "One", say: "with the AI", menu: true, number: 4 }])
         assert keys(s.cards) == "1.md Given"
-        assert done(s.act(.Tick, "Tasks/1.md")) && s.cards.len() == 0 && s.over.len() == 1 && s.over[0].say == "done (AI)"
+        assert done(s.latest(.Tick, "Tasks/1.md")) && s.cards.len() == 0 && s.over.len() == 1 && s.over[0].say == "done (AI)"
     }
 }
 
@@ -201,7 +253,7 @@ test "what a worker read before a command does not take back what the command sa
         s.refresh()
         let late = [do_job(j) for j in std.mem.replace(mut s.jobs, [])]
         std.sys.Fs.write("${s.folder}/Tasks/1.md", std.bytes.of_str("---\ndone: yes\n---\n# One, and done by somebody else"))?
-        assert already(s.act(.Tick, "Tasks/1.md"))
+        assert already(s.latest(.Tick, "Tasks/1.md"))
         for told in late { s.take(told) }
         assert late.len() == 1 && s.tasks[0].done == "yes"
     }
@@ -217,10 +269,10 @@ test "a card that still stands there ticked is open again when the AI takes the 
         say(mut s, .Tick { key: "1.md" })
         settle(mut s)
         assert keys(s.cards) == "1.md Done"
-        assert done(s.act(.Untick, "Tasks/1.md")) && keys(s.cards) == "1.md"
+        assert done(s.latest(.Untick, "Tasks/1.md")) && keys(s.cards) == "1.md"
         // And it is gone when the AI deletes it.
         say(mut s, .Tick { key: "1.md" })
         settle(mut s)
-        assert keys(s.cards) == "1.md Done" && done(s.act(.Delete, "Tasks/1.md")) && keys(s.cards) == ""
+        assert keys(s.cards) == "1.md Done" && done(s.latest(.Delete, "Tasks/1.md")) && keys(s.cards) == ""
     }
 }

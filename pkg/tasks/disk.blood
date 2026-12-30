@@ -27,12 +27,17 @@ fn State.take(mut s: State, told: Told) {
     if s.again || told.writes != s.writes { s.refresh() }
     if told.writes != s.writes { return }
     s.learn(told.seen)
+    if s.links.owners != Owners.Needed {
+        s.links.owners = if s.links.listed && s.links.waiting.ticks.len() > 0 { .Ready } else { .Idle }
+    }
 }
 
 /// Holds the tasks against what the files say. `State.act` asks the disk itself, for it has to give a true answer.
 fn State.learn(mut s: State, seen: files.Seen) {
+    s.observed(seen)
     if seen.wrong || seen.bad.len() > 0 { s.unread = look.Notice { trouble: "The tasks could not be read: ${s.folder}/Tasks${if seen.wrong { "" } else { "/${seen.bad[0]}" }}" } }
     else { s.unread = look.Notice { note: if seen.odd.len() == 0 { "" } else { "This task is not plain text and is left out: ${seen.odd[0]}" } } }
+    s.links.listed = !s.unread.any()
     // A folder error leaves all known pages in doubt. A file error belongs only to that file.
     s.unread_pages = if seen.wrong { [t.file.clone() for t in s.tasks] } else { seen.bad.clone() }
     if seen.wrong { return }
@@ -40,11 +45,7 @@ fn State.learn(mut s: State, seen: files.Seen) {
     // A failed read must be retried even if the next stamp matches the old one.
     s.stamps.retain(|x| seen.names.contains(x.name) && !seen.bad.contains(x.name))
     for (stamp, raw) in seen.read {
-        match s.task_at(stamp.name) {
-            .Some(ix) => { if s.tasks[ix].unsaved { continue }; if s.tasks[ix].known != raw { s.tasks[ix] = Task.of(stamp.name, raw); s.kept.retain(|k| k.card.file != stamp.name) } }
-            // Also one with the name of a deleted task: that one stays in its folder.
-            .None => { s.tasks.push(Task.of(stamp.name, raw)); s.kept.retain(|k| k.card.file != stamp.name) }
-        }
+        if !s.read_task(stamp.name, raw) { continue }
         s.stamps.retain(|x| x.name != stamp.name)
         s.stamps.push(stamp.clone())
     }
@@ -58,6 +59,20 @@ fn State.learn(mut s: State, seen: files.Seen) {
     s.arrange()
 }
 
+/// Take the words of one saved task. A draft always belongs to its writer.
+fn State.read_task(mut s: State, file: str, raw: str) -> bool {
+    match s.task_at(file) {
+        .Some(ix) => {
+            if s.tasks[ix].unsaved { return false }
+            if s.tasks[ix].known == raw { return true }
+            s.tasks[ix] = Task.of(file, raw)
+        }
+        .None => s.tasks.push(Task.of(file, raw))
+    }
+    s.kept.retain(|k| k.card.file != file)
+    true
+}
+
 /// Does what was asked for in `State.wants`. True when there was something.
 pub fn State.work(mut s: State) -> bool needs { std.sys.Clock, std.sys.Fs } {
     let wants = std.mem.replace(mut s.wants, [])
@@ -66,21 +81,16 @@ pub fn State.work(mut s: State) -> bool needs { std.sys.Clock, std.sys.Fs } {
             .New { title, open, day, part } => {
                 // The same click can arrive twice before either page was saved.
                 if day != "" {
-                    let homes = homes_of(s.tasks)
-                    if homes.file(day, markdown.known_by(title)) is .Some(file) {
-                        if open { s.open_page(file) }
-                        continue
-                    }
-                    if homes.claims.contains(known_by(day, title)) {
+                    let home = homes_of(s.tasks).find(day, markdown.known_by(title))
+                    if home is .Conflict {
                         s.said.trouble = "Two requests claim this box. Check their task pages."
                         continue
                     }
+                    if home.file() is .Some(file) {
+                        if open { s.open_page(file) }
+                        continue
+                    }
                 }
-                let now = std.sys.Clock.wall()
-                let file = s.free_name(std.time.format_civil(std.time.local(now) ?? std.time.utc(now), "%Y%m%d-%H%M%S"))
-                // A page made from a box must not copy its reason. A new title typed here keeps its own.
-                let words = if day == "" { title.clone() } else { markdown.unblocked(title) }
-                let page = Task { file: file.clone(), text: "# ${words.trim()}\n", unsaved: true }
                 if part is .Some(source) {
                     // A delayed request must not add a part to a different box.
                     if !(s.homes.request(source.id) is .Some(r) && r.source == source) {
@@ -89,25 +99,26 @@ pub fn State.work(mut s: State) -> bool needs { std.sys.Clock, std.sys.Fs } {
                         s.said.trouble = "This request changed. The part was not added."
                         continue
                     }
-                    page.rest.push("from: ${std.json.encode(source)}")
-                } else if day != "" {
-                    let source = Source { id: file[0..file.len - 3].clone(), day: day.clone(), words: markdown.known_by(title) }
-                    page.rest.push("from: ${std.json.encode(source)}")
                 }
+                // A page made from a box must not copy its reason. A new title typed here keeps its own.
+                let words = if day == "" { title.clone() } else { markdown.unblocked(title) }
+                let page = s.new_page(words, day, part)
+                let file = page.file.clone()
                 s.tasks.push(page)
                 s.keep(file)
                 if open { s.open_page(file) }
             }
             .Keep { file } => if !s.halfway(file) { s.keep(file) }
-            .Drop { file } => {
+            .Paired { file, change, all } => s.write_pair(file, change, all)
+            .Drop { file, all } => {
                 s.said = look.Notice {}
-                let why = s.drop(file)
+                let why = s.drop(file, all)
                 s.said.trouble = if why != "" { why.clone() } else { s.stuck.say() }
                 // Then its card is again what it was.
                 if why != "" { s.kept.retain(|k| k.card.key != file) }
             }
-            .Return { file } => {
-                let why = s.bring_back(file)
+            .Return { file, all } => {
+                let why = s.bring_back(file, all)
                 s.said = look.Notice { trouble: if why != "" { why.clone() } else { s.stuck.say() } }
                 if why != "" { for ix in 0..s.kept.len() { if s.kept[ix].card.key == file { s.kept[ix].card.now = .Deleted } } }
             }
@@ -117,11 +128,30 @@ pub fn State.work(mut s: State) -> bool needs { std.sys.Clock, std.sys.Fs } {
     wants.len() > 0
 }
 
+/// One name and one form of the source for the keyboard, a box, a part and a line of Today.
+fn State.new_page(s: State, title: str, day: str, part: Option<Source>, reserved: Vec<str> = []) -> Task needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let file = s.free_name(std.time.format_civil(std.time.local(now) ?? std.time.utc(now), "%Y%m%d-%H%M%S"), reserved)
+    let page = Task { file: file.clone(), text: "# ${title.trim()}\n", unsaved: true }
+    if part is .Some(source) {
+        page.rest.push("from: ${std.json.encode(source)}")
+    } else if day != "" {
+        let source = Source { id: file[0..file.len - 3].clone(), day: day.clone(), words: markdown.known_by(title) }
+        page.rest.push("from: ${std.json.encode(source)}")
+    }
+    page
+}
+
+/// A later part of a split task still owns the original number, even without the first page.
+fn State.number_taken(s: State, name: str) -> bool {
+    s.task_at(name).is_some() || s.dropped.any(|t| t.file == name) || s.homes.requests.contains(name[0..name.len - 3])
+}
+
 /// Two tasks made in the same second get different names.
-priv fn State.free_name(s: State, time: str) -> str {
+priv fn State.free_name(s: State, time: str, reserved: Vec<str>) -> str {
     let name = "${time}.md"
     let n = 2u64
-    while s.task_at(name) is .Some(_) || s.dropped.any(|t| t.file == name) || s.homes.requests.contains(name[0..name.len - 3]) { name = "${time}-${n}.md"; n += 1 }
+    while s.number_taken(name) || reserved.contains(name) { name = "${time}-${n}.md"; n += 1 }
     name
 }
 
@@ -134,6 +164,7 @@ fn keep_task(folder: str, t: Task, mut acts: Vec<files.Act>) -> files.Kept needs
 fn State.keep(mut s: State, file: str) needs { std.sys.Fs } {
     let .Some(ix) = s.task_at(file) else { return }
     if !s.tasks[ix].unsaved { return }
+    s.before_typing(ix)
     let now = try { keep_task(s.folder, s.tasks[ix], mut s.acts)? } catch { std.sys.IoError { path, .. } => {
         s.said.trouble = "This task could not be saved: ${path}"
         s.stuck.hold(s.folder, files.Unsaved { path: "Tasks/${file}", known: s.tasks[ix].known.clone(), text: s.tasks[ix].raw() }, s.said.trouble)
@@ -147,6 +178,7 @@ fn State.keep(mut s: State, file: str) needs { std.sys.Fs } {
 /// The file of this task holds this now.
 fn State.wrote(mut s: State, ix: u64, now: files.Kept) {
     let file = s.tasks[ix].file.clone()
+    s.forget(file)
     s.writes += 1
     if now.aside != "" { s.said.note = files.aside_note(now.aside) }
     if now.text != s.tasks[ix].raw() {
@@ -169,17 +201,29 @@ pub fn State.keep_all(mut s: State) needs { std.sys.Fs } {
 fn State.halfway(s: State, file: str) -> bool { s.opened == file && s.page.halfway() }
 
 /// A deleted task goes into `Tasks/Deleted` and can come back from there. Nothing is ever erased by this program. Gives back why it is still there, or "".
-fn State.drop(mut s: State, file: str) -> str needs { std.sys.Fs } {
+fn State.drop(mut s: State, file: str, all: Vec<Turned> = []) -> str needs { std.sys.Fs } {
+    if s.halfway(file) { return "Finish writing in this task before deleting it." }
     s.keep(file)
     let ix = s.task_at(file) ?? return ""
     // Words that are only here must not go away with an older file.
     if s.tasks[ix].unsaved { return s.said.trouble.clone() }
+    let blocked = s.before_move(file, true, all)
+    if blocked != "" { return blocked }
     let bin = "${s.folder}/Tasks/Deleted"
+    let (from, aside) = (s.acts.len(), "")
     try {
         // An older one of the same name stays too.
-        if std.sys.Fs.exists("${bin}/${file}")? { files.move_to("${bin}/${file}", files.free_beside("${bin}/${file}")?, mut s.acts)? }
+        if std.sys.Fs.exists("${bin}/${file}")? {
+            let free = files.free_beside("${bin}/${file}")?
+            files.move_to("${bin}/${file}", free, mut s.acts)?
+            aside = free
+        }
         files.move_to("${s.folder}/Tasks/${file}", "${bin}/${file}", mut s.acts)?
-    } catch { std.sys.IoError { path, .. } => return "This task could not be deleted: ${path}" }
+    } catch { std.sys.IoError { path, .. } => {
+        if aside != "" { s.put_older_back(aside, "${bin}/${file}", from) }
+        return "This task could not be deleted: ${path}"
+    } }
+    s.forget(file)
     s.writes += 1
     // A file that somebody puts there again is read, also when it looks the same.
     s.stamps.retain(|x| x.name != file)
@@ -190,19 +234,32 @@ fn State.drop(mut s: State, file: str) -> str needs { std.sys.Fs } {
     ""
 }
 
+/// A "No" means that every file lies where it lay (issue #639). When the disk does not take this either, the history says where the older one is.
+priv fn State.put_older_back(mut s: State, aside: str, place: str, from: u64) needs { std.sys.Fs } {
+    try { files.move_to(aside, place, mut s.acts)?; s.acts.truncate(from) } catch { std.sys.IoError { .. } => {} }
+}
+
 /// Gives back why it is not here again, or "".
-fn State.bring_back(mut s: State, file: str) -> str needs { std.sys.Fs } {
+fn State.bring_back(mut s: State, file: str, all: Vec<Turned> = []) -> str needs { std.sys.Fs } {
     let to = "${s.folder}/Tasks/${file}"
     let why = try {
         if std.sys.Fs.exists(to)? { "This task could not come back, because there is another one by now: ${to}" }
-        else { files.move_to("${s.folder}/Tasks/Deleted/${file}", to, mut s.acts)?; "" }
+        else {
+            let blocked = s.before_move(file, false, all)
+            if blocked != "" { return blocked }
+            files.move_to("${s.folder}/Tasks/Deleted/${file}", to, mut s.acts)?
+            ""
+        }
     } catch { std.sys.IoError { path, .. } => "This task could not come back: ${path}" }
     if why != "" { return why }
+    s.forget(file)
     s.writes += 1
     match s.dropped.find_index(|t| t.file == file) {
-        .Some(ix) => { s.tasks.push(s.dropped[ix].clone()); s.dropped.retain(|t| t.file != file); s.tasks.sort_by(|a, b| a.file.cmp(b.file)) }
+        .Some(ix) => { s.tasks.push(s.dropped[ix].clone()); s.dropped.retain(|t| t.file != file) }
         // Deleted before this program was started.
-        .None => s.learn(files.changed("${s.folder}/Tasks", s.stamps))
+        .None => {}
     }
+    // Somebody can have changed the file while it was deleted (issue #639).
+    s.learn(files.changed("${s.folder}/Tasks", s.stamps))
     ""
 }

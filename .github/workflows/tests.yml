@@ -30,6 +30,8 @@ jobs:
       - name: Tests
         shell: bash
         env:
+          # Also what is drawn with the letters of Windows, on a surface that nobody sees.
+          WORKSPACE_NATIVE: 1
           SHARE: ${{ matrix.share }}
           SHARES: |
             app
@@ -45,6 +47,123 @@ jobs:
           echo "$parts"
           # The slowest test takes 15 to 17 s, and a slow machine needed over the 30 s that Blood gives (#550). One that hangs is still ended.
           blood test $parts --timeout 120 --slowest 5
+
+  # The tests with real repositories once more, as git 3.0 will make them: branches in tables and longer numbers
+  # (git-scm.com/docs/BreakingChanges). Git takes both from the environment (git(1), GIT_DEFAULT_REF_FORMAT; #745).
+  next:
+    name: test as git 3.0, ${{ matrix.share }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { share: 1, parts: pkg/git pkg/history pkg/backup pkg/publish }
+          - { share: 2, parts: pkg/calls pkg/map pkg/changes }
+          - { share: 3, parts: app }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Tests
+        shell: bash
+        env:
+          GIT_DEFAULT_REF_FORMAT: reftable
+          GIT_DEFAULT_HASH: sha256
+        run: blood test ${{ matrix.parts }} --timeout 120 --slowest 5
+
+  # The tests that need a real Linux in Windows ("linux: ..."). Everywhere else they are skipped (#636).
+  linux:
+    name: test with a Linux
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      # Ubuntu for WSL, with the hash that Microsoft's own list has for it (github.com/microsoft/WSL, distributions/DistributionInfo.json).
+      LINUX_URL: https://releases.ubuntu.com/24.04.5/ubuntu-24.04.5-wsl-amd64.wsl
+      LINUX_SHA256: bb415d824822c4b878125729af451a5d18fb13d1cf5cbed9a7393ad64ac6039e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/linux.wsl
+          key: linux-v1-${{ env.LINUX_SHA256 }}
+      - name: A Linux
+        shell: pwsh
+        env:
+          WSL_UTF8: 1
+        run: |
+          $file = "$env:RUNNER_TEMP/linux.wsl"
+          if (-not (Test-Path $file)) { Invoke-WebRequest $env:LINUX_URL -OutFile $file -MaximumRetryCount 5 -RetryIntervalSec 5 }
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $env:LINUX_SHA256) { throw "Another file than the one that was chosen." }
+          wsl --install --from-file $file --name workspace-test --no-launch
+          # Somebody works in it, as at home, and not root.
+          wsl -d workspace-test -u root -- useradd --create-home --shell /bin/bash ana
+          wsl --manage workspace-test --set-default-user ana
+          wsl -d workspace-test -- sh -c 'id -un; uname -r; git --version'
+          if ($LASTEXITCODE) { throw "The Linux does not start." }
+      - name: Tests
+        shell: bash
+        env:
+          WORKSPACE_WSL: workspace-test
+        run: |
+          bash .github/each-ran.sh 'linux: ' 120
+
+  # The tests with a real opencode ("with opencode: ..."), which the program starts and finds by itself. A stand-in answers for the AI, so
+  # this needs no account; whether a real AI keeps the rules is another matter (#671).
+  live:
+    name: test with opencode ${{ matrix.version }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The one that the code was read against, and the newest: opencode renews itself on the computers of people.
+          - { version: 2.6.4, sha256: 7c4144022253c815081f220c9a41ec1dd0177f731b3c82a433d581aea9d7b760 }
+          - { version: 2.7.0, sha256: f4c6984bf4c2a1992ddaba521ffb6d2010928257b625a73c503f7f793c0dd7fa }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/opencode.zip
+          key: opencode-v1-${{ matrix.sha256 }}
+      - name: opencode
+        shell: pwsh
+        env:
+          URL: https://github.com/anomalyco/opencode/releases/download/v${{ matrix.version }}/opencode-windows-x64.zip
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          $file = "$env:RUNNER_TEMP/opencode.zip"
+          if (-not (Test-Path $file)) { Invoke-WebRequest $env:URL -OutFile $file -MaximumRetryCount 5 -RetryIntervalSec 5 }
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $env:SHA256) { throw "Another file than the one that was chosen." }
+          Expand-Archive $file "$env:RUNNER_TEMP/opencode"
+          "$env:RUNNER_TEMP/opencode" >> $env:GITHUB_PATH
+          & "$env:RUNNER_TEMP/opencode/opencode.exe" --version
+      - name: Tests
+        shell: bash
+        env:
+          WORKSPACE_LIVE: 1
+          WORKSPACE_ENGINE: ${{ runner.temp }}/opencode/opencode.exe
+          XDG_STATE_HOME: ${{ runner.temp }}/home
+          OPENCODE_CONFIG: ${{ github.workspace }}/pkg/opencode/standin.json
+          STANDIN_KEY: none
+        run: |
+          node pkg/opencode/standin.mjs 47611 &
+          # A slow machine once needed a little over 20 s for the start of node (run 52666679942).
+          curl -sS --retry 120 --retry-connrefused --retry-delay 1 http://127.0.0.1:47611/v1/models
+          bash .github/each-ran.sh 'starting opencode: ' 120
+          # The one that a test started ended with it.
+          opencode service start
+          bash .github/each-ran.sh 'with opencode: ' 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: what opencode ${{ matrix.version }} wrote down
+          path: ~/.local/share/opencode/log
+          retention-days: 3
 
   build:
     name: build
@@ -62,16 +181,26 @@ jobs:
           path: target/Workspace
           if-no-files-found: error
           retention-days: 7
+      # Behind the upload, so that a build that takes too much can be looked at.
+      - name: Its window, and what it takes at rest
+        shell: pwsh
+        run: ./app/quiet.ps1
+      - name: How quick it is
+        shell: pwsh
+        run: ./app/quick.ps1
 
   # The one check that main asks for, so the shares can change without a change of the rules on GitHub.
   green:
     name: all green
     if: always()
-    needs: [test, build]
+    needs: [test, next, linux, live, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: '[ "$TEST $BUILD" = "success success" ]'
+      - run: '[ "$TEST $NEXT $LINUX $LIVE $BUILD" = "success success success success success" ]'
         env:
           TEST: ${{ needs.test.result }}
+          NEXT: ${{ needs.next.result }}
+          LINUX: ${{ needs.linux.result }}
+          LIVE: ${{ needs.live.result }}
           BUILD: ${{ needs.build.result }}

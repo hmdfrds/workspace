@@ -47,13 +47,14 @@ and [opencode](https://opencode.ai) for the chat.
 Everything is a plain file in the folder `Workspace` of your home folder (or the one named in `WORKSPACE_FOLDER`), so any
 other program may read and change it. The program reads it again every 20 seconds; when both changed the same file, it
 keeps both versions. Nothing is ever erased: what is deleted lies in a folder `Deleted`, and
-"Deleted pages" below the wiki brings a page back, also one that the AI took away.
+"Old versions" below the wiki shows every change of every page, day, task and board and brings the old words
+back, also of what the AI took away.
 
 | File | What it is |
 |---|---|
 | `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
-| `lines.json` | the lines of the page that the AI was given, and what became of them; only the program writes it |
-| `open-today.json` | the last saved list of open Today lines for the chat, made from `lines.json` and the menu |
+| `conversations.json` | requests and answers grouped by OpenCode store and chat, with one sequence of line numbers for the folder |
+| `open-today.json` | the last saved list of open Today lines for the chat, made from `conversations.json` and the menu |
 | `draft.json` | what stands in the field of the chat and is not sent yet, so that it is there again after a start; passwords never get into it |
 | `round.json` | what lay in the projects at your last message to the AI, so that "Changed since" comes also when the program was closed meanwhile; names of files, folders and commits only |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
@@ -68,7 +69,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
 | `Themes/<name>.json` | a theme of your own, see below |
 | `History` | every change of the pages, the boards and the map, with who made it: a git store of its own, which never leaves this computer |
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them |
-| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, the theme, and whether the menu is folded |
+| `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, the theme, whether the menu is folded, and where the copies of each day go |
 | `.changed` | the exact lines of what changed since your message, for the second AI that checks them. Emptied at each start |
 | `chat.json` | which conversation of opencode is the one on the right, and what the AI was last told of its instructions. The words themselves are kept by opencode, in its own folder, so a copy of this folder does not hold them |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
@@ -104,6 +105,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   is "another program". "History" above a page of the wiki shows its versions, the newest first, with what was different in each, and "Put this
   version back" writes the old text on the page, where Ctrl+Z takes it away again. Nothing is ever taken out of the store. So a password that stood in a page as plain text, from before Secrets knew it,
   stays in the old versions after it was moved out of the page.
+- **Backup**: choose a folder in Settings, best on another disk, and once a day everything in your workspace is copied there as one zip. The newest seven stay, and the first
+  of each of the last three months; pictures lie once beside them, and none is ever taken away. "How to get it back.txt" beside the copies says what to do on a new computer, without this program.
+  Not in it: what was said in the chat. Passwords are in it, but only the Windows login on the computer where they were kept can open them. When no copy could be made, the program says so once a day.
 - **Agents**: opencode itself, with its tabs, for work that you lead. A session in it that waits for you stands in the
   menu under "Waiting for you", in every place, and a click goes there.
 - **Changes** is a picture. Each branch that lives long (the main one, and the newest releases) is an upright line, and each change a box
@@ -114,9 +118,9 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   button asks the AI to fetch, because the program itself never does. A release branch is known by its name (`release`, `support`) or by
   the tag of a release on it.
 - **Projects** use the installed `git`. Workspace never fetches. A folder can hold several projects. “Leave out” in Settings
-  hides one from Changes and the map, with all its worktrees. Each project starts at **Wait for me**. On Windows you can
-  [try the branch choice](docs/design/today.md#when-a-line-has-its-own-branch) in a disposable project.
-  **Draft only.** Someone else’s branch can still move during a push. Keep real projects at **Wait for me**.
+  hides one from Changes and the map, with all its worktrees. Each project starts at **Wait for me**. You can
+  [allow a new branch](docs/design/today.md#when-a-line-has-its-own-branch) for finished lines in one project on GitHub.
+  Workspace leaves existing branches alone. Merge through a pull request.
 - **The commits of a change**: "5 commits" unfolds to a row for each, with who made it and when. A click opens that one alone, with its files and
   lines, and Esc leads back. After seven of them stands "and 3 more commits", and there wait also those that are only called "wip" or "fix". Work on
   the branch that is not committed yet has the first row. Below "A test was switched off", and every other fact that one commit alone brought,
@@ -165,6 +169,7 @@ keeps both versions. Nothing is ever erased: what is deleted lies in a folder `D
   `\\wsl.localhost\Ubuntu\home\ana\work` does the same. The program stays in Windows and
   uses the git in that Linux, which reads such projects several times faster. The AI is then the opencode in there as well.
 - **The AI** runs in [opencode](https://opencode.ai) 2.6.4 with the subscriptions it has. Nothing starts before the click
-  on "Connect opencode". The main AI may write tasks, wiki pages, the map and themes, never the page of a day. It gets
+  on "Connect opencode". The main AI can change [tasks through the open window](docs/design/tasks.md#7-what-the-ai-is-told).
+  It can write wiki pages, the map and themes. The page of a day stays read-only for the AI. It gets
   every permission without a question, as with `opencode --yolo`: what the rules in `.opencode/agents` and in the settings of
   opencode forbid stays forbidden, and only what the rules of a company want a person for still comes to you.

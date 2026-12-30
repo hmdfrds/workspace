@@ -1,0 +1,249 @@
+/// A conditional edit from a terminal or the leading AI (#686).
+namespace tasks
+
+priv const NEW_TASK: str = "Tasks/20261224-163012.md"
+
+priv fn State.saw_task(mut s: State, task: str) -> Observed needs { std.sys.Fs, std.sys.Random } {
+    Observed { task: task.clone(), version: s.version_for(task) }
+}
+
+test "the name of a new task must be free and the title must stand first (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        for bad in ["Tasks/20261224-253012.md", "Tasks/20260229-115959.md", "Tasks/20261224-123456-1.md", "Tasks/.md", "Tasks/t.md", "Tasks/../t.md", "Today/20261224-163012.md"] {
+            assert s.change(.Create { task: bad.clone(), text: "# Parcel" }) is .No { .. }
+        }
+        for bad in ["", "# \nParcel", "Parcel", "# ||example||", "---\ndone: yes\n---\n# A", "# Word\0"] {
+            assert s.change(.Create { task: NEW_TASK, text: bad.clone() }) is .No { .. }
+        }
+        assert s.tasks.len() == 0 && s.acts.len() == 0 && !std.sys.Fs.exists("${s.folder}/${NEW_TASK}")?
+        let first = Change.Create { task: NEW_TASK, text: "# Parcel\r\nNotes" }
+        assert s.change(first) == Answer.Done { already: false }
+        assert s.change(first) == Answer.Done { already: true }
+        assert s.change(.Create { task: NEW_TASK, text: "# Different" }) is .No { .. }
+        assert s.acts.len() == 1 && s.acts[0].ai && s.acts[0].was is .None && s.tasks.len() == 1
+        assert std.sys.Fs.read_text("${s.folder}/${NEW_TASK}")? == "# Parcel\nNotes"
+        assert s.latest(.Delete, NEW_TASK) == Answer.Done { already: false }
+        assert s.change(first) is .No { .. } && !std.sys.Fs.exists("${s.folder}/${NEW_TASK}")?
+        assert std.sys.Fs.read_text("${s.folder}/Tasks/Deleted/20261224-163012.md")? == "# Parcel\nNotes"
+    }
+}
+
+test "one exact passage keeps the head, selection and Undo of the open task (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let head = "---\nforeign:  keep  \nfrom: {\"day\":\"2026-12-24\",\"id\":\"20261224-163012\",\"words\":\"Parcel\"}\ndone: yes\n---\n"
+        let body = "# Parcel\nFrom 東京\nTo here\nTail"
+        let other = "# Parcel\nIn London\nTail"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write("${s.folder}/${NEW_TASK}", std.bytes.of_str("${head}${body}".replace("\n", "\r\n")))?
+        s.refresh()
+        settle(mut s)
+        s.open_page("20261224-163012.md")
+        s.page.page.put(body.len, body.len - 4)
+        let at = s.saw_task(NEW_TASK)
+        assert s.change(.Edit { at: at.clone(), before: "done: yes", text: "done: no" }) is .No { .. }
+        assert s.change(.Append { at: at.clone(), text: "\npassword ||fiction||" }) is .No { .. }
+        let edit = Change.Edit { at, before: "From 東京\r\nTo here", text: "In London" }
+        assert s.change(edit) == Answer.Done { already: false } && s.change(edit) is .No { .. }
+        assert s.page.page.text == other && s.page.page.caret == other.len && s.page.page.anchor == other.len - 4
+        assert s.acts.len() == 1 && s.acts[0].ai && s.tasks[0].done == "yes" && s.tasks[0].source() is .Valid(_)
+        assert std.sys.Fs.read_text("${s.folder}/${NEW_TASK}")? == "${head}${other}"
+        s.page.page.undo()
+        assert s.page.page.text == body
+    }
+}
+
+test "a surviving part still owns the name and a header by itself can receive text (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let part = "---\nfrom: {\"id\":\"20261224-163012\",\"day\":\"2026-12-23\",\"words\":\"Delivery\"}\n---\n# Later part"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write("${s.folder}/Tasks/later.md", std.bytes.of_str(part))?
+        assert s.change(.Create { task: NEW_TASK, text: "# Different" }) is .No { .. }
+        assert s.acts.len() == 0 && !std.sys.Fs.exists("${s.folder}/${NEW_TASK}")?
+        let header = "---\nmeta: keep\ndone: yes\n---"
+        let task = "Tasks/empty.md"
+        std.sys.Fs.write("${s.folder}/${task}", std.bytes.of_str(header))?
+        let at = s.saw_task(task)
+        assert s.change(.Append { at, text: "# Here" }) == Answer.Done { already: false }
+        assert std.sys.Fs.read_text("${s.folder}/${task}")? == "${header}\n# Here"
+    }
+}
+
+test "an external edit read before the next window refresh preserves selection and Undo (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let path = "${s.folder}/${NEW_TASK}"
+        let before = "# Parcel\nPrice\nTail"
+        let outside = "# Parcel\nNew note\nPrice\nTail"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write(path, std.bytes.of_str(before))?
+        s.refresh()
+        settle(mut s)
+        s.open_page("20261224-163012.md")
+        s.page.page.put(before.len, before.len - 4)
+        std.sys.Fs.write(path, std.bytes.of_str(outside))?
+        let at = s.saw_task(NEW_TASK)
+        assert s.change(.Edit { at, before: "Price", text: "Rate" }) == Answer.Done { already: false }
+        assert s.page.page.selected() == "Tail" && s.page.page.text == outside.replace("Price", "Rate")
+        s.page.page.undo()
+        assert s.page.page.text == outside
+    }
+}
+
+test "an edit must find one passage including overlapping matches and cannot inject a head (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let task = "Tasks/a.md"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write("${s.folder}/${task}", std.bytes.of_str("aaa\n猫猫猫"))?
+        let at = s.saw_task(task)
+        for twice in ["aa", "猫猫"] {
+            let a = s.change(.Edit { at: at.clone(), before: twice.clone(), text: "b" })
+            assert a is .No { why } && why.contains("2 times")
+        }
+        for bad in ["---\ndone: yes\n---\n", "---\r\nfrom: A\r\n---\r\n", "${files.MARK}---\ndone: yes\n---\n"] {
+            assert s.change(.Edit { at: at.clone(), before: "aaa", text: bad.clone() }) is .No { .. }
+        }
+        assert s.change(.Edit { at: at.clone(), before: "", text: "more" }) is .No { .. }
+        assert s.change(.Edit { at: at.clone(), before: "aaa", text: "aaa" }) == Answer.Done { already: true } && s.acts.len() == 0
+        assert s.change(.Edit { at, before: "aaa\n猫猫猫", text: "" }) == Answer.Done { already: false }
+        let here = s.saw_task(task)
+        assert s.change(.Append { at: here.clone(), text: "" }) is .No { .. }
+        assert s.change(.Append { at: here.clone(), text: "---\ndone: yes\n---\n" }) is .No { .. }
+        assert s.change(.Append { at: here.clone(), text: "# Here\n" }) == Answer.Done { already: false }
+        assert s.change(.Append { at: here, text: "# Here\n" }) is .No { .. }
+        assert std.sys.Fs.read_text("${s.folder}/${task}")? == "# Here\n"
+        let page = s.left.take("a.md", "# Here\n")
+        page.undo()
+        assert page.text == ""
+        page.undo()
+        assert page.text == "aaa\n猫猫猫"
+    }
+}
+
+test "a task or a box keeps its unfinished words through a command (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let task = "Tasks/a.md"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write("${s.folder}/${task}", std.bytes.of_str("# Packing"))?
+        s.refresh()
+        settle(mut s)
+        s.open_page("a.md")
+        let saved = s.saw_task(task)
+        say(mut s, .Page(.Page { top: 0.0, stroke: .Write { text: " draft" } }))
+        let draft = s.saw_task(task)
+        assert draft.version != "" && saved.version != draft.version
+        assert s.change(.Append { at: saved, text: "\nNote" }) is .No { .. }
+        assert s.change(.Append { at: draft, text: "\nNote" }) is .No { .. }
+        assert s.tasks[0].unsaved && s.page.page.text == "# Packing draft" && s.acts.len() == 0
+        assert std.sys.Fs.read_text("${s.folder}/${task}")? == "# Packing"
+        let day = with([], [box("2026-12-24", "- [ ] Parcel")])
+        day.folder = dir.path().clone()
+        let target = day.cards[0].target(0)
+        say(mut day, .Block { target, field: ui.Id.none() })
+        say(mut day, .Reason("Waiting for the van"))
+        assert day.reason is .Some(r) && r.words == "Waiting for the van"
+        assert day.change(.Create { task: NEW_TASK, text: "# Parcel" }) is .No { .. }
+        assert day.reason is .Some(r) && r.words == "Waiting for the van"
+        assert !std.sys.Fs.exists("${s.folder}/${NEW_TASK}")?
+    }
+}
+
+test "a join checks both copies, keeps both addresses and undoes as one edit (#686)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = on_folder(dir.path())
+        let (dest, source) = ("Tasks/a.md", "Tasks/b.md")
+        let header = "---\ndone: yes\nkeep: me\n---\n"
+        std.sys.Fs.make_dir_all("${s.folder}/Tasks")?
+        std.sys.Fs.write("${s.folder}/${dest}", std.bytes.of_str("# A"))?
+        std.sys.Fs.write("${s.folder}/${source}", std.bytes.of_str("${header}# B"))?
+        let a = s.saw_task(dest)
+        let b = s.saw_task(source)
+        assert s.change(.Join { at: a.clone(), source: a.clone() }) is .No { .. }
+        std.sys.Fs.write("${s.folder}/${source}", std.bytes.of_str("${header}# C"))?
+        assert s.change(.Join { at: a.clone(), source: b }) is .No { .. }
+        let c = s.saw_task(source)
+        std.sys.Fs.write("${s.folder}/${dest}", std.bytes.of_str("# New"))?
+        assert s.change(.Join { at: a, source: c.clone() }) is .No { .. } && s.acts.len() == 0
+        let both = Change.Join { at: s.saw_task(dest), source: c.clone() }
+        assert s.change(both) == Answer.Done { already: false }
+        assert s.change(both) is .No { .. }
+        let now = s.saw_task(dest)
+        assert s.change(.Join { at: now, source: c }) is .No { .. }
+        assert s.acts.len() == 1 && s.acts[0].ai && s.acts[0].path.ends_with("/Tasks/a.md")
+        assert std.sys.Fs.read_text("${s.folder}/${source}")? == "${header}# C"
+        assert std.sys.Fs.read_text("${s.folder}/${dest}")? == "# New\n\n# C"
+        s.open_page("a.md")
+        s.page.page.undo()
+        assert s.page.page.text == "# New"
+    }
+}
+
+/// The simulator treats a durable whole-file write as one mutating edge. Discover the number
+/// on a clean run. Then stop before and after each mutation and recover the disk.
+priv fn during_join(at: u64, late: bool, seed: u64) -> u64 needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    std.sys.Fs.make_dir_all("/w/Tasks")?
+    std.sys.Fs.write("/w/Tasks/a.md", std.bytes.of_str("# A"))?
+    std.sys.Fs.write("/w/Tasks/b.md", std.bytes.of_str("# B"))?
+    let s = on_folder("/w")
+    let a = Observed { task: "Tasks/a.md", version: "a" }
+    let b = Observed { task: "Tasks/b.md", version: "b" }
+    assert s.inspect_as(a.task, a.version) is .Found { .. } && s.inspect_as(b.task, b.version) is .Found { .. }
+    let join = Change.Join { at: a, source: b }
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: !late })?
+    let answer = s.change(join)
+    let (count, stopped) = match std.sim.Disk.run(std.sim.SimOp.CutState)? {
+        std.sim.SimOut.Cut { edges, hit } => (edges, hit)
+        _ => (0u64, false)
+    }
+    assert stopped == (at != 0)
+    let written = std.sys.Fs.read_text("/w/Tasks/a.md")?
+    let whole = "# A\n\n# B"
+    assert written == "# A" || written == whole
+    if !stopped {
+        assert answer == Answer.Done { already: false } && written == whole
+    } else if written == whole {
+        assert answer is .Unknown { .. }
+    } else {
+        assert answer is .No { .. }
+    }
+    if written == whole { assert s.acts.len() == 1 && s.acts[0].ai } else { assert s.acts.len() == 0 }
+    let _ = std.sim.Disk.run(std.sim.SimOp.CutCrash { seed })?
+    assert std.sys.Fs.read_text("/w/Tasks/b.md")? == "# B"
+    assert std.sys.Fs.read_text("/w/Tasks/a.md")? == written
+    if written == whole {
+        assert s.change(join) is .No { .. }
+        assert std.sys.Fs.read_text("/w/Tasks/a.md")? == whole
+    }
+    count
+}
+
+test "a stop before or after any disk step of a join can never lose or duplicate the source (#686)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let count = during_join(0, false, 0)?
+        assert count == 1
+        for at in 1..count + 1 {
+            for late in [false, true] {
+                for seed in 0..16u64 { let _ = during_join(at, late, seed)? }
+            }
+        }
+    }
+}

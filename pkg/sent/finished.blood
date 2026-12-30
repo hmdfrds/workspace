@@ -8,33 +8,43 @@ struct Watch {
     first: i64 = 0, commits: Vec<str> = []
 }
 
-pub fn State.watch_line(mut s: State, number: u64, message: str) {
-    let ix = s.at(number) ?? return
-    let l = s.lines[ix]
-    if !s.same_place() || message == "" || l.messages.len() != 1 || l.messages[0] != message || l.orders.len() > 0 || l.answer != "" || l.made.len() > 0 { return }
-    s.watches.push(Watch { number, message: message.clone() })
+/// Only a pending request can start this observation. A restored line cannot.
+pub fn State.watch_line(mut s: State, message: str, t: talk.State) -> bool {
+    if message == "" || !s.at_host(t) || s.reader.watches.any(|w| w.message == message) { return false }
+    let i = s.here.pending.find_index(|p| p.id == message && !p.away) ?? return false
+    s.reader.watches.push(Watch { number: s.here.pending[i].number, message: message.clone() })
+    true
+}
+
+priv fn State.at_host(s: State, t: talk.State) -> bool {
+    if !s.same_place() || !t.can_send() || t.origin() != s.here.source { return false }
+    let .Some(door) = t.door else { return false }
+    let source = s.edits.source
+    source.chat == t.chat && source.connection == t.connection && door.url == source.url && door.linux == source.linux
 }
 
 pub fn State.watching(s: State, message: str) -> bool {
-    let at = s.watches.find_index(|w| w.message == message) ?? return false
-    let w = s.watches[at]
+    let at = s.reader.watches.find_index(|w| w.message == message) ?? return false
+    let w = s.reader.watches[at]
+    if !s.same_place() { return false }
+    if s.here.pending.any(|p| !p.away && p.id == message && p.number == w.number) { return true }
     let ix = s.at(w.number) ?? return false
-    let l = s.lines[ix]
+    let l = s.here.lines[ix]
     // A completed answer with no helper or no usable final status is final.
     // Do not keep a copy of every starting branch for ordinary conversation.
     if l.answer != "" && !s.at_work(l) && (l.orders.len() == 0 || (l.looked == l.point() && (w.last is .None || l.made.len() == 0))) { return false }
-    s.same_place() && !l.away && l.messages.len() == 1 && l.messages[0] == message && !s.ended.contains(l.number) && l.request is .None
+    !l.away && l.messages.len() == 1 && l.messages[0] == message && !s.ended.contains(l.number) && l.request is .None
 }
 
-pub fn State.forget_line(mut s: State, message: str) { s.watches.retain(|w| w.message != message) }
+pub fn State.forget_line(mut s: State, message: str) { s.reader.watches.retain(|w| w.message != message) }
 
 /// Never use a guessed time or a status from another order.
 fn State.last_branch(mut s: State, number: u64, point: str, all: Vec<repo.Run>) {
-    let at = s.watches.find_index(|w| w.number == number) ?? return
-    s.watches[at].last = .None
+    let at = s.reader.watches.find_index(|w| w.number == number) ?? return
+    s.reader.watches[at].last = .None
     let ix = s.at(number) ?? return
-    let l = s.lines[ix].clone()
-    if !s.watching(s.watches[at].message) || point != l.point() || l.answer == "" || s.at_work(l) { return }
+    let l = s.here.lines[ix].clone()
+    if !s.watching(s.reader.watches[at].message) || point != l.point() || l.answer == "" || s.at_work(l) { return }
     let last = all.find_index(|x| x.text == repo.LAST_LOOK) ?? return
     let r = all[last]
     let .Some(tip) = r.tip else { return }
@@ -50,31 +60,29 @@ fn State.last_branch(mut s: State, number: u64, point: str, all: Vec<repo.Run>) 
         commits.push(c.sha.clone())
     }
     if !commits.contains(tip.sha) { return }
-    s.watches[at].first = first
-    s.watches[at].commits = commits
-    s.watches[at].last = .Some(r.clone())
-    s.watches[at].answer = l.answer.clone()
-    s.watches[at].orders = l.orders.clone()
+    s.reader.watches[at].first = first
+    s.reader.watches[at].commits = commits
+    s.reader.watches[at].last = .Some(r.clone())
+    s.reader.watches[at].answer = l.answer.clone()
+    s.reader.watches[at].orders = l.orders.clone()
 }
 
 /// The fallback to an unnumbered answer or order is useful on the screen
 /// but never chooses work to send. Check the actual chat after git answers.
 pub fn State.finished(s: State, message: str, t: talk.State, starting: bool = true) -> Option<repo.Finished> {
-    if !s.watching(message) || (starting && (s.unsaved || s.changed)) || s.loose || t.link != talk.Link.Ready || s.edits.source.chat != t.chat || s.edits.source.connection != t.connection { return .None }
-    let .Some(door) = t.door else { return .None }
-    if door.url != s.edits.source.url || door.linux != s.edits.source.linux { return .None }
-    let at = s.watches.find_index(|w| w.message == message) ?? return .None
-    let w = s.watches[at]
+    if !s.at_host(t) || !s.watching(message) || (starting && (s.unsaved || s.changed)) || s.reader.loose { return .None }
+    let at = s.reader.watches.find_index(|w| w.message == message) ?? return .None
+    let w = s.reader.watches[at]
     let .Some(last) = w.last else { return .None }
     let ix = s.at(w.number) ?? return .None
-    let l = s.lines[ix]
+    let l = s.here.lines[ix]
     if !l.for_answer(w.answer) || l.orders != w.orders || l.looked != l.point() || l.goes_on() || s.at_work(l) || s.asker(l) != "" { return .None }
     // A second order can arrive while Git is looking. Check the whole interval again.
     if !s.assigned(l, last.helper, w.first, last.to) { return .None }
     let answer = t.said.find_index(|x| x.id == w.answer) ?? return .None
     let a = t.said[answer]
-    if !(a.who is .Ai) || a.open || a.trouble != "" || !a.numbers().contains(l.number) || !l.current(t.said, answer) { return .None }
-    let me = t.said.find_index(|x| x.id == message) ?? return .None
+    if !(a.who is .Ai) || a.open || a.cut || a.trouble != "" || !a.numbers(t.examples.before(a.id)).contains(l.number) || !l.current(t.said, answer) { return .None }
+    let me = t.said.find_index(|x| !x.echo && x.id == message) ?? return .None
     if !talk.is_the_line(talk.line_of(t.said[me].words()).0, l.words) { return .None }
     let named = false
     for i in me + 1..answer {
@@ -89,8 +97,7 @@ pub fn State.finished(s: State, message: str, t: talk.State, starting: bool = tr
     .Some(repo.Finished { number: l.number, message: message.clone(), answer: l.answer.clone(), helper: last.helper.clone(), folder: last.folder.clone(), project: l.made[0].path.clone(), store: l.made[0].store.clone(), linux: s.edits.source.linux.clone(), tip: tip.clone(), commits: [m.sha.clone() for m in l.made] })
 }
 
-/// The card and a request to send must agree on which answer made the
-/// commits. Older lines without this information can still be read.
+/// The card and a request to send must agree on the answer for every commit.
 priv fn Line.for_answer(l: Line, answer: str) -> bool {
     answer != "" && l.answer == answer && l.made.len() != 0 && l.made.all(|m| m.answer == answer)
 }
@@ -118,9 +125,9 @@ fn Line.notice(l: Line) -> Option<repo.OnServer> {
 /// The window checked this exact request again as it received the answer.
 pub fn State.delivered(mut s: State, done: repo.Finished, result: repo.Delivery) {
     let ix = s.at(done.number) ?? return
-    let l = s.lines[ix].clone()
+    let l = s.here.lines[ix].clone()
     if !s.watching(done.message) || !l.for_answer(done.answer) || !l.messages.contains(done.message) || l.made.len() != done.commits.len() || l.made.any(|m| !done.commits.contains(m.sha) || m.helper != done.helper || m.path != done.project) { return }
-    s.lines[ix].server = .Some(SentBranch { message: done.message.clone(), answer: done.answer.clone(), orders: l.orders.clone(), project: done.project.clone(), helper: done.helper.clone(), commits: done.commits.clone(), result: result.clone() })
+    s.here.lines[ix].server = .Some(SentBranch { message: done.message.clone(), answer: done.answer.clone(), orders: l.orders.clone(), project: done.project.clone(), helper: done.helper.clone(), commits: done.commits.clone(), result: result.clone() })
     s.forget_line(done.message)
     s.changed = true
     s.settle()

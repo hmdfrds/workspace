@@ -1,0 +1,188 @@
+/// The first handoff of a line, from either side of a task. Check the actual queue, the file
+/// and the message ID together. No connection is made to a model.
+namespace workspace
+
+priv const WEIGH_FILE: str = "20261224-091542.md"
+priv const WEIGH: str = "# Weigh a parcel\nUse the small scales."
+
+priv fn handoff(dir: str) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let d = on_day(dir, "- [ ] Weigh a parcel", [("Tasks/${WEIGH_FILE}", WEIGH.clone())], .Some(std.time.Date { year: 2026, month: 12, day: 24 }))?
+    assert d.s.tasks.page_for(std.time.format_date(d.s.today.day), "Weigh a parcel") == .Some(WEIGH_FILE.clone())
+    d.s.today.page.gives = true
+    d.s.chat.talk.chat = "ses_1"
+    d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+    d.s.chat.jobs = []
+    d
+}
+
+fn outgoing(d: desk.Desk<State, Msg>) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    for job in d.s.chat.jobs { if job is .Ask { what: .Say { id, text, .. }, .. } { all.push((id.clone(), text.clone())) } }
+    all
+}
+
+test "a task that cannot be saved is never handed to Lead" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = handoff(dir.path())?
+        let path = "${dir.path()}/Tasks/${WEIGH_FILE}"
+        d.send(.Go(.Tasks))
+        d.send(.Tasks(.Open { file: WEIGH_FILE.clone() }))
+        d.send(.Tasks(.Page(.Page { top: 0.0, stroke: .Write { text: " two" } })))
+        let changed = d.s.tasks.tasks[0].raw()
+        assert changed != WEIGH && d.s.tasks.tasks[0].unsaved
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.make_dir_all(path)?
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0
+        assert d.s.sent.here.lines.len() == 0 && d.s.sent.here.pending.len() == 0 && d.s.tasks.tasks[0].unsaved && d.s.tasks.tasks[0].raw() == changed
+        assert !d.s.tasks.cards.any(|c| c.now == tasks.Now.Given)
+    }
+}
+
+test "a changed body under the same title stops both the task and the linked line" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for linked in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = handoff(dir.path())?
+            if linked { on_page(mut d, .Give) } else { d.send(.Tasks(.Give { key: WEIGH_FILE.clone() })) }
+            let path = "${dir.path()}/Tasks/${WEIGH_FILE}"
+            let other = WEIGH.replace("small", "large")
+            std.sys.Fs.write(path, std.bytes.of_str(other))?
+            let _ = d.s.work(0)
+            assert outgoing(d).len() == 0
+            assert d.s.sent.here.lines.len() == 0 && d.s.sent.here.pending.len() == 0 && std.sys.Fs.read_text(path)? == other
+            assert !d.s.tasks.cards.any(|c| c.now == tasks.Now.Given)
+        }
+    }
+}
+
+test "a failed save of the line sends nothing and a retry keeps one ID on disk before delivery" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = handoff(dir.path())?
+        let at = "${dir.path()}/blocked"
+        std.sys.Fs.write(at, [])?
+        d.s.sent.folder = at.clone()
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0 && d.s.sent.here.lines.len() == 0 && d.s.sent.here.pending.len() == 0
+        assert !d.s.tasks.cards.any(|c| c.now == tasks.Now.Given)
+        std.sys.Fs.remove(at)?
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = d.s.work(0)
+        let all = outgoing(d)
+        assert all.len() == 1 && all[0].1 == "Weigh a parcel\nThe page: Tasks/${WEIGH_FILE}\n\n(line 1)"
+        assert all[0].0 != "" && std.sys.Fs.read_text("${at}/conversations.json")?.contains(all[0].0)
+        assert d.s.sent.here.lines.len() == 0 && d.s.sent.here.pending.len() == 1 && d.s.sent.here.pending[0].id == all[0].0
+    }
+}
+
+test "Pause between a click and delivery keeps a task, a day and a typed reply out of the queue (#123)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = handoff(dir.path())?
+        d.send(.Chat(.Told(.Round { busy: true, helpers: [], questions: [] })))
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        d.s.give(Assignment { day: "2026-12-24", words: "Bring a box" })
+        d.send(.Chat(.Control(.Pause)))
+        let .Some(pause) = d.s.chat.talk.pending.clone() else { assert false; return }
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0 && d.s.sent.here.pending.len() == 0
+        d.send(.Chat(.Told(.Controlled { request: pause.clone(), control: talk.Control { state: .Paused, ticket: "held" } })))
+        let source = d.s.chat.talk.origin()
+        d.s.deliver(chat.Draft { words: "Keep this draft" }, source)
+        assert d.s.chat.draft.page.text == "Keep this draft"
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        d.s.give(Assignment { day: "2026-12-24", words: "Bring a box" })
+        d.send(.Chat(.Control(.Go)))
+        let .Some(go) = d.s.chat.talk.pending.clone() else { assert false; return }
+        d.send(.Chat(.Told(.Controlled { request: go.clone(), control: talk.Control { ticket: "ready" } })))
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0 && d.s.sent.here.pending.len() == 0 && d.s.sent.here.lines.len() == 0
+        assert d.s.chat.draft.page.text == "Keep this draft"
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 1 && d.s.sent.here.pending.len() == 1
+    }
+}
+
+test "the message ID of a given task is already on disk in the turn that queues it" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = handoff(dir.path())?
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = d.s.work(0)
+        let all = outgoing(d)
+        assert all.len() == 1 && all[0].0 != ""
+        assert std.sys.Fs.read_text("${dir.path()}/conversations.json")?.contains(all[0].0)
+    }
+}
+
+test "two assignments in the same turn are independent and a double click does not send twice" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = handoff(dir.path())?
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        d.s.give(Assignment { day: "2026-12-24", words: "Bring a box" })
+        std.sys.Fs.remove("${dir.path()}/Tasks/${WEIGH_FILE}")?
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 1 && outgoing(d)[0].1 == "Bring a box\n\n(line 1)"
+        assert d.s.sent.here.lines.len() == 0 && d.s.sent.here.pending.len() == 1 && d.s.sent.here.pending[0].number == 1
+        std.sys.Fs.write("${dir.path()}/Tasks/${WEIGH_FILE}", std.bytes.of_str(WEIGH))?
+        for _ in 0..2 { d.send(.Tasks(.Give { key: WEIGH_FILE.clone() })) }
+        let _ = d.s.work(0)
+        let all = outgoing(d)
+        assert all.len() == 2 && all[1].1.ends_with("(line 2)") && all[1].0 != all[0].0
+        let saved = std.sys.Fs.read_text("${dir.path()}/conversations.json")?
+        assert saved.contains(all[0].0) && saved.contains(all[1].0)
+    }
+}
+
+test "a draft that was saved after the click can go with its page without sending its body" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = handoff(dir.path())?
+        d.send(.Tasks(.Open { file: WEIGH_FILE.clone() }))
+        d.send(.Tasks(.Page(.Page { top: 0.0, stroke: .Write { text: "\nCheck the balance." } })))
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let expected = d.s.tasks.tasks[0].raw()
+        let _ = d.s.work(0)
+        assert expected.contains("Check the balance.") && std.sys.Fs.read_text("${dir.path()}/Tasks/${WEIGH_FILE}")? == expected
+        let all = outgoing(d)
+        assert all.len() == 1 && all[0].1 == "Weigh a parcel\nThe page: Tasks/${WEIGH_FILE}\n\n(line 1)"
+    }
+}
+
+test "the same task address and title cannot resend an earlier order after a body edit" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = handoff(dir.path())?
+        first.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = first.s.work(0)
+        let order = outgoing(first)[0].clone()
+        let other = WEIGH.replace("small", "large")
+        let d = on_day(dir.path(), "- [ ] Weigh a parcel", [("Tasks/${WEIGH_FILE}", other)], .Some(std.time.Date { year: 2026, month: 12, day: 24 }))?
+        d.s.chat.talk.chat = "ses_1"
+        d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+        assert d.s.sent.here.pending.len() == 1 && d.s.tasks.became.any(|p| p.0 == WEIGH_FILE && p.1.number == 0)
+        d.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0 && d.s.sent.here.pending[0].id == order.0 && d.s.note.contains("changed")
+        let same = handoff(dir.path())?
+        same.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
+        let _ = same.s.work(0)
+        assert outgoing(same).len() == 1 && outgoing(same)[0].0 == order.0
+    }
+}

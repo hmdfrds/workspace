@@ -14,13 +14,14 @@
 namespace opencode
 
 /// `gone`: opencode answered that it does not have it.
-priv struct NoAnswer { why: str, gone: bool = false }
+priv struct NoAnswer { why: str, gone: bool = false, uncertain: bool = false, starting: bool = false }
 
 /// Does a job on a worker and tells what comes out of it, on the same worker. `Follow` ends when its scope is cancelled.
 pub fn do_job(job: talk.Job, out: Outside, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     match job {
         .Follow { folder, chat, host, near } => follow(out, folder, chat, host, near, tell)
         .Ask { door, chat, what } => do_ask(door, chat, what, tell)
+        .Control { door, request } => tell(.Controlled { request: request.clone(), control: apply_control(door, request) })
     }
 }
 
@@ -39,10 +40,13 @@ priv fn request(door: talk.Door, method: http.Method, path: str, body: str) -> h
 priv fn ask(door: talk.Door, method: http.Method, path: str, body: str) -> str needs { http.Client } fails { NoAnswer } {
     let r = try { http.Client.execute(request(door, method, path, body)?.with_max_response_bytes(200_000_000))? } catch {
         NoAnswer { why, .. } => fail NoAnswer { why }
-        e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
+        e => fail NoAnswer { why: "opencode does not answer (${e.describe()})", uncertain: true }
     }
     let text = try { r.text()? } catch { _ => "" }
-    if !r.is_ok() { fail NoAnswer { why: "opencode answered ${r.status}: ${reason(text)}", gone: r.status == 404 } }
+    if !r.is_ok() {
+        let starting = r.status == 400 && try { let doc = std.json.Doc.parse(text)?; word(doc.root(), "type") == "rpc.unavailable" } catch { std.json.Bad { .. } => false }
+        fail NoAnswer { why: "opencode answered ${r.status}: ${reason(text)}", gone: r.status == 404, uncertain: r.status == 408 || r.status >= 500, starting }
+    }
     text
 }
 
@@ -74,8 +78,10 @@ priv fn find_door(out: Outside, host: talk.Host, near: str) -> talk.Door needs {
     let command = std.sys.command(out.program)
     command.args.push("service")
     command.args.push("start")
-    let ran = try { std.sys.Process.run_status(command)? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started: ${out.program}" } }
-    if !(ran.status is std.sys.Exit.Code { code: 0 }) { fail NoAnswer { why: "opencode did not start: ${short(ran.stderr)}" } }
+    // As long as in a Linux (`wsl.command`). Without an end "Connecting" would stand there for ever, and the program could not close.
+    let ran = try { run_starter(command, 60_000_000_000)? } catch { std.sys.IoError { .. } => fail NoAnswer { why: "opencode could not be started: ${out.program}" } }
+    let .Some((exit, said)) = ran else { fail NoAnswer { why: "opencode did not start within a minute" } }
+    if !(exit is std.sys.Exit.Code { code: 0 }) { fail NoAnswer { why: "opencode did not start: ${short(said)}" } }
     door_in(file, linux) ?? fail NoAnswer { why: "opencode did not say where it is" }
 }
 
@@ -153,10 +159,11 @@ priv fn follow(out: Outside, folder: str, chat: str, host: talk.Host, near: str,
 }
 
 /// One connection, from the first look to its end.
-priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { NoAnswer } {
+priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { NoAnswer } {
     let door = find_door(out, host, near)?
     // Where the AI starts to look, as its system writes it.
-    let place = std.json.encode(if door.linux != "" { wsl.inside(folder, door.linux) } else if std.os.target() is .Windows { folder.replace("/", "\\") } else { folder.clone() })
+    door.folder = if door.linux != "" { wsl.inside(folder, door.linux) } else if std.os.target() is .Windows { folder.replace("/", "\\") } else { folder.clone() }
+    let place = std.json.encode(door.folder)
     // Answers with the chat that is there already, if there is one.
     let made = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
     let since = try { let doc = std.json.Doc.parse(made)?; match doc.root().get("data") { .Some(n) => number_in(n, "time", "created") ?? 0, .None => 0 } } catch { std.json.Bad { .. } => 0 }
@@ -167,9 +174,9 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
     defer http.HttpStream.close(move events)
     let (said, mark) = page_of(door, chat, "")?
     // What waits is none of the messages yet. Without it a word of the person would vanish from the screen.
-    let late: Vec<talk.Said> = try { waiting(door, chat)? } catch { NoAnswer { .. } => [] }
+    let late: Vec<talk.Said> = try { inbox(door, chat)?.people } catch { NoAnswer { .. } => [] }
     for one in late { if !said.any(|x| x.id == one.id) { said.push(one.clone()) } }
-    tell(.Ready { door: door.clone(), said, mark })
+    tell(.Ready { door: door.clone(), chat: chat.clone(), said, mark, control: first_control(door, chat) })
     tell(look_at(door, chat, since)?)
     let parser = http.SseParser.new()
     loop {
@@ -188,12 +195,25 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
 priv const ROUNDS: [str; 8] = ["session.created", "session.viewed", "session.renamed", "session.archived", "session.deleted", "session.execution.", "permission.", "form."]
 
 /// What an event means. Unknown ones mean nothing.
-fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, tell: |move talk.Told| -> ()) needs { http.Client } fails { NoAnswer } {
+fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock } fails { NoAnswer } {
     let kind = word(doc.root(), "type")
     let session = word_in(doc.root(), "data", "sessionID")
     if kind == "model.updated" || kind.starts_with("integration.") || kind.starts_with("credential.") || (kind == "session.model.selected" && session == chat) { tell(.Account(.Changed)); return }
     let message = word_in(doc.root(), "data", "assistantMessageID")
     if session == chat {
+        // An interruption in a different client can end a wait without another model request.
+        // Only the server knows the current turn, including a wait discovered through Check.
+        let notice = kind == "rpc.workspaceChat.usage"
+        if notice || (kind == "session.execution.interrupted" && word_in(doc.root(), "data", "reason") != "shutdown") {
+            let snapshot: Option<Hold> = try { .Some(control(door, chat, "look")?) } catch {
+                NoAnswer { why, .. } => {
+                    // An ordinary chat can be read even without the control installed.
+                    if notice { fail NoAnswer { why } }
+                    .None
+                }
+            }
+            if snapshot is .Some(held) { tell(.Limited { source: talk.Source { chat: chat.clone(), linux: door.linux.clone() }, usage: local_usage(held.usage.clone()) }) }
+        }
         if kind == "session.text.delta" {
             tell(.More { id: message, text: word_in(doc.root(), "data", "delta") })
         } else if message != "" && (kind == "session.step.started" || kind == "session.text.started" || kind == "session.reasoning.started") {
@@ -204,14 +224,15 @@ fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, tell: |move 
         } else if message != "" && !kind.ends_with(".delta") && !kind.ends_with(".progress") {
             // Taken back between the event and now: then there is nothing to show.
             let one = try { read_one(ask(door, .Get, "/api/session/${chat}/message/${message}", "")?) } catch { NoAnswer { .. } => .None }
-            if one is .Some(said) { tell(.One { said }) }
+            if one is .Some(said) { tell(.One { said, source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } }) }
         } else if kind.starts_with("session.execution.") || kind == "session.inbox.delivered" || kind == "session.synthetic" || kind == "session.compaction.ended" {
             // These do not say which message is new.
             let (said, _) = page_of(door, chat, "?limit=10&order=desc")?
-            for one in said { tell(.One { said: one.clone() }) }
+            for one in said { tell(.One { said: one.clone(), source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } }) }
         } else if kind == "session.revert.committed" {
             let (said, mark) = page_of(door, chat, "")?
-            tell(.Ready { door: door.clone(), said, mark })
+            let snapshot = try { controls_for(door, chat, control(door, chat, "read")?)? } catch { NoAnswer { .. } => unavailable("Check the chat") }
+            tell(.Ready { door: door.clone(), chat: chat.clone(), said, mark, control: snapshot })
         }
     }
     if ROUNDS.any(|r| kind.starts_with(r)) { tell(look_at(door, chat, since)?) }
@@ -229,21 +250,22 @@ priv fn page_of(door: talk.Door, chat: str, what: str) -> (Vec<talk.Said>, str) 
     (said, try { let doc = std.json.Doc.parse(text)?; word_in(doc.root(), "cursor", "next") } catch { std.json.Bad { .. } => "" })
 }
 
-/// What the person wrote and the AI has not got yet, the oldest first (`session.inbox.list`, packages/schema/src/session-inbox.ts). Reports of helpers wait there too,
-/// and are left out.
-priv fn waiting(door: talk.Door, chat: str) -> Vec<talk.Said> needs { http.Client } fails { NoAnswer } {
-    read_all(ask(door, .Get, "/api/session/${chat}/inbox", "")?, |n: std.json.DocNode| -> Option<talk.Said> {
-        if word(n, "type") != "user" || word(n, "id") == "" { .None } else { .Some(talk.Said { id: word(n, "id"), who: .Me, bits: [.Words { text: word_in(n, "payload", "text") }] }) }
-    })
+/// Used by both the view and Stop. An unreadable answer cannot prove that nobody is working.
+priv fn active_ids(text: str) -> Option<Vec<str>> {
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .None }
+    let .Some(data) = doc.root().get("data") else { return .None }
+    if !data.is_object() { return .None }
+    let all: Vec<str> = []
+    let it = data.fields()
+    while it.next(data) is .Some(f) {
+        let id = f.key_str()
+        if id == "" || id.starts_with(".") || escaped(id) != id { return .None }
+        all.push(id)
+    }
+    .Some(all)
 }
 
-/// Every conversation that is at work, by its id.
-priv fn read_active(text: str) -> Vec<str> {
-    let all: Vec<str> = []
-    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return all }
-    if doc.root().get("data") is .Some(data) { let it = data.fields(); while it.next(data) is .Some(f) { all.push(f.key_str()) } }
-    all
-}
+priv fn read_active(text: str) -> Vec<str> { active_ids(text) ?? [] }
 
 /// What no rule forbids is allowed, for this one time and without a question, as `opencode --yolo` does it: there too it is the window with the
 /// chat that says yes, not the server (packages/tui/src/routes/session/index.tsx:328-345, v2.6.4; issue #150). Gives back what is left for the
@@ -357,17 +379,10 @@ priv fn folder_in(text: str) -> str {
 }
 
 /// A message with its pictures, for `POST /api/session/<id>/prompt` (`PromptInput.FileAttachment`, packages/schema/src/prompt-input.ts, v2.6.4).
-/// opencode opens each of them itself, so it is named as the system knows it that opencode runs in.
-fn prompt_of(id: str, text: str, files: Vec<str>, linux: str) -> str {
-    let all = [std.json.encode(address_of(if linux == "" { f.clone() } else { match wsl.place_of(f) { .Some(p) => p.path.clone(), .None => wsl.drive(f) } })) for f in files]
-    let more = if all.len() == 0 { "" } else { ",\"files\":[${std.text.join(["{\"uri\":${a}}" for a in all], ",")}]" }
-    "{\"id\":\"${id}\",\"text\":${std.json.encode(if linux == "" { text.clone() } else { wsl.told(text, linux) })}${more}}"
-}
-
-/// "file:///C:/my%20pictures/a.png".
-priv fn address_of(path: str) -> str {
-    let whole = std.text.join([escaped(part) for part in path.replace("\\", "/").split("/")], "/")
-    if whole.starts_with("//") { "file:${whole}" } else if whole.starts_with("/") { "file://${whole}" } else { "file:///${whole}" }
+/// The same snapshot reaches a server on Windows or in a Linux.
+fn prompt_of(id: str, text: str, files: Vec<talk.Picture>, linux: str) -> str {
+    let more = if files.len() == 0 { "" } else { ",\"files\":${std.json.encode(files)}" }
+    "{\"id\":${std.json.encode(id)},\"text\":${std.json.encode(if linux == "" { text.clone() } else { wsl.told(text, linux) })}${more}}"
 }
 
 /// Does what the person asked for, and says when it did not work.
@@ -375,7 +390,7 @@ priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told
     if what is .Account(a) { tell(.Account(try { do_account(door, chat, a)? } catch { NoAnswer { why, .. } => talk.AccountTold.Failed { why, look: a is .Look, service: a.service() } })); return }
     // Nobody asked for this one by hand. Without an answer the card says nothing about tests.
     if what is .Tests { round, from } { try { let all = tests_since(door, chat, from)?; tell(.Tests { round, all }) } catch { NoAnswer { .. } => {} }; return }
-    if what is .Commits { number, spans } { tell(.Commits { number, all: try { .Some(steps_in(door, spans)?) } catch { NoAnswer { .. } => .None } }); return }
+    if what is .Commits { turn, number, spans } { tell(.Commits { turn, number, all: try { .Some(steps_in(door, spans)?) } catch { NoAnswer { .. } => .None } }); return }
     // Without an answer "Changed since" says it later.
     if what is .Pulled { answer, spans } { if try { only_pulled(door, spans)? } catch { NoAnswer { .. } => false } { tell(.Pulled { answer: answer.clone() }) }; return }
     if what is .Background { helper, token } {
@@ -385,19 +400,24 @@ priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told
     }
     try {
         match what {
-            .Say { id, text, files } => { let _ = ask(door, .Post, "/api/session/${chat}/prompt", prompt_of(id, text, files, door.linux))? }
-            .Seen { session, idle } => { let _ = ask(door, .Post, "/api/session/${session}/view", "{\"idle\":${idle}}")? }
-            .Stop => {
-                // What the person wrote meanwhile is what the AI has to do now; without this it would lie there until something else wakes the AI (issue #423).
-                let waits = try { waiting(door, chat)?.len() > 0 } catch { NoAnswer { .. } => false }
-                let _ = ask(door, .Post, "/api/session/${chat}/interrupt${if waits { "?resume=true" } else { "" }}", "{}")?
+            .Say { id, text, files } => {
+                let reply = ask(door, .Post, "/api/session/${chat}/prompt", prompt_of(id, text, files, door.linux))?
+                if accepted(reply, chat, id, text, door.linux) {
+                    tell(.Accepted(talk.Receipt { id: id.clone(), chat: chat.clone(), linux: door.linux.clone() }))
+                } else { tell(.Unconfirmed { source: talk.Source { chat: chat.clone(), linux: door.linux.clone() }, id: id.clone() }) }
             }
+            .Seen { session, idle } => { let _ = ask(door, .Post, "/api/session/${session}/view", "{\"idle\":${idle}}")? }
             .Reply { session, question, yes } => reply(door, session, question, yes)?
-            .Older { mark } => {
+            .Older { mark, connection } => {
                 let (said, next) = page_of(door, chat, "?limit=${PAGE_OF_TALK}&cursor=${mark}")?
-                tell(.Before { said, mark: next })
+                tell(.Before { said, mark: next, connection, source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } })
             }
             .Tests { .. } | .Commits { .. } | .Pulled { .. } | .Background { .. } | .Account(_) => {}
         }
-    } catch { NoAnswer { why, .. } => { tell(.Failed { what: what.clone(), why }) } }
+    } catch { NoAnswer { why, uncertain, .. } => {
+        if what is .Say { id, text, .. } {
+            if uncertain { tell(.Unconfirmed { source: talk.Source { chat: chat.clone(), linux: door.linux.clone() }, id: id.clone(), why }) }
+            else { tell(.Failed { what: .Say { id: id.clone(), text: text.clone() }, why }) }
+        } else { tell(.Failed { what: what.clone(), why }) }
+    } }
 }

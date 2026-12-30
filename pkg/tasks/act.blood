@@ -1,31 +1,86 @@
-/// What can be done with a task that has a page, for whoever is not at the screen: the leading AI and a terminal (issue #528, step 2;
-/// docs/design/architecture.md). Three rules:
-///
-/// 1. A word says how it shall be afterwards, so whoever says it twice undoes nothing. A click turns a tick round (`State.tick`), a word never does.
-/// 2. The disk comes first. What did not get into the file is not so here either, and nothing waits to be saved: so the answer is the one of the disk.
-/// 3. It is as if another program wrote the file. The keys, the caret, the place on the screen and the pages of the days stay as they are.
-///
-/// Tests: act_tests.blood.
+/// A change for the leading AI or a terminal (#528, #680, #686). Read one task, check its version, change it
+/// once and check the result. The person keeps the keys, caret and history. No changes to the pages of days.
+/// Tests: act_tests.blood, version_tests.blood, text_tests.blood.
 namespace tasks
 
-/// `Undo` brings a deleted task back, also one that was deleted before the program was started.
 @derive(Copy, Eq, Show)
 pub enum Do { Tick, Untick, Delete, Undo }
 
-/// `Done`: it is so on the disk. `already`: it was so before, for example because the answer to the first call got lost. After `No` the same can be said again.
+/// Only Done confirms the disk. Unknown means that something may have moved or been written.
 @derive(Eq, Show)
-pub enum Answer { Done { already: bool }, No { why: str } }
+pub enum Answer { Done { already: bool }, No { why: str }, Unavailable { why: str }, Unknown { why: str } }
 
-/// `task`: its address, "Tasks/20261224-163012.md".
-pub fn State.act(mut s: State, what: Do, task: str) -> Answer needs { std.sys.Fs } {
-    let file = file_of(task) ?? return .No { why: "A task has an address like Tasks/20261224-163012.md, and this is none: ${task}" }
-    // Somebody else can have changed the files since the last look.
-    let seen = files.changed("${s.folder}/Tasks", s.stamps)
-    if seen.wrong || seen.bad.contains(file) { return .No { why: "The tasks could not be read: ${s.folder}/Tasks" } }
-    s.learn(seen)
-    // What a worker read before that is old now (`State.take`).
-    s.writes += 1
-    try {
+/// A version is meaningful only for its address. All callers use the same task operations.
+pub struct Observed { task: str, version: str }
+
+pub enum Change {
+    Set { at: Observed, what: Do }
+    Create { task: str, text: str }
+    Edit { at: Observed, before: str, text: str }
+    Append { at: Observed, text: str }
+    Join { at: Observed, source: Observed }
+}
+
+pub fn State.change(mut s: State, change: Change) -> Answer needs { std.sys.Fs } {
+    match change {
+        .Set { at, what } => s.act(what, at.task, at.version)
+        .Create { task, text } => s.create(task, text)
+        .Edit { at, before, text } => s.revise(at, .Replace { before: before.clone(), text: text.clone() })
+        .Append { at, text } => s.revise(at, .Append(text.clone()))
+        .Join { at, source } => s.revise(at, .Join(source.clone()))
+    }
+}
+
+pub fn Change.confirmed(change: Change, already: bool) -> str {
+    let result = if already { "It was so already." } else { "Done." }
+    match change {
+        .Set { .. } => result
+        .Create { task, .. } => "${result} ${task}"
+        .Edit { at, .. } | .Append { at, .. } => "${result} ${at.task}"
+        .Join { at, source } => "${result} The words are in ${at.task}. The source remains at ${source.task}."
+    }
+}
+
+priv fn stale(task: str) -> Answer {
+    .No { why: "That version of ${task} is no longer current. Inspect the task and ask the person before a new change." }
+}
+
+enum Check { Ready { file: str, before: Snapshot, mark: Mark }, Stop(Answer) }
+
+/// A missing, expired or spent version cannot write, even when the task came back word for word.
+/// Only an exact repeat of a confirmed state change can get an answer without a current version.
+fn State.check(mut s: State, task: str, version: str, what: Option<Do> = .None) -> Check needs { std.sys.Fs } {
+    let file = file_of(task) ?? return .Stop(.No { why: "Use the address of one task, like Tasks/20261224-163012.md." })
+    let ix = s.versions.find_index(|v| v.file == file) ?? return .Stop(stale(task))
+    let entry = s.versions[ix].clone()
+    let retry = entry.receipt is .Some(previous) && previous.0 == version && what == .Some(previous.1)
+    if version == "" || !retry && entry.current != version { return .Stop(stale(task)) }
+    if s.writing_reason(file) { return .Stop(.No { why: "Somebody is writing a reason. Finish it first." }) }
+    let before = match s.snapshot(file) {
+        .Err(why) => { s.forget(file); return .Stop(.Unavailable { why: why.clone() }) }
+        .Ok(value) => value.clone()
+    }
+    if before.mark() != entry.mark { s.forget(file); return .Stop(stale(task)) }
+    if retry { return .Stop(.Done { already: true }) }
+    if what.is_some() && s.busy_boxes(file) { return .Stop(.No { why: WAIT_FOR_DAY.clone() }) }
+    .Ready { file, before, mark: entry.mark.clone() }
+}
+
+/// A box can change owners when another page takes its title. A reason on a page belongs to that page.
+fn State.writing_reason(s: State, file: str) -> bool {
+    (s.reason is .Some(r) && (r.target.key == file || r.target.source.day != "")) ||
+        (s.changing is .Some(p) && (p.target.key == file || p.target.source.day != ""))
+}
+
+fn State.act(mut s: State, what: Do, task: str, version: str) -> Answer needs { std.sys.Fs } {
+    let (file, before, mark) = match s.check(task, version, .Some(what)) {
+        .Stop(answer) => return answer.clone()
+        .Ready { file, before, mark } => (file.clone(), before.clone(), mark.clone())
+    }
+    // Use exactly the checked words. A worker answering later cannot undo this read.
+    s.take_one(file, before.live)
+    let from = s.acts.len()
+    let answer = try {
         match what {
             .Tick => s.set_done(file, true)?
             .Untick => s.set_done(file, false)?
@@ -33,13 +88,51 @@ pub fn State.act(mut s: State, what: Do, task: str) -> Answer needs { std.sys.Fs
             .Undo => s.put_back(file)?
         }
     } catch { std.sys.IoError { path, .. } => .No { why: "The disk did not take it: ${path}" } }
+    let after = s.snapshot(file)
+    if after is .Ok(now) {
+        if answer is .Done { already } && before.reached(what, file, now, already) {
+            if !already || mark != now.mark() {
+                s.remember(Version { file: file.clone(), mark: now.mark(), receipt: .Some((version.clone(), what)) })
+            }
+            return answer
+        }
+        if (answer is .No { .. } || answer is .Unavailable { .. }) && s.acts.len() == from && now.mark() == mark { return answer }
+    }
+    // A move can have succeeded even when its caller received an error. Do not offer a blind retry.
+    s.forget(file)
+    .Unknown { why: "Could not confirm what happened to ${task}. Check the live and deleted tasks and ask the person before trying again." }
 }
 
-/// Only what lies in the folder itself: the words come from outside.
-priv fn file_of(task: str) -> Option<str> {
-    if !task.starts_with("Tasks/") || !task.ends_with(".md") { return .None }
-    let file = task["Tasks/".len..task.len].clone()
-    if file.contains("/") || file.contains("\\") || file.contains(":") { .None } else { .Some(file) }
+fn State.take_one(mut s: State, file: str, live: Option<str>) {
+    s.writes += 1
+    s.stamps.retain(|stamp| stamp.name != file)
+    match live {
+        .Some(raw) => {
+            let _ = s.read_task(file, raw)
+            s.tasks.sort_by(|a, b| a.file.cmp(b.file))
+            if s.opened == file && s.task_at(file) is .Some(ix) && !s.tasks[ix].unsaved { s.page.now(s.tasks[ix].text.clone()) }
+        }
+        .None => {
+            s.tasks.retain(|t| t.file != file)
+            if s.opened == file { s.opened = "" }
+        }
+    }
+    s.arrange()
+}
+
+/// Confirm the actual words, not just the return code or a file name.
+priv fn Snapshot.reached(before: Snapshot, what: Do, file: str, after: Snapshot, already: bool) -> bool {
+    let saved = before.draft ?? before.live ?? ""
+    match what {
+        .Delete => after.live is .None && after.deleted == (if already { before.deleted.clone() } else { .Some(saved.clone()) })
+        .Undo => after.deleted is .None && after.live == (if already { before.live.clone() } else { before.deleted.clone() })
+        .Tick | .Untick => {
+            let wanted = Task.of(file, saved)
+            if !already { wanted.done = if what == Do.Tick { "yes (AI)" } else { "" } }
+            let text = if already { saved.clone() } else { wanted.raw() }
+            (wanted.done != "") == (what == Do.Tick) && after.draft is .None && after.live == .Some(text) && after.deleted == before.deleted
+        }
+    }
 }
 
 priv fn State.set_done(mut s: State, file: str, done: bool) -> Answer needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -47,14 +140,9 @@ priv fn State.set_done(mut s: State, file: str, done: bool) -> Answer needs { st
     let why = s.save_own(ix)
     if why != "" { return .No { why } }
     if (s.tasks[ix].done != "") == done { return .Done { already: true } }
-    let from = s.acts.len()
     let next = s.tasks[ix].clone()
     next.done = if done { "yes (AI)" } else { "" }
-    let now = keep_task(s.folder, next, mut s.acts)?
-    s.by_ai(from)
-    s.wrote(ix, now)
-    s.done_outside(file)
-    .Done { already: false }
+    s.write_seen(file, next.known, next.raw(), true)
 }
 
 priv fn State.put_away(mut s: State, file: str) -> Answer needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -93,7 +181,7 @@ priv fn State.save_own(mut s: State, ix: u64) -> str needs { std.sys.Fs } {
 }
 
 /// The history says who asked for it: `acts` from `from` on.
-priv fn State.by_ai(mut s: State, from: u64) { for ix in from..s.acts.len() { s.acts[ix].ai = true } }
+fn State.by_ai(mut s: State, from: u64) { for ix in from..s.acts.len() { s.acts[ix].ai = true } }
 
 /// A card that only stood there because of an earlier click goes.
 priv fn State.done_outside(mut s: State, file: str) {

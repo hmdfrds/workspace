@@ -1,15 +1,6 @@
 # Blocks: how everything on a page is put together
 
-Firda, 2026-12-25: "this is why i think we need some kind of framework, architecture, design pattern, so it's not squigly and we can just reuse like stuff."
-Built on 2026-12-25 (#211), the small window on 2026-12-26 (#220); where the code is another than planned here, the section "What became different" says why. Lines are of commit c605ef3, before it.
-
-## What was wrong
-
-- **One new thing touches everything.** The table (#174) had to be named in four files: `pkg/markdown/page.blood` (the list of kinds), `pkg/editor/sheet.blood` (nine places), `pkg/editor/editor.blood:276` and `:306`, `pkg/chat/said.blood:261`.
-- **The chat draws with a loop of its own** (`pkg/chat/said.blood:240`), beside the one of the page (`pkg/editor/editor.blood`, `row`). What one learns, the other does not: the chat lays out its text without the pictures (`said.blood:96`), so a picture in an answer stands there as raw text.
-- The small window, the history and "Login changed" would be the third, fourth and fifth copy.
-
-## The pattern
+"this is why i think we need some kind of framework, architecture, design pattern, so it's not squigly and we can just reuse like stuff." (Firda, 2026-12-25; #211)
 
 Three layers. Each knows only the one below it.
 
@@ -21,63 +12,78 @@ Three layers. Each knows only the one below it.
  WHAT can be shown    words   table   code   picture   board   proof   difference   ...
 ```
 
-**A block** is a piece of the text that is drawn as one thing. Every kind of block answers the same four questions, and nothing else is asked of it:
+**A block** is a piece of the text that is drawn as one thing. Every kind of block answers the same questions, and nothing else is asked of it:
 
 | Question | Table, for example |
 |---|---|
-| `find`: does one begin at this line, and where does it end? | a line with `|` and one with `---` below |
-| `lay`: how high is it at this width? | columns, broken words |
+| `put_block`: does one begin at this line, where does it end, and how high is it at this width? | a line with `|` and one with `---` below; columns, broken words |
 | `draw`: paint it here | lines, words |
-| `on`: what does a click or a key do? | a link opens |
+| does this point lie on it, which letter is under it, what does a second click mean? | a link opens |
 
 And one rule for all: **the text is the truth.** With the caret in it, a block shows its text; without, it is drawn.
 
-**A place** (page, chat, small window) calls `show` and never asks which kind a block is.
+**A place** (page, chat, small window) calls `Sheet.of(text, width)`, which says how high a text is, and `show`, which draws the part in sight. It never asks which kind a block is.
 
-**A shell** exists once too: one small floating window (Esc, a click beside it, stays inside the screen) and one large view. What is in them is a text, shown by `show`.
+**A shell** exists once too: one small floating window (`pkg/aside`: Esc, a click beside it, stays inside the screen) and one large view. What is in them is a text, shown by `show`.
 
 ## What that gives
 
-| Built once | Works at once in |
+| Built once | Works in |
 |---|---|
-| the board | page, chat ("explains with a picture"), small window, history |
-| the difference (old red, new green) | history, "Login changed", a proof whose words are gone |
-| lines of code with colours and numbers | code on a page, proof, difference |
+| the board | page, chat, small window, history |
+| the difference, a block of code named `diff` (`pkg/editor/differences.blood`) | history, "Changed since you last saw it", a proof whose words are gone, an answer |
+| lines of code with colours and numbers, as [Expressive Code](https://expressive-code.com/key-features/text-markers/) writes them (`excerpts.blood`) | code on a page, proof, difference |
 | the small window | proof, more info, a look at a linked page |
+| an answer of the program, a block named `live` (`live.blood`, [pages-by-ai.md](pages-by-ai.md)) | page, chat |
 
-A new kind of block is then one new file with its tests and one line in the list.
+A new kind of block is one word in `Block`, one arm in each answer, and one file with its tests.
 
 ## In Blood
 
-A closed list, `enum Block`, and one file that asks which kind it is. Not a trait and not a plug-in system: nobody outside adds blocks, and with a closed list the compiler names every kind that was forgotten. The drawn blocks lie in files or packages of their own; `boardview` is the first.
+A closed list, `enum Block`, and one file that asks which kind it is: `pkg/editor/blocks.blood`. Not a trait and not a plug-in system: nobody outside adds blocks, and with a closed list the compiler names every kind that was forgotten.
 
-## Who does it this way
+A few others do ask, for a reason, and the test names them as the only exceptions: where the files are read (`app/pictures.blood` once by a worker, `app/boards.blood` four times in a second), where the wiki looks which boards are other ones (`pkg/wiki/boards.blood`), and the card of a task, which has room for one picture.
 
-CodeMirror 6: a piece of the text is replaced by a widget with a few fixed questions (`toDOM`, `eq`, `estimatedHeight`; `src/decoration.ts:106` to `:135`, version 6.43.15). It is the usual way of editors where text is the truth. So there is no other way of equal weight here to hold a council about.
+Lines of words are no blocks: caret, selection and breaking of lines are the editor's.
 
-## What stays as it is
+CodeMirror 6 does it this way: a piece of the text is replaced by a widget with a few fixed questions (`toDOM`, `eq`, `estimatedHeight`; `src/decoration.ts:106` to `:135`, version 6.43.15).
 
-Lines of words keep the editor that is there: caret, selection and breaking of lines are tested and work. Only the things that are drawn as one piece become blocks: table, picture, board first; blocks of code when they get colours.
+## A table keeps its words whole
+
+When the cells of a table do not fit beside each other, something gives way, in this order (#784, `Sheet.lay_table` in `pkg/editor/tables.blood`):
+
+| | What gives way |
+|---|---|
+| 1 | long cells break between their words; each column gets its share of what it wants more |
+| 2 | the free space beside the words, 6 in place of 12 |
+| 3 | the table leaves the column of text and stands in the middle of the page: up to 1,088 wide, and wider only when a word would break otherwise |
+| 4 | the words of the widest columns: a path or an address breaks, "Fee" does not |
+
+- A place says two widths (`editor.Width`): that of the text, and the most that a table may take. In the chat both are the same, so step 3 is left out there.
+- Browsers break no word at all ("auto" layout of [CSS Tables](https://www.w3.org/TR/css-tables-3/#computing-column-measures)), and GitHub scrolls sideways instead. A page here has one way to move.
+- [Counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wide-tables/README.md) in 6,416 real tables: 682 come to step 3. Giving the narrow columns all they want already in step 1 was tried and made more lines, not fewer.
+
+## A list in a list
+
+An entry can stand in another one, as deep as one likes (#793). 7 to 25 % of the documents of four projects have that ([counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/lists-in-lists/README.md)).
+
+- **Two questions in place of one.** "Is this a task, a heading, the end of a list?" is `kind_of`, and only a line at the edge of the page can be one. "Which sign does this line show, and where do its words begin?" is `kind_shown` (`pkg/markdown/entries.blood`): the drawing, the caret and whoever wants the words of a line ask it. So a box in an entry is drawn and can be ticked, and is still no task (#374).
+- **What belongs to what** is known by `OpenEntries` alone: the entries that are open while one goes through the lines. An entry moved in by two spaces and more stands in the one before it, and its sign stands below the words of that one. So 2, 3 and 4 spaces look the same. The drawing and the keys ask the same one.
+- **Tab and Shift+Tab** move an entry in and out with everything that belongs to it, in one step for Ctrl+Z. It takes the sign of the list it comes into: a dot goes on with the numbers. A box stays a box, and none comes by itself. Enter on an empty entry and Backspace before its first letter move it out too.
+- In a list Tab always belongs to the entry, also when that cannot go further: one Tab too many must not lead to a button. Everywhere else it goes to the next part of the window.
+- Never more than half of the width goes to the steps, for the chat is narrow.
+
+**Left out:** a list or a quote inside a quote: 44 lines in 4,312 documents.
 
 ## The tests that would break it
 
-1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width. **Fails today**: a picture in the chat.
-2. A search in the code: outside of the one file, nobody asks whether something is a table, a picture or a board. Fails today, see above.
-3. A page of 2,000 lines with 50 blocks: a letter typed must not take longer than now. The time now is measured first. Measured in turns, three runs each: 3.88 to 4.47 ms before, 3.88 to 3.95 ms after (`pkg/editor/typing_tests.blood`).
+1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width (`pkg/editor/blocks_tests.blood`).
+2. A search in the code: outside of the one file, nobody asks whether something is a table, a picture or a board (`app/blocks_tests.blood`).
+3. A click, the search and the lines beside it in a table that is wider than the text (`pkg/editor/tables_tests.blood`).
+4. The caret goes letter by letter through a list with 2, 3 and 4 spaces, numbers, boxes, a further line and code, and stands in no sign (`pkg/markdown/entries_tests.blood`).
+5. A page of 2,000 lines with 50 blocks: a letter typed takes 3.5 ms (`pkg/editor/typing_tests.blood`).
 
-## What became different
+## Limits
 
-- **`find` and `lay` are one answer** (`put_block` in `pkg/editor/blocks.blood`). Finding a table already reads its cells, and laying it needs exactly these. Two questions would read it twice in every picture of the window.
-- **`show` has two steps**: `Sheet.of(text, width)` says how high a text is, and `show` draws the part in sight. The chat and Today have to know the height of all texts before they draw the first one.
-- **`on` is three small answers**: does this point lie on a block, which letter is under it, what does a second click mean. A click on a link, a box or a board is told by the thing itself, as everywhere in Blood's toolkit.
-- **The files of pictures and boards are still told apart where they are read** (`app/pictures.blood`, `app/boards.blood`): a picture is read once by a worker, a board four times in a second. The card of a task also asks, for it has room for one picture. The test names these files as the only exceptions.
-- **A click on a picture in the chat opens it large in the middle.** That is new: 304 points are too few to read a picture of a screen. So the large view has two things to show from the first day. On a page a double click still opens the program of the computer.
-- **The small floating window came later**, on 2026-12-26 with the footnotes and the proofs (#220): `pkg/aside`. Page, chat and history open the same one. It has two kinds of block of its own making that every place can show: a piece of code with numbers, and the quiet line of a footnote.
-- **The chat asks for the 20 newest pictures and boards**; older ones are links. The window holds 256 pictures at most.
-- **The fourth kind, the difference, was work in one place**, as promised: one word in `Block`, one arm in five answers, and a file for its lines (`pkg/editor/differences.blood`). It is written like everywhere, as a block of code named `diff`, so an AI can show one in an answer too. Outside of that file one thing had to change: `Sheet.of` now asks for a block also at a line that opens a fence. The view of the history is only a list beside such a text.
-
-- **An answer of the program is a block, too** (`pkg/editor/live.blood`, [pages-by-ai.md](pages-by-ai.md)): one more word in `Block`, and its own text inside is shown by the same `show`.
-
-## The order
-
-1. Measure the time now (test 3). 2. `show` for the page, with table, picture and board as blocks. 3. The chat uses it, and its own loop goes. 4. The small window and the large view as shells. After that the history begins.
+- An old version of a page and "Changed since you last saw it" show their tables in the column of text: step 3 is left out there too.
+- The chat asks for the 20 newest pictures and boards; older ones are links. The window holds 256 pictures at most.

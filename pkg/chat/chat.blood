@@ -1,6 +1,6 @@
 /// The one chat, on the right of every place (docs/VISION.md): what was said, who works at the moment, what waits
 /// for a yes, and the field to write in. Here is what it knows and how it answers; panel.blood and said.blood draw it, and posted.blood has
-/// what is not known to have arrived, and kept.blood keeps what is not sent. What is said and what opencode tells is `talk`. Tests: chat_tests.blood.
+/// what is not known to have arrived, and kept.blood keeps both on the disk. What is said and what opencode tells is `talk`. Tests: chat_tests.blood.
 namespace chat
 
 pub struct State {
@@ -11,7 +11,7 @@ pub struct State {
     draft: editor.State = editor.State { field: true }
     /// The line of the page that the next message belongs to ("Reply"), for one message only.
     about: Option<About> = .None
-    /// Messages that opencode has not told of yet (posted.blood).
+    /// Messages awaiting the host or the save of their line (posted.blood).
     posted: Vec<Posted> = []
     /// Where the person reads, and how the end of the conversation looked when it was in sight the last time (place.blood).
     place: Place = Place.End
@@ -26,22 +26,29 @@ pub struct State {
     answering: Vec<(str, str)> = []
     /// Which model answers, and the page to choose another one or to connect an account.
     models: Models = Models {}
+    /// Saved messages waiting for the choice above, before either worker can take them.
+    after_model: Vec<talk.Ask> = []
     /// The lines of the page that the AI was given, by their numbers: their words are shown in place of the number.
     lines: std.Map<u64, str> = std.Map.new<u64, str>()
     /// The answer whose helpers opencode was asked about last, whether they pulled.
     pulled: str = ""
-    /// Answers whose steps are all shown.
-    open: Vec<str> = []
+    /// Messages whose steps, pages or report are open.
+    open: std.Set<str> = std.Set.new<str>()
     /// The time in milliseconds, and since when the AI is at the same thing (doing.blood, `State.tick`).
     now: i64 = 0
     pulse: Pulse = Pulse {}
     /// Waiting for `opencode.do_job`, which answers with `Msg.Told`.
     jobs: Vec<talk.Job> = []
-    /// What `draft.json` holds; `resting`: a look at the field comes when typing may have paused; `due`: it is to be written now (kept.blood).
-    kept: Draft = Draft {}
+    /// What `draft.json` holds, and the messages that were last given to it; `resting`: a look at the field comes when typing may have paused; `looks`: so many of them found other words; `due`: it is
+    /// to be written now (kept.blood).
+    kept: Kept = Kept { field: Draft {} }
+    offered: Vec<Posted> = []
     resting: bool = false
+    looks: i64 = 0
     due: bool = false
-    restored: bool = false
+    last: Last = Last.Waiting
+    /// What there is to say about the words of the last time. The program takes it away and shows it.
+    note: str = ""
 }
 
 /// `line`: a line of the page, or 0. `place`: else what it is about, as an address: "Wiki/ui/a.board#cards". `told`: what the AI is told of it besides, with
@@ -56,6 +63,8 @@ pub enum Msg {
     /// From outside: a question that a button in another area asks, and what opencode tells.
     Ask { text: str }
     Told(talk.Told)
+    /// Put these words after the draft for the person to read and send.
+    Append { text: str }
     /// From outside too: what changed since the last message. Without rows it is gone again. Without `news` the card is there already,
     /// and only the tests are asked for once more.
     Changed { card: talk.Changed, news: bool }
@@ -68,8 +77,8 @@ pub enum Msg {
     Page(editor.Msg)
     Send
     /// A click on a message that could not be sent and stands above the field.
-    Unsent { act: Pick, text: str }
-    Stop
+    Unsent { act: Pick, post: Posted }
+    Control(talk.Action)
     Reply { session: str, question: str, yes: bool }
     /// Open a question that needs words in its parent conversation.
     Answer { session: str, question: str }
@@ -101,17 +110,18 @@ pub enum Pick { Again, Edit, Drop }
 
 /// What only the program can do.
 pub enum Out {
+    /// Withdraw sends the window accepted in this same poll, before it could save them.
+    Withhold
     /// Sets the chat up for the first time. Answered with `State.join` or `State.not_joined`.
     Connect
-    /// Needs an id, which is made of the time and of chance. Answered with `State.say`. `line`: the line of the page that it is about, or 0.
-    Say { text: str, line: u64 }
+    /// The words and their original target stay together until the send or a refusal.
+    Say { draft: Draft, retry: str }
     Copy { text: str }
     /// Answered with `State.paste`, when the clipboard was read.
     Paste
     /// A key or a code from the clipboard, which is not shown. Answered with `State.secret`.
     Secret
-    /// A web address, or a path from the folder of the workspace.
-    Link { address: str }
+    Link { to: addresses.Address }
     Tag { name: str }
     /// A click on the name of a secret.
     Named { name: str }
@@ -143,18 +153,31 @@ priv fn State.answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
     match move msg {
         .About(about) => { s.about = .Some(about); cmds.focus(s.field_id()) }
         .NoAbout => { s.about = .None; cmds.focus(s.field_id()) }
-        .Ask { text } => if s.talk.link == talk.Link.Ready { return s.send(text, 0) }
+        .Append { text } => {
+            // A button cannot replace a selection or split a sentence.
+            let end = s.draft.page.text.len
+            s.draft.page.put(end, end)
+            s.paste(if s.draft.page.text.trim() == "" { text.clone() } else { "\n${text}" })
+            cmds.focus(s.field_id())
+        }
+        .Ask { text } => if s.talk.can_send() { return s.send(Draft { words: text }, "") }
         .Told(.Account(told)) => {
             let outs = s.models.hear(told.clone())
+            let out = s.models_out(move outs, mut cmds)
             // Where the page is closed already, what went wrong stands above the field. A look that failed is only tried again.
             if s.models.page is .Closed && s.models.why != "" && !s.models.missed { s.talk.why = std.mem.replace(mut s.models.why, "") }
-            return s.models_out(move outs, mut cmds)
+            return out
         }
         .Told(told) => {
+            if !s.talk.admits(told) { return .None }
             let ready = told is .Ready { .. }
+            let changing = s.models.choosing is .Some(_)
+            let could_send = s.talk.can_send()
             s.hear(move told)
             s.find_it()
-            if ready { let outs = s.models.look(); return s.models_out(move outs, mut cmds) }
+            let out: Option<Out> = if ready { let outs = s.models.look(); s.models_out(move outs, mut cmds) } else { .None }
+            if changing && (s.models.choosing is .None || could_send && !s.talk.can_send()) { return .Some(.Withhold) }
+            return out
         }
         .Models(m) => { let outs = s.models.on(move m); return s.models_out(move outs, mut cmds) }
         .Rolled(e) => s.models.roll.take(e, mut cmds)
@@ -189,7 +212,7 @@ priv fn State.answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
         .Page(m) => return match s.draft.on(move m, mut cmds) {
             .Some(.Copy { text }) => .Some(.Copy { text })
             .Some(.Paste) => .Some(.Paste)
-            .Some(.Link { address }) => .Some(.Link { address })
+            .Some(.Link { to }) => .Some(.Link { to })
             .Some(.Tag { name }) => .Some(.Tag { name })
             .Some(.Secret { name }) => .Some(.Named { name })
             .Some(.Send) => s.send_draft()
@@ -203,8 +226,14 @@ priv fn State.answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
         }
         .Rest { then } => s.rest(then)
         .Send => return s.send_draft()
-        .Unsent { act, text } => return s.pick(act, text)
-        .Stop => s.ask(.Stop)
+        .Unsent { act, post } => return s.pick(act, post)
+        .Control(act) => if s.talk.press(act) is .Some(job) {
+            s.jobs.push(job.clone())
+            if act == talk.Action.Pause || act == talk.Action.Stop {
+                s.cancel_sends()
+                if s.models.choosing is .Some(_) { return .Some(.Withhold) }
+            }
+        }
         .Reply { session, question, yes } => s.reply(session, question, yes)
         .Answer { session, question } => {
             if s.waiting() is .Some(q) && q.words && q.session == session && q.id == question && s.talk.chat != "" {
@@ -220,7 +249,7 @@ priv fn State.answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
             if hand.grip is .Held { .. } && !(s.hand.grip is .Held { .. }) { cmds.focus(s.field_id()) }
             s.hand = hand
         }
-        .Unfold { id } => if s.open.contains(id) { s.open.retain(|x| x != id) } else { s.open.push(id) }
+        .Unfold { id } => s.unfold(id)
         .Copy { id } => for said in s.talk.said { if said.id == id { return .Some(.Copy { text: said.words() }) } }
     }
     .None
@@ -241,12 +270,20 @@ priv fn State.models_out(mut s: State, move outs: Vec<ModelsOut>, mut cmds: ui.C
     let out: Option<Out> = .None
     for one in move outs {
         match move one {
+            .Ask(.Choose { ticket, model }) => {
+                if s.ready() && s.talk.door is .Some(_) { s.ask(.Account(.Choose { ticket, model })) }
+                else { s.models.choosing = .None; s.talk.why = "Connect before choosing a model." }
+            }
             .Ask(what) => s.ask(.Account(move what))
+            .Selected { refusal } => {
+                if refusal is .Some(_) || !s.talk.can_send() { s.cancel_sends(); out = .Some(.Withhold) }
+                else { s.send_waiting() }
+            }
             .Later(m) => cmds.after(std.time.millis(CHECK.to_i64()), .Models(move m))
             .Soon => cmds.after(std.time.millis(20), .Models(.Drawn))
             .Keys => cmds.focus(s.home.child("chat").child("models").child("find"))
             .Write => cmds.focus(s.field_id())
-            .Link { address } => out = .Some(.Link { address })
+            .Link { to } => out = .Some(.Link { to })
             .Copy { text } => out = .Some(.Copy { text })
             .Secret => out = .Some(.Secret)
         }
@@ -263,26 +300,38 @@ pub fn State.measure<M>(mut s: State, scene: ui.Scene<M>) -> bool { s.models.rol
 /// The field to write in.
 pub fn State.field_id(s: State) -> ui.Id { editor.keys_id(s.home.child("chat").child("write").child("field").child("writing")) }
 
-fn State.send(mut s: State, move text: str, line: u64) -> Option<Out> {
+fn State.send(mut s: State, move draft: Draft, retry: str) -> Option<Out> {
     s.talk.why = ""
     s.models.said()
-    .Some(.Say { text, line })
+    .Some(.Say { draft, retry: retry.clone() })
 }
 
 priv fn State.send_draft(mut s: State) -> Option<Out> {
     // Without a connection the words stay in the field.
-    if s.draft.page.text.trim() == "" || s.talk.link != talk.Link.Ready { return .None }
-    let whole = s.whole()
-    let line = match s.about { .Some(a) => a.line, .None => 0 }
-    // The program puts the number of the line behind the words itself.
-    let text = if line != 0 { s.draft.page.text.trim().clone() } else { whole.clone() }
-    // Changed words are another message, and what they were before is over.
-    s.posted.retain(|p| p.stand != Post.Field || p.text == whole)
+    if s.draft.page.text.trim() == "" || !s.talk.can_send() { return .None }
+    if s.preparing_any() { s.note = WAIT_FOR_PICTURES.clone(); return .None }
+    let draft = s.begun()
+    draft.words = draft.words.trim().clone()
+    // Changed words or another target make this a new message.
+    s.posted.retain(|p| p.stand != Post.Field || p.id != "" && p.draft == draft)
+    let retry = ""
+    if s.posted.find_index(|p| p.stand == Post.Field) is .Some(ix) {
+        if s.posted[ix].source != s.talk.origin() { s.note = "Not sent. Return to the original chat first."; return .None }
+        retry = s.posted[ix].id.clone()
+        // Another failed message can fill the field before the worker runs.
+        s.posted[ix].stand = .Page
+    }
     s.clear_field()
-    s.send(text, line)
+    s.send(move draft, retry)
 }
 
 priv fn State.hear(mut s: State, move told: talk.Told) {
+    if told is .Unconfirmed { id, .. } && !s.on_way(id) { return }
+    if told is .Joining || told is .Down { .. } || told is .Ready { .. } {
+        s.models.choosing = .None
+        s.cancel_sends()
+    }
+    if told is .Limited { usage: .Some(_), .. } { s.cancel_sends() }
     s.arrived(told)
     if told is .More { .. } || told is .One { .. } { s.pulse.heard = s.now }
     if told is .Failed { what: .Say { id, .. }, .. } {
@@ -294,7 +343,8 @@ priv fn State.hear(mut s: State, move told: talk.Told) {
     }
     // What cannot be had is not asked for again at once, and without end.
     if told is .Failed { what: .Older { .. }, .. } && s.is_missing() { s.place = .End }
-    if told is .Failed { what: .Say { id, .. }, .. } && s.place == (Place.First { id: id.clone() }) { s.place = .End }
+    let missing = match told { .Failed { what: .Say { id, .. }, .. } | .Unconfirmed { id, .. } => id.clone(), _ => "" }
+    if missing != "" && s.place == (Place.First { id: missing }) { s.place = .End }
     if told is .Failed { what: .Reply { session, question, .. }, .. } {
         s.answering.retain(|pair| pair.0 != session || pair.1 != question)
     }
@@ -344,16 +394,27 @@ priv fn State.reply(mut s: State, session: str, question: str, yes: bool) {
 pub fn State.know_found(mut s: State, move all: Vec<talk.Found>) { s.talk.found = all; s.talk.lay_found() }
 
 /// The program did not send it.
-pub fn State.take_back(mut s: State, text: str) { s.put_back(Posted { id: "", text: text.clone() }) }
+pub fn State.take_back(mut s: State, draft: Draft, retry: str = "") {
+    // A retry may have left the field or the row above it. Keep its id on the original draft.
+    if retry != "" {
+        let ix = s.posted.find_index(|p| (p.stand == Post.Page || p.stand == Post.Field) && p.id == retry && p.draft == draft) ?? return
+        let p = s.posted[ix].clone()
+        let _ = try { s.posted.remove(ix)? } catch { std.NotFound { .. } => return }
+        s.put_back(p)
+    } else { s.put_back(Posted { id: "", draft: draft.clone(), source: s.talk.origin() }) }
+}
 
-priv fn State.ask(mut s: State, move what: talk.Ask) { if s.talk.ask(move what) is .Some(job) { s.jobs.push(job.clone()) } }
+priv fn State.ask(mut s: State, move what: talk.Ask) {
+    let .Some(job) = s.talk.ask(move what) else { return }
+    s.jobs.push(move job)
+}
 
 /// Follows the conversation `chat` from now on. Empty: it was never connected, and nothing is started.
 /// `host`: where opencode runs. `near`: the first project, or nothing.
 pub fn State.join(mut s: State, chat: str, host: talk.Host, near: str) {
     if chat == "" { return }
     s.talk.chat = chat.clone()
-    s.talk.hear(.Joining)
+    s.hear(.Joining)
     s.jobs.push(.Follow { folder: s.folder.clone(), chat: chat.clone(), host: host.clone(), near: near.clone() })
 }
 
@@ -363,14 +424,41 @@ pub fn State.not_joined(mut s: State, why: str) {
     s.talk.why = why.clone()
 }
 
-/// Shows what the person said at once, and sends it with the pictures in it. `id`: that of `State.id_of`, or a new one. `given`: it is a line
-/// of the page itself, and no reply to one.
-pub fn State.say(mut s: State, id: str, text: str, files: Vec<str> = [], given: bool = false) {
-    s.post(id, text, given)
-    s.talk.put(talk.Said { id: id.clone(), who: .Me, bits: [.Words { text: text.clone() }] })
+/// Sent has already saved the first assignment. A typed reply goes through
+/// `submit` in kept.blood, even when it names the same line.
+pub fn State.assigned(mut s: State, id: str, number: u64, words: str, move files: Vec<talk.Picture>) {
+    let draft = Draft { words: words.clone(), line: number }
+    s.post(id, draft, true)
+    s.dispatch(id, draft, move files)
+}
+
+/// The echo is visible at once. Only a report from the host can turn it
+/// into a message that the lines of the page may act on.
+fn State.dispatch(mut s: State, id: str, draft: Draft, move files: Vec<talk.Picture>) {
+    let text = draft.whole()
+    s.talk.put(talk.Said { id: id.clone(), who: .Me, echo: true, bits: [.Words { text: text.clone() }] })
     s.place = .First { id: id.clone() }
     s.seen = s.last_word()
-    s.ask(.Say { id: id.clone(), text: text.clone(), files: files.clone() })
+    let ask = talk.Ask.Say { id: id.clone(), text: text.clone(), files: move files }
+    if s.models.choosing is .Some(_) { s.after_model.push(move ask) }
+    else { s.ask(move ask) }
+}
+
+
+/// The host can have confirmed a retry through history while the choice was pending.
+priv fn State.send_waiting(mut s: State) {
+    for what in move std.mem.replace(mut s.after_model, []) {
+        if what is .Say { id, .. } && s.on_way(id) { s.ask(move what) }
+    }
+}
+
+/// An answer after a pause, a lost connection or close must never restart a send.
+/// A typed message follows the ordinary refusal path. A line stays in Sent.
+pub fn State.cancel_sends(mut s: State) {
+    for what in move std.mem.replace(mut s.after_model, []) {
+        s.hear(.Failed { what, why: "Not sent. Check the chat first." })
+    }
+    s.cancel_pictures()
 }
 
 /// Goes to a message by its id, or to the end when there is none. An old one is asked for first. `asker`: the helper whose question it is about.
@@ -396,7 +484,7 @@ priv fn State.is_missing(s: State) -> bool {
 pub fn State.older(mut s: State) {
     if s.talk.asked || s.talk.mark == "" || s.talk.link != talk.Link.Ready { return }
     s.talk.asked = true
-    s.ask(.Older { mark: s.talk.mark.clone() })
+    s.ask(.Older { mark: s.talk.mark.clone(), connection: s.talk.connection })
 }
 
 /// The words of the clipboard, after `Out.Paste`.
@@ -416,7 +504,7 @@ pub fn State.message(s: State) -> str {
 }
 
 /// The AI, or a helper of it, is at it.
-pub fn State.working(s: State) -> bool { s.talk.busy || s.talk.helpers.len() > 0 }
+pub fn State.working(s: State) -> bool { s.talk.working() }
 
 /// The AI can be asked.
 pub fn State.ready(s: State) -> bool { s.talk.link == talk.Link.Ready }

@@ -1,11 +1,7 @@
-/// `ws tasks due` hands its words to the open window, prints the answer and ends (issue #528, step 3; docs/design/architecture.md, "The door"). It knows no word itself, so it is
-/// never too old for the window: `ws help` comes from there too. It runs from inside of a Linux (WSL) as well, like secret.exe.
-///
-/// It ends with 0: so it is. 1: refused, nothing was done. 2: no window is open, nothing was said. 3: nobody knows, for no answer came. Tests: ws_tests.blood.
+/// ws.exe hands the arguments to the window. People get plain words and an exit code. Lead requests the same
+/// result as data, with a matching protocol. Large or multiline arguments arrive on standard input (#686).
+/// Only the window knows the commands. Tests: ws_tests.blood.
 namespace ws
-
-priv const NO_WINDOW: u8 = 2
-priv const UNKNOWN: u8 = 3
 
 pub fn main() -> u8 {
     provide { std.sys.Host, door.Pipe } {
@@ -16,36 +12,71 @@ pub fn main() -> u8 {
         let (text, code) = call(folder, words)
         let line = if text.ends_with("\n") { text.clone() } else { "${text}\n" }
         // Whoever does not read it to its end is no fault of the call.
-        if code == 0 { try { std.sys.Stdio.write_out(std.bytes.of_str(line))? } catch { std.sys.IoError { .. } => {} } } else { std.sys.Stdio.eprintln(text) }
+        if code == 0 || tool(words) { try { std.sys.Stdio.write_out(std.bytes.of_str(line))? } catch { std.sys.IoError { .. } => {} } } else { std.sys.Stdio.eprintln(text) }
         code
     }
 }
 
-/// What is printed, and with what it ends.
-fn call(folder: str, words: Vec<str>) -> (str, u8) needs { door.Pipe, std.sys.Clock, std.sys.Fs } {
-    let said = if words.len() == 0 { "help" } else { std.text.join(words, "\0") }
-    if said.len > door.ROOM { return ("That is too long. Nothing was said.", NO_WINDOW) }
+priv fn tool(words: Vec<str>) -> bool { words.len() > 0 && words[0] == "--tool" }
+
+/// One JSON array on one line, then EOF. A truncated array or a second line is no request.
+fn arguments(line: str) -> Option<Vec<str>> {
+    if line.len > door.ROOM { return .None }
+    let words = try { std.json.decode<Vec<str>>(line)? } catch { std.json.Bad { .. } => return .None }
+    if words.len() == 0 || words.any(|w| w.contains("\0")) { .None } else { .Some(words) }
+}
+
+priv fn from_input() -> Option<Vec<str>> needs { std.sys.Stdio } {
+    if std.sys.Stdio.is_tty(0) { return .None }
+    let input = std.io.StdinLineReader.new(std.io.Options.bounded(door.ROOM))
+    try {
+        let line = input.next_line()? ?? return .None
+        if input.next_line()? is .Some(_) { return .None }
+        arguments(line)
+    } catch { _ => .None }
+}
+
+fn call(folder: str, words: Vec<str>) -> (str, u8) needs { door.Pipe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let data = tool(words)
+    if data && (words.len() < 3 || words[1] != door.PROTOCOL) {
+        return (door.Reply { status: .Refused, text: "Use the Workspace tool that came with this program." }.packet(), 1)
+    }
+    let args: Vec<str> = if data { [w.clone() for w in words[2..words.len()]] } else if words.len() == 0 { ["help"] } else { words.clone() }
+    let (answer, sent) = if args[0] == "--stdin" {
+        let input: Option<Vec<str>> = if args.len() == 1 { from_input() } else { .None }
+        match input {
+            .Some(items) => ask(folder, items)
+            .None => (door.Reply { status: .Refused, text: "Send one JSON array of words on standard input, within 64 KiB. Nothing was sent." }, false)
+        }
+    } else { ask(folder, args) }
+    if data {
+        let (status, text) = answer.for_tool()
+        return (text, if sent { status.exit() } else { 2u8 })
+    }
+    let text = if answer.version == "" { answer.text.clone() } else { "${answer.text}\nVersion ${answer.version}" }
+    (text, if sent { answer.status.exit() } else { 2u8 })
+}
+
+priv fn ask(folder: str, words: Vec<str>) -> (door.Reply, bool) needs { door.Pipe, std.sys.Clock, std.sys.Fs } {
+    let said = door.request(words)
+    if said.len > door.ROOM { return (door.Reply { status: .Refused, text: "That is too long. Nothing was said." }, false) }
     let name = door_of(folder)
-    if name == "" { return (closed(folder), NO_WINDOW) }
+    if name == "" { return closed(folder) }
     match door.ask(name, said) {
-        .Answer { text } => heard(text)
-        .Nobody => (closed(folder), NO_WINDOW)
-        .Busy => ("Too many ask at once. Nothing was said, so it can be tried again.", NO_WINDOW)
-        .Lost => ("Workspace gave no answer. Whether it was done nobody knows: ask before you say it again.", UNKNOWN)
+        .Answer { text } => (door.result(text), true)
+        .Nobody => closed(folder)
+        .Busy => (door.Reply { status: .Unavailable, text: "Too many ask at once. Nothing was said, so it can be tried again." }, false)
+        .Lost => (door.Reply { status: .Unknown, text: "Workspace gave no answer. Check what happened before asking again." }, true)
     }
 }
 
-priv fn closed(folder: str) -> str { "Workspace is not open on the folder ${folder}. Nothing was said." }
+priv fn closed(folder: str) -> (door.Reply, bool) {
+    (door.Reply { status: .Unavailable, text: "Workspace is not open on the folder ${folder}. Nothing was said." }, false)
+}
 
 /// The window writes the name of its door as the second line of the file that it holds as long as it runs (`desktop.tell_window`, pkg/desktop/alone.blood).
 fn door_of(folder: str) -> str needs { std.sys.Fs } {
     let text = try { std.sys.Fs.read_text("${folder}/open.lock")? } catch { _ => return "" }
     let lines = [l.trim().clone() for l in text.lines()]
     if lines.len() > 1 { lines[1].clone() } else { "" }
-}
-
-/// The first letter of an answer is the number with which this ends.
-fn heard(text: str) -> (str, u8) {
-    if text == "" || text.byte(0) < '0' || text.byte(0) > '9' { return ("Workspace gave an answer that nobody understands: ${text}", UNKNOWN) }
-    (text[1..text.len].clone(), text.byte(0) - '0')
 }

@@ -2,7 +2,7 @@
 /// there is room for it, so that every distance has about the same number of names on the screen. What changed is asked
 /// by Changes (the same question, the same menus) and is coloured here. Here is what the map knows and how it answers.
 /// ground.blood reads a project, boxes.blood says which box lies in which, place.blood where it stands; view.blood says
-/// what of it is on the screen, marks.blood what changed in it, find.blood leads to it by its name; uses.blood reads which
+/// what of it is on the screen, marks.blood what changed in it, find.blood leads to it by its name, reach.blood looks for it anew; uses.blood reads which
 /// file uses which, the package `calls` which asks which for an address, lines.blood shows both; notes.blood keeps what people and AIs write on
 /// the map, moves.blood finds what it is about when that was moved; draw.blood, cards.blood, paint.blood, keys.blood and file.blood are the screen.
 /// Tests: map_tests.blood.
@@ -12,9 +12,10 @@ namespace map
 @derive(Copy, Eq)
 pub struct Spot { ground: u64, box: u64 }
 
-/// The file that is open. `trail` are the addresses of the files from which somebody came here, one after the other; `uses_from`
+/// One opening waits for exactly one answer (`reading`), even when the same file is opened twice.
+/// `trail` are the addresses of the files from which somebody came here, one after the other; `uses_from`
 /// and `users_from` are the first names in the rows "Uses" and "Used by".
-pub struct Opened { trail: Vec<str> = [], uses_from: u64 = 0, users_from: u64 = 0, spot: Spot, path: str, lines: Vec<repo.Line> = [], note: str = "", reading: bool = true, top: f32 = -1.0, hand: look.Hand = look.Hand {} }
+pub struct Opened { trail: Vec<str> = [], uses_from: u64 = 0, users_from: u64 = 0, spot: Spot, path: str, lines: Vec<repo.Line> = [], note: repo.LineNote = .None, reading: Option<u64> = .None, top: f32 = -1.0, hand: look.Hand = look.Hand {} }
 
 pub struct State {
     /// The folder of the workspace, and where the map stands in the window: at the same place as Changes, because both
@@ -22,9 +23,13 @@ pub struct State {
     folder: str = ""
     home: ui.Id = ui.Id.none()
     grounds: Vec<Ground> = []
+    /// The worktrees of these projects: the map does not show them, and an address can name one (#740).
+    trees: Vec<repo.Project> = []
     /// The files of a commit. A commit never changes, so none is asked for twice.
     touched: std.Map<str, Vec<repo.File>> = std.Map.new<str, Vec<repo.File>>()
     asked: std.Map<str, bool> = std.Map.new<str, bool>()
+    /// A missing place is looked up in this map's own projects. A visit must not inherit a wait for another map.
+    traced: std.Map<str, bool> = std.Map.new<str, bool>()
     only: Vec<changes.Only> = []
     title: str = ""
     view: View = whole()
@@ -60,14 +65,18 @@ pub struct State {
     target: Option<Spot> = .None
     /// The box that the keys have chosen.
     chosen: Option<Spot> = .None
+    /// A new number for each file read on this map. The window returns the answer to this map alone.
+    openings: u64 = 0
     file: Option<Opened> = .None
-    /// A link that was followed before the projects were read, and why the last one led nowhere.
-    later: str = ""
+    /// Why the last link led nowhere.
     said: look.Notice = look.Notice {}
     /// What has to be read, waiting for `do_job`.
     jobs: Vec<Job> = []
     /// What this area did to its files, until the program takes it for the history of the pages (`State.gather_acts` in app/work.blood).
     acts: Vec<files.Act> = []
+    /// The map of what is shown over the page (`State.to_show`), and the projects that it asked for.
+    guest: bool = false
+    sought: Vec<str> = []
 }
 
 pub enum Msg {
@@ -78,10 +87,12 @@ pub enum Msg {
     Drawn
     /// From outside: what `do_job` has read.
     Ground { turn: u64, ground: Ground }
-    Uses { store: str, uses: Uses }
+    Uses { store: str, stamp: str, uses: Uses, lost: bool = false }
     Gone { project: str, old: str, new: str }
     Touched { files: Vec<(str, Vec<repo.File>)> }
-    Lines { path: str, file: str, lines: Vec<repo.Line>, note: str }
+    Lines { opening: u64, lines: Vec<repo.Line>, note: repo.LineNote }
+    /// From outside: a place that was just looked for and found (reach.blood).
+    Brought { ground: Ground, box: u64 }
     /// From outside: a link of the AI, below `Map/`, and a change of Changes that is shown alone.
     Show { address: str }
     Only { only: Vec<changes.Only>, title: str }
@@ -136,10 +147,31 @@ priv const COMMITS: u64 = 1_000
 
 pub fn State.ground_id(s: State) -> ui.Id { s.home.child("changes").child("main").child("ground") }
 
+/// The map of what is shown over the page (app/shown.blood). It has no project yet: the one that is looked for comes with the answer, as it is now (`Msg.Brought`). A copy of all boxes took
+/// 140 ms for 534,266 of them, and that long the window stood still (#670).
+pub fn State.to_show(s: State) -> State {
+    State { guest: true, folder: s.folder.clone(), home: s.home, touched: s.touched.clone(), asked: s.asked.clone(), page: s.page.clone(), notes: s.notes.clone() }
+}
+
+/// The projects on the map, in their order.
+priv fn projects_of(c: changes.State) -> Vec<repo.Project> { repo.folders_of(c.facts.found).projects.clone() }
+
+/// Somebody goes out of the project that was shown: now the others are wanted too, each once.
+priv fn State.seek_rest(mut s: State, c: changes.State) {
+    if !s.guest || s.grounds.len() == 0 || s.here(s.view) is .Some(_) { return }
+    let all = projects_of(c)
+    for ix in 0..all.len() {
+        let store = all[ix].store.clone()
+        if s.sought.contains(store) || s.grounds.any(|g| g.project.store == store) { continue }
+        s.sought.push(store)
+        s.jobs.push(.Ground { turn: c.turn, project: all[ix].clone(), home: s.folder.clone(), area: frame_of(ix, all.len()) })
+    }
+}
+
 /// The projects are known (`changes.Out.Found`): read their ground.
 pub fn State.read(mut s: State, c: changes.State) {
-    let shown: Vec<repo.Project> = []
-    for f in c.found { for p in f.projects { if p.first { shown.push(p.clone()) } } }
+    if s.guest { return }
+    let shown = projects_of(c)
     // A project that was taken out of the settings goes, and the others keep their order.
     let before = s.stores()
     s.grounds.retain(|g| shown.any(|p| p.store == g.project.store))
@@ -188,6 +220,7 @@ priv fn State.ask(mut s: State, path: str, move shas: Vec<str>) {
 /// Answers. `c` is what Changes knows. Nothing here waits: what has to be read is put into `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out = s.answer(move msg, c, mut cmds)
+    s.seek_rest(c)
     s.settle_lines()
     out
 }
@@ -200,9 +233,10 @@ pub fn State.let_go(mut s: State) {
     if s.file is .Some(f) && f.hand.holds() { s.file = .Some(Opened { hand: look.Hand {}, ..f.clone() }) }
 }
 
-/// Imports can have changed without a new file.
+/// The window looks at all projects when a page is opened, and the stamp of each one then says whether anything is to be searched again (`State.take_ground`).
+/// Only what a stamp cannot say is searched each time: a search takes seconds, one project after the other (#751).
 priv fn State.come_here(mut s: State) {
-    for g in s.grounds { s.jobs.push(.Uses { project: g.project.clone() }) }
+    for g in s.grounds { if g.blind || g.lost { s.jobs.push(.Uses { project: g.project.clone(), stamp: g.stamp.clone() }) } }
 }
 
 priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
@@ -211,47 +245,43 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
         .Beside => s.come_here()
         .Drawn => cmds.focus(s.ground_id())
         .Ground { turn, ground } => {
-            if turn != c.turn { return .None }
-            let project = ground.project.store.clone()
-            let known = s.grounds.find_index(|g| g.project.store == project)
-            let same = known is .Some(ix) && s.grounds[ix].raw == ground.raw && s.grounds[ix].stamp == ground.stamp
-            if !same && ground.wrong == "" { s.jobs.push(.Uses { project: ground.project.clone() }) }
-            match known {
-                .Some(ix) => if s.grounds[ix].raw == ground.raw && ground.wrong == "" {
-                    s.grounds[ix].work = ground.work
-                    s.grounds[ix].stamp = ground.stamp
-                    s.grounds[ix].note = ground.note
-                    s.grounds[ix].wrong = ""
-                } else { s.replace(ix, move ground) }
-                .None => s.grounds.push(ground)
-            }
-            let found = c.found
-            if !in_order(found, s.grounds) {
-                let before = s.stores()
-                s.grounds.sort_by(|a, b| changes.order(found, a.project.path).cmp(changes.order(found, b.project.path)))
-                s.renumber(before)
-            }
-            s.mark(c)
-            s.settle_notes()
-            if s.later != "" && s.grounds.len() >= expected(c) { let address = s.later.clone(); s.later = ""; s.lead(address, c, mut cmds) }
+            // A visit asks once for each missing project. The page below can ask again on each refresh.
+            if s.guest { if !s.sought.contains(ground.project.store) { return .None } } else if turn != c.turn { return .None }
+            s.take_ground(move ground, c)
         }
-        .Uses { store, uses } => {
-            let .Some(ix) = s.grounds.find_index(|g| g.project.store == store) else { return .None }
+        .Brought { ground, box } => {
+            s.put()
+            s.said = look.Notice {}
+            let store = ground.project.store.clone()
+            s.take_ground(move ground, c)
+            // The same files give the same boxes, so its number holds in either case.
+            if s.grounds.find_index(|g| g.project.store == store) is .Some(ix) {
+                s.enter(Spot { ground: ix, box }, c, mut cmds)
+                // No flight: it would begin where all projects are in sight, and they are not read.
+                if s.guest && s.file is .None { s.view = s.goal; s.flight += 1 }
+            }
+        }
+        .Uses { store, stamp, uses, lost } => {
+            // One for an older stamp can come last, for several are searched at once. The one for this stamp is still on its way.
+            let .Some(ix) = s.grounds.find_index(|g| g.project.store == store && g.stamp == stamp) else { return .None }
+            s.grounds[ix].lost = lost
+            if lost { return .None }
             s.grounds[ix].offers = homed(s.grounds[ix], uses.names, uses.offers)
             s.grounds[ix].asks = homed(s.grounds[ix], uses.names, uses.asks)
             s.grounds[ix].uses = placed(s.grounds[ix], uses)
             s.join_calls()
         }
         .Touched { files } => { for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }; s.mark(c) }
-        .Lines { path, file, lines, note } => {
+        .Lines { opening, lines, note } => {
             let .Some(f) = s.file else { return .None }
-            if f.path != file || s.grounds[f.spot.ground].project.path != path { return .None }
-            s.file = .Some(Opened { lines, note, reading: false, ..f.clone() })
+            if f.reading != .Some(opening) { return .None }
+            s.file = .Some(Opened { lines, note, reading: .None, ..f.clone() })
         }
-        .Show { address } => { s.put(); s.said = look.Notice {}; if s.grounds.len() == 0 { s.later = address } else { s.lead(address, c, mut cmds) } }
+        .Show { address } => { s.put(); s.said = look.Notice {}; s.lead(address, c, mut cmds) }
         .Only { only, title } => {
             s.put()
             s.title = title
+            s.target = .None
             s.file = .None
             s.view = whole()
             for o in only { if !s.asked.contains(o.sha) { s.ask(o.path, [o.sha.clone()]) } }
@@ -284,7 +314,7 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
             if s.file is .Some(f) { s.file = .Some(Opened { trail, ..f.clone() }) }
         }
         .Enter(spot) => if !s.mark_here(.Some(spot), mut cmds) { s.go(spot, c, mut cmds) }
-        .All => { cmds.focus(s.ground_id()); s.file = .None; s.fly(whole(), mut cmds) }
+        .All => { cmds.focus(s.ground_id()); s.file = .None; s.target = .None; s.fly(whole(), mut cmds) }
         // The mouse may still lie on another box. It counts again when it moves.
         .Choose(spot) => { s.chosen = .Some(spot); s.over = .None }
         .Take(tool) => s.take(move tool, mut cmds)
@@ -332,12 +362,34 @@ priv fn State.point(mut s: State, spot: Option<Spot>, mut cmds: ui.Cmds<Msg>) {
     if spot is .Some(_) { cmds.after(std.time.millis(REST), .Rest { count: s.rest }) }
 }
 
-/// How many projects will stand on the map.
-priv fn expected(c: changes.State) -> u64 {
-    let n = 0u64
-    for f in c.found { for p in f.projects { if p.first { n += 1 } } }
-    n
+/// One project as it was read just now takes the place of what the map had of it.
+priv fn State.take_ground(mut s: State, move ground: Ground, c: changes.State) {
+    let project = ground.project.store.clone()
+    let known = s.grounds.find_index(|g| g.project.store == project)
+    let same = known is .Some(ix) && s.grounds[ix].raw == ground.raw && s.grounds[ix].stamp == ground.stamp
+    if !same && ground.wrong == "" { s.jobs.push(.Uses { project: ground.project.clone(), stamp: ground.stamp.clone() }) }
+    match known {
+        .Some(ix) => if same_boxes(s.grounds[ix], ground) {
+            s.grounds[ix].work = ground.work.clone()
+            s.grounds[ix].stamp = ground.stamp.clone()
+            s.grounds[ix].blind = ground.blind
+            s.grounds[ix].note = ground.note.clone()
+            s.grounds[ix].wrong = ""
+        } else { s.replace(ix, move ground) }
+        .None => s.grounds.push(move ground)
+    }
+    let found = c.facts.found
+    s.trees = repo.folders_of(found).trees.clone()
+    if !in_order(found, s.grounds) {
+        let before = s.stores()
+        s.grounds.sort_by(|a, b| changes.order(found, a.project.path).cmp(changes.order(found, b.project.path)))
+        s.renumber(before)
+    }
+    s.mark(c)
+    s.settle_notes()
 }
+
+priv fn same_boxes(known: Ground, now: Ground) -> bool { known.raw == now.raw && now.wrong == "" }
 
 priv fn in_order(found: Vec<repo.Found>, grounds: Vec<Ground>) -> bool {
     for ix in 1..grounds.len() { if changes.order(found, grounds[ix].project.path) < changes.order(found, grounds[ix - 1].project.path) { return false } }
@@ -372,8 +424,9 @@ priv fn State.go(mut s: State, spot: Spot, c: changes.State, mut cmds: ui.Cmds<M
     let fresh = first == "" && s.counts_work(c) && g.work.any(|f| f.path == b.path && f.what == repo.Happened.New)
     // With files that are not committed, the disk is newer than the last commit.
     if s.counts_work(c) && g.work.any(|f| f.path == b.path) { last = "" }
-    s.file = .Some(Opened { spot, path: b.path.clone() })
-    s.jobs.push(.Lines { project: g.project.clone(), file: b.path.clone(), old, first, last, fresh })
+    s.openings += 1
+    s.file = .Some(Opened { spot, path: b.path.clone(), reading: .Some(s.openings) })
+    s.jobs.push(.Lines { opening: s.openings, project: g.project.clone(), file: b.path.clone(), old, first, last, fresh })
 }
 
 /// The way from the open file to another one. A file that was passed before ends it, so that nobody goes in circles on the way back.
@@ -394,7 +447,7 @@ priv fn State.back(mut s: State, c: changes.State, mut cmds: ui.Cmds<Msg>) {
         let trail = f.trail.clone()
         while trail.len() > 0 {
             let .Some(spot) = s.find(trail.pop() ?? "") else { continue }
-            // The file itself can be gone, and only its folder be found.
+            // Where the file was there can be a folder now.
             if s.grounds[spot.ground].boxes[spot.box].kind != Kind.File { continue }
             s.stand_at(spot)
             s.go(spot, c, mut cmds)
@@ -409,7 +462,7 @@ priv fn State.back(mut s: State, c: changes.State, mut cmds: ui.Cmds<Msg>) {
         let way = s.way(spot)
         if way.len() > 1 { s.go(Spot { ground: spot.ground, box: way[way.len() - 2] }, c, mut cmds); return }
     }
-    if s.view != whole() { s.fly(whole(), mut cmds); return }
+    if s.view != whole() { s.target = .None; s.fly(whole(), mut cmds); return }
     if s.only.len() > 0 { s.only = []; s.title = ""; s.mark(c); return }
     s.chosen = .None
 }
@@ -429,16 +482,15 @@ priv fn State.stand_at(mut s: State, spot: Spot) {
     if boxes[spot.box].kind == Kind.File { s.view = view_of(boxes[boxes[spot.box].up].area) }
 }
 
-/// Whether the place that the last link names is there: "", or why not. None: the projects are still being read.
-pub fn State.place_came(s: State) -> Option<str> { if s.later != "" { .None } else { .Some(s.said.note.clone()) } }
-
-/// To the place that a link names.
+/// To the place that a link names. When it is gone, the map stays where it is and says so (#670).
 priv fn State.lead(mut s: State, address: str, c: changes.State, mut cmds: ui.Cmds<Msg>) {
     match s.find(address) {
-        .Some(spot) => {
-            s.stand_at(spot)
-            s.go(spot, c, mut cmds)
-        }
+        .Some(spot) => s.enter(spot, c, mut cmds)
         .None => s.said.note = "There is no ${address} on the map."
     }
+}
+
+priv fn State.enter(mut s: State, spot: Spot, c: changes.State, mut cmds: ui.Cmds<Msg>) {
+    s.stand_at(spot)
+    s.go(spot, c, mut cmds)
 }

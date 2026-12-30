@@ -1,10 +1,31 @@
 # History of the pages, with git
 
-Decided on 2026-12-25: "yes sure you can use git". Part 2 of #94, and #17. Built on 2026-12-25 and 26: keeping with #212, showing on the branch `94-history-show`. What the first building changed in this text is listed at its end.
+"yes sure you can use git" (Firda, 2026-12-25; #17).
 
 ## What a person gets
 
-"History" above a page of the wiki shows a list, the newest first: "Today 14:20, You", "Today 12:03, The AI". A click shows what was different in that version, as the block "difference" (page-blocks.md). "Put this version back" writes the old text on the page, as if it had been typed: Ctrl+Z takes it back, and it is kept as one more change. Nobody types a git command.
+**History** above an open wiki page or [task](tasks.md#earlier-words) lists changes, newest first. Pick a version to see [what changed](page-blocks.md). **Whole page** shows it as it was, with the proofs from that time.
+
+A wiki page offers **Put this version back**. A task offers **Put words back** and keeps its current header. Either makes one edit by you. Ctrl+Z undoes it.
+
+While the next version loads, the last difference stays visible. The restore button waits. A click must still match the file, the chosen older version and the edit offered when the button was drawn (`pkg/history/view.blood`, #699).
+
+### Old versions
+
+**Old versions** below the tree of the wiki is one list of everything that was changed, newest first: pages, days, tasks, boards, the map and the order of the wiki (`pkg/history/every.blood`, #17). Each row says the name, when, who, and whether the file was deleted or moved. Beside it stands what was different.
+
+![Old versions](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/old-versions.png?raw=true)
+
+- **All versions** opens the history of that one file, the same view as above. "Back" leads to the list again. A task opens on its own page, for only there its words come back without its tick.
+- **Deleted only** leaves what is gone and did not come back (#340). A page is shown as it was last. **Put it back** makes the file again.
+- The newest 200 are listed. **Show older ones** below the last row brings 200 more, here and in the history of one file.
+- Measured on 2026-12-30 in a made-up store with 20,000 changes of 4,800 files: git needs 0.2 s for the list and 1.7 s for "Deleted only", which looks through all of them. A worker does it, so the window stays free.
+
+**Putting back works for every file** (`app/past.blood`). What is typed anywhere and not saved is kept first, as a version of its own by your name: nothing is joined to it (`State.end_change`). A wiki page that is open gets one edit, and Ctrl+Z undoes it. Any other file is written like every other change and kept as one more version, so the way back is the list itself. The list then stands on that change. The order of the wiki keeps pages that were made since, at the end (`Order.whole`).
+
+**Why one list, and not a button in five places:** the map and the order of the wiki have no place for a button, and often nobody knows which file the AI wrote. JetBrains shows a folder in the same view as a file ([Local History](https://www.jetbrains.com/help/idea/local-history.html)).
+
+"Today" is the day by the clock, and not the day of the program, which begins at 6:30.
 
 ## The solution
 
@@ -14,12 +35,14 @@ A git store in the folder `History` of the workspace folder, without any folder 
 - **What is kept:** all `.md` and `.board` files, and the `.json` files of `Map`. Not `secrets.json`, `chat.json` or `settings.json`. Not the pictures: they are never changed, and what is deleted lies in `Deleted`.
 - **It never leaves the computer.** There is no server, and the program pushes nothing.
 - **Who made it:**
-  - **"You"**: every place where the program writes, moves or removes a page says so, with the bytes before and after (`files.Act`). Whatever is there and was not said is by somebody else.
+  - **"You"**: every place where the program writes, moves or removes a page says so, with the bytes before and after (`files.Act`). Whatever is there and was not said is by somebody else. The names of the last minute lie in `written.json`, so a power cut does not lose them (#331).
   - **"The AI"** only with a proof from opencode, asked in the moment in which somebody else's change is found (`opencode.wrote_since`, `history.by_ai`): a tool (`write`, `edit`, `patch`, also inside of a script) that named this page and ran while the file was written, or a command of the shell that named it and ran at that time. The conversations of the helpers are read too.
   - **"Another program"** is the honest rest. This is where it fails: a script that changes pages without naming them (`Wiki/*.md` in a command is understood since #331), a step that broke off half way, another conversation in opencode, and everything when opencode does not answer.
   - Wrong it would be when a command only reads a page in the same moment in which another program writes it.
   - What was there when the history began is by nobody ("before").
 - **When it is kept:** a minute after the last letter [choice], when the program closes, and once a minute for what others wrote. What was typed waits with its bytes and its time until then, so its order is right without keeping it at once.
+- **Which git:** the one of Windows, and only when there is none the one in the Linux of the projects (#338). Git 2.43 there and 2.54 here take turns in one store. A command takes 170 ms in place of 70 then.
+- **What is different** git says itself (`diff-tree`). `pkg/history/versions.blood` takes away what a person does not need: names of files, the gap above the first line, and "No newline at end of file".
 
 ## The rule that matters
 
@@ -27,28 +50,20 @@ A git store in the folder `History` of the workspace folder, without any folder 
 
 ## Measured
 
-Git 2.54 on this computer, 300 made-up pages, one run each, 2026-12-25:
+The whole work of the worker in the finished program (release build, made-up pages, one run each, 2026-12-25), and looking at one page of 300:
 
-| Step | Time |
-|---|---|
-| the first time, all 300 pages | 2,680 ms and 89 ms |
-| one changed page: find it and keep it | 45 to 59 ms and 82 to 93 ms |
-| the list of one page | 40 ms |
-| size after five changes | 624 KB |
+| | 300 pages | 2,000 pages |
+|---|---|---|
+| the first time | 456 ms | 3.2 s |
+| nothing is new | 65 to 70 ms | 165 to 171 ms |
+| one changed page | 182 ms | 283 to 287 ms |
 
-These were the commands of the first design (`add`, `commit`). With `fast-import`, the same day (trial `wiki-history/store.mjs`):
+| | 300 entries in the store | 10,000 |
+|---|---|---|
+| the list of a page | 22 to 24 ms | 256 to 300 ms |
+| a difference, an old text | 15 to 19 ms | the same |
 
-| Step | Time |
-|---|---|
-| all 300 pages | 31 ms |
-| one changed page | 54 to 57 ms |
-| the list of one page | 15 ms; with 10,000 entries in the store 333 ms |
-
-The whole work of the worker in the finished program (release build, made-up pages, one run each): with 300 pages 456 ms the first time, 65 to 70 ms when nothing is new, 182 ms for one changed page; with 2,000 pages 3.2 s, 165 to 171 ms and 283 to 287 ms.
-
-To look at it (trial `wiki-history/times.py`, git 2.54, two runs each, one page of 300): in a store of 300 entries the list takes 22 to 24 ms, a difference 18 to 19 ms and the old text 15 to 18 ms; with 10,000 entries the list takes 256 to 300 ms and the other two the same as before. Before the list, what was just typed is kept, which is the 65 to 182 ms from above.
-
-Two versions of the same page, yours and the AI's, of which only the last lay on the disk, came out as two entries with the right names. The folder is no git project for a program that looks for one (`rev-parse` finds none).
+The scripts: [trials/wiki-history](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wiki-history).
 
 ## The options, and why this one
 
@@ -56,8 +71,9 @@ Two versions of the same page, yours and the AI's, of which only the last lay on
 |---|---|
 | SQLite | a second copy of the same words, which can differ from the files, and a comparison of our own |
 | `.git` in the folder | the chat, see above |
-| the snapshots of opencode | only for what the AI does, and only in its own store |
-| copies in `Deleted`, as today | no names, no list; many files with nearly the same words |
+| the snapshots of opencode | only for what the AI does, and only in a folder that is a git project |
+| copies in `Deleted` | no names, no list; many files with nearly the same words |
+| `git add` and `git commit` | four programs for each entry, and an `index.lock` that stays when one is killed. With `fast-import` several entries become visible together or not at all |
 | **git in `History`** | taken. The price: git must be installed, which the app needs anyway for projects (`README.md`) |
 
 ## States
@@ -72,15 +88,12 @@ Two versions of the same page, yours and the AI's, of which only the last lay on
 3. The program is killed while it writes into `History`: the pages are whole, and the next start goes on.
 4. No git on the computer: pages are written as before, and "History" says why it is empty.
 
-## Not in the first version
+They are in `pkg/history/history_tests.blood`.
 
-Pictures; getting rid of old versions; a copy on a server. "History" for days, tasks, boards and the map: all of them are kept, but only a page of the wiki has the button so far. The history of a page that was deleted, for there is no page left to open it from.
+For "Old versions": the AI writes a board that is not open while you type on a page. The old board comes back, your words stay, and the list shows three changes with the right names (`app/past_tests.blood`).
 
-## What the building changed
+## Not in it
 
-1. **`git fast-import` in place of `add` and `commit`.** One program instead of four for each entry, no index and so no `index.lock`; several entries become visible together or not at all, and one that is killed leaves the store as it was. Tried in `docs/design/trials/wiki-history/store.mjs`.
-2. **Who wrote a page** was the open question. Tried against opencode 2.6.4 with a stand-in for the AI (`docs/design/trials/wiki-history/who.mjs`): the time of the file lay between the beginning and the end of the step in all five ways that were possible (`write`, `edit`, a command, `write` in a script, `write` by a helper). opencode's own list of changed files for each step (`snapshot.files`) is no help: it exists only in a folder that is a git project (`packages/core/src/snapshot.ts`, `enabled`).
-3. **"When a page is left" is gone.** Every save travels with its bytes and its time, so nothing is won by it. The price: a program that is killed, not closed, loses the name of what was typed in its last minute. The words are there, by "another program". (Solved on 2026-12-27: `written.json` keeps the names, #331.)
-4. **A new list of what is different was not needed.** git says it (`diff-tree`), and `pkg/history/versions.blood` only takes away what a person does not need: names of files, the gap above the first line, and "No newline at end of file", which made the last old line look changed whenever something was written below it.
-5. **"Today" is the day by the clock**, not the day of the program, which begins at 6:30: else a change at 00:46 stood above "Today" with the date of tomorrow. Seen in the first picture.
-6. **Putting back replaces the whole text in one step** (`Page.put_all`). To select everything and paste over it left the sign of the first heading standing; the test found it.
+- Pictures: they are never changed, and what is deleted lies in `Deleted`.
+- Getting rid of old versions, a copy on a server. Passwords are taken out before a page is saved (#169).
+- Ctrl+Z for a file that is not open in the wiki. Its version before is one click away in the list.

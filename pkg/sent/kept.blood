@@ -1,4 +1,4 @@
-/// The lines live in `lines.json`. The chat can read their open list from `open-today.json`. Only the program writes
+/// The lines live in `conversations.json`. The chat can read their open list from `open-today.json`. Only the program writes
 /// these files (app/assistant.blood). A file that cannot be read is left alone.
 ///
 ///     as on the disk ──something changed──▶ changed ──`work`──▶ as on the disk
@@ -10,9 +10,48 @@
 namespace sent
 
 @derive(std.Json)
-priv struct Kept { next: u64 = 1, seen: str = "", torn: Vec<str> = [], lines: Vec<Line> = [] }
+priv struct Kept { next: u64 = 1, here: Conversation, parked: Vec<Conversation> = [], torn: Vec<str> = [] }
 
-priv fn State.path(s: State) -> str { "${s.folder}/lines.json" }
+/// The folder owns every number once. A message ID is unique only within
+/// a conversation. Never give ownership of an ambiguous file to a live chat.
+priv fn Kept.distinct(k: Kept) -> bool {
+    let sources: Vec<talk.Source> = [k.here.source.clone()]
+    let numbers = std.Map.new<u64, bool>()
+    if !k.here.unique(mut numbers) { return false }
+    for c in k.parked {
+        if !c.has_work() || sources.contains(c.source) || !c.unique(mut numbers) { return false }
+        sources.push(c.source.clone())
+    }
+    true
+}
+
+priv fn Conversation.unique(c: Conversation, mut numbers: std.Map<u64, bool>) -> bool {
+    if c.has_work() && c.source.chat == "" { return false }
+    let ids = std.Map.new<str, bool>()
+    for p in c.pending {
+        if p.number == 0 || p.id == "" || p.proof == "" || numbers.contains(p.number) || ids.contains(p.id) { return false }
+        numbers.insert(p.number, true)
+        ids.insert(p.id.clone(), true)
+    }
+    for l in c.lines {
+        if l.number == 0 || numbers.contains(l.number) { return false }
+        numbers.insert(l.number, true)
+        for id in l.messages {
+            if id == "" || ids.contains(id) { return false }
+            ids.insert(id.clone(), true)
+        }
+    }
+    true
+}
+
+priv fn Conversation.after(c: Conversation) -> u64 {
+    let n = 1u64
+    for p in c.pending { n = std.num.max(n, p.number + 1) }
+    for l in c.lines { n = std.num.max(n, l.number + 1) }
+    n
+}
+
+priv fn State.path(s: State) -> str { "${s.folder}/conversations.json" }
 
 /// Reads the file at the start, and again when another program wrote it. What is not written yet counts more.
 pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
@@ -23,19 +62,22 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
     let .Some(raw) = text else { s.unusable("is not plain text"); return }
     if raw == s.file { s.usable(); return }
     // Taken away because it could not be used: what is known here is written anew.
-    if raw.trim() == "" && s.wrong != "" && s.lines.len() > 0 { s.usable(); s.file = raw; s.changed = true; return }
-    let kept = if raw.trim() == "" { Kept {} } else { try { std.json.decode<Kept>(raw)? } catch { std.json.Bad { .. } => { s.unusable("is damaged"); return } } }
+    if raw.trim() == "" && s.wrong != "" && (s.here.has_work() || s.parked.len() != 0) { s.usable(); s.file = raw; s.changed = true; return }
+    let kept = if raw.trim() == "" { Kept { here: Conversation {} } } else { try { std.json.decode<Kept>(raw)? } catch { std.json.Bad { .. } => { s.unusable("is damaged"); return } } }
+    if !kept.distinct() { s.unusable("has inconsistent conversations, message IDs or numbers"); return }
     s.usable()
+    let connected = s.here.source.clone()
     s.file = raw
-    s.forget_edits()
+    s.retire()
     s.changed = false
     s.unsaved = false
-    s.seen = kept.seen.clone()
+    s.here = kept.here.clone()
+    s.parked = kept.parked.clone()
     s.torn = kept.torn.clone()
-    s.lines = kept.lines.clone()
-    // Two lines with one number would get each other's answers, so it never goes back.
-    s.next = std.num.max(s.next, kept.next)
-    for l in s.lines { s.next = std.num.max(s.next, l.number + 1) }
+    // A refreshed file cannot choose the conversation for a connected host.
+    if s.ready { s.select(connected) }
+    s.next = std.num.max(s.next, std.num.max(kept.next, s.here.after()))
+    for c in s.parked { s.next = std.num.max(s.next, c.after()) }
     s.show_rows()
 }
 
@@ -73,12 +115,18 @@ priv fn our_list(text: str) -> bool {
 priv fn State.open_today(s: State) -> str {
     let rows: Vec<OpenLine> = []
     let size = 0u64
-    for l in s.lines {
+    for l in s.here.lines {
         if l.day.starts_with("Tasks/") || !s.in_menu(l) { continue }
         let say = s.say_for(l)
         size += l.day.len + l.words.len + say.len
         if size > LIST_BYTES { return UNAVAILABLE.clone() }
         rows.push(OpenLine { number: l.number, day: l.day.clone(), words: l.words.clone(), say })
+    }
+    for r in s.other_lines() {
+        if r.stand != Stand.Menu || r.day.starts_with("Tasks/") || r.pending != "" { continue }
+        size += r.day.len + r.words.len + r.say.len
+        if size > LIST_BYTES { return UNAVAILABLE.clone() }
+        rows.push(OpenLine { number: r.number, day: r.day.clone(), words: r.words.clone(), say: r.say.clone() })
     }
     // OpenCode keeps at most 50 KiB in one read. Count the whole object, including escaped text.
     let count = rows.len()
@@ -110,6 +158,14 @@ priv fn State.publish(mut s: State, saved: bool) -> bool needs { std.sys.Fs } fa
     true
 }
 
+/// The person chose to retry. Refuse if the page has been moved or edited
+/// since the last read. This path neither rewrites the file nor allocates an ID.
+fn State.still_saved(s: State) -> bool needs { std.sys.Fs } {
+    if s.unsaved || s.wrong != "" || s.file == "" { return false }
+    let latest = try { files.held(s.path())? } catch { std.sys.IoError { .. } => return false }
+    latest is .Some(raw) && raw == s.file
+}
+
 /// Save the lines first. If writing the list alone fails, retry it separately.
 pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
     let save = s.changed && s.wrong == ""
@@ -131,11 +187,9 @@ pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
 
 priv fn State.save_lines(mut s: State) needs { std.sys.Fs } {
     // After a restart ask for the original tool result again. No source code in the lines file.
-    let lines = s.lines.clone()
-    for e in s.edits.possible { if s.at(e.number) is .Some(ix) { lines[ix].looked = "" } }
-    let kept = std.json.encode(Kept { next: s.next, seen: s.seen.clone(), torn: s.torn.clone(), lines })
-    // A lead with the old instruction for the first line still sees no history there.
-    let text = "{\n${kept[1..kept.len]}\n"
+    let here = s.here.clone()
+    for e in s.edits.possible { if s.at(e.number) is .Some(ix) { here.lines[ix].looked = "" } }
+    let text = "${std.json.encode(Kept { next: s.next, here, parked: s.parked.clone(), torn: s.torn.clone() })}\n"
     s.changed = false
     let said = try { std.sys.Fs.make_dir_all(s.folder)?; look.Notice { note: files.aside_note(files.save(s.path(), s.file, text)?) } } catch { std.sys.IoError { path, .. } => look.Notice { trouble: "What became of your lines could not be saved: ${path}" } }
     s.unsaved = said.trouble != ""

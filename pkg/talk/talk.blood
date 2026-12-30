@@ -24,7 +24,8 @@ pub enum StepState { Running, Done, Failed }
 /// A piece of an answer: words, or something the AI did.
 @derive(Eq)
 pub enum Bit {
-    Words { text: str }
+    /// Only an explicit phase on this part. It can still ask a question.
+    Words { text: str, interim: bool = false }
     Step { tool: str, about: str, state: StepState }
 }
 
@@ -65,6 +66,8 @@ pub struct Paged { path: str, title: str, say: str = "changed" }
 pub struct Said {
     id: str
     who: Who
+    /// The window put this message here while it waits for the host.
+    echo: bool = false
     bits: Vec<Bit> = []
     orders: Vec<Order> = []
     changed: Option<Changed> = .None
@@ -75,6 +78,8 @@ pub struct Said {
     /// The answer before it ended here without being finished: by an error, or by "Stop".
     cut: bool = false
     trouble: str = ""
+    /// The server cut a step short. Today still needs the reason even if the chat shows only its end.
+    aborted: bool = false
     /// The provider or the network failed, and opencode tries again by itself.
     again: Option<Again> = .None
 }
@@ -82,10 +87,16 @@ pub struct Said {
 /// `at`: when, in milliseconds.
 pub struct Again { at: i64, why: str }
 
+/// The time alone also fits above the chat field.
+pub fn Again.when(a: Again, now: i64) -> str {
+    if a.at <= now { return "Trying again" }
+    let left = a.at - now
+    if left < 60_000 { "Trying again soon" } else { "Trying again in ${1 + (left - 1) / 60_000} min" }
+}
+
 /// "Trying again in 4 min: No route to the provider".
 pub fn Again.words(a: Again, now: i64) -> str {
-    let left = a.at - now
-    "Trying again${if left >= 60_000 { " in ${(left + 59_999) / 60_000} min" } else if left > 0 { " soon" } else { "" }}${if a.why == "" { "" } else { ": ${a.why}" }}"
+    if a.why == "" { a.when(now) } else { "${a.when(now)}: ${a.why}" }
 }
 
 /// The program put it there itself, and opencode does not know it: the cards of changes and of an answer, and the pages that were changed.
@@ -120,20 +131,26 @@ pub struct Wrote { path: str = "", gone: bool = false, command: str = "", folder
 
 /// Where the server is, and what opens it. `linux`: the Linux in Windows that it runs in, or nothing.
 /// `login`: the interactive shell of the person runs no command there (`opencode.in_shell`).
-pub struct Door { url: str, password: str, linux: str = "", login: bool = false }
+pub struct Door { url: str, password: str, linux: str = "", login: bool = false, folder: str = "" }
+
+/// A picture as read for this message. Only the request to the host carries its bytes.
+@derive(std.Json, Eq)
+pub struct Picture { name: str, uri: str }
+
+/// `proof` identifies this ordered set of attachments, including which links resolved.
+/// The chat keeps it with the ID. The worker gets the files.
+pub struct Pictures { files: Vec<Picture> = [], proof: str = "" }
 
 /// Something to do on the server for the person at the screen.
 pub enum Ask {
-    /// `files`: the pictures in it, as whole paths of this computer.
-    Say { id: str, text: str, files: Vec<str> = [] }
-    Stop
+    Say { id: str, text: str, files: Vec<Picture> = [] }
     Reply { session: str, question: str, yes: bool }
     /// Messages before this mark.
-    Older { mark: str }
+    Older { mark: str, connection: u64 }
     /// The tests that ran since the message `from`, for the card of this round.
     Tests { round: u64, from: str }
     /// What the helpers did in these times, for the commits of the line with this number.
-    Commits { number: u64, spans: Vec<Span> }
+    Commits { turn: u64, number: u64, spans: Vec<Span> }
     /// Did these helpers of an answer only pull? (issue #199)
     Pulled { answer: str, spans: Vec<Span> }
     /// Is a command a helper left running still there?
@@ -155,24 +172,31 @@ pub enum Job {
     /// `near`: the first project, for `Host.Auto`.
     Follow { folder: str, chat: str, host: Host, near: str }
     Ask { door: Door, chat: str, what: Ask }
+    Control { door: Door, request: Click }
 }
 
 /// What opencode tells.
 pub enum Told {
     /// The first word of every `Follow`: whatever an earlier one told is over, and nothing of it can come after this.
     Joining
-    Ready { door: Door, said: Vec<Said>, mark: str }
+    Ready { door: Door, said: Vec<Said>, mark: str, chat: str = "", control: Control = Control {} }
+    Controlled { request: Click, control: Control }
+    Limited { source: Source, usage: Option<Usage> }
     Down { why: str }
     More { id: str, text: str }
-    One { said: Said }
-    Before { said: Vec<Said>, mark: str }
+    One { said: Said, source: Source = Source {} }
+    /// The server accepted a user prompt, which may still be in the inbox.
+    Accepted(Receipt)
+    /// The worker ended without a receipt. The host can still report it later.
+    Unconfirmed { source: Source, id: str, why: str = "" }
+    Before { said: Vec<Said>, mark: str, connection: u64, source: Source = Source {} }
     /// `active`: every conversation that is at work, also one that is not among the newest `helpers`. `deaf`: why nobody can say what `sessions`
     /// there are, or what they ask.
     Round { busy: bool, helpers: Vec<Helper>, questions: Vec<Question>, active: Vec<str> = [], sessions: Vec<Session> = [], deaf: str = "" }
     /// Each command once, as it went the last time, the newest first.
     Tests { round: u64, all: Vec<repo.Tested> }
     /// Nothing when no step made a commit, and none when they could not be read.
-    Commits { number: u64, all: Option<Vec<repo.Run>> }
+    Commits { turn: u64, number: u64, all: Option<Vec<repo.Run>> }
     /// They did. Otherwise nothing is told.
     Pulled { answer: str }
     /// True only when both the helper and its children were seen to be idle.
@@ -193,7 +217,13 @@ pub struct State {
     door: Option<Door> = .None
     /// A reply to a question asked before a new connection cannot describe it.
     connection: u64 = 0
+    control: Control = Control {}
+    pending: Option<Click> = .None
+    /// Advances on a click and on a new observation of the wait.
+    turn: u64 = 0
     said: Vec<Said> = []
+    /// Where each message starts in a continued example (lines.blood).
+    examples: Examples = Examples {}
     /// What the program put there itself, while the words that it stood behind are not here (`State.lay_by`).
     apart: Vec<Apart> = []
     /// What belongs under answers: the commits of their lines, and what came with a pull (found.blood).
@@ -238,14 +268,24 @@ priv fn State.put_back(mut s: State) {
 
 /// Takes in what opencode told.
 pub fn State.hear(mut s: State, move told: Told) {
+    if !s.admits(told) { return }
     let words = told is .More { .. }
+    // Appending a word to the last message cannot change where any message starts.
+    let count = s.said.len()
+    let changed = match told {
+        .Ready { .. } | .Before { .. } | .One { .. } | .Failed { what: .Say { .. }, .. } | .Unconfirmed { .. } => true
+        .More { id, .. } => count == 0 || s.said[count - 1].id != id
+        _ => false
+    }
     match move told {
         .Joining => {
             let was = s.said.clone()
             s.lay_by(was)
             let _ = std.mem.replace(mut s, State { chat: s.chat.clone(), link: .Joining, connection: s.connection, apart: s.apart.clone(), found: s.found.clone(), brought: s.brought.clone() })
         }
-        .Ready { door, said, mark } => {
+        .Ready { door, said, mark, control, .. } => {
+            s.pending = .None
+            s.control = control
             s.connection += 1
             s.door = .Some(door)
             s.link = .Ready
@@ -254,8 +294,20 @@ pub fn State.hear(mut s: State, move told: Told) {
             s.put_back()
             s.asked = false
         }
+        .Controlled { request, control } => {
+            // Check can find a wait we missed. A later observation always wins.
+            if request.turn != s.turn || control.state == Run.Unknown { control.usage = s.control.usage.clone() }
+            s.control = control
+            s.pending = .None
+        }
+        .Limited { usage, .. } => {
+            s.turn += 1
+            s.control.usage = usage
+        }
         .Down { why } => {
+            s.pending = .None
             s.link = .Down
+            s.control.usage = .None
             s.why = why
             s.busy = false
             s.helpers = []
@@ -266,15 +318,16 @@ pub fn State.hear(mut s: State, move told: Told) {
             s.questions = []
         }
         .More { id, text } => s.more(id, text)
-        .One { said } => s.put(move said)
-        // Not asked for any more: the opencode that answers is not the one of this chat.
-        .Before { .. } if !s.asked => {}
-        .Before { said, mark } => {
+        .One { said, .. } => s.put(move said)
+        .Before { said, mark, .. } => {
             let since = std.mem.replace(mut s.said, said)
             // Two of what was here are never the same, so each is looked for among those that came only (issue #425).
             let came = s.said.len()
             for one in since {
-                if s.said[0..came].find_index(|x| x.id == one.id) is .Some(ix) { s.said[ix] = one.clone() } else { s.said.push(one.clone()) }
+                if s.said[0..came].find_index(|x| x.id == one.id) is .Some(ix) {
+                    // Host evidence takes precedence over an echo, even on an older page.
+                    if !one.echo { s.said[ix] = one.clone() }
+                } else { s.said.push(one.clone()) }
             }
             s.put_back()
             s.mark = mark
@@ -288,14 +341,20 @@ pub fn State.hear(mut s: State, move told: Told) {
         }
         // For whoever keeps the lines of the page, or the models.
         .Commits { .. } | .Pulled { .. } | .Background { .. } | .Account(_) => {}
+        .Accepted(r) => if s.said.find_index(|x| x.echo && x.id == r.id) is .Some(ix) { s.said[ix].echo = false }
+        .Unconfirmed { id, why, .. } => {
+            if why != "" { s.why = why }
+            s.said.retain(|x| !x.echo || x.id != id)
+        }
         .Failed { what, why } => {
             s.why = why
-            s.asked = false
+            if what is .Older { .. } { s.asked = false }
             if what is .Say { id, .. } { s.said.retain(|x| x.id != id) }
         }
     }
     // A word more of an answer changes no card.
     if !words { s.lay_found() }
+    if changed { s.examples = Examples.of(s.said, s.mark != "") }
 }
 
 /// Everything newest was told once more, because the connection was lost. What stands before it stays, and so does what the program put there,
@@ -341,6 +400,7 @@ pub fn State.order_of(s: State, h: Helper) -> (str, i64) {
 
 /// The job that asks this of the server. None before the first connection.
 pub fn State.ask(s: State, move what: Ask) -> Option<Job> {
+    if what is .Say { .. } && !s.can_send() { return .None }
     let .Some(door) = s.door else { return .None }
     .Some(.Ask { door: door.clone(), chat: s.chat.clone(), what })
 }

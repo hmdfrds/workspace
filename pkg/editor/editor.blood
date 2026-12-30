@@ -20,6 +20,8 @@ pub enum Stroke {
     Enter
     Erase { right: bool, unit: ui.CaretUnit }
     Tick { line: u64 }
+    /// Tab and Shift+Tab: the entry goes into the one before it, or `out` of the one it stands in.
+    Move { out: bool }
     /// Ctrl+L: a box before the line, or no box any more.
     Box
     Copy
@@ -32,9 +34,9 @@ pub enum Stroke {
 
 pub enum Msg {
     /// Something was done while the page was scrolled to `top` and its lines were `wide`.
-    Page { top: f32, wide: f32 = 0.0, stroke: Stroke }
+    Page { top: f32, wide: Width = Width {}, stroke: Stroke }
     /// The wheel, or the mouse at the scroll bar. `to`: it wants the page, whose lines are `wide`, to be scrolled that far.
-    Bar { hand: look.Hand, to: Option<f32>, wide: f32 }
+    Bar { hand: look.Hand, to: Option<f32>, wide: Width }
     /// The keyboard came here, or left.
     Keys(bool)
     /// A click on a link or a tag. `address` is what stands in the text.
@@ -60,15 +62,15 @@ pub enum Msg {
     Place { address: str, at: ui.Rect }
     /// Something was done with the search (find.blood) while the page was scrolled to `top`. `at`: the key that `draw` was given, below which the parts lie that
     /// take the keys.
-    Find { at: ui.Id, top: f32, wide: f32 = 0.0, seek: Seek }
+    Find { at: ui.Id, top: f32, wide: Width = Width {}, seek: Seek }
 }
 
-/// What only the place around can do. `address` is a web address or a path from the folder of the workspace.
+/// What only the place around can do.
 pub enum Out {
     Copy { text: str }
     /// Answered with `State.write`, when the clipboard was read.
     Paste
-    Link { address: str }
+    Link { to: addresses.Address }
     Tag { name: str }
     Secret { name: str }
     Box { title: str, known: bool }
@@ -82,6 +84,11 @@ pub enum Out {
     Place { address: str, at: ui.Rect }
 }
 
+/// The place to reveal. Only a caller that needs its position in the frame asks for a named row.
+/// Ordinary links, search and the outline keep the identity of every row.
+@derive(Copy, Eq)
+pub struct Destination { at: u64, locate: bool = false }
+
 /// The page together with how it is looked at.
 pub struct State {
     page: markdown.Page = markdown.Page {}
@@ -90,13 +97,13 @@ pub struct State {
     /// How much of the page is scrolled away above the window, and how wide its lines were then: in wider lines the same words stand higher
     /// (still.blood). 0: nothing was done here yet.
     top: f32 = 0.0
-    wide: f32 = 0.0
+    wide: Width = Width {}
     hand: look.Hand = look.Hand {}
     /// The caret has to be in sight: after everything but scrolling and the mouse. If a click moved the page, the second one
     /// would hit other words.
     follow: bool = true
     /// This place of the text has to be in sight in place of the caret, until the next stroke: a link leads there (`State.look_at`, `State.go_to`).
-    seek: Option<u64> = Option<u64>.None
+    seek: Option<Destination> = .None
     /// One reads: the page was scrolled after the last stroke at the caret, or a link led away from it. Then the top of the window says where one is, and
     /// not the caret (`State.place`).
     reads: bool = false
@@ -129,8 +136,18 @@ priv const FAR: f32 = 1_000_000_000.0
 /// the wheel does not go to the line before.
 priv const READS: f32 = 48.0
 
-/// Today and open tasks share the same centred writing column, even beside a wide chat.
-pub fn page_width(room: f32) -> f32 { std.num.clamp(room - 2.0 * look.BETWEEN, 0.0, WIDE) }
+/// How wide the lines of a text are, and how wide a table on it may be, which stands in the middle then (tables.blood). 0: not known.
+@derive(Copy, Eq, Show)
+pub struct Width { text: f32 = 0.0, most: f32 = 0.0 }
+
+/// For a place that has room for nothing but the text.
+pub fn Width.only(text: f32) -> Width { Width { text, most: text } }
+
+/// Every page has the same centred writing column, even beside a wide chat.
+pub fn page_width(room: f32) -> Width {
+    let free = std.num.max(room - 2.0 * look.BETWEEN, 0.0)
+    Width { text: std.num.min(free, WIDE), most: free }
+}
 
 /// A page of the folder `dir` with the caret at its end.
 pub fn State.of(dir: str, move text: str) -> State { State { page: markdown.Page { caret: text.len, anchor: text.len, text }, dir: dir.clone() } }
@@ -149,7 +166,7 @@ pub fn State.on<M>(mut s: State, move msg: Msg, mut cmds: ui.Cmds<M>) -> Option<
         }
         .Bar { hand, to, wide } => { s.hand = hand; if to is .Some(top) { return s.on(.Page { top, wide, stroke: .Scroll }, mut cmds) }; .None }
         .Keys(here) => { s.keys = here; if !here { s.rest() }; .None }
-        .Link { address } => .Some(.Link { address: markdown.leads_to(s.dir, address) })
+        .Link { address } => .Some(.Link { to: addresses.read(s.dir, address) })
         .Tag { name } => .Some(.Tag { name })
         .Secret { name } => .Some(.Secret { name })
         .Box { title, known } => .Some(.Box { title, known })
@@ -158,7 +175,7 @@ pub fn State.on<M>(mut s: State, move msg: Msg, mut cmds: ui.Cmds<M>) -> Option<
         .Give => { s.settle(s.page.first()); s.given() }
         .Tail { number } => .Some(.Tail { number })
         .Board { path, m } => .Some(.Board { path, m: move m })
-        .Large { address } => .Some(.Large { path: markdown.from_folder(s.dir, address) })
+        .Large { address } => .Some(.Large { path: addresses.target(s.dir, address) })
         .Close => .None
         .Foot { asked, at } => .Some(.Foot { asked, at })
         .Place { address, at } => .Some(.Place { address, at })
@@ -184,7 +201,7 @@ priv fn State.given(s: State) -> Option<Out> {
     let all: Vec<str> = []
     let covered = s.page.text[from..to].clone()
     for line in covered.split("\n") {
-        let words = line[markdown.kind_of(line).1..line.len].trim().clone()
+        let words = markdown.words_of(line)
         // Empty lines between the others belong to them.
         if words != "" || all.len() > 0 { all.push(words) }
     }
@@ -221,6 +238,7 @@ fn State.stroke(mut s: State, stroke: Stroke, top: f32) {
         .Enter => s.page.enter()
         .Erase { right, unit } => s.page.erase(right, unit)
         .Tick { line } => s.page.tick(line)
+        .Move { out } => s.page.move_entry(out)
         .Box => s.page.box_lines()
         .Undo => s.page.undo()
         .Redo => s.page.redo()
@@ -247,14 +265,14 @@ priv fn State.settle(mut s: State, at: u64) {
 }
 
 /// Brings the line at `at` into sight, to the top when it was not there. The caret stays.
-pub fn State.look_at(mut s: State, at: u64) { s.follow = false; s.before = .None; s.seek = .Some(at); s.reads = true }
+pub fn State.look_at(mut s: State, at: u64, locate: bool = false) { s.follow = false; s.before = .None; s.seek = .Some(Destination { at, locate }); s.reads = true }
 
 /// The same, and the caret goes there. It stands behind the sign of a heading, where its row begins: the bytes before belong to no row.
-pub fn State.go_to(mut s: State, at: u64) { s.stroke(.Put { caret: at, anchor: at, goal: -1.0 }, s.top); s.look_at(s.page.caret); s.reads = false }
+pub fn State.go_to(mut s: State, at: u64, locate: bool = false) { s.stroke(.Put { caret: at, anchor: at, goal: -1.0 }, s.top); s.look_at(s.page.caret, locate); s.reads = false }
 
 /// The same, and the line comes to the top also when it is in sight: one comes to it from the end of the page.
 /// So no earlier width of its lines says anything about where one is.
-pub fn State.raise(mut s: State, at: u64) { s.top = FAR; s.wide = 0.0; s.go_to(at) }
+pub fn State.raise(mut s: State, at: u64) { s.top = FAR; s.wide = Width {}; s.go_to(at) }
 
 /// The mouse marks words here, or holds the bar.
 pub fn State.holds(s: State) -> bool { s.held is .Some(_) || s.hand.holds() }
@@ -271,7 +289,7 @@ pub fn keys_id(at: ui.Id) -> ui.Id { at.child("rows") }
 
 /// Draws the page into a part of the window with the height `tall`. Its lines are `wide` at most; `hint` stands in an
 /// empty one.
-pub fn draw<M>(mut v: ui.View<M>, key: str, s: State, tall: f32, wrap: |move Msg| -> M, wide: f32 = WIDE, hint: str = "Write here", boxes: Option<Boxes> = .None, album: Album = Album {}) needs { look.Theme } {
+pub fn draw<M>(mut v: ui.View<M>, key: str, s: State, tall: f32, wrap: |move Msg| -> M, wide: Width = Width { text: WIDE, most: WIDE }, hint: str = "Write here", boxes: Option<Boxes> = .None, album: Album = Album {}) needs { look.Theme } {
     let l = s.laid(mut v, tall, wide, album)
     draw_laid(mut v, key, s, l, |move m: Msg| -> M { wrap(move m) }, hint, boxes, album)
 }
@@ -293,13 +311,13 @@ pub fn State.place(w: State, l: Laid) -> u64 {
 }
 
 /// Breaks the page into rows. Prepare pointer positions near the caret, one boundary row on an adjacent day, none on an old page.
-pub fn State.lay<M>(w: State, mut v: ui.View<M>, wide: f32, album: Album, max_rows: u64 = 9, reading: look.Reading = look.Reading {}, visible: Option<u64> = Option<u64>.None, said: Option<std.Map<str, str>> = Option<std.Map<str, str>>.None) -> Sheet {
+pub fn State.lay<M>(w: State, mut v: ui.View<M>, wide: Width, album: Album, max_rows: u64 = 9, reading: look.Reading = look.Reading {}, visible: Option<u64> = Option<u64>.None, said: Option<std.Map<str, str>> = Option<std.Map<str, str>>.None) -> Sheet {
     let first = if w.keys { w.page.first() } else { 1u64 }
     let last = if w.keys { w.page.last() } else { 0u64 }
-    let s = Sheet.of(mut v, w.page.text, wide, false, first, last, album, w.dir, TALL, reading, said)
+    let s = Sheet.of(mut v, w.page.text, wide.text, false, first, last, album, w.dir, TALL, reading, said, markdown.Fence {}, wide.most)
     s.look_for(w)
-    if s.folded() {
-        s = Sheet.of(mut v, w.page.text, wide, false, w.page.first(), w.page.last(), album, w.dir, TALL, reading, said)
+    if s.folded(w.page.text) {
+        s = Sheet.of(mut v, w.page.text, wide.text, false, w.page.first(), w.page.last(), album, w.dir, TALL, reading, said, markdown.Fence {}, wide.most)
         s.look_for(w)
     }
     s.prepare_stops(mut v, w.page.text, w.page.caret, w.page.anchor, max_rows, visible)
@@ -308,7 +326,7 @@ pub fn State.lay<M>(w: State, mut v: ui.View<M>, wide: f32, album: Album, max_ro
 
 /// What a key or the mouse means on a page that was drawn by `show`. `top`: how far it begins above the window, which is `tall`.
 pub fn State.hears(w: State, s: Sheet, top: f32, tall: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
-    match answer(w, s, s.row_of(w.page.caret), top, tall, s.wide, move e) { .Send(.Page { top, stroke, .. }) => .Send(.Page { top, wide: s.wide, stroke }), other => other }
+    match answer(w, s, s.row_of(w.page.caret), top, tall, s.wide, move e) { .Send(.Page { top, stroke, .. }) => .Send(.Page { top, wide: s.width(), stroke }), other => other }
 }
 
 /// The place in the text that is nearest to this point of the page.
@@ -322,7 +340,7 @@ pub fn State.goal_x(w: State, s: Sheet) -> f32 {
 
 /// Lays the page out as it is drawn: with the caret in sight, within the ends of the page. `room` is all that it may take; the row of the search
 /// goes off here and nowhere else, so that `Laid.tall` is the height of the lines.
-pub fn State.laid<M>(w: State, mut v: ui.View<M>, room: f32, wide: f32, album: Album) -> Laid needs { look.Theme } {
+pub fn State.laid<M>(w: State, mut v: ui.View<M>, room: f32, wide: Width, album: Album) -> Laid needs { look.Theme } {
     let tall = std.num.max(room - w.over(), 24.0)
     let reflow = w.previous_reading() is .Some(_) || w.turned(wide)
     let sheet = w.lay(mut v, wide, album, if reflow { 0 } else { 9 }, look.reading())
@@ -339,16 +357,17 @@ priv fn sheet(mut v: ui.View<Msg>, w: State, l: Laid, move around: Around, album
     let at = l.sheet.row_of(w.page.caret)
     let first = l.sheet.row_at(l.top)
     let end = l.sheet.row_at(l.top + l.tall) + 1
-    if !w.field { finder(mut v, w, l.top, l.sheet.here, l.sheet.found.len(), l.sheet.wide, |move m: Msg| -> Msg { move m }) }
+    if !w.field { finder(mut v, w, l.top, l.sheet.here, l.sheet.found.len(), l.sheet.width(), |move m: Msg| -> Msg { move m }) }
     let bar = look.Bar { far: l.top, high: l.sheet.high, over: w.over_end(l.tall), tall: l.tall }
     v.row("rows", ui.Box { h: .Fixed(l.tall) }) { mut v =>
         v.space()
-        v.list("in", ui.Box { w: .Fixed(l.sheet.wide), h: .Fill }, ui.ListAt { first, end, anchor: first, top: l.sheet.rows[first].y - l.top, sticky: .None, count: l.sheet.rows.len() }) { mut v =>
-            for ix in first..end { row(mut v, w, l.sheet, ix, at, l.top, around, album) }
+        v.list("in", ui.Box { w: .Fixed(l.sheet.most), h: .Fill }, ui.ListAt { first, end, anchor: first, top: l.sheet.rows[first].y - l.top, sticky: .None, count: l.sheet.rows.len() }) { mut v =>
+            let c = Cut {}
+            for ix in first..end { let pieces = l.sheet.pieces_after(w.page.text, ix, mut c); row(mut v, w, l.sheet, ix, pieces, l.sheet.links_of(ix, c), at, l.top, around, album) }
         }
         look.edge(mut v, bar, w.hand, .Fill)
     }
-    v.on_input() { move e => if bar.turn(w.hand, e, w.held is .Some(_)) is .Some((hand, to)) { .Send(.Bar { hand, to, wide: l.sheet.wide }) } else { w.hears(l.sheet, l.top, l.tall, move e) } }
+    v.on_input() { move e => if bar.turn(w.hand, e, w.held is .Some(_)) is .Some((hand, to)) { .Send(.Bar { hand, to, wide: l.sheet.width() }) } else { w.hears(l.sheet, l.top, l.tall, move e) } }
     look.writes(mut v)
 }
 
@@ -361,7 +380,7 @@ fn seen(s: Sheet, w: State, at: u64, was: f32, tall: f32) -> f32 {
     let r = s.rows[at]
     let top = was
     if w.seek is .Some(place) {
-        let r = s.rows[s.row_of(place)]
+        let r = s.rows[s.row_of(place.at)]
         if r.y < top || r.y + r.h > top + tall { top = r.y - AIR }
     } else if w.follow {
         if r.y - AIR < top { top = r.y - AIR }
@@ -427,11 +446,13 @@ priv fn pressed(w: State, s: Sheet, at: u64, top: f32, tall: f32, key: ui.KeyIn,
     match key {
         .Enter => return if w.field && !mods.shift { .Send(.Send) } else if w.gives && mods.cmd { .Send(.Give) } else { go(top, .Enter) }
         .Space => if !mods.cmd && !mods.opt { return go(top, .Write { text: " " }) }
+        // In a list it is always for the entry, also when that cannot go further: one Tab too many must not lead to a button.
+        .Tab => return if !w.field && !mods.cmd && !mods.opt && p.on_entry() { go(top, .Move { out: mods.shift }) } else { .Pass }
         // The light goes out first, and only the next one is for the place around the page.
         .Escape => {
             if s.lit != "" { return .Send(.Board { path: s.lit.clone(), m: .Leave }) }
             // The page has the keys and keeps them.
-            if w.find is .Some(_) { return .Send(.Find { at: ui.Id.none(), top, wide: s.wide, seek: .Close }) }
+            if w.find is .Some(_) { return .Send(.Find { at: ui.Id.none(), top, wide: s.width(), seek: .Close }) }
         }
         .Up => return rise(w, s, at, top, here - 1, mods.shift)
         .Down => return rise(w, s, at, top, here + 1, mods.shift)

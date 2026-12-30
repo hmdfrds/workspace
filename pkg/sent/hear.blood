@@ -9,27 +9,29 @@ namespace sent
 /// this is a little less, because a look can also come early: with a click on another place.
 priv const STILL: i64 = 19_000
 
-fn State.is_still(s: State) -> bool { s.quiet != 0 && s.now - s.quiet >= STILL }
+fn State.is_still(s: State) -> bool { s.reader.quiet != 0 && s.now - s.reader.quiet >= STILL }
 
 /// After everything that opencode told, but for single words of an answer that is being written.
 pub fn State.hear(mut s: State, t: talk.State) {
     let ready = t.link == talk.Link.Ready
+    if ready { s.select(t.origin()) }
     if s.ready != ready { s.ready = ready; s.check_list = true }
-    if !s.ready || t.busy || t.active != s.active { s.checking = .None }
-    if !s.ready || t.busy { s.quiet = 0 }
+    if !s.ready || t.busy || t.active != s.reader.active { s.reader.checking = .None }
+    if !s.ready || t.busy { s.reader.quiet = 0 }
     if s.ready {
-        let previous = std.mem.replace(mut s.active, t.active.clone())
-        s.asking = [(if q.via == "" { q.session.clone() } else { q.via.clone() }, q.session.clone()) for q in t.questions]
-        let was = s.gap
-        s.gap = s.is_behind(t)
-        if !s.gap {
-            s.read_chat(t.said)
-            if previous != s.active { s.helpers_changed(previous) }
+        s.reader.usage = t.control.usage.clone()
+        let previous = std.mem.replace(mut s.reader.active, t.active.clone())
+        s.reader.asking = [(if q.via == "" { q.session.clone() } else { q.via.clone() }, q.session.clone()) for q in t.questions]
+        let was = s.reader.gap
+        s.reader.gap = s.is_behind(t)
+        if !s.reader.gap {
+            s.read_chat(t.said, t.examples)
+            if previous != s.reader.active { s.helpers_changed(previous) }
         }
         // The active list also contains unrelated conversations. Only this chat's helpers can wake its lead.
-        s.busy = t.busy || t.helpers.len() > 0 || s.lines.any(|l| s.at_work(l))
+        s.reader.busy = t.busy || t.helpers.len() > 0 || s.here.lines.any(|l| s.at_work(l))
         // Otherwise the next start would ask for the same messages again.
-        if was && !s.gap { s.changed = true }
+        if was && !s.reader.gap { s.changed = true }
     }
     s.source_of_edits(t)
     s.hear_sessions(t)
@@ -39,11 +41,13 @@ pub fn State.hear(mut s: State, t: talk.State) {
 /// Something was said between what was read last and the first message here. Only a line that is not done yet can miss it.
 priv fn State.is_behind(s: State, t: talk.State) -> bool {
     // With no lines file, even an old page can hold the highest number. A recent reply can have a lower one.
-    if s.next == 1 && s.lines.len() == 0 && s.file.trim() == "" { return t.mark != "" }
+    if s.next == 1 && s.here.lines.len() == 0 && s.file.trim() == "" { return t.mark != "" }
     if t.mark == "" { return false }
     // A line was sent but no finished message has been saved as a starting point yet.
-    if s.seen == "" { return s.lines.any(|l| !l.away && l.answer == "" && l.messages.len() > 0 && !t.said.any(|x| x.id == l.messages[l.messages.len() - 1])) }
-    s.lines.any(|l| !l.away && l.word != Word.Landed) && !t.said.any(|x| x.id == s.seen)
+    if s.here.seen == "" { return s.here.lines.any(|l| !l.away && l.answer == "" && l.messages.len() > 0 && !t.said.any(|x| !x.echo && x.id == l.messages[l.messages.len() - 1])) }
+    if !s.here.lines.any(|l| !l.away && l.word != Word.Landed) { return false }
+    // The saved step can be here and its opening fence on the previous page.
+    !t.said.any(|x| x.id == s.here.seen) || (t.examples.numbered && t.examples.before(s.here.seen).partial)
 }
 
 /// Every 20 seconds.
@@ -52,35 +56,35 @@ pub fn State.look(mut s: State, t: talk.State, now: i64, zone: i64 = 0) {
     s.zone = zone
     // Nobody tells when the mouse leaves the window from the menu. A mouse that did not move for so long aims at nothing.
     if s.over { if s.rests == 0 { s.rests = now } else if now - s.rests >= STILL { s.over = false } }
-    if t.link == talk.Link.Ready && !t.busy && s.quiet == 0 { s.quiet = now }
+    if t.link == talk.Link.Ready && !t.busy && s.reader.quiet == 0 { s.reader.quiet = now }
     // What could not be read is tried again.
-    s.unread = []
+    s.reader.unread = []
     s.hear(t)
     s.check_running(t)
     s.ask_git()
     s.ask_matching()
 }
 
-priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
-    s.find_missed(said)
+priv fn State.read_chat(mut s: State, said: Vec<talk.Said>, examples: talk.Examples) {
     // A line begins with its first message. When the file with the lines was lost, its number can have belonged to another one before.
     let firsts = std.Map.new<str, u64>()
-    for l in s.lines { if l.messages.len() > 0 { firsts.insert(l.messages[0].clone(), l.number) } }
+    for l in s.here.lines { if l.messages.len() > 0 { firsts.insert(l.messages[0].clone(), l.number) } }
     let later: Vec<u64> = []
-    for x in said { if firsts.lookup(x.id) is .Some(n) { later.push(n) } }
+    for x in said { if !x.echo && firsts.lookup(x.id) is .Some(n) { later.push(n) } }
     // The last answer with the number of a line. One before its last message says nothing any more.
     let answers = std.Map.new<u64, u64>()
     let mine: Option<u64> = .None
     // What the AI still has to do for the person; 0 is a message for no line. A line whose messages are not among these is still open too.
-    let open = [l.number for l in s.lines if l.answer == "" && l.messages.len() > 0 && !said.any(|x| l.messages.contains(x.id))]
+    let open = [l.number for l in s.here.lines if l.answer == "" && l.messages.len() > 0 && !said.any(|x| !x.echo && l.messages.contains(x.id))]
     // The latest report can leave a test running even though the helper itself has stopped.
     let running = std.Map.new<str, i64>()
     for x in said { if x.who is .Helper { id, at, left, .. } { running.insert(id.clone(), if left { at } else { 0 }) } }
-    s.loose = false
-    s.loose_left = []
+    s.reader.loose = false
+    s.reader.loose_left = []
     let loose_after = false
     for at in 0..said.len() {
         let x = said[at]
+        if x.echo { continue }
         if firsts.lookup(x.id) is .Some(n) { later.retain(|l| l != n) }
         match x.who {
             .Me => {
@@ -88,7 +92,7 @@ priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
                 loose_after = false
                 let n = talk.line_of(x.words()).1
                 if n >= s.next { s.next = n + 1; s.changed = true }
-                if n != 0 && !later.contains(n) { s.asked(n, x.id); let _ = answers.remove(n) }
+                if n != 0 && !later.contains(n) { s.told(n, x.id, said); let _ = answers.remove(n) }
                 if !open.contains(n) { open.push(n) }
             }
             .Ai => {
@@ -99,16 +103,17 @@ priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
                     s.ordered(o, numbers, later)
                     if numbers.len() == 0 {
                         let when = running.lookup(o.helper) ?? 0
-                        let left = when > o.at && when > (s.stopped.lookup(o.helper) ?? 0)
-                        if left { s.loose_left.push((o.helper.clone(), when)) }
-                        if left || s.active.contains(o.helper) { s.loose = true; loose_after = true }
+                        let left = when > o.at && when > (s.reader.stopped.lookup(o.helper) ?? 0)
+                        if left { s.reader.loose_left.push((o.helper.clone(), when)) }
+                        if left || s.reader.active.contains(o.helper) { s.reader.loose = true; loose_after = true }
                     }
                 }
+                let start = examples.before(x.id)
                 // One that was cut off names a line, but the AI is not through with it.
-                if !x.open && x.trouble == "" { for n in x.numbers() { answers.insert(n, at); open.retain(|o| o != n) } }
+                if !x.open && !x.cut && x.trouble == "" { for n in x.numbers(start) { answers.insert(n, at); open.retain(|o| o != n) } }
                 // Only words end the turn. What was asked for no line is through then, and so is a line whose answer came without its number.
-                if !x.open && x.words() != "" && !x.bits.any(|b| b is .Step { .. }) { open.retain(|o| o != 0) }
-                for l in s.lines { if l.answer == x.id { open.retain(|o| o != l.number) } }
+                if x.can_finish(start) { open.retain(|o| o != 0) }
+                for l in s.here.lines { if l.answer == x.id { open.retain(|o| o != l.number) } }
             }
             .Helper { id, at: when, left, .. } => s.reported(id, when, left)
             .Note => {}
@@ -118,14 +123,17 @@ priv fn State.read_chat(mut s: State, said: Vec<talk.Said>) {
         let ix = s.at(n) ?? continue
         let at = answers.lookup(n) ?? continue
         let x = said[at]
-        if s.lines[ix].answer == x.id || s.lines[ix].before == x.id { continue }
-        let request = x.request(n)
-        if request is .Some(_) && !s.lines[ix].current(said, at) { continue }
+        if s.here.lines[ix].answer == x.id || s.here.lines[ix].before == x.id { continue }
+        let request = x.request(n, examples.before(x.id))
+        if request is .Some(_) && !s.here.lines[ix].current(said, at) { continue }
         s.answered(ix, x.id, request)
     }
-    if !loose_after && s.is_still() && mine is .Some(at) { s.answered_last(said, at) }
+    if !loose_after && s.is_still() && mine is .Some(at) { s.answered_last(said, at, examples) }
     let last = finished(said)
-    if last != "" { s.seen = last }
+    if last != "" && last != s.here.seen {
+        s.here.seen = last
+        if s.here.has_work() { s.changed = true }
+    }
 }
 
 /// The last message that opencode has for good, by its id: nothing that the program put there itself, for opencode would not know it. What the person says stands in the chat before it has arrived.
@@ -137,83 +145,101 @@ priv fn finished(said: Vec<talk.Said>) -> str {
     ""
 }
 
-/// The person said something for a line. A message that nobody here knows yet opens the line again: it came from the terminal, or is a reply.
-fn State.asked(mut s: State, number: u64, id: str) {
+/// Only a delivered message can advance the line. An envelope, a later
+/// event and all the pages of history can tell us about the same ID.
+fn State.told(mut s: State, number: u64, id: str, said: Vec<talk.Said> = []) {
     let ix = s.at(number) ?? return
-    if s.lines[ix].messages.contains(id) { return }
-    s.lines[ix].messages.push(id.clone())
-    s.lines[ix].answer = ""
-    s.lines[ix].request = .None
-    // Until the send succeeds only this copy of the clock advances.
-    if s.now > s.lines[ix].last.at { s.lines[ix].last = Activity { at: s.now, zone: s.zone } }
-    s.lines[ix].opened = false
-    // At once: until the AI begins with it, nothing else would say so.
-    if s.lines[ix].word != Word.Working { s.lines[ix].word = .Working; s.lines[ix].since = s.now }
-    s.quiet = 0
+    if id == "" || s.here.lines[ix].messages.contains(id) { return }
+    let first = s.here.lines[ix].messages.len() == 0
+    // A page of history can arrive after a newer reply, or an answer can
+    // beat the receipt. Only the host's order can settle either case.
+    let answered = false
+    if !first && said.find_index(|x| x.id == id && !x.echo) is .Some(at) {
+        for x in said[at + 1..said.len()] {
+            if x.echo { continue }
+            if x.who == talk.Who.Ai && x.id == s.here.lines[ix].answer { answered = true }
+            if x.who == talk.Who.Me && s.here.lines[ix].messages.find_index(|m| m == x.id) is .Some(slot) {
+                if slot == 0 { return }
+                s.here.lines[ix].messages.insert(slot, id.clone()) ?? return
+                s.changed = true
+                return
+            }
+        }
+    }
+    s.here.lines[ix].messages.push(id.clone())
+    s.worked(ix, s.now)
     s.changed = true
+    if first || answered { return }
+    // The receipt can arrive before the new message is visible in history.
+    if s.here.lines[ix].answer != "" { s.here.lines[ix].before = s.here.lines[ix].answer.clone() }
+    s.here.lines[ix].answer = ""
+    s.here.lines[ix].request = .None
+    s.here.lines[ix].opened = false
+    // At once: until the AI begins with it, nothing else would say so.
+    if s.here.lines[ix].word != Word.Working { s.here.lines[ix].word = .Working; s.here.lines[ix].since = s.now }
+    s.reader.quiet = 0
 }
 
 /// An order belongs to the lines with these `numbers`: those that its label names. The next order to the same helper, for whatever line, ends the one before; but a helper
 /// that has not reported yet takes the new one into the work it is at (`core/src/tool/plugin/subagent.ts:203`, opencode 2.6.4), so both go on.
 priv fn State.ordered(mut s: State, o: talk.Order, numbers: Vec<u64>, later: Vec<u64>) {
-    for ix in 0..s.lines.len() {
-        for g in 0..s.lines[ix].orders.len() {
-            let given = s.lines[ix].orders[g].clone()
-            if given.helper == o.helper && given.id != o.id && given.rest != 0 && given.rest < o.at && (given.to == 0 || o.at < given.to) { s.lines[ix].orders[g].to = o.at; s.changed = true }
+    for ix in 0..s.here.lines.len() {
+        for g in 0..s.here.lines[ix].orders.len() {
+            let given = s.here.lines[ix].orders[g].clone()
+            if given.helper == o.helper && given.id != o.id && given.rest != 0 && given.rest < o.at && (given.to == 0 || o.at < given.to) { s.here.lines[ix].orders[g].to = o.at; s.changed = true }
         }
-        let number = s.lines[ix].number
-        if !numbers.contains(number) || later.contains(number) || s.lines[ix].orders.any(|g| g.id == o.id) { continue }
+        let number = s.here.lines[ix].number
+        if !numbers.contains(number) || later.contains(number) || s.here.lines[ix].orders.any(|g| g.id == o.id) { continue }
         // The AI can give the next order while still writing. Its message is not in `seen` yet.
-        if s.checking is .Some(p) && p.helper == o.helper { s.checking = .None }
+        if s.reader.checking is .Some(p) && p.helper == o.helper { s.reader.checking = .None }
         s.resumed(ix)
         s.worked(ix, if o.at == 0 { s.now } else { o.at })
-        s.lines[ix].orders.push(Given { id: o.id.clone(), helper: o.helper.clone(), from: o.at })
+        s.here.lines[ix].orders.push(Given { id: o.id.clone(), helper: o.helper.clone(), from: o.at })
         s.changed = true
     }
 }
 
 /// A helper reported: it is through with everything it had got until then. What it left running is known by a later report without `left`.
 priv fn State.reported(mut s: State, helper: str, at: i64, left: bool) {
-    for ix in 0..s.lines.len() {
-        for g in 0..s.lines[ix].orders.len() {
-            let given = s.lines[ix].orders[g].clone()
+    for ix in 0..s.here.lines.len() {
+        for g in 0..s.here.lines[ix].orders.len() {
+            let given = s.here.lines[ix].orders[g].clone()
             if given.helper != helper || given.from >= at || given.rest != 0 && (!given.left || given.rest >= at) { continue }
             // If it left work running, remember when that work ended. Its next order can have come in between.
             s.worked(ix, at)
-            s.lines[ix].orders[g].rest = at
-            s.lines[ix].orders[g].left = left
+            s.here.lines[ix].orders[g].rest = at
+            s.here.lines[ix].orders[g].left = left
             // The lead can answer just before the report. Only now is the whole edit interval known.
-            if !left && s.lines[ix].answer != "" && s.lines[ix].counted().len() == 0 { s.look_again(ix) }
+            if !left && s.here.lines[ix].answer != "" && s.here.lines[ix].counted().len() == 0 { s.look_again(ix) }
             s.changed = true
         }
     }
 }
 
 priv fn State.answered(mut s: State, ix: u64, id: str, request: Option<talk.Request> = .None) {
-    if s.lines[ix].answer == id || s.lines[ix].request is .Some(_) { return }
-    // An answer that came later is not given up for the one before it.
-    let number = s.lines[ix].number
-    s.replied.retain(|r| r.number != number)
-    s.lines[ix].answer = id.clone()
-    s.lines[ix].request = request.clone()
-    s.lines[ix].opened = false
+    if s.here.lines[ix].answer == id || s.here.lines[ix].request is .Some(_) { return }
+    s.here.lines[ix].answer = id.clone()
+    s.here.lines[ix].request = request.clone()
+    s.here.lines[ix].opened = false
     s.changed = true
 }
 
 /// Without a number an answer counts only for the last message of the person, and only when the AI is through: it is quiet, nobody and nothing is at
 /// work for this message, and it did not stop with an error or by "Stop".
-priv fn State.answered_last(mut s: State, said: Vec<talk.Said>, mine: u64) {
+priv fn State.answered_last(mut s: State, said: Vec<talk.Said>, mine: u64, examples: talk.Examples) {
     let number = talk.line_of(said[mine].words()).1
     let ix = s.at(number) ?? return
-    if s.lines[ix].answer != "" || s.at_work(s.lines[ix]) || s.lines[ix].goes_on() { return }
+    if s.here.lines[ix].answer != "" || s.at_work(s.here.lines[ix]) || s.here.lines[ix].goes_on() { return }
     for back in 1..said.len() - mine {
         let x = said[said.len() - back]
-        if x.id != "" && x.id == s.lines[ix].before { return }
+        if x.id != "" && x.id == s.here.lines[ix].before { return }
         // The program's own card, a report that the AI did not take up, or a remark such as "The older part of the chat was summarised".
         if x.changed is .Some(_) || x.who is .Helper { .. } || x.who == talk.Who.Note && !x.cut { continue }
         if x.who != talk.Who.Ai || x.open || x.trouble != "" { return }
-        if x.words() == "" || x.numbers().any(|n| n != number && s.at(n) is .Some(_)) { continue }
-        if x.request(number) is .Some(_) { return }
+        let start = examples.before(x.id)
+        if !x.can_finish(start) { return }
+        if x.numbers(start).any(|n| n != number && s.at(n) is .Some(_)) { continue }
+        if x.request(number, start) is .Some(_) { return }
         s.answered(ix, x.id)
         return
     }

@@ -1,9 +1,11 @@
 /// The tool with which the leading AI asks the open window, shows something in it and changes a task (issue #528, step 3; docs/design/architecture.md, "The door"). It is one
 /// file that opencode loads from the folder of the workspace, `.opencode/plugins/` (opencode v2.6.4, packages/core/src/plugin/source-directory.ts:7), beside the rules of the lead.
 ///
-///     lead ──workspace {what, address}──▶ this file, inside of opencode ──▶ ws.exe ──▶ the door of the open window ──▶ the answer, word for word
+///     lead ──workspace {what, …}──▶ this file, inside of opencode ──▶ ws.exe ──▶ the door of the open window ──▶ the answer, word for word
 ///
-/// - No shell: ws.exe gets its words one by one, so no sign in an address does anything.
+/// - The command table supplies every name, argument and description. The answer is data, even on refusal.
+/// - One array on standard input, no shell and no user text on the process command line.
+/// - The shipped rules reserve task files for the owner, also when the person kept an older lead.md.
 /// - Only `lead` is answered. The agents that opencode brings along do not even see the tool: a denied one is not offered (packages/core/src/tool.ts:635), and
 ///   theirs are there before a plugin is set up (packages/core/src/plugin/supervisor.ts:95). An agent that the person made sees it and is refused.
 /// - It is code, so nothing is joined with what somebody changed in it (`opencode.Paper.code`): half of two versions would not run.
@@ -16,56 +18,133 @@ priv const TOOL: str = ".opencode/plugins/workspace.js"
 fn lead_tool(ws: str, folder: str) -> Vec<opencode.Paper> {
     if ws == "" { return [] }
     // As JSON, which is how JavaScript writes a text too.
-    let text = TOOL_JS.replace("@WINDOWS@", std.json.encode(ws)).replace("@LINUX@", std.json.encode(wsl.drive(ws))).replace("@FOLDER@", std.json.encode(folder))
+    let text = TOOL_JS.replace("@PROTOCOL@", std.json.encode(door.PROTOCOL)).replace("@CALLS@", std.json.encode(tool_calls()))
+        .replace("@WINDOWS@", std.json.encode(ws)).replace("@LINUX@", std.json.encode(wsl.drive(ws))).replace("@FOLDER@", std.json.encode(folder))
     [opencode.Paper { path: TOOL, text, code: true }]
 }
 
-/// All that opencode reads by itself in this folder.
-fn State.texts(s: State) -> Vec<opencode.Paper> {
-    let all = papers(s.command)
+/// All that opencode reads by itself in this folder. Not `connected`: only what is for every AI.
+fn State.texts(s: State, connected: bool) -> Vec<opencode.Paper> {
+    if !connected { return [about_folder(s.command, s.ws)] }
+    let all = papers(s.command, s.ws)
     for p in lead_tool(s.ws, s.folder) { all.push(p.clone()) }
     all
 }
 
 priv const TOOL_JS: str = "// Written by the program Workspace at each start: what is changed here is gone then.
 import { execFile } from 'node:child_process'
+import { win32 } from 'node:path'
 
 const PROGRAM = process.platform === 'win32' ? @WINDOWS@ : @LINUX@
 const FOLDER = @FOLDER@
-const WORDS = {
-  tasks: ['tasks'], due: ['tasks', 'due'], about: ['about'], show: ['show'],
-  tick: ['tasks', 'tick'], untick: ['tasks', 'untick'], delete: ['tasks', 'delete'], undo: ['tasks', 'undo'],
-}
-const ALONE = ['tasks', 'due']
+const PROTOCOL = @PROTOCOL@
+const CALLS = @CALLS@
+const inputs = Object.fromEntries(CALLS.flatMap(c => c.fields.map(f => [f.name, {type:'string', description:f.help}])))
+const unknown = { status: 'Unknown', text: 'No confirmed result. Check the current state and ask the person before repeating a change.' }
 
-const say = (words, signal) => new Promise((done) => {
+// OpenCode can shorten a result after execute, keeping both ends. Only the outbound copy of
+// a broken Workspace result changes. Never edit the stored conversation or another tool.
+const statuses = new Set(CALLS.flatMap(command => command.results.flat()))
+const version = value => typeof value === 'string' && /^v[A-Za-z0-9_-]{16}$/.test(value)
+const intact = text => {
+  try {
+    const result = JSON.parse(text)
+    return typeof result?.text === 'string' && statuses.has(result.status) &&
+      (result.version === undefined || (result.status === 'Read' && version(result.version)))
+  } catch { return false }
+}
+const checkDelivery = event => {
+  if (event.agent !== 'lead') return
+  for (const [index, message] of event.messages.entries()) {
+    if (message.role !== 'tool') continue
+    let copy
+    for (const [i, part] of message.content.entries()) {
+      if (part.type !== 'tool-result' || part.name !== 'workspace' || part.result.type !== 'text' || part.running) continue
+      if (intact(part.result.value)) continue
+      copy ??= message.content.slice()
+      copy[i] = { ...part, result: { type: 'text', value: JSON.stringify(unknown) } }
+    }
+    if (copy) event.messages[index] = { ...message, content: copy }
+  }
+}
+
+const say = (command, words, signal) => new Promise((done) => {
   // From inside of a Linux in Windows a variable gets through only when WSLENV names it.
   const env = { ...process.env, WORKSPACE_FOLDER: FOLDER, WSLENV: [process.env.WSLENV, 'WORKSPACE_FOLDER'].filter(Boolean).join(':') }
   // ws.exe waits for 30 s itself.
-  execFile(PROGRAM, words, { env, signal, timeout: 40000, windowsHide: true, maxBuffer: 1 << 20 }, (error, out, err) => {
-    if (error && ['ENOENT', 'EACCES'].includes(error.code)) return done('ws.exe does not start, so nothing was said to the window.')
-    if (error && typeof error.code !== 'number') return done('ws.exe did not end by itself. Nobody knows whether it was done: look before you say it again.')
-    // 1: refused. What 2 and 3 mean stands in the words themselves (pkg/ws/ws.blood).
-    done((error?.code === 1 ? 'No. ' : '') + (out + err).trim())
+  const child = execFile(PROGRAM, ['--tool', PROTOCOL, '--stdin'], { env, signal, timeout: 40000, windowsHide: true, maxBuffer: 1 << 20 }, (error, out, err) => {
+    if (error && ['ENOENT', 'EACCES'].includes(error.code)) return done({ status: 'Unavailable', text: 'ws.exe did not start. Nothing was sent.' })
+    if (error && typeof error.code !== 'number') return done(unknown)
+    try {
+      const { protocol, result } = JSON.parse(out)
+      if (protocol !== PROTOCOL || typeof result.text !== 'string' || err.trim()) return done(unknown)
+      const needsVersion = command.versioned && result.status === 'Read'
+      if (needsVersion ? !version(result.version) : result.version !== undefined) return done(unknown)
+      const code = error?.code ?? 0
+      return done(command.results[code]?.includes(result.status) ? result : unknown)
+    } catch { return done(unknown) }
   })
+  // A closed input says nothing about delivery. The exit and envelope above decide.
+  if (child.stdin) {
+    child.stdin.on('error', () => {})
+    child.stdin.end(JSON.stringify(words))
+  }
 })
+
+// The window runs in Windows. Whoever works inside of a Linux gets the paths of a report as they are there.
+// What inspect reads of a task has to stay byte for byte, for edit asks for its exact words.
+const inside = (command, result) => {
+  const linux = process.env.WSL_DISTRO_NAME
+  if (!linux || command.versioned) return result
+  return { ...result, text: result.text.replaceAll('//wsl.localhost/' + linux + '/', '/') }
+}
+
+const valid = (shape, value) => {
+  if (typeof value !== 'string' || value.includes('\\0')) return false
+  switch (shape) {
+    case 'Version': return version(value)
+    case 'Name': return !!value.trim() && !/[\\r\\n]/.test(value)
+    case 'Line': return !!value.trim() && !/[\\r\\n]/.test(value) && !value.includes('||')
+    case 'Passage': return value.length > 0
+    case 'Text': return true
+    default: return false
+  }
+}
+
+// Configuration adds the person's agents after agent transforms. Check each file when
+// OpenCode evaluates the actual edit, including every destination of a patch.
+// FileAccess gives location-relative names inside the folder. Workspace runs on Windows.
+const protectPages = event => {
+  if (event.action !== 'edit') return
+  for (const target of event.resources) {
+    const local = win32.relative(FOLDER, win32.resolve(FOLDER, target))
+    const area = local.split(win32.sep, 1)[0].toLowerCase()
+    if (area !== 'tasks' && area !== 'today') continue
+    event.effect = 'deny'
+    event.message = area === 'tasks' ? 'Only the workspace tool can change a task.' : 'Today belongs to the person.'
+    return
+  }
+}
 
 export default {
   id: 'workspace',
   async setup(context) {
+    await context.session.hook('context', checkDelivery)
+    await context.session.hook('compaction', checkDelivery)
+    await context.permission.hook('evaluate', protectPages)
     await context.agent.transform((agents) => {
       for (const { id } of agents.list()) {
-        if (id !== 'lead') agents.update(id, (agent) => { agent.permissions.push({ action: 'workspace', resource: '*', effect: 'deny' }) })
+        if (id !== 'lead') agents.update(id, agent => { agent.permissions.push({ action: 'workspace', resource: '*', effect: 'deny' }) })
       }
     })
     await context.tool.transform((tools) => tools.add({
       name: 'workspace',
-      description: 'The window that the person has open. tasks and due list the open tasks. about says what is known of a place in the code: who asks it, whom it asks, who works there. show puts a page or a change on their screen, with a way back: only when they ask to see it. tick, untick, delete and undo change one task: only when they ask for it. All but tasks and due need an address.',
+      description: 'The open Workspace window. Change a task only when asked. ' + CALLS.map(c => c.name + (c.fields.length ? ' (' + c.fields.map(f => f.name).join(', ') + ')' : '') + ' — ' + c.help).join('. '),
       input: {
         type: 'object',
         properties: {
-          what: { type: 'string', enum: Object.keys(WORDS) },
-          address: { type: 'string', description: 'As in a link: Tasks/20261224-163012.md, Wiki/login.md#Decided, Changes/PROJECT/COMMIT, Map/PROJECT/FOLDER/FILE' },
+          what: { type: 'string', enum: CALLS.map(c => c.name) },
+          ...inputs,
         },
         required: ['what'],
         additionalProperties: false,
@@ -73,10 +152,16 @@ export default {
       options: { codemode: false },
       execute: async (input, call) => {
         if (call.agent !== 'lead') throw new Error('Only the leading AI has this. Tell it what you need.')
-        if (!Object.hasOwn(WORDS, input.what)) throw new Error('There is no such word.')
-        const alone = ALONE.includes(input.what)
-        if (!alone && !input.address) throw new Error('This needs an address.')
-        return { content: await say(alone ? WORDS[input.what] : [...WORDS[input.what], input.address], call.signal) }
+        const command = CALLS.find(c => c.name === input?.what)
+        if (!command) throw new Error('There is no such word.')
+        if (Object.keys(input).some(k => k !== 'what' && !command.fields.some(f => f.name === k))) throw new Error('Unexpected argument for ' + command.name + '.')
+        const words = [...command.words]
+        for (const field of command.fields) {
+          const value = input[field.name]
+          if (!valid(field.shape, value)) throw new Error('Give a valid ' + field.name + '. ' + field.help)
+          words.push(value)
+        }
+        return { content: JSON.stringify(inside(command, await say(command, words, call.signal))) }
       },
     }))
   },

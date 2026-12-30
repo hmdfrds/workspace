@@ -31,8 +31,8 @@ test "what a worker hears reaches the program as a message of its own" {
         let why = ""
         scope {
             // No route: like a server that is gone.
-            let worker = fork { do_job(asked(.Stop), Outside {}, |move t: talk.Told| { let _ = sink.try_send(.Chat(move t)) }) }
-            why = try { match told.recv()? { .Chat(.Failed { what: .Stop, why }) => why.clone(), _ => "another message" } } catch { _ => "closed" }
+            let worker = fork { do_job(asked(.Seen { session: "ses_1", idle: 4 }), Outside {}, |move t: talk.Told| { let _ = sink.try_send(.Chat(move t)) }) }
+            why = try { match told.recv()? { .Chat(.Failed { what: .Seen { .. }, why }) => why.clone(), _ => "another message" } } catch { _ => "closed" }
             std.tasks.Task.join_ok(move worker)
         }
         std.sync.Sink.release(move sink)
@@ -41,25 +41,30 @@ test "what a worker hears reaches the program as a message of its own" {
     }
 }
 
-test "Stop lets the AI go on with what the person wrote meanwhile, and only then (issue #423)" {
-    let mine = r#"{"id":"msg_9","sessionID":"ses_1","type":"user","payload":{"text":"no, use staging"},"delivery":"steer","time":{"created":5}}"#
-    let report = r#"{"id":"msg_8","sessionID":"ses_1","type":"synthetic","payload":{"text":"done"},"delivery":"steer","time":{"created":4}}"#
-    for (code, list, address) in [(200u16, "${report},${mine}", "interrupt?resume=true"), (200, report.clone(), "interrupt"), (200, "", "interrupt"), (500, "", "interrupt")] {
+test "Only a steering message from this chat can continue after Stop (#423, #123)" {
+    let mine = r#"{"id":"msg_9","sessionID":"ses_1","type":"user","payload":{"text":"no, use staging"},"delivery":"steer"}"#
+    let report = r#"{"id":"msg_8","sessionID":"ses_1","type":"synthetic","payload":{"text":"done"},"delivery":"steer"}"#
+    for (list, state) in [("${report},${mine}", talk.Run.Waiting), (report.clone(), .Open), ("", .Open), (mine.replace("steer", "queue"), .Queued)] {
         provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", code, "{\"data\":[${list}]}")
-            let all: Vec<talk.Told> = []
-            do_job(asked(.Stop), Outside {}, |move t: talk.Told| { all.push(move t) })
-            let went = http.ClientStubCtrl.requests()
-            assert went.len() == 2
-            assert went[1].url.ends_with("/api/session/ses_1/${address}")
+            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, "{\"data\":[${list}]}")
+            let incoming = inbox(here(), "ses_1")?
+            assert after_stop(incoming) == state
+            if state == talk.Run.Waiting { assert incoming.people.len() == 1 && incoming.people[0].words() == "no, use staging" }
+        }
+    }
+    for (code, body) in [(500u16, "{}"), (200, "bad"), (200, "{}"), (200, "{\"data\":[${mine.replace("ses_1", "ses_2")}]}" )] {
+        provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", code, body)
+            assert try { let _ = inbox(here(), "ses_1")?; false } catch { NoAnswer { .. } => true }
         }
     }
 }
 
-test "the pictures of a message are named as the system of opencode knows them" {
+test "the same picture goes to either host without a path" {
     assert prompt_of("m", "a \"b\"", [], "") == "{\"id\":\"m\",\"text\":\"a \\\"b\\\"\"}"
-    for (path, linux, address) in [("C:/my notes/Pictures/a#1.png", "", "file:///C%3A/my%20notes/Pictures/a%231.png"), ("C:/w/a.png", "Ubuntu", "file:///mnt/c/w/a.png"), ("//wsl.localhost/Ubuntu/home/a.png", "Ubuntu", "file:///home/a.png"), ("//server/w/a.png", "", "file://server/w/a.png")] {
-        std.test.assert_eq_str(path, prompt_of("m", "", [path.clone()], linux), "{\"id\":\"m\",\"text\":\"\",\"files\":[{\"uri\":\"${address}\"}]}")
+    let files: Vec<talk.Picture> = [talk.Picture { name: "a#1.png", uri: "data:image/png;base64,YQ==" }]
+    for linux in ["", "Ubuntu"] {
+        std.test.assert_eq_str(linux, prompt_of("m", "", files, linux), "{\"id\":\"m\",\"text\":\"\",\"files\":[{\"name\":\"a#1.png\",\"uri\":\"data:image/png;base64,YQ==\"}]}")
     }
 }
 
@@ -107,10 +112,10 @@ test "older messages come with the oldest first and the mark of the page before,
         http.ClientStubCtrl.on_get("/api/session/ses_1/message", 200, r#"{"data":[{"id":"msg_2","type":"user","text":"two"},{"id":"msg_1","type":"user","text":"one"}],"cursor":{"next":"m1"}}"#)
         http.ClientStubCtrl.on_post("/api/session/ses_2/permission/per_1/reply", 200, "{}")
         let all: Vec<talk.Told> = []
-        do_job(asked(.Older { mark: "m2" }), Outside {}, |move t: talk.Told| { all.push(move t) })
+        do_job(asked(.Older { mark: "m2", connection: 17 }), Outside {}, |move t: talk.Told| { all.push(move t) })
         do_job(asked(.Reply { session: "ses_2", question: "per_1", yes: true }), Outside {}, |move t: talk.Told| { all.push(move t) })
         assert all.len() == 1
-        match all[0] { .Before { said, mark } => assert mark == "m1" && said.len() == 2 && said[0].id == "msg_1", _ => assert false }
+        match all[0] { .Before { said, mark, connection, source } => assert connection == 17 && source.chat == "ses_1" && source.linux == "" && mark == "m1" && said.len() == 2 && said[0].id == "msg_1", _ => assert false }
         let requests = http.ClientStubCtrl.requests()
         assert requests[0].url.ends_with("?limit=100&cursor=m2")
         assert requests[1].body == http.ClientBody.Json { data: "{\"decision\":\"once\"}" }
@@ -124,14 +129,14 @@ test "the commands of a helper that make commits are found with their time and t
         let own = step("git commit -qm x", 210, "").replace("\"input\":{", "\"input\":{\"workdir\":\"/work/ui\",")
         http.ClientStubCtrl.on_get("/api/session/ses_2/message", 200, "{\"data\":[${answer_with(200, "${step("git commit -qm early", 90, "")},${own},${step("git log", 220, "")},${step("git commit -qm y", 230, "")},${step("git commit -qm late", 400, "")}")}]}")
         let all: Vec<talk.Told> = []
-        do_job(asked(.Commits { number: 47, spans: [talk.Span { helper: "ses_2", from: 100, to: 300 }] }), Outside {}, |move t: talk.Told| { all.push(move t) })
+        do_job(asked(.Commits { turn: 19, number: 47, spans: [talk.Span { helper: "ses_2", from: 100, to: 300 }] }), Outside {}, |move t: talk.Told| { all.push(move t) })
         match all[0] {
-            .Commits { number, all: .Some(found) } => { assert number == 47; std.test.assert_eq_str("found", std.text.join(["${c.helper} ${c.text} ${c.folder} ${c.from}" for c in found if c.commits], ", "), "ses_2 git commit -qm x /work/ui 210, ses_2 git commit -qm y /work/shop 230") }
+            .Commits { turn: 19, number, all: .Some(found) } => { assert number == 47; std.test.assert_eq_str("found", std.text.join(["${c.helper} ${c.text} ${c.folder} ${c.from}" for c in found if c.commits], ", "), "ses_2 git commit -qm x /work/ui 210, ses_2 git commit -qm y /work/shop 230") }
             _ => assert false
         }
         // It cannot be asked: that is told too, so that it is tried again.
-        do_job(asked(.Commits { number: 48, spans: [talk.Span { helper: "ses_8", from: 100 }] }), Outside {}, |move t: talk.Told| { all.push(move t) })
-        assert all[1] is .Commits { number: 48, all: .None }
+        do_job(asked(.Commits { turn: 19, number: 48, spans: [talk.Span { helper: "ses_8", from: 100 }] }), Outside {}, |move t: talk.Told| { all.push(move t) })
+        assert all[1] is .Commits { turn: 19, number: 48, all: .None }
     }
 }
 
@@ -145,7 +150,7 @@ test "with a commit comes what the helper wrote and tested, and without one noth
         http.ClientStubCtrl.on_get("/api/session/ses_2/message", 200, "{\"data\":[${answer_with(200, "${wrote},${checked},${step("git commit -qm x", 220, "")}")}]}")
         http.ClientStubCtrl.on_get("/api/session/ses_3/message", 200, "{\"data\":[${answer_with(200, "${wrote},${checked}")}]}")
         let all: Vec<talk.Told> = []
-        for id in ["ses_2", "ses_3"] { do_job(asked(.Commits { number: 47, spans: [talk.Span { helper: id.clone(), from: 100 }] }), Outside {}, |move t: talk.Told| { all.push(move t) }) }
+        for id in ["ses_2", "ses_3"] { do_job(asked(.Commits { turn: 19, number: 47, spans: [talk.Span { helper: id.clone(), from: 100 }] }), Outside {}, |move t: talk.Told| { all.push(move t) }) }
         match all[0] {
             .Commits { all: .Some(found), .. } => {
                 let said = ["${r.path}${r.text}${if r.does == repo.Does.Writes { " writes" } else { "" }}${if r.commits { " commits" } else { "" }}${match r.tested { .Some(t) => " ${t.passed} passed", .None => "" }}" for r in found]
@@ -165,7 +170,7 @@ test "a helper whose conversation was deleted does not hide the commits of the o
         http.ClientStubCtrl.on_get("/api/session/ses_2", 200, r#"{"data":{"id":"ses_2","location":{"directory":"/work/shop"}}}"#)
         http.ClientStubCtrl.on_get("/api/session/ses_2/message", 200, "{\"data\":[${answer_with(200, step("git commit -qm x", 210, ""))}]}")
         let all: Vec<talk.Told> = []
-        do_job(asked(.Commits { number: 47, spans: [talk.Span { helper: "ses_8", from: 100 }, talk.Span { helper: "ses_2", from: 100 }] }), Outside {}, |move t: talk.Told| { all.push(move t) })
+        do_job(asked(.Commits { turn: 19, number: 47, spans: [talk.Span { helper: "ses_8", from: 100 }, talk.Span { helper: "ses_2", from: 100 }] }), Outside {}, |move t: talk.Told| { all.push(move t) })
         match all[0] { .Commits { all: .Some(found), .. } => assert found.len() == 1 && found[0].helper == "ses_2", _ => assert false }
     }
 }

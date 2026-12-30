@@ -31,6 +31,70 @@ wants to look something up without leaving what she is writing.
 
 The keys that lead from one part of the window to another stand in Settings, under "Keys" (`pkg/settings/keys.blood`).
 
+## Which line is shown
+
+One place in the code answers this (`spot_of` in `pkg/search/words.blood`), and the row, the marks in it, Enter and a click all read that answer: the
+first heading among the lines with the most of the words, and without one the first of these lines. A passing "session timeout" above the heading
+"Session timeout" does not take the page there (#95). It decides within a page only: in the list an old page with a fitting heading does not stand
+above the day of this week.
+
+- A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
+  looked for as it is written.
+- When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
+  fewer of them, the page opens and the caret goes nowhere.
+
+## Lines with a last word
+
+A line of a day that the AI was given is a result of its own (#126, `pkg/search/lines.blood`): its words, below them the day, on the right the last word
+and since when it holds. "Is that in develop already?" is answered in the list.
+
+```
+  export the orders                 in develop, 14 December
+  Friday 11 December
+```
+
+- **Two such lines of one day are two results.** The day itself stands there only when it says more: another of its lines, together with the title, has
+  all the words. That other line is the one it shows.
+- **All other lines are found by their page**, as ever.
+- **The date is that of the word, not of today.** Git is not asked again for a result: later changes to the same lines make old work look as if it had
+  never arrived. The program keeps both already (`State.fates` in `pkg/sent/sent.blood`).
+- A line that was made into several tasks has no word of its own; its tasks have theirs.
+- A line stays the chosen one when its word changes.
+
+## Words in a diagram
+
+A page is found by what stands in the diagrams that it shows (#95): the boxes, notes, columns and arrows, also of a diagram that lies in a box.
+
+```
+  Paying                                         Wiki
+  In a diagram: Ledger Service
+```
+
+- **The row says that it is a diagram**, and Enter opens the page at the line that shows it. When a line of the page has as many of the words, that line
+  is shown.
+- **Only what a person reads there.** An id, a colour or a place would match words that nobody sees.
+- **No result of its own.** A diagram is part of its page. One that no page shows is not found.
+- **A `#core` in a box is no tag.** Renaming a tag does not change diagrams, so the list of tags does not count them.
+
+Refused: *searching the text of the file.* It finds the page for every name of a box and every colour, and has no line to show.
+
+## Empty, reading, and what could not be read
+
+One line below the field says how it stands (`above` in `pkg/search/results.blood`). It never claims more than was read.
+
+| When | It says |
+|---|---|
+| nothing is typed | "Type to find daily pages, tasks, wiki pages, and notes on the map. # lists all tags." |
+| the disk is still being read | what is in memory is found at once, with "3 found. Still reading your pages." What arrives later does not take the chosen row away |
+| nothing was found | "Nothing found." With projects, the last row looks for the words in Changes |
+| one of several words is nowhere | `"timeuot" is in no page, task or note.` When a file was left out, "that could be read" stands behind it: the word may be in there (#95) |
+| a file is not plain text, or could not be read | a yellow line with its name, "Could not be read: Wiki/pay.board and 2 more". The same for a diagram. All others are found, and the next opening tries again |
+| the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
+
+**There is no index.** Everything is read when Search opens, behind the window: 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
+29 December 2026), 1.2 seconds the first time after the files were written. An index is a second truth that can be out of date. It is looked at again when
+the first letter takes more than 100 ms (`pkg/search/search_tests.blood`, "one year of data").
+
 ## What lies in front
 
 One order, from below: the page with the menu and the chat, the small window beside a sentence, Search. It is written once
@@ -55,5 +119,7 @@ place* (`go_on`), as before #521: it opens the page again and scrolls to the car
 
 ## Not in it
 
-The words of the chat and of diagrams, and more than one line of a page (#95). A tag that is part of a longer one (#362). The last word and the
-date behind an old line, and two lines of the same day (#126).
+- **More than one line of a page** that the AI was never given. The list would be full of one long page. Ctrl+F shows every place in the page that was
+  opened ([find-in-page.md](find-in-page.md)).
+- **The words of the chat.** The chat on the right is replaced by the new design of the agents (#516), and with it what a conversation is and where it is
+  kept. What was thought about it stands there.

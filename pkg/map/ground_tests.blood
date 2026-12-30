@@ -3,6 +3,57 @@ namespace map
 
 fn sign(kind: repo.LineKind) -> str { match kind { .Added => "+", .Removed => "-", _ => " " } }
 
+test "the stamp of a project is another one after everything that can change an import, and says when it cannot tell (#751)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), git.env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "import './b'\n", "src/a.ts")?
+        let _ = t.commit("shop", "one\n", "src/b.ts")?
+        let p = git.find("${t.folder}/shop").projects[0]
+        let before = ""
+        for step in ["nothing", "changed", "same length", "new", "ignored", "committed", "back", "deleted", "gone", "marked", "written though marked", "not checked out", "written though not checked out"] {
+            match step {
+                "changed" => t.write("shop/src/a.ts", "import './c'\n")?
+                "same length" => t.write("shop/src/a.ts", "import './d'\n")?
+                "new" => t.write("shop/src/c.ts", "import './a'\n")?
+                "ignored" => t.write("shop/.git/info/exclude", "c.ts\n")?
+                "committed" => { let _ = t.commit("shop", "import './e'\n", "src/a.ts")? }
+                "back" => { let _ = t.run("shop", ["checkout", "-q", "HEAD~1"]) }
+                "deleted" => std.sys.Fs.remove("${t.folder}/shop/src/b.ts")?
+                "gone" => { let _ = t.run("shop", ["rm", "-q", "src/b.ts"]) }
+                // Git compares neither of the two any more, and `git status` is silent about them.
+                "marked" => { let _ = t.run("shop", ["update-index", "--assume-unchanged", "src/a.ts"]) }
+                "written though marked" => t.write("shop/src/a.ts", "import './f'\n")?
+                // One mark for each call: git does only the first of two.
+                "not checked out" => { for mark in ["--no-assume-unchanged", "--skip-worktree"] { let _ = t.run("shop", ["update-index", mark.clone(), "src/a.ts"]) }; t.write("shop/src/a.ts", "import './gg'\n")? }
+                "written though not checked out" => t.write("shop/src/a.ts", "import './h'\n")?
+                _ => {}
+            }
+            let g = read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1))
+            // `raw` holds the names of the files. Either of the two is enough.
+            let now = "${g.stamp}|${g.raw}"
+            std.test.assert_eq_str("stamp", "${step}: ${if now == before { "the same as before" } else { "another one" }}${if g.blind { ", blind" } else { "" }}${g.wrong}", "${step}: another one")
+            before = now
+            assert read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1)).stamp == g.stamp
+        }
+        for ix in 0..STAMPED + 1 { t.write("shop/more/${ix}.ts", "one\n")? }
+        assert read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1)).blind
+        // To compare a changed file, git would start the program that the project names. Nobody asked for that.
+        let _ = t.commit("shop", "one\n", "src/d.ts")?
+        // As long as before (`commit` adds a line end): git compares nothing when the length is another one, and would start nothing.
+        t.write("shop/src/d.ts", "two\n\n")?
+        t.write("shop/.gitattributes", "*.ts filter=own\n")?
+        // Through git: a new file would lose what says how the names and branches of this repository are kept (#745).
+        let _ = t.run("shop", ["config", "filter.own.clean", "echo started >> '${t.folder}/started'; cat"])
+        assert read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1)).blind
+        assert !std.sys.Fs.exists("${t.folder}/started")?
+        let _ = t.run("shop", ["status"])
+        assert std.sys.Fs.exists("${t.folder}/started")?
+    }
+}
+
 test "git is asked for the files, for what is not committed, and for one file with its changes" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let dir = std.test.TempDir.new()?
@@ -34,7 +85,10 @@ test "git is asked for the files, for what is not committed, and for one file wi
         let (fresh, _) = read_lines(t.env, p, "src/b/c.ts", "", "", "", true)
         assert fresh.len() == 1 && fresh[0].kind == repo.LineKind.Added
         let (none, why) = read_lines(t.env, p, "src/gone.ts", "", "", "", true)
-        assert none.len() == 0 && why.contains("not on the disk")
+        assert none.len() == 0 && why is .Failed(reason) && reason.contains("not on the disk")
+        t.write("shop/empty.txt", "")?
+        let (empty, about) = read_lines(t.env, p, "empty.txt", "", "", "", true)
+        assert empty.len() == 0 && about is .About(words) && words == "This file is empty"
         // A branch that is not checked out is shown as it is there.
         let _ = t.run("shop", ["stash", "-q", "-u"])
         let _ = t.run("shop", ["checkout", "-q", "-b", "side"])

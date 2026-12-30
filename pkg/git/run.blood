@@ -8,25 +8,31 @@ namespace git
 /// one time, with paths as this git sees them.
 priv fn command(env: Vec<str>, path: str, args: [str], own: Vec<str>) -> std.sys.Command {
     let place = wsl.place_of(path)
-    let all = [e.clone() for e in env if !own.any(|x| e.starts_with(x[0..(x.find("=") ?? 0) + 1]))]
+    let here = match place { .Some(p) => p.path.clone(), .None => path.clone() }
+    let more = own.clone()
+    // Every project is asked in its own folder. When its repository is damaged, git would go up and answer for the project around it (git(1),
+    // GIT_CEILING_DIRECTORIES; #670, have_tests.blood).
+    more.push("GIT_CEILING_DIRECTORIES=${std.path.parent(here) ?? ""}")
+    let all = [e.clone() for e in env if !more.any(|x| e.starts_with(x[0..(x.find("=") ?? 0) + 1]))]
     let cmd = match place {
         .Some(p) => {
             // Of all this only what git needs reaches the Linux.
             let some: Vec<str> = [OWN[0].clone(), OWN[1].clone()]
             let cache = cache_of(all)
             if cache != "" { some.push("${BORROWED}${near(path, cache)}") }
-            for x in own { some.push(x.clone()) }
+            for x in more { some.push(x.clone()) }
             some.push("git")
             wsl.command(p.distro, "env", some)
         }
-        .None => { for x in own { all.push(x.clone()) }; std.sys.command("git") }
+        .None => { for x in more { all.push(x.clone()) }; std.sys.command("git") }
     }
-    let here = match place { .Some(p) => p.path.clone(), .None => path.clone() }
     // Names of files are no patterns; only `grep` below has some of its own. Without `core.longpaths` Git for Windows leaves out every file whose
     // path is longer than 260 characters, and `git grep` ends well all the same (issue #562, long_tests.blood). `git diff` writes the index of the project
     // when a file only has another time, also with `--no-optional-locks` (git-config(1), diff.autoRefreshIndex; issue #571, lies_tests.blood).
     if args.len == 0 || args[0] != "grep" { std.sys.arg(mut cmd, "--literal-pathspecs") }
-    for a in ["--no-pager", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true", "-c", "core.safecrlf=false", "-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.longpaths=true", "-c", "diff.autoRefreshIndex=false", "-C", here] { std.sys.arg(mut cmd, a) }
+    // A search takes as many threads as the computer has cores (git-config(1), grep.threads): on 32 cores four of them at once took longer with 32 each than with
+    // four, 0.22 s and 0.14 s, and had asked for 1,170 MB in place of 408; a Linux says the same (#751).
+    for a in ["--no-pager", "--no-optional-locks", "-c", "grep.threads=4", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true", "-c", "core.safecrlf=false", "-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.longpaths=true", "-c", "diff.autoRefreshIndex=false", "-C", here] { std.sys.arg(mut cmd, a) }
     // Git for Windows starts git-lfs by itself, and that one keeps a copy of every file it compares, in the project unless it is told
     // another place (git-lfs-config(5)). `git write-tree` compares too.
     let cache = cache_of(env)
@@ -95,13 +101,22 @@ pub fn run_raw(env: Vec<str>, path: str, args: [str]) -> Vec<u8> needs { std.sys
 /// the text and a new line. `ends` are the kinds of files, like `.ts`; none means all. Files that are not committed count
 /// too, because an AI has just written them. The settings of the person at this computer do not change the answer. `files`: only these, as in `grep_at`.
 pub fn grep(env: Vec<str>, path: str, pieces: bool, patterns: [str], ends: [str], files: Vec<str> = []) -> str needs { std.sys.Process } fails { repo.Error } {
-    let args: Vec<str> = ["grep", "--untracked", "--no-recurse-submodules", "--no-color", "--no-line-number", "--no-column", "--no-full-name", "-z", "-I", "-E"]
+    run(env, path, searching("", pieces, patterns, files, ends).args, 0)?.0
+}
+
+/// The same as a question for `ask_all`, and what is found with it. `at`: a commit, or nothing for the folder.
+pub fn searching(at: str, pieces: bool, patterns: [str], files: Vec<str>, ends: [str]) -> Question {
+    let args: Vec<str> = ["grep"]
+    if at == "" { args.push("--untracked") }
+    for a in ["--no-recurse-submodules", "--no-color", "--no-line-number", "--no-column", "--no-full-name", "-z", "-I", "-E"] { args.push(a.clone()) }
     if pieces { args.push("-o") }
     args.push(any_of(patterns))
+    if at != "" { args.push(at.clone()) }
     args.push("--")
     look_among(mut args, files, ends)
-    run(env, path, args, 0)?.0
+    Question { args }
 }
+pub fn Reply.found(r: Reply, at: str) -> str fails { repo.Error } { if at == "" { r.text()? } else { without_commit(r.text()?, at) } }
 
 /// The patterns as a single one, for git tries several one after the other at every place: four of them took 17.4 s in ThingsBoard and 2.4 s in this form, with
 /// the same lines in the same order there, in DSpace and in JHipster (git 2.54, one thread, 2026-12-29). It begins with `-e`, because a pattern may begin with `-`.
@@ -117,13 +132,11 @@ priv fn look_among(mut args: Vec<str>, files: Vec<str>, ends: [str]) {
 
 /// The same for the lines as they were in a commit, in files that are named exactly.
 pub fn grep_at(env: Vec<str>, path: str, sha: str, patterns: [str], files: Vec<str>, ends: [str]) -> str needs { std.sys.Process } fails { repo.Error } {
-    let args: Vec<str> = ["grep", "--no-recurse-submodules", "--no-color", "--no-line-number", "--no-column", "--no-full-name", "-z", "-I", "-E"]
-    args.push(any_of(patterns))
-    args.push(sha.clone())
-    args.push("--")
-    look_among(mut args, files, ends)
-    let found = run(env, path, args, 0)?.0
-    // Git writes the commit before every name.
+    without_commit(run(env, path, searching(sha, false, patterns, files, ends).args, 0)?.0, sha)
+}
+
+/// Git writes the commit before every name.
+priv fn without_commit(found: str, sha: str) -> str {
     let own = ""
     let at = 0u64
     while at < found.len {
@@ -173,12 +186,17 @@ priv fn complaint(path: str, text: str) -> str {
     if line == "" { "git stopped without saying why" } else { "git says: ${line.replace("fatal: ", "")}" }
 }
 
-/// The first line of what git complains about. Not one: a Linux that does not show the drives of Windows under /mnt has no
-/// `BORROWED` folder. Git 2.54 says so whenever it looks for an object, and goes on (draft_tests.blood, "that is not there").
+/// The first line of what git complains about.
 priv fn first_said(text: str) -> str {
+    let own = own_lines(text)
+    if own.len() == 0 { "" } else { own[0].clone() }
+}
+
+/// What git complains about. Not a complaint: a Linux that does not show the drives of Windows under /mnt has no `BORROWED` folder. Git 2.54 says so whenever
+/// it looks for an object, and goes on (draft_tests.blood, "that is not there").
+priv fn own_lines(text: str) -> Vec<str> {
     // One when only the last folder is missing, the other when more of the path is.
-    for line in text.lines() { if line.trim() != "" && !line.starts_with("error: object directory ") && !line.starts_with("error: unable to normalize alternate object path") { return line.trim().clone() } }
-    ""
+    [line.trim().clone() for line in text.lines() if line.trim() != "" && !line.starts_with("error: object directory ") && !line.starts_with("error: unable to normalize alternate object path")]
 }
 
 /// The next piece of an answer, up to a zero byte.
