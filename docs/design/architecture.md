@@ -241,6 +241,25 @@ stateDiagram-v2
 - **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
 - The history has the same two moments, a minute of quiet and ten minutes at most (`pkg/history/history.blood`).
 
+## Many projects
+
+**What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
+
+```mermaid
+stateDiagram-v2
+  [*] --> searched: first look
+  searched --> known: the answer for this stamp
+  known --> searched: another stamp
+  searched --> lost: no answer
+  lost --> searched: somebody comes to the map
+  known --> searched: somebody comes, and the stamp is blind
+```
+
+- **The stamp** (`pkg/map/ground.blood`): the commit, the names of all files, and for each changed file when it was written and how long it is.
+- **Blind** is a stamp that cannot say everything: more than 200 changed files, or a project whose settings start a program to compare files.
+- **An answer for an older stamp is dropped.** What was found before stays while a search runs, and also when it fails.
+- Not seen: a file that somebody told git to take for unchanged (`git update-index --assume-unchanged`). Git says so to every other page too.
+
 ## When files do not answer
 
 The files of a Linux come to Windows through a small server in that Linux. When it stops, a call ends only after 10 s, and when nothing was asked for 12 s or longer it never ends (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). A look at a project reads hundreds of files one after the other. So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
