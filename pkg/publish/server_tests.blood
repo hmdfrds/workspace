@@ -1,0 +1,115 @@
+/// The actual Git client against a disposable bare server. Production has
+/// only the HTTPS path. The tests substitute a local server for that path.
+namespace publish
+
+priv fn make_bare(t: trial.Trial) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let server = "${t.folder}/server"
+    std.sys.Fs.make_dir_all(server)?
+    let _ = t.run("server", ["init", "--bare", "--initial-branch=main"])
+    let _ = t.run("shop", ["push", server.clone(), "main:refs/heads/main"])
+    server
+}
+
+priv fn has(t: trial.Trial) -> str needs { std.sys.Process } { t.run("server", ["for-each-ref", "--format=%(refname)"]) }
+
+priv fn prepare(t: trial.Trial) -> repo.Finished needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let _ = t.run("shop", ["switch", "-qc", "23-weight"])
+    made_here(t, "shop", t.commit("shop", "Weight")?)
+}
+
+test "a server refuses the push, then gets the exact new branch once and no tag (#134)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let done = prepare(t)?
+        let _ = t.run("shop", ["tag", "-a", "release", "-m", "Version"])
+        let _ = t.run("shop", ["config", "push.followTags", "true"])
+        let _ = t.run("server", ["config", "receive.hideRefs", "refs/heads/23-weight"])
+        let refused = deliver(t.env, t.folder, s, done, server, || true)
+        assert refused.outcome == repo.OnServer.Refused && refused.why == "server did not accept it" && has(t) == "refs/heads/main"
+        let _ = t.run("server", ["config", "--unset", "receive.hideRefs"])
+        let turn = 0u64
+        let stopped = deliver(t.env, t.folder, s, done, server, || { turn += 1; turn == 1 })
+        assert turn == 2 && stopped.outcome == repo.OnServer.Refused && has(t) == "refs/heads/main"
+        assert deliver(t.env, t.folder, s, done, server, || true).outcome == repo.OnServer.Pushed
+        assert has(t) == "refs/heads/23-weight\nrefs/heads/main"
+        assert t.run("server", ["rev-parse", "main"]) == s.base && t.run("server", ["rev-parse", "23-weight"]) == done.tip.sha
+        // A reply was lost. Even a server which refuses every new update can confirm the first one.
+        let _ = t.run("server", ["config", "receive.hideRefs", "refs/heads/"])
+        assert deliver(t.env, t.folder, s, done, server, || true).outcome == repo.OnServer.Pushed
+        let remind = Start { choice: repo.FinishAt { how: .Remind, ..s.choice.clone() }, ..s.clone() }
+        let pending = deliver(t.env, t.folder, remind, done, server, || true)
+        assert pending.outcome == repo.OnServer.Wait && pending.say() == "pushed · merge pending"
+        assert t.run("server", ["rev-parse", "main"]) == s.base
+    }
+}
+
+test "the same commit on another server branch is red and says nothing about who pushed (#134)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let done = prepare(t)?
+        let _ = t.run("shop", ["push", server.clone(), "HEAD:refs/heads/other"])
+        let answer = deliver(t.env, t.folder, s, done, server, || true)
+        assert answer.outcome == repo.OnServer.Wrong && answer.why == "other"
+        assert has(t) == "refs/heads/main\nrefs/heads/other"
+    }
+}
+
+test "an earlier commit on a second branch is also a warning (#134)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let done = prepare(t)?
+        let _ = t.run("shop", ["push", server.clone(), "HEAD:refs/heads/other"])
+        let next = t.commit("shop", "Price")?
+        done.tip.sha = next.clone()
+        done.commits.push(next)
+        let reply = deliver(t.env, t.folder, s, done, server, || true)
+        assert reply.outcome == repo.OnServer.Wrong && reply.why == "other"
+        assert has(t) == "refs/heads/main\nrefs/heads/other"
+    }
+}
+
+test "a fast forward is refused when somebody takes the name between the check and the push (#134)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let done = prepare(t)?
+        let turn = 0u64
+        let reply = deliver(t.env, t.folder, s, done, server, || {
+            turn += 1
+            if turn == 2 { let _ = t.run("server", ["branch", "23-weight", "main"]) }
+            true
+        })
+        assert turn == 2 && t.run("server", ["rev-parse", "main"]) == s.base
+        assert t.run("server", ["rev-parse", "23-weight"]) == s.base
+        assert reply.outcome == repo.OnServer.Refused
+    }
+}
+
+test "a branch somebody else owns is never updated, even by fast-forward (#134)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let done = prepare(t)?
+        let _ = t.run("shop", ["push", server.clone(), "main:refs/heads/23-weight"])
+        assert deliver(t.env, t.folder, s, done, server, || true).outcome == repo.OnServer.Refused
+        assert t.run("server", ["rev-parse", "23-weight"]) == s.base
+    }
+}

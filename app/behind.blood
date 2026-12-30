@@ -13,6 +13,7 @@ fn Receiver.wrap(to: Receiver, move msg: Msg) -> Msg {
 
 /// One piece of slow work. Everything it needs travels with it.
 pub enum Job {
+    Branch(BranchJob)
     /// Opens a web address or a picture with the program that the computer has for it.
     Open { what: str }
     /// Shows a file in its folder. It is not opened: for a `.js` or a `.bat` that would be to run it.
@@ -90,16 +91,16 @@ pub fn Job.queue(j: Job) -> Queue {
         // Visits have their own workers, including searches and marks.
         .Repo { to: .Visit(_), .. } => .Calls
         // It takes up to half a minute, and nobody at the screen shall wait for it.
-        .About(_) | .Came(_) | .Places(_) | .Survey(_) | .Ahead { .. } | .Repo { job: .Seek { lines: true, .. }, .. } => .Outside
+        .Branch(.Send(_)) | .About(_) | .Came(_) | .Places(_) | .Survey(_) | .Ahead { .. } | .Repo { job: .Seek { lines: true, .. }, .. } => .Outside
         .Script { .. } => .Scripts
         .Reach(r) => r.queue()
         // It can take 10 s, and there only the next copy waits for it.
         .Backup(_) | .Ask { .. } => .Copies
-        .Talk(_) | .Repo { job: .Marks { .. }, .. } => .Ai
+        .Branch(.Before { .. }) | .Talk(_) | .Repo { job: .Marks { .. }, .. } => .Ai
         .Open { .. } | .Show { .. } | .Edit { .. } | .Picture { job: pictures.Job { from: .File { .. }, .. }, .. } => .Far
         .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Send(_) | .Today(_) | .Tasks(_) | .Wiki(_) | .Secrets(_) => .Files
         .Map { job: .Uses { .. }, .. } | .Callers { .. } | .Fits { .. } | .Watch(_) | .Asks { .. } => .Code
-        .Repo { .. } | .Map { .. } | .Linuxes | .History { .. } => .Git
+        .Branch(.Check { .. }) | .Repo { .. } | .Map { .. } | .Linuxes | .History { .. } => .Git
     }
 }
 
@@ -135,6 +136,7 @@ pub struct Around {
     room: str = ""
     window: u64 = 0
     shell: u64 = 0
+    sending: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     waited: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     visit: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     visiting: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -144,6 +146,7 @@ pub struct Around {
 /// A new visit's number is published last. A worker that sees that number sees its starting point too.
 /// Only this window writes these values. Nobody reuses a visit's number.
 fn Around.wait_for(a: Around, s: State) {
+    a.sending.store(s.sending(), .Release)
     a.waited.store(s.changes.waited_for(), .Release)
     if s.shown.len() > 0 && s.shown[0].in.receiver is .Visit(id) {
         a.visiting.store(s.shown[0].in.changes.waited_for(), .Release)
@@ -191,7 +194,7 @@ pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.S
 /// It writes or sends something that the person has done, so it is done also after the window is closed.
 fn Job.is_owed(j: Job) -> bool {
     if j is .Picture { job, .. } { return !(job.from is .Disk) }
-    j is .Talk(_) || j is .Rename { .. } || j is .History { .. }
+    j is .Branch(.Before { .. }) || j is .Talk(_) || j is .Rename { .. } || j is .History { .. }
 }
 
 /// The worker that stays with opencode, with one at a time: the next one that is given ends the one before and waits for its end, so that nothing
@@ -209,7 +212,7 @@ pub fn follow_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync
     }
 }
 
-priv fn talk_behind(job: talk.Job, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } { opencode.do_job(job, around.out) { move told => let _ = tell.try_send(.Chat(.Told(move told))); around.wake() } }
+fn talk_behind(job: talk.Job, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } { opencode.do_job(job, around.out) { move told => let _ = tell.try_send(.Chat(.Told(move told))); around.wake() } }
 
 /// Waits for the next one. None when the window closes.
 priv fn taken(jobs: std.sync.Channel<Job>) -> Option<Job> needs { std.tasks.Tasks } { try { .Some(jobs.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
@@ -261,6 +264,7 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Linuxes => { let _ = tell.try_send(.Settings(.Linuxes(wsl.names()))) }
         .Choose { linux } => { let _ = tell.try_send(.Settings(chosen(linux, around.window))) }
         .Secrets(j) => { let _ = tell.try_send(.Secrets(.Read(secrets.do_job(j)))) }
+        .Branch(j) => branch_behind(move j, around, tell)
         .Talk(j) => talk_behind(j, around, tell)
         // Has a worker of its own (`scripts_behind`).
         .Script { .. } => {}
