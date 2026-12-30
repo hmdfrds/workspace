@@ -148,7 +148,7 @@ Only you ask for work. Creating a task leaves the work itself for later. Sending
 
 Workspace saves the line number and the message ID together before [asking the chat to send](../../app/giving.blood). If that save fails, nothing goes out. A reply that could not be saved leaves the earlier answer in place. The copy of open lines for the AI can be made again. Its failure alone does not stop the request.
 
-**Try again.** Give the same task in the same chat to reuse its message ID. Workspace compares the saved request, selected text, picture addresses and the task revision. The pictures and page are still read later. If the request changed, check the chat before dismissing the unconfirmed row. A new order can start a second run. Dismissing a row cannot cancel either run.
+**Try again.** Give the same task in the same chat to reuse its message ID. Workspace compares the saved request, selected text, [picture contents in the message](agents.md#sending-pictures) and the task revision. OpenCode receives those pictures with the message. It still reads the task page later. If the request changed, check the chat before dismissing the unconfirmed row. A new order can start a second run. Dismissing a row cannot cancel either run.
 
 **Make tasks from Today.** The leading AI picks the actions. Its `from_day` tool sends the address and one exact line to the [open window](architecture.md#the-door). The task has the line's words as its title. Its `from:` holds the day, the words the line is known by, and the page ID. A click on “From 4 January” goes to that line. Alt+Left comes back. If the line has changed or occurs twice, Today says so.
 

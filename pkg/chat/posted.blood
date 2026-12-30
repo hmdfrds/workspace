@@ -1,11 +1,14 @@
 /// What the person sent and opencode has not told of yet, so that a message that could not be sent keeps its own words, its own line of the page
 /// and its id (issue #356). Nothing here is sent by itself.
 ///
+///     with pictures ─▶ Preparing ──read, checked and saved──▶ Way
+///                                └─cancelled or interrupted──▶ Field or Above
 ///     send ─▶ Way ──opencode tells of it──▶ Taken ──next poll or disconnect──▶ gone
 ///              │                         └▶ Filing (reply) ──line saved──▶ gone
 ///              └──could not be sent──▶ gone   the numbered request and its ID belong to Sent
 ///                                  ──▶ Field  nothing else stood in the field
 ///                                  ──▶ Above  something did, and that is left alone
+///     Changed ──"Edit as new"──▶ Field, without the earlier ID
 ///     Above ──"Edit", with an empty field──▶ Field
 ///           ──"Send again"──▶ Page, until it goes out in the same moment
 ///     Page, Field, Above ──sent again, word for word──▶ Way, with the same id
@@ -21,10 +24,12 @@ namespace chat
 /// An empty id means it never left. A first assignment stays on its page.
 /// `unsure`: it was on its way when the program ended, so opencode may have it.
 @derive(std.Json, Eq)
-pub struct Posted { id: str, draft: Draft, source: talk.Source, given: bool = false, stand: Post = Post.Way, unsure: bool = false }
+pub struct Posted { id: str, draft: Draft, source: talk.Source, given: bool = false, stand: Post = Post.Way, unsure: bool = false, pictures: str = "" }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Post { Way, Taken, Filing, Page, Field, Above }
+pub enum Post { Preparing(u64), Way, Taken, Filing, Page, Field, Above, Changed }
+
+pub const WAIT_FOR_PICTURES: str = "Not sent. Wait for the earlier pictures or cancel that message."
 
 /// Send again names one post. Two messages can have the very same words.
 /// A receipt between the click and the worker retires this retry.
@@ -35,10 +40,10 @@ pub fn State.retrying(s: State, id: str, draft: Draft, source: talk.Source) -> b
 /// Nobody knows yet whether opencode has it.
 pub fn State.on_way(s: State, id: str) -> bool { s.posted.any(|p| p.stand == Post.Way && p.id == id) }
 
-fn State.post(mut s: State, id: str, draft: Draft, given: bool) {
+fn State.post(mut s: State, id: str, draft: Draft, given: bool, pictures: str = "") {
     let source = s.talk.origin()
     s.posted.retain(|p| p.id != id || p.source != source)
-    s.posted.push(Posted { id: id.clone(), draft: draft.clone(), source, given })
+    s.posted.push(Posted { id: id.clone(), draft: draft.clone(), source, given, pictures: pictures.clone() })
 }
 
 /// What could not be sent finds its place. The field takes it only when nothing is begun there: words for one line never get among those for another.
@@ -81,7 +86,9 @@ fn State.arrived(mut s: State, told: talk.Told) {
     match told {
         .Round { .. } => s.posted.retain(|p| p.stand != Post.Taken)
         .Unconfirmed { id, .. } => s.unconfirmed(id)
+        .Ready { .. } => s.cancel_pictures()
         .Down { .. } | .Joining => {
+            s.cancel_pictures()
             s.posted.retain(|p| !p.given && p.stand != Post.Taken)
             s.unconfirmed("")
         }
@@ -101,6 +108,7 @@ priv fn State.unconfirmed(mut s: State, id: str) {
 }
 
 priv fn State.has_come(mut s: State, r: talk.Receipt) {
+    if r.id == "" { return }
     let ix = s.posted.find_index(|p| p.id == r.id && p.source.chat == r.chat && p.source.linux == r.linux) ?? return
     let p = s.posted[ix].clone()
     if p.stand == Post.Field && s.begun() == p.draft { s.clear_field() }
@@ -126,21 +134,60 @@ fn State.clear_field(mut s: State) {
     s.due = true
 }
 
-/// Those that stand above the field, the oldest first.
-pub fn State.unsent(s: State) -> Vec<Posted> { [p.clone() for p in s.posted if p.stand == Post.Above] }
+/// A read belongs to this run only. On disk it is simply an unsent message.
+fn Posted.resting(p: Posted) -> Posted {
+    if p.stand is .Preparing(_) { Posted { stand: .Above, ..p.clone() } } else { p.clone() }
+}
+
+pub fn State.preparing_any(s: State) -> bool { s.posted.any(|p| p.stand is .Preparing(_)) }
+
+pub fn State.preparing(s: State, ticket: u64) -> bool { s.posted.any(|p| p.stand == Post.Preparing(ticket)) }
+
+/// Take just this read. Editing, cancelling or a late receipt can have retired
+/// it. A retry stays protected by the same ID until `submit` or `take_back`.
+pub fn State.finish_pictures(mut s: State, ticket: u64) -> Option<Posted> {
+    let ix = s.posted.find_index(|p| p.stand == Post.Preparing(ticket)) ?? return .None
+    let p = s.posted[ix].clone()
+    if p.id == "" { s.drop_above(ix) } else { s.posted[ix].stand = .Page }
+    .Some(p)
+}
+
+pub fn State.cancel_pictures(mut s: State) {
+    s.posted.retain(|p| !p.given || !(p.stand is .Preparing(_)))
+    for ix in 0..s.posted.len() {
+        if s.posted[ix].stand is .Preparing(_) { s.posted[ix].stand = .Above }
+    }
+}
+
+/// The cancel button stays in reach even with several older drafts.
+pub fn State.unsent(s: State) -> Vec<Posted> {
+    let all = [p.clone() for p in s.posted if p.stand is .Preparing(_)]
+    for p in s.posted { if p.stand == Post.Changed || p.stand == Post.Above { all.push(p.clone()) } }
+    all
+}
 
 /// A click on one of them.
 fn State.pick(mut s: State, act: Pick, p: Posted) -> Option<Out> {
-    let ix = s.posted.find_index(|x| x.stand == Post.Above && x == p) ?? return .None
+    if p.stand is .Preparing(ticket) {
+        if act is .Again { return .None }
+        if s.finish_pictures(ticket) is .Some(waiting) && !waiting.given { s.take_back(waiting.draft, waiting.id) }
+        return .None
+    }
+    let ix = s.posted.find_index(|x| (x.stand == Post.Above || x.stand == Post.Changed) && x == p) ?? return .None
     match act {
         .Again => {
             if !s.talk.can_send() { return .None }
+            if s.preparing_any() { s.note = WAIT_FOR_PICTURES.clone(); return .None }
             if p.id != "" && p.source != s.talk.origin() { s.note = "Not sent. Return to the original chat first."; return .None }
             // A second click cannot send it twice.
             if p.id == "" { s.drop_above(ix) } else { s.posted[ix].stand = .Page }
             return s.send(p.draft.clone(), p.id)
         }
-        .Edit => if s.is_idle() { s.drop_above(ix); s.fill(p) }
+        .Edit => if s.is_idle() {
+            s.drop_above(ix)
+            if p.stand == Post.Changed { s.fill(Posted { id: "", draft: p.draft.clone(), source: p.source.clone() }) }
+            else { s.fill(p) }
+        }
         .Drop => s.drop_above(ix)
     }
     .None

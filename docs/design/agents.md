@@ -17,11 +17,19 @@ Enter sends. Shift+Enter starts a new line. **Reply** puts the subject above the
 
 The field and its subject live in `draft.json`. Clearing the field removes the draft. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went ([kept.blood](../../pkg/chat/kept.blood)).
 
-**Send** saves the words, subject, message ID, chat and store before a worker gets them. If the file cannot be read or written, the words stay with you. A refused message returns to an empty field. Newer typing and its selection stay intact. If an earlier draft becomes readable while you type, a different subject or an earlier retry stays above the field.
+**Send** saves the words, subject, message ID, chat and store before contacting OpenCode. If the file cannot be read or written, the words stay with you. A refused message returns to an empty field. Newer typing and its selection stay intact. If an earlier draft becomes readable while you type, a different subject or an earlier retry stays above the field.
 
 **Not confirmed** means the message may have arrived. Nothing goes out by itself on restart. Check the chat first. **Send again** uses that row's ID in the original chat, even if another row has the same words. Editing the words or clearing the subject makes a new message. Dismissing the row cannot stop work already under way.
 
 For a [reply to a line](today.md#a-request-can-outlast-its-answer), Chat keeps a confirmed post until the line has its ID on disk. If the program stops between the saves, it finishes on the next start without sending again ([posted.blood](../../pkg/chat/posted.blood)). If the original line is gone, the reply stays in the chat and Workspace tells you.
+
+### Sending pictures
+
+**Preparing pictures** keeps the message above the field. **Cancel** takes it back. A second message waits for you to press Enter again. Editing the waiting message, closing the window or losing the connection cancels the send.
+
+Workspace waits for a paste, then [reads the pictures](../../pkg/opencode/pictures.blood) in the message once. They can total up to 20 MiB. A missing ordinary link stays text. A failed paste, a folder, an unreadable file or a symbolic link in place of the picture stops the send.
+
+**Pictures changed** means a retry would send different pictures, even though the words stayed the same. Check the chat first. Put back the original pictures and choose **Send again**, or choose **Edit as new** to put the words and subject in the field. Sending them starts a new request. The earlier one might already have arrived.
 
 ### While the AI works
 

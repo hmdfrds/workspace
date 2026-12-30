@@ -12,8 +12,14 @@
 ///
 /// A board belongs to the pages that show it: when it is another one, they are (`board.differs`).
 ///
-/// The texts lie in `seen.json` beside `chat.json`. They are only for looking back: when the file is gone or damaged, every page counts as seen, and
-/// it is written anew. It is written with every look at the files and at the end; what was typed here in the seconds before a crash is known from the
+/// The texts lie in `seen.json` beside `chat.json`. When it is not there, this is the beginning: every page counts as seen. While it cannot be read, nothing is
+/// told and nothing goes over it, and a damaged one goes aside, like every file with words of a person (#646, #765):
+///
+///     not asked ──read, or not there──▶ taken
+///        └──the disk says no──▶ unread ──read later: what was done here meanwhile is taken in, and what is new is told──▶ taken
+///     damaged ──▶ it goes aside, that is said, and every page counts as seen ──▶ taken
+///
+/// It is written with every look at the files and at the end; what was typed here in the seconds before a crash is known from the
 /// marks (files/marks.blood). Tests: seen_tests.blood.
 namespace wiki
 
@@ -23,12 +29,18 @@ priv struct Text { path: str, text: str }
 @derive(std.Json)
 priv struct Kept { pages: Vec<Text> = [] }
 
+/// What became of `seen.json` at the start.
+@derive(Copy, Eq)
+pub enum File { Waiting, Unread, Taken }
+
 pub struct Seen {
     /// Every page and every board as it was seen last, by its path.
     texts: std.Map<str, str> = std.Map.new<str, str>()
-    /// `seen.json` was looked for, and whether it was there. Without it the first look at the files is the beginning.
-    looked: bool = false
+    /// `seen.json`, and whether something is known of the pages. Without the file the first look at them is the beginning.
+    file: File = File.Waiting
     begun: bool = false
+    /// What this program did to the pages while the file could not be read.
+    meanwhile: Vec<files.Act> = []
     /// Something here is not in the file yet.
     changed: bool = false
     /// Pages that are another one now, with the text for which that was told, and those that are still to be told.
@@ -48,15 +60,35 @@ pub struct Seen {
 /// A page to tell: its path below `Wiki`, its title, and what became of it, as it stands behind the title.
 pub struct News { path: str, title: str, say: str }
 
-/// Reads `seen.json`, once.
+priv const WHAT_YOU_SAW: str = "The pages of the wiki as you saw them last"
+
+/// Reads `seen.json`, once. What cannot be read now is asked for again with the next look.
 pub fn State.look_back(mut s: State) needs { std.sys.Fs } {
-    if s.seen.looked { return }
-    s.seen.looked = true
-    let raw = try { if std.sys.Fs.exists("${s.folder}/seen.json")? { files.held("${s.folder}/seen.json")? } else { Option<str>.None } } catch { std.sys.IoError { .. } => return }
-    let .Some(text) = raw else { return }
-    let kept = try { std.json.decode<Kept>(text)? } catch { std.json.Bad { .. } => return }
-    s.seen.begun = true
-    for p in kept.pages { s.seen.texts.insert(p.path.clone(), p.text.clone()) }
+    if s.seen.file == File.Taken { return }
+    let path = "${s.folder}/seen.json"
+    let unread = "${WHAT_YOU_SAW} cannot be read now: ${path}. What is new is told when it can be read again"
+    let kept = try { if std.sys.Fs.exists(path)? { s.kept_in(path)? } else { Option<Kept>.None } } catch { std.sys.IoError { .. } => {
+        if s.seen.file == File.Waiting { s.said.note = unread }
+        s.seen.file = .Unread
+        return
+    } }
+    if s.said.note == unread { s.said.note = "" }
+    let late = s.seen.file == File.Unread
+    s.seen.file = .Taken
+    if kept is .Some(all) {
+        s.seen.begun = true
+        for p in all.pages { s.seen.texts.insert(p.path.clone(), p.text.clone()) }
+    }
+    if !late { return }
+    let _ = s.own(std.mem.replace(mut s.seen.meanwhile, []))
+    // The files were read without it, so the next look has to go through them, also when none is another one.
+    s.print = ""
+}
+
+/// None: it was damaged, and lies under another name now.
+priv fn State.kept_in(mut s: State, path: str) -> Option<Kept> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = files.held(path)? ?? ""
+    try { .Some(std.json.decode<Kept>(text)?) } catch { std.json.Bad { .. } => { s.said.note = files.damaged_note(WHAT_YOU_SAW, files.set_aside(path)?); .None } }
 }
 
 /// Writes it, when something is another one. What could not be written is tried again with the next look, and nothing is lost by it.
@@ -87,6 +119,7 @@ priv fn Seen.forget(mut n: Seen, path: str) {
 
 /// Looks through the pages after they were read.
 fn State.find_news(mut s: State) {
+    if s.seen.file == File.Unread { return }
     if !s.seen.begun {
         s.seen.begun = true
         for p in s.pages { if !p.odd { s.seen.put(p.path, p.text) } }
@@ -206,6 +239,7 @@ pub fn State.before(s: State) -> Option<str> {
 /// pages in which nothing is news after that, by their path below the folder of the workspace.
 pub fn State.own(mut s: State, acts: Vec<files.Act>) -> Vec<str> {
     let clear: Vec<str> = []
+    if s.seen.file == File.Unread { for a in acts { s.seen.later(a) }; return clear }
     if !s.seen.begun { return clear }
     let root = "${s.folder}/Wiki/"
     for a in acts {
@@ -228,6 +262,14 @@ pub fn State.own(mut s: State, acts: Vec<files.Act>) -> Vec<str> {
         if s.seen.news.lookup(path) is .Some(told) && told.starts_with(before) { s.seen.news.insert(path.clone(), "${text}${told[before.len..told.len]}") }
     }
     clear
+}
+
+/// Somebody types for as long as the file cannot be read, so one unbroken line of saves of a page is one.
+priv fn Seen.later(mut n: Seen, a: files.Act) {
+    let last: Option<u64> = .None
+    for ix in 0..n.meanwhile.len() { if n.meanwhile[ix].path == a.path { last = .Some(ix) } }
+    if last is .Some(ix) && n.meanwhile[ix].now == a.was { n.meanwhile[ix].now = a.now.clone(); return }
+    n.meanwhile.push(a.clone())
 }
 
 priv fn read_as_text(raw: Option<Vec<u8>>) -> Option<str> { files.text_in(raw ?? return .None) }

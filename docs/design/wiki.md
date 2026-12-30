@@ -181,7 +181,7 @@ The line is yellow. Beside a place that is gone it is the only thing about code 
 - The key or the file is not there: `session.hours is not there`, `application.yml is not in develop`.
 - **For work that is on its way it is grey:** `… is 8, and 12 in feature/hours`, or `… and 12 is not committed`. So yellow means: `develop` had it and gave it up, or nobody has it. When the branch of the page has another value by now, both are said: `… is 8, and 14 in feature/hours, not 12`.
 - An entry that was replaced is never compared: its words stay as they were, so it would be yellow for ever.
-- A click opens the small window with the line of the file, a table with the value in each release (section 3), and "Check this page" and "Change the code" (#432): the second is for when the page is right, and asks the AI.
+- A click opens the small window with the line of the file, a table with the value in each release (section 3), and "Check this page" and "Change the code" (#432): the second is for when the page is right, and asks the AI. It asks for a git worktree of its own, so that your checkout stays on its branch (#772).
 
 How a value is read: [wiki-proofs.md](wiki-proofs.md#a-decided-value).
 
@@ -209,7 +209,7 @@ A click on that line shows the page with red and green, the signs and colours of
 - **Above it only what is drawn is compared.** A quote of code that was renewed below an unchanged sentence says nothing to you. Nor does the head.
 - "Put back" brings back the old words of one place, or a whole board. Ctrl+Z takes that back.
 - When you leave the page, it counts as seen. Not one that another program changed while it was open and that you did not look at since (#389).
-- What was seen last stands in `seen.json` as whole texts: only a text can be shown again and put back. What you write on top of a change of somebody else is joined into it, so your own words are never news to you (`State.own`, `pkg/wiki/seen.blood`).
+- What was seen last stands in `seen.json` as whole texts: only a text can be shown again and put back. While that file cannot be read, nothing is told and nothing goes over it; a damaged one is put aside and said (#765). Without it every page counts as seen: a new workspace, or a copy. What you write on top of a change of somebody else is joined into it, so your own words are never news to you (`State.own`, `pkg/wiki/seen.blood`).
 - A board in a box of a diagram on the page counts too. It stands below the page, "In a box of the diagram above:".
 
 ## 3. The rules
