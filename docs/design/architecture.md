@@ -324,6 +324,14 @@ stateDiagram-v2
 - **Blind** is a stamp that cannot say everything: more than 200 such files, or a project whose settings start a program to compare files.
 - **An answer for an older stamp is dropped.** What was found before stays while a search runs, and also when it fails.
 
+## A file of a Linux by its name
+
+A name in Linux can have any sign but `/`. Windows allows nine of them (`" * : < > ? \ |` and those that cannot be seen) in no name, and the share of WSL shows each as another letter: U+F000 and its number. So a file that git calls `a "b".md` is not there for Windows by that name (#827).
+
+- **The whole program uses the name that git has.** One layer in front of all files gives Windows the other one, and gives the real one back when a folder is listed (`pkg/shares/named.blood`, `pkg/wsl/signs.blood`). No area knows about it.
+- **Not covered:** a new file in a folder whose own name has such a sign. The program writes into no folder of a project.
+- A made history with such names is asked every question that the program has for git, on Windows and inside a Linux (`pkg/git/history_tests.blood`).
+
 ## When files do not answer
 
 The files of a Linux come to Windows through a small server in that Linux. When it stops, a call ends only after 10 s, and when nothing was asked for 12 s or longer it never ends (#111, [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/wsl-share-silent)). A look at a project reads hundreds of files one after the other. So one call speaks for all: a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for each Linux (`pkg/shares`).
