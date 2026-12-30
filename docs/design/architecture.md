@@ -272,7 +272,18 @@ flowchart LR
 
 - **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
 - **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
-- **Two side by side**, for a search has threads of its own ([council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): on Windows 7.5 s with two and 9.1 to 9.3 s with four).
+- **Two side by side**, for a search has threads of its own: four, and not one for each core, which took longer and asked for three times the memory (`pkg/git/run.blood`; [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): on Windows 7.5 s with two and 9.1 to 9.3 s with four).
+
+**An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
+
+| ten projects, seconds | in a Linux | on Windows |
+|---|---|---|
+| what lies in them, before a message | 2.3 to 2.7, now **0.6 to 0.7** | 0.8, now **0.3** |
+| what is different after the answer | 1.3, now **0.6** | 0.5, now **0.3** |
+| what colleagues brought meanwhile | 1.2, now **0.6** | 0.3, now **0.1** |
+
+- One project that cannot be read loses its own answer and no other (`pkg/git/side_tests.blood`).
+- The red alarm compares each main line with itself in the same way. Who still calls what is gone is looked for one after the other: it is rare, and reads all projects.
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 
