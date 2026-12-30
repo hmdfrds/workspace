@@ -18,6 +18,7 @@ export default {
     const key = 'hold/' + chat
     // Keep the hooks installed if storage is unavailable. OpenCode can run
     // without a plugin whose setup threw. Only a good read can reopen the chat.
+    let cuts = {past:[], turn:[]}
     let state = 'unknown', limit = null, away = null, restored = false
     const ids = list => Array.isArray(list) && list.every(id => typeof id === 'string' && id)
     const lines = item => ids(item?.messages) && ids(item?.helpers)
@@ -30,6 +31,10 @@ export default {
       if (wait != null && (!lines(wait) || !wait.id || !Number.isSafeInteger(wait.at) ||
           typeof wait.spent !== 'boolean' || !wait.model || !wait.provider || !wait.agent)) return
       if (held != null && (!lines(held) || !ids(held.ids) || !held.ids.length)) return
+      if (saved.cuts != null) {
+        if (!ids(saved.cuts.past) || !ids(saved.cuts.turn)) return
+        cuts = saved.cuts
+      }
       state = saved.state
       away = held ?? null
       limit = wait ?? null
@@ -51,9 +56,10 @@ export default {
       last = job.catch(() => {})
       return job
     }
-    const put = async (next, rotate = true, usage = limit, nextAway = away) => {
+    const put = async (next, rotate = true, usage = limit, nextAway = away, nextCuts = cuts) => {
       const changed = away !== nextAway || !!sleeping() !== !!(usage && !usage.spent)
-      await ctx.storage.set(key, {state:next, limit:usage, away:nextAway})
+      await ctx.storage.set(key, {state:next, limit:usage, away:nextAway, cuts:nextCuts})
+      cuts = nextCuts
       away = nextAway
       state = next
       limit = usage
@@ -104,6 +110,45 @@ export default {
         helpers:turn.filter(report).map(m => m.metadata.childID).filter(Boolean)
       }
     }
+    // A Stop starts while the Lead can still finish. Keep only IDs that
+    // belong to this chat's current context and verify the outcome after cut.
+    const closed = () => state === 'stopping' ? cuts.past : cuts.past.concat(cuts.turn)
+    const mark = async () => {
+      const rows = await history(chat)
+      const here = new Set(rows.map(m => m.id))
+      return {past:closed().filter(id => here.has(id)), turn:turnOf(rows).messages}
+    }
+    const ended = async () => {
+      if (!cuts.turn.length) return cuts
+      const rows = await history(chat)
+      const at = rows.findIndex(m => m.id === cuts.turn[0])
+      const idle = at < 0 ? null : rows.slice(at + 1).find(m => m.type === 'idle')
+      if (!idle) throw Error('Check the end of the stopped order.')
+      return idle.outcome === 'interrupted' ? cuts : {past:cuts.past, turn:[]}
+    }
+
+    // An idle event stays in the transcript but never reaches the model.
+    // Keep a stopped order only when the person replied to that exact line.
+    // Tool results have no message ID. They travel with the step that asked.
+    const context = e => {
+      if (e.sessionID !== chat || (!cuts.past.length && !cuts.turn.length)) return
+      const skip = new Set(closed()), replies = new Set()
+      for (let i = e.messages.length - 1; i >= 0; i--) {
+        const m = e.messages[i]
+        if (m.role !== 'user') continue
+        const original = m.metadata?.workspaceReply
+        if (skip.has(m.id)) {
+          if (replies.has(original ?? m.id)) skip.delete(m.id)
+        } else if (original) replies.add(original)
+      }
+      let omit = false
+      e.messages = e.messages.filter(m => {
+        if (m.role === 'user') omit = skip.has(m.id)
+        return !omit
+      })
+    }
+    await ctx.session.hook('context', context)
+    await ctx.session.hook('compaction', context)
     const sameModel = e => e.model.id === limit.model && e.model.providerID === limit.provider && e.agent === limit.agent
     const clear = () => put(state, false, null)
     const stop = sessionID => ctx.session.interrupt({sessionID,resume:false})
@@ -261,12 +306,13 @@ export default {
     const view = (ok,check = false,waiting = false) => {
       const visible = trouble.size ? 'unknown' : waiting ? 'checking' :
         state === 'open' && left() ? 'stopped' : check ? 'idle' : state
-      return {ok,chat,state:visible,ticket,version:3,instance,serial:++serial,
-        away:away && {messages:away.messages,helpers:away.helpers},
+      const messages = closed().concat(away?.messages ?? [])
+      return {ok,chat,state:visible,ticket,version:4,instance,serial:++serial,
+        stopped:messages.length || away ? {messages,helpers:away?.helpers ?? []} : null,
         usage:sleeping() ? {at:limit.at,messages:limit.messages,helpers:limit.helpers} : null}
     }
     const take = async input => {
-      if (input?.chat !== chat || input?.version !== 3) return {ok:false}
+      if (input?.chat !== chat || input?.version !== 4) return {ok:false}
       const result = await ctx.session.get({sessionID:chat})
       const owner = result.data ?? result
       if (owner.id !== chat || owner.location?.directory !== ctx.location.directory) return {ok:false}
@@ -282,17 +328,19 @@ export default {
       if (input.ticket !== ticket) return view(false)
       const free = state === 'open' || state === 'stopped'
       if (input.action === 'pause' && free) await put('paused')
-      else if (input.action === 'stop') await put('stopping', true, null)
+      else if (input.action === 'stop') await put('stopping', true, null, away, await mark())
       else if (input.action === 'cut' && state === 'stopping') {
         if (typeof input.target !== 'string' || !await own(input.target)) return view(false)
         await ctx.session.interrupt({sessionID:input.target, resume:false})
         ticket = randomUUID()
       }
-      else if (input.action === 'end' && state === 'stopping') await put('stopped')
+      else if (input.action === 'end' && state === 'stopping') await put('stopped', true, limit, away, await ended())
       else if ((input.action === 'go' && state === 'paused') ||
                (input.action === 'listen' && (state === 'stopped' || left() || checkInbox(owner)))) {
-        const before = state, beforeAway = away
-        await put('open', true, limit, null)
+        // A correction still in the inbox continues only the order just stopped.
+        const before = state, beforeAway = away, beforeCuts = cuts
+        const corrected = state === 'stopped' && input.action === 'listen'
+        await put('open', true, limit, null, corrected ? {past:cuts.past, turn:[]} : cuts)
         active.add(chat)
         try {
           if (input.action === 'listen') await ctx.session.interrupt({sessionID:chat, resume:true})
@@ -300,7 +348,7 @@ export default {
             text:'Go on with the work I paused. Read my latest instructions and the reports first.'})
         } catch (e) {
           active.delete(chat)
-          await put(before, true, limit, beforeAway)
+          await put(before, true, limit, beforeAway, beforeCuts)
           throw e
         }
       } else return view(false)

@@ -1,0 +1,120 @@
+/// The two titles drive the local provider. Only the real chat can supply the
+/// receipts and the interruption between them.
+namespace workspace
+
+priv fn give_task(mut d: desk.Desk<State, Msg>, file: str) {
+    d.send(.Tasks(.Open { file: file.clone() }))
+    let give = d.s.tasks.home.child("bar").child("give")
+    assert d.s.tasks.opened == file && d.at(give).w > 0.0
+    d.give(.Activate { id: give })
+}
+
+priv fn answer_streaming(s: State) -> bool {
+    s.chat.talk.offers(.Stop) && s.chat.talk.said.any(|m| m.who == talk.Who.Ai && m.open && m.words().contains("word 3"))
+}
+
+priv fn task_interrupted(s: State) -> bool {
+    !s.chat.talk.working() && s.chat.talk.can_send() && s.chat.talk.said.any(|m| m.who == talk.Who.Note && m.cut && m.words() == "Stopped.")
+}
+
+priv fn visible_orders(s: State, line: u64) -> str {
+    for m in s.chat.talk.said {
+        if m.who == talk.Who.Ai && !m.open && m.words().starts_with("${line}: Orders ") { return m.words() }
+    }
+    ""
+}
+
+test "with opencode: Stop one task and keep the answer to the next on its own line (#46)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if (std.sys.Env.var("WORKSPACE_LIVE") ?? "") != "1" { std.test.skip("needs opencode with the stand-in") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let env = git.env_of(std.sys.Env.vars_bytes(), "")
+        let t = trial.at(dir.path(), env)?
+        let folder = "${t.folder}/space"
+        let one = "20261220-090000.md"
+        let two = "20261220-100000.md"
+        let first = "# Count the labels SLOW\nLeave the shelf alone."
+        let second = "# LINES\nLeave the books alone."
+        t.write("space/Tasks/${one}", first)?
+        t.write("space/Tasks/${two}", second)?
+        let d: desk.Desk<State, Msg> = desk.of(State.of(folder, today.day_at(std.sys.Clock.wall())?))
+        d.s.today.wants.push(.Open { day: d.s.today.now })
+        d.send(.Start)
+        d.s.wants.push(.Connect)
+        let jobs = std.sync.Channel.new<Job>(0)
+        let talks = std.sync.Channel.new<Job>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let around = Around { env, out: opencode.outside() }
+        let before = sent.State { folder: folder.clone() }
+        scope {
+            let worker = fork { work_behind(jobs, around, tell) }
+            let listen = fork { work_behind(talks, around, tell) }
+            let send = fork { work_behind(talks, around, tell) }
+            let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => s.chat.ready() && s.tasks.tasks.len() == 2 }
+            d.send(.Go(.Tasks))
+            give_task(mut d, one)
+            let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => answer_streaming(s) }
+            assert answer_streaming(d.s)
+            let stop = d.s.chat.home.child("chat").child("write").child("field").child("under").child("stop")
+            assert d.at(stop).w > 0.0
+            d.give(.Activate { id: stop })
+            let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => task_interrupted(s) }
+            assert task_interrupted(d.s)
+            assert d.s.sent.here.lines.len() == 1 && d.s.sent.here.lines[0].answer == ""
+            d.send(.Tasks(.Board))
+            give_task(mut d, two)
+            let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ =>
+                !s.chat.talk.working() && visible_orders(s, 2) != ""
+            }
+            assert !d.s.chat.talk.working()
+            while d.s.work(0) {}
+            before.refresh()
+            std.test.assert_eq_str("Give a different task", visible_orders(d.s, 2), "2: Orders 2.")
+            assert before.here.lines.len() == 2 && before.here.pending.len() == 0
+            assert before.here.lines[0].word == sent.Word.Stopped && before.here.lines[0].answer == ""
+
+            // Reply names exactly the order that can come back.
+            d.send(.Sent(.Reply { number: 1 }))
+            assert d.s.chat.about is .Some(a) && a.line == 1
+            d.s.chat.paste("LINES")
+            d.send(.Chat(.Send))
+            let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ =>
+                !s.chat.talk.working() && visible_orders(s, 1) != ""
+            }
+            while d.s.work(0) {}
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(talks)
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move worker)
+            std.tasks.Task.join_ok(move listen)
+            std.tasks.Task.join_ok(move send)
+        }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move talks)
+        std.sync.Channel.release(move told)
+
+        let again = sent.State { folder: folder.clone() }
+        again.refresh()
+        let lines = again.here.lines.clone()
+        let said = d.s.chat.talk.said.clone()
+        assert lines.len() == 2 && again.here.pending.len() == 0
+        let users = [m.id.clone() for m in said if m.who == talk.Who.Me && !m.echo]
+        assert users.len() == 3 && users[0] != users[1] && users[2] != users[0] && users[2] != users[1]
+        for i in 0..2 {
+            let path = "Tasks/${if i == 0 { one.clone() } else { two.clone() }}"
+            assert lines[i].day == path && before.here.lines[i].messages == [users[i].clone()]
+            assert said.any(|m| m.id == users[i] && !m.echo && m.words() == "${lines[i].words}\nThe page: ${path}\n\n(line ${i + 1})")
+            assert std.sys.Fs.read_text("${folder}/${path}")? == (if i == 0 { first.clone() } else { second.clone() })
+        }
+        std.test.assert_eq_str("Reply to the first task", visible_orders(d.s, 1), "1: Orders 1, 2, 1.")
+        assert lines[0].messages == [users[0].clone(), users[2].clone()]
+        assert lines[1].messages == [users[1].clone()] && lines[1].answer == before.here.lines[1].answer
+        for i in 0..2 {
+            let receipt = visible_orders(d.s, i + 1)
+            assert said.any(|m| m.who == talk.Who.Ai && !m.open && m.id == lines[i].answer && m.words() == receipt)
+        }
+    }
+}
