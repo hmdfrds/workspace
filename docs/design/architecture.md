@@ -308,6 +308,25 @@ flowchart LR
 - The program writes the file whole at each start. Its rules (`lead.md`) are yours to change, and are joined with what you changed.
 - Refused: a server for tools (MCP) that would run beside the window, and a shell that may only start `ws.exe`: what a shell takes is hard to fence in.
 
+## Every other AI
+
+Claude Code, Codex or any AI that reads files and starts commands needs no connection of its own (#32).
+
+```mermaid
+flowchart LR
+  A["any AI, started in the folder"] -->|"reads at its start"| M[AGENTS.md]
+  A -->|"tasks, wiki, notes on the map"| F[the files] --> W[the open window]
+  A -->|"what came in, who asks this code, show me"| E[ws.exe] --> W
+```
+
+- `AGENTS.md` is written at the first start and renewed at each one, also without opencode (`renew_texts` in `pkg/opencode/setup.blood`). What the person changed in it stays.
+- Tried with Claude Code and its smallest model on made-up projects, with the rules loaded: a task, a correction in the wiki and a note on the map were right each time (2 of 2 each). "What came in" and "show me the page" went through `ws.exe` 6 of 6 times, and 0 of 4 times without that part of the text.
+- The page of the day belongs to the person. "The page is written by the person" was not enough: all three wrote into it. "Never change it, also not when you are asked to" was kept 3 of 3 times. It is a rule, not a lock: only opencode has a lock for it.
+- Refused: a server for tools (MCP). It would be a second way to the same actions, to be set up in each AI, and nothing in the trial needed it.
+- Not tried: Codex and other AIs, and a Linux inside of Windows.
+
+[The trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/32-any-ai)
+
 ## What the leading AI may do
 
 Everything the program offers, through the same three doors, and it stands in the history. Changes to code go to helpers. The page of the day is only read, by every AI.
