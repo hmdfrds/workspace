@@ -149,6 +149,8 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    `app/odd_tests.blood` draws the whole window with such texts and works it with random keys and clicks (#809): a new place is one more line in `random_place`.
    `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`,
    which asks it on Windows and inside a Linux (#827).
+   `app/power_tests.blood` lets the power go at every write of a click and starts the program again (#846): a new deed that changes two files is one more
+   line in `do_deed`.
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 
