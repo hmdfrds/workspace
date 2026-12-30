@@ -134,7 +134,7 @@ Compare the last commit, the index and the file in that checkout. Count each fil
 
 For choices inside a request, the lead is asked to follow the existing design and make reversible decisions. The answer starts with what it chose, unless danger or missing work comes first. Separate numbered answers need a blank line between them. Pushing, merging, deleting, publishing, spending money and expanding the request still need permission.
 
-For a large order the lead is asked to show one checked piece before starting the rest. The preview has no line number and goes in the same step as the next orders, so it leaves the line open. If the same fault comes back twice, the lead should prove the cause and try one repair there. It asks for help if it cannot prove the cause or that repair fails. These are instructions, and a model can miss them ([#137](https://github.com/hmdfrds/workspace/issues/137)).
+For a large order the lead is asked to start one helper, check its report and show one useful piece before starting the rest. The preview has no line number and goes in the same step as the next orders, so it leaves the line open. If the same fault comes back twice, the lead should prove the cause and try one repair there. It asks for help if it cannot prove the cause or that repair fails. These are instructions, and a model can miss them ([#137](https://github.com/hmdfrds/workspace/issues/137)).
 
 Only when you ask what remains does the lead read `open-today.json` once, even after a summary. The count at the end must match. A missing, incomplete or oversized list gives no answer. An empty list means only that the save the lead read was empty. A later save may have failed.
 
