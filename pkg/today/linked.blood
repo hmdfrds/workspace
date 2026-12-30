@@ -1,12 +1,43 @@
-/// A saved task can have several boxes on one day. The copy becomes the editor only after the file is saved.
+/// Several saved tasks can be waiting for the same day. Check them against one reading and do one write.
 /// Tests: linked_tests.blood and app/linked_box_tests.blood.
 namespace today
 
 @derive(Copy, Eq)
 pub enum Answer { Saved, Changed, Waiting }
 
-/// A busy page can wait. A different line cannot be retried against whatever stands there next.
-pub fn State.linked(mut s: State, day: std.time.Date, edits: Vec<markdown.BoxEdit>, confirmed: Option<i64> = .None) -> Answer needs { std.sys.Fs } {
+/// The edits of one task on this day belong together. On restart the previous write may have succeeded.
+pub struct BoxChange { edits: Vec<markdown.BoxEdit>, recovered: Option<i64> = .None }
+
+/// Two owners of a row are a conflict. Neither can speak for it.
+priv fn claims(changes: Vec<BoxChange>) -> std.Map<u64, u64> {
+    let rows = std.Map.new<u64, u64>()
+    for change in changes {
+        for edit in change.edits {
+            let n = rows.lookup(edit.row) ?? 0u64
+            rows.insert(edit.row, n + 1)
+        }
+    }
+    rows
+}
+
+/// Test the whole click before taking any of it. An already finished one needs no Undo, even after a restart.
+/// A newer day can mean someone put the original box back between the last save and this recovery.
+fn BoxChange.apply(c: BoxChange, mut page: markdown.Page, rows: std.Map<u64, u64>, written: Option<i64>) -> bool {
+    let copy = page.clone()
+    for edit in c.edits {
+        if (rows.lookup(edit.row) ?? 0u64) != 1 { return false }
+        match copy.apply_box(edit) {
+            .Changed => return false
+            .Already => {}
+            .Applied => if c.recovered is .Some(at) && written is .Some(now) && now > at { return false }
+        }
+    }
+    page = copy
+    true
+}
+
+/// A busy page can wait. A changed row ends just its own request, without taking unrelated edits with it.
+pub fn State.linked(mut s: State, day: std.time.Date, changes: Vec<BoxChange>) -> Answer needs { std.sys.Fs } {
     let here = day == s.day
     if here && s.page.halfway() { return .Waiting }
     try {
@@ -18,39 +49,37 @@ pub fn State.linked(mut s: State, day: std.time.Date, edits: Vec<markdown.BoxEdi
             s.page.now(disk.clone())
             s.kept = s.page.page.changes
         }
+        let file = file_of(s.folder, day)
+        let written: Option<i64> = if changes.any(|c| c.recovered.is_some()) && std.sys.Fs.exists(file)? { .Some(std.sys.Fs.stat(file)?.modified.ns) } else { .None }
         let page = if here { s.page.page.clone() } else { s.left.take(name_of(day), disk) }
-        for edit in edits {
-            if page.apply_box(edit) == markdown.BoxResult.Changed {
-                s.said.note = "A line on ${name_of(day)} changed. Its boxes were left alone."
-                s.ask_days()
-                return .Changed
+        let rows = claims(changes)
+        let changed = false
+        let accepted = false
+        let before = page.changes
+        for c in changes {
+            if c.apply(mut page, rows, written) { accepted = true } else { changed = true }
+        }
+        if accepted && (page.changes != before || page.text != disk) {
+            let now = keep_day(s.folder, day, disk, page.text, mut s.acts)?
+            if here {
+                s.page.page = page
+                s.saved(now)
+            } else {
+                if now.aside != "" { s.said.note = files.aside_note(now.aside) }
+                s.left.put(name_of(day), page)
+                s.wrote(day, now.text)
             }
         }
-        if page.text == disk { return .Saved }
-        // The previous write can have succeeded before the list was cleared. If the person put the same
-        // box back afterwards, its text alone would let a restart perform the old click again.
-        if confirmed is .Some(at) && std.sys.Fs.exists(file_of(s.folder, day))? && std.sys.Fs.stat(file_of(s.folder, day))?.modified.ns > at {
-            s.said.note = "A newer version of ${name_of(day)} was left alone. Check its boxes."
+        if changed {
+            s.said.note = "Check the boxes on ${name_of(day)}. A newer or disputed line was left alone."
             s.ask_days()
             return .Changed
         }
-        let now = keep_day(s.folder, day, disk, page.text, mut s.acts)?
-        if here {
-            s.page.page = page
-            s.saved(now)
-        } else {
-            if now.aside != "" { s.said.note = files.aside_note(now.aside) }
-            s.left.put(name_of(day), page)
-            s.wrote(day, now.text)
-        }
         .Saved
     } catch {
-        std.sys.IoError { path, .. } => {
-            s.said.trouble = "The task was saved. Its boxes are waiting for ${path}"
-            .Waiting
-        }
+        std.sys.IoError { .. } => .Waiting
         std.Malformed { .. } => {
-            s.said.trouble = "The boxes are waiting. This day is not plain text: ${name_of(day)}"
+            s.said.trouble = "This day is not plain text: ${name_of(day)}"
             .Waiting
         }
     }

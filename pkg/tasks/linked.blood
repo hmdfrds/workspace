@@ -5,13 +5,13 @@ namespace tasks
 
 /// All edits on one day are made in a single copy of its page.
 @derive(std.Json, Eq)
-pub struct OnDay { day: str, edits: Vec<markdown.BoxEdit> = [] }
+struct OnDay { day: str, edits: Vec<markdown.BoxEdit> = [] }
 
 @derive(Copy, Eq, std.Json)
-pub enum SavedAs { Kept, Deleted, Restored }
+enum SavedAs { Kept, Deleted, Restored }
 
 @derive(std.Json, Eq)
-pub struct After {
+struct After {
     file: str
     result: SavedAs
     mark: str
@@ -21,7 +21,28 @@ pub struct After {
 }
 
 @derive(std.Json, Eq)
-struct Waiting { tasks: Vec<After> = [] }
+struct Waiting { tasks: Vec<After> }
+
+/// A day is read and written once even when several tasks are waiting for it.
+pub struct DueDay { day: str, clicks: Vec<DueClick> = [] }
+pub struct DueClick { file: str, edits: Vec<markdown.BoxEdit>, recovered: Option<i64> }
+
+/// An unknown task or day cannot acknowledge a click. Never replace a list we cannot account for.
+fn Waiting.valid(q: Waiting) -> bool {
+    let files = std.Map.new<str, bool>()
+    for item in q.tasks {
+        if file_of("Tasks/${item.file}") is .None || files.contains(item.file) || item.mark.len != 44 || item.days.len() == 0 { return false }
+        files.insert(item.file.clone(), true)
+        let days = std.Map.new<str, bool>()
+        for batch in item.days {
+            let parsed = std.time.parse_date(batch.day) ?? return false
+            if batch.day != std.time.format_date(parsed) || days.contains(batch.day) || batch.edits.len() == 0 { return false }
+            days.insert(batch.day.clone(), true)
+            for e in batch.edits { if e.before.len != 44 || e.after.len != 44 || e.before == e.after { return false } }
+        }
+    }
+    true
+}
 
 @derive(Copy, Eq)
 pub enum Reading { Idle, Waiting, Read }
@@ -29,7 +50,9 @@ pub enum Reading { Idle, Waiting, Read }
 pub struct Links {
     reading: Reading = Reading.Idle
     known: str = ""
-    waiting: Waiting = Waiting {}
+    waiting: Waiting = Waiting { tasks: [] }
+    /// Only on restart can a previous successful day write be missing its acknowledgement.
+    recovered: Vec<str> = []
     dirty: bool = false
 }
 
@@ -71,12 +94,11 @@ priv fn State.read_links(mut s: State) -> bool needs { std.sys.Fs } {
             s.said.trouble = "The list of waiting boxes is damaged: ${s.box_file()}"
             return false
         } }
-        for item in queue.tasks {
-            if file_of("Tasks/${item.file}") is .None {
-                s.said.trouble = "A waiting box has an invalid task name: ${s.box_file()}"
-                return false
-            }
+        if !queue.valid() {
+            s.said.trouble = "There is an invalid entry in the list of waiting boxes: ${s.box_file()}"
+            return false
         }
+        s.links.recovered = [x.file.clone() for x in queue.tasks if x.confirmed.is_some()]
         s.links.waiting = queue
     }
     s.links.known = text
@@ -99,6 +121,7 @@ priv fn State.store_links(mut s: State, queue: Waiting) -> bool needs { std.sys.
         s.said.trouble = "The boxes waiting for their days could not be saved: ${s.box_file()}"
         return false
     } }
+    s.links.recovered.retain(|name| queue.tasks.any(|x| x.file == name && x.confirmed.is_some()))
     s.links.known = next
     s.links.waiting = queue.clone()
     s.links.dirty = false
@@ -138,7 +161,7 @@ fn State.before_typing(mut s: State, ix: u64) needs { std.sys.Fs } {
         let stamp = s.recorded() ?? return
         queue.tasks[at].confirmed = .Some(stamp)
     } else { queue.tasks[at].mark = mark }
-    if !s.store_links(queue) { s.said.note = "Check the boxes of Tasks/${file}. The task was saved separately." }
+    if !s.store_links(queue) { s.said.note = "Check the boxes of Tasks/${file}. The task is being saved separately." }
 }
 
 /// An address alone is not the file that was on the card. A replacement at the same path stays where it is.
@@ -183,20 +206,38 @@ priv fn State.recorded(s: State) -> Option<i64> needs { std.sys.Fs } {
 
 /// A later save of the person's words is fine. A move in the opposite direction cancels the remaining work.
 priv fn State.same_place(s: State, item: After) -> Option<bool> needs { std.sys.Fs } {
-    let name = "${s.folder}/Tasks/${item.file}"
+    let dir = "${s.folder}/Tasks"
+    let live = "${dir}/${item.file}"
+    let gone = item.result == SavedAs.Deleted
+    let path = if gone { "${dir}/Deleted/${item.file}" } else { live.clone() }
     try {
-        let there = std.sys.Fs.exists(name)?
-        if item.result == SavedAs.Deleted { .Some(!there && std.sys.Fs.exists("${s.folder}/Tasks/Deleted/${item.file}")?) }
-        else { .Some(there) }
+        if gone && std.sys.Fs.exists(live)? || !std.sys.Fs.exists(path)? { return .Some(false) }
+        if std.sys.Fs.stat(path)?.kind is .File { .Some(true) } else { .None }
     } catch { std.sys.IoError { .. } => .None }
+}
+
+/// The status disappears with the last unfinished day. A task that has not been saved has its own warning.
+pub fn State.waiting_day(s: State) -> Option<str> {
+    for item in s.links.waiting.tasks {
+        if item.confirmed.is_some() && item.days.len() > 0 { return .Some(item.days[0].day.clone()) }
+    }
+    .None
+}
+
+fn After.offer(item: After, mut days: Vec<DueDay>, recovered: bool) {
+    for batch in item.days {
+        let click = DueClick { file: item.file.clone(), edits: batch.edits.clone(), recovered: if recovered { item.confirmed } else { .None } }
+        if days.find_index(|x| x.day == batch.day) is .Some(at) { days[at].clicks.push(click) }
+        else { days.push(DueDay { day: batch.day.clone(), clicks: [click] }) }
+    }
 }
 
 /// The first time, require the exact result. Save the decision before changing a day.
 /// Once confirmed, ordinary typing in the task cannot erase a debt to a busy day.
-pub fn State.ready_boxes(mut s: State) -> Vec<After> needs { std.sys.Fs } {
+pub fn State.ready_boxes(mut s: State) -> Vec<DueDay> needs { std.sys.Fs } {
     if s.links.reading == Reading.Idle || !s.read_links() || s.links.waiting.tasks.len() == 0 { return [] }
-    let queue = Waiting {}
-    let ready: Vec<After> = []
+    let queue = Waiting { tasks: [] }
+    let ready: Vec<DueDay> = []
     for item in s.links.waiting.tasks {
         if item.confirmed is .None && s.task_at(item.file) is .Some(ix) && s.tasks[ix].unsaved {
             queue.tasks.push(item.clone())
@@ -208,7 +249,8 @@ pub fn State.ready_boxes(mut s: State) -> Vec<After> needs { std.sys.Fs } {
         match answer {
             .Some(true) => {
                 if !confirmed { next.confirmed = s.recorded() }
-                if next.confirmed.is_some() { ready.push(next.clone()) }
+                if next.confirmed.is_some() { next.offer(mut ready, s.links.recovered.contains(next.file)) }
+                else { s.said.trouble = "Waiting to check when the list of boxes was saved." }
             }
             .Some(false) => {
                 if s.said.trouble == "" { s.said.note = "Tasks/${item.file} changed. Its waiting boxes were left alone." }
@@ -226,10 +268,14 @@ pub fn State.ready_boxes(mut s: State) -> Vec<After> needs { std.sys.Fs } {
 }
 
 /// Forget just the days that answered. If the last write fails, the same day can recognise its own result.
-pub fn State.answered_box(mut s: State, item: After, day: str) {
-    let ix = s.links.waiting.tasks.find_index(|x| x.file == item.file) ?? return
-    s.links.waiting.tasks[ix].days.retain(|d| d.day != day)
-    s.links.dirty = true
+pub fn State.answered_box(mut s: State, day: DueDay) {
+    for ix in 0..s.links.waiting.tasks.len() {
+        let file = s.links.waiting.tasks[ix].file.clone()
+        if day.clicks.any(|x| x.file == file) {
+            s.links.waiting.tasks[ix].days.retain(|d| d.day != day.day)
+            s.links.dirty = true
+        }
+    }
 }
 
 pub fn State.keep_links(mut s: State) needs { std.sys.Fs } {
