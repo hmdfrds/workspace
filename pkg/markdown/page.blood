@@ -27,7 +27,8 @@ pub struct Page {
 
 /// What the line `line` is, and how many bytes at its start say so. Those bytes are drawn as a box, a dot or a size,
 /// never as letters, and the caret never stands inside them. The editor finds three kinds: `Code` depends on the lines before,
-/// `Picture` on whether there is one to draw (pictures.blood), and `Table` on the line below (table.blood).
+/// `Picture` on whether there is one to draw (pictures.blood), and `Table` on the line below (table.blood). An entry that is moved in is `Plain` here:
+/// it is no task and ends no list. What it shows is said by `kind_shown` (entries.blood).
 pub fn kind_of(line: str) -> (Kind, u64) {
     // Nearly every line of a page ends here: it begins with a letter or a space.
     if line.len == 0 { return (Kind.Plain, 0) }
@@ -67,11 +68,11 @@ pub fn Page.line(p: Page, at: u64) -> (u64, u64) {
     (from, to)
 }
 
-/// The first place in the line of `at` where the caret may stand: behind its mark.
+/// The first place in the line of `at` where the caret may stand: behind its mark, which in code is only a word.
 priv fn Page.begin(p: Page, at: u64) -> u64 {
     let (from, to) = p.line(at)
-    let (_, mark) = kind_of(p.text[from..to])
-    from + mark
+    let (_, mark) = kind_shown(p.text[from..to])
+    if mark > 0 && p.in_code(from) { from } else { from + mark }
 }
 
 pub fn Page.first(p: Page) -> u64 { std.num.min(p.caret, p.anchor) }
@@ -110,17 +111,26 @@ pub fn Page.lines(p: Page) -> (u64, u64) {
     if low > from && p.last() <= p.begin(p.last()) { (from, low - 1) } else { (from, high) }
 }
 
-/// Whether the line at `at` is in a block of code or is one of the two around it: there a sign of a list is only a sign.
+/// Whether the line at `at` is in a block of code or is one of the two around it: there a sign of a list is only a sign. Goes from one line with the signs of
+/// a block to the next one: the caret asks this at each step, and a page can have 10,000 lines.
 fn Page.in_code(p: Page, at: u64) -> bool {
+    let (here, end) = p.line(at)
     let fence = Fence {}
     let from = 0u64
-    for line in p.text.split("\n") {
-        let place = fence.next(line)
-        if at <= from + line.len { return place != Place.Outside }
-        from += line.len + 1
+    // Where the next one of both signs stands: none is looked for again before it was passed.
+    let (ticks, waves): (Option<u64>, Option<u64>) = (.Some(0), .Some(0))
+    loop {
+        if ticks is .Some(t) && t <= from { ticks = next_of(p.text, from, end, "```") }
+        if waves is .Some(w) && w <= from { waves = next_of(p.text, from, end, "~~~") }
+        let next = match (ticks, waves) { (.Some(t), .Some(w)) => std.num.min(t, w), (.Some(t), .None) => t, (.None, .Some(w)) => w, (.None, .None) => return fence.long > 0 }
+        let (low, high) = p.line(next)
+        let place = fence.next(p.text[low..high])
+        if low == here { return place != Place.Outside }
+        from = high + 1
     }
-    false
 }
+
+priv fn next_of(text: str, from: u64, to: u64, sign: str) -> Option<u64> { try { .Some(from + text[from..to].find(sign)?) } catch { std.NotFound { .. } => .None } }
 
 /// Selects everything, with the sign of the first line: whoever types then has only what was typed (#216).
 pub fn Page.all(mut p: Page) { p.caret = p.text.len; p.anchor = 0 }
@@ -183,8 +193,9 @@ pub fn Page.write(mut p: Page, text: str) { if text != "`" || !p.as_code() { p.t
 pub fn Page.paste(mut p: Page, text: str) {
     if p.as_link(text) { return }
     let (from, to) = p.line(p.caret)
-    let mark = kind_of(p.text[from..to]).1
-    if mark > 0 && from + mark == to && p.caret == p.anchor && kind_of(text[0..text.find("\n") ?? text.len]).1 > 0 { p.anchor = from }
+    let begins = text[0..text.find("\n") ?? text.len]
+    // The spaces before the sign stay, unless the text brings its own.
+    if p.begin(p.caret) > from && p.begin(p.caret) == to && p.caret == p.anchor && kind_shown(begins).1 > 0 { p.anchor = if margin_of(begins) > 0 { from } else { from + margin_bytes(p.text[from..to], to - from) } }
     p.take(text, false)
 }
 
@@ -228,43 +239,27 @@ pub fn Page.put_all(mut p: Page, text: str) {
     p.put(start, start)
 }
 
-/// A new line. A list or a quote goes on by itself, also a list that is moved in; Enter on an empty line of it ends it. In code nothing goes on: there
-/// `- name: a` is a word of it (#374).
+/// A new line. A list or a quote goes on by itself, as deep as it is. Enter on an empty entry moves it out of the one it stands in, and ends the list when it
+/// stands in none. In code nothing goes on: there `- name: a` is a word of it (#374).
 pub fn Page.enter(mut p: Page) {
     let (from, to) = p.line(p.caret)
     if p.in_code(from) { p.write("\n"); return }
-    let (kind, mark) = kind_of(p.text[from..to])
-    if kind == Kind.Plain && p.enter_inside(from, to) { return }
-    let listed = kind == Kind.Bullet || kind == Kind.Number || kind == Kind.Open || kind == Kind.Done || kind == Kind.Quote
-    if listed && p.caret == p.anchor && to == from + mark {
-        p.replace(from, to, "")
-    } else if listed {
-        let next = if number_of(p.text[from..to]) is .Some((n, _)) { "\n${n + 1}${p.text[from + mark - 2..from + mark]}" } else { "" }
-        p.write(match kind { .Bullet => "\n${p.text[from..from + mark]}", .Number => next, .Quote => "\n> ", _ => "\n- [ ] " })
-    } else {
-        p.write("\n")
-    }
-}
-
-/// Enter in an entry that is moved in below another one: the next one stands as deep and has the same sign. False: this line, or the place in it, is none.
-priv fn Page.enter_inside(mut p: Page, from: u64, to: u64) -> bool {
     let line = p.text[from..to].clone()
-    let deep = line.len - line.trim_start().len
-    let own = line[deep..line.len].clone()
-    let (kind, mark) = kind_of(own)
-    if deep == 0 || !(kind == Kind.Bullet || kind == Kind.Number || kind == Kind.Open || kind == Kind.Done) || p.first() < from + deep + mark { return false }
-    if p.caret == p.anchor && own.len == mark { p.replace(from, to, ""); return true }
-    let sign = if number_of(own) is .Some((n, _)) { "${n + 1}${own[mark - 2..mark]}" } else if kind == Kind.Bullet { own[0..mark].clone() } else { "- [ ] " }
+    let (kind, mark) = kind_shown(line)
+    if !kind.is_entry() && kind != Kind.Quote { p.write("\n"); return }
+    let deep = margin_bytes(line, line.len * TAB)
+    if p.caret == p.anchor && line.len == mark { if deep > 0 { p.move_entry(true) } else { p.replace(from, to, "") }; return }
+    let own = line[deep..mark]
+    let sign = if number_of(own) is .Some((n, _)) { "${n + 1}${own[own.len - 2..own.len]}" } else if kind == Kind.Bullet || kind == Kind.Quote { own.clone() } else { "- [ ] " }
     p.write("\n${line[0..deep]}${sign}")
-    true
 }
 
-/// Backspace and Delete. At the start of a line, Backspace first takes the box, dot or size away.
+/// Backspace and Delete. At the start of a line, Backspace first moves an entry out of the one it stands in, and takes the box, dot or size away.
 pub fn Page.erase(mut p: Page, right: bool, unit: ui.CaretUnit) {
     if p.caret != p.anchor { p.remove(); return }
     let (from, _) = p.line(p.caret)
     if !right && p.caret == p.begin(p.caret) && p.caret > from {
-        p.replace(from, p.caret, "")
+        if p.on_entry() && margin_of(p.text[from..p.caret]) > 0 { p.move_entry(true) } else { p.replace(from, p.caret, "") }
         return
     }
     let to = p.next(p.caret, right, unit)
@@ -276,10 +271,11 @@ pub fn Page.erase(mut p: Page, right: bool, unit: ui.CaretUnit) {
 /// Ticks the box in the line that starts at `from`, or clears it. The caret stays where it is.
 pub fn Page.tick(mut p: Page, from: u64) {
     let (start, to) = p.line(from)
-    let (kind, _) = kind_of(p.text[start..to])
+    let (kind, mark) = kind_shown(p.text[start..to])
     if kind != Kind.Open && kind != Kind.Done { return }
     let caret = p.caret
-    p.replace(start + 3, start + 4, if kind == Kind.Open { "x" } else { " " })
+    // "] " stands behind the sign.
+    p.replace(start + mark - 3, start + mark - 2, if kind == Kind.Open { "x" } else { " " })
     p.put(caret, caret)
 }
 
