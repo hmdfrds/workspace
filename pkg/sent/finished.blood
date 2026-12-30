@@ -1,0 +1,139 @@
+/// A final status observed after a helper's commits, for one request sent by
+/// this window. A file on the disk can restore an outcome, never this watch.
+namespace sent
+
+struct Watch {
+    number: u64, message: str, prompt: str
+    answer: str = "", orders: Vec<Given> = [], last: Option<repo.Run> = .None
+    first: i64 = 0, commits: Vec<str> = []
+}
+
+/// Only a pending request can start this observation. A restored line cannot.
+pub fn State.watch_line(mut s: State, message: str, prompt: str, t: talk.State) -> bool {
+    if message == "" || !s.at_host(t) || s.reader.tracked.any(|w| w.message == message) { return false }
+    let i = s.here.pending.find_index(|p| p.id == message && !p.away) ?? return false
+    let (body, number) = talk.line_of(prompt)
+    if number != s.here.pending[i].number || !talk.is_the_line(body, s.here.pending[i].words) { return false }
+    s.reader.tracked.push(Watch { number, message: message.clone(), prompt: prompt.trim().clone() })
+    true
+}
+
+priv fn State.at_host(s: State, t: talk.State) -> bool {
+    if !s.same_place() || !t.can_send() || t.origin() != s.here.source { return false }
+    let .Some(door) = t.door else { return false }
+    let source = s.edits.source
+    source.chat == t.chat && source.connection == t.connection && door.url == source.url && door.linux == source.linux
+}
+
+pub fn State.watching(s: State, message: str) -> bool {
+    let at = s.reader.tracked.find_index(|w| w.message == message) ?? return false
+    let w = s.reader.tracked[at]
+    if !s.same_place() { return false }
+    if s.here.pending.any(|p| !p.away && p.id == message && p.number == w.number) { return true }
+    let ix = s.at(w.number) ?? return false
+    let l = s.here.lines[ix]
+    // A completed answer with no helper or no usable final status is final.
+    // Do not keep a copy of every starting branch for ordinary conversation.
+    if l.answer != "" && !s.at_work(l) && (l.orders.len() == 0 || (l.looked == l.point() && (w.last is .None || l.made.len() == 0))) { return false }
+    !l.away && l.messages.len() == 1 && l.messages[0] == message && !s.ended.contains(l.number) && l.request is .None
+}
+
+pub fn State.forget_line(mut s: State, message: str) { s.reader.tracked.retain(|w| w.message != message) }
+
+/// Never use a guessed time or a status from another order.
+fn State.last_branch(mut s: State, number: u64, point: str, all: Vec<repo.Run>) {
+    let at = s.reader.tracked.find_index(|w| w.number == number) ?? return
+    s.reader.tracked[at].last = .None
+    let ix = s.at(number) ?? return
+    let l = s.here.lines[ix].clone()
+    if !s.watching(s.reader.tracked[at].message) || point != l.point() || l.answer == "" || s.at_work(l) { return }
+    let last = all.find_index(|x| x.text == repo.LAST_LOOK) ?? return
+    let r = all[last]
+    let .Some(tip) = r.tip else { return }
+    if !s.belongs(l, r) || all.count(|x| x.text == repo.LAST_LOOK) != 1 { return }
+    let first = r.from
+    let commits: Vec<str> = []
+    for a in all {
+        if a.helper == r.helper && a.text != repo.LAST_LOOK && a.to > r.from { return }
+        if !a.commits { continue }
+        let .Some(c) = a.tip else { return }
+        if a.helper != r.helper || a.folder != r.folder || c.branch != tip.branch || !s.belongs(l, a) || commits.contains(c.sha) { return }
+        if a.from < first { first = a.from }
+        commits.push(c.sha.clone())
+    }
+    if !commits.contains(tip.sha) { return }
+    s.reader.tracked[at].first = first
+    s.reader.tracked[at].commits = commits
+    s.reader.tracked[at].last = .Some(r.clone())
+    s.reader.tracked[at].answer = l.answer.clone()
+    s.reader.tracked[at].orders = l.orders.clone()
+}
+
+/// The fallback to an unnumbered answer or order is useful on the screen
+/// but never chooses work to send. Check the actual chat after git answers.
+pub fn State.finished(s: State, message: str, t: talk.State, starting: bool = true) -> Option<repo.Finished> {
+    if !s.at_host(t) || !s.watching(message) || (starting && (s.unsaved || s.changed)) || s.reader.loose { return .None }
+    let at = s.reader.tracked.find_index(|w| w.message == message) ?? return .None
+    let w = s.reader.tracked[at]
+    let .Some(last) = w.last else { return .None }
+    let ix = s.at(w.number) ?? return .None
+    let l = s.here.lines[ix]
+    if !l.for_answer(w.answer) || l.orders != w.orders || l.looked != l.point() || l.goes_on() || s.at_work(l) || s.asker(l) != "" { return .None }
+    // A second order can arrive while Git is looking. Check the whole interval again.
+    if !s.assigned(l, last.helper, w.first, last.to) { return .None }
+    let answer = t.said.find_index(|x| x.id == w.answer) ?? return .None
+    let a = t.said[answer]
+    if !(a.who is .Ai) || a.open || a.cut || a.trouble != "" || !a.numbers(t.examples.before(a.id)).contains(l.number) || !l.current(t.said, answer) { return .None }
+    let me = t.said.find_index(|x| !x.echo && x.id == message) ?? return .None
+    // A selection can follow the same first line. Compare the complete text
+    // of the host's message with the one we actually sent, only in memory.
+    let request = t.said[me]
+    if request.cut || request.open || request.trouble != "" || request.words() != w.prompt { return .None }
+    let named = false
+    for i in me + 1..answer {
+        for o in t.said[i].orders {
+            if o.helper == last.helper && w.orders.any(|g| g.id == o.id && g.helper == o.helper && g.from <= w.first && g.rest >= last.to) && talk.label_of(o.label).0 == [l.number] { named = true }
+        }
+    }
+    if !named || l.made[0].store_id == "" { return .None }
+    if l.made.any(|m| m.helper != last.helper || m.path != l.made[0].path || m.store_id != l.made[0].store_id || m.merge || m.was != "" || (m.far != repo.Far.Here && m.far != repo.Far.Server)) { return .None }
+    let .Some(tip) = last.tip else { return .None }
+    if w.commits.len() != l.made.len() || !w.commits.all(|id| l.made.any(|m| m.sha == id)) { return .None }
+    .Some(repo.Finished { number: l.number, message: message.clone(), answer: l.answer.clone(), helper: last.helper.clone(), folder: last.folder.clone(), project: l.made[0].path.clone(), store_id: l.made[0].store_id.clone(), linux: s.edits.source.linux.clone(), tip: tip.clone(), commits: [m.sha.clone() for m in l.made] })
+}
+
+/// The card and a request to send must agree on the answer for every commit.
+priv fn Line.for_answer(l: Line, answer: str) -> bool {
+    answer != "" && l.answer == answer && l.made.len() != 0 && l.made.all(|m| m.answer == answer)
+}
+
+/// Keep only what was observed. A later answer, assignment, or rebase
+/// invalidates the old notice, even when the words of the line are the same.
+@derive(std.Json)
+pub struct SentBranch { message: str, answer: str, orders: Vec<Given>, project: str, helper: str, commits: Vec<str>, result: repo.Delivery }
+
+fn Line.delivery(l: Line) -> Option<repo.Delivery> {
+    let .Some(b) = l.server else { return .None }
+    if l.messages.len() != 1 || l.messages[0] != b.message || !l.for_answer(b.answer) || l.orders != b.orders || l.looked != l.point() || l.request is .Some(_) { return .None }
+    if l.made.len() != b.commits.len() || l.made.any(|m| m.path != b.project || m.helper != b.helper || !b.commits.contains(m.sha) || (m.far != repo.Far.Here && m.far != repo.Far.Server)) { return .None }
+    // A later fetch can show the person has since sent it. That alone
+    // cannot clear a warning about another branch or a pending merge.
+    if (b.result.outcome == repo.OnServer.Refused || b.result.outcome == repo.OnServer.Unknown) && l.made.all(|m| m.far == repo.Far.Server) { return .None }
+    .Some(b.result.clone())
+}
+
+fn Line.notice(l: Line) -> Option<repo.OnServer> {
+    if l.word != Word.Here && l.word != Word.Pushed { return .None }
+    if l.delivery() is .Some(d) && d.outcome != repo.OnServer.Pushed { .Some(d.outcome) } else { .None }
+}
+
+/// The window checked this exact request again as it received the answer.
+pub fn State.delivered(mut s: State, done: repo.Finished, result: repo.Delivery) {
+    let ix = s.at(done.number) ?? return
+    let l = s.here.lines[ix].clone()
+    if !s.watching(done.message) || !l.for_answer(done.answer) || !l.messages.contains(done.message) || l.made.len() != done.commits.len() || l.made.any(|m| !done.commits.contains(m.sha) || m.helper != done.helper || m.path != done.project) { return }
+    s.here.lines[ix].server = .Some(SentBranch { message: done.message.clone(), answer: done.answer.clone(), orders: l.orders.clone(), project: done.project.clone(), helper: done.helper.clone(), commits: done.commits.clone(), result: result.clone() })
+    s.forget_line(done.message)
+    s.changed = true
+    s.settle()
+}

@@ -153,8 +153,42 @@ Today checks the line in the saved page and, if open, in the editor (`pkg/today/
 
 ## 8. Branches and reversions
 
-The program reads local and remote-tracking branches without fetching. “Pushed” is only as recent as the last fetch. On a change of branches it checks whether a pushed branch still fits in its base. The trial merge runs outside the project. An unavailable check gives no conflict label.
+The program reads local and remote-tracking branches without fetching. For work sent by hand, “pushed” is only as recent as the last fetch. On a change of branches it checks whether a pushed branch still fits in its base. The trial merge runs outside the project. An unavailable check gives no conflict label.
 
 For 30 days after a commit, Workspace checks for a revert when the project's branches move. If the work comes back, the label can show it landed again. Newer work on that line in the same project takes precedence. A message that names no commit cannot establish a revert.
+
+### When a line has its own branch
+
+Each project starts at **Wait for me**. In Settings, check the project, GitHub address and starting branch.
+**Push its branch** lets Workspace create one new branch for a finished line. **Push and remind me** also
+keeps a dot until the work lands or you dismiss it. Merges stay in [pull requests](https://docs.github.com/en/get-started/using-github/github-flow).
+
+- **Allow for new lines** applies to new assignments from this window. The lead and its helpers gain no
+  permission. **Stop for this project** works even with the drive unplugged.
+  Stop, Leave out and Remove take permission away, even on the last click before closing.
+  A push already in progress may still arrive. A server can keep uploaded commits even if it refuses the name.
+- Only the window holding `open.lock` can use the choice. Windows protects `branches.allowed` for the
+  signed-in user. The choice names its purpose, workspace, project, server and starting branch.
+  A copy in another workspace does nothing. A program running as this user can write another choice.
+  If saving fails, all projects wait in this window. Check the choice on restart.
+- Workspace records the starting commit and local branch names before handing over the request. The
+  full message including selected text, a numbered order to one helper, its commands and the numbered answer must agree.
+  A retry, a time in Git's log or an unnumbered answer cannot give permission.
+- The helper stages the intended files, uses `git -c core.abbrev=no commit -m 'Subject'` with the project's
+  message, and finishes with a separate `git status --porcelain=v2 --branch` in the same checkout.
+  Workspace checks Git's full commit IDs and the clean checkout. Extra commits leave the work here.
+- The worker checks the saved choice, the repository, the branch, its checkout and every parent again.
+  Only the named branch can be created. [Git's empty lease](https://git-scm.com/docs/git-push)
+  (`--force-with-lease=refs/heads/<name>:`) prevents an update if somebody has taken the name.
+- A project needs a single direct GitHub HTTPS address for reading and pushing. Git runs where the project
+  lives. On Windows it uses Git Credential Manager. In WSL the temporary
+  folder and Git are in that Linux. Its Git must name `cache`, `libsecret`, `manager` or `manager-core`
+  directly for the address. If Workspace cannot confirm the project identity, the work waits.
+- A fresh reading of the server decides “pushed”. A refusal keeps the dot. If the answer is lost and
+  the server cannot be read, the line says “check the server”. Another branch with one of these commits
+  at its tip appears in red. That observation cannot say who sent it.
+
+See [#134](https://github.com/hmdfrds/workspace/issues/134), `app/branches.blood` and `pkg/publish`.
+`pkg/sent/finished.blood` checks the assignment. Only the observed result stays with the saved line.
 
 [Branch measurements](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md#8-the-order-to-build) · [Decisions and observations](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/today/design.md)
