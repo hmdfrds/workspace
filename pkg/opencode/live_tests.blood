@@ -167,6 +167,53 @@ priv fn requests(chat: str) -> Requests needs { http.Client, std.sys.Env } fails
     try { std.json.decode<Requests>(reply)? } catch { std.json.Bad { .. } => fail bad }
 }
 
+/// Import a turn at its real age. A synthetic report wakes it without adding a new
+/// instruction. Count what reaches the provider, even if the answer ends at once.
+test "with opencode: an old report waits for the person and yesterday's turn goes on (#125)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        for hours in [96i64, 24, 73, 71] {
+            let dir = std.test.TempDir.new()?
+            let folder = dir.path().clone()
+            defer std.test.TempDir.close_quiet(move dir)
+            let chat = set_up(folder, [Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
+            let door = find_door(out, .Windows, "")?
+            door.folder = if std.os.target() is .Windows { folder.replace("/", "\\") } else { folder.clone() }
+            let location = "{\"directory\":${std.json.encode(door.folder)}}"
+            let made = ask(door, .Post, "/api/session", "{\"title\":\"Parcels\",\"agent\":\"lead\",\"location\":${location}}")?
+            let doc = std.json.Doc.parse(made)?
+            let .Some(template) = doc.root().get("data") else { assert false; return }
+            let info = std.json.object()
+            let fields = template.fields()
+            while fields.next(template) is .Some(f) {
+                if f.key_str() != "id" { info.push(f.key_str(), f.value.to_value()) }
+            }
+            info.push("id", .Str { value: chat.clone() })
+            let first = new_id("msg")
+            let at = std.sys.Clock.wall().ns / 1_000_000 - hours * 3_600_000
+            let row = "{\"id\":\"${first}\",\"type\":\"user\",\"text\":\"Count the boxes WATCH ${chat}\",\"time\":{\"created\":${at}}}"
+            let _ = ask(door, .Post, "/api/experimental/session/import", "{\"info\":${info.finish().encode()},\"location\":${location},\"messages\":[${row}]}")?
+            assert first_control(door, chat).state == talk.Run.Open
+            let _ = ask(door, .Post, "/api/session/${chat}/synthetic", r#"{"text":"A report arrived.","delivery":"steer"}"#)?
+            let _ = ask(door, .Post, "/api/experimental/session/${chat}/wait", "{}")?
+            let result = first_control(door, chat)
+            let calls = requests(chat)?.total
+            if hours > 72 {
+                assert calls == 0 && result.stopped.messages == [first.clone()]
+            } else {
+                assert calls == 1 && result.stopped.messages.len() == 0
+            }
+            assert result.state == talk.Run.Open
+            let _ = ask(door, .Post, "/api/session/${chat}/prompt", "{\"text\":\"Count the pencils WATCH ${chat}\"}")?
+            let _ = ask(door, .Post, "/api/experimental/session/${chat}/wait", "{}")?
+            assert requests(chat)?.total == calls + 1
+            assert first_control(door, chat).stopped.messages.len() == 0
+        }
+    }
+}
+
 /// A helper can be active before its first request has reached the stand-in.
 priv fn both_streaming(chat: str) -> Requests needs { http.Client, std.sys.Env, std.sys.Clock, std.tasks.Tasks } fails { NoAnswer } {
     let end = std.sys.Clock.now() + 2_000_000_000
