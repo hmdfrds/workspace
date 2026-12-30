@@ -1,0 +1,183 @@
+/// The program adds these cards. OpenCode only knows the messages (#842).
+namespace workspace
+
+priv fn parcel_words(id: str) -> talk.Said {
+    talk.Said { id: id.clone(), who: .Me, bits: [.Words { text: "Check the parcel prices" }] }
+}
+
+priv fn parcel_mark(mut d: desk.Desk<State, Msg>, round: u64) {
+    d.send(.Changes(.Git(.Marks { round, began: 90, at: .Some(repo.Moment { day: std.time.civil_from_days(20_000), hour: 14, minute: 5 }), marks: [
+        repo.Mark { path: "C:/shop", sha: "h1", head: "h1" }
+    ] })))
+}
+
+priv fn parcel_price(mut d: desk.Desk<State, Msg>, round: u64) {
+    let draft = repo.Draft { entry: repo.Entry { sha: "a1", title: "Changed since 14:05", draft: true }, size: repo.Size { files: 1 } }
+    d.send(.Changes(.Git(.Since { round, all: [repo.Changed { name: "shop", path: "C:/shop", draft }] })))
+}
+
+priv fn asking_prices() -> desk.Desk<State, Msg> {
+    let d = window("")
+    d.s.join_chat("ses_shop")
+    arrive(mut d, "", [])
+    d.send(.Chat(.Told(.One { said: parcel_words("m1") })))
+    d.send(.Chat(.Told(.Round { busy: true, helpers: [], questions: [] })))
+    parcel_mark(mut d, 1)
+    d.send(.Chat(.Told(.Round { busy: false, helpers: [], questions: [] })))
+    assert d.s.changes.jobs.any(|j| j is .Since { round: 1, .. })
+    d.s.changes.jobs = []
+    d.s.chat.jobs = []
+    d
+}
+
+test "a late Git comparison cannot add a card under unrelated words in another store" {
+    let d = asking_prices()
+    choose_host(mut d, .Linux { name: "Ubuntu" })
+    arrive(mut d, "Ubuntu", [talk.Said { id: "apples", who: .Me }])
+    parcel_price(mut d, 1)
+    assert !d.words().contains("Changed since")
+    assert !d.s.chat.jobs.any(|j| j is .Ask { what: .Tests { .. }, .. })
+}
+
+test "a change already shown waits for its own store even when the other has the very same message" {
+    let d = asking_prices()
+    parcel_price(mut d, 1)
+    assert d.words().contains("Changed since 14:05")
+    choose_host(mut d, .Linux { name: "Ubuntu" })
+    arrive(mut d, "Ubuntu", [parcel_words("m1")])
+    assert !d.words().contains("Changed since")
+    choose_host(mut d, .Windows)
+    arrive(mut d, "", [parcel_words("m1")])
+    assert d.s.chat.talk.said.len() == 2 && d.words().contains("Changed since 14:05")
+}
+
+test "a comparison on disk waits for the actual store and chat before asking Git" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.s.join_chat("ses_shop")
+        arrive(mut d, "Ubuntu", [])
+        d.send(.Chat(.Told(.One { said: parcel_words("m1") })))
+        parcel_mark(mut d, 1)
+        done(mut d)
+        assert std.sys.Fs.exists("${dir.path()}/round.json")?
+        for (who, place, want) in [("ses_shop", "Ubuntu", true), ("ses_shop", "", false), ("ses_fruit", "Ubuntu", false)] {
+            let next = on_disk(dir.path(), [])?
+            next.s.join_chat(who)
+            next.s.look()
+            assert !next.s.changes.jobs.any(|j| j is .Since { .. })
+            arrive(mut next, place, [parcel_words("m1")])
+            let asked = next.s.changes.jobs.any(|j| j is .Since { .. })
+            assert asked == want
+        }
+    }
+}
+
+test "pulls reported while another store is open never attach to an answer of that store" {
+    let d = asking_prices()
+    d.send(.Chat(.Told(.One { said: talk.Said { id: "a1", who: .Ai, bits: [.Words { text: "Pulled." }] } })))
+    d.send(.Chat(.Told(.Pulled { source: talk.Source { chat: "ses_shop" }, answer: "a1" })))
+    assert d.s.changes.jobs.any(|j| j is .Came { round: 1, answer: "a1", .. })
+    choose_host(mut d, .Linux { name: "Ubuntu" })
+    arrive(mut d, "Ubuntu", [talk.Said { id: "a1", who: .Ai, bits: [.Words { text: "There are apples." }] }])
+    d.send(.Changes(.Git(.Came { round: 1, answer: "a1", all: [repo.Came { name: "shop", shas: ["c1"] }] })))
+    assert !d.words().contains("From others")
+}
+
+test "a change of setting that reaches the same store does keep the late comparison" {
+    let d = asking_prices()
+    choose_host(mut d, .Windows)
+    arrive(mut d, "", [parcel_words("m1")])
+    parcel_price(mut d, 1)
+    assert d.words().contains("Changed since 14:05")
+    assert d.s.chat.jobs.any(|j| j is .Ask { what: .Tests { round: 1, from: "m1" }, .. })
+}
+
+test "an answer in flight during a change of store is asked for again only when its chat is back" {
+    let d = asking_prices()
+    choose_host(mut d, .Linux { name: "Ubuntu" })
+    parcel_price(mut d, 1)
+    assert !d.words().contains("Changed since")
+    arrive(mut d, "Ubuntu", [parcel_words("one")])
+    d.send(.Chat(.Told(.One { said: parcel_words("two") })))
+    assert d.s.changes.jobs.any(|j| j is .Marks { round: 2, .. })
+    parcel_mark(mut d, 2)
+    d.send(.Chat(.Told(.Pulled { source: talk.Source { chat: "ses_shop" }, answer: "a1" })))
+    assert !d.s.changes.jobs.any(|j| j is .Came { .. } || j is .Since { round: 1, .. })
+    choose_host(mut d, .Windows)
+    for _ in 0..2 { arrive(mut d, "", [parcel_words("m1")]) }
+    let reads = [j.clone() for j in d.s.changes.jobs if j is .Since { round: 1, .. }]
+    assert reads.len() == 1
+    parcel_price(mut d, 1)
+    assert d.words().contains("Changed since 14:05")
+    d.send(.Chat(.Told(.One { said: parcel_words("m3") })))
+    assert d.s.changes.jobs.any(|j| j is .Marks { round: 3, .. })
+}
+
+test "a late starting mark belongs to the original chat even before the first card" {
+    let d = window("")
+    d.s.join_chat("ses_shop")
+    arrive(mut d, "", [])
+    d.send(.Chat(.Told(.One { said: parcel_words("m1") })))
+    d.send(.Chat(.Told(.Round { busy: true, helpers: [], questions: [] })))
+    choose_host(mut d, .Linux { name: "Ubuntu" })
+    arrive(mut d, "Ubuntu", [parcel_words("m1")])
+    parcel_mark(mut d, 1)
+    assert !d.s.changes.jobs.any(|j| j is .Since { .. })
+    choose_host(mut d, .Windows)
+    arrive(mut d, "", [parcel_words("m1")])
+    assert d.s.changes.jobs.any(|j| j is .Since { round: 1, .. })
+}
+
+test "tests that arrive while another chat is open still reach their own card on return" {
+    let d = asking_prices()
+    parcel_price(mut d, 1)
+    assert d.s.chat.jobs.any(|j| j is .Ask { what: .Tests { round: 1, from: "m1" }, .. })
+    choose_host(mut d, .Linux { name: "Ubuntu" })
+    arrive(mut d, "Ubuntu", [parcel_words("other")])
+    d.s.rounds = []
+    d.send(.Chat(.Told(.Tests { round: 1, all: [repo.Tested { command: "check parcel", passed: 8, end: .Good, at: 5, places: ["C:/shop"] }] })))
+    d.s.tell_observed(|_at: i64| Option<std.time.DateTime>.None)
+    assert d.s.changes.reports[0].seen is .Some(seen) && seen.runs is .Some(runs) && runs.len() == 1 && runs[0].command == "check parcel"
+    assert !d.words().contains("check parcel") && !d.words().contains("Changed since")
+    choose_host(mut d, .Windows)
+    arrive(mut d, "", [parcel_words("m1")])
+    assert d.words().contains("check parcel")
+    assert d.s.chat.talk.card_for(1) is .Some(c) && c.tests is .Some(ts) && ts[0].project == "shop"
+}
+
+test "the last question can be on an older page when the comparison is recalled" {
+    let d = window("")
+    d.s.join_chat("ses_shop")
+    // Sent already knows its numbers. It has no reason to request history.
+    d.s.sent.next = 2
+    d.s.changes.recall(changes.KeptRound { source: talk.Source { chat: "ses_shop" }, message: "m1", day: 20_000, hour: 14, minute: 5, marks: [
+        repo.Mark { path: "C:/shop", sha: "h1", head: "h1" }
+    ] })
+    d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [talk.Said { id: "finish", who: .Ai }], mark: "previous" })))
+    assert !d.s.changes.jobs.any(|j| j is .Marks { .. } || j is .Since { .. })
+    assert d.s.chat.jobs.any(|j| j is .Ask { what: .Older { mark: "previous", .. }, .. })
+    d.send(.Chat(.Told(.Before { connection: d.s.chat.talk.connection, said: [parcel_words("m1")], mark: "" })))
+    assert d.s.changes.jobs.any(|j| j is .Since { round: 1, began: 0, marks, .. } && marks.len() == 1 && marks[0].sha == "h1")
+    assert !d.s.changes.jobs.any(|j| j is .Marks { .. })
+}
+
+test "a saved comparison requests older words only for its own chat, one page at a time" {
+    let d = window("")
+    d.s.join_chat("ses_fruit")
+    d.s.sent.next = 2
+    d.s.changes.recall(changes.KeptRound { source: talk.Source { chat: "ses_shop" }, message: "m1" })
+    let door = talk.Door { url: "http://127.0.0.1:1", password: "" }
+    d.send(.Chat(.Told(.Ready { door: door.clone(), said: [talk.Said { id: "fruit", who: .Ai }], mark: "earlier" })))
+    assert !d.s.chat.talk.asked
+    d.s.join_chat("ses_shop")
+    d.send(.Chat(.Told(.Ready { door, said: [talk.Said { id: "price", who: .Ai }], mark: "earlier" })))
+    assert d.s.chat.talk.asked
+    d.send(.Chat(.Told(.Before { connection: d.s.chat.talk.connection, said: [talk.Said { id: "more", who: .Ai }], mark: "previous" })))
+    assert !d.s.chat.talk.asked && !d.s.changes.jobs.any(|j| j is .Since { .. })
+    d.s.tell_changes(.Look)
+    assert d.s.chat.talk.asked
+    d.send(.Chat(.Told(.Before { connection: d.s.chat.talk.connection, said: [parcel_words("m2")], mark: "" })))
+    assert !d.s.changes.jobs.any(|j| j is .Since { .. } || j is .Marks { .. })
+}
