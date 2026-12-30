@@ -274,3 +274,61 @@ test "with opencode: the models and services are there, and the chat keeps the m
         std.sync.Channel.release(move told)
     }
 }
+
+/// A retry after a lost connection can meet the first POST on the host.
+/// Check the host's stored messages and inbox independently of the chat,
+/// which already combines events with the same ID.
+test "with opencode: two workers sending the same ID leave one message and one answer (#763)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
+        let s = talk.State { chat: chat.clone() }
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let reports = std.sync.Channel.new<talk.Told>(0)
+        let report = reports.sink()
+        let id = new_id("msg")
+        let passed: Vec<str> = []
+        scope {
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            if until(mut s, told, |s| s.link == talk.Link.Ready) {
+                let sender = s.clone()
+                let prompt = talk.Ask.Say { id: id.clone(), text: "Weigh one parcel" }
+                let a = fork { does(sender, prompt.clone(), out, report) }
+                let b = fork { does(sender, prompt.clone(), out, report) }
+                std.tasks.Task.join_ok(move a)
+                std.tasks.Task.join_ok(move b)
+                let all: Vec<talk.Told> = []
+                while reports.try_recv() is .Ok(t) { all.push(move t) }
+                if all.len() == 2 { passed.push("two posts") }
+                if all.any(|t| t is .Accepted(r) && r.chat == chat && r.id == id) { passed.push("receipt") }
+                let answer = "Stand-in reply to: Weigh one parcel"
+                if until(mut s, told, |s| says(s, answer) && !s.busy) {
+                    passed.push(still_quiet(mut s, told, "quiet"))
+                    if s.door is .Some(door) {
+                        try {
+                            let (history, _) = page_of(door, chat, "")?
+                            let people = [x.id.clone() for x in history if x.who == talk.Who.Me]
+                            let replies = [x.id.clone() for x in history if x.who == talk.Who.Ai && !x.open && x.words().contains(answer)]
+                            if people == [id.clone()] { passed.push("one message") }
+                            if replies.len() == 1 { passed.push("one answer") }
+                            if waiting(door, chat)?.len() == 0 { passed.push("empty inbox") }
+                        } catch { NoAnswer { why, .. } => std.sys.Stdio.eprintln(why) }
+                    }
+                }
+            }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move one)
+        }
+        std.sync.Sink.release(move report)
+        std.sync.Channel.release(move reports)
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.test.assert_eq_str("concurrent retry", std.text.join(passed, ", "), "two posts, receipt, quiet, one message, one answer, empty inbox")
+    }
+}

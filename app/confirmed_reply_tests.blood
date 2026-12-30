@@ -1,0 +1,228 @@
+/// A reply is still a draft until the host confirms it (#763). These starts
+/// share the files and nothing in memory. No worker calls an external host.
+namespace workspace
+
+priv fn parcel_question() -> talk.Said {
+    talk.Said { id: "method", who: .Ai, bits: [.Words { text: "1: Needs you — Choose a delivery method" }] }
+}
+
+test "an echo and a restart without a receipt keep the earlier answer and reason" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let said: Vec<talk.Said> = [from_host(first), parcel_question()]
+        let d = started(dir.path(), said)?
+        assert d.s.sent.here.lines[0].answer == "method" && d.s.sent.here.lines[0].request is .Some(_)
+        d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+        let reply = typed_and_sent(mut d, "Send the parcel by train")
+        assert waiting_in(dir.path())?.contains(reply.0)
+        let again = started(dir.path(), said)?
+        let _ = again.s.work(0)
+        assert again.s.chat.unsent().len() == 1 && outgoing(again).len() == 0
+        assert again.s.sent.here.lines[0].messages == [first.0.clone()]
+        assert again.s.sent.here.lines[0].answer == "method" && again.s.sent.here.lines[0].request is .Some(_)
+        assert d.s.sent.here.lines[0].messages == [first.0.clone()]
+        again.send(.Chat(.Told(.Accepted(talk.Receipt { id: reply.0.clone(), chat: "ses_parcel", linux: "" }))))
+        let _ = again.s.work(0)
+        assert again.s.sent.here.lines[0].messages == [first.0.clone(), reply.0.clone()]
+        assert again.s.sent.here.lines[0].answer == "" && again.s.sent.here.lines[0].request is .None
+        assert waiting_in(dir.path())? == ""
+    }
+}
+
+test "a refused draft save stops a reply before the worker and keeps its target" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let d = started(dir.path(), [from_host(first), parcel_question()])?
+        let path = "${dir.path()}/draft.json"
+        std.sys.Fs.make_dir_all(path)?
+        d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+        d.s.chat.paste("Send the parcel by train")
+        d.send(.Chat(.Send))
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 0
+        assert d.s.chat.draft.page.text == "Send the parcel by train" && d.s.chat.about is .Some(a) && a.line == 1
+        assert d.s.sent.here.lines[0].answer == "method" && d.s.sent.here.lines[0].request is .Some(_)
+        assert d.s.note.contains("Not sent")
+        std.sys.Fs.rename(path, "${dir.path()}/busy")?
+        d.s.chat.keep()
+        assert outgoing(d).len() == 0
+        d.send(.Chat(.Send))
+        let _ = d.s.work(0)
+        let all = outgoing(d)
+        assert all.len() == 1 && waiting_in(dir.path())?.contains(all[0].0)
+    }
+}
+
+test "a late receipt between Send again and the worker cannot make a second request" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let said: Vec<talk.Said> = [from_host(first), parcel_question()]
+        let d = started(dir.path(), said)?
+        d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+        let reply = typed_and_sent(mut d, "Send the parcel by train")
+        let again = started(dir.path(), said)?
+        assert again.s.chat.unsent().len() == 1
+        again.send(.Chat(.Unsent { act: .Again, post: again.s.chat.unsent()[0].clone() }))
+        again.send(.Chat(.Told(.One { source: again.s.chat.talk.origin(), said: from_host(reply) })))
+        let _ = again.s.work(0)
+        assert outgoing(again).len() == 0
+        assert again.s.sent.here.lines[0].messages == [first.0.clone(), reply.0.clone()]
+        assert again.s.chat.unsent().len() == 0 && again.s.chat.draft.page.text == ""
+    }
+}
+
+test "the reply survives a refused save of the conversation after the receipt" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let said: Vec<talk.Said> = [from_host(first), parcel_question()]
+        let d = started(dir.path(), said)?
+        d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+        let reply = typed_and_sent(mut d, "Send the parcel by train")
+        let name = "${dir.path()}/conversations.json"
+        std.sys.Fs.rename(name, "${dir.path()}/old")?
+        std.sys.Fs.make_dir_all(name)?
+        d.send(.Chat(.Told(.Accepted(talk.Receipt { id: reply.0.clone(), chat: "ses_parcel", linux: "" }))))
+        let _ = d.s.work(0)
+        assert waiting_in(dir.path())?.contains(reply.0)
+        std.sys.Fs.rename(name, "${dir.path()}/busy")?
+        std.sys.Fs.rename("${dir.path()}/old", name)?
+        let again = started(dir.path(), said)?
+        let _ = again.s.work(0)
+        assert outgoing(again).len() == 0
+        assert again.s.sent.here.lines[0].messages == [first.0.clone(), reply.0.clone()]
+        assert std.sys.Fs.read_text(name)?.contains(reply.0) && waiting_in(dir.path())? == ""
+    }
+}
+
+test "an answer between a reply and its receipt stays on the right line" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for request in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let first = interrupted(dir.path())?
+            let old = if request { parcel_question() } else { talk.Said { id: "method", who: .Ai, bits: [.Words { text: "1: We can use rail." }] } }
+            let d = started(dir.path(), [from_host(first), old])?
+            d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+            let reply = typed_and_sent(mut d, "Send the parcel by train")
+            let source = d.s.chat.talk.origin()
+            d.send(.Chat(.Told(.One { source: source.clone(), said: talk.Said { id: "sent", who: .Ai, bits: [.Words { text: "1: Went by train." }] } })))
+            assert d.s.sent.here.lines[0].messages == [first.0.clone()]
+            d.send(.Chat(.Told(.Accepted(talk.Receipt { id: reply.0.clone(), chat: "ses_parcel", linux: "" }))))
+            let _ = d.s.work(0)
+            d.send(.Chat(.Told(.One { source, said: from_host(reply) })))
+            assert d.s.sent.here.lines[0].messages == [first.0.clone(), reply.0.clone()]
+            assert d.s.sent.here.lines[0].answer == "sent" && d.s.sent.here.lines[0].request is .None
+        }
+    }
+}
+
+test "a plain question about a literal line marker never attaches on replay" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let d = started(dir.path(), [from_host(first), parcel_question()])?
+        let question = typed_and_sent(mut d, "What does this paragraph mean?\n\n(line 1)")
+        let again = started(dir.path(), [from_host(first), parcel_question(), from_host(question)])?
+        let _ = again.s.work(0)
+        assert again.s.sent.here.lines[0].answer == "method" && again.s.sent.here.lines[0].messages == [first.0.clone()]
+        assert again.s.chat.unsent().len() == 0 && outgoing(again).len() == 0
+    }
+}
+
+test "a confirmed line left in both files is settled without another receipt or a send" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let said: Vec<talk.Said> = [from_host(first), parcel_question()]
+        let d = started(dir.path(), said)?
+        d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+        let reply = typed_and_sent(mut d, "Send the parcel by train")
+        let old = waiting_in(dir.path())?
+        d.send(.Chat(.Told(.Accepted(talk.Receipt { id: reply.0.clone(), chat: "ses_parcel", linux: "" }))))
+        let _ = d.s.work(0)
+        std.sys.Fs.write("${dir.path()}/draft.json", std.bytes.of_str(old))?
+        let again = started(dir.path(), said)?
+        let _ = again.s.work(0)
+        assert again.s.sent.here.lines[0].messages == [first.0.clone(), reply.0.clone()]
+        assert again.s.chat.unsent().len() == 0 && outgoing(again).len() == 0
+        assert waiting_in(dir.path())? == ""
+    }
+}
+
+test "a reply without a receipt is visible at once and only its own host can settle it" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let d = started(dir.path(), [from_host(first), parcel_question()])?
+        d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+        let reply = typed_and_sent(mut d, "Send the parcel by train")
+        d.s.chat.jobs = []
+        let source = d.s.chat.talk.origin()
+        d.send(.Chat(.Told(.Unconfirmed { source: source.clone(), id: reply.0.clone() })))
+        assert d.s.chat.unsent().len() == 1 && d.s.chat.unsent()[0].unsure && d.words().contains("Not confirmed")
+        for other in [talk.Source { chat: "ses_other" }, talk.Source { chat: "ses_parcel", linux: "Other" }] {
+            d.send(.Chat(.Told(.One { source: other.clone(), said: from_host(reply) })))
+            d.send(.Chat(.Told(.Accepted(talk.Receipt { id: reply.0.clone(), chat: other.chat.clone(), linux: other.linux.clone() }))))
+            assert d.s.sent.here.lines[0].messages == [first.0.clone()] && d.s.sent.here.lines[0].request is .Some(_)
+        }
+        d.send(.Chat(.Told(.One { source: source.clone(), said: from_host(reply) })))
+        d.send(.Chat(.Told(.Unconfirmed { source, id: reply.0.clone() })))
+        let _ = d.s.work(0)
+        assert d.s.sent.here.lines[0].messages == [first.0.clone(), reply.0.clone()]
+        assert d.s.chat.unsent().len() == 0 && waiting_in(dir.path())? == "" && outgoing(d).len() == 0
+    }
+}
+
+test "a field retry survives another refusal and a save between Enter and dispatch" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let first = interrupted(dir.path())?
+        let d = started(dir.path(), [from_host(first), parcel_question()])?
+        let other = typed_and_sent(mut d, "What time is pickup?")
+        d.send(.Chat(.About(chat.About { line: 1, words: "Send one parcel" })))
+        let reply = typed_and_sent(mut d, "By train")
+        d.s.chat.jobs = []
+        d.send(.Chat(.Told(.Failed { what: .Say { id: reply.0.clone(), text: reply.1.clone() }, why: "no" })))
+        assert d.s.chat.draft.page.text == "By train"
+        d.send(.Chat(.Send))
+        d.s.chat.keep()
+        assert waiting_in(dir.path())?.contains(reply.0)
+        d.send(.Chat(.Told(.Failed { what: .Say { id: other.0.clone(), text: other.1.clone() }, why: "no" })))
+        let _ = d.s.work(0)
+        assert outgoing(d) == [reply.clone()]
+        assert d.s.chat.draft.page.text == "What time is pickup?" && d.s.chat.about is .None
+        let kept = waiting_in(dir.path())?
+        assert kept.contains(reply.0) && kept.contains(other.0)
+        assert d.s.sent.here.lines[0].messages == [first.0.clone()] && d.s.sent.here.lines[0].answer == "method"
+    }
+}
+
+test "a confirmed reply without a line waits only for its own conversation" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let reply = chat.Posted { id: "accepted", source: talk.Source { chat: "ses_parcel" }, stand: .Filing, draft: chat.Draft { words: "By train", line: 1, about: "Send one parcel" } }
+        let kept = chat.Kept { field: chat.Draft {}, posted: [reply] }
+        std.sys.Fs.write("${dir.path()}/draft.json", std.bytes.of_str(std.json.encode(kept)))?
+        let other = reopened(dir.path(), [], "Other")?
+        other.s.chat.restore()
+        other.s.keep_all()
+        assert waiting_in(dir.path())?.contains("accepted") && outgoing(other).len() == 0
+        let own = started(dir.path())?
+        own.s.keep_all()
+        assert own.s.note.contains("original line") && waiting_in(dir.path())? == ""
+        assert own.s.sent.here.lines.len() == 0 && outgoing(own).len() == 0
+    }
+}
