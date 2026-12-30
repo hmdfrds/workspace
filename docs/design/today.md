@@ -73,7 +73,9 @@ Click another day to write there. Selection, Ctrl+A and undo stay within one day
 
 A line keeps its word while its day and request match. Changing its date or reason to wait keeps the link. Editing the request can break it. The words already sent stay with the answer.
 
-A box is a [task](tasks.md). **Make a page** gives it room for details. For a request with several parts, **3 not there yet** opens the missing ones. Ctrl+Enter offers the parts so you can pick one.
+A box is a [task](tasks.md). When you tick an existing box, the linked page [follows the saved day](tasks.md#a-tick-on-the-day). If the day is busy you can keep typing. A tick you undo before saving leaves the task alone.
+
+**Make a page** gives it room for details. For a request with several parts, **3 not there yet** opens the missing ones. Ctrl+Enter offers the parts so you can pick one.
 
 ### A line from here
 
