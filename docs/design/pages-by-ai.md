@@ -53,7 +53,7 @@ stateDiagram-v2
   Runs --> [*]: Workspace is closed
 ```
 
-- **You allow each script once, and again after every change.** The whole script stands on the page until then, with the button below its last line and a warning when it has signs that hide or turn text. One longer than 64 KB is refused: nobody reads that. "Allow" counts only for the text that you read; the AI cannot press it. What you allowed is kept sealed for you on this computer (`scripts.allowed`), so a workspace that somebody gives you brings no permission along.
+- **You allow each script once, and again after every change.** The whole script stands on the page until then, with the button below its last line and a warning when it has signs that hide or turn text. One longer than 64 KB is refused: nobody reads that. "Allow" counts only for the text that you read; the AI cannot press it. What you allowed is kept sealed for you on this computer (`scripts.allowed`), so a workspace that somebody gives you brings no permission along. While another program holds that file nothing is written over it: each script asks, and what you decide then is joined with it when it is free (#838).
 - **Settings lists every script that you allowed**, with what it runs now. "Take back" ends that, and its page asks again. A server whose page is gone is stopped there.
 - **It prints Markdown.** 10 seconds and 256 KB at most, anew every 30 seconds while the page is open, 5 minutes while you work in another program, and at once when something began or ended.
 - **It says what it can do** in its first lines, `// start <name>: Start a server`. A printed link `[Start](run:start shop)` becomes a button. A word that is not said there is no button.
@@ -78,4 +78,4 @@ What it is not: **a wall.** A script that you allowed can do everything that you
 
 `pkg/markdown/live.blood` reads the block and the button, `pkg/editor/live.blood` draws them, `app/live.blood` answers. Tests: `live_tests.blood` beside the first two, `app/live_block_tests.blood` and `app/made_tests.blood`.
 
-Scripts: `pkg/script` reads and runs them and knows no window, `app/scripts.blood` has the permission, the buttons and the worker. Tests: `script_tests.blood`, `run_tests.blood`, `live_tests.blood` (the real engine, only on a computer that has opencode) and `app/scripts_tests.blood`.
+Scripts: `pkg/script` reads and runs them and knows no window, `app/scripts.blood` has the permission, the buttons and the worker. Tests: `script_tests.blood`, `run_tests.blood`, `live_tests.blood` (the real engine, only on a computer that has opencode) `app/scripts_tests.blood` and `app/allowed_tests.blood`.
