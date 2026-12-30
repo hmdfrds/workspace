@@ -1,0 +1,137 @@
+/// A refused ordinary save (#831). The extra file is a draft, never permission to send.
+/// Before the first read it holds independent words. Once the earlier file can be read, keep the resolved
+/// draft here before writing it to draft.json. A stop after either write cannot append the same words twice.
+/// Tests: recovery_tests.blood.
+namespace chat
+
+/// None means that the earlier file could not be read, even to tell whether it was empty.
+@derive(std.Json, Eq)
+pub struct PendingDraft { before: Option<str>, next: Kept }
+
+@derive(Eq)
+pub enum Recovery { Unchecked, Clear, Waiting(PendingDraft) }
+
+fn State.spare(s: State) -> str { "${s.folder}/draft-recovery.json" }
+
+priv fn version_of(value: Kept) -> str {
+    let raw = std.json.encode(value)
+    let bytes: [u8] = raw
+    std.enc.base64_str(std.crypto.sha256(bytes), .Standard)
+}
+
+/// The typing timer cares about the last successful save in either file.
+fn State.saved_field(s: State) -> Draft {
+    if s.recovery is .Waiting(r) { return r.next.field.clone() }
+    s.kept.field.clone()
+}
+
+/// Read a typed copy. Only the initial load can move a damaged file aside.
+priv fn State.read_copy(s: State) -> Recovery needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    if !std.sys.Fs.exists(s.spare())? { return .Clear }
+    let text = files.held(s.spare())? ?? ""
+    .Waiting(std.json.decode<PendingDraft>(text)?)
+}
+
+/// Take these words into the field once, even when draft.json stays busy for several looks.
+fn State.read_spare(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if s.recovery != Recovery.Unchecked { return }
+    let copy: Recovery = try { s.read_copy()? } catch { std.json.Bad { .. } => {
+        s.note = files.damaged_note("The words waiting to be saved", files.set_aside(s.spare())?)
+        .Clear
+    }, _ => ? }
+    if copy is .Waiting(r) { s.take_draft(r.next, false) }
+    s.recovery = move copy
+}
+
+/// A resolved copy replaces only the file it saw. A third version goes beside it,
+/// under its own name, whether it arrived before this start or during a failed save.
+fn State.base_draft(mut s: State) -> Kept needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = s.read_primary()?
+    if s.recovery is .Waiting(r) && r.before is .Some(before) && r.next != all && before != version_of(all) && std.sys.Fs.exists(s.path())? {
+        s.note = files.aside_note(files.set_aside(s.path())?)
+        return Kept { field: Draft {} }
+    }
+    all
+}
+
+/// Capture the latest safe field even when the original file is still unreadable.
+/// Reuse the original basis on a second close under the same lock.
+priv fn State.record(mut s: State, now: Kept) -> bool needs { std.sys.Fs } {
+    if s.recovery is .Unchecked { return false }
+    let before: Option<str> = if s.last == Last.Taken { .Some(version_of(s.kept)) }
+        else if s.recovery is .Waiting(w) { w.before.clone() } else { .None }
+    let next = PendingDraft { before, next: now.clone() }
+    try {
+        let there = s.read_copy()?
+        if !(there is .Waiting(w) && w == next) {
+            if there != Recovery.Clear && there != s.recovery { return false }
+            std.sys.Fs.make_dir_all(s.folder)?
+            files.put(s.spare(), "${std.json.encode(next)}\n")?
+        }
+        s.recovery = .Waiting(move next)
+        true
+    } catch { _ => false }
+}
+
+priv fn State.release(mut s: State) needs { std.sys.Fs } {
+    try {
+        let there = s.read_copy()?
+        if there != Recovery.Clear {
+            if there != s.recovery { return }
+            std.sys.Fs.remove(s.spare())?
+        }
+        s.recovery = .Clear
+    } catch { _ => {} }
+}
+
+/// Work hands these words to the window once. Saving the field after a refused
+/// send must not hide either the refusal or the place that still has the words.
+fn State.draft_note(mut s: State, note: str) {
+    s.note = if s.note == "" { note.clone() } else { "${s.note} ${note}" }
+}
+
+priv fn State.on_screen(mut s: State) {
+    if !s.screen_only { s.draft_note("This edit is only on screen. Copy it before closing.") }
+    s.screen_only = true
+}
+
+/// The ordinary save can wait. A send calls put_draft directly after its checks,
+/// so a proposed message ID can never reach the recovery file on a refusal.
+fn State.keep_draft(mut s: State) needs { std.sys.Fs } {
+    let now = s.snapshot()
+    if s.last != Last.Taken {
+        if !(s.recovery is .Waiting(_)) && now == s.kept { return }
+        if !s.record(now) { s.on_screen() } else { s.screen_only = false }
+        return
+    }
+    if s.recovery is .Waiting(r) {
+        // A stop after the main write leaves only cleanup. If the copy is
+        // busy now, the words are still safe and need no new write.
+        if r.next == now && s.kept == now { s.screen_only = false; s.release(); return }
+        // Resolve an independent draft before replacing the original. A later startup
+        // must see a replacement, never another request to append the same words.
+        if !s.record(now) { s.on_screen(); return }
+        s.screen_only = false
+        s.kept = try { s.base_draft()? } catch { std.sys.IoError { .. } => return }
+        if now != s.kept && !s.put_draft(now) { return }
+        s.release()
+        return
+    }
+    if now == s.kept || s.put_draft(now) { s.screen_only = false; return }
+    if !s.record(now) { s.on_screen(); return }
+    s.screen_only = false
+    s.draft_note("Chat kept a recovery copy.")
+}
+
+fn State.put_draft(mut s: State, now: Kept) -> bool needs { std.sys.Fs } {
+    try {
+        let empty = now.field.words == "" && now.posted.len() == 0
+        std.sys.Fs.make_dir_all(s.folder)?
+        // Save a clear too. A crash can lose a removal and bring the old request
+        // back. After the write, even a file left behind has no words.
+        files.put(s.path(), if empty { "" } else { "${std.json.encode(now)}\n" })?
+        s.kept = now.clone()
+        if empty { try { std.sys.Fs.remove(s.path())? } catch { std.sys.IoError { .. } => {} } }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

@@ -3,9 +3,9 @@
 ///
 ///     as on the disk ──typed──▶ changed ──typing pauses, or two seconds──▶ due ──`work`──▶ as on the disk
 ///                    ──pasted, or put there by the program──▶ due
-///                    ──sent or emptied──────────────────────▶ due: without words there is no file
+///                    ──sent or emptied──────────────────────▶ due: clear the saved text before taking the file out
 ///                    ──a message goes out, comes back or is told of──▶ due (`owes`)
-///     due ──a password is open or half typed, or the disk says no──▶ changed: the file keeps the words from before, and the next `keep` tries again
+///     due ──a password is open or half typed──▶ keep the last safe field
 ///
 /// The words of the last time come out of the file once (`Last`, issue #655):
 ///
@@ -15,7 +15,8 @@
 /// A typed message goes to a worker only after `submit` has written its ID, target and words. Chat keeps a confirmed reply until
 /// Sent has saved the line. A first assignment has a different owner (sent/delivery.blood). No startup sends a message (#763).
 ///
-/// Not covered: the program ends while the file still cannot be read. Then the old words are safe, and what was typed since is lost.
+/// A refused ordinary save goes to draft-recovery.json if possible (recovery.blood, #831).
+/// A send still has to write draft.json. Neither file can start a send.
 ///
 /// The AI may not write the file (`app/assistant.blood`, the rights of the lead).
 /// Tests: kept_tests.blood, and through the whole program app/notes_tests.blood and app/unconfirmed_tests.blood.
@@ -29,6 +30,9 @@ pub struct Draft { words: str = "", line: u64 = 0, about: str = "", place: str =
 @derive(std.Json, Eq)
 pub struct Kept { field: Draft, posted: Vec<Posted> = [] }
 
+/// The retry in the field and the message sent have the same outer spaces removed.
+fn Draft.trimmed(d: Draft) -> Draft { Draft { words: d.words.trim().clone(), ..d.clone() } }
+
 fn Draft.target(d: Draft) -> Option<About> {
     if d.line == 0 && d.place == "" && d.told == "" { return .None }
     .Some(About { line: d.line, words: d.about.clone(), place: d.place.clone(), told: d.told.clone() })
@@ -37,7 +41,7 @@ fn Draft.target(d: Draft) -> Option<About> {
 @derive(Eq)
 pub enum Last { Waiting, Unread, Taken }
 
-priv fn State.path(s: State) -> str { "${s.folder}/draft.json" }
+fn State.path(s: State) -> str { "${s.folder}/draft.json" }
 
 /// The field as it would stand in the file. Only a line to reply to, without a word, is nothing.
 fn State.begun(s: State) -> Draft {
@@ -49,7 +53,7 @@ fn State.begun(s: State) -> Draft {
 /// After every message: a changed field is looked at again when typing may have paused, and saved at the latest after the same time as a page (editor/pace.blood).
 fn State.watch_field(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let now = s.begun()
-    if s.resting || s.due || now == s.kept.field { return }
+    if s.resting || s.due || now == s.saved_field() { return }
     s.resting = true
     cmds.after(std.time.millis(editor.PAUSE), .Rest { then: now })
 }
@@ -62,37 +66,22 @@ fn State.rest(mut s: State, then: Draft) {
 /// The messages as they stand in the file. A line of a page is not here: it stays there, and Sent has its number and its id. Nor is a password that could
 /// not be put away. What went back into the field is in the file as the field, and only its id is news, as long as its words stand there.
 priv fn State.held(s: State) -> Vec<Posted> {
-    let field = s.begun()
-    field.words = field.words.trim().clone()
+    let field = s.offered.field.trimmed()
     [p.resting() for p in s.posted if !p.given && p.stand != Post.Taken && (p.stand != Post.Field || p.id != "" && p.draft == field) && !is_open(p.draft.whole())]
 }
 
 /// Whether the file does not know yet what became of a message. Asked of the messages themselves, so no place that changes one can forget to say it.
 /// What the disk refused is tried again with the next `keep`, and not between every two pictures.
-priv fn State.owes(s: State) -> bool { s.posted.len() + s.offered.len() > 0 && s.held() != s.offered }
+priv fn State.owes(s: State) -> bool { s.posted.len() + s.offered.posted.len() > 0 && s.held() != s.offered.posted }
 
 /// Writes the words when that is due. Between every two pictures, so without a message it looks at one word only.
 pub fn State.work(mut s: State) needs { std.sys.Fs } { if s.due || s.owes() { s.keep() } }
 
 /// The same with the look at all files, and at the end of the program.
 pub fn State.keep(mut s: State) needs { std.sys.Fs } {
-    s.due = false
     s.restore()
-    if s.last == Last.Taken { let _ = s.write_draft(false) }
-}
-
-/// Write even an identical retry before dispatch. A file last seen in this
-/// process may no longer exist. Failure leaves the last successful copy alone.
-priv fn State.write_draft(mut s: State, sending: bool) -> bool needs { std.sys.Fs } {
-    s.offered = s.held()
-    let now = s.words()
-    if !sending && now == s.kept { return true }
-    try {
-        if now.field.words != "" || now.posted.len() > 0 { std.sys.Fs.make_dir_all(s.folder)?; files.put(s.path(), "${std.json.encode(now)}\n")? }
-        else if std.sys.Fs.exists(s.path())? { std.sys.Fs.remove(s.path())? }
-        s.kept = now
-        true
-    } catch { std.sys.IoError { .. } => false }
+    s.due = false
+    s.keep_draft()
 }
 
 /// An open password is deliberately absent from `held`. Neither that nor
@@ -102,13 +91,18 @@ priv fn State.before_post(mut s: State, draft: Draft) -> str needs { std.sys.Fs 
     if is_open(draft.whole()) { return "Finish or remove the password first." }
     s.restore()
     if s.last != Last.Taken { return "The earlier draft cannot be read. Try again." }
+    if s.recovery is .Waiting(_) {
+        s.due = true
+        return "The earlier draft is still waiting to be saved. Check the chat first."
+    }
     ""
 }
 
 priv fn State.save_post(mut s: State, move before: Vec<Posted>) -> str needs { std.sys.Fs } {
-    if !s.write_draft(true) {
+    let now = s.snapshot()
+    if !s.put_draft(now) {
         s.posted = move before
-        return "The draft could not be saved. Try again."
+        return "Could not save draft.json."
     }
     s.due = false
     ""
@@ -150,13 +144,17 @@ pub fn State.submit(mut s: State, id: str, draft: Draft, move pictures: talk.Pic
 }
 
 /// What the file has to be. While a password is typed in the field, the words from before it stay there.
-priv fn State.words(s: State) -> Kept {
+fn State.snapshot(mut s: State) -> Kept {
+    s.remember_field()
+    s.offered.posted = s.held()
+    s.offered.clone()
+}
+
+/// A retry can say the same thing as a new message. Remember which words
+/// actually entered the field, instead of looking for a post with equal words.
+priv fn State.remember_field(mut s: State) {
     let field = s.begun()
-    if is_open(field.whole()) {
-        // An earlier draft may already have moved above the field.
-        field = if s.offered.any(|p| p.draft == s.kept.field) { Draft {} } else { s.kept.field.clone() }
-    }
-    Kept { field, posted: s.offered.clone() }
+    if !is_open(field.whole()) { s.offered.field = move field }
 }
 
 /// A password stands in it that has no name yet, or the beginning of one, in whichever line. A page is saved with a beginning that was left standing; here
@@ -177,33 +175,50 @@ priv fn is_open(text: str) -> bool {
 pub fn State.restore(mut s: State) needs { std.sys.Fs } {
     if s.last == Last.Taken { return }
     try {
-        let text = if std.sys.Fs.exists(s.path())? { files.held(s.path())? ?? "damaged" } else { "" }
-        let all = if text.trim() == "" { Kept { field: Draft {} } } else {
-            try { std.json.decode<Kept>(text)? } catch { std.json.Bad { .. } => { s.note = files.damaged_note(LAST_WORDS, files.set_aside(s.path())?); Kept { field: Draft {} } } }
-        }
-        let d = all.field.clone()
+        s.read_spare()?
+        let all = s.base_draft()?
         let late = s.last == Last.Unread
+        let replaces = s.recovery is .Waiting(r) && r.before.is_some()
         s.last = .Taken
-        s.recall(all.posted)
-        s.kept = move all
-        if d.words == "" { return }
-        if !s.is_idle() && (d.target() != s.about || s.posted.any(|p| p.stand == Post.Field && p.id != "")) {
-            // One field cannot represent two subjects, or a retry and new words.
-            if s.posted.find_index(|p| p.stand == Post.Field && p.id != "") is .Some(ix) {
-                s.posted[ix].stand = .Above
-            } else {
-                s.posted.push(Posted { id: "", source: s.talk.origin(), draft: d.clone(), stand: .Above })
-            }
-            s.note = "${LAST_WORDS} are above the field, with their own subject."
-            s.due = true
-            return
-        }
-        if late { s.note = "${LAST_WORDS} could be read now. They are in the field of the chat" }
-        s.take_up(d)
+        s.kept = all.clone()
+        if !replaces { s.take_draft(all, late) }
+        if s.recovery is .Waiting(_) { s.due = true }
     } catch { std.sys.IoError { .. } => {
-        if s.last == Last.Waiting { s.note = "${LAST_WORDS} cannot be read now: ${s.path()}. They are not lost, and are asked for again" }
+        if s.last == Last.Waiting {
+            let name = if s.recovery is .Unchecked { s.spare() } else { s.path() }
+            s.note = "${LAST_WORDS} cannot be read now: ${name}. They are not lost, and are asked for again"
+        }
         s.last = .Unread
     } }
+}
+
+fn State.read_primary(mut s: State) -> Kept needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = if std.sys.Fs.exists(s.path())? { files.held(s.path())? ?? "damaged" } else { "" }
+    if text.trim() == "" { return Kept { field: Draft {} } }
+    try { std.json.decode<Kept>(text)? } catch { std.json.Bad { .. } => {
+        s.note = files.damaged_note(LAST_WORDS, files.set_aside(s.path())?)
+        Kept { field: Draft {} }
+    } }
+}
+
+fn State.take_draft(mut s: State, all: Kept, late: bool) {
+    let d = all.field.clone()
+    s.recall(all.posted)
+    if d.words == "" { return }
+    if !s.is_idle() && (d.target() != s.about || is_open(s.begun().whole()) || s.posted.any(|p| p.stand == Post.Field && p.id != "")) {
+        // One field cannot represent two subjects, or a retry and new words.
+        if s.posted.find_index(|p| p.stand == Post.Field && p.id != "") is .Some(ix) {
+            s.posted[ix].stand = .Above
+        } else {
+            s.posted.push(Posted { id: "", source: s.talk.origin(), draft: d.clone(), stand: .Above })
+        }
+        s.note = "${LAST_WORDS} are above the field, with their own subject."
+        s.due = true
+        return
+    }
+    if late { s.note = "${LAST_WORDS} could be read now. They are in the field of the chat" }
+    s.take_up(d)
+    s.remember_field()
 }
 
 priv const LAST_WORDS: str = "The words that were not sent last time"
@@ -218,7 +233,7 @@ priv fn State.recall(mut s: State, posted: Vec<Posted>) {
     for p in s.posted { all.push(p.clone()) }
     s.posted = move all
     // The file has them. Without this one that opencode tells of now would never be taken out of it.
-    s.offered = s.held()
+    s.offered.posted = s.held()
 }
 
 /// What was typed before the file could be read stays, below the old words, and so does what it is about.
