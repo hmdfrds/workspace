@@ -52,8 +52,7 @@ of a file with `git` in its own `do_job`. On the map `calls` supplies who asks w
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
 data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it; who
-still asks for an endpoint that is gone is found by `calls`, which knows what an address is. Another AI
-server or another version control would be another package beside these, and of the areas only `map` would notice.
+still asks for an endpoint that is gone is found by `calls`, which knows what an address is.
 
 `git` stays read-only. Only the window can combine a live line with a saved permission for one project.
 It gives `publish` one branch and a way to check whether that permission still holds. `settings` and `sent`
