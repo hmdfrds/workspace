@@ -40,6 +40,7 @@ pkg/
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, for tests only; it stands on `wsl`, for one can lie in a Linux
   odd/          texts damaged at random, for the tests of whatever reads text from outside
+  refused/      a disk that says no to one file, for the tests of whatever saves something
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
 docs/           what is built and why; docs/design has the agreed design of each area, and it changes in the same pull request as the code
 ```
@@ -84,8 +85,8 @@ things in it says more, with `look.opens` or `look.writes`: a page, the tree of 
 part of every place, clicks it and compares. What is under the mouse gets `look.pointed`, the ink of the theme over what lies below, as strong in
 every theme.
 
-`app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
-circle (tried in #68).
+`app/borders_tests.blood` holds this order. The compiler itself refuses a package that `package.blood` does not name, and a circle
+(Blood 0.0.28, tried in #877).
 
 What covers the page has one fixed order, and `State.middle` in `app/middle.blood` knows it (#528): the older words of a page, a picture or a board
 seen large, a file of a project, what the AI shows. Whoever goes somewhere else calls `State.uncover`. What floats above all that and leaves the page in sight is in
@@ -150,7 +151,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`,
    which asks it on Windows and inside a Linux (#827).
    `app/power_tests.blood` lets the power go at every write of a click and starts the program again (#846): a new deed that changes two files is one more
-   line in `do_deed`. `app/refused_tests.blood` lets the disk refuse those writes and work again (#850).
+   line in `do_deed`. `app/refused_tests.blood` lets the disk refuse those writes and work again (#850), and `app/unread_tests.blood` the reads of the start and of a look (#904).
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 

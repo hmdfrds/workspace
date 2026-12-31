@@ -1,0 +1,123 @@
+/// The one list for both directions between a task and a box. Tests in linked_tests.blood.
+/// A new click has to be recorded first. Progress on an accepted one can wait in memory.
+namespace tasks
+
+@derive(Copy, Eq)
+pub enum Reading { Idle, Waiting, Read }
+
+/// A saved day needs a fresh listing. The check is consumed when this batch ends.
+@derive(Copy, Eq)
+pub enum Owners { Idle, Needed, Ready }
+
+pub struct Links {
+    reading: Reading = Reading.Idle
+    known: str = ""
+    /// A refused write whose result could not be read. This is evidence about the disk only.
+    attempted: str = ""
+    waiting: Waiting = Waiting { tasks: [] }
+    /// Only on restart can a previous successful day write be missing its acknowledgement.
+    recovered: Vec<str> = []
+    /// A pending tick needs the task list, including all pages of a shared request.
+    listed: bool = false
+    owners: Owners = Owners.Idle
+    /// A change to an accepted click stays wanted until the save is confirmed.
+    dirty: bool = false
+    save_error: str = ""
+    check_error: str = ""
+}
+
+struct NoList { why: str }
+
+/// Every page of a task was read. Before that a line of a day may have a page that nobody knows of yet (#904). One that is no plain text is known: it is no task.
+pub fn State.all_read(s: State) -> bool { s.links.listed || s.unread.trouble == "" && s.unread.note != "" }
+
+/// A check can recover while a different warning is still on the screen.
+pub fn State.report(s: State) -> look.Notice {
+    let n = s.said.clone()
+    if n.trouble == "" { n.trouble = if s.links.save_error != "" { s.links.save_error.clone() } else { s.links.check_error.clone() } }
+    n
+}
+
+priv fn State.box_file(s: State) -> str { "${s.folder}/Tasks/pending-boxes.json" }
+
+/// The time belongs to the saved request. A later write of the list for another task cannot extend it.
+fn State.recorded(s: State) -> Option<i64> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.stat(s.box_file())?.modified.ns) } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn State.box_text(s: State) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists(s.box_file())? { return "" }
+    let raw = std.sys.Fs.read_text(s.box_file())?
+    if raw == "" { fail std.Malformed { at: 0 } }
+    raw
+}
+
+/// Only the owner window recovers unfinished work on its first look. A picture or a guest has no such request.
+pub fn State.recover_boxes(mut s: State) {
+    if s.links.reading == Reading.Idle { s.links.reading = .Waiting }
+}
+
+priv fn State.read_box_file(s: State) -> str needs { std.sys.Fs } fails { NoList } {
+    try { s.box_text()? } catch { _ => fail NoList { why: "The boxes waiting for their days could not be read: ${s.box_file()}" } }
+}
+
+/// An unreadable list may be the only record of a half-finished click. Leave it in place.
+fn State.read_links(mut s: State) needs { std.sys.Fs } fails { NoList } {
+    if s.links.reading == Reading.Read {
+        if s.links.attempted != "" { s.same_links()? }
+        return
+    }
+    s.recover_boxes()
+    let text = s.read_box_file()?
+    if text != "" {
+        let queue = try { std.json.decode<Waiting>(text)? } catch {
+            std.json.Bad { .. } => fail NoList { why: "The list of waiting boxes is damaged: ${s.box_file()}" }
+        }
+        if !queue.valid() { fail NoList { why: "There is an invalid entry in the list of waiting boxes: ${s.box_file()}" } }
+        s.links.recovered = [x.file.clone() for x in queue.tasks if x.confirmed.is_some()]
+        s.links.waiting = queue
+    }
+    s.links.known = text
+    s.links.reading = .Read
+}
+
+/// A late read may identify our own write. It cannot accept a click that we refused.
+/// Keep the intended list and put it back if the unconfirmed write did land.
+fn State.same_links(mut s: State) needs { std.sys.Fs } fails { NoList } {
+    let now = s.read_box_file()?
+    // Only the first successful read can confirm the attempted write.
+    let tried = std.mem.replace(mut s.links.attempted, "")
+    if now == s.links.known { return }
+    if tried == "" || now != tried { fail NoList { why: "The list of waiting boxes changed elsewhere. Open Workspace again." } }
+    s.links.known = now
+    s.links.dirty = true
+}
+
+/// Confirm the exact bytes before a new click can change the other file.
+fn State.store_links(mut s: State, queue: Waiting) needs { std.sys.Fs } fails { NoList } {
+    s.same_links()?
+    let next = "${std.json.encode(queue)}\n"
+    if s.links.known != next {
+        try { files.put(s.box_file(), next)? } catch { std.sys.IoError { .. } => {
+            // `files.put` has looked: the file holds something else, or nobody can read it now. The next `same_links` finds out which.
+            s.links.attempted = next.clone()
+            fail NoList { why: "The boxes waiting for their days could not be saved: ${s.box_file()}" }
+        } }
+    }
+    if s.links.waiting.ticks != queue.ticks { s.links.owners = .Needed }
+    s.links.recovered.retain(|name| queue.tasks.any(|x| x.file == name && x.confirmed.is_some()))
+    s.links.known = next
+    s.links.waiting = queue.clone()
+    s.links.dirty = false
+    s.links.save_error = ""
+}
+
+/// Only for progress on a click we have already accepted.
+fn State.save_progress(mut s: State, queue: Waiting) -> bool needs { std.sys.Fs } {
+    try { s.store_links(queue)?; true } catch { NoList { why } => {
+        s.links.waiting = queue.clone()
+        s.links.dirty = true
+        s.links.save_error = why
+        false
+    } }
+}

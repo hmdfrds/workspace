@@ -32,6 +32,8 @@ const USAGE: str = "secret.exe NAME=secret [NAME=secret ...] -- program [argumen
     Runs the program with the value of each secret in the variable NAME. In what it prints the values are dots.
 secret.exe --linux \"$$WSL_DISTRO_NAME:$$PATH\" NAME=secret -- program [arguments]
     The same, from inside of a Linux (WSL).
+secret.exe SSH_ASKPASS=secret -- ssh me@server [command]
+    Gives the value to ssh, scp, sftp or git when it asks for a password, or for the phrase of a key.
 secret.exe names
     The names of all secrets.
 "
@@ -53,6 +55,8 @@ pub fn main() -> u8 {
         let folder = std.sys.Env.var("WORKSPACE_FOLDER") ?? "${std.sys.home_dir() ?? "."}/Workspace"
         try {
             if args == ["names"] { say("${std.text.join(vault.names(folder)?, "\n")}\n"); return 0 }
+            // ssh asks (asked.blood). No other call has only one word.
+            if args.len() == 1 && std.sys.Env.var(ASKED) is .Some(name) { say("${answer(folder, name, std.sys.Env.var(ONCE) ?? "", args[0])?}\n"); return 0 }
             // Ctrl+C reaches the command by itself, in the same console. It may need a moment to tidy up, and this program ends when the command has.
             let keys = std.sys.Signals.open([.Int, .Quit])?
             defer { try { keys.close()? } catch { std.sys.IoError { .. } => {} } }
@@ -107,14 +111,25 @@ enum To { Out, Err }
 
 /// Runs it and says how it ended. `say` gets what it prints, as it comes and without the values, and answers whether somebody still reads.
 fn run(folder: str, o: Order, say: |To, [u8]| -> bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, vault.Vault } fails { Refused, vault.NotKept } {
-    let values: Vec<(str, str)> = []
+    let values: Vec<str> = []
+    let vars: Vec<(str, str)> = []
+    let once = ""
+    defer { if once != "" { try { std.sys.Fs.remove(once)? } catch { std.sys.IoError { .. } => {} } } }
     for (name, secret) in o.secrets {
         // Whoever has the wrong name finds the right one at once.
         if !vault.holds(folder, secret)? { fail Refused { why: "There is no secret with the name ${secret}. There are: ${std.text.join(vault.names(folder)?, ", ")}" } }
-        values.push((name.clone(), vault.value(folder, secret)?))
+        let value = vault.value(folder, secret)?
+        values.push(value.clone())
+        if name != ASKPASS { vars.push((name.clone(), value)); continue }
+        if once != "" { fail Refused { why: "Only one secret can answer ssh. Make one call for each." } }
+        try { let file = std.fs_ops.TempFile.create("workspace-asked-")?; once = file.path(); std.fs_ops.TempFile.close(move file)? } catch { std.sys.IoError { .. } => fail Refused { why: "No file could be written in the folder for temporary files." } }
+        vars.append_move(asks(folder, secret, std.sys.Process.self_path() ?? "", once))
     }
     let own = [(std.text.from_utf8_lossy(e.key.view_of()), std.text.from_utf8_lossy(e.value.view_of())) for e in std.sys.Env.vars_bytes()]
-    try { pass(started(o, values, own), [value.clone() for (_, value) in values], say)? } catch { std.sys.IoError { .. } => fail Refused { why: not_started(o) } }
+    let code = try { pass(started(o, vars, own), values, say)? } catch { std.sys.IoError { .. } => fail Refused { why: not_started(o) } }
+    // Whoever does not know that the password was used tries again, and Claude Haiku did (trials/173-ssh/haiku.py). 255: an error of ssh itself (ssh(1), "EXIT STATUS").
+    if once != "" && code == 255 && !(std.sys.Fs.exists(once) ?? true) { let _ = say(.Err, std.bytes.of_str(USED)) }
+    code
 }
 
 /// One output of a program that runs.
@@ -172,19 +187,19 @@ fn not_started(o: Order) -> str {
     "${why} If it is a script (.cmd, .bat), write `-- cmd.exe /c ${o.program}` and its arguments."
 }
 
-/// The command with the values in its environment, which is ours otherwise.
-fn started(o: Order, values: Vec<(str, str)>, own: Vec<(str, str)>) -> std.sys.Command {
+/// The command with `vars` in its environment, which is ours otherwise.
+fn started(o: Order, vars: Vec<(str, str)>, own: Vec<(str, str)>) -> std.sys.Command {
     let env: Vec<str> = []
-    let share = [name.clone() for (name, _) in values]
-    // What is named in WSLENV goes along into the Linux; "/u": only on the way there (learn.microsoft.com/windows/wsl/filesystems, "WSLENV flags").
-    let along = std.text.join(["${name}/u" for name in share], ":")
+    let share = [name.clone() for (name, _) in vars]
+    // What is named in WSLENV goes along into the Linux.
+    let along = std.text.join(["${name}${way(name)}" for name in share], ":")
     for (key, value) in own {
         // Windows takes PATH and Path for the same one.
         if share.any(|name| name.lower() == key.lower()) { continue }
         if o.linux != "" && key == "WSLENV" { if value != "" { along = "${value}:${along}" }; continue }
         env.push("${key}=${value}")
     }
-    for (name, value) in values { env.push("${name}=${value}") }
+    for (name, value) in vars { env.push("${name}=${value}") }
     if o.linux != "" { env.push("WSLENV=${along}") }
     let cmd = if o.linux == "" { std.sys.command(o.program) } else {
         // `env` looks for the program on the PATH of the shell that called, for wsl.exe has only a short one.
@@ -192,6 +207,7 @@ fn started(o: Order, values: Vec<(str, str)>, own: Vec<(str, str)>) -> std.sys.C
         args.push(o.program.clone())
         wsl.command(o.linux, "env", args)
     }
+    if share.contains(ASKPASS) { for a in asks_once(o.program) { std.sys.arg(mut cmd, a) } }
     for a in o.args { std.sys.arg(mut cmd, a) }
     cmd.env = .Some(env)
     // The shell of the AI has its own.

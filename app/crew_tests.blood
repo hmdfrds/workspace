@@ -1,7 +1,7 @@
 /// Tests of crew.blood, and of what the window says of a Linux whose files do not answer.
 namespace workspace
 
-/// Until `gate` is closed. In a `defer`, for there a cancel does not reach it (std/tasks.blood:530, 0.0.25), and it does not reach a read of Windows either.
+/// Until `gate` is closed. In a `defer`, for there a cancel does not reach it (std/tasks.blood:614, 0.0.28), and it does not reach a read of Windows either.
 fn hang(gate: std.sync.Channel<bool>) { defer { try { let _ = gate.recv()? } catch { std.sync.ChannelClosed { .. } => {} } } }
 
 /// A file that was opened and never comes.
@@ -24,8 +24,8 @@ fn last_words(mut s: State, folder: str) needs { std.sys.Fs, std.sys.Clock } fai
     s.history.note(move acts, std.sys.Clock.wall().ns / 1_000_000)
 }
 
-priv fn kept_as(folder: str, env: Vec<str>) -> Vec<history.Who> needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    match of_history(.List { folder: folder.clone(), path: "Wiki/a.md", now: std.sys.Clock.wall().ns / 1_000_000 }, .None, "", history.Git { env: env.clone() }) { .Listed { all, .. } => [v.who for v in all], _ => [] }
+priv fn kept_as(folder: str, env: repo.Env) -> Vec<history.Who> needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match of_history(.List { folder: folder.clone(), path: "Wiki/a.md", now: std.sys.Clock.wall().ns / 1_000_000 }, .None, "", history.Git { env: env.all.clone() }) { .Listed { all, .. } => [v.who for v in all], _ => [] }
 }
 
 test "the program ends without a worker that never comes back, and the last words are kept (#111)" {
@@ -48,9 +48,9 @@ test "the program ends without a worker that never comes back, and the last word
             provide { Stuck(gate, held) } {
                 scope {
                     let all = fork { crew(queues, around, tell, stop, gone) }
-                    if hangs { queues.give(.Ask { linux: "Stuck" }); assert held.recv_timeout(20_000_000_000) is .Err(.Closed) }
+                    if hangs { queues.give(around, .Ask { linux: "Stuck" }); assert held.recv_timeout(20_000_000_000) is .Err(.Closed) }
                     let began = std.sys.Clock.now()
-                    assert d.s.part(told, stop, gone, around.env, if hangs { 200_000_000 } else { 60_000_000_000 }) != hangs
+                    assert d.s.part(told, stop, gone, around, if hangs { 200_000_000 } else { 60_000_000_000 }) != hangs
                     assert std.sys.Clock.now() - began < 30_000_000_000
                     // Before the worker is let go.
                     assert kept_as(folder, around.env).len() == 1
@@ -65,6 +65,71 @@ test "the program ends without a worker that never comes back, and the last word
             std.sync.Channel.release(move told)
             std.sync.Channel.release(move gate)
             std.sync.Channel.release(move held)
+        }
+    }
+}
+
+/// A project whose git gives no answer, and pages on a drive that is slow. `begun` hears of each that waits.
+priv layer Slow(hangs: std.sync.Channel<bool>, slow: std.sync.Channel<bool>, begun: std.sync.Channel<bool>): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path.contains("/hangs") { let _ = begun.try_send(true); hang(hangs) }
+        std.sys.Fs.stat(path)?
+    }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if path.ends_with("/Tasks") { let _ = begun.try_send(true); hang(slow) }
+        std.sys.Fs.list(path)?
+    }
+    ..
+}
+
+test "the end waits for what is owed, and not for a project that hangs (#879)" {
+    provide { std.sys.Host, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        for owes in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            std.sys.Fs.make_dir_all("${folder}/Tasks")?
+            std.sys.Fs.write("${folder}/Tasks/a.md", std.bytes.of_str("Call Ana #old\n"))?
+            let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+            let d = window("")
+            let hangs = std.sync.Channel.new<bool>(0)
+            let slow = std.sync.Channel.new<bool>(0)
+            let begun = std.sync.Channel.new<bool>(0)
+            let queues = Queues.new()
+            let told = std.sync.Channel.new<Msg>(0)
+            let tell = told.sink()
+            let stop = std.sync.Channel.new<bool>(0)
+            let gone = std.sync.Channel.new<bool>(0)
+            let (all, took, page) = (true, 0u64, "")
+            provide { Slow(hangs, slow, begun) } {
+                scope {
+                    let crew_of = fork { crew(queues, around, tell, stop, gone) }
+                    queues.give(around, .Repo { to: .Page, job: .Check { folder: "${folder}/hangs" } })
+                    if owes { queues.give(around, .Rename { folder: folder.clone(), what: .Tag, old: "#old", new: "#new" }) }
+                    for _ in 0u64..if owes { 2u64 } else { 1u64 } { let _ = begun.recv_timeout(20_000_000_000) }
+                    // The drive answers after a while, and the project never does.
+                    let answers = fork { std.time.sleep(std.time.millis(1500)); std.sync.Channel.close(slow) }
+                    let began = std.sys.Clock.now()
+                    all = d.s.part(told, stop, gone, around, 60_000_000_000)
+                    took = (std.sys.Clock.now() - began) / 1_000_000
+                    page = std.sys.Fs.read_text("${folder}/Tasks/a.md") ?? "cannot be read"
+                    std.sync.Channel.close(hangs)
+                    std.tasks.Task.join_ok(move answers)
+                    std.tasks.Task.join_ok(move crew_of)
+                }
+            }
+            std.sync.Channel.release(move stop)
+            std.sync.Channel.release(move gone)
+            std.sync.Sink.release(move tell)
+            Queues.release(move queues)
+            std.sync.Channel.release(move told)
+            std.sync.Channel.release(move hangs)
+            std.sync.Channel.release(move slow)
+            std.sync.Channel.release(move begun)
+            std.test.assert_eq_str("the page, and whether all came back, after ${took} ms", "${page} ${all}", if owes { "Call Ana #new\n false" } else { "Call Ana #old\n false" })
+            // Far below the minute of the project.
+            assert took < 20_000 && (!owes || took >= 1_400)
+            assert around.owed.load(.Acquire) == 0
         }
     }
 }
@@ -87,10 +152,10 @@ test "somebody works on the quick questions to git and somebody on the searches 
             // There is no such folder, and that is an answer too.
             let nowhere = "${dir.path().replace("\\", "/")}/nowhere"
             let project = repo.Project { name: "shop", path: nowhere.clone(), dir: "", store: "" }
-            queues.give(.Map { to: .Page, job: .Uses { project: project.clone(), stamp: "one" } })
-            queues.give(.Map { to: .Visit(6), job: .Lines { opening: 3, project: project.clone(), file: "ship.ts", first: "", last: "", old: "", fresh: true } })
-            queues.give(.Map { to: .Visit(7), job: .Lines { opening: 3, project, file: "ship.ts", first: "", last: "", old: "", fresh: true } })
-            queues.give(.Repo { to: .Page, job: .Files { path: nowhere, sha: "a1", merged: false } })
+            queues.give(around, .Map { to: .Page, job: .Uses { project: project.clone(), stamp: "one" } })
+            queues.give(around, .Map { to: .Visit(6), job: .Lines { opening: 3, project: project.clone(), file: "ship.ts", first: "", last: "", old: "", fresh: true } })
+            queues.give(around, .Map { to: .Visit(7), job: .Lines { opening: 3, project, file: "ship.ts", first: "", last: "", old: "", fresh: true } })
+            queues.give(around, .Repo { to: .Page, job: .Files { path: nowhere, sha: "a1", merged: false } })
             for _ in 0..4 {
                 match told.recv_timeout(20_000_000_000) {
                     .Ok(.Map(.Uses { stamp, lost, .. })) => searched = lost && stamp == "one"

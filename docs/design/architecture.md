@@ -52,6 +52,9 @@ flowchart LR
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** If somebody is writing on the page, or Search, a quick note or a small window has the keys, Workspace offers the address. The person can open it in their own time.
 - **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
+- **What the person decides there holds** (#918). "Tell me when it is in main", the x on lost work and "Leave it" name the thing and what is to be so ([a decision](../../pkg/changes/decision.blood)), so the
+  page below takes the same one, and the visit stays. Before, only the copy knew of it: the row said "You are told", and after Back nobody waited. Writing still opens the page, for there the words have to stand under the caret.
+  How somebody looks at it (two columns, an old release) ends with the visit. [Tests](../../app/visit_decision_tests.blood).
 - **It is complete.** What a page needs to be seen as it is (pictures, boards, proofs, git), each of the two windows asks and holds itself, through one function (`State.ask_workers`, `app/work.blood`). What is no page is there only once: the chat, the
   lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
 - **Open goes where the person is reading** (#791). Following a link can lead to another file or commit. [Open and quick notes ask the page for one address](../../app/pages.blood). It can name a page, a Map box or file, or a single commit with all its known digits. A heading stays with its own document.
@@ -90,7 +93,7 @@ stateDiagram-v2
 - **Changes lends project facts** (#670, #701). The page reads the projects, their trees and the uncommitted work. A visit takes what is known in [one value](../../pkg/changes/facts.blood). It can [borrow more](../../pkg/changes/guest.blood) as results come in. Reading them for the visit marks nothing as seen.
 - **Every question has a return address** (#811). The page and two successive visits can each ask question 1 about the same commit. The list of callers in other projects can change between those questions.
   - [The worker](../../app/behind.blood) returns files, search results, callers and comparisons to the view that asked. [The window](../../app/shown.blood) checks the visit number and the area checks its own question. Back ends the visit, even if a worker finishes later.
-  - The page watches the main lines for both. Before a visit sends a batch of commit sizes or a check across branches, it compares the full question with the page’s pending one. Only identical questions share an answer. A comparison can therefore stay open under a visit that checks different branches. Measurements from `ws changes` add to the page's cache and finish neither batch.
+  - The page watches the main lines for both. Before a visit sends a batch of commit sizes or a check across branches, it compares the full question with the page’s pending one. Only identical questions share an answer. A comparison can therefore stay open under a visit that checks different branches. Measurements from `ws changes` and `ws branches` add to the page's cache and finish neither batch.
   - Before a worker starts a queued read, it checks that its visit is still open. Pasting a file still finishes. A search for callers checks again between projects whether its view still needs it. The page and visit can stop independently. [Tests](../../app/change_reply_tests.blood) return the same two questions in reverse order.
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
   somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
@@ -144,6 +147,10 @@ sequenceDiagram
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. An AI inside a Linux gets the paths of that Linux (#734) |
 | `ws wiki check` | which pages of the wiki say something that the code no longer has, on which only the code has moved on, and what could not be looked at ([wiki.md](wiki.md), section 6) |
+| `ws wiki delete ADDRESS`, `ws wiki undo ADDRESS` | throws a page of the wiki away as the button does, and brings the last one back to its place. The answer names the pages that still link to it (`pkg/wiki/act.blood`, #905) |
+| `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
+| `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
+| `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
@@ -175,7 +182,11 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
 - **`show` says only what is so** (above). When the person went on or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
-- What takes long (`about`, `changes`, `projects` and `wiki check` read all projects) has a worker for itself, so nobody at the screen waits for it.
+- What takes long (`about`, `branches`, `changes`, `projects` and `wiki check` read all projects) has two workers for itself, so nobody at the screen waits for it.
+- **Such a question knows its end when it comes in** (`app/inquiry.blood`, #912): 24 seconds, for whoever asks waits 30. The end travels with it to every git that is started for it, as a deadline
+  does in [gRPC](https://grpc.io/docs/guides/deadlines/) and in Go. A project gets at most half of what is left, and after the end no git is started. So a project that hangs is named as the one that
+  gave no answer, and the others are told. Before, it took the answer away for all, every time. Refused: to cancel the work. In Blood a git that runs goes on then, and one that is fed answers with
+  nothing and calls it well (tried with 0.0.25).
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
@@ -280,11 +291,13 @@ One file is written whole or not at all (`files.put`, `files.save`). A click can
 - **What must agree is written down first.** A task and its box on the day: `Tasks/pending-boxes.json` says what is still to be done, and the next start does it (`pkg/tasks/linked.blood`). When the power goes again meanwhile, the start after that does it.
 - **Everything else is written in the order in which the state between the two does no harm.** A note goes to the deleted ones before it leaves the map, so for a moment it is in both. A secret keeps its old name beside the new one before a single page is changed. A deleted page of the wiki can keep its line in the tree, which says "missing" until it is deleted there too. A tag with its new name in some files gets it in the rest when it is asked once more.
 
-The disk can also refuse a write, because it is full or another program holds the file, and now and then it does what it says it refused. The window stays open and tries again, and there a third rule holds: **a try that is made again does the same as one that is made once** (#850). `pkg/map/notes.blood` remembers the page of its last try: when it stands on the disk, the edits in it are done. For the page of a day, a task and a page of the wiki `files.Stuck.keep` does it (#860): what stands there is ours when it is the page of the last try, and not the change of another program. Without that, going on writing gave a line twice, or a copy beside the page. Looking once more at once would not do: a Linux whose file server stopped can have done what Windows gave up, and says nothing for a while.
+The disk can also refuse a write, because it is full or another program holds the file, and now and then it does what it says it refused. The window stays open and tries again, and there a third rule holds: **a try that is made again does the same as one that is made once** (#850). `pkg/map/notes.blood` remembers the page of its last try: when it stands on the disk, the edits in it are done. For the page of a day, a task and a page of the wiki `files.Stuck.keep` does it (#860): what stands there is ours when it is the page of the last try, and not the change of another program. Without that, going on writing gave a line twice, or a copy beside the page. A new page of the wiki is saved in the same way, from its first letter (#891).
+
+Every save looks at once, too: when the file holds just the new bytes, the refusal was none (`files.replace`, #891). For most deeds that is all they need. It is not enough alone: a Linux whose file server stopped can have done what Windows gave up, and says nothing for a while.
 
 Refused: a journal for all files together, as a database has. The pages are plain files that other programs change too, so it could not promise more than this, and only one kind of click needs it.
 
-`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. `app/refused_tests.blood` lets the disk refuse everything from one write on and then work again. Not tried: the history, which git writes, and a real disk.
+`app/power_tests.blood` lets the power go before and after every write of such a click, on a simulated disk that comes back in more than one way, and starts the program as `main` does. `pkg/wiki/power_tests.blood` does the same with the wiki alone. `app/refused_tests.blood` lets the disk refuse everything from one write on and then work again. The history is written by git: `pkg/history/begin_tests.blood` cuts the power while it is made for the first time (#867), and git was killed at 66 random moments without losing a version (#873). With a real Linux whose file server stopped eleven times while somebody typed, 777 saves were refused and every line stands on the page once (#860). Not tried: a real power cut.
 
 ## Many projects
 
@@ -326,6 +339,14 @@ flowchart LR
 
 - One project that cannot be read loses its own answer and no other (`pkg/git/side_tests.blood`).
 - The red alarm compares each main line with itself in the same way. Who still calls what is gone is looked for one after the other: it is rare, and reads all projects.
+
+**What comes late still counts** (#881). The pages look every 20 seconds, and git may take a minute. A question about a folder is therefore out once, and its answer counts whenever it comes, as long as the folder is still there: `State.owed` in [Changes](../../pkg/changes/asking.blood) and on the [Map](../../pkg/map/map.blood). A number for each look is right only where the question itself becomes another one, as for a comparison. Before that, a project whose git needed more than 20 seconds never showed its uncommitted work, and each look asked again beside the last one. The Wiki reads all its files the same way since #887 (`State.ask` in [Wiki](../../pkg/wiki/wiki.blood)): once at a time, and once more when somebody asked or something was written here meanwhile.
+
+**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason. That holds inside a Linux too, where several questions travel together: each has its own minute there (`timeout`, coreutils), and ends its own git when the trip is cut off ([`ask.blood`](../../pkg/git/ask.blood)).
+
+**Nothing is no "no"** (#893). Git answers yes, no, or not at all: it was not there, took too long, or was stopped. A silence that was taken for a no stayed for as long as the program ran: a merged branch in the open work, a lost access rule without its mark. So the place where every question to git passes notes a silence in what the question was asked with (`repo.Env`, [env.blood](../../pkg/repo/env.blood)), and no function in between can lose it. Each project and each question has a note of its own (`Env.apart`). [unsure.blood](../../pkg/git/unsure.blood) says for every kind of answer what it is worth then; a new kind does not compile without its line. Changes says it, and asks again when the person comes back (`Facts.ask_again`). [no_answer_tests.blood](../../pkg/git/no_answer_tests.blood) silences each git of each question once. The questions who calls what and those of the map have the same test beside them (#900): `pkg/calls` names the projects in which nobody could look, or says `unsaid`; the map says `lost`, and its questions that are asked only once, where a moved file went and which files a change has, are asked again.
+
+The same holds for files (#904). One that cannot be read at the first look is not one that is not there: Today offers no second page for a line then, the Map says that it lacks its notes, a page of the wiki is not told as new later, and a WSL that does not answer is not "no Linux" (`wsl.names`). [unread_tests.blood](../../app/unread_tests.blood) lets each read of a window that opens fail, and each one of the look after another program changed everything: a page shows what it shows else, or says what it lacks.
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
 
@@ -369,7 +390,7 @@ stateDiagram-v2
 - **It is one layer in front of all files**, for the workers and the window. An area only sees a call that failed with `TimedOut`.
 - **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
 - **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
-- **The program ends without a worker that never comes back** (`app/crew.blood`). After the window is closed the workers have 75 seconds, for a program that one of them has started may take a minute; then the last words are kept, and the program ends.
+- **The program ends without what nobody will see** (`app/crew.blood`, #879). After the window is closed it waits for what is owed: a message, a new name in the pages, the history, a copy. That has 75 seconds, for a program that a worker has started may take a minute. What only reads is not waited for (`Job.holds` in `app/behind.blood`), and Windows ends its git with the program. Then the last words are kept.
 
 ## When the program ends by itself
 
@@ -477,4 +498,4 @@ Everything the program offers, through the same three doors, and it stands in th
 | | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
 | 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
 | | Scripts of their own, on Windows and Linux (`pkg/script`, `app/scripts.blood`) | built |
-| 5 | The other areas, one at a time, what is really used first | |
+| 5 | The other areas, one at a time, what is really used first: the history of a page (`pkg/history/story.blood`, #902), and a page thrown away and brought back (`pkg/wiki/act.blood`, #905) are built | begun |

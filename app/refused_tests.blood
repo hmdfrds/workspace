@@ -1,14 +1,43 @@
 /// The disk refuses every write from one step on, as when it is full or another program holds the files, and then it works again (#850). The window stays open meanwhile
 /// and looks at the files as always. What was done is on the disk then, once, and nothing is said any more. Also when somebody types on meanwhile (#860).
 ///
-/// The deeds that are not in the first list yet: the ones with a box on the day (#852). Settings asks the person to try again
-/// (pkg/settings/reading.blood) and does nothing by itself.
+/// Refused clicks that need the person to try again leave both pages alone and say so (#851, #852).
+/// Settings asks the person to try again (pkg/settings/reading.blood) and does nothing by itself.
+///
+/// A look that fails (#895), as when another program holds the file or a Linux does not answer: the click is done, or nothing is and a second click does it.
 namespace workspace
+
+/// The `left`-th look at a file fails: that one alone, or each from there on (`lasting`).
+priv layer Blind(left: std.sync.Shared<std.sync.Mutex<i64>>, lasting: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { one_look(left, lasting, path)?; std.sys.Fs.read(path)? }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { one_look(left, lasting, path)?; std.sys.Fs.read_text(path)? }
+    fn exists(path: str) -> bool fails { std.sys.IoError } { one_look(left, lasting, path)?; std.sys.Fs.exists(path)? }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { one_look(left, lasting, dir)?; std.sys.Fs.list(dir)? }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { one_look(left, lasting, path)?; std.sys.Fs.stat(path)? }
+    ..
+}
+
+priv fn one_look(left: std.sync.Shared<std.sync.Mutex<i64>>, lasting: bool, path: str) fails { std.sys.IoError } {
+    let now = std.sync.Shared.with_mutex<i64, i64>(left, |mut n: i64| -> i64 { n -= 1; n })
+    if now == 0 || lasting && now < 0 { fail std.sys.io(std.sys.IoKind.TimedOut, path) }
+}
 
 priv fn still_said(s: State) -> str {
     let all: Vec<str> = [s.note.clone()]
-    for n in [s.today.said.clone(), s.tasks.said.clone(), s.wiki.said.clone(), s.map.saved.clone()] { all.push(n.trouble.clone()); all.push(n.note.clone()) }
+    for n in [s.today.said.clone(), s.tasks.report(), s.wiki.said.clone(), s.map.saved.clone()] { all.push(n.trouble.clone()); all.push(n.note.clone()) }
     std.text.join([x.clone() for x in all if x != ""], " ")
+}
+
+priv fn refused_click(what: str, s: State) -> bool {
+    let why = if s.tasks.report().trouble != "" { s.tasks.report().trouble } else { s.wiki.said.trouble.clone() }
+    let list = why.starts_with("The boxes waiting for their days could not be saved")
+    match what {
+        "tick" => list
+        "delete a task" => list || why.starts_with("This task could not be deleted")
+        "bring a task back" => list || why.starts_with("This task could not come back")
+        "bring a page back" => why.starts_with("This page could not come back")
+        _ => false
+    }
 }
 
 /// Whether it refused anything.
@@ -63,7 +92,7 @@ test "somebody types on while the disk refuses, and the page is then as on the s
 test "what the disk refused is on it once when it works again, and nothing is said any more" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } { provide { std.sim.SimDisk, std.sys.SimFs } {
         let steps = 0u64
-        for what in ["words on the day", "new task", "note", "note away", "title in the wiki", "delete in the wiki"] {
+        for what in ["words on the day", "new task", "note", "note away", "title in the wiki", "delete in the wiki", "tick", "delete a task", "bring a task back", "new page", "move in the wiki", "bring a page back", "a page out of the history"] {
             let (first, last, _, _) = through_a_cut(what, Cut { at: 0, before: false, seed: 0 })?
             let at = 1u64
             let hit = true
@@ -79,12 +108,58 @@ test "what the disk refused is on it once when it works again, and nothing is sa
                     hit = went
                     // A page that could not even be moved away stays and the person hears it, for nothing is deleted later by itself.
                     if what == "delete in the wiki" && now.starts_with("This page could not be deleted") && now.ends_with(first) { continue }
-                    std.test.assert_eq_str("${what}, step ${at} ${if before { "not done" } else { "done" }}", now, last)
+                    let step = "${what}, step ${at} ${if before { "not done" } else { "done" }}"
+                    if hit && refused_click(what, d.s) {
+                        // A refused click keeps both pages as they were. Only a new click may change them.
+                        std.test.assert_eq_str(step, now, "${still_said(d.s)}${first}")
+                        d.s.look()
+                        all_read(mut d)
+                        std.test.assert_eq_str(step, "${still_said(d.s)}${all_pages("/w")?}", now)
+                        do_deed(mut d, what)
+                        d.s.look()
+                        all_read(mut d)
+                        std.test.assert_eq_str(step, "${still_said(d.s)}${all_pages("/w")?}", last)
+                    } else { std.test.assert_eq_str(step, now, last) }
                 }
                 at += 1
             }
             steps += at - 2
         }
-        std.test.assert_msg(steps >= 20, "only ${steps} steps")
+        std.test.assert_msg(steps >= 40, "only ${steps} steps")
+    } }
+}
+
+test "a look that fails in the middle of a click leaves nothing half done, and says so when nothing is done" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } { provide { std.sim.SimDisk, std.sys.SimFs } {
+        let steps = 0i64
+        for what in ["words on the day", "new task", "note", "note away", "title in the wiki", "delete in the wiki", "tick", "delete a task", "bring a task back", "new page", "move in the wiki", "bring a page back", "a page out of the history", "words in a task", "words in the wiki"] {
+            let (first, last, _, _) = through_a_cut(what, Cut { at: 0, before: false, seed: 0 })?
+            for lasting in [false, true] {
+                let at = 1i64
+                loop {
+                    let d = opened_first(what)?
+                    let left = std.sync.Shared.new_mutex<i64>(at)
+                    provide { Blind(left, lasting) } { do_deed(mut d, what) }
+                    let hit = std.sync.Shared.with_mutex<i64, i64>(left, |mut n: i64| -> i64 { n }) <= 0
+                    std.sync.Shared.release_mutex<i64>(move left)
+                    d.s.look()
+                    all_read(mut d)
+                    let step = "${what}, look ${at} ${if lasting { "and all after it" } else { "alone" }}"
+                    let (said, now) = (still_said(d.s), all_pages("/w")?)
+                    if hit && now == first {
+                        std.test.assert_msg(said != "", "${step}: nothing done and nothing said")
+                        do_deed(mut d, what)
+                        d.s.look()
+                        all_read(mut d)
+                    }
+                    std.test.assert_eq_str(step, "${still_said(d.s)}${all_pages("/w")?}", last)
+                    if !hit { break }
+                    steps += 1
+                    at += 1
+                }
+            }
+        }
+        // 1,034 on 2026-12-31. Far fewer means that the looks no longer go through `Blind`.
+        std.test.assert_msg(steps >= 500, "only ${steps} looks")
     } }
 }

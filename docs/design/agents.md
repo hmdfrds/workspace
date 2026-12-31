@@ -19,6 +19,8 @@ The field and its subject live in `draft.json`. Clearing the field saves an empt
 
 If `draft.json` cannot be read or replaced, [Chat](../../pkg/chat/recovery.blood) keeps the latest safe edit in `draft-recovery.json` when it can. This includes clearing the field. Both files leave out open and half-typed passwords.
 
+A disk can take a file and say no all the same. So what was given to either file last is ours, and Chat goes on from it. Any other version there is of another program and is never written over ([late_tests.blood](../../pkg/chat/late_tests.blood), #864).
+
 - Words begun before the first read go below the earlier words. A different subject or a retry stays separate, even if the words are identical. During password entry Chat keeps the last safe field with its retry ID. A receipt retires that retry without disturbing newer typing.
 - After a good read, the edit replaces that version. If another program changed it, Workspace keeps that program’s copy beside it and names the file.
 - Chat saves the resolved draft in the recovery file before replacing `draft.json`. A restart between the two writes cannot append the same words twice. Once the draft is saved, Chat removes the recovery file. Nothing is sent.
@@ -107,7 +109,7 @@ Only nearby messages need layout. Moving to the start asks for older ones. Follo
 
 A bar gets the height of the content, the visible height and the distance scrolled. The page keeps its own place as a letter, a row or a distance. The wheel, keys and handle use the same limits. The handle widens under the mouse. Dragging it leaves the keys in the field or page where they were.
 
-`pkg/look/bar.blood` keeps precise movement in points. For the Windows wheel a line is 24 points. The usual three lines move 72 points, up to one visible height per event. Today estimates the days outside the view and chat estimates messages outside it. The bar can change size when more is measured.
+`pkg/look/bar.blood` keeps precise movement in points. For the Windows wheel it takes what the toolkit says: 100 points for a notch of the usual three lines, as in Chromium, up to one visible height per event. Today estimates the days outside the view and chat estimates messages outside it. The bar can change size when more is measured.
 
 Each area keeps the bar held by the mouse in `look.Hand`. Leaving a page releases the bar and any held selection. `app/navigation.blood` checks what the mouse holds before a jump. A hidden page cannot keep pulling the text when you return.
 

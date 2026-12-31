@@ -202,7 +202,7 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 
 **Your own branch takes an endpoint away that somebody still calls**. The row says it in grey, before it is merged: "order-list.ts in ui still calls /orders/old". One piece of work often spans two projects, so the other project counts as its branch has it when that branch belongs to the same line, has the same name or names the same ticket; else as its main line has it. Without this the sentence would be false whenever the AI has mended the caller on the branch beside it.
 
-**Two projects landed in the wrong order** (#191, 29 December 2026, `pkg/calls/ahead.blood`). A page is in its main line, and the endpoint it asks for is still on a branch of the server. The change that brought the page says so: "export.ts in ui asks for GET /orders/export, which only the branch order-export in backend has". The line goes when the endpoint is in the main line too.
+**Two projects landed in the wrong order** (#191, 29 December 2026, `pkg/calls/ahead.blood`). A page is in its main line, and the endpoint it asks for is still on a branch of the server. The change that brought the page says so: "export.ts in ui asks for GET /orders/export, which only the branch order-export in backend has". The line goes when the endpoint is in the main line too. When git did not answer all of it, what waited before stays, and it is asked again when the person comes back (#900).
 - It is in ink and not in the menu: it mends itself with the next merge.
 - The other way round: a branch on this computer begins to ask for an endpoint that the main line of the server took away in the last days (`Watch.since`). What its main line asked for already is not said there, for that is mended or red.
 - Only commits are read, both sides from the main lines. When both halves are on branches nothing is said, for that is normal work. An address that no branch has says nothing either; something else may answer it.
@@ -250,6 +250,7 @@ One page, one click away. Nothing unfolds in the list itself.
 
    - No compiler sees it, for the two sides lie in two languages, often in two projects: the screen just shows nothing there.
    - It goes by names (`pkg/repo/fields.blood`, `pkg/calls/fields.blood`). `OrderDTO`, `OrderResponse` and `IOrder` are one thing. In doubt nothing is said: when the field moved into a class above, when another type for the same thing has it, when `@JsonIgnore` hid it anyway, or when the type of the UI has less than half of the other fields. When both sides were changed together nothing is said either.
+   - Below them stands in yellow in which projects nobody could look, because git gave no answer or the project cannot be read (#900).
    - It is no "Must read": 13 of the 139 found in Artemis and ThingsBoard are still in the UI today, so nobody was hurt by them. In 126 (91 %) the people took the field out of the UI too, 18 times only later.
    - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
    **"Words on the screen"** (#204, 29 December 2026, `pkg/changes/screen.blood`) stands above it: up to three texts of the base language that were reworded, came or went, the old one above the new one, then "and 6 more". A click opens the line.
@@ -390,7 +391,7 @@ flowchart LR
   Q["What came in, and why?"] --> L[the leading AI] -->|changes| W[the open window]
   W --> G[git: which projects, their history, merged as one commit?]
   G --> R[the rules, the newest changes first]
-  R -->|all known, or 18 seconds are over| A[the answer]
+  R -->|all known, or its 24 seconds are over| A[the answer]
   A --> L --> H[helpers read the changes] --> P[what you must know]
 ```
 
@@ -413,6 +414,21 @@ The rules have not looked at these yet: 09ab3f5e6d7c.
 - What is not known yet is named and never left out. What was measured stays in the window, so the next question goes on from there. On three real projects with 7 to 12 changes it took 0.4 to 1.3 seconds
   the first time and 0.12 to 0.17 the second. Claude Haiku, given only the question, asked `ws changes` first in 3 of 3 orders.
 - An answer when it is asked for, and no file: a file is old exactly when it is needed, seconds after a pull.
+
+**"Which branches are open, whose are they, and is any of them risky?"** (#908). The same way, with `ws branches`: the open work of the picture, however old it is.
+
+```
+Project shop in C:/work/shop: `main` at 218780f4cd59, `release/2026.11` at cecc8663f54f.
+Not landed, the last commit first:
+- [A discount never goes below zero](Changes/shop/46323acbb94b), Citra, `112-discount` for `main`, 1 commit, the last yesterday 16:20, 1 change behind. Fixed rules found: A security rule was changed (RefundResource.java)
+- [107-csv-export](Changes/shop/801a1b5ef706), Budi, `107-csv-export` for `main`, 2 commits, the last yesterday 11:05, 1 change behind
+Landed, and the branch is still there: `98-login-message` with [aabbd9b1c2d3](Changes/shop/aabbd9b1c2d3).
+What fixed rules found stands behind a branch. They miss most things: read all of a branch with `git diff LINE...COMMIT`. A branch with nothing behind it is not known to be safe.
+```
+
+- Without it an AI let a helper look with git: 4 of 4 answers called the landed branch open, and none saw the lost rule ([open-branches](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/908-open-branches/README.md)).
+- A branch without a commit for 90 days is only named, and those of robots are only counted. Nobody looks into them, and the answer says so.
+- Where git gave no answer, or the time was up, it says "Whether these landed as one commit is not known". `ws changes` says it too.
 
 **New part of `lead.md`:**
 
@@ -448,7 +464,7 @@ Kept: for each project the last commit of every branch, by its name, on the last
 
 ## 11. What is not known
 
-- The rules know Spring, Jakarta, Angular and common folders of migrations. For another language the count says the same true sentence: the rules found nothing.
+- The rules know Spring, Jakarta, Angular and common folders of migrations. Code in another language is named: "No rule reads .py files. In the rest the rules found nothing." (`pkg/repo/unruled.blood`, #916). It stands in the opened change, in `ws changes` and `ws branches`, and in what the AI and a colleague get. Before, such a change looked like one that was read and found calm. In a project of such a language it stands behind every change; that is so [choice: true before quiet].
 - A lock on an endpoint that comes anew, without an old one going, is not told: the words of `Rule` such as `@PreAuthorize` count when they go (`Counts.Gone`, `pkg/repo/must.blood`). It can answer the UI with a 403.
 - Seven titles, 800 points, 28 points, one day in five and five minutes are choices.
 - When the person has changed `lead.md`, the new part is missing there (`pkg/opencode/setup.blood`), and the program has to say so once, as for the lines of Today.

@@ -1,0 +1,51 @@
+/// Makes the store the first time something is kept (#867). `git init` does not wait for the disk: after a power cut its `HEAD` can be missing or full of
+/// zeros, and git takes such a folder for no store, for good. So it is made beside its place, put on the disk, and gets its name in one step, as
+/// `Fs.write` does it with a file:
+///
+///     nothing ──`git init` in `History.new`──▶ beside ──`placed`: on the disk, then renamed──▶ `History`, whole
+///        ▲                                        │
+///        └───────── the next try clears it ◀──────┘ the power went, git was killed, the disk said no
+///
+/// Tests: begin_tests.blood.
+namespace history
+
+/// Makes the store when there is none. A folder with this name that holds something else is left alone.
+fn begin(git: Git, folder: str) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    let dir = place(folder)
+    if is_store(dir)? { return }
+    let used = try { std.sys.Fs.exists(dir)? && std.sys.Fs.list(dir)?.len() > 0 } catch { std.sys.IoError { .. } => true }
+    if used { fail NoStore { why: "${dir} holds something else" } }
+    let beside = "${dir}.new"
+    // A second window (pkg/desktop/alone.blood opens one when the first does not answer) must not clear away what this one is making. Whoever is killed
+    // loses the lock with it.
+    let lock = try { std.sys.Fs.make_dir_all(beside.clone())?; std.sys.Fs.try_lock_path(place(beside))? } catch {
+        std.sys.IoError { kind, .. } => fail NoStore { why: "${beside} cannot be written: ${kind}" }
+    }
+    let own = move lock ?? fail NoStore { why: "another window is making ${dir}" }
+    let made = try { if !is_store(dir)? { make(git, beside, dir)? }; Option<str>.None } catch { NoStore { why } => .Some(why) }
+    std.sys.Fs.Lock.release(move own)
+    // Nothing of worth is in it any more. What cannot be cleared now is cleared by the next one who makes a store here.
+    try { std.sys.Fs.remove_tree(beside)? } catch { std.sys.IoError { .. } => {} }
+    if made is .Some(why) { fail NoStore { why } }
+}
+
+priv fn is_store(dir: str) -> bool needs { std.sys.Fs } fails { NoStore } {
+    try { std.sys.Fs.exists("${dir}/HEAD")? } catch { std.sys.IoError { .. } => fail NoStore { why: "${dir} cannot be read" } }
+}
+
+priv fn make(git: Git, beside: str, dir: str) needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+    let fresh = place(beside)
+    try { std.sys.Fs.remove_tree(fresh)? } catch { std.sys.IoError { kind, .. } => fail NoStore { why: "${fresh} cannot be cleared: ${kind}" } }
+    // `--template=`: a template of the person can bring hooks. The kind of the names is written out, for another one is announced for git 3.0.
+    let _ = asked(git, beside, ["init", "--quiet", "--bare", "--template=", "--object-format=sha1"])?
+    // A Linux that has its drives in another place would make the store somewhere in itself, where nobody finds it.
+    if !is_store(fresh)? { fail NoStore { why: "the git in ${git.linux} does not reach ${dir}" } }
+    try { placed(fresh, dir)? } catch { std.sys.IoError { kind, .. } => fail NoStore { why: "${dir} cannot be made: ${kind}" } }
+}
+
+/// Gives a fresh store its name. Before that its files are on the disk: `Fs.write` waits for them and for the names beside them.
+fn placed(fresh: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["config", "HEAD"] { std.sys.Fs.write("${fresh}/${name}", std.sys.Fs.read("${fresh}/${name}")?)? }
+    // An empty folder with this name gives way; one that holds something does not, and nothing is lost (rename(2), and tried on Windows).
+    std.sys.Fs.rename(fresh, dir)?
+}

@@ -1,6 +1,178 @@
 /// Interrupt the click on either side of the task move, with a fresh reader for each start.
 namespace tasks
 
+/// The task has reached disk. Only its confirmation and the day are left.
+priv fn saved_for_day() -> State needs { std.sim.Disk, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, NoList } {
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    std.sys.Fs.make_dir_all("/w/Tasks")?
+    let s = on_folder("/w")
+    let raw = "---\ndone: yes\n---\n# Ship"
+    let change = Turned { day: "2024-10-03", row: 0, line: "- [ ] Ship", to: "- [x] Ship" }
+    s.before_boxes("a.md", raw, .Kept, [change])?
+    std.sys.Fs.write("/w/Tasks/a.md", std.bytes.of_str(raw))?
+    s
+}
+
+priv fn free_disk() needs { std.sim.Disk, std.test.Asserts } fails { std.sys.IoError } {
+    let .Cut { hit, .. } = std.sim.Disk.run(std.sim.SimOp.CutState)? else { assert false; return }
+    assert hit
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
+}
+
+test "a confirmation that reached disk still releases its day in this window (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let s = saved_for_day()?
+        let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before: false })?
+        let offered = s.ready_boxes()
+        free_disk()?
+        let again = s.ready_boxes()
+        assert again.len() == 1 && again[0].day == "2024-10-03"
+        assert offered.len() == 1 && offered[0].day == again[0].day && s.report().trouble == ""
+        s.answered_box(again[0])
+        s.keep_links()
+        assert s.ready_boxes().len() == 0 && s.report().trouble == ""
+    }
+}
+
+priv fn held_list() -> State needs { std.sim.Disk, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, NoList } {
+    let s = saved_for_day()?
+    let ready = s.ready_boxes()
+    assert ready.len() == 1
+    s.answered_box(ready[0])
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before: true })?
+    s.keep_links()
+    free_disk()?
+    assert s.report().trouble.contains("could not be saved") && s.links.dirty
+    s
+}
+
+test "a saved waiting list clears its own warning after a temporary refusal (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let s = held_list()?
+        s.keep_links()
+        assert !s.links.dirty && s.report().trouble == ""
+        let fresh = on_folder("/w")
+        fresh.recover_boxes()
+        assert fresh.ready_boxes().len() == 0 && fresh.report().trouble == ""
+    }
+}
+
+test "a failed check of a refused write waits for a real reading before a box can move (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        for before in [true, false] {
+            let s = saved_for_day()?
+            let next = s.links.waiting.clone()
+            next.tasks[0].confirmed = .Some(7)
+            // The first read compares with the last save. The second checks the refused write.
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: 2 })
+            let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before })?
+            assert !s.save_progress(next)
+            free_disk()?
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+            assert s.links.dirty && s.report().trouble != ""
+            let ready = s.ready_boxes()
+            assert ready.len() == 1 && s.report().trouble == ""
+            assert s.links.waiting.tasks[0].confirmed == .Some(7) && !s.links.dirty
+            assert std.sys.Fs.read_text("/w/Tasks/pending-boxes.json")? == "${std.json.encode(next)}\n"
+        }
+    }
+}
+
+test "an unconfirmed preparation cannot borrow a later tick of the same task (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+        std.sys.Fs.make_dir_all("/w/Tasks")?
+        let s = on_folder("/w")
+        let path = "/w/Tasks/a.md"
+        std.sys.Fs.write(path, std.bytes.of_str("# Ship"))?
+        let change = Turned { day: "2024-10-03", row: 0, line: "- [ ] Ship", to: "- [x] Ship" }
+        let after = "---\ndone: yes\n---\n# Ship"
+        // The first record reaches a new file. Even the read to check it fails.
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: 1 })
+        let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before: false })?
+        assert try { s.before_boxes("a.md", after, .Kept, [change])?; false } catch { NoList { .. } => true }
+        free_disk()?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+        // A command changed only the page. Its bytes cannot authorise the refused click.
+        std.sys.Fs.write(path, std.bytes.of_str(after))?
+        assert s.ready_boxes().len() == 0
+        s.keep_links()
+        let back = on_folder("/w")
+        back.recover_boxes()
+        assert back.ready_boxes().len() == 0
+    }
+}
+
+test "typing after an accepted click keeps the new mark if the waiting list was busy (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let s = saved_for_day()?
+        let path = "/w/Tasks/a.md"
+        std.sys.Fs.write(path, std.bytes.of_str("# Ship"))?
+        s.tasks = [Task.of("a.md", "---\ndone: yes\n---\n# Ship\nBy train")]
+        let edited = s.tasks[0].raw()
+        let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before: true })?
+        s.before_typing(0)
+        free_disk()?
+        std.sys.Fs.write(path, std.bytes.of_str(edited))?
+        let ready = s.ready_boxes()
+        assert ready.len() == 1 && s.report().trouble == "" && s.said.note == ""
+        assert std.sys.Fs.read_text(path)? == edited
+    }
+}
+
+test "a warning about a task being read disappears after the check succeeds (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let s = saved_for_day()?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: 2 })
+        assert s.ready_boxes().len() == 0 && s.report().trouble.contains("Waiting to check Tasks/a.md")
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+        assert s.ready_boxes().len() == 1 && s.report().trouble == ""
+    }
+}
+
+test "a different writer ends the check of our last refused write (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let s = saved_for_day()?
+        let path = "/w/Tasks/pending-boxes.json"
+        let next = s.links.waiting.clone()
+        next.tasks[0].confirmed = .Some(7)
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: 2 })
+        let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before: false })?
+        assert !s.save_progress(next)
+        free_disk()?
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+        let proposed = std.sys.Fs.read_text(path)?
+        std.sys.Fs.write(path, std.bytes.of_str(proposed.replace("a.md", "b.md")))?
+        assert s.ready_boxes().len() == 0
+        // The second writer has the file now, even if it later writes our proposed text.
+        std.sys.Fs.write(path, std.bytes.of_str(proposed))?
+        assert s.ready_boxes().len() == 0 && s.report().trouble.contains("changed elsewhere")
+        assert std.sys.Fs.read_text(path)? == proposed
+    }
+}
+
+test "a retry leaves another writer's waiting list alone (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let s = held_list()?
+        let path = "/w/Tasks/pending-boxes.json"
+        let other = std.sys.Fs.read_text(path)?.replace("a.md", "b.md")
+        std.sys.Fs.write(path, std.bytes.of_str(other))?
+        s.keep_links()
+        assert s.report().trouble.contains("changed elsewhere") && s.links.dirty
+        assert std.sys.Fs.read_text(path)? == other
+    }
+}
+
+test "retrying the list cannot dismiss a different warning or note (#852)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let s = held_list()?
+        s.said.trouble = "Another task was not saved"
+        s.said.note = "Keep the page open"
+        s.keep_links()
+        assert !s.links.dirty && s.report().trouble == "Another task was not saved" && s.said.note == "Keep the page open"
+    }
+}
+
 test "a prepared delete cannot change a day until that file really moved" {
     provide { std.sys.Host } {
         for moved in [false, true] {
@@ -11,7 +183,7 @@ test "a prepared delete cannot change a day until that file really moved" {
             std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
             std.sys.Fs.write("${dir.path()}/Tasks/a.md", std.bytes.of_str(text))?
             let turn = Turned { day: "2024-10-03", row: 1, line: "- [ ] Ship a parcel", to: "Ship a parcel" }
-            assert s.before_boxes("a.md", text, .Deleted, [turn])
+            s.before_boxes("a.md", text, .Deleted, [turn])?
             let stored = std.sys.Fs.read_text("${dir.path()}/Tasks/pending-boxes.json")?
             assert !stored.contains("Ship a parcel") && !stored.contains("Only by train")
             if moved { files.move_to("${dir.path()}/Tasks/a.md", "${dir.path()}/Tasks/Deleted/a.md", mut s.acts)? }
@@ -23,7 +195,7 @@ test "a prepared delete cannot change a day until that file really moved" {
             back.keep_links()
             let again = on_folder(dir.path())
             again.recover_boxes()
-            assert again.ready_boxes().len() == 0 && again.said.trouble == ""
+            assert again.ready_boxes().len() == 0 && again.report().trouble == ""
         }
     }
 }
@@ -35,7 +207,7 @@ test "an old title and the same name cannot stand in for a changed or restored t
         let s = on_folder(dir.path())
         std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
         let turn = Turned { day: "2024-10-03", row: 0, line: "Ship", to: "- [ ] Ship" }
-        assert s.before_boxes("a.md", "# Ship", .Restored, [turn])
+        s.before_boxes("a.md", "# Ship", .Restored, [turn])?
         std.sys.Fs.make_dir_all("${dir.path()}/Tasks/Deleted")?
         for name in ["a.md", "Deleted/a.md"] { std.sys.Fs.write("${dir.path()}/Tasks/${name}", std.bytes.of_str("# Ship"))? }
         let back = on_folder(dir.path())

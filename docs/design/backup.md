@@ -61,7 +61,8 @@ This needs no lock and no word between the two workers. The first idea was that 
   clock that ran ahead, stays and counts for nothing.
 - **Pictures lie once beside the days**, and none is ever taken away. The name has the picture that the pages show now; the one before becomes "plan (2).png". So this folder only grows.
 - **The zip has no times of files** (`pkg/zip` of Blood writes the same one for all). After a restore every page says it was changed then. The history still has the real times.
-- **A file over 64 MB is not in it**, and Settings names it. The copy is made in memory.
+- **A file over 64 MB is not in it**, and Settings names it. The copy is made in memory. The history stays below that by itself: git makes one pack out of more than 50, and is told
+  to cut it at 32 MB (`pack.packSizeLimit`). Without it 54 packs became one of 109 MB, and no copy would have had the old versions any more (#914).
 - **One folder for each computer**, by its name: two of them on one drive would each take the other's copy for its own.
 - **It takes about as long as it takes to write it:** 0.6 s for 30 MB on this computer (1,500 pages, 3,000 objects of the history, release build, 2026-12-29), and 7 ms when the copy of the day is there.
 - **When the program ends**, it stops between two files. A file that is just being written to a slow drive is waited for, after the window is gone.

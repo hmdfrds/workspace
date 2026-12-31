@@ -41,7 +41,7 @@ A page warns about its own file or the whole folder. A [save error](https://gith
 
 ### One request, several parts
 
-**Make a page** links the page to its box by day and words. A new page title keeps that link. Changing a date keeps it too. Changing the words on the day can break it. On one day two identical open boxes share one card. A tick changes the first open one.
+**Make a page** links the page to its box by day and words. It is not offered while the tasks cannot be read, for the box may have a page (#904). A new page title keeps that link. Changing a date keeps it too. Changing the words on the day can break it. On one day two identical open boxes share one card. A tick changes the first open one.
 
 **Add part** opens the cards of this request. Type a title and press Enter for another page with its own reply. All parts carry the first page's number. A reply stays with its page. While several pages share a box, ticking or deleting one leaves the box alone.
 
@@ -135,6 +135,10 @@ If another program replaces the pending list, Workspace stops using the old one 
 2. Tasks checks the saved bytes and, for a move, both locations. It records that answer before releasing any day. A later edit of the body keeps the outstanding work. A second click on the same task waits. If a box is still open because a deletion is unfinished, it does not make a second card.
 3. [The window](../../app/boxes.blood) groups the confirmed clicks by day. [Today](../../pkg/today/linked.blood) checks the row, words and code fences in one copy of that page. Two claims on the same row cancel both. A changed line stops that task's edits on the day. Other tasks can still share one save. Only the saved copy takes the place of the open editor.
 4. The window checks again on a refresh, at close and when opening the folder. A busy day stays on the list. A finished day drops out. Already correct rows need no second write. After a restart a newer day may mean you undid the change yourself. Workspace leaves it alone and asks you to check it.
+
+If the disk refuses a [list write](../../pkg/tasks/pending.blood), Tasks reads it back. The exact new text counts as saved. If even the check fails, the next look compares the file with both versions. A different list belongs to someone else and stays untouched.
+
+A click that could not be recorded needs another click. For a task already accepted, changes to the list stay in memory and get another try. Its warning goes when the check or save succeeds. A refused move still says why it failed. [The window test](../../app/refused_tests.blood) tries both kinds of refusal at each write.
 
 The record keeps the file name, operation, dates, row numbers and fingerprints of the expected text. Undo of a reminder also keeps the removed dates, spaces and positions. The task body and the lines themselves stay out of the record.
 

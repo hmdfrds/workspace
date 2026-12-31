@@ -1,0 +1,75 @@
+/// ssh reads a password from no variable: it asks for it, and starts the program in SSH_ASKPASS with the question when it shall not ask on the screen
+/// (`SSH_ASKPASS_REQUIRE=force`, man.openbsd.org/ssh.1, "ENVIRONMENT"). `secret.exe SSH_ASKPASS=shop-login -- ssh me@shop.test` makes secret.exe that
+/// program too (#173). What it starts knows only the name of the secret, and the value is opened when ssh asks. scp, sftp, and git over ssh start ssh.
+///
+///     secret.exe ──starts, with the name of the secret──▶ ssh ──starts, with its question──▶ secret.exe ──the value, or nothing──▶ ssh
+///
+/// A server gets a password once in a run, for three wrong ones can lock an account. ssh itself would ask three times, and sends an empty password when nobody
+/// answers (readpass.c:179, OpenSSH 10.3), which a server counts too: so ssh, scp and sftp are told to ask once. git starts ssh by itself, and there two empty ones
+/// follow a wrong one. The file `once` says that the password was not given yet:
+///
+///     there ──the question for a password, or for a phrase──▶ gone ──the question for a password──▶ refused
+///
+/// The phrase of a key is checked on this computer only, so it may be asked for as often as ssh likes: git with several remotes opens the key each time.
+/// But whoever gave one has a key, and what opens a key is not for the server.
+///
+/// Tests: command_tests.blood and odd_tests.blood. With real servers: workspace-evidence, docs/design/trials/173-ssh.
+namespace command
+
+/// The variable that names the program, in Windows and in Linux.
+const ASKPASS: str = "SSH_ASKPASS"
+/// What the second secret.exe has to know: the name of the secret, and the file that is there until a password was given.
+const ASKED: str = "WORKSPACE_ASKED"
+const ONCE: str = "WORKSPACE_ASKED_ONCE"
+const FOLDER: str = "WORKSPACE_FOLDER"
+
+/// Behind what ssh said when it ended with an error of its own after it had got its answer.
+const USED: str = "secret.exe: ssh asked, and got this secret. If it says \"Permission denied\", the server did not take it. Do not try again, for that can lock the account: ask the person whether the secret and the login are right.\n"
+
+@derive(Eq)
+enum Question { Password, Phrase, Other }
+
+/// What ssh wants. Only the questions that OpenSSH itself writes for the phrase of a key begin like this: a server's own question has the login in brackets
+/// before it, so no server gets a phrase by asking for one (sshconnect2.c, `input_userauth_info_req`).
+fn question(text: str) -> Question {
+    let low = text.trim().lower()
+    if low.starts_with("enter passphrase") || low.starts_with("enter same passphrase") { return .Phrase }
+    let lines = low.lines()
+    let last = if lines.len() == 0 { "" } else { lines[lines.len() - 1].trim().clone() }
+    // "me@shop.test's password:", "(me@shop.test) Password:", and git: "Password for 'https://me@shop.test':".
+    let wants = last.ends_with("password:") || last.ends_with(":") && last.contains("password for ")
+    // A server that wants a new one gets none: nobody would know it afterwards.
+    if wants && !last.contains("new password") { .Password } else { .Other }
+}
+
+/// The value for this question. It is refused with a sentence that stands in what ssh prints.
+fn answer(folder: str, name: str, once: str, text: str) -> str needs { std.sys.Fs, vault.Vault } fails { Refused, vault.NotKept } {
+    let kind = question(text)
+    if kind == .Other {
+        if text.contains("(yes/no") { fail Refused { why: "${text.trim()}\nNobody answered this. Show the person the fingerprint. When they say that it is right, run the command again with: -o StrictHostKeyChecking=accept-new" } }
+        fail Refused { why: "This is no question for a password, and nobody answered it: ${text.trim()}" }
+    }
+    // Whoever takes the file away is the first. No other can do it a second time.
+    let first = try { std.sys.Fs.remove(once)?; true } catch { std.sys.IoError { .. } => false }
+    if kind == .Password && !first { fail Refused { why: "A password is given once in a run, and this is the second question: ${text.trim()}\nThe first was wrong, or the command connects twice. Then make one call for each connection." } }
+    vault.value(folder, name)?
+}
+
+/// What the command gets in the place of the value.
+fn asks(folder: str, name: str, program: str, once: str) -> Vec<(str, str)> {
+    [(ASKPASS.clone(), program.clone()), ("SSH_ASKPASS_REQUIRE", "force"), (ASKED.clone(), name.clone()), (ONCE.clone(), once.clone()), (FOLDER.clone(), folder.clone())]
+}
+
+/// What comes before the arguments of a program of OpenSSH. The first word on it counts, so a `-o` of the caller changes nothing (ssh_config(5)).
+fn asks_once(program: str) -> Vec<str> {
+    let parts = program.lower().replace("\\", "/").split("/")
+    let name = parts[parts.len() - 1]
+    if ["ssh", "scp", "sftp"].any(|one| name == one || name == "${one}.exe") { ["-o", "NumberOfPasswordPrompts=1"] } else { [] }
+}
+
+/// How a variable goes into a Linux: "/u" only on the way there, "/p" as a path of the other side. No sign: back out again too, for ssh starts a program of
+/// Windows there (learn.microsoft.com/windows/wsl/filesystems, "WSLENV flags").
+fn way(name: str) -> str {
+    if name == ASKPASS { return "/up" }
+    if name == ASKED || name == ONCE || name == FOLDER { "" } else { "/u" }
+}
