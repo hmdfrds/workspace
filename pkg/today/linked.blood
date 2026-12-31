@@ -1,4 +1,9 @@
-/// Several saved tasks can be waiting for the same day. Check them against one reading and do one write.
+/// Several saved tasks can be waiting for the same day. Their clicks are made on the page together and go to the disk with one wish. The program asks again until each has an answer:
+///
+///     asked for ──the box is as it was──▶ on the page ──its words, or later ones, are on the disk──▶ Saved
+///         ├──the box is another one──▶ Changed        └──another program wrote in the line──▶ asked for once more
+///         └──the day was not read yet, or somebody is in the middle of a password──▶ Waiting
+///
 /// Tests: linked_tests.blood and app/linked_box_tests.blood.
 namespace today
 
@@ -6,7 +11,14 @@ namespace today
 pub enum Answer { Saved, Changed, Waiting }
 
 /// The edits of one task on this day belong together. On restart the previous write may have succeeded.
+@derive(Eq)
 pub struct BoxChange { edits: Vec<markdown.BoxEdit>, recovered: Option<i64> = .None }
+
+/// A click that is on the page and waits for the disk. `nr`: the wish that has it, 0 before there is one.
+struct Linking { day: std.time.Date, change: BoxChange, nr: u64 = 0, done: bool = false }
+
+/// The wish `nr`, or an earlier one, had this click in it.
+fn Linking.is_in(l: Linking, day: std.time.Date, nr: u64) -> bool { l.day == day && l.nr != 0 && l.nr <= nr }
 
 /// Two owners of a row are a conflict. Neither can speak for it.
 priv fn claims(changes: Vec<BoxChange>) -> std.Map<u64, u64> {
@@ -36,27 +48,34 @@ fn BoxChange.apply(c: BoxChange, mut page: markdown.Page, rows: std.Map<u64, u64
     true
 }
 
-/// A busy page can wait. A changed row ends just its own request, without taking unrelated edits with it.
-pub fn State.linked(mut s: State, day: std.time.Date, changes: Vec<BoxChange>) -> Answer needs { std.sys.Fs } {
-    if day == s.day && (s.page.halfway() || !s.current()) { return .Waiting }
+/// One answer for each. A changed row ends just its own request, without taking unrelated edits with it. A box that somebody takes back by hand while the click is on its way stays as the
+/// hand left it: the click was done.
+pub fn State.linked(mut s: State, day: std.time.Date, changes: Vec<BoxChange>) -> Vec<Answer> {
+    let busy = day == s.day && s.page.halfway() || !s.read
+    let there: Option<markdown.Page> = if busy { .None } else { s.page_on(day) }
+    let page = there ?? return [Answer.Waiting for _ in changes]
     let rows = claims(changes)
-    // The second time with the lines that another program wrote meanwhile: they end only what was meant for them.
-    for _ in 0..2 {
-        // A first look after a restart can come before the day has been read.
-        let page = s.page_on(day) ?? return .Waiting
-        let written: Option<i64> = if changes.any(|c| c.recovered.is_some()) { try { .Some(std.sys.Fs.stat(file_of(s.folder, day))?.modified.ns) } catch { std.sys.IoError { .. } => .None } } else { .None }
-        let before = page.changes
-        let changed = false
-        for c in changes { if !c.apply(mut page, rows, written) { changed = true } }
-        if page.changes != before { s.give(day, page, true) }
-        match s.save(day) {
-            .GaveWay => continue
-            .Waits => return .Waiting
-            .Done => if !changed { return .Saved }
+    let written: Option<i64> = match s.days.find_index(|d| d.day == day) { .Some(ix) => .Some(s.days[ix].stamp.at), .None => .None }
+    let before = page.changes
+    let all: Vec<Answer> = []
+    for c in changes {
+        if s.linking.find_index(|l| l.day == day && l.change == c) is .Some(ix) {
+            if s.linking[ix].done { s.linking.retain(|l| l.day != day || l.change != c); all.push(.Saved) } else { all.push(.Waiting) }
+            continue
         }
-        break
+        let had = page.changes
+        if !c.apply(mut page, rows, written) { all.push(.Changed); continue }
+        // Somebody did the same already, and it is on the disk.
+        if page.changes == had && !s.is_unsaved(day) { all.push(.Saved); continue }
+        // The words that are on their way can have it.
+        let nr = match s.out.find_index(|x| x.day == day && x.text == page.text) { .Some(ix) => s.out[ix].nr, .None => 0 }
+        s.linking.push(Linking { day, change: c.clone(), nr })
+        all.push(.Waiting)
     }
-    s.said.note = "Check the boxes on ${name_of(day)}. A newer or disputed line was left alone."
-    s.ask_days()
-    .Changed
+    if page.changes != before { s.give(day, page, true) }
+    if all.contains(.Changed) {
+        s.said.note = "Check the boxes on ${name_of(day)}. A newer or disputed line was left alone."
+        s.ask_days()
+    }
+    all
 }
