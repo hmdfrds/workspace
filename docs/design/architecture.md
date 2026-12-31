@@ -434,7 +434,22 @@ The same holds for files (#904). One that cannot be read at the first look is no
 | The Map | the same question, with the place of the project on the map. Its parts file lies in the folder of the program, where nobody listens, so the worker looks at the time of that file, and starts git only when something is another one (`read_ground`, `pkg/map/ground.blood`). A project with files that git was told not to compare is always read, and so are parts that were written in the last three seconds (`Stamp.settled`, `pkg/files/changed.blood`) |
 | What moves outside of a project, such as the settings of git for the whole computer | all is asked once more after ten minutes |
 
-**A commit does not wait for the clock** (#1025). On Windows the same worker listens once a second between two looks too, and when branches moved, or what is checked out, the look comes at once (`app/listening.blood`). Files that are edited, built or staged come with the clock, for a build writes thousands of them. There are at least two seconds between two such looks. VS Code does the same with a wait of one second before it and five after it, and only while its window has the focus (`repository.ts:3302` at 1.151.1); here the window often stands beside the one that somebody works in, and only the project that moved is asked. Inside a Linux nobody tells anything, so there it is the clock. Measured on 1 January 2027 with eight commits in two small projects, until git had read the new history: 9.6 s on average before, up to 17.3 s; now 0.4 s, at most 0.9 s. At rest it takes the program as much as before.
+**A commit does not wait for the clock** (#1025). On Windows the same worker listens once a second between two looks too, and when branches moved, or what is checked out, the look comes at once (`app/listening.blood`). Files that are edited, built or staged come with the clock, for a build writes thousands of them. There are at least two seconds between two such looks. VS Code does the same with a wait of one second before it and five after it, and only while its window has the focus (`repository.ts:3302` at 1.151.1); here the window often stands beside the one that somebody works in, and only the project that moved is asked. Measured on 1 January 2027 with eight commits in two small projects, until git had read the new history: 9.6 s on average before, up to 17.3 s; now 0.4 s, at most 0.9 s. At rest it takes the program as much as before.
+
+Inside a Linux Windows is told nothing, but the Linux tells it itself (#1037). Git writes into a small file whenever another commit is checked out or somebody has fetched, and one `tail -F` for each Linux sleeps until such a file grows (`pkg/listen/afar.blood`). So a commit, a switch, a merge, a rebase or a fetch starts the look at once; a branch or a tag made alone and changed files come with the clock. Measured on 1 January 2027 as above, with both projects in a Linux: 12.2 s on average before, up to 19.7 s; now 1.0 s, at most 1.1 s. When the program was closed, and when it was killed, no `tail` and no `wsl.exe` of it was left.
+
+It also keeps the Linux standing while the program is open. Windows ends a Linux about 15 seconds after its last program, so when nobody else worked in it, each look every 20 seconds started it anew (kernel log of the Linux, 1 January 2027). Three minutes at rest with two projects took the Linux 8.7 s of a processor before and 0.3 s now; the program 0.4 s and 0.6 s.
+
+```mermaid
+stateDiagram-v2
+  [*] --> listens: a look finds projects there
+  listens --> told: a line
+  told --> listens: a look comes by
+  listens --> ended: it ends by itself, or ten minutes are over
+  told --> ended: it ends by itself
+  ended --> listens: the next look
+  listens --> [*]: no project there any more, the Linux did not answer, or the program ends
+```
 
 It never says what moved, so a mistake in it can only cost a question, or show something ten minutes late.
 
