@@ -1,14 +1,39 @@
 /// The worker that listens to the folders of the projects (pkg/listen, #979). Each look at the list of projects comes by here, gets what was heard since the last one, and goes on to git. Whoever
-/// listens has to be one, for the folders stay open between two looks; and it waits for no git, so a project that hangs keeps it from nothing. Tests: listening_tests.blood.
+/// listens has to be one, for the folders stay open between two looks; and it waits for no git, so a project that hangs keeps it from nothing.
+///
+/// Between two looks it listens too. When branches moved, it says so, and the look comes at once and not with the clock (#1025):
+///
+///     quiet ──branches moved──▶ told, again every 2 s ──a look comes by──▶ quiet
+///
+/// It says it again because a look that is still out takes no second one with it (`State.look`, pkg/changes/asking.blood). Tests: listening_tests.blood.
 namespace workspace
 
-fn listen_behind(jobs: std.sync.Channel<Job>, next: std.sync.Channel<Word>) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
+/// So often it listens between two looks, in nanoseconds: what somebody just did should be there when they look up [choice]. When there is nothing it takes 0.03 ms (pkg/listen).
+priv const HEARS: u64 = 1_000_000_000
+
+/// And so long it is quiet after it has said something. A rebase moves branches for as long as it lasts, and each look asks git five times and more [choice, as `BACK` in work.blood].
+priv const PAUSE: u64 = 2_000_000_000
+
+fn listen_behind(jobs: std.sync.Channel<Job>, next: std.sync.Channel<Word>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, std.os.Libc, std.sys.Clock, std.sys.Fs } {
     let ears = listen.Listener.new()
+    let said = 0u64
     loop {
-        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-        // After the window is closed nobody sees the list any more.
-        if std.tasks.scope_cancelled() { break }
-        let _ = next.try_send(.Given(with_heard(mut ears, move job)))
+        match jobs.recv_timeout(HEARS) {
+            .Ok(job) => {
+                // After the window is closed nobody sees the list any more.
+                if std.tasks.scope_cancelled() { break }
+                let _ = next.try_send(.Given(with_heard(mut ears, move job)))
+            }
+            .Err(.Timeout) => {
+                if !ears.stirred() { continue }
+                let now = std.sys.Clock.now()
+                if said != 0 && now < said + PAUSE { continue }
+                said = now
+                let _ = tell.try_send(.Changes(.Moved { now: std.sys.Clock.wall().ns / 1_000_000_000 }))
+                around.wake()
+            }
+            .Err(.Closed) => break
+        }
     }
     listen.Listener.close(move ears)
 }
