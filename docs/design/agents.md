@@ -34,6 +34,8 @@ A disk can take a file and say no all the same. So what was given to either file
 
 For a [reply to a line](today.md#a-request-can-outlast-its-answer), Chat keeps a confirmed post until the line has its ID on disk. If the program stops between the saves, it finishes on the next start without sending again ([posted.blood](../../pkg/chat/posted.blood)). If the original line is gone, the reply stays in the chat and Workspace tells you.
 
+A question is the yes for all the reading that its answer needs. When the wiki has nothing about it, the Lead reads the code and lets a helper ask git, and does not offer to do so ([tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/952-look-by-itself), #952).
+
 ### Choosing a model
 
 Click the model below the field. **Choosing…** stays there until OpenCode answers. You can send a message right away. Chat saves it, then waits for the answer to that choice. A refused choice, a pause, a limit, a lost connection or closing the window keeps the words for you. A confirmation that the message already arrived prevents a second send. [How the field works](../../pkg/chat/models.blood) · [Waiting messages](../../pkg/chat/posted.blood)
