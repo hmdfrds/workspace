@@ -137,6 +137,12 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 - What was typed into the form of a secret is there again when the disk refuses it.
 - Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
 
+**What was allowed.** Which scripts may run (`app/scripts.blood`) and which projects may push (`app/branches.blood`) are two files that only this person can open. Each is written by the worker, one version after the other.
+
+- A script that was allowed or taken back is so at once. The file is for the next start.
+- A push needs the version of the file that holds its choice, so nothing is sent while a choice is on its way. A line that was given after the click goes with it all the same: it waits in the same line.
+- When a choice cannot be written, all projects wait, as before.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -172,8 +178,9 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Where opencode is, the photos on a board that is copied, what lies in `Pictures`: only read | built |
 | Settings and themes, also reading them | built |
 | The page Secrets, and a password for the clipboard | built |
+| Which scripts may run, and which projects may push | built |
 | Tasks | still written by the window |
-| Passwords that are typed between bars, and what was allowed (branches, scripts) | still written by the window |
+| Passwords that are typed between bars | still written by the window |
 | Reading the boards in sight | built |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
