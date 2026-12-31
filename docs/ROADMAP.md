@@ -4,18 +4,19 @@
 
 Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), with a bar that fills as its issues close, and every open issue stands in one.
 
-| Step | What it is |
-|---|---|
-| **1 Today** | Give a line of the page to the AI, and see it again when it is your move (#90). |
-| **2 Tasks** | What the AI may do with finished work, for each project (#134), and an AI that starts on a task (#46). The new foundation is built (#91). |
-| **3 Changes** | What changed, what must be read, what it touches. The new foundation is built (#92). |
-| **4 Map** | The code from above, and what belongs together (#93). |
-| **5 Wiki** | Pages about the projects (#94). |
-| **6 Search** | One field over pages, tasks, days and tags. Built (#95). |
-| **7 Chat and Agents** | The one conversation with the AI and its helpers, and a page for sessions of your own, thought through once more from the ground (#516). |
-| **8 Tools of work** | Jira, Bitbucket, Jenkins, plugins, and the AI at the controls of the whole program. |
-| **Look and themes** | Text sizes, spacing and the themes, beside the other steps (#243). |
-| **9 Last** | Security, hardening, other systems, and what is needed before others use it. Last, as Firda decided on 2026-12-24. |
+| Step | Built | What is left |
+|---|---|---|
+| **1 Today** | A line of the page goes to the AI, and comes back when it is your move (#90). | What only a hand can try, on the work laptop too (#105), and the chat and the menu small in every place (#502). |
+| **2 Tasks** | The new foundation (#91), what the AI may do with finished work, for each project (#134), and an AI that starts on a task (#46). | Nothing that is known. |
+| **3 Changes** | The new foundation: what changed, what must be read, what it touches (#92). | Projects in WSL feel slow (#515), a link that shows the state of its change (#197), your own rules for what stands out (#198). |
+| **4 Map** | The code from above, and what belongs together. | The new drawing: what is in work, a change, an answer (#312, #93). |
+| **5 Wiki** | Pages about the projects, written by you and the AI, with every older version. | What only real pages can show (#94), and a place of their own for pages that the AI makes (#970). |
+| **6 Search** | One field over pages, tasks, days and tags (#95). | Nothing that is known. |
+| **7 Chat and Agents** | The one conversation with the AI and its helpers, and opencode inside the window (#228). | Both thought through once more from the ground (#516). |
+| **8 Tools of work** | Nothing yet. | Plugins (#50), Bitbucket (#47), Jira (#48), Jenkins (#49), and the AI at the controls of the whole program. |
+| **Architecture** | One package for each area (#68), a window that sleeps until something happens (#644). | The window never waits for the disk (#938), and a workspace after three years (#921). |
+| **Look and themes** | Five themes, and any other as a file (#243, #385). | One set of buttons, fields and cards for every screen (#969), then one audit of how everything answers the mouse and the keyboard (#509). |
+| **9 Last** | Each version is built and tested by GitHub (#149). | Security and hardening (#106), Linux and macOS (#121), and what is needed before others use it (#51). Last, as Firda decided on 2026-12-24. |
 
 For each module many agents first look for the best idea there is, for up to ten rounds; then it is shown, and what Firda accepts is built at once ("after we get the accepted upgrade for the module. straight away implement it", 2026-12-25). The order is a plan, not a promise. If something from a later step turns out to be missed every day, it moves up.
 
@@ -36,8 +37,8 @@ For each module many agents first look for the best idea there is, for up to ten
 | **Tags** | `#` in Search lists all tags, and one can get another name everywhere at once (#41). |
 | **Check** | A second AI reads a change that the first one made, when it is asked to (#83). |
 | **Today and Tasks, made new** | Ctrl+Enter gives a line to the AI, and the line says what became of it; a box on any day is a task (#90, #91). |
-| **Changes as a picture** | Branches as lines, each change once, what has not landed beside it, "Ask" for all that came (#208). What is missing: #263. |
-| **Agents** | opencode with its tabs inside the window, and the sessions that wait for you first (#228 has what is missing). |
+| **Changes as a picture** | Branches as lines, each change once, what has not landed beside it, "Ask" for all that came (#208). |
+| **Agents** | opencode with its tabs inside the window, and the sessions that wait for you first (#228). |
 | **Secrets** | Passwords encrypted by Windows; a page shows only their names, the AI may use them without reading them. |
 | **History** | Every change of a page, a task, a day, a board and the map with who made it, in one list, and the way back (#17). |
 | **Backup** | Once a day everything as one zip in a folder of your choice (#18). |
