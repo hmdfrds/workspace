@@ -7,7 +7,6 @@ priv const DETAILS: str = "Use the blue box"
 
 priv fn reopened(dir: str, said: Vec<talk.Said> = [], linux: str = "", chat: str = "ses_parcel", mark: str = "") -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
     let d = on_disk(dir, [])?
-    d.s.sent.refresh(0)
     d.s.chat.talk.chat = chat.clone()
     d.send(.Chat(.Told(.Ready { chat: chat.clone(), door: talk.Door { url: "http://127.0.0.1:1", password: "", linux: linux.clone() }, said: said.clone(), mark: mark.clone() })))
     d
@@ -166,11 +165,120 @@ test "a retry checks that its saved line still has the same ID" {
         defer std.test.TempDir.close_quiet(move dir)
         let order = interrupted(dir.path())?
         let d = reopened(dir.path())?
+        let keepers = keepers_of(d.s)
         let path = "${dir.path()}/conversations.json"
         let newer = std.sys.Fs.read_text(path)?.replace(order.0, "other")
         std.sys.Fs.write(path, std.bytes.of_str(newer))?
-        order_parcel(mut d)
-        assert outgoing(d).len() == 0
+        d.s.give(Assignment { day: SHIPPING_DAY.clone(), words: "Send one parcel", more: "Use the blue box" })
+        settled_by(mut d, mut keepers)
+        assert outgoing(d).len() == 0 && d.s.note.contains("Could not verify")
         assert std.sys.Fs.read_text(path)? == newer
+    }
+}
+
+/// The line is given, and the disk has not answered yet.
+priv fn half_given(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault, std.test.Asserts } {
+    d.s.give(Assignment { day: SHIPPING_DAY.clone(), words: "Send one parcel", more: "Use the blue box" })
+    let _ = d.s.work(0)
+    assert d.s.sent.has_keeps() && outgoing(d).len() == 0 && d.s.note.contains("Goes to the AI as soon as")
+}
+
+test "a line goes to the AI when the disk has its number and its id, and a second click meanwhile sends nothing more (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = reopened(dir.path())?
+        half_given(mut d)
+        half_given(mut d)
+        let keepers = keepers_of(d.s)
+        assert lines_by(mut d, mut keepers.lines) && outgoing(d).len() == 0
+        settled_by(mut d, mut keepers)
+        let all = outgoing(d)
+        assert all.len() == 1 && std.sys.Fs.read_text("${dir.path()}/conversations.json")?.contains(all[0].0)
+        assert d.s.note == "" && d.s.sent.next == 2
+    }
+}
+
+test "a line that the disk refuses goes nowhere, says so, and has the same number the next time (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = reopened(dir.path())?
+        let keepers = keepers_of(d.s)
+        let path = "${dir.path()}/conversations.json"
+        std.sys.Fs.make_dir_all(path)?
+        half_given(mut d)
+        settled_by(mut d, mut keepers)
+        assert outgoing(d).len() == 0 && d.s.note == "Not sent. The line could not be saved."
+        assert d.s.sent.here.pending.len() == 0 && d.s.sent.tails(SHIPPING_DAY)[0].say == "not sent"
+        std.sys.Fs.remove_tree(path)?
+        d.s.give(Assignment { day: SHIPPING_DAY.clone(), words: "Send one parcel", more: "Use the blue box" })
+        settled_by(mut d, mut keepers)
+        let all = outgoing(d)
+        assert all.len() == 1 && all[0].1.ends_with("(line 1)")
+    }
+}
+
+test "a line whose chat is another one when the disk answers is not sent (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = reopened(dir.path())?
+        half_given(mut d)
+        d.send(.Chat(.Told(.Joining)))
+        d.send(.Chat(.Told(.Ready { chat: "ses_parcel", door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+        settled(mut d)
+        assert outgoing(d).len() == 0 && d.s.note == "Not sent. The chat changed. Check it first."
+        assert d.s.sent.here.pending.len() == 0 && !std.sys.Fs.read_text("${dir.path()}/conversations.json")?.contains("\"id\"")
+    }
+}
+
+test "a window that is closed before the disk has the line sends nothing, and the next start knows of nothing (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = reopened(dir.path())?
+        half_given(mut d)
+        d.s.hold_back()
+        d.s.keep_all()
+        settled(mut d)
+        assert outgoing(d).len() == 0 && d.s.held.len() == 0
+        let next = lines_in(dir.path())
+        assert next.here.pending.len() == 0 && next.here.lines.len() == 0 && next.next == 2
+    }
+}
+
+test "a reply to a line that somebody else changed on the disk comes back with the reason (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        let d = reopened(dir.path(), [from_host(order), talk.Said { id: "a1", who: .Ai, bits: [.Words { text: "1: Which train?" }] }])?
+        settled(mut d)
+        let keepers = keepers_of(d.s)
+        d.send(.Sent(.Reply { number: 1 }))
+        d.s.chat.paste("The early one")
+        let path = "${dir.path()}/conversations.json"
+        std.sys.Fs.write(path, std.bytes.of_str(std.sys.Fs.read_text(path)?.replace("Send one parcel", "Send two parcels")))?
+        d.send(.Chat(.Send))
+        settled_by(mut d, mut keepers)
+        assert outgoing(d).len() == 0 && d.s.chat.draft.page.text == "The early one"
+        assert d.s.note.contains("Check the original line first.") && d.s.sent.here.lines[0].words == "Send two parcels"
+    }
+}
+
+test "the lines of the last time hear what the chat told before their file was read (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let order = interrupted(dir.path())?
+        let d = desk.of(State.of(dir.path().clone(), std.time.civil_from_days(20_000)))
+        d.s.sent.refresh()
+        d.s.chat.talk.chat = "ses_parcel"
+        d.send(.Chat(.Told(.Ready { chat: "ses_parcel", door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [from_host(order), talk.Said { id: "a1", who: .Ai, bits: [.Words { text: "1: Done" }] }], mark: "" })))
+        assert d.s.sent.here.lines.len() == 0
+        settled(mut d)
+        assert d.s.sent.here.pending.len() == 0 && d.s.sent.here.lines.len() == 1 && d.s.sent.here.lines[0].answer == "a1"
+        assert lines_in(dir.path()).here.lines.len() == 1
     }
 }

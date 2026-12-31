@@ -1,0 +1,158 @@
+/// Who reads and writes `conversations.json`, and writes `open-today.json` (#938). There is one, it lives with the worker for files (`Keepers` in app/behind.blood), and it does what the
+/// window gives it, one after the other. The window never waits for a disk (kept.blood); what only somebody who sees the disk can know lies here.
+///
+///     window ──Keep: all lines, or none to ask what the disk has, with a number──▶ the line of the worker ──▶ Keeper ──Receipt, the same number──▶ window
+///
+/// Somebody else can have written the file. Whoever decides then is the window, for it knows what happened since:
+///
+///     as the window knows it ──another text──▶ found: it goes with the receipt
+///     found ──the window took it (`Keep.base`)──▶ as the window knows it
+///           ──the window had something newer, and gives that──▶ written over it, and the other text is kept beside it (`files.save`)
+///
+/// A disk can take the file and say no all the same (#860). So before it is written again: what stands there and is what was `tried` last, is ours (#863).
+/// A file that cannot be used is left alone:
+///
+///     any ──cannot be read──▶ `wrong` ──the same text again, repaired, or taken away──▶ as the window knows it, or found
+///
+/// Tests: kept_tests.blood.
+namespace sent
+
+/// `base`: the last receipt whose lines the window took over. `now`: none only asks. `open`: the text of open-today.json that belongs to these lines.
+pub struct Keep { folder: str, nr: u64, base: u64, now: Option<Kept>, open: str }
+
+/// Somebody did something. The others only look, or renew the list.
+pub fn Keep.owed(k: Keep) -> bool { k.now is .Some(_) }
+
+pub struct Receipt {
+    nr: u64
+    /// What somebody else wrote.
+    found: Option<Kept> = .None
+    /// A file that could not be used was taken away.
+    gone: bool = false
+    /// The lines of this `Keep` are not on the disk.
+    refused: bool = false
+    /// The file has something.
+    there: bool = false
+    /// Why the file cannot be used, "" when it can.
+    wrong: str = ""
+    trouble: str = ""
+    note: str = ""
+}
+
+priv struct Found { nr: u64, raw: str }
+
+pub struct Keeper {
+    /// The file as the window knows it.
+    file: str = ""
+    found: Option<Found> = .None
+    /// What was given to the disk last, whether or not it said yes.
+    tried: str = ""
+    /// The file was read when it had this stamp. None: read it at the next look.
+    stamp: Option<files.Stamp> = .None
+    wrong: str = ""
+    /// What the disk said last of the lines, and of the list.
+    trouble: str = ""
+    list: str = ""
+}
+
+/// For the worker. `now`: milliseconds.
+pub fn keep_lines(move job: Keep, now: i64, mut k: Keeper) -> Msg needs { std.sys.Fs } { .Kept(k.keep(move job, now)) }
+
+/// The lines first, then the list: it can be behind them, never ahead.
+fn Keeper.keep(mut k: Keeper, move job: Keep, now: i64) -> Receipt needs { std.sys.Fs } {
+    let r = Receipt { nr: job.nr }
+    if k.found is .Some(f) && job.base >= f.nr { k.file = f.raw.clone(); k.found = .None; k.trouble = "" }
+    if job.now is .None || k.wrong != "" { k.look(job.folder, now, mut r) }
+    if job.now is .Some(all) {
+        // The window did not know yet that the file cannot be used, so it knows nothing of what stands there now either.
+        if k.wrong != "" || r.found is .Some(_) { r.refused = true } else { k.write(job.folder, all, mut r) }
+    }
+    k.publish(job.folder, job.open, mut r)
+    r.there = k.file.trim() != ""
+    r.wrong = k.wrong.clone()
+    r.trouble = if k.wrong != "" { "${path_in(job.folder)} ${k.wrong}. It is left as it is, and until it is repaired or taken away no line of the page goes to the AI" } else if k.trouble != "" { k.trouble.clone() } else { k.list.clone() }
+    r
+}
+
+priv fn path_in(folder: str) -> str { "${folder}/conversations.json" }
+
+/// With 7,500 lines it has 4 MB. So it is read only when its time or size is another one (#921).
+priv fn Keeper.look(mut k: Keeper, folder: str, now: i64, mut r: Receipt) needs { std.sys.Fs } {
+    let path = path_in(folder)
+    let stamp: Option<files.Stamp> = .None
+    let text = try {
+        if std.sys.Fs.exists(path)? {
+            // The time first: a change between the two is found at the next look.
+            let stat = std.sys.Fs.stat(path)?
+            let there = files.Stamp { name: path.clone(), at: stat.modified.ns, long: stat.len }
+            if k.stamp == .Some(there.clone()) { return }
+            if there.settled(now) { stamp = .Some(move there) }
+            files.held(path)?
+        } else { Option.Some("") }
+    } catch { std.sys.IoError { path: at, .. } => { k.unusable("could not be read: ${at}"); return } }
+    let .Some(raw) = text else { k.unusable("is not plain text"); return }
+    let known = raw == k.file || k.found is .Some(f) && f.raw == raw
+    if !known {
+        // What the window knows is written anew, if it knows something.
+        if raw.trim() == "" && k.wrong != "" { k.wrong = ""; k.file = raw; r.gone = true; return }
+        let kept = if raw.trim() == "" { Kept { here: Conversation {} } } else { try { std.json.decode<Kept>(raw)? } catch { std.json.Bad { .. } => { k.unusable("is damaged"); return } } }
+        if !kept.distinct() { k.unusable("has inconsistent conversations, message IDs or numbers"); return }
+        k.found = .Some(Found { nr: r.nr, raw })
+        r.found = .Some(move kept)
+    }
+    k.wrong = ""
+    k.stamp = stamp
+}
+
+priv fn Keeper.unusable(mut k: Keeper, why: str) {
+    // The good file can come back with its old time.
+    k.stamp = .None
+    k.wrong = why.clone()
+}
+
+priv fn Keeper.write(mut k: Keeper, folder: str, all: Kept, mut r: Receipt) needs { std.sys.Fs } {
+    let path = path_in(folder)
+    let text = "${std.json.encode(all)}\n"
+    k.stamp = .None
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        // Not only at the end: the next try can fail for good, and then the file still holds the one before.
+        if k.tried != "" && std.sys.Fs.exists(path)? && files.held(path)? == .Some(k.tried.clone()) { k.file = k.tried.clone() }
+        k.tried = text.clone()
+        r.note = files.aside_note(files.save(path, k.file, text)?)
+        k.file = text
+        k.found = .None
+        k.trouble = ""
+    } catch { std.sys.IoError { path: at, .. } => {
+        r.refused = true
+        k.trouble = "What became of your lines could not be saved: ${at}"
+    } }
+}
+
+priv const UNAVAILABLE: str = "{\"open_today_unavailable\":true}\n"
+
+/// The new name may have belonged to somebody else. Even a file with extra fields is kept.
+priv fn our_list(text: str) -> bool {
+    if text == UNAVAILABLE { return true }
+    if text.len > LIST_BYTES + 1 || !text.starts_with("{\"open_today\":[") { return false }
+    let list = try { std.json.decode<OpenToday>(text)? } catch { std.json.Bad { .. } => return false }
+    list.open_today_count == list.open_today.len() && text == "${std.json.encode(list)}\n"
+}
+
+/// The list for the chat. When writing it alone fails, the next look tries it again.
+priv fn Keeper.publish(mut k: Keeper, folder: str, open: str, mut r: Receipt) needs { std.sys.Fs } {
+    // It is made of other lines than those in the file.
+    if folder == "" || k.wrong == "" && k.found is .Some(_) { return }
+    let path = "${folder}/open-today.json"
+    let ready = k.wrong == "" && k.trouble == "" && k.file.trim() != ""
+    k.list = ""
+    try {
+        let there = if std.sys.Fs.exists(path)? { files.held(path)? } else { Option<str>.None }
+        let known = match there { .Some(raw) => if our_list(raw) { raw.clone() } else { "" }, .None => "" }
+        let text = if ready && open != "" { open } else { UNAVAILABLE }
+        if there == .Some(text.clone()) || !ready && known == "" { return }
+        // If that name already belonged to somebody else, keep their file beside the new one.
+        let note = files.aside_note(files.save(path, known, text)?)
+        if note != "" { r.note = if r.note == "" { note } else { "${r.note} ${note}" } }
+    } catch { std.sys.IoError { path: at, .. } => k.list = "The list of open lines for the chat could not be saved: ${at}" }
+}

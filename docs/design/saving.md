@@ -164,6 +164,30 @@ stateDiagram-v2
 - Nothing goes over `written.json` before it was read: it says whose the words of a killed program are.
 - Each of the two is whole every time, and one of it is on its way at a time. The next one has everything that came meanwhile. Before, each look sent one more, and a slow disk still wrote them when the window was long closed. The notes on the map that the disk refused are tried again by the same rule.
 
+**The lines that the AI was given** (`conversations.json`) go away as a whole, one version after the other (`pkg/sent/keeper.blood`). Before, the window wrote them, and the list for the chat (`open-today.json`) after that.
+
+- A line goes to the AI only when the disk has its number and its ID. So Ctrl+Enter waits twice: for the pages, then for that (`app/giving.blood`).
+
+```mermaid
+sequenceDiagram
+  participant P as somebody
+  participant W as window
+  participant K as keeper
+  participant O as opencode
+  P->>W: Ctrl+Enter on a line
+  W->>K: the pages, a flag
+  K->>W: the flag
+  W->>K: the lines, with number 7 and its ID, a flag
+  K->>W: receipt: conversations.json has it
+  K->>W: the flag
+  W->>O: the line
+```
+
+- Refused, or the chat is another one by then, or the window closes: nothing goes out, the line says "not sent", and number 7 is kept for the next try.
+- A line that was sent and never confirmed, and a reply, ask the disk first whether it still has what they belong to.
+- Another window can write this file too. The worker says what it found, and the window decides: it takes these lines in, or, when something happened here meanwhile, writes its own and keeps the others beside them.
+- Before the file was read, no number is given and nothing is written.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered

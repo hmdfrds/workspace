@@ -1,5 +1,27 @@
 namespace sent
 
+/// The worker does what was given to it, and the window hears of it. True when there was something.
+fn State.answered_by(mut s: State, mut k: Keeper, now: i64 = 0) -> bool needs { std.sys.Fs } {
+    let some = false
+    while s.has_keeps() { for j in move s.take_keeps() { some = true; let _ = s.on(keep_lines(move j, now, mut k)) } }
+    some
+}
+
+fn State.looks(mut s: State, mut k: Keeper, now: i64 = 0) needs { std.sys.Fs } { s.refresh(); let _ = s.answered_by(mut k, now) }
+
+/// As in the program: the file is looked at before anything is written.
+priv fn State.begins(mut s: State, mut k: Keeper) needs { std.sys.Fs } { if !s.saving.known { s.looks(mut k) } }
+fn State.saves(mut s: State, mut k: Keeper) -> bool needs { std.sys.Fs } { s.begins(mut k); s.work(); s.answered_by(mut k) }
+fn State.keeps(mut s: State, mut k: Keeper) needs { std.sys.Fs } { s.begins(mut k); s.keep(); let _ = s.answered_by(mut k) }
+
+/// A line is given, and the program goes on when the disk has answered (app/giving.blood).
+fn State.hands(mut s: State, mut k: Keeper, source: talk.Source, move r: Request) -> std.Result<Option<Request>, str> needs { std.sys.Fs } {
+    s.begins(mut k)
+    let one = match s.prepare(source, move r) { .Ok(.Some(p)) => p.clone(), .Ok(.None) => return .Ok(.None), .Err(why) => return .Err(why) }
+    let _ = s.answered_by(mut k)
+    match s.on_disk(one.id) { .Yes => .Ok(.Some(one)), .Over => .Ok(.None), .No => { s.take_back(one.id); .Err("not saved") }, .Lost => .Err("not there") }
+}
+
 /// What the lead sees in one read, even with a long history.
 @derive(std.Json)
 priv struct Listed { number: u64, day: str, words: str, say: str }
@@ -9,19 +31,20 @@ priv struct ListRead { open_today: Vec<Listed>, open_today_count: u64 }
 test "one read gives the whole saved list across seven to five, four to seven and zero (#568)" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } }, next: 8 }
+        let s_k = Keeper {}
         for ix in 1u64..8 {
             s.here.lines.push(Line { number: ix, day: "2026-12-24", words: "Task ${ix}", messages: ["hidden-id"] })
         }
         for count in [7u64, 5, 4, 7, 0] {
             for ix in 0..s.here.lines.len() { s.here.lines[ix].away = ix >= count }
             s.changed = true
-            assert s.work() && !s.unsaved && s.said.trouble == ""
+            assert s.saves(mut s_k) && !s.unsaved && s.said.trouble == ""
             assert std.sys.Fs.exists("/w/open-today.json")?
             let raw = std.sys.Fs.read_text("/w/open-today.json")?
             assert !raw.trim().contains("\n") && raw.ends_with("],\"open_today_count\":${count}}\n")
             let saved = std.json.decode<ListRead>(raw)?
             assert saved.open_today_count == count && saved.open_today.len() == count
-            assert !raw.contains("hidden-id") && s.file.contains("hidden-id")
+            assert !raw.contains("hidden-id") && s_k.file.contains("hidden-id")
             for ix in 0..count { assert saved.open_today[ix].number == ix + 1 && saved.open_today[ix].words == "Task ${ix + 1}" }
         }
     }
@@ -30,21 +53,23 @@ test "one read gives the whole saved list across seven to five, four to seven an
 test "a long row and a hundred short ones fit, but an oversized list never looks empty (#568)" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } }, next: 101, changed: true }
+        let s_k = Keeper {}
         let long = "Explain the truncated log ${"東京".repeat(600)}"
         for ix in 1u64..101 { s.here.lines.push(Line { number: ix, day: "2026-12-24", words: if ix == 1 { long.clone() } else { "Task ${ix}" } }) }
-        assert s.work() && !s.unsaved && std.sys.Fs.exists("/w/open-today.json")?
+        assert s.saves(mut s_k) && !s.unsaved && std.sys.Fs.exists("/w/open-today.json")?
         let saved = std.json.decode<ListRead>(std.sys.Fs.read_text("/w/open-today.json")?)?
         assert saved.open_today.len() == 100 && saved.open_today[0].words == long
         s.here.lines[0].words = "東京".repeat(9_000)
         s.changed = true
-        assert s.work() && !s.unsaved
+        assert s.saves(mut s_k) && !s.unsaved
         assert std.sys.Fs.read_text("/w/open-today.json")? == "{\"open_today_unavailable\":true}\n"
         let again = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        again.refresh(0)
+        let again_k = Keeper {}
+        again.looks(mut again_k)
         assert again.here.lines.len() == 100 && again.here.lines[0].words == s.here.lines[0].words
         again.here.lines[0].away = true
         again.changed = true
-        assert again.work() && std.json.decode<ListRead>(std.sys.Fs.read_text("/w/open-today.json")?)?.open_today_count == 99
+        assert again.saves(mut again_k) && std.json.decode<ListRead>(std.sys.Fs.read_text("/w/open-today.json")?)?.open_today_count == 99
     }
 }
 
@@ -57,31 +82,35 @@ test "a name collision, damage and a missing history never restore lines from th
         let other = "{\"open_today\":[],\"open_today_count\":0,\"plans\":[\"keep me\"]}\n"
         std.sys.Fs.write(view, std.bytes.of_str(other))?
         let fresh_start = State { folder: "/w" }
-        fresh_start.refresh(0)
-        assert !fresh_start.work() && std.sys.Fs.read_text(view)? == other
+        let fresh_start_k = Keeper {}
+        fresh_start.looks(mut fresh_start_k)
+        assert !fresh_start.saves(mut fresh_start_k) && std.sys.Fs.read_text(view)? == other
         let writer = State { folder: "/other", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        assert writer.give("2026-12-24", "One") == 1 && writer.work() && !writer.unsaved
+        let writer_k = Keeper {}
+        assert writer.give("2026-12-24", "One") == 1 && writer.saves(mut writer_k) && !writer.unsaved
         let history = std.sys.Fs.read_text("/other/conversations.json")?
         std.sys.Fs.write(path, std.bytes.of_str(history))?
         let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        s.refresh(0)
-        assert s.wrong == "" && s.work() && !s.unsaved && std.sys.Fs.exists(view)?
+        let s_k = Keeper {}
+        s.looks(mut s_k)
+        assert s.wrong == "" && s.saves(mut s_k) && !s.unsaved && std.sys.Fs.exists(view)?
         let saved = std.sys.Fs.read_text(view)?
         assert saved.contains("open_today_count") && !saved.contains("plans")
         assert std.json.decode<ListRead>(saved)?.open_today[0].words == "One"
         assert std.sys.Fs.read_text("/w/open-today (2).json")? == other
         std.sys.Fs.write(path, std.bytes.of_str("{"))?
-        s.refresh(0)
-        let _ = s.work()
+        s.looks(mut s_k)
+        let _ = s.saves(mut s_k)
         assert s.wrong != "" && std.sys.Fs.read_text(path)? == "{"
         assert std.sys.Fs.read_text(view)? == "{\"open_today_unavailable\":true}\n"
         std.sys.Fs.write(path, std.bytes.of_str(history))?
-        s.refresh(0)
-        assert s.work() && std.sys.Fs.read_text(view)? == saved
+        s.looks(mut s_k)
+        assert std.sys.Fs.read_text(view)? == saved
         std.sys.Fs.remove(path)?
         let fresh = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        fresh.refresh(0)
-        let _ = fresh.work()
+        let fresh_k = Keeper {}
+        fresh.looks(mut fresh_k)
+        let _ = fresh.saves(mut fresh_k)
         assert !std.sys.Fs.exists(path)? && fresh.here.lines.len() == 0 && fresh.next == 1
         assert std.sys.Fs.read_text(view)? == "{\"open_today_unavailable\":true}\n"
     }
@@ -91,12 +120,13 @@ test "a name collision, damage and a missing history never restore lines from th
 priv fn list_cut(at: u64, before: bool) -> bool needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
     let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } }, changed: true }
-    assert s.work() && !s.unsaved && std.sys.Fs.exists("/w/open-today.json")?
+    let s_k = Keeper {}
+    assert s.saves(mut s_k) && !s.unsaved && std.sys.Fs.exists("/w/open-today.json")?
     let old = std.sys.Fs.read_text("/w/open-today.json")?
     assert std.json.decode<ListRead>(old)?.open_today_count == 0
     assert s.give("2026-12-24", "Ship") == 1
     let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before })?
-    let tried = s.work()
+    let tried = s.saves(mut s_k)
     let hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
     let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
     let disk = std.sys.Fs.read_text("/w/conversations.json")?
@@ -105,7 +135,7 @@ priv fn list_cut(at: u64, before: bool) -> bool needs { std.sys.Fs, std.sim.Disk
     let which = "disk step ${at}, before ${before}"
     std.test.assert_eq_str("${which}, no list ahead of the lines", "${view.contains("Ship") && !disk.contains("Ship")}", "false")
     std.test.assert_eq_str("${which}, an older list is noticed", "${view != old || hit && s.said.trouble != ""}", "true")
-    s.keep()
+    s.keeps(mut s_k)
     let saved = std.json.decode<ListRead>(std.sys.Fs.read_text("/w/open-today.json")?)?
     assert !s.unsaved && s.said.trouble == "" && saved.open_today_count == 1 && saved.open_today[0].words == "Ship"
     assert std.sys.Fs.read_text("/w/conversations.json")?.contains("Ship")
@@ -125,27 +155,28 @@ test "even after an unsuccessful save an empty list proves only what was last sa
 test "another list never changes a line or keeps its place when the history stays the same (#568)" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
+        let s_k = Keeper {}
         assert s.give("2026-12-24", "Ship") == 1
-        assert s.work() && std.sys.Fs.exists("/w/open-today.json")?
+        assert s.saves(mut s_k) && std.sys.Fs.exists("/w/open-today.json")?
         let path = "/w/open-today.json"
         let kept = std.sys.Fs.read_text("/w/conversations.json")?
         let wanted = std.sys.Fs.read_text(path)?
         assert !kept.trim().contains("\n") && !kept.contains("open_today")
         // A previous empty save was put back from a backup, without changing the history.
         std.sys.Fs.write(path, std.bytes.of_str("{\"open_today\":[],\"open_today_count\":0}\n"))?
-        s.refresh(0)
-        assert s.work() && !s.work() && std.sys.Fs.read_text(path)? == wanted
+        s.looks(mut s_k)
+        assert !s.saves(mut s_k) && std.sys.Fs.read_text(path)? == wanted
         std.sys.Fs.remove(path)?
-        s.refresh(0)
-        assert s.work() && std.sys.Fs.read_text(path)? == wanted
+        s.looks(mut s_k)
+        assert std.sys.Fs.read_text(path)? == wanted
         std.sys.Fs.write(path, std.bytes.of_str("Another file"))?
-        s.refresh(0)
-        assert s.work() && std.sys.Fs.read_text(path)? == wanted
+        s.looks(mut s_k)
+        assert std.sys.Fs.read_text(path)? == wanted
         assert std.sys.Fs.read_text("/w/open-today (2).json")? == "Another file"
         assert s.said.note.contains("open-today (2).json") && std.sys.Fs.read_text("/w/conversations.json")? == kept
         assert s.next == 2 && s.here.lines.len() == 1 && s.here.lines[0].words == "Ship"
-        s.refresh(0)
-        assert !s.work()
+        s.looks(mut s_k)
+        assert !s.saves(mut s_k)
     }
 }
 
@@ -154,12 +185,13 @@ test "a blocked list leaves the lines saved and tries the list again on keep (#5
         let path = "/w/open-today.json"
         std.sys.Fs.make_dir_all(path)?
         let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
+        let s_k = Keeper {}
         assert s.give("2026-12-24", "Ship") == 1
-        assert s.work() && !s.unsaved && !s.work()
+        assert s.saves(mut s_k) && !s.unsaved && !s.saves(mut s_k)
         let raw = std.sys.Fs.read_text("/w/conversations.json")?
         assert raw.contains("Ship") && s.said.trouble.contains("open-today.json")
         std.sys.Fs.remove_tree(path)?
-        s.keep()
+        s.keeps(mut s_k)
         assert s.said.trouble == "" && std.sys.Fs.read_text("/w/conversations.json")? == raw
         assert std.json.decode<ListRead>(std.sys.Fs.read_text(path)?)?.open_today_count == 1
     }
@@ -170,16 +202,17 @@ test "a failed save of a new line retires an older empty list if the disk still 
         let path = "/w/conversations.json"
         let view = "/w/open-today.json"
         let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } }, changed: true }
-        assert s.work() && std.sys.Fs.exists(view)?
+        let s_k = Keeper {}
+        assert s.saves(mut s_k) && std.sys.Fs.exists(view)?
         assert std.json.decode<ListRead>(std.sys.Fs.read_text(view)?)?.open_today_count == 0
         std.sys.Fs.remove(path)?
         std.sys.Fs.make_dir_all(path)?
         assert s.give("2026-12-24", "Ship") == 1
-        assert s.work() && s.unsaved && s.said.trouble.contains("conversations.json")
+        assert s.saves(mut s_k) && s.unsaved && s.said.trouble.contains("conversations.json")
         assert std.sys.Fs.read_text(view)? == "{\"open_today_unavailable\":true}\n"
-        assert !s.work()
+        assert !s.saves(mut s_k)
         std.sys.Fs.remove_tree(path)?
-        s.keep()
+        s.keeps(mut s_k)
         assert !s.unsaved && s.said.trouble == ""
         assert std.sys.Fs.read_text(path)?.contains("Ship")
         assert std.json.decode<ListRead>(std.sys.Fs.read_text(view)?)?.open_today[0].words == "Ship"
@@ -191,22 +224,25 @@ test "a second window saves two lines while the first one is waiting to publish 
         let view = "/w/open-today.json"
         std.sys.Fs.make_dir_all(view)?
         let a = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        assert a.give("2026-12-24", "Ship") == 1 && a.work()
+        let a_k = Keeper {}
+        assert a.give("2026-12-24", "Ship") == 1 && a.saves(mut a_k)
         assert !a.unsaved && a.said.trouble.contains("open-today.json")
         std.sys.Fs.remove_tree(view)?
         let b = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        b.refresh(0)
-        assert b.give("2026-12-24", "Route") == 2 && b.work()
+        let b_k = Keeper {}
+        b.looks(mut b_k)
+        assert b.give("2026-12-24", "Route") == 2 && b.saves(mut b_k)
         let both = std.sys.Fs.read_text(view)?
         assert std.json.decode<ListRead>(both)?.open_today_count == 2
-        a.keep()
+        a.keeps(mut a_k)
         assert std.sys.Fs.read_text(view)? == both
-        a.refresh(0)
-        let _ = a.work()
+        a.looks(mut a_k)
+        let _ = a.saves(mut a_k)
         assert a.here.lines.len() == 2 && a.said.trouble == "" && std.sys.Fs.read_text(view)? == both
         let fresh = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        fresh.refresh(0)
-        let _ = fresh.work()
+        let fresh_k = Keeper {}
+        fresh.looks(mut fresh_k)
+        let _ = fresh.saves(mut fresh_k)
         assert fresh.next == 3 && !fresh.unsaved && std.sys.Fs.read_text(view)? == both
     }
 }
@@ -229,9 +265,10 @@ test "the saved list gives just the open lines of Today, with the words of the m
             Line { number: 10, day: day.clone(), words: "Hidden", word: .Here, away: true },
             Line { number: 11, day: "Tasks/20241004-130000.md", words: "A separate task" }
         ] } }
+        let s_k = Keeper {}
         s.missed.push(Line { number: 0, day: day.clone(), words: "Not sent" })
         s.know_ended([2, 3])
-        assert s.work() && !s.unsaved
+        assert s.saves(mut s_k) && !s.unsaved
         let raw = std.sys.Fs.read_text("${dir.path()}/open-today.json")?
         let saved = std.json.decode<ListRead>(raw)?
         let open = [f.clone() for f in s.fates() if f.stand == Stand.Menu && f.day == day]
@@ -243,7 +280,8 @@ test "the saved list gives just the open lines of Today, with the words of the m
             assert row.number == f.number && row.day == f.day && row.words == f.words && row.say == f.say
         }
         let again = State { folder: s.folder.clone() }
-        again.refresh(0)
+        let again_k = Keeper {}
+        again.looks(mut again_k)
         assert again.wrong == "" && again.here.lines.len() == 11 && again.here.lines[0].messages == ["private-id"]
     }
 }
@@ -253,20 +291,21 @@ test "the list follows the connection and a tick even when the lines did not cha
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = given_one()
+        let s_k = Keeper {}
         s.folder = dir.path().clone()
-        assert s.work() && !s.work()
+        assert s.saves(mut s_k) && !s.saves(mut s_k)
         s.hear(talk.State {})
-        assert !s.changed && s.work() && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today_count == 0
+        assert !s.changed && s.saves(mut s_k) && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today_count == 0
         s.hear(chat_of([]))
-        assert !s.changed && s.work() && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today_count == 1
+        assert !s.changed && s.saves(mut s_k) && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today_count == 1
         s.know_ended([1])
-        assert !s.work()
+        let _ = s.saves(mut s_k)
         s.here.lines[0].word = .Here
         s.changed = true
-        assert s.work() && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today_count == 0
+        assert s.saves(mut s_k) && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today_count == 0
         s.know_ended([])
-        assert !s.changed && s.work() && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today[0].say == s.here.lines[0].say()
-        assert !s.work()
+        assert !s.changed && s.saves(mut s_k) && std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today[0].say == s.here.lines[0].say()
+        assert !s.saves(mut s_k)
     }
 }
 
@@ -276,13 +315,14 @@ test "the list is made from the saved lines, never the other way round (#138)" {
         defer std.test.TempDir.close_quiet(move dir)
         let path = "${dir.path()}/conversations.json"
         let s = State { folder: dir.path().clone() }
-        s.refresh(0)
-        assert !s.work() && !std.sys.Fs.exists(path)?
+        let s_k = Keeper {}
+        s.looks(mut s_k)
+        assert !s.saves(mut s_k) && !std.sys.Fs.exists(path)?
         for extra in ["", "\"open_today_count\":8,\"open_today\":[],"] {
             std.sys.Fs.write(path, std.bytes.of_str("{${extra}\"next\":12,\"here\":{\"source\":{\"chat\":\"ses_1\"},\"lines\":[{\"number\":8,\"day\":\"2024-10-04\",\"words\":\"Keep me\"}]}}"))?
-            s.refresh(0)
-            let _ = s.work()
-            assert s.wrong == "" && !s.changed && !s.work()
+            s.looks(mut s_k)
+            let _ = s.saves(mut s_k)
+            assert s.wrong == "" && !s.changed && !s.saves(mut s_k)
             assert std.json.decode<ListRead>(std.sys.Fs.read_text("${dir.path()}/open-today.json")?)?.open_today_count == 0 && s.next == 12 && s.here.lines[0].words == "Keep me"
         }
     }
@@ -293,12 +333,14 @@ test "everything about a line is there again after a start" {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = answered_one()
+        let s_k = Keeper {}
         s.folder = "${dir.path()}/new"
         answer_all(mut s, [repo.Made { day: "2024-10-04", hour: 9, minute: 5, ..commit_of(1, "aaaa", .Server) }])
         s.torn = ["bbbb"]
-        assert s.work() && !s.work() && s.said.trouble == ""
+        assert s.saves(mut s_k) && !s.saves(mut s_k) && s.said.trouble == ""
         let t = State { folder: s.folder.clone() }
-        t.refresh(0)
+        let t_k = Keeper {}
+        t.looks(mut t_k)
         assert t.next == 2 && t.torn == ["bbbb"] && t.here.lines.len() == 1
         let l = t.here.lines[0].clone()
         assert l.words == "export as CSV" && l.messages == ["m1"] && l.answer == "a2" && l.orders[0].helper == "ses_h" && l.looked == l.point() && word(t) == "pushed"
@@ -316,13 +358,14 @@ test "a damaged file is left alone, and no line is sent until it is repaired" {
         let path = "${dir.path()}/conversations.json"
         std.sys.Fs.write(path, std.bytes.of_str("{\"next\": 9, \"lines\": ["))?
         let s = State { folder: dir.path().clone() }
-        s.refresh(0)
+        let s_k = Keeper {}
+        s.looks(mut s_k)
         s.hear(chat_of([]))
         assert s.said.trouble.contains("is damaged") && s.give("2024-10-04", "one") == 0 && s.tails("2024-10-04")[0].say == "not sent"
-        assert !s.work() && std.sys.Fs.read_text(path)?.starts_with("{\"next\": 9")
+        assert std.sys.Fs.read_text(path)?.starts_with("{\"next\": 9")
         // Repaired, and with a number that is taken: the next one is free.
         std.sys.Fs.write(path, std.bytes.of_str("{\"next\": 1, \"here\": {\"source\":{\"chat\":\"ses_1\"},\"lines\": [{\"number\": 7, \"day\": \"2024-10-04\", \"words\": \"old\"}]}}"))?
-        s.refresh(0)
+        s.looks(mut s_k)
         assert s.wrong == "" && s.give("2024-10-04", "one") == 8
     }
 }
@@ -333,27 +376,29 @@ test "a file that cannot be used for a moment, or was taken away, costs nothing"
         defer std.test.TempDir.close_quiet(move dir)
         let path = "${dir.path()}/conversations.json"
         let s = given_one()
+        let s_k = Keeper {}
         s.folder = dir.path().clone()
-        assert s.work()
+        assert s.saves(mut s_k)
         let good = std.sys.Fs.read_text(path)?
         // Something happens while it is damaged.
         std.sys.Fs.write(path, std.bytes.of_str("{"))?
-        s.refresh(0)
+        s.looks(mut s_k)
         s.hear(chat_of([mine("m1", 1), says("a1", "1: Done.")]))
-        assert s.wrong != "" && s.changed && !s.work()
+        assert s.wrong != "" && s.changed && !s.saves(mut s_k)
         // The same text again: what happened meanwhile is written.
         std.sys.Fs.write(path, std.bytes.of_str(good))?
-        s.refresh(0)
-        assert s.wrong == "" && s.said.trouble == "" && s.work()
+        s.looks(mut s_k)
+        assert s.wrong == "" && s.said.trouble == "" && s.saves(mut s_k)
         let t = State { folder: s.folder.clone() }
-        t.refresh(0)
+        let t_k = Keeper {}
+        t.looks(mut t_k)
         assert t.here.lines[0].answer == "a1"
         // Taken away: written anew.
         std.sys.Fs.write(path, std.bytes.of_str("{"))?
-        s.refresh(0)
+        s.looks(mut s_k)
         std.sys.Fs.remove(path)?
-        s.refresh(0)
-        assert s.wrong == "" && s.work() && std.sys.Fs.read_text(path)?.contains("export as CSV")
+        s.looks(mut s_k)
+        assert s.wrong == "" && s.saves(mut s_k) && std.sys.Fs.read_text(path)?.contains("export as CSV")
     }
 }
 
@@ -364,16 +409,17 @@ test "what could not be saved is tried again, and nobody misses the note about a
         // A file stands where the folder should be.
         std.sys.Fs.write("${dir.path()}/x", [])?
         let s = given_one()
+        let s_k = Keeper {}
         s.folder = "${dir.path()}/x"
-        assert s.work() && s.said.trouble != "" && !s.work()
-        s.refresh(0)
+        assert s.saves(mut s_k) && s.said.trouble != "" && !s.saves(mut s_k)
+        s.looks(mut s_k)
         assert s.here.lines.len() == 1 && s.wrong == ""
         std.sys.Fs.remove("${dir.path()}/x")?
-        s.keep()
+        s.keeps(mut s_k)
         assert s.said.trouble == "" && std.sys.Fs.read_text("${s.folder}/conversations.json")?.contains("export as CSV")
         s.said = look.Notice { note: "Its version is kept" }
         s.changed = true
-        assert s.work() && s.said.note == "Its version is kept"
+        assert s.saves(mut s_k) && s.said.note == "Its version is kept"
     }
 }
 
@@ -386,7 +432,7 @@ priv fn files_in(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
 }
 
 /// One more change of a line, and the look that saves it.
-priv fn change(mut s: State) needs { std.sys.Fs } { s.next += 1; s.changed = true; s.keep() }
+priv fn change(mut s: State, mut s_k: Keeper) needs { std.sys.Fs } { s.next += 1; s.changed = true; s.keeps(mut s_k) }
 
 test "lines that the disk took before it said no are ours, also after it said no more than once (#863)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
@@ -396,18 +442,20 @@ test "lines that the disk took before it said no are ours, also after it said no
             let dir = std.test.TempDir.new()?
             defer std.test.TempDir.close_quiet(move dir)
             let s = given_one()
+            let s_k = Keeper {}
             s.folder = dir.path().clone()
-            assert s.work() && s.said.trouble == ""
+            assert s.saves(mut s_k) && s.said.trouble == ""
             for late in tries {
-                provide { refused.Disk(LINES, if late { .Unseen } else { .Not }) } { change(mut s) }
+                provide { refused.Disk(LINES, if late { .Unseen } else { .Not }) } { change(mut s, mut s_k) }
                 assert s.said.trouble.contains("could not be saved") && s.unsaved
             }
-            change(mut s)
+            change(mut s, mut s_k)
             std.test.assert_eq_str("files after ${tries}", "${files_in(dir.path())?} said '${s.said.trouble}${s.said.note}'", "conversations.json, open-today.json said ''")
             // It holds what was changed last.
             let again = State { folder: dir.path().clone() }
-            again.refresh(0)
-            assert again.next == s.next && again.file == s.file
+            let again_k = Keeper {}
+            again.looks(mut again_k)
+            assert again.next == s.next && again_k.file == s_k.file
         }
     }
 }
@@ -417,19 +465,20 @@ test "what another program wrote between two tries is kept beside the lines (#86
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = given_one()
+        let s_k = Keeper {}
         s.folder = dir.path().clone()
-        assert s.work()
-        provide { refused.Disk(LINES, .Unseen) } { change(mut s) }
+        assert s.saves(mut s_k)
+        provide { refused.Disk(LINES, .Unseen) } { change(mut s, mut s_k) }
         let path = "${dir.path()}/conversations.json"
         std.sys.Fs.write(path, std.bytes.of_str("of somebody else"))?
-        change(mut s)
+        change(mut s, mut s_k)
         assert files_in(dir.path())? == "conversations (2).json, conversations.json, open-today.json" && s.said.note != ""
         assert std.sys.Fs.read_text("${dir.path()}/conversations (2).json")? == "of somebody else"
         // Once a save went well, nothing is remembered: the text of that try is somebody else's when it comes back.
-        let ours = s.file.clone()
-        change(mut s)
+        let ours = s_k.file.clone()
+        change(mut s, mut s_k)
         std.sys.Fs.write(path, std.bytes.of_str(ours))?
-        change(mut s)
+        change(mut s, mut s_k)
         assert files_in(dir.path())?.contains("conversations (3).json")
     }
 }
@@ -437,26 +486,30 @@ test "what another program wrote between two tries is kept beside the lines (#86
 test "checking a reply changes nothing and only a saved receipt can retire it" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         let s = given_one()
+        let s_k = Keeper {}
         wait(mut s, chat_of([mine("m1", 1), says("a1", "1: Which format?")]))
         let _ = s.on(.Reply { number: 1 })
         let to = Target { source: chat_of([]).origin(), number: 1, words: "export as CSV", original: "m1" }
         std.sys.Fs.make_dir_all("/w")?
         std.sys.Fs.write("/w/blocked", [])?
         s.folder = "/w/blocked"
-        s.keep()
+        s.keeps(mut s_k)
         assert s.can_reply(to) != "" && s.unsaved
         std.sys.Fs.remove("/w/blocked")?
-        s.keep()
+        s.keeps(mut s_k)
         assert s.can_reply(to) == ""
         assert s.here.lines[0].answer == "a1" && s.here.lines[0].opened && s.here.lines[0].messages == ["m1"]
         s.replied(to, "m2")
         assert s.filing(to, "m2") == Filing.Wait
-        s.keep()
+        s.keeps(mut s_k)
         assert s.filing(to, "m2") == Filing.Saved
         let after = State { folder: s.folder.clone() }
-        after.refresh(0)
+        let after_k = Keeper {}
+        after.looks(mut after_k)
         assert after.here.lines.len() == 1 && after.here.lines[0].messages == ["m1", "m2"] && after.here.lines[0].answer == ""
         std.sys.Fs.write("/w/blocked/conversations.json", [])?
+        after.ask_disk()
+        let _ = after.answered_by(mut after_k)
         assert after.can_reply(to) != ""
     }
 }
@@ -464,20 +517,22 @@ test "checking a reply changes nothing and only a saved receipt can retire it" {
 test "a failed copy of the open list does not withhold a saved request" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         let s = State { folder: "/w", ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
+        let s_k = Keeper {}
         std.sys.Fs.make_dir_all("/w/open-today.json")?
         assert s.can_reply(Target { source: chat_of([]).origin(), number: 123, words: "unknown", original: "unknown" }) != ""
-        let answer = s.prepare(talk.Source { chat: "ses_1" }, Request { day: "2026-12-24", words: "Weigh the parcel", id: "first", proof: "p" })
+        let answer = s.hands(mut s_k, talk.Source { chat: "ses_1" }, Request { day: "2026-12-24", words: "Weigh the parcel", id: "first", proof: "p" })
         assert answer is .Ok(.Some(item)) && item.number == 1
-        assert s.list_unsaved && !s.unsaved && std.sys.Fs.read_text("/w/conversations.json")?.contains("first")
+        assert (s_k.list != "") && !s.unsaved && std.sys.Fs.read_text("/w/conversations.json")?.contains("first")
     }
 }
 
 test "a remembered reply must still name the same request in the same store" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         let s = given_one()
+        let s_k = Keeper {}
         let source = chat_of([]).origin()
         s.folder = "/w"
-        s.keep()
+        s.keeps(mut s_k)
         let to = Target { source: source.clone(), number: 1, words: "export as CSV", original: "m1" }
         assert s.can_reply(to) == ""
         for other in [
@@ -504,8 +559,8 @@ priv layer Shut(): std.sys.Fs needs { std.sys.Fs } {
 }
 
 /// Whether a look does without the lines.
-priv fn at_rest(mut s: State, now: i64) -> bool needs { std.sys.Fs } {
-    provide { Shut() } { s.refresh(now) }
+priv fn at_rest(mut s: State, mut s_k: Keeper, now: i64) -> bool needs { std.sys.Fs } {
+    provide { Shut() } { s.looks(mut s_k, now) }
     s.wrong == ""
 }
 
@@ -516,33 +571,34 @@ test "the lines are read again only when their file is another one (#921)" {
         let folder = dir.path().replace("\\", "/")
         let path = "${folder}/conversations.json"
         let s = State { folder: folder.clone(), ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        assert s.give("2026-12-24", "Ship") == 1 && s.work() && !s.unsaved
+        let s_k = Keeper {}
+        assert s.give("2026-12-24", "Ship") == 1 && s.saves(mut s_k) && !s.unsaved
         let now = std.sys.Clock.wall().ns / 1_000_000
         // Written a moment ago: that it was read once says nothing yet.
-        s.refresh(now)
-        assert !at_rest(mut s, now + 10_000)
-        s.refresh(now + 10_000)
-        assert s.wrong == "" && at_rest(mut s, now + 30_000) && s.here.lines.len() == 1
+        s.looks(mut s_k, now)
+        assert !at_rest(mut s, mut s_k, now + 10_000)
+        s.looks(mut s_k, now + 10_000)
+        assert s.wrong == "" && at_rest(mut s, mut s_k, now + 30_000) && s.here.lines.len() == 1
         // Another program, with as many letters.
         let raw = std.sys.Fs.read_text(path)?
         std.sys.Fs.write(path, std.bytes.of_str(raw.replace("Ship", "Send")))?
-        assert !at_rest(mut s, now + 50_000)
-        s.refresh(now + 50_000)
-        assert s.wrong == "" && s.here.lines[0].words == "Send" && at_rest(mut s, now + 70_000)
+        assert !at_rest(mut s, mut s_k, now + 50_000)
+        s.looks(mut s_k, now + 50_000)
+        assert s.wrong == "" && s.here.lines[0].words == "Send" && at_rest(mut s, mut s_k, now + 70_000)
         // What this program wrote is looked at once.
-        assert s.give("2026-12-24", "Route") == 2 && s.work() && !s.unsaved
-        assert !at_rest(mut s, now + 90_000)
-        s.refresh(now + 90_000)
-        assert at_rest(mut s, now + 110_000) && s.here.lines.len() == 2
+        assert s.give("2026-12-24", "Route") == 2 && s.saves(mut s_k) && !s.unsaved
+        assert !at_rest(mut s, mut s_k, now + 90_000)
+        s.looks(mut s_k, now + 90_000)
+        assert at_rest(mut s, mut s_k, now + 110_000) && s.here.lines.len() == 2
         // One that could not be used is read every time, until it is right again.
         std.sys.Fs.write(path, std.bytes.of_str("{"))?
-        s.refresh(now + 130_000)
+        s.looks(mut s_k, now + 130_000)
         std.test.assert_eq_str("damaged", s.wrong, "is damaged")
         std.sys.Fs.write(path, std.bytes.of_str(raw))?
-        s.refresh(now + 150_000)
+        s.looks(mut s_k, now + 150_000)
         assert s.wrong == "" && s.here.lines.len() == 1 && s.here.lines[0].words == "Ship"
         std.sys.Fs.remove(path)?
-        s.refresh(now + 170_000)
+        s.looks(mut s_k, now + 170_000)
         assert s.wrong == "" && s.here.lines.len() == 0
     }
 }
@@ -554,27 +610,170 @@ test "an older file of lines that is put back with its old time is read (#921)" 
         let folder = dir.path().replace("\\", "/")
         let path = "${folder}/conversations.json"
         let s = State { folder: folder.clone(), ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } }
-        assert s.give("2026-12-24", "Ship") == 1 && s.work() && !s.unsaved
+        let s_k = Keeper {}
+        assert s.give("2026-12-24", "Ship") == 1 && s.saves(mut s_k) && !s.unsaved
         let now = std.sys.Clock.wall().ns / 1_000_000 + 10_000
-        s.refresh(now)
-        assert at_rest(mut s, now + 20_000)
+        s.looks(mut s_k, now)
+        assert at_rest(mut s, mut s_k, now + 20_000)
         // The backup is this very file, and what goes on is a copy of it.
         let raw = std.sys.Fs.read(path)?
         std.sys.Fs.rename(path, "${path}.bak")?
         std.sys.Fs.write(path, raw)?
-        assert s.give("2026-12-24", "Route") == 2 && s.work() && !s.unsaved && s.here.lines.len() == 2
+        assert s.give("2026-12-24", "Route") == 2 && s.saves(mut s_k) && !s.unsaved && s.here.lines.len() == 2
         std.sys.Fs.remove(path)?
         std.sys.Fs.rename("${path}.bak", path)?
-        s.refresh(now + 40_000)
-        assert s.wrong == "" && s.here.lines.len() == 1 && at_rest(mut s, now + 60_000)
+        s.looks(mut s_k, now + 40_000)
+        assert s.wrong == "" && s.here.lines.len() == 1 && at_rest(mut s, mut s_k, now + 60_000)
         // A damaged one came between.
         std.sys.Fs.rename(path, "${path}.bak")?
         std.sys.Fs.write(path, std.bytes.of_str("{"))?
-        s.refresh(now + 80_000)
+        s.looks(mut s_k, now + 80_000)
         std.test.assert_eq_str("damaged", s.wrong, "is damaged")
         std.sys.Fs.remove(path)?
         std.sys.Fs.rename("${path}.bak", path)?
-        s.refresh(now + 100_000)
+        s.looks(mut s_k, now + 100_000)
         assert s.wrong == "" && s.here.lines.len() == 1
+    }
+}
+
+/// What was given away goes to the worker, and what it says comes back later.
+priv fn on_way(mut s: State, mut k: Keeper) -> Vec<Msg> needs { std.sys.Fs } {
+    let all: Vec<Msg> = []
+    for j in move s.take_keeps() { all.push(keep_lines(move j, 0, mut k)) }
+    all
+}
+
+priv fn heard(mut s: State, move all: Vec<Msg>) { for m in move all { let _ = s.on(move m) } }
+
+priv fn of_chat(folder: str) -> State { State { folder: folder.clone(), ready: true, here: Conversation { source: talk.Source { chat: "ses_1" } } } }
+
+test "before the file was read nothing is written over it, no number is given, and what the chat told is no change (#938)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = (of_chat("/w"), Keeper {})
+        assert s.give("2026-12-24", "Ship") == 1
+        s.keeps(mut k)
+        let raw = std.sys.Fs.read_text("/w/conversations.json")?
+        let (again, own) = (of_chat("/w"), Keeper {})
+        again.changed = true
+        again.work()
+        assert !again.has_keeps()
+        assert again.prepare(talk.Source { chat: "ses_1" }, Request { day: "2026-12-24", words: "Route", id: "m9", proof: "p" }) is .Err(_)
+        again.keep()
+        let all = on_way(mut again, mut own)
+        again.changed = true
+        assert !again.is_saved() && again.filing(Target { source: again.here.source.clone(), number: 1, words: "Ship", original: "m1" }, "m2") == Filing.Wait
+        heard(mut again, move all)
+        assert again.here.lines.len() == 1 && again.next == 2 && !again.changed
+        let _ = again.saves(mut own)
+        assert std.sys.Fs.read_text("/w/conversations.json")? == raw
+    }
+}
+
+test "one change waits for a slow disk, the newest, and nothing counts as saved before the disk said so (#938)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = (of_chat("/w"), Keeper {})
+        let _ = s.saves(mut k)
+        assert s.give("2026-12-24", "Ship") == 1
+        s.work()
+        assert s.saving.keeps.len() == 1 && !s.changed && !s.is_saved()
+        for words in ["Route", "Weigh"] {
+            assert s.give("2026-12-24", words) != 0
+            s.work()
+            s.refresh()
+            assert s.saving.keeps.len() == 1
+        }
+        let first = on_way(mut s, mut k)
+        assert !std.sys.Fs.read_text("/w/conversations.json")?.contains("Route")
+        heard(mut s, move first)
+        assert !s.is_saved()
+        s.work()
+        assert s.saving.keeps.len() == 1
+        let _ = s.answered_by(mut k)
+        assert s.is_saved() && std.sys.Fs.read_text("/w/conversations.json")?.contains("Weigh")
+    }
+}
+
+test "a line that is given while another window's lines are on their way here goes over them, and theirs are kept beside it (#938)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        // `out`: the line was given away before the answer came. Else it lies here still.
+        for out in [false, true] {
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            let (s, k) = (of_chat("/w"), Keeper {})
+            assert s.give("2026-12-24", "Ship") == 1
+            s.keeps(mut k)
+            let theirs = std.sys.Fs.read_text("/w/conversations.json")?.replace("Ship", "Send")
+            std.sys.Fs.write("/w/conversations.json", std.bytes.of_str(theirs))?
+            s.refresh()
+            let found = on_way(mut s, mut k)
+            assert s.give("2026-12-24", "Route") == 2
+            if out { s.keep() }
+            heard(mut s, move found)
+            assert s.here.lines.len() == 2 && s.here.lines[0].words == "Ship"
+            let _ = s.saves(mut k)
+            assert s.is_saved() && std.sys.Fs.read_text("/w/conversations.json")?.contains("Route")
+            assert std.sys.Fs.read_text("/w/conversations (2).json")? == theirs && s.said.note.contains("conversations (2).json")
+            // Said and kept once.
+            s.looks(mut k)
+            assert s.here.lines.len() == 2 && !std.sys.Fs.exists("/w/conversations (3).json")?
+        }
+    }
+}
+
+test "their lines are taken in when nothing happened here, and a change after that writes over them without a copy (#938)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = (of_chat("/w"), Keeper {})
+        assert s.give("2026-12-24", "Ship") == 1
+        s.keeps(mut k)
+        std.sys.Fs.write("/w/conversations.json", std.bytes.of_str(std.sys.Fs.read_text("/w/conversations.json")?.replace("Ship", "Send")))?
+        s.refresh()
+        let found = on_way(mut s, mut k)
+        // The list of the old lines says nothing of the new ones.
+        assert std.sys.Fs.read_text("/w/open-today.json")?.contains("Ship")
+        for m in move found { assert s.on(move m) is .Some(.Lines) }
+        assert s.here.lines[0].words == "Send" && s.is_saved()
+        let _ = s.saves(mut k)
+        assert std.sys.Fs.read_text("/w/open-today.json")?.contains("Send")
+        assert s.give("2026-12-24", "Route") == 2
+        let _ = s.saves(mut k)
+        assert std.sys.Fs.read_text("/w/conversations.json")?.contains("Route") && !std.sys.Fs.exists("/w/conversations (2).json")?
+    }
+}
+
+test "a line that was given before anybody heard that the file is damaged waits for the repair (#938)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = (of_chat("/w"), Keeper {})
+        assert s.give("2026-12-24", "Ship") == 1
+        s.keeps(mut k)
+        let good = std.sys.Fs.read_text("/w/conversations.json")?
+        std.sys.Fs.write("/w/conversations.json", std.bytes.of_str("{"))?
+        s.refresh()
+        let damaged = on_way(mut s, mut k)
+        assert s.give("2026-12-24", "Route") == 2
+        s.keep()
+        let second = on_way(mut s, mut k)
+        heard(mut s, move damaged)
+        heard(mut s, move second)
+        assert s.wrong != "" && s.unsaved && std.sys.Fs.read_text("/w/conversations.json")? == "{"
+        std.sys.Fs.write("/w/conversations.json", std.bytes.of_str(good))?
+        s.looks(mut k)
+        let _ = s.saves(mut k)
+        assert s.wrong == "" && s.is_saved() && std.sys.Fs.read_text("/w/conversations.json")?.contains("Route")
+    }
+}
+
+test "what the worker says of a file that is as it was changes nothing on the screen (#938)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = (of_chat("/w"), Keeper {})
+        assert s.give("2026-12-24", "Ship") == 1
+        s.keeps(mut k)
+        s.refresh()
+        for m in move on_way(mut s, mut k) { assert m is .Kept(r) && s.is_unseen(r); let _ = s.on(move m) }
+        std.sys.Fs.write("/w/conversations.json", std.bytes.of_str("{"))?
+        s.refresh()
+        for m in move on_way(mut s, mut k) { assert m is .Kept(r) && !s.is_unseen(r); let _ = s.on(move m) }
+        // Said once, and taken away by a click.
+        s.said = look.Notice {}
+        s.looks(mut k)
+        assert s.wrong != "" && !s.said.any()
     }
 }
