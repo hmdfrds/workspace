@@ -465,4 +465,4 @@ Kept: for each project the last commit of every branch, by its name, on the last
 - A lock on an endpoint that comes anew, without an old one going, is not told: the words of `Rule` such as `@PreAuthorize` count when they go (`Counts.Gone`, `pkg/repo/must.blood`). It can answer the UI with a 403.
 - Seven titles, 800 points, 28 points, one day in five and five minutes are choices.
 - When the person has changed `lead.md`, the new part is missing there (`pkg/opencode/setup.blood`), and the program has to say so once, as for the lines of Today.
-- A git inside WSL older than 2.38 has no `merge-tree --write-tree`. Not looked at.
+- What an older git lacks stands in [architecture.md](architecture.md#what-git-is-told): below 2.38 no conflicts and nothing written by hand in a merge, and the program does not say so.
