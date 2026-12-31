@@ -1,0 +1,332 @@
+/// The window goes on while the disk takes its time (#938). What the keeper does and what the window hears of it are two steps here, as they are in the program.
+namespace today
+
+/// The line between the window and the keeper: what was given and not begun, and what was done and not heard of.
+priv struct Queue { given: Vec<Job> = [], told: Vec<Msg> = [] }
+
+priv fn Queue.take(mut l: Queue, mut s: State) { let _ = s.work(); for j in move std.mem.replace(mut s.jobs, []) { l.given.push(move j) } }
+/// The keeper does the first one.
+priv fn Queue.work(mut l: Queue, mut k: Keeper) needs { std.sys.Fs } { if l.given.len() > 0 { let j = l.given.remove(0) ?? return; l.told.push(do_job(move j, 0, mut k)) } }
+/// The window hears of the first one.
+priv fn Queue.hear(mut l: Queue, mut s: State) { if l.told.len() > 0 { let m = l.told.remove(0) ?? return; tell(mut s, move m) } }
+priv fn Queue.all(mut l: Queue, mut s: State, mut k: Keeper) needs { std.sys.Fs } {
+    l.take(mut s)
+    while l.given.len() + l.told.len() > 0 { l.work(mut k); while l.told.len() > 0 { l.hear(mut s) }; l.take(mut s) }
+}
+priv fn Queue.saves(l: Queue) -> u64 { l.given.count(|j| j.is_owed()) }
+
+priv fn next(mut seed: u64, below: u64) -> u64 {
+    seed = (seed * 48_271) % 2_147_483_647
+    seed % below
+}
+
+/// At the end of the day that is open, as by hand.
+priv fn State.add(mut s: State, words: str) { s.page.page.put(s.page.page.text.len, s.page.page.text.len); s.stroke(.Write { text: words.clone() }) }
+priv fn State.pause(mut s: State) { s.wants.push(.Keep) }
+
+test "whoever types on while the disk is slow loses nothing, and one wish waits with the newest words (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k, l) = (started(dir.path(), [("2024-10-04.md", "zero")])?, Keeper {}, Queue {})
+        s.add(" one")
+        s.pause()
+        l.take(mut s)
+        assert l.saves() == 1 && s.is_unsaved(s.day)
+        for word in [" two", " three", " four"] { s.add(word); s.pause(); l.take(mut s) }
+        assert l.saves() == 1 && s.page.page.text == "zero one two three four"
+        l.work(mut k)
+        l.hear(mut s)
+        // What stands on the screen is not touched, and the rest goes.
+        assert s.page.page.text == "zero one two three four" && s.is_unsaved(s.day) && !s.notice().any()
+        l.all(mut s, mut k)
+        assert read_day(s.folder, s.day)? == "zero one two three four" && !s.is_unsaved(s.day) && s.out.len() == 0
+        // Something needs them on the disk now: also behind one that is on its way, and only when there are newer words.
+        s.add("x")
+        s.keep()
+        s.keep()
+        s.add("y")
+        s.keep()
+        l.take(mut s)
+        assert l.saves() == 2
+        l.all(mut s, mut k)
+        assert read_day(s.folder, s.day)?.ends_with("xy") && !s.is_unsaved(s.day)
+    }
+}
+
+test "to give words away draws nothing, and an answer that changes nothing seen draws nothing either (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k) = (started(dir.path(), [("2024-10-04.md", "top\nend")])?, Keeper {})
+        s.add("!")
+        s.pause()
+        assert !s.work() && s.jobs.len() == 1
+        for j in move std.mem.replace(mut s.jobs, []) { tell(mut s, do_job(move j, 0, mut k)) }
+        assert !s.work() && !s.is_unsaved(s.day) && s.written
+        // Words of another program came with it.
+        std.sys.Fs.write(file_of(s.folder, s.day), std.bytes.of_str("top line\nend!"))?
+        s.add("?")
+        s.pause()
+        assert !s.work()
+        for j in move std.mem.replace(mut s.jobs, []) { tell(mut s, do_job(move j, 0, mut k)) }
+        assert s.work() && s.page.page.text == "top line\nend!?"
+    }
+}
+
+test "somebody goes to other days while the first save lies there, and no word lands on another day (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for no in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let (s, k, l) = (started(dir.path(), [("2024-10-01.md", "old"), ("2024-10-04.md", "- [ ] now")])?, Keeper {}, Queue {})
+            let (day, old) = (s.day, std.time.civil_from_days(TODAY - 3))
+            s.add(" a")
+            s.pause()
+            l.take(mut s)
+            let _ = s.open(old)
+            s.add("er")
+            // A card of that day is ticked meanwhile, and somebody goes back and types on.
+            tell(mut s, .Turned { day, row: 0, line: "- [ ] now a", to: "- [x] now a" })
+            l.take(mut s)
+            let _ = s.open(day)
+            assert s.page.page.text == "- [x] now a"
+            s.add("b")
+            l.take(mut s)
+            if no { provide { refused.Disk("/2024-10-04.md", .Not) } { l.work(mut k) }; l.hear(mut s); assert s.refused() == .Some(day) && s.notice().trouble.contains("could not be saved") }
+            // The window closes.
+            s.keep()
+            l.all(mut s, mut k)
+            std.test.assert_eq_str("now", read_day(s.folder, day)?, "- [x] now ab")
+            std.test.assert_eq_str("old", read_day(s.folder, old)?, "older")
+            assert s.unsaved_days().len() == 0 && !s.notice().any() && s.refused() is .None
+        }
+    }
+}
+
+test "what the disk refuses is tried once with each look, and not with each pause (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k, l) = (started(dir.path(), [("2024-10-04.md", "now")])?, Keeper {}, Queue {})
+        s.add("!")
+        s.pause()
+        l.take(mut s)
+        provide { refused.Disk("/2024-10-04.md", .Not) } {
+            l.work(mut k)
+            l.hear(mut s)
+            for _ in 0..5 { s.pause(); l.take(mut s) }
+            assert l.saves() == 0
+            s.keep()
+            l.take(mut s)
+            assert l.saves() == 1
+            l.all(mut s, mut k)
+            // Newer words are worth a try, for the list of refused ones has to know them.
+            s.add("?")
+            s.pause()
+            l.take(mut s)
+            assert l.saves() == 1
+            l.all(mut s, mut k)
+        }
+        assert files.waiting_in(s.folder, "Today") == .Some(["Today/2024-10-04.md"])
+        s.keep()
+        l.all(mut s, mut k)
+        assert read_day(s.folder, s.day)? == "now!?" && files.waiting_in(s.folder, "Today") == .Some([])
+    }
+}
+
+test "a reading from before a change is not taken in, and one from after it is (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k, l) = (started(dir.path(), [("2024-10-04.md", "now")])?, Keeper {}, Queue {})
+        s.refresh()
+        l.take(mut s)
+        l.work(mut k)
+        s.add("!")
+        s.keep()
+        l.take(mut s)
+        l.work(mut k)
+        // The answer to the save comes first, so the day is as its file when the old reading comes.
+        let old = l.told.remove(0) ?? { assert false; return }
+        l.hear(mut s)
+        assert !s.is_unsaved(s.day)
+        tell(mut s, move old)
+        assert s.page.page.text == "now!"
+        l.all(mut s, mut k)
+        assert s.page.page.text == "now!" && !s.asked
+        std.sys.Fs.remove(file_of(s.folder, s.day))?
+        s.refresh()
+        l.all(mut s, mut k)
+        assert s.page.page.text == "" && !s.is_unsaved(s.day)
+    }
+}
+
+test "whoever wants to go to a day before the days are read gets there when they are (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let old = std.time.civil_from_days(TODAY - 3)
+        let s = place_in(dir.path())
+        std.sys.Fs.make_dir_all("${dir.path()}/Today")?
+        std.sys.Fs.write(file_of(s.folder, old), std.bytes.of_str("one\ntwo\nthree"))?
+        s.begin()
+        tell(mut s, .Open { day: std.time.add_days(old, 1) })
+        tell(mut s, .Open { day: old, aim: .Line("two") })
+        assert s.work() && s.day != old && s.jobs.len() == 1
+        settle(mut s)
+        assert s.day == old && s.page.page.caret == 7 && !s.notice().any()
+    }
+}
+
+test "a click on a card waits for the disk, and is asked for once more when another program wrote in its line (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let old = std.time.civil_from_days(TODAY - 3)
+        let (s, k, l) = (started(dir.path(), [("2024-10-01.md", "- [ ] Ship\n- [ ] Stamps")])?, Keeper {}, Queue {})
+        let ship = BoxChange { edits: [markdown.box_edit(0, "- [ ] Ship", "- [x] Ship") ?? { assert false; return }] }
+        let stamps = BoxChange { edits: [markdown.box_edit(1, "- [ ] Stamps", "- [x] Stamps") ?? { assert false; return }] }
+        assert s.linked(old, [ship.clone()]) == [Answer.Waiting]
+        l.take(mut s)
+        // Asked again and again: it is one click, and a second one goes behind it.
+        assert s.linked(old, [ship.clone()]) == [Answer.Waiting] && s.linked(old, [ship.clone(), stamps.clone()]) == [Answer.Waiting, Answer.Waiting]
+        l.take(mut s)
+        assert l.saves() == 1 && boxes_of(s) == "2024-10-01: - [x] Ship | - [x] Stamps"
+        // A box that somebody takes back by hand meanwhile stays like that.
+        click_on(mut s, old, 0)
+        l.take(mut s)
+        l.work(mut k)
+        l.hear(mut s)
+        assert s.linked(old, [ship.clone(), stamps.clone()]) == [Answer.Saved, Answer.Waiting]
+        // The rest meets another program in the line of the second one.
+        std.sys.Fs.write(file_of(s.folder, old), std.bytes.of_str("- [x] Ship\n- [ ] Stamps, ten"))?
+        l.take(mut s)
+        while l.given.len() + l.told.len() > 0 { l.work(mut k); l.hear(mut s) }
+        assert boxes_of(s) == "2024-10-01: - [x] Ship | - [ ] Stamps, ten" && s.said.note.contains("Check the box")
+        assert s.linked(old, [stamps.clone()]) == [Answer.Changed] && s.linking.len() == 0
+    }
+}
+priv fn click_on(mut s: State, day: std.time.Date, line: u64) { tell(mut s, .Other { day, m: .Page { top: 0.0, stroke: .Tick { line } } }) }
+
+test "a click on a card that the disk refuses is done when a look could save it (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for no in [refused.No.Not, refused.No.Done, refused.No.Unseen] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let old = std.time.civil_from_days(TODAY - 3)
+            let (s, k) = (started(dir.path(), [("2024-10-01.md", "- [ ] Ship")])?, Keeper {})
+            let ship = BoxChange { edits: [markdown.box_edit(0, "- [ ] Ship", "- [x] Ship") ?? { assert false; return }] }
+            assert s.linked(old, [ship.clone()]) == [Answer.Waiting]
+            provide { refused.Disk("/2024-10-01.md", no) } { serve(mut s, mut k) }
+            // Another click in the same line: what the disk did without saying so is no other program.
+            if s.is_unsaved(old) { assert s.linked(old, [ship.clone()]) == [Answer.Waiting] }
+            tell(mut s, .Turned { day: old, row: 0, line: "- [x] Ship", to: "- [ ] Ship at noon" })
+            keep_by(mut s, mut k)
+            std.test.assert_eq_str("${no}", read_day(s.folder, old)?, "- [ ] Ship at noon")
+            assert s.linked(old, [ship.clone()]) == [Answer.Saved] && s.said.note == "" && s.unsaved == ""
+        }
+    }
+}
+
+test "Tasks hears of a box when it is sent, and believes no day with words that wait since the last start (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k, l) = (started(dir.path(), [("2024-10-04.md", "- [ ] Ship")])?, Keeper {}, Queue {})
+        let day = s.day
+        assert s.saved_boxes(day) is .Some(all) && all.len() == 1
+        s.add(" now")
+        s.pause()
+        l.take(mut s)
+        tell(mut s, .Turned { day, row: 0, line: "- [ ] Ship now", to: "- [x] Ship now" })
+        // It is not sent as long as the words before it are on their way, and nobody may tick a task for it.
+        assert s.saving_boxes(false).len() == 0 && s.saving_boxes(true).len() == 1
+        l.take(mut s)
+        l.work(mut k)
+        l.hear(mut s)
+        let plan = s.saving_boxes(false)
+        assert plan.len() == 1 && plan[0].was[0].text == "- [ ] Ship now" && plan[0].next[0].text == "- [x] Ship now"
+        l.all(mut s, mut k)
+        assert s.saved_boxes(day) is .Some(now) && now[0].text == "- [x] Ship now"
+        let stuck = files.Stuck {}
+        stuck.hold(s.folder, files.Unsaved { path: below(day), known: "", text: "words" }, "no")
+        s.refresh()
+        l.all(mut s, mut k)
+        assert s.saved_boxes(day) is .None && s.saved_boxes(std.time.add_days(day, -1)) is .Some(_)
+        std.sys.Fs.write("${s.folder}/unsaved-Today.json", std.bytes.of_str("broken"))?
+        s.refresh()
+        l.all(mut s, mut k)
+        assert s.saved_boxes(std.time.add_days(day, -1)) is .None
+    }
+}
+
+/// 3,000 orders of everything that can come between a hand and the disk, on two days. Each word is on its own day at the end, each box is as it was clicked last, and every word of the other
+/// program is there. No page is put beside another and no click gives way, for the two never write in the same line.
+test "no order of typing, clicking, going to another day, saving, refusing and hearing loses anything (#938)" {
+    provide { std.sys.SystemEnv, std.sim.SimDisk, std.sys.SimFs } {
+        let days = [std.time.civil_from_days(TODAY), std.time.civil_from_days(TODAY - 3)]
+        let (refusals, moves) = (0u64, 0u64)
+        for run in 1u64..3_001u64 {
+            let seed = run
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            let text = "top\n- [ ] box\nend"
+            let (s, k, l) = (started("/w", [("${name_of(d)}.md", text.clone()) for d in days])?, Keeper {}, Queue {})
+            let (typed, theirs): (Vec<(u64, str)>, Vec<(u64, str)>) = ([], [])
+            let ticks: Vec<bool> = [false, false]
+            let said = ""
+            for step in 0..16u64 {
+                let which = next(mut seed, 2)
+                match next(mut seed, 9) {
+                    0 | 1 => { let word = " I${step}."; s.add(word); typed.push((if s.day == days[0] { 0 } else { 1 }, word)) }
+                    2 => {
+                        let at = std.text.find(s.text_on(days[which]) ?? "", "- [") ?? { assert false; return }
+                        if days[which] == s.day { tell(mut s, .Page { at: Place { day: s.day, top: 0.0 }, m: .Page { top: 0.0, stroke: .Tick { line: at } } }); s.pause() } else { click_on(mut s, days[which], at) }
+                        ticks[which] = !ticks[which]
+                    }
+                    3 => { if s.day != days[which] { moves += 1 }; let _ = s.open(days[which]) }
+                    4 => s.pause()
+                    5 => { s.keep(); s.refresh() }
+                    6 => l.hear(mut s)
+                    7 => {
+                        // The other program writes at the end of the first line, where nobody types here.
+                        let word = " they${step}."
+                        let now = std.sys.Fs.read_text(file_of("/w", days[which]))?
+                        let line = std.text.find(now, "\n") ?? { assert false; return }
+                        std.sys.Fs.write(file_of("/w", days[which]), std.bytes.of_str("${now[0..line]}${word}${now[line..now.len]}"))?
+                        theirs.push((which, word))
+                    }
+                    _ => {
+                        let end = "/${name_of(days[which])}.md"
+                        match next(mut seed, 5) {
+                            0 => provide { refused.Disk(end, .Not) } { l.work(mut k) }
+                            1 => provide { refused.Disk(end, .Done) } { l.work(mut k) }
+                            2 => provide { refused.Disk(end, .Unseen) } { l.work(mut k) }
+                            _ => l.work(mut k)
+                        }
+                        if k.stuck.owes() { refusals += 1 }
+                    }
+                }
+                l.take(mut s)
+                said.push(s.said.note)
+            }
+            l.all(mut s, mut k)
+            // The next look.
+            s.keep()
+            s.refresh()
+            l.all(mut s, mut k)
+            said.push(s.said.note)
+            for e in std.sys.Fs.list("/w/Today")? { std.test.assert_msg(!is_beside(e.name), "run ${run}: ${e.name} lies beside its page") }
+            std.test.assert_msg(!said.contains("Check the box"), "run ${run}: a click gave way")
+            for ix in 0..2u64 {
+                let now = std.sys.Fs.read_text(file_of("/w", days[ix]))?
+                std.test.assert_msg(s.text_on(days[ix]) == .Some(now.clone()) && !s.is_unsaved(days[ix]), "run ${run}: '${now}' is not what stands there")
+                for (at, word) in typed { std.test.assert_msg(now.contains(word) == (at == ix), "run ${run}: ${word} of day ${at}, day ${ix} has '${now}'") }
+                for (at, word) in theirs { std.test.assert_msg(now.contains(word) == (at == ix), "run ${run}: ${word} of day ${at}, day ${ix} has '${now}'") }
+                std.test.assert_msg(now.contains(if ticks[ix] { "- [x] box" } else { "- [ ] box" }), "run ${run}: the box of day ${ix} in '${now}'")
+            }
+            std.test.assert_msg(s.unsaved == "" && s.out.len() == 0, "run ${run}: ${s.unsaved}")
+        }
+        std.test.assert_msg(refusals > 500 && moves > 500, "${refusals} refusals, ${moves} moves")
+    }
+}
