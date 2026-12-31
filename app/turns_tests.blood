@@ -9,35 +9,54 @@ priv fn about_several() -> Job { .Repo { to: .Page, job: .People { request: 1, p
 priv fn last_word() -> Job { .History { job: .Every { folder: "", deleted: false, now: 0 }, door: .None, chat: "" } }
 
 /// The folders of these questions.
-priv fn folders_in(jobs: Vec<Job>) -> str { std.text.join([j.subject().project.clone() for j in jobs], " ") }
+priv fn folders_in(jobs: Vec<(u64, Job)>) -> str { std.text.join([j.1.subject().project.clone() for j in jobs], " ") }
 
 test "a project that hangs keeps only its own questions waiting (#751)" {
     let s = Standing { limits: Limits { each: 1, most: 4 }, waiting: [about("shop"), about("shop"), about("ui"), about("shop"), about("docs")] }
-    std.test.assert_eq_str("at once", folders_in(s.due()), "shop ui docs")
-    s.over(about("ui").subject())
-    assert s.due().len() == 0 && s.waiting.len() == 2
-    s.over(about("shop").subject())
-    std.test.assert_eq_str("one after the other", folders_in(s.due()), "shop")
+    std.test.assert_eq_str("at once", folders_in(s.due(0)), "shop ui docs")
+    s.over(2)
+    assert s.due(0).len() == 0 && s.waiting.len() == 2
+    s.over(1)
+    std.test.assert_eq_str("one after the other", folders_in(s.due(0)), "shop")
     assert s.waiting.len() == 1
 }
 
 test "of a project two quick questions run at once, so a click waits behind no long story" {
     let s = Standing { limits: Limits { each: 2, most: 4 }, waiting: [about("shop"), about("shop"), about("shop")] }
-    std.test.assert_eq_str("two", folders_in(s.due()), "shop shop")
+    std.test.assert_eq_str("two", folders_in(s.due(0)), "shop shop")
 }
 
 test "a Linux in which all hang holds up neither Windows nor another Linux" {
     let s = Standing { limits: Limits { each: 1, most: 2 }, waiting: [about("//wsl.localhost/One/${ix}") for ix in 0..4] }
-    assert s.due().len() == 2
+    assert s.due(0).len() == 2
     for path in ["C:/shop", "//wsl.localhost/Two/shop", "C:/ui", "C:/docs"] { s.waiting.push(about(path)) }
-    std.test.assert_eq_str("elsewhere", folders_in(s.due()), "C:/shop //wsl.localhost/Two/shop C:/ui")
+    std.test.assert_eq_str("elsewhere", folders_in(s.due(0)), "C:/shop //wsl.localhost/Two/shop C:/ui")
     assert s.waiting.len() == 3
 }
 
 test "a question about several projects takes no room from one about a single one" {
     let s = Standing { limits: Limits { each: 1, most: 2 }, waiting: [about_several(), about_several(), about_several(), about("shop"), about("ui")] }
-    let begun = s.due()
+    let begun = s.due(0)
     assert begun.len() == 4 && s.waiting.len() == 1 && s.waiting[0].subject().place == SEVERAL
+}
+
+test "two projects that hang give their places back, and no project gets more than its own (#940)" {
+    let s = Standing { limits: Limits { each: 2, most: 4 }, waiting: [about(x) for x in ["shop", "shop", "ui", "ui", "docs", "shop"]] }
+    std.test.assert_eq_str("all of them", folders_in(s.due(0)), "shop shop ui ui")
+    assert s.due(SLOW - 1).len() == 0 && s.wait(SLOW - 1) == .Some(1)
+    std.test.assert_eq_str("given back", folders_in(s.due(SLOW)), "docs")
+    // The third one of `shop` waits for its project, and no time changes that.
+    assert s.waiting.len() == 1 && s.wait(3 * SLOW) is .None
+    s.over(1)
+    std.test.assert_eq_str("its turn", folders_in(s.due(3 * SLOW)), "shop")
+    assert s.wait(3 * SLOW) is .None
+}
+
+test "when a whole drive hangs, only so many wait for it" {
+    let s = Standing { limits: Limits { each: 1, most: 4 }, waiting: [about("shop${ix}") for ix in 0..40] }
+    let begun = 0u64
+    for round in 0..9 { begun += s.due(round * SLOW).len() }
+    assert begun == 16 && s.waiting.len() == 24
 }
 
 /// Folders in which every look waits until their gate is open. `held` hears of each that waits at the second one.
@@ -107,6 +126,45 @@ test "a project that does not answer holds up no other one, and at the end nothi
         assert waiting == 4
         std.test.assert_eq_str("the window is closed", owed, "words words")
         assert rest.len == 4 * 5 + 3 && !rest.contains("never")
+    }
+}
+
+test "with two projects that hang, a third one gets its answer (#940)" {
+    provide { std.sys.Host, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let words = std.sync.Channel.new<Word>(0)
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let gate = std.sync.Channel.new<bool>(0)
+        let last = std.sync.Channel.new<bool>(0)
+        let held = std.sync.Channel.new<bool>(0)
+        let (first, rest) = ("", "")
+        let waiting = 0u64
+        provide { Silent(gate, last, held) } {
+            scope {
+                let all = fork { keep_turns(words, Limits { each: 2, most: 4 }, around, tell) }
+                for name in ["later1", "later1", "later2", "later2"] { let _ = words.try_send(.Given(about("${folder}/${name}"))) }
+                for _ in 0..4 { if held.recv_timeout(20_000_000_000) is .Ok(_) { waiting += 1 } }
+                let _ = words.try_send(.Given(about("${folder}/shop3")))
+                first = told_now(told, 1)
+                std.sync.Channel.close(last)
+                rest = told_now(told, 4)
+                std.sync.Channel.close(words)
+                std.tasks.Task.join_ok(move all)
+            }
+        }
+        std.sync.Channel.release(move gate)
+        std.sync.Channel.release(move last)
+        std.sync.Channel.release(move held)
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.sync.Channel.release(move words)
+        assert waiting == 4
+        std.test.assert_eq_str("while both hang", first, "shop3")
+        assert rest.len == 4 * 5 + 3
     }
 }
 
