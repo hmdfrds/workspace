@@ -461,7 +461,7 @@ Kept: for each project the last commit of every branch, by its name, on the last
 
 ## 11. What is not known
 
-- The rules know Spring, Jakarta, Angular and common folders of migrations. For another language the count says the same true sentence: the rules found nothing.
+- The rules know Spring, Jakarta, Angular and common folders of migrations. Code in another language is named: "No rule reads .py files. In the rest the rules found nothing." (`pkg/repo/unruled.blood`, #916). It stands in the opened change, in `ws changes` and `ws branches`, and in what the AI and a colleague get. Before, such a change looked like one that was read and found calm. In a project of such a language it stands behind every change; that is so [choice: true before quiet].
 - A lock on an endpoint that comes anew, without an old one going, is not told: the words of `Rule` such as `@PreAuthorize` count when they go (`Counts.Gone`, `pkg/repo/must.blood`). It can answer the UI with a 403.
 - Seven titles, 800 points, 28 points, one day in five and five minutes are choices.
 - When the person has changed `lead.md`, the new part is missing there (`pkg/opencode/setup.blood`), and the program has to say so once, as for the lines of Today.
