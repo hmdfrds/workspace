@@ -49,6 +49,8 @@ Five rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, th
 
 **The end.** The window closes at once. The program stays until the line is empty (`app/crew.blood`). It gives up only when nothing was finished for 75 seconds: a slow disk that works is not cut off. Then it does what still waited for the words, and only then writes what was seen and the history.
 
+**Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -61,7 +63,13 @@ Five rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, th
 | The disk side of an area travels with each job and comes back | Works, but then everything has to ask whether it is at home. The line gives the same order for nothing |
 | One wait for everything, until all is saved | Going to another day would wait, and what is typed meanwhile lands on the old one |
 
-The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. It found four gaps, and three are closed here: the time limit at the end, the message that did not wait, and the two other writers of wiki files (boards, old passwords). The fourth comes with Today: one number for the whole line, where the wiki and the boards now have one each.
+The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. Three things are still to come:
+
+- **The window stays until the words are saved.** Now it goes at once, and the program writes on without it. VS Code keeps its window, says after 1.2 seconds what it waits for, and has a button to close all the same. That is better: a person sees it, and Windows ends a program without a window sooner.
+- **The end of the Windows session.** Windows is told that all is done before it is, as before this change.
+- **One number for the whole line**, where the wiki and the boards now have one each. It comes with Today.
+
+In one thing this differs from the council: when the disk refuses a page, a message to the AI goes all the same. The council would put it back into its field. Then a page that another program holds for an hour would keep the AI away for an hour. Firda decides.
 
 Others do it like this too: VS Code runs one save of a file at a time and keeps it marked as changed when somebody typed meanwhile (`textFileEditorModel.ts`, 1.151.1), and Zed takes a snapshot, writes it in the background and compares versions (`did_save`).
 
