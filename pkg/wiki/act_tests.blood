@@ -1,0 +1,94 @@
+/// An AI deletes a page and brings it back (#905).
+namespace wiki
+
+/// The disk says no to moving this file. `done`: it did so all the same, and nobody can read what was moved.
+priv layer Stays(ends: str, done: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if from.ends_with(ends) { if done { std.sys.Fs.rename(from, to)? }; fail std.sys.io(std.sys.IoKind.Denied, from) }
+        std.sys.Fs.rename(from, to)?
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { if done && path.contains("/Deleted/") { fail std.sys.io(std.sys.IoKind.Denied, path) }; std.sys.Fs.read(path)? }
+    ..
+}
+
+/// Nobody can list the folder of the wiki.
+priv layer NoList: std.sys.Fs needs { std.sys.Fs } {
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.Denied, path) }
+    ..
+}
+
+priv fn there(s: State, path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists("${s.folder}/Wiki/${path}")? }
+
+test "a page goes and comes back to its place, the open one stays, and the history says an AI did it (#905)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = four(dir.path())?
+        // Made a moment ago, so the worker has not read it. And a page that links to b.
+        put_file(s.folder, "e.md", "# e\nSee [b](b.md).\n")?
+        s.show("d.md")
+        s.take_page("e.md", .Some("# e\nSee [b](b.md).\n"))
+        s.keep_all()
+        s.acts = []
+        let gone = s.act(.Delete, "Wiki/b.md")
+        assert gone == .Done { text: "Done. Wiki/b.md is deleted. To bring it back: ws wiki undo ADDRESS\nThese pages still link to it: Wiki/e.md" }
+        assert !there(s, "b.md")? && there(s, "Deleted/b.md")? && s.open == "d.md" && !order_in(s)?.contains("b.md")
+        assert s.acts.len() == 3 && s.acts.all(|a| a.ai) && s.said.note == "An AI deleted “b”."
+        assert s.act(.Delete, "Wiki/b.md") is .Already { .. } && s.acts.len() == 3
+        // Only the last one, and nothing over a page that is there.
+        assert s.act(.Undo, "Wiki/c.md") is .Already { .. } && s.act(.Undo, "Wiki/x.md") is .No { .. }
+        assert s.act(.Undo, "Wiki/b.md") == .Done { text: "Done. Wiki/b.md is back." }
+        assert there(s, "b.md")? && !there(s, "Deleted/b.md")? && s.open == "d.md" && order_in(s)?.starts_with(LIST) && s.acts.all(|a| a.ai)
+        s.read()
+        assert shape(s.order) == "a b(c) d e"
+        // The page on the screen goes, and the next one comes. The button brings it back as if a person had deleted it.
+        assert s.act(.Delete, "Wiki/d.md") is .Done { .. } && s.open == "e.md"
+        s.asked_for(.Return)
+        assert s.open == "d.md" && there(s, "d.md")?
+        assert s.act(.Delete, "Wiki/d.md") is .Done { .. }
+        put_file(s.folder, "d.md", "# Another\n")?
+        assert s.act(.Undo, "Wiki/d.md") is .No { .. } && std.sys.Fs.read_text("${s.folder}/Wiki/d.md")? == "# Another\n" && there(s, "Deleted/d.md")?
+        // Not read by the worker yet.
+        put_file(s.folder, "new/f.md", "# f\n")?
+        assert s.act(.Delete, "Wiki/new/f.md") is .Done { .. } && there(s, "Deleted/new/f.md")?
+    }
+}
+
+test "what somebody writes is not deleted, and no address is taken for another one (#905)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = four(dir.path())?
+        s.show("b.md")
+        s.page.keys = true
+        assert s.act(.Delete, "Wiki/b.md") is .No { .. } && there(s, "b.md")?
+        s.page.keys = false
+        s.type("Brown ")
+        assert s.act(.Delete, "Wiki/b.md") is .No { .. } && there(s, "b.md")? && s.page.page.text.contains("Brown")
+        s.keep_all()
+        s.acts = []
+        for odd in ["", "b.md", "Wiki", "Wiki/", "Wiki/SUMMARY.md", "Wiki/Deleted/b.md", "Wiki/B.md", "Wiki/x.md", "Wiki/../Tasks/b.md", "Tasks/b.md", "Wiki/b.board", "Wiki/.hidden/b.md"] {
+            for what in [Do.Delete, .Undo] { std.test.assert_msg(s.act(what, odd) is .No { .. }, "${what} ${odd}") }
+        }
+        assert s.acts.len() == 0 && shape(s.order) == "a b(c) d" && s.said.trouble == ""
+    }
+}
+
+test "the answer says what is so when the disk refuses, and the person hears nothing that they did not do (#905)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = four(dir.path())?
+        provide { NoList } { assert s.act(.Delete, "Wiki/b.md") is .Unavailable { .. } }
+        provide { Stays("/Wiki/b.md", false) } { assert s.act(.Delete, "Wiki/b.md") is .No { why } && why.starts_with("This page could not be deleted") }
+        assert there(s, "b.md")? && shape(s.order) == "a b(c) d" && s.said.trouble == "" && s.acts.len() == 0
+        // The page went, and its line waits.
+        provide { OrderIsHeld(false) } { assert s.act(.Delete, "Wiki/b.md") is .Done { text } && text.contains("SUMMARY.md could not be written yet") }
+        assert !there(s, "b.md")? && order_in(s)? == LIST && shape(s.order) == "a c d"
+        provide { Stays("/Deleted/b.md", false) } { assert s.act(.Undo, "Wiki/b.md") is .No { why } && why.starts_with("This page could not come back") }
+        assert s.act(.Undo, "Wiki/b.md") == .Done { text: "Done. Wiki/b.md is back." }
+        assert order_in(s)? == LIST && shape(s.order) == "a b(c) d"
+        provide { Stays("/Wiki/b.md", true) } { assert s.act(.Delete, "Wiki/b.md") is .Unknown { .. } }
+        assert !there(s, "b.md")? && s.said.trouble == ""
+    }
+}
