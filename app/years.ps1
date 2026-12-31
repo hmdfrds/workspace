@@ -1,8 +1,8 @@
 # What the built program does while nobody touches it, in a workspace after three years (#921): 5,000 pages, 1,100 days, 2,000 tasks and 7,500 lines for the AI.
 # No small folder shows it: there each look at the files, every 20 seconds, once took the window 140 ms and read 4 MB. Red when a look takes more than the limits.
-# None of them is a time, for the disk alone can take seconds. Where they come from stands in docs/design/architecture.md, "After three years".
+# None of them is a time, for the disk alone can take seconds. They are for GitHub's machine, whose .NET gives another yardstick than Windows PowerShell. Where they come from stands in docs/design/architecture.md, "After three years".
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Settle = 10, [int]$Looks = 2,
-    [double]$MostWork = 12, [int]$MostReads = 100, [double]$MostRead = 1)
+    [double]$MostWork = 26, [int]$MostReads = 100, [double]$MostRead = 1)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
 

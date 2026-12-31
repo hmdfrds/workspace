@@ -280,10 +280,12 @@ Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
 **On every pull request**, `app/years.ps1` opens the built program on a made-up workspace with 5,000 pages, 1,100 days, 2,000 tasks and 7,500 lines for the AI, and touches nothing (#921). What it does then for each look at the files, every 20 seconds:
 
-| | Limit | Before #936 | Since |
-|---|---|---|---|
-| work of the window, in yardsticks | 12 | **24.3** | WORK |
-| read from the disk | 1 MB | **3.4 MB**, all of it the file of the lines | READ |
+| | Limit | Before #936 | Since #936 | Since #954 |
+|---|---|---|---|---|
+| work of the window, in yardsticks | 26 | **30.8 to 39.6** | 11.3 to 21.8 | 11.3 to 20.3 |
+| read from the disk | 1 MB | **3.4 MB**, the file of the lines | **3.4 MB** | less than 0.1 MB |
+
+Measured 48 times on eight of GitHub's machines with three kinds of processors on 31 December 2026, each program twice on each.
 
 - **Times are shown and have no limit.** The disk alone can take seconds on a busy computer (#938).
 - **Not in it:** the history, which looks once a minute, and typing. The history has a test of its own, with a disk that refuses each page that did not change (`pkg/history/pages_tests.blood`).
