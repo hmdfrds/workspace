@@ -10,7 +10,7 @@ pkg/
   changes/      what happened in all projects                |
   map/          all projects from above                      |
   chat/         the one conversation with the AI             |
-  secrets/      all passwords and keys, by name              |
+  secrets/      all passwords and keys, and their details    |
   settings/     the projects, the theme, settings.json       |
   sent/         the lines the AI was given, in the menu      |
   aside/        the small window beside a sentence           |
