@@ -8,6 +8,12 @@ $ErrorActionPreference = 'Stop'
 
 $temp = [IO.Path]::GetTempPath()
 
+# A file that was written just now is read twice (`Stamp.settled`), and after three years hardly one was.
+function Write-Old([string]$Path, [string]$Text) {
+    [IO.File]::WriteAllText($Path, $Text)
+    [IO.File]::SetLastWriteTimeUtc($Path, [datetime]::UtcNow.AddHours(-1))
+}
+
 function New-Years {
     $folder = Join-Path $temp "years-$PID"
     $null = New-Item -ItemType Directory "$folder/Today", "$folder/Tasks"
@@ -15,20 +21,18 @@ function New-Years {
     for ($n = 0; $n -lt 5000; $n++) {
         $part = "$folder/Wiki/a$([Math]::Floor($n / 100))"
         if ($n % 100 -eq 0) { $null = New-Item -ItemType Directory $part }
-        [IO.File]::WriteAllText("$part/p$n.md", "# Page $n`n`n$page")
+        Write-Old "$part/p$n.md" "# Page $n`n`n$page"
     }
     $today = (Get-Date).Date
     $page = New-Page 12
-    for ($n = 0; $n -lt 1100; $n++) { [IO.File]::WriteAllText("$folder/Today/$($today.AddDays(-$n).ToString('yyyy-MM-dd')).md", "$page- [x] done $n`n") }
+    for ($n = 0; $n -lt 1100; $n++) { Write-Old "$folder/Today/$($today.AddDays(-$n).ToString('yyyy-MM-dd')).md" "$page- [x] done $n`n" }
     for ($n = 0; $n -lt 2000; $n++) {
-        [IO.File]::WriteAllText("$folder/Tasks/$([datetime]::new(2024, 1, 1).AddHours($n).ToString('yyyyMMdd-HHmmss')).md", "# Task $n`n`nwhat has to be done`n")
+        Write-Old "$folder/Tasks/$([datetime]::new(2024, 1, 1).AddHours($n).ToString('yyyyMMdd-HHmmss')).md" "# Task $n`n`nwhat has to be done`n"
     }
     # Each line has a commit that is on the main line: they are what the window goes through.
     $line = '{"number":NUMBER,"day":"DAY","words":"- [ ] do the thing NUMBER in the shop, and look at the parcel","word":"Landed","id":"msg_NUMBER","made":[{"number":NUMBER,"helper":"ses_x","path":"C:/work/shop","name":"shop","sha":"SHA","title":"Thing NUMBER","who":"Ana","at":1700000000,"day":"DAY","hour":9,"minute":5,"merge":false,"far":"Main","lines":["main"],"was":"","stuck":"","proved":null,"answer":"msg_aNUMBER","must":null,"store_id":""}]}'
     $lines = for ($n = 7500; $n -gt 0; $n--) { $line.Replace('NUMBER', "$n").Replace('DAY', $today.AddDays(-[Math]::Floor($n / 10)).ToString('yyyy-MM-dd')).Replace('SHA', ($n * 7919).ToString('x40')) }
-    [IO.File]::WriteAllText("$folder/conversations.json", '{"next":7501,"here":{"source":{"chat":"ses_1","linux":""},"seen":"","lines":[' + ($lines -join ',') + '],"pending":[]},"parked":[],"torn":[]}')
-    # A file that was written just now is read twice (`Stamp.settled`), and this one was not.
-    (Get-Item "$folder/conversations.json").LastWriteTime = (Get-Date).AddHours(-1)
+    Write-Old "$folder/conversations.json" ('{"next":7501,"here":{"source":{"chat":"ses_1","linux":""},"seen":"","lines":[' + ($lines -join ',') + '],"pending":[]},"parked":[],"torn":[]}')
     @{ window = Get-Place } | ConvertTo-Json | Set-Content "$folder/settings.json"
     $folder
 }
