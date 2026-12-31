@@ -38,5 +38,4 @@ function Get-ProgramWindow([System.Diagnostics.Process]$Process, [string]$At) {
 # Inside of GitHub's small screen, or Windows would make it smaller.
 function Get-Place { [pscustomobject]@{ left = 40; top = 30; right = 940; bottom = 690; maximised = $false } }
 
-# The program's day begins at half past six.
-function Get-Day { (Get-Date).AddMinutes(-390).ToString('yyyy-MM-dd') }
+function Get-Day { (Get-Date).ToString('yyyy-MM-dd') }

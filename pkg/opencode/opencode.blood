@@ -3,7 +3,7 @@
 /// (`packages/desktop/crates/opencode-kit/src/local_service.rs`). Using that server makes the chat here and in the
 /// terminal the same one. Windows and each Linux in it have an opencode of their own, and `talk.Host` says which one is meant (issue #348). Without
 /// a choice it is the one where the projects are: it is the one of the terminal, and reads them fast (issue #13). All its chat routes are marked experimental, so everything that knows them is in this file
-/// and in read.blood.
+/// and in read.blood, history.blood and sessions.blood.
 ///
 ///     Down ──connected──▶ Ready ──connection lost──▶ Down (tries again after 5 seconds)
 ///
@@ -37,8 +37,8 @@ priv fn request(door: talk.Door, method: http.Method, path: str, body: str) -> h
 }
 
 /// Asks the server. Its answer is the text of a JSON document. Large tool results make a page of messages large.
-priv fn ask(door: talk.Door, method: http.Method, path: str, body: str) -> str needs { http.Client } fails { NoAnswer } {
-    let r = try { http.Client.execute(request(door, method, path, body)?.with_max_response_bytes(200_000_000))? } catch {
+priv fn ask(door: talk.Door, method: http.Method, path: str, body: str, timeout: http.ClientTimeout = http.ClientTimeout {}) -> str needs { http.Client } fails { NoAnswer } {
+    let r = try { http.Client.execute(request(door, method, path, body)?.with_timeout(timeout).with_max_response_bytes(200_000_000))? } catch {
         NoAnswer { why, .. } => fail NoAnswer { why }
         e => fail NoAnswer { why: "opencode does not answer (${e.describe()})", uncertain: true }
     }
@@ -170,7 +170,7 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
     let place = std.json.encode(door.folder)
     // Answers with the chat that is there already, if there is one.
     let made = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
-    let since = try { let doc = std.json.Doc.parse(made)?; match doc.root().get("data") { .Some(n) => number_in(n, "time", "created") ?? 0, .None => 0 } } catch { std.json.Bad { .. } => 0 }
+    let since = try { let doc = std.json.Doc.parse(made)?; match doc.root().get("data") { .Some(n) => moment(n, "created") ?? 0, .None => 0 } } catch { std.json.Bad { .. } => 0 }
     let events = try { http.HttpStream.open(request(door, .Get, "/api/event", "")?.with_timeout(http.ClientTimeout { total_ms: 0, idle_ms: SILENCE }), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch {
         NoAnswer { why, .. } => fail NoAnswer { why }
         e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
@@ -307,57 +307,28 @@ priv fn reply(door: talk.Door, session: str, question: str, yes: bool) needs { h
     let _ = ask(door, .Post, "/api/session/${session}/permission/${question}/reply", "{\"decision\":\"${if yes { "once" } else { "reject" }}\"}")?
 }
 
-/// More helpers of one message, and more pages of a chat, are not looked at. The newest come first.
-priv const HELPERS: u64 = 100
-priv const PAGES: u64 = 20
-
 /// The tests that the AI and its helpers ran since a message (tested.blood). Read when they are done, not from the events: a helper can
 /// have worked while the connection was gone.
-priv fn tests_since(door: talk.Door, chat: str, from: str) -> Vec<repo.Tested> needs { http.Client } fails { NoAnswer } {
-    let begin = try { let doc = std.json.Doc.parse(ask(door, .Get, "/api/session/${chat}/message/${from}", "")?)?; match doc.root().get("data") { .Some(n) => number_in(n, "time", "created") ?? 0, .None => 0 } } catch {
-        NoAnswer { why, .. } => fail NoAnswer { why }
-        std.json.Bad { .. } => 0
-    }
-    if begin == 0 { fail NoAnswer { why: "opencode does not know this message" } }
+priv fn tests_since(door: talk.Door, chat: str, from: str) -> Vec<repo.Tested> needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+    let read = history(door)
+    let begin = read.start(chat, from)?
     let all: Vec<repo.Tested> = []
-    for (_, runs) in runs_since(door, chat, begin)? { for t in runs.whole() { if t.at >= begin { all.push(t.clone()) } } }
+    for (_, runs) in read.runs_since(chat, begin, false, from)?.all()? { for t in runs.whole() { if t.at >= begin { all.push(t.clone()) } } }
     all.sort_by(|a, b| b.at.cmp(a.at))
     let last: Vec<repo.Tested> = []
     for t in all { if !last.any(|x| x.command == t.command) { last.push(t.clone()) } }
     last
 }
 
-/// What ran since a time in a conversation, and in those of its helpers, each with its id.
-priv fn runs_since(door: talk.Door, chat: str, begin: i64, edits: bool = false) -> Vec<(str, Runs)> needs { http.Client } fails { NoAnswer } {
-    let all: Vec<(str, Runs)> = []
-    let chats: Vec<str> = [chat.clone()]
-    let next = 0u64
-    while next < chats.len() && next < HELPERS {
-        let id = chats[next].clone()
-        next += 1
-        // A helper can have helpers of its own.
-        for h in read_all(ask(door, .Get, "/api/session?parentID=${id}&limit=${HELPERS}", "")?, read_alive) { if h.1 >= begin { chats.push(h.0.clone()) } }
-        let runs = Runs { at: 0 }
-        let mark = ""
-        for _ in 0..PAGES {
-            let text = ask(door, .Get, "/api/session/${id}/message${if mark == "" { "?limit=${PAGE_OF_TALK}&order=desc" } else { "?limit=${PAGE_OF_TALK}&cursor=${mark}" }}", "")?
-            let page = if edits { read_all(text, read_edits) } else { read_all(text, read_runs) }
-            for one in page { runs.add(one) }
-            mark = try { let doc = std.json.Doc.parse(text)?; word_in(doc.root(), "cursor", "next") } catch { std.json.Bad { .. } => "" }
-            if mark == "" || page.len() == 0 || page[page.len() - 1].at < begin { break }
-        }
-        all.push((id, move runs))
-    }
-    all
-}
-
 /// The commands behind a commit, and the completed edits of the helpers and their children.
+/// It needs all of it: the answer is kept as the last word on a line (`sent.State.commands`), and an unknown one is asked again.
 /// Without a commit only the edits are needed. Both paths of an edit must name the very same file.
-priv fn steps_in(door: talk.Door, spans: Vec<talk.Span>) -> Vec<repo.Run> needs { http.Client } fails { NoAnswer } {
+priv fn steps_in(door: talk.Door, spans: Vec<talk.Span>) -> Vec<repo.Run> needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+    let read = history(door)
     let there: Vec<(str, str, Vec<repo.Run>)> = []
     for span in spans {
         // A conversation that somebody deleted must not hide what the others did.
-        let ran = try { runs_since(door, span.helper, span.from, true)? } catch { NoAnswer { gone: true, .. } => continue, _ => ? }
+        let ran = try { read.runs_since(span.helper, span.from, true)?.all()? } catch { NoAnswer { gone: true, .. } => continue, _ => ? }
         for (id, runs) in ran {
             let some = [r.clone() for r in runs.steps() if r.from >= span.from && (span.to == 0 || r.from < span.to)]
             if some.len() > 0 { there.push((span.helper.clone(), id.clone(), some)) }
@@ -367,7 +338,7 @@ priv fn steps_in(door: talk.Door, spans: Vec<talk.Span>) -> Vec<repo.Run> needs 
     let committed = there.any(|x| x.2.any(|r| r.commits))
     for (helper, id, some) in there {
         if !committed && !some.any(|r| r.edit is .Some(_)) { continue }
-        let home = if some.any(|r| r.folder == "") { folder_in(ask(door, .Get, "/api/session/${id}", "")?) } else { "" }
+        let home = if some.any(|r| r.folder == "") { read.folder(id)? } else { "" }
         for r in some {
             let file = from_home(home, r.path)
             let edit: Option<repo.Replacement> = if r.edit is .Some(h) && home != "" && file == from_home(home, h.asked) {
@@ -381,9 +352,10 @@ priv fn steps_in(door: talk.Door, spans: Vec<talk.Span>) -> Vec<repo.Run> needs 
 }
 
 /// Whether these helpers took in what others pushed, and did nothing else to the projects. One that pulls on the way to work of its own was not asked for a pull.
-priv fn only_pulled(door: talk.Door, spans: Vec<talk.Span>) -> bool needs { http.Client } fails { NoAnswer } {
+priv fn only_pulled(door: talk.Door, spans: Vec<talk.Span>) -> bool needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+    let read = history(door)
     let pulled = false
-    for span in spans { for (_, runs) in runs_since(door, span.helper, span.from)? { for r in runs.steps() {
+    for span in spans { for (_, runs) in read.runs_since(span.helper, span.from)?.all()? { for r in runs.steps() {
         if r.from < span.from { continue }
         if r.path != "" || makes_own(r.text) { return false }
         if pulls(r.text) { pulled = true }
@@ -412,7 +384,7 @@ fn prompt_of(id: str, text: str, files: Vec<talk.Picture>, linux: str, original:
 }
 
 /// Does what the person asked for, and says when it did not work.
-priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client } {
+priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock } {
     if what is .Account(a) { tell(.Account(try { do_account(door, chat, a)? } catch { NoAnswer { why, .. } => talk.AccountTold.Failed { why, look: a is .Look, service: a.service() } })); return }
     // Nobody asked for this one by hand. Without an answer the card says nothing about tests.
     if what is .Tests { read, from } { try { let all = tests_since(door, chat, from)?; tell(.Tests { read, all }) } catch { NoAnswer { .. } => {} }; return }

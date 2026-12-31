@@ -25,8 +25,6 @@ While the next version loads, the last difference stays visible. The restore but
 
 **Why one list, and not a button in five places:** the map and the order of the wiki have no place for a button, and often nobody knows which file the AI wrote. JetBrains shows a folder in the same view as a file ([Local History](https://www.jetbrains.com/help/idea/local-history.html)).
 
-"Today" is the day by the clock, and not the day of the program, which begins at 6:30.
-
 ## The solution
 
 A git store in the folder `History` of the workspace folder, without any folder of files: the words go in as bytes (`git fast-import`) and come out as bytes (`git cat-file`). So it can write nowhere but into this store, and nothing of the person's git (line ends, hooks, signature, attributes) can touch them. A worker does it.
