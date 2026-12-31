@@ -18,6 +18,7 @@ pkg/
   vcs/          asks the installed git about projects       \
   publish/      sends a new branch with permission for one project |
   calls/        who asks which server for what, from the code |
+  listen/       whether something moved in a project, from Windows |
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `vcs`
   backup/       copies the whole workspace once a day        |
@@ -111,8 +112,8 @@ Every area has the same outside, so that whoever knows one knows all of them:
 | `Msg` | everything that can happen to it. Messages from outside stand first and say so |
 | `draw(mut v, state, room)` | what it looks like, in the room it is given |
 | `State.on(mut s, msg, mut cmds) -> Option<Out>` | how it answers. `Out` is what only the program can do: open a link, use the clipboard, ask the AI |
-| `State.jobs` and `do_job(job)` | all work on the disk and everything slow, done by a worker behind the window; the answer comes back as a `Msg`. Who writes files has a keeper that lives with the worker ([saving.md](design/saving.md)); the wiki has one |
-| `State.wants` and `State.work()` | the old way, where the window waits for the disk. It goes with #938 |
+| `State.jobs` and `do_job(job)` | all work on the disk and everything slow, done by a worker behind the window; the answer comes back as a `Msg`. Who writes files has a keeper that lives with the worker ([saving.md](design/saving.md)) |
+| `State.wants` and `State.work()` | what was clicked, made into jobs once in every turn, after the passwords are out of the words. It has no right to the disk |
 
 So drawing and answering never touch the disk, the network or the clipboard, and an area is tested without any of them.
 This is `ui.App` of Blood's own toolkit (`pkg/ui/step.blood`, 0.0.21) with one thing added: `Out`. An area has its own
@@ -130,8 +131,8 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    `app/outs.blood` what it wants from the others, and an answer to every
    question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, for no `match` on a
    page has a `_`; a test holds that, and names a page that `PAGES` lacks. `Place.written` says whether somebody writes a text on it, and what is about a text
-   asks only that. Nobody names these: if the area works on the disk, a line in `State.work`, `look` and `keep_all` of
-   `app/work.blood`; if it writes pages, one in `State.gather_acts`, and its folder in `files.PAGES`; if it has slow work, one in `State.hand_out` and a `Job`.
+   asks only that. Nobody names these: if the area works on the disk, a line in `State.work`, `look`, `keep_all` and `end_writing` of
+   `app/work.blood` and in the lists of `app/kept.blood` and `app/leaving.blood`; if it writes pages, one in `State.gather_acts`, and its folder in `files.PAGES`; if it has slow work, one in `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.

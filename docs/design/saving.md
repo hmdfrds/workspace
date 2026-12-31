@@ -1,6 +1,6 @@
 # Saving without waiting
 
-Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built for the wiki, Today and Tasks; the last table says what is still to come.
+Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built in every place; the last table names them.
 
 ## What was wrong
 
@@ -86,6 +86,7 @@ stateDiagram-v2
 - **Somebody signs out or switches the computer off.** Windows asks each window first. Workspace says no, with the reason "Saving your pages", and closes as after the cross; Windows then goes on by itself (`pkg/desktop/session.blood`). When it takes about a second or longer, Windows shows the reason with "Sign out anyway" and "Cancel". Before, the window said yes and was ended at once: in a real sign-out 3 of 20 letters were lost on a quick disk and all 20 on a slow one, and now none (workspace-evidence, `docs/design/trials/938-session-end`). To say yes and to hold the next answer until all is saved, as Chromium does (`BrowserProcessImpl::EndSession`), was tried too: the thread of the window stands still meanwhile, and ours is the one that gives the last words away. Whoever ends the session by force still loses what was typed since the last save.
 - It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
 - Words that the disk refused hold nobody up when they stand in the list: the next start saves them. When the disk refused the list too, as a full one does, the window says that they are not saved, stays, and tries again every two seconds.
+- What was confirmed in the same moment as the cross is done too: a note for Today, the reason of a task, a new name for a tag, an old version that goes back. A turn of the window and its end call the same two functions for it (`State.take_in` and `State.change_files` in `app/work.blood`). With a list of its own the end forgot the note: Enter and the cross in one picture lost it, 3 times of 3. A note that its day cannot take, for a password stands in it, holds the window and says why.
 - After "Close anyway" the workers go on with what they were given. An old version that still waited to go back does not go back; it stays in the history.
 
 **Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
@@ -237,5 +238,6 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Passwords that are typed between bars | built |
 | Tasks: typing, clicks, new ones, what an AI changes, also reading them | built |
 | Reading the boards in sight | built |
+| The lines that the AI was given (`conversations.json`), and which of them stand open on Today (`open-today.json`) | built |
 
-When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
+So the loop of the window (`run` in `app/main.blood`) has no right to the disk, and nothing that it calls has it. Whoever reads or writes a file there gets no program: the compiler refuses it ("this call needs `std.sys.Fs`, which the enclosing definition does not hold").
