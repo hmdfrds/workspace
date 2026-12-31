@@ -1,24 +1,24 @@
-# What the scripts that measure the built program share: its window, the place they give it, and the page it opens with (quiet.ps1, quick.ps1, letters.ps1).
+# What the scripts that measure the built program share: its window, the place they give it, and the page it opens with, and how much a thread has worked
+# (quiet.ps1, quick.ps1, letters.ps1, years.ps1).
 # The input indicator can be a visible window of this process too (#692).
 # Exactly one visible, unminimised window must have a maximise button.
 Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
 private delegate bool Visit(IntPtr window, IntPtr data);
 [DllImport("user32.dll")] private static extern bool EnumWindows(Visit visit, IntPtr data);
 [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-[DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
 [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
 [DllImport("user32.dll")] private static extern int GetWindowLongW(IntPtr window, int index);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint code, IntPtr w, IntPtr l);
 
 public static IntPtr Find(uint process) {
-    const int GWL_STYLE = -16, WS_MAXIMIZEBOX = 0x10000;
+    // Its own bit and not IsWindowVisible, which says no to every window on a desktop that nobody sees.
+    const int GWL_STYLE = -16, WS_SHOWN = 0x10010000;   // WS_VISIBLE, WS_MAXIMIZEBOX
     IntPtr found = IntPtr.Zero;
     bool one = EnumWindows(delegate(IntPtr window, IntPtr data) {
         uint pid;
         GetWindowThreadProcessId(window, out pid);
-        if (pid != process || !IsWindowVisible(window) || IsIconic(window) ||
-            (GetWindowLongW(window, GWL_STYLE) & WS_MAXIMIZEBOX) == 0) return true;
+        if (pid != process || IsIconic(window) || (GetWindowLongW(window, GWL_STYLE) & WS_SHOWN) != WS_SHOWN) return true;
         if (found != IntPtr.Zero) return false;
         found = window;
         return true;
@@ -67,3 +67,49 @@ function Enter-Page([IntPtr]$Window) {
     Send-Message $Window 0x201 1 $at    # WM_LBUTTONDOWN
     Send-Message $Window 0x202 0 $at    # WM_LBUTTONUP
 }
+
+# What a thread has worked, exactly: the times of Windows go in steps of 15.6 ms. And a fixed piece of work, the yardstick: GitHub gives six kinds of processors, on which
+# the same program needs up to twice as long (#837). It does what laying out a page does, it walks through 10,000 lines and their words and keeps something of each.
+Add-Type -Namespace Workspace -Name Work -UsingNamespace System.Collections.Generic, System.Linq -MemberDefinition @'
+[DllImport("kernel32.dll")] private static extern IntPtr OpenThread(uint access, bool inherit, uint id);
+[DllImport("kernel32.dll")] private static extern bool QueryThreadCycleTime(IntPtr thread, out ulong cycles);
+[DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
+
+public static IntPtr Open(uint id) {
+    const uint THREAD_QUERY_INFORMATION = 0x40;
+    return OpenThread(THREAD_QUERY_INFORMATION, false, id);
+}
+
+public static double Of(IntPtr thread) {
+    ulong cycles;
+    if (!QueryThreadCycleTime(thread, out cycles)) throw new Exception("Windows does not say what the thread has worked");
+    return cycles;
+}
+
+private static int Walk(string text) {
+    int all = 0;
+    var seen = new Dictionary<string, int>();
+    foreach (string line in text.Split('\n')) {
+        foreach (string word in line.Split(' ')) { int n; seen.TryGetValue(word, out n); seen[word] = n + 1; all += word.Length; }
+        all += new List<char>(line).Count;
+    }
+    return all;
+}
+
+public static double Yardstick(string text) {
+    // Until .NET has made its quickest code of it.
+    for (int n = 0; n < 30; n++) Walk(text);
+    var all = new List<double>();
+    for (int n = 0; n < 60; n++) { double from = Of(GetCurrentThread()); Walk(text); all.Add(Of(GetCurrentThread()) - from); }
+    return all.OrderBy(x => x).ElementAt(30);
+}
+'@
+
+# The first thread of the program is that of its window.
+function Open-WindowThread([System.Diagnostics.Process]$Process) {
+    $Process.Refresh()
+    [Workspace.Work]::Open(($Process.Threads | Sort-Object StartTime | Select-Object -First 1).Id)
+}
+
+$words = 'plain words about the shop and how it is paid', 'a line with **bold** words and `code` in it', 'see [the page](../Wiki/a.md) for the #shop', '- [ ] a box that is still open'
+function New-Page([int]$Lines) { ((0..($Lines - 1) | ForEach-Object { $words[$_ % 4] }) -join "`n") + "`n" }

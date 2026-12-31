@@ -276,6 +276,18 @@ Measured 108 times on 23 machines on 30 December 2026: all 16 measurements of 0.
 
 Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
+## After three years
+
+**On every pull request**, `app/years.ps1` opens the built program on a made-up workspace with 5,000 pages, 1,100 days, 2,000 tasks and 7,500 lines for the AI, and touches nothing (#921). What it does then for each look at the files, every 20 seconds:
+
+| | Limit | Before #936 | Since |
+|---|---|---|---|
+| work of the window, in yardsticks | 12 | **24.3** | WORK |
+| read from the disk | 1 MB | **3.4 MB**, all of it the file of the lines | READ |
+
+- **Times are shown and have no limit.** The disk alone can take seconds on a busy computer (#938).
+- **Not in it:** the history, which looks once a minute, and typing. The history has a test of its own, with a disk that refuses each page that did not change (`pkg/history/pages_tests.blood`).
+
 ## When words are saved
 
 ```mermaid

@@ -5,46 +5,6 @@ param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
 
-# What a thread has worked, exactly: the times of Windows go in steps of 15.6 ms. And a fixed piece of work, the yardstick: GitHub gives six kinds of processors, on which
-# the same program needs up to twice as long (#837). It does what laying out a page does, it walks through 10,000 lines and their words and keeps something of each.
-Add-Type -Namespace Workspace -Name Work -UsingNamespace System.Collections.Generic, System.Linq -MemberDefinition @'
-[DllImport("kernel32.dll")] private static extern IntPtr OpenThread(uint access, bool inherit, uint id);
-[DllImport("kernel32.dll")] private static extern bool QueryThreadCycleTime(IntPtr thread, out ulong cycles);
-[DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
-
-public static IntPtr Open(uint id) {
-    const uint THREAD_QUERY_INFORMATION = 0x40;
-    return OpenThread(THREAD_QUERY_INFORMATION, false, id);
-}
-
-public static double Of(IntPtr thread) {
-    ulong cycles;
-    if (!QueryThreadCycleTime(thread, out cycles)) throw new Exception("Windows does not say what the thread has worked");
-    return cycles;
-}
-
-private static int Walk(string text) {
-    int all = 0;
-    var seen = new Dictionary<string, int>();
-    foreach (string line in text.Split('\n')) {
-        foreach (string word in line.Split(' ')) { int n; seen.TryGetValue(word, out n); seen[word] = n + 1; all += word.Length; }
-        all += new List<char>(line).Count;
-    }
-    return all;
-}
-
-public static double Yardstick(string text) {
-    // Until .NET has made its quickest code of it.
-    for (int n = 0; n < 30; n++) Walk(text);
-    var all = new List<double>();
-    for (int n = 0; n < 60; n++) { double from = Of(GetCurrentThread()); Walk(text); all.Add(Of(GetCurrentThread()) - from); }
-    return all.OrderBy(x => x).ElementAt(30);
-}
-'@
-
-$words = 'plain words about the shop and how it is paid', 'a line with **bold** words and `code` in it', 'see [the page](../Wiki/a.md) for the #shop', '- [ ] a box that is still open'
-function New-Page([int]$Lines) { ((0..($Lines - 1) | ForEach-Object { $words[$_ % 4] }) -join "`n") + "`n" }
-
 # A folder whose day has so many lines, with so many tasks.
 function New-Folder([int]$Lines, [int]$Tasks) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) "quick-$PID-$Lines-$Tasks"
@@ -80,9 +40,7 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
         $written = $watch.Elapsed.TotalSeconds
         $letter = 0.0
         if ($Typing) {
-            # The first thread of the program is that of its window.
-            $process.Refresh()
-            $thread = [Workspace.Work]::Open(($process.Threads | Sort-Object StartTime | Select-Object -First 1).Id)
+            $thread = Open-WindowThread $process
             Start-Sleep 8
             $all = for ($n = 0; $n -lt $Letters; $n++) {
                 $from = [Workspace.Work]::Of($thread)
