@@ -13,7 +13,15 @@ $day = "$folder/Today/$(Get-Day).md"; $task = "$folder/Tasks/20260601-120000.md"
 [IO.File]::WriteAllText($day, "Packing list`nsecond`n")
 [IO.File]::WriteAllText($task, "# Order two trays`n")
 [IO.File]::WriteAllText($wiki, "# Packing`n")
-@{ window = Get-Place } | ConvertTo-Json | Set-Content "$folder/settings.json"
+# A project for the map, beside the folder of the program.
+$code = "$folder-code"
+$null = New-Item -ItemType Directory "$code/shop/src"
+[IO.File]::WriteAllText("$code/shop/src/orders.js", "export const VAT = 0.2`n")
+git -C "$code/shop" init -q -b main
+git -C "$code/shop" add -A
+git -C "$code/shop" -c user.name=Ana -c user.email=ana@example.org commit -qm 'The tax'
+if ($LASTEXITCODE -ne 0) { throw 'No project was made' }
+@{ window = Get-Place; projects = @($code) } | ConvertTo-Json | Set-Content "$folder/settings.json"
 $env:WORKSPACE_FOLDER = $folder
 $ws = Join-Path (Split-Path $Program) 'ws.exe'
 $script:wrong = 0
@@ -77,6 +85,14 @@ try {
     Compare-Page 'the wiki' $wiki '# Packing/か日本' 
     Send-Chord 0x11, 0x10 0x4E; Send-Keys 'ka!'; Send-Keys 'nihon_'; Start-Sleep 1; Save-Screen 'note'; Send-Keys '!'; Start-Sleep 1; Save-Screen 'note-chosen'; Send-Keys '!'
     "the day with the note: $(Get-File $day)"
+
+    # A note of the map: "n" takes the tool, a click says where.
+    Send-Click 100 248; Start-Sleep 6; Save-Screen 'map'; Send-Keys 'n'; Send-Click 426 400; Start-Sleep 1; Send-Keys 'ka!'; Send-Keys 'nihon_'; Start-Sleep 1; Save-Screen 'map-choosing'; Send-Keys '!'; Send-Keys '!'; Start-Sleep 1; Save-Screen 'map-chosen'
+    $notes = "$folder/Map/Notes.md"
+    if (-not (Test-Path $notes)) { $script:wrong++; 'WRONG the map: no note was written' } else {
+        $got = Get-File $notes
+        if ($got -match ': か日本$') { "ok    the map: $got" } else { $script:wrong++; "WRONG the map: $got" }
+    }
     Send-Click 100 124
 
     # opencode: the chat, and its own screen.
@@ -91,4 +107,4 @@ try {
     "ended: $($process.HasExited)"
     Compare-Page 'the cross' $day "$($was)そら"
     "wrong: $script:wrong"
-} finally { if (-not $process.HasExited) { Stop-Program $process }; Get-Process opencode -ErrorAction SilentlyContinue | Stop-Process; Remove-Trial $folder }
+} finally { if (-not $process.HasExited) { Stop-Program $process }; Get-Process opencode -ErrorAction SilentlyContinue | Stop-Process; Remove-Trial $folder; Remove-Trial $code }
