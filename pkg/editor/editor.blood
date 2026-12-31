@@ -15,6 +15,8 @@ pub enum Stroke {
     /// Ctrl+A.
     All
     Write { text: str }
+    /// The word that an input method has now and that is not finished (word.blood). "": it has none any more.
+    Compose { text: str, caret: u64, at: ui.Rect }
     /// From the clipboard, or from another part of the program.
     Lay { text: str }
     Enter
@@ -127,6 +129,9 @@ pub struct State {
     before: Option<Before> = Option<Before>.None
     /// The words in the bar of the search. None: there is no bar (find.blood).
     find: Option<str> = Option<str>.None
+    /// What an input method has not finished, and where it stands in the text of `State.composed` (word.blood).
+    word: Option<Word> = Option<Word>.None
+    marked: Option<(u64, u64)> = Option<(u64, u64)>.None
 }
 
 pub const WIDE: f32 = 640.0
@@ -154,11 +159,13 @@ pub fn State.of(dir: str, move text: str) -> State { State { page: markdown.Page
 
 /// `cmds`: those of the place around, for the keys go from the page to the bar of the search and back.
 pub fn State.on<M>(mut s: State, move msg: Msg, mut cmds: ui.Cmds<M>) -> Option<Out> {
+    match msg { .Page { .. } | .Bar { .. } | .Keys(_) => {}, _ => s.finish_word() }
     match move msg {
         .Page { top, wide, stroke } => {
             s.before = .None
             s.wide = wide
             s.seek = .None
+            if stroke is .Copy || stroke is .Cut { s.finish_word() }
             // Cutting takes the words away, so they are kept first.
             let out: Option<Out> = match stroke { .Copy => .Some(.Copy { text: s.page.taken() }), .Cut => .Some(.Copy { text: s.page.taken() }), .Paste => .Some(.Paste), _ => .None }
             s.stroke(stroke, top)
@@ -220,6 +227,8 @@ pub fn State.write(mut s: State, move text: str) {
 }
 
 fn State.stroke(mut s: State, stroke: Stroke, top: f32) {
+    // What is written now is the word that was chosen, and takes the place of the other one.
+    match stroke { .Compose { .. } | .Scroll | .Drop => {}, .Write { .. } => s.word = .None, _ => s.finish_word() }
     s.top = top
     s.rested = false
     s.follow = match stroke { .Scroll | .Drop | .Tick { line: _ } | .Hold { .. } | .Pick { .. } => false, .Pull { out, .. } => out, _ => true }
@@ -233,6 +242,7 @@ fn State.stroke(mut s: State, stroke: Stroke, top: f32) {
         .Drop => s.held = .None
         .Pick { caret, anchor } => s.page.put(caret, anchor)
         .All => s.page.all()
+        .Compose { text, caret, at } => s.word = if text == "" { .None } else { .Some(Word { text: text.clone(), caret, at }) }
         .Write { text } => if s.field || !s.page.typed_box(text) { s.page.write(text) }
         .Lay { text } => s.page.paste(text)
         .Enter => s.page.enter()
@@ -278,8 +288,8 @@ pub fn State.raise(mut s: State, at: u64) { s.top = FAR; s.wide = Width {}; s.go
 pub fn State.holds(s: State) -> bool { s.held is .Some(_) || s.hand.holds() }
 pub fn State.let_go(mut s: State) { s.held = .None; s.hand.let_go() }
 
-/// The page is left. A day that was typed last has no space behind it yet, and must not be forgotten.
-pub fn State.rest(mut s: State) { s.settle(s.page.first()); s.rested = true }
+/// The page is left. A day that was typed last has no space behind it yet, and must not be forgotten. The same goes for a word that is not finished.
+pub fn State.rest(mut s: State) { s.finish_word(); s.settle(s.page.first()); s.rested = true }
 
 /// Somebody is typing a password at this moment, and it is not to be written on the disk like this: the page is saved when it is closed or left.
 pub fn State.halfway(s: State) -> bool { !s.rested && s.page.half_typed() }
@@ -299,12 +309,16 @@ pub struct Laid { sheet: Sheet, top: f32, tall: f32 }
 
 /// The same page, laid before (`State.laid`): for a place that draws something beside it that depends on where one is.
 pub fn draw_laid<M>(mut v: ui.View<M>, key: str, s: State, l: Laid, wrap: |move Msg| -> M, hint: str = "Write here", boxes: Option<Boxes> = .None, album: Album = Album {}) needs { look.Theme } {
-    v.scope(key, |move m: Msg| -> M { wrap(move m) }) { mut v => sheet(mut v, s, l, Around { open: true, hint: hint.clone(), boxes: boxes.clone() }, album) }
+    v.scope(key, |move m: Msg| -> M { wrap(move m) }) { mut v =>
+        let around = Around { open: true, hint: hint.clone(), boxes: boxes.clone() }
+        if s.composed() is .Some(c) { sheet(mut v, s, c, l, move around, album) } else { sheet(mut v, s, s, l, move around, album) }
+    }
 }
 
 /// The place in the text where one is: the caret while one writes, and what stands near the top while one reads. At the end of the page it is the last one,
 /// for what stands there never comes to the top.
 pub fn State.place(w: State, l: Laid) -> u64 {
+    if w.composed() is .Some(c) { return w.below_word(c.place(l)) }
     let most = l.sheet.high + w.over_end(l.tall) - l.tall
     if !w.reads || most <= 0.0 { return w.page.caret }
     if l.top >= most { w.page.text.len } else { l.sheet.rows[l.sheet.row_at(l.top + READS)].from }
@@ -312,6 +326,7 @@ pub fn State.place(w: State, l: Laid) -> u64 {
 
 /// Breaks the page into rows. Prepare pointer positions near the caret, one boundary row on an adjacent day, none on an old page.
 pub fn State.lay<M>(w: State, mut v: ui.View<M>, wide: Width, album: Album, max_rows: u64 = 9, reading: look.Reading = look.Reading {}, visible: Option<u64> = Option<u64>.None, said: Option<std.Map<str, str>> = Option<std.Map<str, str>>.None) -> Sheet {
+    if w.composed() is .Some(c) { return c.lay(mut v, wide, album, max_rows, reading, visible, said) }
     let first = if w.keys { w.page.first() } else { 1u64 }
     let last = if w.keys { w.page.last() } else { 0u64 }
     let s = Sheet.of(mut v, w.page.text, wide.text, false, first, last, album, w.dir, TALL, reading, said, markdown.Fence {}, wide.most)
@@ -326,14 +341,17 @@ pub fn State.lay<M>(w: State, mut v: ui.View<M>, wide: Width, album: Album, max_
 
 /// What a key or the mouse means on a page that was drawn by `show`. `top`: how far it begins above the window, which is `tall`.
 pub fn State.hears(w: State, s: Sheet, top: f32, tall: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Composing { text, caret } { return w.composes(s, top, e.rect, text, caret) }
+    if w.composed() is .Some(c) { return c.hears(s, top, tall, move e) }
     match answer(w, s, s.row_of(w.page.caret), top, tall, s.wide, move e) { .Send(.Page { top, stroke, .. }) => .Send(.Page { top, wide: s.width(), stroke }), other => other }
 }
 
 /// The place in the text that is nearest to this point of the page.
-pub fn State.spot(w: State, s: Sheet, x: f32, y: f32) -> u64 { spot(w.page, s, x, y) }
+pub fn State.spot(w: State, s: Sheet, x: f32, y: f32) -> u64 { spot(w.seen_page(), s, x, y) }
 
 /// How far right the caret wants to stand when it goes up or down.
 pub fn State.goal_x(w: State, s: Sheet) -> f32 {
+    if w.composed() is .Some(c) { return c.goal_x(s) }
     let at = s.row_of(w.page.caret)
     if w.goal >= 0.0 { w.goal } else { s.rows[at].inset + s.x_of(w.page.text, at, w.page.caret) }
 }
@@ -341,6 +359,7 @@ pub fn State.goal_x(w: State, s: Sheet) -> f32 {
 /// Lays the page out as it is drawn: with the caret in sight, within the ends of the page. `room` is all that it may take; the row of the search
 /// goes off here and nowhere else, so that `Laid.tall` is the height of the lines.
 pub fn State.laid<M>(w: State, mut v: ui.View<M>, room: f32, wide: Width, album: Album) -> Laid needs { look.Theme } {
+    if w.composed() is .Some(c) { return c.laid(mut v, room, wide, album) }
     let tall = std.num.max(room - w.over(), 24.0)
     let reflow = w.previous_reading() is .Some(_) || w.turned(wide)
     let sheet = w.lay(mut v, wide, album, if reflow { 0 } else { 9 }, look.reading())
@@ -353,7 +372,8 @@ pub fn State.laid<M>(w: State, mut v: ui.View<M>, room: f32, wide: Width, album:
     Laid { sheet, top, tall }
 }
 
-priv fn sheet(mut v: ui.View<Msg>, w: State, l: Laid, move around: Around, album: Album) needs { look.Theme } {
+/// `w`: the page as it is seen (`State.composed`). What is done on it is for `page`.
+priv fn sheet(mut v: ui.View<Msg>, page: State, w: State, l: Laid, move around: Around, album: Album) needs { look.Theme } {
     let at = l.sheet.row_of(w.page.caret)
     let first = l.sheet.row_at(l.top)
     let end = l.sheet.row_at(l.top + l.tall) + 1
@@ -367,7 +387,7 @@ priv fn sheet(mut v: ui.View<Msg>, w: State, l: Laid, move around: Around, album
         }
         look.edge(mut v, bar, w.hand, .Fill)
     }
-    v.on_input() { move e => if bar.turn(w.hand, e, w.held is .Some(_)) is .Some((hand, to)) { .Send(.Bar { hand, to, wide: l.sheet.width() }) } else { w.hears(l.sheet, l.top, l.tall, move e) } }
+    v.on_input() { move e => if bar.turn(w.hand, e, w.held is .Some(_)) is .Some((hand, to)) { .Send(.Bar { hand, to, wide: l.sheet.width() }) } else { page.hears(l.sheet, l.top, l.tall, move e) } }
     look.writes(mut v)
 }
 
