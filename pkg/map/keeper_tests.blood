@@ -1,0 +1,180 @@
+/// The notes on their way to the disk and back (#938). A folder with the name of a file stands for a disk that says no.
+namespace map
+
+/// One turn of the program and its worker. True when there was something to do.
+fn turn(mut s: State, mut k: Keeper) -> bool needs { std.sys.Fs } {
+    let _ = s.work()
+    let some = s.keeps.len() > 0
+    for job in move std.mem.replace(mut s.keeps, []) { s.land(k.keep(move job)) }
+    some
+}
+
+/// Somebody comes back to the window.
+priv fn look(mut s: State, mut k: Keeper) needs { std.sys.Fs } { s.refresh(); let _ = turn(mut s, mut k) }
+
+test "what somebody else writes at the same time stays" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/Map/Notes.md"
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        look(mut s, mut k)
+        s.edit(Edit { line: "- shop: mine" })
+        assert turn(mut s, mut k) && files.held(path)? == .Some("# Notes on the map\n\n- shop: mine\n") && !turn(mut s, mut k)
+        std.sys.Fs.write(path, std.bytes.of_str("- shop/src: of the AI (AI)\r\n- shop: mine\r\n"))?
+        s.edit(Edit { was: "- shop: mine", line: "- shop: mine, changed" })
+        assert turn(mut s, mut k) && files.held(path)? == .Some("- shop/src: of the AI (AI)\n- shop: mine, changed\n")
+        assert s.notes.len() == 2 && !s.saved.any() && s.sent.len() == 0
+        std.sys.Fs.write(path, std.bytes.of_str("- shop: new\n- shop: old\n"))?
+        look(mut s, mut k)
+        assert s.notes.len() == 2 && s.notes[0].text == "new"
+        // What goes is kept beside it.
+        for was in ["- shop: new", "- shop: old"] { s.edit(Edit { was: was.clone() }); assert turn(mut s, mut k) }
+        assert s.notes.len() == 0 && files.held("${dir.path()}/Map/Deleted/Notes.md")? == .Some("- shop: new\n- shop: old\n")
+        assert std.sys.Fs.list("${dir.path()}/Map")?.len() == 2
+    }
+}
+
+test "what is written while older notes are on their way stays on the map, whatever comes back first" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/Map/Notes.md"
+        std.sys.Fs.make_dir_all("${dir.path()}/Map")?
+        std.sys.Fs.write(path, std.bytes.of_str("- shop: of the AI (AI)\n"))?
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        // The page was not even read when the first one is written.
+        s.refresh()
+        s.edit(Edit { line: "- shop: one" })
+        let _ = s.work()
+        s.edit(Edit { line: "- shop: two" })
+        let _ = s.work()
+        s.edit(Edit { was: "- shop: two", line: "- shop: three" })
+        assert s.keeps.len() == 3 && [x.owed for x in s.keeps] == [false, true, true]
+        // On the disk, so a worker that is slow holds nobody up.
+        let seen: Vec<str> = []
+        for job in move std.mem.replace(mut s.keeps, []) { s.land(k.keep(move job)); seen.push(std.text.join([n.text.clone() for n in s.notes], " ")) }
+        for x in seen { std.test.assert_eq_str("on the map", x, "of the AI one three") }
+        assert files.held(path)? == .Some("- shop: of the AI (AI)\n- shop: one\n- shop: two\n") && s.sent.len() == 0
+        assert turn(mut s, mut k) && files.held(path)? == .Some("- shop: of the AI (AI)\n- shop: one\n- shop: three\n")
+    }
+}
+
+test "a look that finds nothing new changes nothing on the screen, and one that does says so once" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        s.edit(Edit { line: "- shop: one" })
+        assert turn(mut s, mut k)
+        // Its words were on the screen already. The history has to hear of it.
+        assert s.acts.len() == 1 && s.work() && !s.work()
+        s.refresh()
+        s.refresh()
+        assert s.keeps.len() == 1 && !s.keeps[0].owed
+        let same = k.keep(s.keeps.remove(0)?)
+        assert s.is_unseen(same)
+        s.land(move same)
+        assert !s.work()
+        std.sys.Fs.write("${dir.path()}/Map/Notes.md", std.bytes.of_str("- shop: another\n"))?
+        s.refresh()
+        let news = k.keep(s.keeps.remove(0)?)
+        assert !s.is_unseen(news)
+        s.land(move news)
+        assert s.work() && !s.work() && s.notes.len() == 1 && s.notes[0].text == "another"
+        // What is shown over the page only shows.
+        let guest = s.to_show()
+        guest.refresh()
+        guest.edit(Edit { line: "- shop: not kept" })
+        assert !guest.work() && guest.keeps.len() == 0 && guest.notes.len() == 2
+    }
+}
+
+test "words that could not be saved stay on the map, are tried again, and wait for the next start" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (folder, path) = (dir.path().clone(), "${dir.path()}/Map/Notes.md")
+        // A file stands where the folder has to be.
+        std.sys.Fs.write("${folder}/Map", std.bytes.of_str(""))?
+        let (s, k) = (State { folder: folder.clone() }, Keeper {})
+        s.edit(Edit { line: "- shop: mine" })
+        assert turn(mut s, mut k) && s.saved.trouble.contains("could not be saved") && s.notes.len() == 1 && s.owing && !s.nowhere && !turn(mut s, mut k)
+        std.sys.Fs.remove("${folder}/Map")?
+        s.keep_all()
+        assert s.keeps[0].owed
+        let _ = turn(mut s, mut k)
+        assert s.saved.trouble == "" && !s.owing && files.held(path)? == .Some("# Notes on the map\n\n- shop: mine\n") && !std.sys.Fs.exists("${folder}/unsaved-Map.json")?
+        // The program ends while the disk refuses: the list has the words, and those of somebody else stay beside them.
+        provide { refused.Disk("Map/Notes.md", .Not) } { s.edit(Edit { line: "- shop: late" }); assert turn(mut s, mut k) && s.owing && !s.nowhere }
+        std.sys.Fs.write(path, std.bytes.of_str("# Notes on the map\n\n- shop/src: of the AI (AI)\n- shop: mine\n"))?
+        let acts: Vec<files.Act> = []
+        assert files.save_waiting(folder, mut acts).starts_with("Saved now") && acts.len() == 1
+        assert files.held(path)? == .Some("# Notes on the map\n\n- shop/src: of the AI (AI)\n- shop: mine\n- shop: late\n")
+        // Nor the list: then they are only on the screen, and the window has to stay.
+        provide { refused.Disk("Map/Notes.md", .Not) } { provide { refused.Disk("unsaved-Map.json", .Not) } { s.edit(Edit { line: "- shop: last" }); assert turn(mut s, mut k) && s.nowhere } }
+        s.keep_all()
+        assert turn(mut s, mut k) && !s.nowhere && !s.owing && files.held(path)? is .Some(text) && text.ends_with("- shop: late\n- shop: last\n")
+    }
+}
+
+test "a try that is made again does nothing twice, whether the disk refused the page or took it and said no (#850)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (path, bin) = ("${dir.path()}/Map/Notes.md", "${dir.path()}/Map/Deleted/Notes.md")
+        std.sys.Fs.make_dir_all("${dir.path()}/Map/Deleted")?
+        std.sys.Fs.write(path, std.bytes.of_str("- shop: one\n- shop: two\n"))?
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        look(mut s, mut k)
+        s.edit(Edit { was: "- shop: one" })
+        // The page can be read and not written, for three looks.
+        provide { refused.Disk("Map/Notes.md", .Not) } { for _ in 0..3 { look(mut s, mut k); assert s.saved.trouble != "" } }
+        provide { refused.Disk("Map/Notes.md", .Unseen) } {
+            // It takes the page now, and says no.
+            for _ in 0..3 { look(mut s, mut k) }
+            // Two edits of one note: done once more, the first would bring the note back.
+            s.edit(Edit { line: "- shop: three" })
+            s.edit(Edit { was: "- shop: three", line: "- shop: four" })
+            assert turn(mut s, mut k) && s.saved.trouble != ""
+        }
+        // Two more are made while the others wait, and now the deleted ones are held: the two are not lost, also after more than one look.
+        s.edit(Edit { line: "- shop: five" })
+        s.edit(Edit { was: "- shop: two" })
+        provide { refused.Disk("Deleted/Notes.md", .Not) } { for _ in 0..3 { look(mut s, mut k); assert s.saved.trouble != "" } }
+        look(mut s, mut k)
+        assert !s.saved.any() && k.edits.len() == 0
+        // The history hears of every step, also of those that the disk took and denied: else it would call them the work of another program.
+        let steps = [a.clone() for a in s.acts if a.path == path]
+        std.test.assert_eq_str("the steps", std.text.join([std.text.from_utf8_lossy((a.now ?? []).view_of()) for a in steps], "|"), "- shop: two\n|- shop: two\n- shop: four\n|- shop: four\n- shop: five\n")
+        for ix in 1..steps.len() { assert steps[ix].was == steps[ix - 1].now }
+        std.test.assert_eq_str("on the map", files.held(path)? ?? "", "- shop: four\n- shop: five\n")
+        std.test.assert_eq_str("deleted", files.held(bin)? ?? "", "- shop: one\n- shop: two\n")
+        // The same words can be written and deleted once more.
+        s.edit(Edit { line: "- shop: one" })
+        assert turn(mut s, mut k)
+        s.edit(Edit { was: "- shop: one" })
+        assert turn(mut s, mut k) && files.held(path)? == .Some("- shop: four\n- shop: five\n") && files.held(bin)? == .Some("- shop: one\n- shop: two\n")
+    }
+}
+
+test "a letter in another encoding does not take the notes from the map, and the file as it was is kept" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all("${dir.path()}/Map")?
+        let path = "${dir.path()}/Map/Notes.md"
+        // "grün" as Add-Content of Windows PowerShell writes it.
+        let bytes: Vec<u8> = []
+        for b in std.bytes.of_str("- shop: one\r\n- shop/src: gr") { bytes.push(b) }
+        bytes.push(252)
+        for b in std.bytes.of_str("n\r\n") { bytes.push(b) }
+        std.sys.Fs.write(path, bytes)?
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        look(mut s, mut k)
+        assert s.notes.len() == 2
+        s.edit(Edit { line: "- shop: mine" })
+        assert turn(mut s, mut k) && s.notes.len() == 3 && s.saved.note.contains("Notes (2).md")
+        assert std.sys.Fs.read("${dir.path()}/Map/Notes (2).md")? == bytes && files.held(path)? is .Some(text) && text.ends_with("- shop: mine\n")
+    }
+}
