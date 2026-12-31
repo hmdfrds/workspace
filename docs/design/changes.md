@@ -154,7 +154,7 @@ As it is built, drawn by the program on 2026-12-27. Above: no project yet, and a
 
 ### 3.1 Several long-lived branches (added 2026-12-25)
 
-Asked: how is it with many branches, for example `release/2026.11`, `release/2027.01` and `develop`? The design had no good answer. The program knows only develop, dev, main, master and trunk as main lines (`main_lines`, `pkg/git/story.blood`). A release branch would be one open branch, so all its commits would be one row, and a fix on three branches would stand there three times. This is the answer.
+Asked: how is it with many branches, for example `release/2026.11`, `release/2027.01` and `develop`? The design had no good answer. The program knows only the line that the server names, develop, dev, main, master and trunk as main lines ("The main line", section 4). A release branch would be one open branch, so all its commits would be one row, and a fix on three branches would stand there three times. This is the answer.
 
 ![The list with release branches](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/changes-branches.png?raw=true)
 
@@ -220,6 +220,23 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 - Nothing big is kept on the disk. For each project one commit is kept, from which its main line is compared: at first the one of a week ago. What a main line answers and asks is read again when a main line has moved or somebody has fetched.
 - Only the line that work arrives on first is compared (`develop` or `main`), not each release branch. A page on a release that calls what only that release lost is not found.
 - What was taken away in the menu is kept by the commit that did it, not by address and file. When another file calls the same lost address later, its row does not come back; the picture still shows it.
+
+**The main line** (#919, 31 December 2026, `pkg/git/main_line.blood`). One place decides it, for the pages, the picture, the calls, the chat and `ws projects`:
+
+1. **The server.** One is taken as it is. With several it is `origin`; but `upstream` when `origin` has no commit of its own beside it, for then `origin` is a fork that is only a copy. GitHub's own command line puts `upstream` first too ([context/remote.go](https://github.com/cli/cli/blob/v2.94.0/context/remote.go#L60)). A fork with commits of its own stays: a team can keep it as its project. Without both names it is the one where something came last.
+2. **The line that this server names**, or else `main`, `master`, `trunk`.
+3. **`develop` or `dev` stands before it while it lives**: its last commit is at most 30 days older than that of the line of the server. One that does not live is a branch like any other.
+4. **A branch of the other server** with the name of one of the project is called with its server, "origin/main".
+
+Measured on GitHub: 2,100 projects have 177 branches `develop` or `dev` that the server does not name. Where did the last 30 merged pull requests go?
+
+| Rule | wrong of 49 that work goes to | wrong of 107 that nobody uses |
+|---|---|---|
+| `develop` always first (until now) | 0 | 107 |
+| only what the server names | 49 | 0 |
+| at most 7, 30, 60, 90 days older | 6, 6, 6, 5 | 8, **12**, 19, 23 |
+
+The other 21 get both and are not counted. Not seen: a fork that is a copy when the project has another name than `upstream`; and after a fetch of the fork alone, the time of the last fetch counts for the project too, because git writes down only the address of the server. The numbers and scripts: [trials/919-main-line](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/919-main-line).
 
 **The last fetch.** The program never fetches (`README.md:72`). It only looks at what git wrote down [all own runs, git 2.54]:
 
