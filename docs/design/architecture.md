@@ -50,7 +50,12 @@ flowchart LR
 
 - **What the AI shows covers the page and does not touch it.** It is a second window with the same pages (`app/shown.blood`): it saves nothing, marks
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
-- **It never takes the keys.** If somebody is writing on the page, or Search, a quick note or a small window has the keys, Workspace offers the address. The person can open it in their own time.
+- **It comes by itself, and takes no letter from anybody** (#929). Nobody is asked first: whoever asked Lead has said yes already (30 December 2026). [The hands](../../app/hands.blood) decide when.
+  - While somebody writes on the page, holds the mouse, or has Search or a quick note open, what was found waits. It comes after one second without a letter. After twenty seconds the call ends and Lead gives the link in its answer.
+  - The first key that writes brings the own page back, and then the same key is handed on. So it stands where the caret was. Keys that only look (PageDown, Ctrl+C) stay with Lead's page.
+  - Whoever writes to the AI is not on the page, so it comes at once and the field keeps the keys.
+  - [The test](../../app/hands_tests.blood) writes a sentence without a pause in each kind of field and lets the page come in between.
+  - Not solved: an input method (Japanese, Chinese) is off while nothing has the keys, so the first letter of a word arrives as it stands on the key.
 - **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
 - **What the person decides there holds** (#918). "Tell me when it is in main", the x on lost work and "Leave it" name the thing and what is to be so ([a decision](../../pkg/changes/decision.blood)), so the
   page below takes the same one, and the visit stays. Before, only the copy knew of it: the row said "You are told", and after Back nobody waited. Writing still opens the page, for there the words have to stand under the caret.
@@ -68,9 +73,10 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
     [*] --> Looking: ws show Changes/shop/1a2b3c4
-    Looking --> Arriving: it is there, the page is covered
+    Looking --> Waiting: it is there
+    Waiting --> Arriving: the hands rest, the page is covered
+    Waiting --> [*]: Refused, the person was busy for 20 s
     Looking --> [*]: Absent, there is no such page, commit or file
-    Looking --> [*]: Offered, the person has the keys
     Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
     Arriving --> Drawing: the area has answered
     Arriving --> [*]: Refused, the person went on
@@ -162,7 +168,7 @@ Only the Show handler gets the controls of the screen. A live block in a page ca
 |---|---|---|
 | 0 | `Read`, `Shown`, `Done`, `Already` | An answer, a target shown, a change made, or a state already true |
 | 1 | `Partial` | Use the facts supplied. A missing source or a short answer can hide tasks, changes or callers. |
-| 1 | `Offered`, `Missing` | The person may choose to go there, or the page opened without the requested part |
+| 1 | `Missing` | The page opened without the requested part |
 | 1 | `Refused`, `Absent`, `Unavailable` | The request was declined, a complete lookup found nothing, or the program could not check |
 | 2 | `Unavailable`, `Refused` | Nothing was sent, for example when there is no open window |
 | 3 | `Unknown` | A request may have taken effect. Check the result before doing anything else. |

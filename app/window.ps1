@@ -1,4 +1,4 @@
-# What the scripts that measure the built program share: its window, the place they give it, and the page it opens with (quiet.ps1, quick.ps1).
+# What the scripts that measure the built program share: its window, the place they give it, and the page it opens with (quiet.ps1, quick.ps1, letters.ps1).
 # The input indicator can be a visible window of this process too (#692).
 # Exactly one visible, unminimised window must have a maximise button.
 Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
@@ -39,3 +39,31 @@ function Get-ProgramWindow([System.Diagnostics.Process]$Process, [string]$At) {
 function Get-Place { [pscustomobject]@{ left = 40; top = 30; right = 940; bottom = 690; maximised = $false } }
 
 function Get-Day { (Get-Date).ToString('yyyy-MM-dd') }
+
+# The window of a program that was just started, as soon as it is there.
+function Wait-Window([System.Diagnostics.Process]$Process) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while (($window = [Workspace.Screen]::Find($Process.Id)) -eq [IntPtr]::Zero) {
+        if ($watch.Elapsed.TotalSeconds -gt 60 -or $Process.HasExited) { throw 'The program shows no window' }
+        Start-Sleep -Milliseconds 5
+    }
+    $window
+}
+
+# Keys and clicks go to that window only, as messages.
+function Send-Message([IntPtr]$Window, [int]$Code, [int]$W, [int]$L) {
+    if (-not [Workspace.Screen]::PostMessageW($Window, $Code, [IntPtr]$W, [IntPtr]$L)) { throw "The window did not take the message $Code" }
+}
+
+function Send-Letter([IntPtr]$Window, [char]$Letter) { Send-Message $Window 0x102 $Letter 1 }   # WM_CHAR
+
+function Send-Key([IntPtr]$Window, [int]$Key) { Send-Message $Window 0x100 $Key 1 }   # WM_KEYDOWN
+
+# A click into the words of the day, which then has the keys.
+function Enter-Page([IntPtr]$Window) {
+    $at = 250 -shl 16 -bor 400
+    Send-Message $Window 7 0 0          # WM_SETFOCUS
+    Send-Message $Window 0x200 0 $at    # WM_MOUSEMOVE
+    Send-Message $Window 0x201 1 $at    # WM_LBUTTONDOWN
+    Send-Message $Window 0x202 0 $at    # WM_LBUTTONUP
+}
