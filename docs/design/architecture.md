@@ -327,7 +327,27 @@ flowchart LR
 
 - **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
 - **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
-- **A search has four threads**, and not one for each core as git would take: on 32 cores that took longer and asked for three times the memory (`pkg/git/run.blood`). With 32 threads only two searches of a project were let run at once; with four that rule changed nothing any more, so it is gone.
+- **A search has four threads**, and not one for each core as git would take: on 32 cores that took longer and asked for three times the memory (`pkg/git/settings.blood`). With 32 threads only two searches of a project were let run at once; with four that rule changed nothing any more, so it is gone.
+
+### What git is told
+
+A person sets how git shows things to eyes; here a program reads them. With `grep.lineNumber=true` a lock that the project had made itself was not found, so nobody was told that it went (#917).
+
+```mermaid
+flowchart LR
+  P["settings of the person<br/>and of the project"] --> G
+  L["one list, before every command<br/>(pkg/git/settings.blood)"] -->|goes before them| G[git] --> A["the same answer<br/>on every computer"]
+```
+
+- **One list for every git**, and not a switch at each question, for the next question would lack it. Each of 71 settings was tried alone against 34 questions of all kinds: 12 changed answers. What is on the list has a test that fails without it.
+- **Of the environment only `GIT_CONFIG…`, `GIT_EXEC_PATH` and `GIT_DEFAULT_…` are let in.** `GIT_DIFF_OPTS` would even go before the switches of the program.
+- **Nothing is fetched**, by an old git neither: `GIT_NO_LAZY_FETCH` is known since 2.45, so `GIT_ALLOW_PROTOCOL=none` stands beside it. Tried with 2.54 on Windows and with 2.43 in a Linux.
+
+| git | Answers held against those of 2.54 (31 December 2026, on Windows, all kinds of questions) |
+|---|---|
+| 2.40, 2.41, 2.43 | the same |
+| 2.38, 2.39 | what is new in a branch since you read it cannot be told apart, and that is said |
+| 2.31, 2.34, 2.36 | the same as above, and neither conflicts nor what was written by hand in a merge are shown, which is not said |
 
 **An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
 
