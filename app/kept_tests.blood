@@ -1,0 +1,77 @@
+/// What waits for the words, and the last ones when the window is closed (#938).
+namespace workspace
+
+/// The worker does what the wiki gave away, but for reading. True when there was something.
+fn saved(mut d: desk.Desk<State, Msg>) -> bool needs { std.sys.Fs } {
+    let reads: Vec<wiki.Job> = []
+    let some = false
+    let keeper = wiki.Keeper {}
+    for j in move std.mem.replace(mut d.s.wiki.jobs, []) { if j is .Read { .. } { reads.push(move j) } else { some = true; d.send(.Wiki(wiki.do_job(move j, mut keeper))) } }
+    for j in move reads { d.s.wiki.jobs.push(move j) }
+    some
+}
+
+/// The files of the wiki are on a disk that takes its time: nothing is written there before `gate` is closed. `begun` hears of the first that waits.
+priv layer Slow_wiki(gate: std.sync.Channel<bool>, begun: std.sync.Channel<bool>): std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        if path.contains("/Wiki/") { let _ = begun.try_send(true); hang(gate) }
+        std.sys.Fs.write(path, bytes)?
+    }
+    ..
+}
+
+test "the window is closed while the disk is slow: the words, an old version that goes back and who wrote them are all kept (#938)" {
+    provide { std.sys.Host, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        for (name, text) in [("a", "# Boxes\n"), ("b", "# Tape\n")] { std.sys.Fs.make_dir_all("${folder}/Wiki")?; std.sys.Fs.write("${folder}/Wiki/${name}.md", std.bytes.of_str(text))? }
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let d = window("")
+        d.s.folder = folder.clone()
+        d.s.wiki.folder = folder.clone()
+        d.s.history = history.State { folder: folder.clone() }
+        d.send(.Go(.Wiki))
+        d.send(.Wiki(.Found { turn: d.s.wiki.turn, files: wiki.read(folder) }))
+        d.send(.Wiki(.Open { path: "a.md" }))
+        d.send(.Wiki(.Write))
+        d.type("Brown ")
+        let gate = std.sync.Channel.new<bool>(0)
+        let begun = std.sync.Channel.new<bool>(0)
+        let queues = Queues.new()
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let stop = std.sync.Channel.new<bool>(0)
+        let gone = std.sync.Channel.new<bool>(0)
+        provide { Slow_wiki(gate, begun) } {
+            scope {
+                let all = fork { crew(queues, around, tell, stop, gone) }
+                d.s.once_kept(.PutBack { path: "Wiki/b.md", text: "# Old tape\n", restore: .Page })
+                // It waits for the words.
+                assert d.s.held.len() == 1 && d.s.wiki.pages[1].text == "# Tape\n"
+                for j in move std.mem.replace(mut d.s.wiki.jobs, []) { queues.give(around, .Wiki(move j)) }
+                assert begun.recv_timeout(20_000_000_000) is .Ok(_)
+                // Nobody waits for the disk: more is typed while it is at it.
+                d.type("and white ")
+                d.s.keep_all()
+                for j in move std.mem.replace(mut d.s.wiki.jobs, []) { queues.give(around, .Wiki(move j)) }
+                assert (std.sys.Fs.read_text("${folder}/Wiki/a.md") ?? "") == "# Boxes\n"
+                let answers = fork { std.time.sleep(std.time.millis(300)); std.sync.Channel.close(gate) }
+                assert d.s.part(told, stop, gone, around, 60_000_000_000)
+                std.tasks.Task.join_ok(move answers)
+                std.tasks.Task.join_ok(move all)
+            }
+        }
+        std.sync.Channel.release(move stop)
+        std.sync.Channel.release(move gone)
+        std.sync.Sink.release(move tell)
+        Queues.release(move queues)
+        std.sync.Channel.release(move told)
+        std.sync.Channel.release(move gate)
+        std.sync.Channel.release(move begun)
+        std.test.assert_eq_str("typed", std.sys.Fs.read_text("${folder}/Wiki/a.md")?, "# Brown and white Boxes\n")
+        std.test.assert_eq_str("went back", std.sys.Fs.read_text("${folder}/Wiki/b.md")?, "# Old tape\n")
+        assert d.s.held.len() == 0 && std.sys.Fs.read_text("${folder}/seen.json")?.contains("Brown and white")
+        for page in ["a", "b"] { assert makers(folder, "Wiki/${page}.md")?.ends_with("you") }
+    }
+}

@@ -111,8 +111,8 @@ Every area has the same outside, so that whoever knows one knows all of them:
 | `Msg` | everything that can happen to it. Messages from outside stand first and say so |
 | `draw(mut v, state, room)` | what it looks like, in the room it is given |
 | `State.on(mut s, msg, mut cmds) -> Option<Out>` | how it answers. `Out` is what only the program can do: open a link, use the clipboard, ask the AI |
-| `State.wants` and `State.work()` | short work on the disk, done between two pictures |
-| `State.jobs` and `do_job(job)` | slow work, done by a worker behind the window; the answer comes back as a `Msg` |
+| `State.jobs` and `do_job(job)` | all work on the disk and everything slow, done by a worker behind the window; the answer comes back as a `Msg`. Who writes files has a keeper that lives with the worker ([saving.md](design/saving.md)); the wiki has one |
+| `State.wants` and `State.work()` | the old way, where the window waits for the disk. It goes with #938 |
 
 So drawing and answering never touch the disk, the network or the clipboard, and an area is tested without any of them.
 This is `ui.App` of Blood's own toolkit (`pkg/ui/step.blood`, 0.0.21) with one thing added: `Out`. An area has its own
