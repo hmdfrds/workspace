@@ -2,7 +2,7 @@
 # No small folder shows it: there each look at the files, every 20 seconds, once took the window 140 ms and read 4 MB. Red when a look takes more than the limits.
 # None of them is a time, for the disk alone can take seconds. The work is counted in million steps of the processor. The limits are for GitHub's machines; where they come from stands in docs/design/architecture.md, "After three years".
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Settle = 25, [int]$Looks = 2,
-    [double]$MostWork = 190, [double]$MostRest = 12, [int]$MostReads = 100, [double]$MostRead = 1)
+    [double]$MostWork = 160, [double]$MostRest = 12, [int]$MostReads = 100, [double]$MostRead = 1)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
 
@@ -54,24 +54,29 @@ try {
     Start-Sleep $Settle
     $from = Get-Done $process $thread
     $last = $from.Work
-    $seconds = for ($n = 0; $n -lt 20 * $Looks; $n++) { Start-Sleep 1; $new = [Workspace.Work]::Of($thread); $new - $last; $last = $new }
+    $seconds = @()
+    $each = @()
+    # Whatever else runs on the machine only adds to a look, so the lowest one is nearest to the truth. One that is over the limit is looked at as many times again before it says red.
+    while ($each.Count -lt $Looks -or ($each.Count -lt 2 * $Looks -and ($each | Measure-Object -Minimum).Minimum -gt $MostWork)) {
+        $these = for ($n = 0; $n -lt 20; $n++) { Start-Sleep 1; $new = [Workspace.Work]::Of($thread); $new - $last; $last = $new }
+        $seconds += $these
+        # The look alone, and by itself what the window does in every second: that differs four times from machine to machine, and 20 seconds of it would hide a dear look.
+        $rest = ($seconds | Sort-Object)[[Math]::Floor($seconds.Count / 2)] / 1e6
+        $each += ($these | Measure-Object -Sum).Sum / 1e6 - 20 * $rest
+    }
     $null = Get-ProgramWindow $process 'last'
     $to = Get-Done $process $thread
 } finally {
     Stop-Program $process
     Remove-Item -Recurse -Force "$temp/years-$PID"
 }
-# The look alone, and by itself what the window does in every second: that differs four times from machine to machine, and 20 seconds of it would hide a dear look.
-$rest = ($seconds | Sort-Object)[10 * $Looks] / 1e6
-$each = for ($n = 0; $n -lt $Looks; $n++) { (($seconds[(20 * $n)..(20 * $n + 19)] | Measure-Object -Sum).Sum / 1e6 - 20 * $rest) }
-# Whatever else runs on the machine only adds to it, so the lowest one is nearest to the truth.
 $work = ($each | Measure-Object -Minimum).Minimum
-$reads = ($to.Reads - $from.Reads) / $Looks
-$read = ($to.Read - $from.Read) / 1MB / $Looks
+$reads = ($to.Reads - $from.Reads) / $each.Count
+$read = ($to.Read - $from.Read) / 1MB / $each.Count
 'After three years: window after {0:n2} s, {1:n0} MB of its own. Every 20 seconds, at rest:' -f $shown, $to.Memory
 '  window     {0:n0} million steps of the processor, at most {1} (each look: {2}), and between two looks {3:n1} a second, at most {4}' -f $work, $MostWork, (($each | ForEach-Object { $_.ToString('n0') }) -join ', '), $rest, $MostRest
 '  disk       {0:n0} reads of {1:n1} MB, at most {2} of {3}' -f $reads, $read, $MostReads, $MostRead
-'  processor  {0:n2} s, all threads' -f (($to.Processor - $from.Processor) / $Looks)
+'  processor  {0:n2} s, all threads' -f (($to.Processor - $from.Processor) / $each.Count)
 # A program that does not look any more would seem to be the cheapest of all.
 if ($work -lt 10) { throw 'The window did not look at its files' }
 if ($work -gt $MostWork -or $rest -gt $MostRest -or $reads -gt $MostReads -or $read -gt $MostRead) { throw 'A workspace of three years takes more at rest than it may' }
