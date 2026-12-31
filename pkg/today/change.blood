@@ -1,22 +1,26 @@
 /// The one way in which a day changes, whoever changes it: somebody types, ticks a box here or on another day, or adds a line from another place; Tasks turns a line, ticks a
-/// linked box or writes a reason (docs/design/today.md, "Saving a day", #938). The words are changed here first, and stand on the screen at once. Then one place saves them.
+/// linked box or writes a reason (docs/design/today.md, "Saving a day", #938). The words are changed here first, and stand on the screen at once. Then they go to the keeper of the days
+/// as a wish with a number (keeper.blood), and nobody waits for the disk.
 ///
-///     as its file ──typed, clicked or added──▶ unsaved ──`save`──▶ as its file
-///                                                ▲  │ the disk says no: the words stay here, a line says so, and each look tries again
-///                                                └──┘
-///                     only clicks, and another program wrote in the same line ──▶ as its file, and a note: the click gives way
+///     as its file ──typed, clicked or added──▶ unsaved ──`save`──▶ out ──taken, and nothing done since──▶ as its file
+///                                                ▲                  ├────taken, and something done since──▶ unsaved
+///                                                │                  ├────only clicks, and another program wrote in the same line──▶ as its file, and a note: the click gives way
+///                                                └──────────────────┴────refused: the words stay here, a line says so, and each look tries again
+///
+/// While words are out, `known` is what was sent, not what the file held before: if they arrived, whatever is done next goes over them, and if they were refused, the keeper remembers
+/// what the file held (`files.Stuck`). So a day whose words are the same as `known` can still be on its way: `out` says so, not the text.
+/// A pause in typing sends nothing while words of that day are out: however slow the disk is, one wish for each day waits, with the newest words.
 ///
 /// Words that somebody typed never give way: both versions are kept (`files.keep`). A click can be made again, and it was meant for the line that was drawn.
-/// Tests: change_tests.blood, notes_tests.blood, linked_tests.blood, app/saved_day_tests.blood.
+/// Tests: change_tests.blood, keeper_tests.blood, notes_tests.blood, linked_tests.blood, app/saved_day_tests.blood.
 namespace today
 
-/// A day that is not on the screen, and its words that are not on the disk. `known`: what the file held. `clicks`: nobody typed any of it.
+/// A day that is not on the screen, and its words that are not on the disk. `known`: what the file held, or what was sent last. `clicks`: nobody typed any of what is new since then.
 /// The open day has the same in `State.known`, `State.kept` and `State.clicked`.
 struct Owed { day: std.time.Date, known: str, text: str, clicks: bool }
 
-/// `Waits`: the disk did not take it, or somebody is in the middle of a password. `GaveWay`: the day is again as its file.
-@derive(Copy, Eq)
-enum Saved { Done, Waits, GaveWay }
+/// The words of a day that were sent last. `nr`: which wish it was; 0 when the disk refused just these. `more`: the next ones go when the answer is there.
+struct Out { day: std.time.Date, nr: u64, text: str, more: bool = false }
 
 /// What stands on that day now. None: it was not read yet, or nobody can read it, and then nothing may be written there.
 fn State.text_on(s: State, day: std.time.Date) -> Option<str> {
@@ -26,10 +30,17 @@ fn State.text_on(s: State, day: std.time.Date) -> Option<str> {
     if s.read && !s.odd.contains(day) { .Some("") } else { .None }
 }
 
-/// A day whose words wait for the disk, the open one first.
-pub fn State.waits(s: State) -> Option<std.time.Date> {
-    if s.kept != s.page.page.changes { .Some(s.day) } else if s.owed.len() > 0 { .Some(s.owed[0].day) } else { .None }
+/// Something of this day is not on the disk, or nobody has heard yet that it is.
+fn State.is_unsaved(s: State, day: std.time.Date) -> bool { if day == s.day { s.kept != s.page.page.changes } else { s.owed.any(|o| o.day == day) } }
+
+fn State.unsaved_days(s: State) -> Vec<std.time.Date> {
+    let all: Vec<std.time.Date> = if s.is_unsaved(s.day) { [s.day] } else { [] }
+    for o in s.owed { all.push(o.day) }
+    all
 }
+
+/// A day whose words the disk refused.
+pub fn State.refused(s: State) -> Option<std.time.Date> { match s.out.find_index(|x| x.nr == 0) { .Some(ix) => .Some(s.out[ix].day), .None => .None } }
 
 /// The same with the steps of Ctrl+Z.
 fn State.page_on(s: State, day: std.time.Date) -> Option<markdown.Page> {
@@ -38,8 +49,9 @@ fn State.page_on(s: State, day: std.time.Date) -> Option<markdown.Page> {
     .Some(s.left.take(name_of(day), text))
 }
 
-/// That day is this page now, and `save` puts it on the disk. `page` comes from `page_on`.
+/// That day is this page now, and `save` sends it to the disk. `page` comes from `page_on`.
 fn State.give(mut s: State, day: std.time.Date, page: markdown.Page, clicks: bool) {
+    s.wants.push(.Keep)
     if day == s.day {
         let only = clicks && !s.typed()
         s.page.page = page.clone()
@@ -57,59 +69,102 @@ fn State.give(mut s: State, day: std.time.Date, page: markdown.Page, clicks: boo
     s.owed.push(next)
 }
 
-/// The open day has words that are not on the disk, and somebody typed some of them.
-priv fn State.typed(s: State) -> bool { s.kept != s.page.page.changes && s.clicked != .Some(s.page.page.changes) }
+/// The open day has words that were not sent yet, and somebody typed some of them.
+fn State.typed(s: State) -> bool { s.kept != s.page.page.changes && s.clicked != .Some(s.page.page.changes) }
 
-/// Saves one day. Nothing else in this area writes a page.
-fn State.save(mut s: State, day: std.time.Date) -> Saved needs { std.sys.Fs } {
+/// What of this day goes to the disk now, None for nothing. `all`: something needs the words there, so they go also when older ones are on their way, and what was refused is tried again.
+fn State.to_send(s: State, day: std.time.Date, all: bool) -> Option<Owed> {
     let o = if day == s.day {
-        if s.kept == s.page.page.changes { return .Done }
-        if s.page.halfway() { return .Waits }
+        // Nobody sends half a password.
+        if !s.is_unsaved(day) || s.page.halfway() { return .None }
         Owed { day, known: s.known.clone(), text: s.page.page.text.clone(), clicks: !s.typed() }
-    } else { match s.owed.find_index(|x| x.day == day) { .Some(ix) => s.owed[ix].clone(), .None => return .Done } }
-    if o.clicks && !s.fits(o) { return .GaveWay }
-    let now = s.stuck.keep(s.folder, below(day), o.known, o.text, "This page", mut s.acts, true)
-    // Of this one or of another day that waits.
-    s.said.trouble = s.stuck.say()
-    let now = now ?? return .Waits
-    if now.aside != "" { s.said.note = files.aside_note(now.aside) }
-    s.is_as_file(day, now.text)
-    s.wrote(day, now.text)
-    .Done
-}
-
-/// A click needs the line that it was made on. False when another program wrote there, or made something of the file that is no text: then the day is as its file again.
-priv fn State.fits(mut s: State, o: Owed) -> bool needs { std.sys.Fs } {
-    let there = try { read_day(s.folder, o.day)? } catch {
-        // `save` meets the same, and says it.
-        std.sys.IoError { .. } => return true
-        std.Malformed { .. } => { s.give_way(o.day, o.known); return false }
+    } else { s.owed[s.owed.find_index(|x| x.day == day) ?? return .None].clone() }
+    if s.out.find_index(|x| x.day == day) is .Some(ix) {
+        let refused = s.out[ix].nr == 0
+        if s.out[ix].text == o.text { if !all || !refused { return .None } } else if !all && !refused { return .None }
     }
-    // An emptied file, or the beginning of it, can be one that is being written at this moment (`files.keep`).
-    let cut = o.known.starts_with(there) && o.known.trim_end() != there.trim_end()
-    if there == o.known || !cut && files.both(o.known, there, o.text) is .Some(_) { return true }
-    s.give_way(o.day, there)
-    false
+    .Some(o)
 }
 
-priv fn State.give_way(mut s: State, day: std.time.Date, text: str) needs { std.sys.Fs } {
-    s.stuck.free(s.folder, below(day))
-    s.said = look.Notice { trouble: s.stuck.say(), note: "The page of ${name_of(day)} changed. Check the box there." }
-    s.is_as_file(day, text)
-    s.shows(day, text)
-    s.ask_days()
+/// Sends the words of one day to the disk. Nothing else in this area writes a page.
+fn State.save(mut s: State, day: std.time.Date, all: bool = false) {
+    let .Some(Owed { known, text, clicks, .. }) = s.to_send(day, all) else {
+        // The answer to those on their way sends the rest.
+        if s.out.find_index(|x| x.day == day) is .Some(ix) && s.is_unsaved(day) { s.out[ix].more = true }
+        return
+    }
+    let nr = s.wish(.Save { day, known, text: text.clone(), clicks })
+    s.out.retain(|x| x.day != day)
+    s.out.push(Out { day, nr, text: text.clone() })
+    for ix in 0..s.linking.len() { if s.linking[ix].day == day && s.linking[ix].nr == 0 { s.linking[ix].nr = nr } }
+    if day == s.day { s.known = text; s.clicked = .Some(s.page.page.changes) }
+    else if s.owed.find_index(|o| o.day == day) is .Some(ix) { s.owed[ix].known = text; s.owed[ix].clicks = true }
+}
+
+priv fn State.wish(mut s: State, move wish: Wish) -> u64 {
+    s.given += 1
+    s.turn += 1
+    s.jobs.push(.Do { folder: s.folder.clone(), nr: s.given, wish })
+    s.given
+}
+
+/// Sends every day with words that wait, and what the disk refused once more.
+pub fn State.keep(mut s: State) {
+    let before = s.given
+    for day in s.unsaved_days() { s.save(day, true) }
+    // A page that is saved by now can still stand in the list of refused words.
+    if s.owing && s.given == before { let _ = s.wish(.Again) }
+}
+
+/// What became of a wish.
+fn State.land(mut s: State, move r: Receipt) {
+    for a in r.acts { s.acts.push(a.clone()) }
+    if r.unsaved != s.unsaved || r.note != "" { s.landed = true }
+    s.unsaved = r.unsaved.clone()
+    s.owing = r.owing
+    if r.note != "" { s.said.note = r.note.clone() }
+    match r.became {
+        .Done { day, text } => {
+            s.written = true
+            for ix in 0..s.linking.len() { if s.linking[ix].is_in(day, r.nr) { s.linking[ix].done = true; s.landed = true } }
+            // The list of the last start can hold it.
+            if s.waiting is .Some(all) && all.contains(day) { s.ask_days() }
+            if s.last_of(r.nr, day) { s.is_as_file(day, text) }
+        }
+        .GaveWay { day, text } => {
+            // They come again, for the text that is there now (`State.linked`).
+            s.linking.retain(|l| !l.is_in(day, r.nr))
+            s.ask_days()
+            if s.last_of(r.nr, day) { s.is_as_file(day, text) }
+        }
+        .Waits { day } => if s.out.find_index(|x| x.day == day && x.nr == r.nr) is .Some(ix) {
+            s.out[ix].nr = 0
+            if std.mem.replace(mut s.out[ix].more, false) { s.wants.push(.Keep) }
+        }
+        .Nothing => {}
+    }
+}
+
+/// Whether nothing was done on that day since this wish. If newer words are on their way, only what becomes of those counts.
+priv fn State.last_of(mut s: State, nr: u64, day: std.time.Date) -> bool {
+    let out = s.out.remove(s.out.find_index(|x| x.day == day && x.nr == nr) ?? return false) ?? return false
+    if s.text_on(day) == .Some(out.text) { return true }
+    if out.more { s.wants.push(.Keep) }
+    false
 }
 
 /// Nothing of this day waits any more. The file can have more in it than what was sent there.
 fn State.is_as_file(mut s: State, day: std.time.Date, text: str) {
+    let was = s.text_on(day) ?? text.clone()
+    if was != text { s.landed = true }
     if day == s.day {
         s.page.now(text.clone())
         s.known = text.clone()
         s.kept = s.page.page.changes
         s.clicked = .None
-        return
+    } else {
+        s.owed.retain(|o| o.day != day)
+        if was != text { s.left.put(name_of(day), s.left.take(name_of(day), was).now(text.clone())) }
     }
-    let was = s.text_on(day) ?? text.clone()
-    s.owed.retain(|o| o.day != day)
-    if was != text { s.left.put(name_of(day), s.left.take(name_of(day), was).now(text.clone())) }
+    if !s.days.any(|d| d.day == day && d.text == text) && (text != "" || s.days.any(|d| d.day == day)) { s.shows(day, text) }
 }
