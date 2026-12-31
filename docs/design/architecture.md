@@ -367,7 +367,9 @@ flowchart LR
 |---|---|
 | 2.40, 2.41, 2.43 | the same |
 | 2.38, 2.39 | what is new in a branch since you read it cannot be told apart, and that is said |
-| 2.31, 2.34, 2.36 | the same as above, and neither conflicts nor what was written by hand in a merge are shown, which is not said |
+| 2.31, 2.34, 2.36 | the same as above, and neither conflicts nor what was written by hand in a merge are shown |
+
+A git older than 2.40 is therefore named in Changes and for the AI, with its version and with what is missing, for Windows and for each Linux (#933, `pkg/repo/gits.blood`). A new enough one is asked once, an old one at every look, so that the line goes when it was renewed.
 
 **An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
 
