@@ -1,0 +1,204 @@
+/// With real folders and the git of this computer.
+namespace listen
+
+/// Two projects in a folder, and a worktree of the first one that lies elsewhere.
+priv fn yard(folder: str) -> trial.Trial needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    let t = trial.at(folder, vcs.env_of(std.sys.Env.vars_bytes()))?
+    for name in ["work/shop", "work/ui"] {
+        t.start(name)?
+        std.sys.Fs.make_dir_all("${t.folder}/${name}/src")?
+        t.write("${name}/src/a.txt", "one\n")?
+        t.write("${name}/b.txt", "two\n")?
+        let _ = t.commit(name, "Start")?
+    }
+    std.sys.Fs.make_dir_all("${t.folder}/far")?
+    let _ = t.run("work/shop", ["worktree", "add", "-q", "${t.folder}/far/side", "-b", "side"])
+    t
+}
+
+/// The shell that comes with git does this in the shop.
+priv fn do_in(t: trial.Trial, script: str) needs { std.sys.Process, std.test.Asserts } {
+    let _ = t.run("work/shop", ["-c", "alias.do=!unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX; export GIT_AUTHOR_NAME=Ana GIT_AUTHOR_EMAIL=ana@example.com GIT_COMMITTER_NAME=Ana GIT_COMMITTER_EMAIL=ana@example.com; ${script}", "do"])
+}
+
+priv fn roots_in(t: trial.Trial) -> repo.Roots { repo.Roots { folders: ["${t.folder}/work"], left_out: [] } }
+
+/// One look as the program does it: what was heard, and the list of projects.
+priv fn look(t: trial.Trial, before: Vec<repo.Found>, was: Option<repo.Ears>, here: repo.Ears) -> (Vec<repo.Found>, repo.Ears) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.test.Asserts } {
+    match vcs.do_job(.Find { turn: 1, roots: roots_in(t), last: 0, before: before.clone(), was: was.clone(), here: here.clone() }, t.env, 0, |at: i64| -> Option<std.time.DateTime> { .None }) {
+        .Found { found, heard, .. } => (found, heard)
+        _ => { std.test.assert_msg(false, "no list"); ([], repo.Ears {}) }
+    }
+}
+
+priv fn heard_of(all: repo.Ears, name: str) -> repo.Heard {
+    for h in all.projects { if h.path.ends_with("/${name}") { return h.clone() } }
+    repo.Heard { path: "" }
+}
+
+/// What moved between two looks: the branches and the files of the shop, and the same of its worktree and of the other project.
+priv fn between(was: repo.Ears, now: repo.Ears) -> str {
+    let said: Vec<str> = []
+    for (folder, store, files) in [("shop", "branches", "files"), ("side", "side", "side files"), ("ui", "ui", "ui files")] {
+        let (a, b) = (heard_of(was, folder), heard_of(now, folder))
+        if a.store != b.store { said.push(store.clone()) }
+        if a.folder != b.folder { said.push(files.clone()) }
+    }
+    std.text.join(said, ", ")
+}
+
+/// What is done in the shop, and what is heard of it.
+priv fn deeds() -> Vec<(str, str, str)> {
+    [
+        ("nothing", "true", ""),
+        ("git was asked as the program asks", "git --no-optional-locks status >/dev/null; git log -1 >/dev/null; git for-each-ref >/dev/null", ""),
+        ("a file", "echo four >> b.txt", "files"),
+        ("a file in a folder, with an odd name", "echo x > 'src/its new  é.txt'", "files"),
+        ("a file is gone", "mv src/a.txt ../../far/a.txt", "files"),
+        ("staged", "git add .", "files"),
+        ("a commit", "git commit -q -m Two", "branches, files, side"),
+        ("a branch", "git branch more", "branches, side"),
+        ("a tag", "git tag v1", "branches, side"),
+        ("all branches in one file", "git pack-refs --all", "branches, side"),
+        ("a setting", "git config user.nickname ana", "branches, side"),
+        ("a fetch that brings nothing new", "git fetch -q ../ui; git fetch -q ../ui", "branches, side"),
+        ("a file in the worktree", "echo x > ../../far/side/new.txt", "side files"),
+        ("staged in the worktree", "git -C ../../far/side add .", "side files"),
+        ("a commit in the worktree", "git -C ../../far/side commit -q -m Side", "branches, side, side files"),
+        ("another branch in the worktree", "git -C ../../far/side symbolic-ref HEAD refs/heads/more", "branches, side"),
+        ("a commit in the other one", "echo x > ../ui/b.txt; git -C ../ui commit -q -a -m Ui", "ui, ui files"),
+        ("beside them", "mkdir ../notes; echo x > ../notes/a.txt; echo x > ../../far/b.txt", ""),
+    ]
+}
+
+test "whatever moves in a project is heard, there and nowhere else (issue #979)" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = yard(dir.path())?
+        let ears = Listener.new()
+        defer Listener.close(move ears)
+        let (found, _) = look(t, [], .None, repo.Ears {})
+        let was = ears.hear(found)
+        std.test.assert_eq_str("three", std.text.join([std.path.file_name(h.path) ?? "" for h in was.projects], " "), "shop ui side")
+        for h in was.projects { std.test.assert_msg(h.store != "" && h.folder != "", h.path) }
+        for (name, script, what) in deeds() {
+            do_in(t, script)
+            let now = ears.hear(found)
+            std.test.assert_eq_str(name, between(was, now), what)
+            was = now
+        }
+        // More than Windows keeps: everything there counts as moved, also what did not.
+        do_in(t, "i=0; while [ $$i -lt 600 ]; do echo x > src/file-with-a-long-name-$$i.txt; i=$$((i+1)); done")
+        let many = ears.hear(found)
+        std.test.assert_eq_str("too many", between(was, many), "branches, files, ui, ui files")
+        std.test.assert_eq_str("and no more", between(many, ears.hear(found)), "")
+        // The short name of a folder can be any of them.
+        ears.take("${(std.sys.Fs.resolve(t.folder)?).replace("\\", "/").lower()}/work/librar~1/a.txt", false)
+        let short = ears.hear(found)
+        assert between(many, short) == "branches, files, ui, ui files"
+    }
+}
+
+/// What is done beside the projects or in them, and whether the last list of projects still stands afterwards.
+priv fn moves_there() -> Vec<(str, str, bool)> {
+    [
+        ("nothing", "true", true),
+        ("a file that was changed", "echo four >> b.txt", true),
+        ("a commit", "git commit -q -a -m Two", false),
+        ("another project", "git clone -q ../ui ../more", false),
+        ("a folder without git", "mkdir ../notes", false),
+        ("it becomes a project", "git -C ../notes init -q -b main", false),
+        ("another branch", "git switch -q -c open", false),
+        ("nothing, with all of them", "true", true),
+        ("a second worktree", "sleep 0.02; git worktree add -q ../../far/two -b two", false),
+        // The one that git wrote into last stands first.
+        ("the first is written into", "sleep 0.02; echo x > ../../far/side/new.txt; git -C ../../far/side add .", false),
+        ("the second one is moved", "git worktree move ../../far/two ../../far/three", false),
+        ("the first one goes", "mv ../../far/side ../../far/away; git worktree prune", false),
+        ("a server", "git remote add origin https://example.com/ana/shop.git", false),
+        ("a project goes", "mv ../more ../../far/more", false),
+        ("it comes back", "mv ../../far/more ../more", false),
+        ("one is not a project any more", "mv ../notes/.git ../notes/git", false),
+    ]
+}
+
+test "the list of projects stands while nothing moved there, and is never an old one (issue #979)" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = yard(dir.path())?
+        let ears = Listener.new()
+        defer Listener.close(move ears)
+        let (before, none) = look(t, [], .None, repo.Ears {})
+        assert none == repo.Ears {}
+        let (_, was) = look(t, before, .Some(none), ears.hear(before))
+        assert was.folders.len() == 1 && was.folders[0].1 != ""
+        for (name, script, stands) in moves_there() {
+            do_in(t, script)
+            let (found, heard) = look(t, before, .Some(was.clone()), ears.hear(before))
+            std.test.assert_msg((heard.folders == was.folders) == stands, "${name}: ${heard.folders[0].1} after ${was.folders[0].1}")
+            std.test.assert_msg(found == look(t, [], .None, repo.Ears {}).0, "${name}: an old list")
+            if !stands {
+                // The words belong to the list they were heard with, so the next look reads once more, and from then on it stands.
+                before = found
+                heard = look(t, before, .Some(heard.clone()), ears.hear(before)).1
+                std.test.assert_msg(look(t, before, .Some(heard.clone()), ears.hear(before)).1.folders == heard.folders, "${name}: it is read again and again")
+            }
+            was = heard
+        }
+    }
+}
+
+test "a folder that goes away says nothing, and is heard again when it is back" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = yard(dir.path())?
+        let ears = Listener.new()
+        defer Listener.close(move ears)
+        let (found, _) = look(t, [], .None, repo.Ears {})
+        let was = ears.hear(found)
+        std.sys.Fs.rename("${t.folder}/work", "${t.folder}/moved")?
+        let gone = ears.hear(found)
+        assert gone.projects.all(|h| h.store == "" && h.folder == "") && gone.folders.all(|f| f.1 == "")
+        assert ears.hear(found).projects.all(|h| h.store == "")
+        std.sys.Fs.rename("${t.folder}/moved", "${t.folder}/work")?
+        let _ = ears.hear(found)
+        // Nobody knows what happened meanwhile, so it is no word of before.
+        let back = ears.hear(found)
+        assert heard_of(back, "ui").store != "" && heard_of(back, "ui").store != heard_of(was, "ui").store
+        do_in(t, "echo five >> b.txt")
+        std.test.assert_eq_str("heard", between(back, ears.hear(found)), "files")
+        // A project that nobody asked about for a while: what happened there meanwhile was not written down.
+        let few = [repo.Found { projects: [p.clone() for p in found[0].projects if p.name != "ui"], ..found[0].clone() }]
+        let _ = ears.hear(few)
+        do_in(t, "echo six >> ../ui/b.txt")
+        let _ = ears.hear(few)
+        assert heard_of(ears.hear(found), "ui").folder != heard_of(back, "ui").folder
+    }
+}
+
+test "a link leads to the folder that is heard, and what lies in the network or in a Linux is not named" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = yard(dir.path())?
+        let ears = Listener.new()
+        defer Listener.close(move ears)
+        // A junction, which needs no right of its own.
+        let c = std.sys.command("cmd")
+        for a in ["/c", "mklink", "/J", "${t.folder}/link".replace("/", "\\"), "${t.folder}/work".replace("/", "\\")] { std.sys.arg(mut c, a) }
+        let _ = std.sys.run_bytes(c, 0)?
+        let far = [p.clone() for p in look(t, [], .None, repo.Ears {}).0[0].projects if p.name != "side"]
+        let found = [repo.Found { folder: "${t.folder}/link", projects: [repo.Project { path: p.path.replace("/work/", "/link/"), ..p.clone() } for p in far] }]
+        let was = ears.hear(found)
+        assert was.projects.len() == 2 && was.projects[0].path.contains("/link/") && was.folders[0].1 != ""
+        do_in(t, "echo five >> b.txt")
+        std.test.assert_eq_str("heard", between(was, ears.hear(found)), "files")
+        for folder in ["//wsl.localhost/Ubuntu/home/ana", "//no-such-server/work", "${t.folder}/nowhere"] {
+            let none = ears.hear([repo.Found { folder: folder.clone(), projects: [repo.Project { name: "x", path: "${folder}/x", store: "${folder}/x/.git", dir: "${folder}/x/.git" }] }])
+            assert none.projects.len() == 0 && none.folders.all(|f| f.1 == "")
+        }
+    }
+}

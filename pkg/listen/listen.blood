@@ -1,0 +1,190 @@
+/// Listens to the folders of the settings. Windows tells when something under them moves, and each place that somebody asks about keeps the number of the last look at which it had moved:
+///
+///     never seen ──the first look──▶ rests, with the number of that look ──something moved there──▶ the number of the look that found out
+///                                        ▲                                                             │
+///                                        └─────────────────────────nothing more────────────────────────┘
+///
+/// So a number says the same as what the script says of a Linux (git/heard.blood): while it is the same, the last answer holds. VS Code and IntelliJ listen this way too; git's own watcher would leave
+/// a program running for each worktree and write into the project (git-config(1), "core.fsmonitor").
+///
+/// Nobody waits here between two looks. Windows keeps up to 63 KiB of messages for each folder; when there are more it says that some are lost, and then all of that folder counts as moved. Tried on
+/// 2026-12-31: messages of 1.5 s before are all there, 100 new files at once are too many, and to look when nothing came takes 0.03 ms.
+///
+/// What Windows does not watch is not named, and git is asked as before: a folder in the network or inside a Linux, which some systems never tell about (git's watcher leaves these out too,
+/// git-fsmonitor--daemon(1), "CAVEATS"), and one that is not there. While the program is open no folder above a watched one can be renamed; the watched folder itself can.
+///
+/// Tests: listen_tests.blood, with real folders.
+namespace listen
+
+/// A folder that Windows watches, by its real path, and the last look at which something of it may be lost.
+priv struct Ground { id: u32, path: str, lost: u64 }
+
+/// Where a project lies, by the real paths that Windows uses, in small letters.
+priv struct Spot { path: str, store: str, dir: str }
+
+pub linear struct Listener {
+    priv watch: Option<watch.Watch> = .None
+    priv grounds: Vec<Ground> = []
+    /// By the path that the program has for it. Nothing for one that nobody can listen to.
+    priv spots: std.Map<str, Spot> = std.Map.new<str, Spot>()
+    /// The real path of each folder of the settings, and the projects in it.
+    priv lists: Vec<(str, str, Vec<str>)> = []
+    /// What `spots` and `lists` were made from.
+    priv of: Vec<repo.Found> = []
+    /// The last look at which something moved there: "files C:/work/shop", "git C:/work/shop/.git", "list C:/work".
+    priv moved: std.Map<str, u64> = std.Map.new<str, u64>()
+    priv look: u64 = 0
+}
+
+pub fn Listener.new() -> Listener { Listener {} }
+
+pub fn Listener.close(move l: Listener) needs { std.sys.Fs } {
+    l.deaf()
+    let Listener { watch: none, grounds: _, spots: _, lists: _, of: _, moved: _, look: _ } = move l
+    if move none is .Some(w) { watch.Watch.close(move w) }
+}
+
+/// What has been heard of these projects and folders until now.
+pub fn Listener.hear(mut l: Listener, found: Vec<repo.Found>) -> repo.Ears needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
+    l.look += 1
+    if found != l.of || l.grounds.len() == 0 { l.turn_to(found) }
+    l.gather()
+    let ears = repo.Ears {}
+    for f in l.of { for p in f.projects {
+        if l.spots.lookup(p.path) is .Some(at) { ears.projects.push(repo.Heard { path: p.path.clone(), store: l.word(at.store, ["git ${at.store}"]), folder: l.word(at.path, ["files ${at.path}", "index ${at.dir}"]) }) }
+    } }
+    for (folder, real, projects) in l.lists {
+        // What is checked out and where branches stand is in the list too, so it is as old as the oldest of them.
+        let all: Vec<str> = ["list ${real}"]
+        for p in projects { if l.spots.lookup(p) is .Some(at) { all.push("git ${at.store}"); if at.dir != at.store { all.push("index ${at.dir}") } } }
+        ears.folders.push((folder.clone(), if projects.all(|p| l.spots.contains(p)) { l.word(real, all) } else { "" }))
+    }
+    ears
+}
+
+/// The number of the last look at which one of these moved, all of them in or beside the folder `at`. Nothing where nobody listens.
+priv fn Listener.word(l: Listener, at: str, all: Vec<str>) -> str {
+    let last = 0u64
+    let .Some(own) = l.ground_of(at) else { return "" }
+    last = l.grounds[own].lost
+    for key in all { last = std.num.max(last, l.moved.lookup(key) ?? return "") }
+    "look ${last}"
+}
+
+/// The largest folder that is watched and holds this.
+priv fn Listener.ground_of(l: Listener, path: str) -> Option<u64> { l.grounds.find_index(|g| is_under(path, small(g.path))) }
+
+priv fn is_under(path: str, folder: str) -> bool { path == folder || path.starts_with("${folder}/") }
+
+/// Windows does not mind how large the letters of a path are.
+priv fn small(path: str) -> str { path.lower() }
+
+/// Where this lies on a disk of this computer, through links and drives that stand for a folder. None: in the network, inside a Linux, or not there.
+priv fn real(path: str) -> Option<str> needs { std.sys.Fs } {
+    if wsl.place_of(path) is .Some(_) { return .None }
+    let at = try { std.sys.Fs.resolve(path)?.replace("\\", "/") } catch { std.sys.IoError { .. } => return .None }
+    if at.starts_with("//") { .None } else { .Some(at) }
+}
+
+/// Another list of projects. What was watched stays so; what is new begins with this look.
+priv fn Listener.turn_to(mut l: Listener, found: Vec<repo.Found>) needs { std.sys.Fs } {
+    l.of = [f.clone() for f in found]
+    l.spots = std.Map.new<str, Spot>()
+    l.lists = []
+    let wanted: Vec<str> = []
+    for f in found {
+        let its: Vec<str> = []
+        if real(f.folder) is .Some(at) { wanted.push(at); l.lists.push((f.folder.clone(), small(at), [p.path.clone() for p in f.projects])) }
+        for p in f.projects {
+            let (.Some(path), .Some(store), .Some(dir)) = (real(p.path), real(p.store), real(p.dir)) else { continue }
+            l.spots.insert(p.path.clone(), Spot { path: small(path), store: small(store), dir: small(dir) })
+            for at in [path, store, dir] { its.push(at.clone()) }
+        }
+        for at in its { wanted.push(at.clone()) }
+    }
+    // The folders above come first, and what lies in them needs no ear of its own.
+    wanted.sort_by(|a, b| a.len.cmp(b.len))
+    let few: Vec<str> = []
+    for at in wanted { if !few.any(|x| is_under(small(at), small(x))) { few.push(at.clone()) } }
+    // One that nobody needs any more would keep the folders above it from being renamed.
+    if l.grounds.any(|g| !few.any(|x| small(x) == small(g.path))) { l.deaf() }
+    l.attend(few)
+    let keys: Vec<str> = ["list ${f.1}" for f in l.lists]
+    for at in l.spots.values_view() { for key in ["files ${at.path}", "git ${at.store}", "index ${at.dir}"] { keys.push(key) } }
+    // What nobody asked about for a while was not written down either, so it begins anew.
+    let moved = std.Map.new<str, u64>()
+    for key in keys { moved.insert(key.clone(), l.moved.lookup(key) ?? l.look) }
+    l.moved = moved
+}
+
+priv fn Listener.moves(mut l: Listener, key: str) { l.moved.insert(key, l.look) }
+
+priv fn Listener.attend(mut l: Listener, folders: Vec<str>) needs { std.sys.Fs } {
+    if folders.len() == 0 { return }
+    if l.watch is .None { l.watch = try { .Some(watch.Watch.open(watch.Config { coalesce_ms: 0, ..watch.Config.new() })?) } catch { std.sys.IoError { .. } => .None } }
+    let l_watch = move std.mem.replace(mut l.watch, .None)
+    let .Some(w) = move l_watch else { return }
+    for at in folders {
+        if l.grounds.any(|g| small(g.path) == small(at)) { continue }
+        if w.attach(at) is .Some(id) { l.grounds.push(Ground { id, path: at.clone(), lost: l.look }) }
+    }
+    l.watch = .Some(move w)
+}
+
+/// Listens to nothing, and has heard nothing.
+priv fn Listener.deaf(mut l: Listener) needs { std.sys.Fs } {
+    if move std.mem.replace(mut l.watch, .None) is .Some(w) { watch.Watch.close(move w) }
+    l.grounds = []
+    l.moved = std.Map.new<str, u64>()
+}
+
+/// Takes what Windows has kept since the last look.
+priv fn Listener.gather(mut l: Listener) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
+    let .Some(w) = move std.mem.replace(mut l.watch, .None) else { return }
+    let lost: Vec<watch.Overflow> = []
+    let well = true
+    loop {
+        let some: Vec<watch.Event> = []
+        let n = try { w.next_batch(mut some, 0)? } catch { std.sys.IoError { .. } => { well = false; 0 } }
+        for e in some { l.take(small(e.path.replace("\\", "/")), e.kind == watch.Kind.Update) }
+        if n == 0 { break }
+    }
+    let _ = w.take_overflow(mut lost)
+    for o in lost { if l.grounds.find_index(|g| g.id == o.root_id) is .Some(ix) { l.grounds[ix].lost = l.look } }
+    // One of the folders is gone or was renamed. All of them are listened to anew at the next look, and this one says nothing.
+    if w.count() < l.grounds.len() { well = false }
+    l.watch = .Some(move w)
+    if !well { l.deaf() }
+}
+
+/// Something moved at `at`. `within`: it was there before and is there now.
+fn Listener.take(mut l: Listener, at: str, within: bool) {
+    let known = false
+    let stores: Vec<str> = []
+    let deepest = ""
+    for its in l.spots.values_view() {
+        if is_under(at, its.store) && !stores.contains(its.store) { stores.push(its.store.clone()) }
+        if is_under(at, its.path) && its.path.len > deepest.len { deepest = its.path.clone() }
+    }
+    for store in stores {
+        known = true
+        if at == store { if !within { l.moves("git ${store}") }; continue }
+        match vcs.kept_at(at[store.len + 1..at.len]) {
+            .Nothing => {}
+            .Staged { of } => l.moves("index ${if of == "" { store.clone() } else { "${store}/${of}" }}")
+            .Branches => l.moves("git ${store}")
+        }
+    }
+    if known { return }
+    if deepest != "" {
+        // The time of a folder moves with what is in it.
+        if at == deepest && within { return }
+        l.moves("files ${deepest}")
+        // The project itself, or the file that says where its repository lies.
+        if at != deepest && at != "${deepest}/.git" { return }
+    }
+    let folders = [f.1.clone() for f in l.lists if is_under(at, f.1)]
+    for f in folders { l.moves("list ${f}") }
+    // Windows can give the short name of a file or folder ("LIBRAR~1"), and which of the two is not said (ReadDirectoryChangesW, "If there is both a short and long name").
+    if deepest == "" && at.contains("~") { if l.ground_of(at) is .Some(ix) { l.grounds[ix].lost = l.look } }
+}
