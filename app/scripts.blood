@@ -16,12 +16,13 @@ struct Allowed { path: str, sum: str }
 enum Script { Missing, Asks { sum: str, code: str }, Printed { code: str, text: str, why: str } }
 
 /// `seen` and `asked` by the path of a script, "Wiki/servers.ts"; `asked`: when, in ms. `waits`: with the worker now. `open`: the runs whose last lines are shown.
-/// `unsaved`: `allowed` is newer than its file. `taken`: the file was read, or there is none; before that nothing is written over it, and `meanwhile` holds the paths
-/// that were decided here. `refused`: the disk did not give or take it, and the next look tries again. `told`: that was said.
+/// `unsaved`: `allowed` is newer than what was given to its file. `taken`: the file was read, or there is none; before that nothing is written over it, and `meanwhile` holds the paths
+/// that were decided here. `out`: the worker for files has it, one job at a time (#938). `refused`: the disk did not give or take it, and the next look tries again. `told`: that was said.
 ///
-///     not taken ──read, or not there──▶ taken ──"Allow" or taken back──▶ unsaved ──written──▶ taken
-///        └──held: the next look──┘                                         └──refused: the next look──┘
+///     not taken ──read, or not there──▶ taken ──"Allow" or taken back──▶ unsaved ──given to the worker──▶ taken
+///        └──held: the next look──┘                                         └──────refused: the next look──────┘
 ///
+/// What is allowed counts at once, and so does what was taken back. The file is for the next start.
 /// Tests: allowed_tests.blood (#838).
 pub struct Scripts {
     sign: str = ""
@@ -33,6 +34,7 @@ pub struct Scripts {
     allowed: Vec<Allowed> = []
     unsaved: bool = false
     taken: bool = false
+    out: bool = false
     meanwhile: Vec<str> = []
     refused: bool = false
     told: bool = false
@@ -194,19 +196,38 @@ fn State.ask_scripts(mut s: State, now: i64, front: bool) {
 /// no permission along. One that cannot be opened allows nothing.
 fn State.begin_scripts(mut s: State) needs { std.sys.Fs, std.sys.Random, vault.Vault } {
     s.scripts.sign = try { script.sum_of(std.enc.base64_str(std.sys.Random.bytes(24)?, .Standard))[0..32].clone() } catch { _ => "" }
-    s.read_allowed()
+    s.allowed_told(allowed_job(s.allowed_file(), .None))
+}
+
+/// What the worker did with the file. `refused`: why not, for the person. `text`: what it read.
+pub struct AllowedTold { wrote: bool, refused: str = "", text: str = "" }
+
+fn allowed_job(file: str, text: Option<str>) -> AllowedTold needs { std.sys.Fs, vault.Vault } {
+    let t = AllowedTold { wrote: text is .Some(_) }
+    if text is .Some(next) {
+        try { vault.hold(file, next)? } catch { vault.NotKept { why } => t.refused = "Which scripts are allowed could not be saved. It is tried again as long as the window is open. ${why}" }
+        return t
+    }
+    try { t.text = vault.held(file)? ?? "" } catch { std.sys.IoError { .. } => t.refused = "Which scripts are allowed cannot be read now: ${file}. Until then each one asks" }
+    t
+}
+
+fn State.allowed_told(mut s: State, t: AllowedTold) {
+    s.scripts.out = false
+    if t.refused != "" {
+        s.scripts.refused = true
+        if t.wrote { s.scripts.unsaved = true }
+        if !s.scripts.told { s.note = t.refused.clone() }
+        s.scripts.told = true
+        return
+    }
+    s.scripts.told = false
+    if !t.wrote { s.take_allowed(t.text) }
 }
 
 /// What was decided here before the file could be read is newer than the file.
-priv fn State.read_allowed(mut s: State) needs { std.sys.Fs, vault.Vault } {
-    if s.scripts.taken { return }
-    let text = try { vault.held(s.allowed_file())? ?? "" } catch { std.sys.IoError { .. } => {
-        s.scripts.refused = true
-        s.tell_refused("Which scripts are allowed cannot be read now: ${s.allowed_file()}. Until then each one asks")
-        return
-    } }
+priv fn State.take_allowed(mut s: State, text: str) {
     s.scripts.taken = true
-    s.scripts.told = false
     let meanwhile = std.mem.replace(mut s.scripts.meanwhile, [])
     for line in text.split("\n") {
         let at = line.find(" ") ?? continue
@@ -215,25 +236,15 @@ priv fn State.read_allowed(mut s: State) needs { std.sys.Fs, vault.Vault } {
     }
 }
 
-priv fn State.tell_refused(mut s: State, why: str) {
-    if !s.scripts.told { s.note = why.clone() }
-    s.scripts.told = true
-}
-
 priv fn State.allowed_file(s: State) -> str { "${s.folder}/scripts.allowed" }
 
-fn State.keep_scripts(mut s: State) needs { std.sys.Fs, vault.Vault } {
-    if s.scripts.refused { return }
-    s.read_allowed()
-    if !s.scripts.taken || !s.scripts.unsaved { return }
-    try {
-        vault.hold(s.allowed_file(), std.text.join(["${a.sum} ${a.path}" for a in s.scripts.allowed], "\n"))?
-        s.scripts.unsaved = false
-        s.scripts.told = false
-    } catch { vault.NotKept { why } => {
-        s.scripts.refused = true
-        s.tell_refused("Which scripts are allowed could not be saved. It is tried again as long as the window is open. ${why}")
-    } }
+/// Gives the worker what has to be read or written. A reading is owed too when somebody has decided something meanwhile, for that is written after it.
+fn State.keep_scripts(mut s: State) {
+    if s.scripts.refused || s.scripts.out || s.scripts.taken && !s.scripts.unsaved { return }
+    let text: Option<str> = if s.scripts.taken { .Some(std.text.join(["${a.sum} ${a.path}" for a in s.scripts.allowed], "\n")) } else { .None }
+    s.jobs.push(.Allowed { file: s.allowed_file(), text, owed: s.scripts.unsaved })
+    s.scripts.out = true
+    if s.scripts.taken { s.scripts.unsaved = false }
 }
 
 /// The worker that runs the scripts, with everything they start. When the window closes, all of that ends with it. While something runs it looks ten times a
