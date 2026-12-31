@@ -6,6 +6,14 @@ Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built for the wik
 
 The window wrote the pages itself, between two pictures. A page is on the disk when the disk says so (a flush), and on a busy disk that took up to four seconds. So long the window stood still, and letters typed in that time were lost: 18 of 395 on a disk that takes three seconds for every tenth write.
 
+Measured in the finished program ([all runs](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/938-disk)), the longest time without an answer while somebody types on the wiki:
+
+| The disk | before | with the keeper |
+|---|---|---|
+| as it is | 24 ms | 2 ms |
+| every third write takes 3 s | 3,031 ms | 8 ms |
+| every write takes 3 s | 6,029 ms | 3 ms |
+
 ## How it works now
 
 ```mermaid
@@ -29,13 +37,14 @@ stateDiagram-v2
   out --> unsaved: the disk did not take them. A line says so, every look tries again
 ```
 
-Five rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the last one in `app/secrets_tests.blood`.
+Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
 
 | Rule | Why |
 |---|---|
 | While words are out, `known` is what was **sent** | Two saves can follow each other without waiting. If the first was refused, the keeper still knows what the file held (`files.Stuck`) |
 | A pause sends nothing while words of this page are out | However slow the disk is, one save for each page waits, with the newest words |
 | A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
+| An answer that changes nothing on the screen draws nothing (`Msg.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
 | What needs the words waits for the receipts, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn, then `State.work` makes the wishes. All in one turn |
 
