@@ -157,6 +157,13 @@ stateDiagram-v2
 - A push needs the version of the file that holds its choice, so nothing is sent while a choice is on its way. A line that was given after the click goes with it all the same: it waits in the same line.
 - When a choice cannot be written, all projects wait, as before.
 
+**What the program only remembers** is what somebody saw last of each page (`seen.json`, `pkg/wiki/seen.blood`) and who wrote the last words (`written.json`, `pkg/files/marks.blood`). Nobody waits for these.
+
+- The worker reads both together with the pages, the first time. So the answer that brings the pages also says what is new in them, and the window has read nothing.
+- What is done to the pages before that answer is laid aside, and taken in with it.
+- Nothing goes over `written.json` before it was read: it says whose the words of a killed program are.
+- Each of the two is whole every time, and one of it is on its way at a time. The next one has everything that came meanwhile. Before, each look sent one more, and a slow disk still wrote them when the window was long closed. The notes on the map that the disk refused are tried again by the same rule.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -179,9 +186,9 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 
 | Area | State |
 |---|---|
-| Wiki: pages, order, boards put back, `seen.json` | built |
+| Wiki: pages, order, boards put back | built |
 | Boards that a hand changes, old passwords that go out of the notes | built |
-| Who wrote the last words (`written.json`) | built |
+| What was seen last and who wrote the last words (`seen.json`, `written.json`), also reading them | built |
 | Today: typing, clicks, lines from other places | built |
 | Reading the days | built. Only the open one is read by the window, once before the first picture: whoever types at once types behind the words that are there |
 | Notes on the map, also reading them | built |
