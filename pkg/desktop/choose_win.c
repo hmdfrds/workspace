@@ -12,8 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-// In milliseconds. A fresh Explorer could choose it 3.0 to 3.7 s after the click, and about 2 s of that are over when Windows answers.
-enum { EVERY = 250, MOST = 5000 };
+// In milliseconds. On 6 fresh machines the file was chosen 3.0 to 4.6 s after the click, and about 2 s of that are over when Windows answers. Four times what is left, for a slow
+// disk; longer, and the list could jump under somebody who has begun to look through it.
+enum { EVERY = 250, MOST = 10000 };
 
 typedef enum { ELSEWHERE, NOTHING, SOMETHING } Seen;
 

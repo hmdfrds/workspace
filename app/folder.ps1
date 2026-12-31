@@ -1,7 +1,7 @@
 # "Show in folder" chooses the file, also the first time after signing in (#1043; pkg/desktop/choose_win.c). Windows opens the folder then and says "done", and nothing is chosen in
 # it. A machine of GitHub has never shown a folder before, so each run is a first time. Afterwards the window is closed while somebody still looks after it, and has to stay closed.
 # Red when the file is not chosen, when there are two windows, or when a closed one comes back. It opens real windows, so GitHub runs it, before anything else opens a folder.
-param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 10)
+param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 15)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
 
@@ -55,7 +55,8 @@ try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Get-Folder)) { if ($clock.Elapsed.TotalSeconds -gt $Most) { throw 'The folder did not come a third time' }; Start-Sleep -Milliseconds 20 }
     Get-Folder | ForEach-Object { $_.Quit() }
-    Start-Sleep 6
+    # As long as somebody looks after it.
+    Start-Sleep 11
     if (Get-Folder) { throw 'A folder that was closed came back' }
     'closed at once: it stays closed'
 } finally {
