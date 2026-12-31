@@ -1,0 +1,84 @@
+/// What the hands of the person do (#929; docs/design/architecture.md, "Show, and back"). Two things hang on it: Lead's page waits until they rest, and the first key that
+/// writes brings the own page back before it is handed on. So Lead asks nobody, and no letter is lost.
+///
+/// The page has to be back first. A key that is sent once more afterwards is overtaken by the next one, for Windows hands over several at once. So while a
+/// page of Lead covers the own one, the window takes one key at a time (`take_keys`), and the others wait in the queue of Windows (Blood 0.0.28,
+/// pkg/ui/win/shell_win.c, `drain_inbox`).
+///
+/// Refused: the own page drawn below, which keeps the keys. Two pages would be drawn each time, and the arrow keys would move a caret that nobody sees.
+/// Tests: hands_tests.blood.
+namespace workspace
+
+/// So long nobody wrote: they rest, and it is not the space between two letters. That is 239 ms on average (Dhakal and others, "Observations on Typing from 136 Million
+/// Keystrokes", 2018, sentences that were copied). The number itself is a guess.
+const REST_OF_HANDS: u64 = 1_000_000_000
+
+/// `wrote`: when a key wrote last, on the clock that only counts. `composing`: an input method holds a word that is not finished. `held`: a button of the mouse is down.
+@derive(Copy)
+struct Hands { wrote: Option<u64> = .None, composing: bool = false, held: bool = false }
+
+/// Would this change what stands in a field? The keys that only move, mark, copy or scroll do not.
+fn writes(e: ui.Input) -> bool {
+    match e {
+        .Commit { text, .. } | .Preedit { text, .. } => text != ""
+        .Key { key, mods } => {
+            if ui.edit_key(key, mods) is .Delete | .Cut | .Paste | .Undo | .Redo { return true }
+            if mods.cmd || mods.opt || mods.ctrl { return false }
+            match key {
+                .Enter | .Space => true
+                // Letters with Ctrl come a second time, as a sign below the space.
+                .Char { ch } => ch >= 32 && ch != 127
+                _ => false
+            }
+        }
+        _ => false
+    }
+}
+
+/// The same for what Windows says. The words of an input method are not in the event.
+priv fn writes_now(e: ui.engine.HostEvent) -> bool {
+    if e.kind == ui.engine.EV_COMMIT { return true }
+    if e.kind == ui.engine.EV_PREEDIT { return e.mods != 0 }
+    e.input(0.0, 0.0) is .Some(input) && writes(input)
+}
+
+fn Hands.feel(mut h: Hands, e: ui.engine.HostEvent, now: u64) {
+    if e.kind == ui.engine.EV_DOWN { h.held = true }
+    if e.kind == ui.engine.EV_UP || e.kind == ui.engine.EV_BLUR { h.held = false }
+    if e.kind == ui.engine.EV_PREEDIT { h.composing = e.mods != 0 }
+    if e.kind == ui.engine.EV_COMMIT || e.kind == ui.engine.EV_BLUR { h.composing = false }
+    if writes_now(e) { h.wrote = .Some(now) }
+}
+
+/// Is the person in the middle of something that a page over it would interrupt? Whoever writes to the AI is not on the page.
+fn State.is_busy(s: State, now: u64) -> bool {
+    if s.hands.held || s.hands.composing || s.drags() || s.search.open || s.quick is .Some(_) { return true }
+    let on_page = if s.place == Place.Agents && s.shown.len() == 0 { s.agents.keys } else { s.above.now.id != ui.Id.none() && !s.chat.draft.keys }
+    on_page && s.hands.wrote is .Some(at) && now < at + REST_OF_HANDS
+}
+
+/// Does this key belong to the page below? Not when something of what is shown has the keys, or a field above it.
+fn State.goes_home(s: State, scene: ui.Scene<Msg>) -> bool {
+    s.shown.len() > 0 && s.front() == Front.Page && s.shown[0].keys.id != ui.Id.none() && scene.focused() == ui.Id.none()
+}
+
+/// The next inputs of the window, which stand in `events` afterwards. False when it is to close.
+priv fn take_keys(mut window: ui.Window, wait: u64, mut events: Vec<ui.engine.HostEvent>, mut scene: ui.Scene<Msg>, mut s: State) -> bool needs { ui.WindowHost } {
+    if !s.goes_home(scene) { return window.poll_inputs_with(wait, mut events, mut scene, mut s, ui.OutlineText {}, draw, on) }
+    let one: Vec<ui.engine.HostEvent> = [events[0]]
+    for ix in 0..events.len() {
+        if window.poll_window(if ix == 0 { wait } else { 0 }, mut one, mut scene, ui.OutlineText {}) == 0 { return !scene.quit }
+        events[ix] = one[0]
+        let home = writes_now(one[0])
+        if home {
+            ui.dispatch_with(mut scene, mut s, .Hide, draw, on)
+            // The field has the keys once it is drawn, and what was marked in it comes with `keep_keys`.
+            let _ = scene.step_host_with(s, mut window, draw)
+            s.keep_keys(mut scene, false)
+        }
+        if !window.route_event_with(one[0], mut scene, mut s, draw, on) { return false }
+        // The mouse may bring many at once, and they need no picture in between. A key does, for it can open or close something.
+        if home || ui.engine.ev_needs_routes(one[0]) { return true }
+    }
+    true
+}

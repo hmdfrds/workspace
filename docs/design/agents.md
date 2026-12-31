@@ -34,6 +34,8 @@ A disk can take a file and say no all the same. So what was given to either file
 
 For a [reply to a line](today.md#a-request-can-outlast-its-answer), Chat keeps a confirmed post until the line has its ID on disk. If the program stops between the saves, it finishes on the next start without sending again ([posted.blood](../../pkg/chat/posted.blood)). If the original line is gone, the reply stays in the chat and Workspace tells you.
 
+A question is the yes for all the reading that its answer needs. When the wiki has nothing about it, the Lead reads the code and lets a helper ask git, and does not offer to do so ([tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/952-look-by-itself), #952).
+
 ### Choosing a model
 
 Click the model below the field. **Choosing…** stays there until OpenCode answers. You can send a message right away. Chat saves it, then waits for the answer to that choice. A refused choice, a pause, a limit, a lost connection or closing the window keeps the words for you. A confirmation that the message already arrived prevents a second send. [How the field works](../../pkg/chat/models.blood) · [Waiting messages](../../pkg/chat/posted.blood)
@@ -147,6 +149,12 @@ Ctrl+Alt+B hides or restores chat beside Changes. Ctrl+Shift+N outside Agents [a
 Click **asks you** on a [line](today.md#3-the-words) to open the question of that line. The order tells Workspace which direct helper owns the line. A helper further down may have asked. Its own session and question IDs select the answer. An earlier poll cannot bring an answered question back while OpenCode catches up.
 
 The Workspace conversation and its helpers can ask for permission or for words. `pkg/opencode/opencode.blood` answers non-required permissions once. A required permission or a failed reply stays for you. OpenCode handles forms that need words. For separate sessions Workspace reads the questions and opens OpenCode to answer them.
+
+Another version of OpenCode can give answers of another shape. Such an answer is never read as an empty list, for a helper would wait and the window would show nobody waiting (#920). [Which rule holds](../../pkg/opencode/read.blood) depends on what the list is for:
+
+- **Questions, forms and sessions:** each row counts. One that cannot be read is enough for Chat to say "opencode 3.0.0 does not say what its sessions ask". What could be read stays, and the chat goes on.
+- **Messages, models and services:** a row of an unknown kind is left out. An answer without a list shows "opencode gave an answer that this program does not understand".
+- **Who is at work:** nothing else can be known without it, so Chat shows that sentence and tries again.
 
 ## 6. Opening a session
 
