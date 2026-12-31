@@ -438,6 +438,8 @@ Windows does not rename a folder that lies above a watched one while the program
 
 Measured on 31 December 2026 with ten projects in a Linux and nobody at the window, processor time in three minutes: the Linux 17.8 s before and 7.6 s with the first step, the program 2.4 s and 1.1 s. A trace of the file server in the Linux then showed who else read there: the question for the main lines, which went through all folders again on every page. Without that, and with the list of projects that stands, the same evening and one after the other: the Linux 9.3 s and 4.3 s, the program 1.2 s and 0.2 s. What is left is the script that listens.
 
+On Windows, on 1 January 2027, with three projects and nobody at the window: 135 gits in three minutes before, 7.2 s of their own time and 1.5 s of the program; now none, and 0.6 s of the program.
+
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one. The same holds for the tasks (#921): a look that reads no file and misses none leaves the cards as they are (`State.take` in [Tasks](../../pkg/tasks/disk.blood)). So whatever else changes what a card shows arranges the cards itself. And what the window does with all lines, tasks or days at a look goes through them once, with a map or a set and never with a search for each of them.
 
 ```mermaid
