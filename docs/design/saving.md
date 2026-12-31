@@ -193,7 +193,7 @@ sequenceDiagram
 
 - Refused, or the chat is another one by then, or the window closes: nothing goes out, the line says "not sent", and number 7 is kept for the next try.
 - The same when the window closes, or the chat stops, while the page or its pictures are still on their way: then the line has no number yet, and says "not sent" too.
-- The file keeps what did not go. So the line still says "not sent" after a restart, as a message does above the field of the chat. Nothing of it goes out by itself: only Ctrl+Enter gives it again (#1020).
+- The file keeps what did not go. So the line still says "not sent" after a restart, as a message does above the field of the chat. Nothing of it goes out by itself: only Ctrl+Enter gives it again (#1020). When the window closes before the file was ever read, it waits for that one answer, and then writes the line beside the others.
 - A line that was sent and never confirmed, and a reply, ask the disk first whether it still has what they belong to.
 - Another window can write this file too. The worker says what it found, and the window decides: it takes these lines in, or, when something happened here meanwhile, writes its own and keeps the others beside them.
 - What the disk refused goes along with whatever is given to it next: a reply, a line once more, the look after 20 seconds at the latest, and the end. So nobody is turned away by a disk that is well again (#1017).
