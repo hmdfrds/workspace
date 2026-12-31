@@ -303,7 +303,7 @@ Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
 | | Limit | Before #936 | Now |
 |---|---|---|---|
-| work of the window for one look, in million steps of the processor | 190 | **278 to 471** | 81 to 125 |
+| work of the window for one look, in million steps of the processor | 160 | **278 to 471** | 81 to 125 |
 | its work in each second between two looks | 12 | 1.1 to 4.3 | 1.1 to 4.3 |
 | read from the disk | 1 MB | **3.4 MB**, the file of the lines | less than 0.1 MB |
 
@@ -312,6 +312,7 @@ Measured on 18 of GitHub's machines with five kinds of processors on 31 December
 - **No yardstick here.** At first the work was held against the one of a letter, above. It fits there, and not here: on a quick kind of processor the yardstick takes half the steps and the look nearly as many as anywhere, for it goes through thousands of names and texts in memory. So a good program was red there, once in 32 builds. Four measures were tried on the same machines. With the plain steps there are 2.2 times between the dearest good one and the cheapest slow one. A yardstick that looks names up in memory had 2.35, which is not worth a second piece of work.
 - **One look is counted, and not 20 seconds.** What the window does all the time, look or not, differs four times from machine to machine. It has a limit of its own.
 - **The first look after the start does not count**, it costs up to twice as much. Of the two behind it the cheaper one counts, for whatever else runs on the machine only adds to it.
+- **The limit was 190 until 1 January 2027.** Then #1009 made each look dearer by 40 %, 155 on average, and only one of 16 builds was red. In 45 builds without that fault a look took 79 to 154, so 160 is above every one of them. It is still coarse: 5 of the 16 would be red. Above the limit two more looks are taken, and the cheapest of the four counts.
 - **A window that does not look at all is red**, or it would be the cheapest.
 - Refused: how much more a look takes when the workspace is twice as large. It needs no limit for a processor, but it does not tell the two programs apart: 1.4 to 1.95 times now, 2.1 to 2.9 before.
 
