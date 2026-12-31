@@ -142,7 +142,8 @@ An end counts as seen when OpenCode's viewing time reaches its idle time. Ends t
 | Ctrl+Shift+F | Open [Search](search.md) above the terminal |
 | Ctrl+Shift+B | Fold or restore the menu |
 | Ctrl+V | Paste text. With no text OpenCode can look for a picture. |
-| Ctrl+C, Ctrl+N, Ctrl+Shift+N, Ctrl+F and other terminal keys | Pass through to OpenCode |
+| Ctrl+C, Ctrl+N, Ctrl+Shift+N, Ctrl+F, Alt with a letter and other terminal keys | Pass through to OpenCode |
+| All three mouse buttons and the wheel | Pass through to OpenCode |
 
 Ctrl+Alt+B hides or restores chat beside Changes. Ctrl+Shift+N outside Agents [adds a line to Today](today.md#a-line-from-here).
 
@@ -164,7 +165,9 @@ The chat ID lives in `chat.json`. If another program holds that file at the star
 
 `app/terminal.blood` owns a single terminal. It starts OpenCode against that server, in the first project folder or the workspace folder if none is set. `pkg/opencode/screen.blood` supplies the platform, server, `--yolo` and any requested session. Windows and WSL use their own programs.
 
-Moving to another page takes focus away from the terminal. Returning can reuse the screen and its tabs. Opening a different session or reconnecting to a different server can replace the screen. When the terminal ends, **Open again** starts another. A failure can leave its last words in view.
+Moving to another page takes focus away from the terminal. Returning can reuse the screen and its tabs. Opening a different session or reconnecting to a different server can replace the screen. After a reconnection it opens the session that was looked at last. When the terminal ends, **Open again** starts another. A failure can leave its last words in view.
+
+**Light and dark.** OpenCode asks the terminal whether its background is light, and the console of Windows always answers "black". So in a light window Workspace starts it with the setting for light (`OPENCODE_CLI_CONFIG_CONTENT`, for this one start). No file of OpenCode is written, and a colour that you chose in OpenCode yourself wins. A theme that changes from light to dark, or back, reaches OpenCode when it starts the next time (#228).
 
 ## 7. What the AI is told
 
