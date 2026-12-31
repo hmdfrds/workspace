@@ -82,7 +82,7 @@ The normal quiet checks can show **no answer** before the hour. After two quiet 
 
 ## 4. The page
 
-A day starts at 06:30 local time. `Today/2026-12-28.md` holds one page. Typing schedules a save after a third of a second. A failed save keeps the draft and shows the error.
+A day goes from midnight to midnight, local time. `Today/2026-12-28.md` holds one page. Typing schedules a save after a third of a second. A failed save keeps the draft and shows the error.
 
 Another version of a day, `2026-12-28 (2).md` from here or `2026-12-28-LAPTOP.md` from a program that syncs the folder, is no page. A line at the top names the file as long as it is there (`is_beside`, `pkg/today/boxes.blood`).
 
@@ -102,7 +102,7 @@ When Workspace has the keyboard, **Ctrl+Shift+N** opens one line over the curren
 
 The line shows a link to the open task, wiki page, place on the map or single commit. Click **×** or press **Tab** and **Enter** to remove it. Without a clear destination the line has no link. No selected words are copied. A link such as `[shop/ship.ts](../Map/shop/ship.ts#map)` returns straight to the file. Only the exact `#map` without a proof title does that.
 
-Enter uses the writing day at that moment. Midnight still belongs to yesterday. A new day starts at 06:30. Today keeps the open draft and carries its undo steps past the new line, also when that day was left earlier. A box on the new line appears in Tasks.
+Enter uses the day of that moment. Today keeps the open draft and carries its undo steps past the new line, also when that day was left earlier. A box on the new line appears in Tasks.
 
 A failed save leaves the field open. If the answer was lost, Enter checks the original day against the bytes before and after the write. When neither matches, the line stays in the field and nothing is added again. This check belongs to this field alone. You can write the same line twice on purpose.
 
