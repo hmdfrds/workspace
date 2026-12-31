@@ -9,8 +9,9 @@ test "the last open copy on a day counts, and opening one again counts" {
         std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
         std.sys.Fs.write(name, std.bytes.of_str("# Ship"))?
         let s = on_folder(dir.path())
+        let k = Keeper {}
         s.refresh()
-        settle(mut s)
+        settle(mut s, mut k)
         let open = markdown.boxes_in("- [ ] Ship\n- [ ] Ship")
         let half = markdown.boxes_in("- [x] Ship\n- [ ] Ship")
         let both = markdown.boxes_in("- [x] Ship\n- [x] Ship")
@@ -18,17 +19,18 @@ test "the last open copy on a day counts, and opening one again counts" {
         assert s.waiting_tick() is .None
         s.before_day(day, half, both)
         s.before_day(day, half, both)
-        assert s.days_to_check(true).len() == 0
-        settle(mut s)
-        assert s.days_to_check(false).len() == 1
+        // The day itself is saved after it. The task waits for that.
+        assert s.jobs.len() == 1 && s.tasks[0].done == ""
+        assert s.days_to_check(true) == [day.clone()] && s.days_to_check(false).len() == 0
         s.saved_day(day, both)
-        s.keep_links()
-        assert s.tasks[0].done == "yes" && s.acts.len() == 1 && !s.acts[0].ai
-        s.before_day(day, both, half)
+        // One question at a time.
         assert s.days_to_check(true).len() == 0
-        settle(mut s)
+        settle(mut s, mut k)
+        assert s.tasks[0].done == "yes" && s.acts.len() == 1 && !s.acts[0].ai && s.waiting_tick() is .None && s.days_to_check(false).len() == 0
+        s.before_day(day, both, half)
+        assert s.days_to_check(true).len() == 1
         s.saved_day(day, half)
-        s.keep_links()
+        settle(mut s, mut k)
         assert std.sys.Fs.read_text(name)? == "# Ship" && s.acts.len() == 2 && !s.acts[1].ai
     }
 }
@@ -38,6 +40,7 @@ test "moving a checkbox or turning one shared by several pages leaves the pages 
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = on_folder(dir.path())
+        let k = Keeper {}
         let day = "2026-03-05"
         let was = markdown.boxes_in("- [ ] Ship\n- [ ] Explain the changes")
         let next = markdown.boxes_in("- [x] Explain the changes\n- [ ] Ship\n- [x] New")
@@ -47,7 +50,7 @@ test "moving a checkbox or turning one shared by several pages leaves the pages 
             std.sys.Fs.write("${dir.path()}/Tasks/${t.file}", std.bytes.of_str(t.raw()))?
         }
         s.refresh()
-        settle(mut s)
+        settle(mut s, mut k)
         assert s.tasks.len() == 4
         s.before_day(day, was, next)
         assert s.waiting_tick() is .None && s.acts.len() == 0
@@ -59,11 +62,12 @@ test "adding or removing a twin is no instruction, even when all remaining boxes
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = on_folder(dir.path())
+        let k = Keeper {}
         std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
         std.sys.Fs.write("${dir.path()}/Tasks/ship.md", std.bytes.of_str("# Ship"))?
         std.sys.Fs.write("${dir.path()}/Tasks/send.md", std.bytes.of_str("---\ndone: yes\n---\n# Send"))?
         s.refresh()
-        settle(mut s)
+        settle(mut s, mut k)
         let was = markdown.boxes_in("- [x] Ship\n- [ ] Ship\n- [x] Send")
         let next = markdown.boxes_in("- [x] Ship\n- [x] Send\n- [ ] Send")
         s.before_day("2024-10-04", was, next)
@@ -91,27 +95,53 @@ test "a second part can take the decision away while the first is still waiting"
         std.sys.Fs.make_dir_all(root)?
         std.sys.Fs.write(file, std.bytes.of_str("${head}Pack"))?
         let s = on_folder(dir.path())
+        let k = Keeper {}
         s.refresh()
-        settle(mut s)
+        settle(mut s, mut k)
         let day = "2026-03-05"
         let next = markdown.boxes_in("- [x] Ship")
-        // An earlier read made before the second page arrives must never grant the tick.
-        s.refresh()
-        let earlier = do_job(s.jobs[0], 0)
-        s.jobs = []
         s.before_day(day, markdown.boxes_in("- [ ] Ship"), next)
+        settle(mut s, mut k)
         assert s.waiting_tick() is .Some(_)
+        // Nobody has read this one when the day is saved.
         std.sys.Fs.write("${root}/20260307-120201-2.md", std.bytes.of_str("${head}Send"))?
-        assert s.days_to_check(true).len() == 0
-        say(mut s, .Read(earlier))
-        assert s.days_to_check(false).len() == 0
         s.saved_day(day, next)
-        assert s.waiting_tick().is_some() && std.sys.Fs.read_text(file)? == "${head}Pack"
-        settle(mut s)
-        assert s.days_to_check(false).len() == 1
-        s.saved_day(day, next)
+        settle(mut s, mut k)
         assert std.sys.Fs.read_text(file)? == "${head}Pack"
         assert s.waiting_tick() is .None && s.said.any()
+    }
+}
+
+test "words that somebody types in the task while its day is on the way do not make another task of it (#938)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let day = "2024-10-04"
+        let name = "${dir.path()}/Tasks/ship.md"
+        std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
+        std.sys.Fs.write(name, std.bytes.of_str("# Ship"))?
+        let s = on_folder(dir.path())
+        let k = Keeper {}
+        s.refresh()
+        settle(mut s, mut k)
+        let next = markdown.boxes_in("- [x] Ship")
+        s.before_day(day, markdown.boxes_in("- [ ] Ship"), next)
+        say(mut s, .Open { file: "ship.md" })
+        say(mut s, .Page(.Page { top: 0.0, stroke: .Write { text: "\nBy train" } }))
+        s.keep_all()
+        settle(mut s, mut k)
+        assert s.waiting_tick() is .Some(_) && std.sys.Fs.read_text(name)?.contains("By train")
+        s.saved_day(day, next)
+        settle(mut s, mut k)
+        assert std.sys.Fs.read_text(name)? == "---\ndone: yes\n---\n# Ship\nBy train" && !s.said.any()
+        assert s.tasks[0].done == "yes" && s.page.page.text == "# Ship\nBy train"
+        // But another program makes another one of it.
+        s.before_day(day, next, markdown.boxes_in("- [ ] Ship"))
+        settle(mut s, mut k)
+        std.sys.Fs.write(name, std.bytes.of_str("---\ndone: yes\n---\n# Ship\nBy boat"))?
+        s.saved_day(day, markdown.boxes_in("- [ ] Ship"))
+        settle(mut s, mut k)
+        assert std.sys.Fs.read_text(name)?.ends_with("By boat") && s.tasks[0].done == "yes" && s.said.note.contains("left alone") && s.waiting_tick() is .None
     }
 }
 
@@ -124,29 +154,25 @@ test "a waiting list replaced elsewhere cannot release either side of a click" {
             let state = "${root}/pending-boxes.json"
             let day = "2024-10-04"
             let s = on_folder(dir.path())
+            let k = Keeper {}
             std.sys.Fs.make_dir_all(root)?
             std.sys.Fs.write("${root}/ship.md", std.bytes.of_str("# Ship"))?
             s.refresh()
-            settle(mut s)
+            settle(mut s, mut k)
             let boxes = markdown.boxes_in("- [x] Ship")
             if side == "day" {
                 s.before_day(day, markdown.boxes_in("- [ ] Ship"), boxes)
-                assert s.days_to_check(true).len() == 0
-                settle(mut s)
-                assert s.checked_ticks()
+                settle(mut s, mut k)
             } else {
-                let turn = Turned { day: day.clone(), row: 0, line: "- [x] Ship", to: "- [ ] Ship" }
-                s.before_boxes("ship.md", "# Ship", .Kept, [turn])?
-                assert s.ready_boxes().len() == 1
+                k.before_boxes("ship.md", "# Ship", .Kept, on_days([Turned { day: day.clone(), row: 0, line: "- [x] Ship", to: "- [ ] Ship" }])?)?
+                assert k.ready_boxes().len() == 1
             }
             std.sys.Fs.write(state, std.bytes.of_str("{\"tasks\":[]}"))?
-            if side == "day" { s.saved_day(day, boxes) }
-            else { assert s.ready_boxes().len() == 0 }
-            s.keep_links()
-            assert s.report().trouble.contains("changed elsewhere")
-            // A look without a new listing cannot clear the warning about this file.
-            assert s.ready_boxes().len() == 0
-            assert s.report().trouble.contains("changed elsewhere")
+            for _ in 0..2 {
+                if side == "day" { s.saved_day(day, boxes) } else { s.refresh() }
+                settle(mut s, mut k)
+                assert s.ready_boxes().len() == 0 && s.report().trouble.contains("changed elsewhere")
+            }
             assert std.sys.Fs.read_text("${root}/ship.md")? == "# Ship"
             assert std.sys.Fs.read_text(state)? == "{\"tasks\":[]}"
         }

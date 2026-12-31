@@ -50,76 +50,73 @@ fn Waiting.valid(q: Waiting) -> bool {
     true
 }
 
-/// An open box waiting to lose its mark is still part of the deleted task. It is not a new card.
-fn State.box_leaving(s: State, box: Box) -> bool {
-    for item in s.links.waiting.tasks {
-        if item.result != SavedAs.Deleted { continue }
-        for batch in item.days {
-            if batch.day == box.day && batch.edits.any(|edit| edit.row == box.row && edit.matches(box.line)) { return true }
-        }
-    }
-    false
-}
+/// One entry for each task: the next click waits until its day has this one.
+fn Waiting.has(q: Waiting, file: str) -> bool { q.tasks.any(|x| x.file == file) || q.ticks.any(|x| x.file == file) }
 
 fn proof(raw: str) -> str { std.enc.base64_str(fingerprint(raw), .Standard) }
 
-/// Write this first. If the program stops here the task's old bytes grant no change to a day.
-fn State.before_boxes(mut s: State, file: str, raw: str, result: SavedAs, all: Vec<Turned>) needs { std.sys.Fs } fails { NoList } {
-    if all.len() == 0 { return }
-    s.read_links()?
-    let item = After { file: file.clone(), result, mark: proof(raw) }
+/// What these clicks do on each day.
+fn on_days(all: Vec<Turned>) -> Vec<OnDay> fails { NoList } {
+    let days: Vec<OnDay> = []
     for x in all {
         let .Some(edit) = markdown.box_edit(x.row, x.line, x.to) else {
             fail NoList { why: "The box on ${x.day} could not be changed." }
         }
-        if item.days.find_index(|d| d.day == x.day) is .Some(ix) { item.days[ix].edits.push(edit) }
-        else { item.days.push(OnDay { day: x.day.clone(), edits: [edit] }) }
+        if days.find_index(|d| d.day == x.day) is .Some(ix) { days[ix].edits.push(edit) }
+        else { days.push(OnDay { day: x.day.clone(), edits: [edit] }) }
     }
-    if s.links.waiting.tasks.any(|x| x.file == file) || s.links.waiting.ticks.any(|x| x.file == file) { fail NoList { why: WAIT_FOR_DAY.clone() } }
-    let next = s.links.waiting.clone()
-    next.tasks.push(item)
-    s.store_links(next)?
+    days
+}
+
+/// Write this first. If the program stops here the task's old bytes grant no change to a day.
+fn Keeper.before_boxes(mut k: Keeper, file: str, raw: str, result: SavedAs, days: Vec<OnDay>) needs { std.sys.Fs } fails { NoList } {
+    if days.len() == 0 { return }
+    k.read_links()?
+    if k.links.waiting.has(file) { fail NoList { why: WAIT_FOR_DAY.clone() } }
+    let next = k.links.waiting.clone()
+    next.tasks.push(After { file: file.clone(), result, mark: proof(raw), days: days.clone() })
+    k.store_links(next)?
 }
 
 /// If the first save is still waiting, ordinary typing changes the expected bytes. It must be saved even
 /// when updating the list fails. Never move the mark of a click whose task already reached the disk.
-fn State.before_typing(mut s: State, ix: u64) needs { std.sys.Fs } {
-    let file = s.tasks[ix].file.clone()
-    let at = s.links.waiting.tasks.find_index(|x| x.file == file && x.result == SavedAs.Kept && x.confirmed is .None) ?? return
-    let mark = proof(s.tasks[ix].raw())
-    if mark == s.links.waiting.tasks[at].mark { return }
-    let queue = s.links.waiting.clone()
-    if s.matches_task(queue.tasks[at]) == .Some(true) {
-        let stamp = s.recorded() ?? return
+fn Keeper.before_typing(mut k: Keeper, file: str, raw: str) needs { std.sys.Fs } {
+    let at = k.unconfirmed(file) ?? return
+    let mark = proof(raw)
+    if mark == k.links.waiting.tasks[at].mark { return }
+    let queue = k.links.waiting.clone()
+    if k.matches_task(queue.tasks[at]) == .Some(true) {
+        let stamp = k.recorded() ?? return
         queue.tasks[at].confirmed = .Some(stamp)
     } else { queue.tasks[at].mark = mark }
-    let _ = s.save_progress(queue)
+    let _ = k.save_progress(queue)
 }
 
-/// An address alone is not the file that was on the card. A replacement at the same path stays where it is.
-fn State.before_move(mut s: State, file: str, deleted: bool, all: Vec<Turned>) -> str needs { std.sys.Fs } {
+/// Another program wrote in other lines of the task meanwhile, and both are in its file now. The click is in it too, so its day gets it.
+fn Keeper.held_more(mut k: Keeper, file: str, text: str) needs { std.sys.Fs } {
+    let at = k.unconfirmed(file) ?? return
+    let queue = k.links.waiting.clone()
+    queue.tasks[at].mark = proof(text)
+    let _ = k.save_progress(queue)
+}
+
+priv fn Keeper.unconfirmed(k: Keeper, file: str) -> Option<u64> { k.links.waiting.tasks.find_index(|x| x.file == file && x.result == SavedAs.Kept && x.confirmed is .None) }
+
+/// An address alone is not the file that was on the card. A replacement at the same path stays where it is. `known`: what stood on the card.
+fn Keeper.before_move(mut k: Keeper, file: str, known: str, deleted: bool, all: Vec<OnDay>) -> str needs { std.sys.Fs } {
     if all.len() == 0 { return "" }
-    let changed = "This task changed. Check it again before moving it."
-    let known = if deleted {
-        let ix = s.task_at(file) ?? return changed
-        s.tasks[ix].known.clone()
-    } else {
-        let ix = s.dropped.find_index(|t| t.file == file) ?? return changed
-        s.dropped[ix].known.clone()
-    }
-    let dir = if deleted { "${s.folder}/Tasks" } else { "${s.folder}/Tasks/Deleted" }
-    match one(dir, file) {
-        .Ok(.Some(raw)) => if raw != known { s.refresh(); return changed }
-        .Ok(.None) => { s.refresh(); return changed }
+    let same = match one(if deleted { "${k.folder}/Tasks" } else { "${k.folder}/Tasks/Deleted" }, file) {
+        .Ok(now) => now == .Some(known.clone())
         .Err(why) => return why.clone()
     }
+    if !same { let _ = k.look(); return "This task changed. Check it again before moving it." }
     let result = if deleted { SavedAs.Deleted } else { SavedAs.Restored }
-    try { s.before_boxes(file, known, result, all)?; "" } catch { NoList { why } => why }
+    try { k.before_boxes(file, known, result, all)?; "" } catch { NoList { why } => why }
 }
 
 /// Check the file independently of a return code, including after a restart. An inaccessible file proves neither result.
-priv fn State.matches_task(s: State, item: After) -> Option<bool> needs { std.sys.Fs } {
-    let dir = "${s.folder}/Tasks"
+priv fn Keeper.matches_task(k: Keeper, item: After) -> Option<bool> needs { std.sys.Fs } {
+    let dir = "${k.folder}/Tasks"
     let live = match one(dir, item.file) { .Ok(x) => x.clone(), .Err(_) => return .None }
     let here = live is .Some(raw) && proof(raw) == item.mark
     if item.result == SavedAs.Kept { return .Some(here) }
@@ -132,8 +129,8 @@ priv fn State.matches_task(s: State, item: After) -> Option<bool> needs { std.sy
 }
 
 /// A later save of the person's words is fine. A move in the opposite direction cancels the remaining work.
-priv fn State.same_place(s: State, item: After) -> Option<bool> needs { std.sys.Fs } {
-    let dir = "${s.folder}/Tasks"
+priv fn Keeper.same_place(k: Keeper, item: After) -> Option<bool> needs { std.sys.Fs } {
+    let dir = "${k.folder}/Tasks"
     let live = "${dir}/${item.file}"
     let gone = item.result == SavedAs.Deleted
     let path = if gone { "${dir}/Deleted/${item.file}" } else { live.clone() }
@@ -141,14 +138,6 @@ priv fn State.same_place(s: State, item: After) -> Option<bool> needs { std.sys.
         if gone && std.sys.Fs.exists(live)? || !std.sys.Fs.exists(path)? { return .Some(false) }
         if std.sys.Fs.stat(path)?.kind is .File { .Some(true) } else { .None }
     } catch { std.sys.IoError { .. } => .None }
-}
-
-/// The status disappears with the last unfinished day. A task that has not been saved has its own warning.
-pub fn State.waiting_day(s: State) -> Option<str> {
-    for item in s.links.waiting.tasks {
-        if item.confirmed.is_some() && item.days.len() > 0 { return .Some(item.days[0].day.clone()) }
-    }
-    .None
 }
 
 fn After.offer(item: After, mut days: Vec<DueDay>, recovered: bool) {
@@ -161,68 +150,65 @@ fn After.offer(item: After, mut days: Vec<DueDay>, recovered: bool) {
 
 /// The first time, require the exact result. Save the decision before changing a day.
 /// Once confirmed, ordinary typing in the task cannot erase a debt to a busy day.
-pub fn State.ready_boxes(mut s: State) -> Vec<DueDay> needs { std.sys.Fs } {
-    if s.links.reading == Reading.Idle { return [] }
+fn Keeper.ready_boxes(mut k: Keeper) -> Vec<DueDay> needs { std.sys.Fs } {
+    if k.links.reading == Reading.Idle { return [] }
     try {
-        s.read_links()?
+        k.read_links()?
         // Check both directions, even while the day waits for a new listing of tasks.
-        if s.links.dirty {
-            if !s.flush_links() { return [] }
-        } else if s.links.waiting.tasks.len() > 0 || s.links.waiting.ticks.len() > 0 { s.same_links()? }
-    } catch { NoList { why } => { s.links.check_error = why; return [] } }
-    s.links.check_error = ""
-    if s.links.waiting.tasks.len() == 0 { return [] }
-    let queue = Waiting { tasks: [], ticks: s.links.waiting.ticks.clone() }
+        if k.links.dirty {
+            if !k.flush_links() { return [] }
+        } else if k.links.waiting.tasks.len() > 0 || k.links.waiting.ticks.len() > 0 { k.same_links()? }
+    } catch { NoList { why } => {
+        if k.links.dirty { k.links.save_error = why } else { k.links.check_error = why }
+        return []
+    } }
+    k.links.check_error = ""
+    if k.links.waiting.tasks.len() == 0 { return [] }
+    let queue = Waiting { tasks: [], ticks: k.links.waiting.ticks.clone() }
     let ready: Vec<DueDay> = []
-    for item in s.links.waiting.tasks {
-        if item.confirmed is .None && s.task_at(item.file) is .Some(ix) && s.tasks[ix].unsaved {
+    for item in k.links.waiting.tasks {
+        if item.confirmed is .None && k.task_at(item.file) is .Some(ix) && k.tasks[ix].unsaved {
             queue.tasks.push(item.clone())
             continue
         }
         let confirmed = item.confirmed.is_some()
-        let answer = if confirmed { s.same_place(item) } else { s.matches_task(item) }
+        let answer = if confirmed { k.same_place(item) } else { k.matches_task(item) }
         let next = item.clone()
         match answer {
             .Some(true) => {
-                if !confirmed { next.confirmed = s.recorded() }
-                if next.confirmed.is_some() { next.offer(mut ready, s.links.recovered.contains(next.file)) }
-                else { s.links.check_error = "Waiting to check when the list of boxes was saved." }
+                if !confirmed { next.confirmed = k.recorded() }
+                if next.confirmed.is_some() { next.offer(mut ready, k.links.recovered.contains(next.file)) }
+                else { k.links.check_error = "Waiting to check when the list of boxes was saved." }
             }
             .Some(false) => {
-                if s.said.trouble == "" { s.said.note = "Tasks/${item.file} changed. Its waiting boxes were left alone." }
+                if k.trouble == "" { k.note = "Tasks/${item.file} changed. Its waiting boxes were left alone." }
                 continue
             }
-            .None => s.links.check_error = "Waiting to check Tasks/${item.file} before changing a box."
+            .None => k.links.check_error = "Waiting to check Tasks/${item.file} before changing a box."
         }
         queue.tasks.push(next)
     }
-    if queue != s.links.waiting {
-        if !s.save_progress(queue) { return [] }
-        s.arrange()
+    if queue != k.links.waiting {
+        if !k.save_progress(queue) { return [] }
     }
     ready
 }
 
+/// What is said as long as a waiting box could not be written down or checked.
+fn Keeper.behind(k: Keeper) -> str { if k.links.save_error != "" { k.links.save_error.clone() } else { k.links.check_error.clone() } }
+
 /// Forget just the days that answered. If the last write fails, the same day can recognise its own result.
-pub fn State.answered_box(mut s: State, day: DueDay) {
-    for ix in 0..s.links.waiting.tasks.len() {
-        let file = s.links.waiting.tasks[ix].file.clone()
-        if day.clicks.any(|x| x.file == file) {
-            s.links.waiting.tasks[ix].days.retain(|d| d.day != day.day)
-            s.links.dirty = true
+fn Keeper.answered(mut k: Keeper, day: str, names: Vec<str>) {
+    for ix in 0..k.links.waiting.tasks.len() {
+        if names.contains(k.links.waiting.tasks[ix].file) {
+            k.links.waiting.tasks[ix].days.retain(|d| d.day != day)
+            k.links.dirty = true
         }
     }
 }
 
-pub fn State.keep_links(mut s: State) needs { std.sys.Fs } {
-    if s.links.owners == Owners.Ready { s.links.owners = .Idle }
-    if !s.links.dirty { return }
-    let _ = s.flush_links()
-    s.arrange()
-}
-
-priv fn State.flush_links(mut s: State) -> bool needs { std.sys.Fs } {
-    s.links.waiting.tasks.retain(|x| x.days.len() > 0)
-    let waiting = s.links.waiting.clone()
-    s.save_progress(waiting)
+priv fn Keeper.flush_links(mut k: Keeper) -> bool needs { std.sys.Fs } {
+    k.links.waiting.tasks.retain(|x| x.days.len() > 0)
+    let waiting = k.links.waiting.clone()
+    k.save_progress(waiting)
 }

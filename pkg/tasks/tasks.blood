@@ -1,6 +1,6 @@
 /// Tasks: what the person still wants and nobody works on, from all days, as cards. The decision: issue #91, with the design in
 /// docs/design/tasks.md. Here is what it knows and how it answers; card.blood says what stands there, board.blood draws the cards, page.blood
-/// the page of a task, task.blood is such a page and disk.blood keeps it. Tests: board_tests.blood, reading_tests.blood.
+/// the page of a task, and task.blood is such a page. The window never touches a file: given.blood gives everything away, and keeper.blood does it. Tests: board_tests.blood, reading_tests.blood.
 namespace tasks
 
 pub struct State {
@@ -61,26 +61,39 @@ pub struct State {
     menu: Vec<Settled> = []
     /// The tasks that were deleted since the start and can come back.
     dropped: Vec<Task> = []
-    /// At most one current version and one confirmed change per recently inspected task (version.blood).
-    versions: Vec<Version> = []
     said: look.Notice = look.Notice {}
-    /// What the last reading of the files could not take in.
+    /// What the last look could not take in, the known pages that could not be checked for changes, and whether every page was read.
     unread: look.Notice = look.Notice {}
-    /// Known pages that could not be checked for changes.
     unread_pages: Vec<str> = []
-    /// The files as they were read last, how often one was written here, and whether an answer is under way and one more is wanted after it
-    /// (disk.blood).
-    stamps: Vec<files.Stamp> = []
-    writes: u64 = 0
-    asked: bool = false
-    again: bool = false
-    /// Work on the disk that is waiting for `State.work`, and what a worker does.
+    listed: bool = false
+    /// Work that needs the clock, for `State.work`, and what goes to the keeper.
     wants: Vec<Want> = []
-    /// One click can change a task and boxes on several days (linked.blood).
-    links: Links = Links {}
     jobs: Vec<Job> = []
-    /// Tasks whose words the disk did not take.
-    stuck: files.Stuck = files.Stuck {}
+    /// How many wishes were given, the last one that was answered, and what is on its way (given.blood).
+    sent: u64 = 0
+    answered: u64 = 0
+    out: Vec<Sent> = []
+    moves: Vec<Move> = []
+    asked: Vec<Asked> = []
+    through: Vec<Through> = []
+    /// The look that is on its way, 0 for none, and whether one more is wanted after it. `taken`: files that the window read itself since (one.blood).
+    looking: u64 = 0
+    again: bool = false
+    taken: Vec<str> = []
+    /// The question whether tasks can follow their days: the last one that is on its way, and whether it is to be asked again.
+    following: u64 = 0
+    check: bool = false
+    /// What the keeper said last: the boxes that wait, those that their days can have now, words that are not on the disk, and a waiting box that could not be checked.
+    waiting: Waiting = Waiting { tasks: [] }
+    ready: Vec<DueDay> = []
+    unsaved: str = ""
+    behind: str = ""
+    owing: bool = false
+    nowhere: bool = false
+    /// There is news since the last `State.work`.
+    landed: bool = false
+    /// This is the window of the person.
+    owner: bool = false
     /// What this area did to its files, until the program takes it for the history of the pages (`State.gather_acts` in app/work.blood).
     acts: Vec<files.Act> = []
 }
@@ -109,8 +122,8 @@ pub enum Msg {
     Undate { key: str }
     /// The last of these two is taken back there.
     Unsettle { key: str }
-    /// What a worker read.
-    Read(Told)
+    /// What became of a wish.
+    Done(Receipt)
     // What somebody did.
     Page(editor.Msg)
     Keep { file: str, change: u64 }
@@ -144,9 +157,6 @@ pub enum Msg {
 pub enum Want {
     New { title: str, open: bool, day: str = "", part: Option<Source> = .None }
     Keep { file: str }
-    Paired { file: str, change: CardChange, all: Vec<Turned> }
-    Drop { file: str, all: Vec<Turned> = [] }
-    Return { file: str, all: Vec<Turned> }
 }
 
 /// `to` stands in place of `line` on the page of this day.
@@ -168,9 +178,11 @@ pub enum Out {
     Reply { number: u64 }
     /// Back to where one came from with Ctrl+N.
     Back
+    /// What an AI asked for with this number (`State.ask_list` and those beside it).
+    Answer { number: u64, reply: Reply }
 }
 
-/// Answers. Nothing here touches the disk: that is asked for in `wants` and `jobs`.
+/// Answers. Nothing here touches the disk: that is asked for in `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match msg {
         .Tick { key } | .Delete { key } | .Undo { key } | .Settle { key } | .Undate { key } | .Unsettle { key } => {
@@ -189,7 +201,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         }
     }
     // Whoever does something else here stays.
-    match msg { .Draft { .. } | .Create | .Leave | .Read(_) | .Keep { .. } | .Again | .Settle { .. } | .Undate { .. } | .Unsettle { .. } => {}, _ => s.adding = false }
+    match msg { .Draft { .. } | .Create | .Leave | .Done(_) | .Keep { .. } | .Again | .Settle { .. } | .Undate { .. } | .Unsettle { .. } => {}, _ => s.adding = false }
     if msg is .Board || msg is .Add { .. } || msg is .Open { .. } || msg is .Tag(_) || msg is .Parts { .. } { s.reason = .None; s.last_reason = .None }
     match move msg {
         .Board => { s.selection = .None; s.kept = []; s.leave(); s.at = ""; s.top = 0.0; cmds.focus(s.line_id()) }
@@ -226,7 +238,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Settle { key } => return s.tick_due(key)
         .Undate { key } => return s.undate(key)
         .Unsettle { key } => return s.unsettle(key)
-        .Read(told) => s.take(told)
+        .Done(r) => return s.land(move r)
         .Page(m) => return s.write(move m, mut cmds)
         .Keep { file, change } => if s.pace.due(change, s.page.page.changes) || s.opened != file { s.wants.push(.Keep { file }) }
         .Draft { title } => {
@@ -401,13 +413,23 @@ pub fn State.named(mut s: State, v: markdown.Value, name: str) {
 }
 
 /// Takes the text of the open page over into the list, when it is not the one of change `before` any more.
-priv fn State.typed(mut s: State, before: u64) -> bool {
+fn State.typed(mut s: State, before: u64) -> bool {
     let .Some(ix) = s.task_at(s.opened) else { return false }
     if s.page.page.changes == before { return false }
     s.tasks[ix].text = s.page.page.text.clone()
     s.tasks[ix].unsaved = true
     true
 }
+
+/// What is said in every other place too. What just happened goes before what stands there until it is over.
+pub fn State.report(s: State) -> look.Notice {
+    let n = s.said.clone()
+    if n.trouble == "" { n.trouble = if s.unsaved != "" { s.unsaved.clone() } else { s.behind.clone() } }
+    n
+}
+
+/// Every page of a task was read. Before that a line of a day may have a page that nobody knows of yet (#904). One that is no plain text is known: it is no task.
+pub fn State.all_read(s: State) -> bool { s.listed || s.unread.trouble == "" && s.unread.note != "" }
 
 pub fn State.task_at(s: State, file: str) -> Option<u64> { if file == "" { .None } else { s.tasks.find_index(|t| t.file == file) } }
 
