@@ -50,7 +50,7 @@ When connecting an account, a service can offer presets and allow a value of you
 
 **Preparing pictures** keeps the message above the field. **Cancel** takes it back. A second message waits for you to press Enter again. Editing the waiting message, closing the window or losing the connection cancels the send.
 
-Workspace waits for a paste, then [reads the pictures](../../pkg/opencode/pictures.blood) in the message once. They can total up to 20 MiB. A missing ordinary link stays text. A failed paste, a folder, an unreadable file or a symbolic link in place of the picture stops the send.
+Workspace waits for a paste, then [reads the pictures](../../pkg/opencode/pictures.blood) in the message once. They can total up to 20 MiB. A missing ordinary link stays text. A failed paste, a folder, an unreadable file or a symbolic link in place of the picture stops the send. So does a file that holds none of the five kinds that opencode hands on (PNG, JPEG, GIF, WebP, BMP): the bytes say it, not the name.
 
 **Pictures changed** means a retry would send different pictures, even though the words stayed the same. Check the chat first. Put back the original pictures and choose **Send again**, or choose **Edit as new** to put the words and subject in the field. Sending them starts a new request. The earlier one might already have arrived.
 
