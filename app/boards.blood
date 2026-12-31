@@ -2,6 +2,12 @@
 /// glides in, and what a hand changes is put as one line into what the file holds by then. Which boards there are is found by pictures.blood.
 ///
 /// A board goes from `Coming` to `Board` or `Wrong`, and with every look from one of these to the other.
+///
+/// The window writes no board (#938). What a hand did is shown at once and goes to the worker of the files, who puts it into the newest text and answers with what became of it. Until
+/// then the file is not looked at, for it would show the board as it was:
+///
+///     as in the file ──a hand──▶ on its way ──the answer──▶ as in the file, also when the disk refused: that is said
+///
 /// Tests: boards_tests.blood.
 namespace workspace
 
@@ -21,7 +27,7 @@ fn State.watch(mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock } {
             if next.grown() { some = true }
             s.album.shown.insert(path.clone(), .Board(move next))
         }
-        if (soon || s.album.shown.lookup(path) is .Some(.Drawing)) && (if markdown.drawn_of(path) is .Some((base, lines)) { s.draw_said(path, base, lines) } else { s.read_board(path) }) { some = true }
+        if (soon || s.album.shown.lookup(path) is .Some(.Drawing)) && (if markdown.drawn_of(path) is .Some((base, lines)) { s.draw_said(path, base, lines) } else { !s.boards_out.contains(path) && s.read_board(path) }) { some = true }
     }
     some
 }
@@ -85,24 +91,14 @@ priv fn State.show_board(mut s: State, path: str, text: str) -> bool {
     true
 }
 
-/// Puts what a hand changed into the newest text of the file, never the whole text of the window over it.
-fn State.write_board(mut s: State, path: str, edits: Vec<board.Edit>) needs { std.sys.Fs } {
-    let file = "${s.folder}/${path}"
-    // Whatever happens, what is shown is again what the file holds.
-    s.watched = 0
-    let known = if s.album.shown.get_view(path) is .Some(.Board(b)) { b.text.clone() } else { "" }
-    try {
-        let now = files.held(file)?
-        // Another program may be in the middle of writing it.
-        if now is .Some(t) && (t.trim() != "" || known.trim() == "") {
-            let next = board.edited(t, edits)
-            let aside = files.write(file, t, next, mut s.acts)?
-            if aside != "" { s.note = files.aside_note(aside) }
-            // One click took away every place that a hand gave (#413).
-            else if edits.any(|e| e is .Tidy) { s.tidied = .Some(Tidied { path: path.clone(), was: t, now: next }) }
-        } else { s.note = "${path} was not changed, for its file is empty or no text" }
-    } catch { std.sys.IoError { .. } => s.note = "${path} could not be changed" }
-}
+/// Work for the worker of the files. `called`: what a person calls this board.
+pub struct BoardJob { folder: str, path: str, called: str, change: BoardChange }
+
+/// `known`: the text that was shown when the hand did it.
+pub enum BoardChange { Edits { all: Vec<board.Edit>, known: str }, Untidy(Tidied) }
+
+/// The one answer to it.
+pub struct BoardDone { path: str, note: str = "", tidied: Option<Tidied> = Option<Tidied>.None, acts: Vec<files.Act> = [] }
 
 /// A board before and after "Tidy up", for one step back (#413). Only in memory: the history has the older versions.
 pub struct Tidied {
@@ -111,20 +107,59 @@ pub struct Tidied {
     now: str
 }
 
+/// Puts what a hand changed into the newest text of the file, never the whole text of the window over it.
+fn BoardJob.done(j: BoardJob) -> BoardDone needs { std.sys.Fs } {
+    let done = BoardDone { path: j.path.clone() }
+    let file = "${j.folder}/${j.path}"
+    try {
+        let now = files.held(file)?
+        match j.change {
+            // Another program may be in the middle of writing it.
+            .Edits { all, known } => if now is .Some(t) && (t.trim() != "" || known.trim() == "") {
+                let next = board.edited(t, all)
+                let aside = files.write(file, t, next, mut done.acts)?
+                if aside != "" { done.note = files.aside_note(aside) }
+                // One click took away every place that a hand gave (#413).
+                else if all.any(|e| e is .Tidy) { done.tidied = .Some(Tidied { path: j.path.clone(), was: t, now: next }) }
+            } else { done.note = "${j.path} was not changed, for its file is empty or no text" }
+            .Untidy(x) => if now is .Some(t) && t == x.now {
+                let aside = files.write(file, t, x.was, mut done.acts)?
+                if aside != "" { done.note = files.aside_note(aside) }
+            } else { done.note = "${j.called} was changed after Tidy up, so it stays as it is" }
+        }
+    } catch { std.sys.IoError { .. } => done.note = "${j.path} could not be changed" }
+    done
+}
+
+/// Shows it, and gives it away.
+priv fn State.change_board(mut s: State, path: str, shown: str, move change: BoardChange) {
+    let _ = s.show_board(path, shown)
+    s.boards_out.push(path.clone())
+    s.jobs.push(.Board(BoardJob { folder: s.folder.clone(), path: path.clone(), called: s.called(path), change }))
+}
+
+fn State.write_board(mut s: State, path: str, edits: Vec<board.Edit>) {
+    let known = if s.album.shown.get_view(path) is .Some(.Board(b)) { b.text.clone() } else { "" }
+    s.change_board(path, board.edited(known, edits), .Edits { all: edits.clone(), known })
+}
+
 /// True while the board that is seen large is the one that was tidied up last: only then Ctrl+Z means it.
 fn State.can_untidy(s: State) -> bool { s.tidied is .Some(x) && x.path == s.large_path() }
 
 /// Gives the board the places back that "Tidy up" took away. A file that says something else by now stays as it is, for that would be lost.
-fn State.untidy(mut s: State) needs { std.sys.Fs } {
+fn State.untidy(mut s: State) {
     let .Some(x) = std.mem.replace(mut s.tidied, .None) else { return }
-    let file = "${s.folder}/${x.path}"
+    let (path, was) = (x.path.clone(), x.was.clone())
+    s.change_board(path, was, .Untidy(x))
+}
+
+fn State.board_done(mut s: State, move d: BoardDone) {
+    if s.boards_out.find_index(|p| p == d.path) is .Some(ix) { let _ = s.boards_out.remove(ix) ?? ""; s.boards_answered += 1 }
+    // Whatever happened, what is shown is again what the file holds.
     s.watched = 0
-    try {
-        if files.held(file)? is .Some(t) && t == x.now {
-            let aside = files.write(file, t, x.was, mut s.acts)?
-            if aside != "" { s.note = files.aside_note(aside) }
-        } else { s.note = "${s.called(x.path)} was changed after Tidy up, so it stays as it is" }
-    } catch { std.sys.IoError { .. } => s.note = "${x.path} could not be changed" }
+    if d.note != "" { s.note = d.note.clone() }
+    if d.tidied is .Some(x) { s.tidied = .Some(x.clone()) }
+    s.wiki.done_to_files(d.acts)
 }
 
 /// What somebody does with a board: on its page, in the chat, and large.

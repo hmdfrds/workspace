@@ -76,7 +76,112 @@ test "the window is closed while the disk is slow: the words, an old version tha
         std.sync.Channel.release(move begun)
         std.test.assert_eq_str("typed", std.sys.Fs.read_text("${folder}/Wiki/a.md")?, "# Brown and white Boxes\n")
         std.test.assert_eq_str("went back", std.sys.Fs.read_text("${folder}/Wiki/b.md")?, "# Old tape\n")
-        assert d.s.held.len() == 0 && std.sys.Fs.read_text("${folder}/seen.json")?.contains("Brown and white")
+        let seen = std.sys.Fs.read_text("${folder}/seen.json")?
+        // What went back at the very end is no news at the next start either.
+        assert d.s.held.len() == 0 && seen.contains("Brown and white") && seen.contains("Old tape")
         for page in ["a", "b"] { assert makers(folder, "Wiki/${page}.md")?.ends_with("you") }
+    }
+}
+
+/// The wiki with one page, and a chat that takes messages.
+priv fn talking(dir: str) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let d = on_disk(dir, [("Wiki/a.md", "# Boxes\n")])?
+    d.s.chat.talk.chat = "ses_1"
+    d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+    d.send(.Go(.Wiki))
+    let _ = saved(mut d)
+    let _ = kept_by(mut d, mut wiki.Keeper {}, true)
+    d.send(.Wiki(.Open { path: "a.md" }))
+    d.send(.Wiki(.Write))
+    d.s.chat.jobs = []
+    d
+}
+
+test "a message to the AI goes when the page is on the disk, two of them in their order, and back into the field when the window closes first (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for closes in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = talking(dir.path())?
+            d.type("Brown ")
+            let source = d.s.chat.talk.origin()
+            d.s.wants.push(.Say { draft: chat.Draft { words: "Read the wiki" }, source })
+            d.s.wants.push(.Assign(Assignment { day: std.time.format_date(d.s.today.day), words: "Weigh a parcel", connection: d.s.chat.talk.connection }))
+            let _ = d.s.work(0)
+            // The disk is at it. Nobody was told anything, and it is said why.
+            assert outgoing(d).len() == 0 && d.s.held.len() == 2 && d.s.chat.note == SAVING_FIRST && d.s.note == SAVING_FIRST
+            assert std.sys.Fs.read_text("${dir.path()}/Wiki/a.md")? == "# Boxes\n"
+            if closes {
+                d.s.hold_back()
+                assert d.s.held.len() == 0 && d.s.chat.draft.page.text == "Read the wiki" && outgoing(d).len() == 0
+                continue
+            }
+            // Somebody who types on does not hold it up.
+            d.type("and white ")
+            let _ = saved(mut d)
+            let _ = d.s.work(0)
+            assert std.sys.Fs.read_text("${dir.path()}/Wiki/a.md")?.starts_with("# Brown ")
+            let all = [x.1.clone() for x in outgoing(d)]
+            std.test.assert_msg(all.len() == 2 && all[0] == "Read the wiki" && all[1].starts_with("Weigh a parcel"), std.text.join(all, " / "))
+            assert d.s.held.len() == 0 && d.s.chat.note == "" && d.s.note == ""
+        }
+    }
+}
+
+test "a message waits for no page that the disk refuses, and that is said on the page (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = talking(dir.path())?
+        d.type("Brown ")
+        d.s.wants.push(.Say { draft: chat.Draft { words: "Read the wiki" }, source: d.s.chat.talk.origin() })
+        let _ = d.s.work(0)
+        provide { refused.Disk("/a.md", .Not) } { let _ = saved(mut d) }
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 1 && d.s.wiki.pages[0].unsaved && d.s.wiki.said.trouble != ""
+    }
+}
+
+/// Each page takes 0.3 s to be written. In a `defer`, for a cancel does not reach it there.
+priv layer Lazy_wiki: std.sys.Fs needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        if path.contains("/Wiki/") { defer { std.time.sleep(std.time.millis(300)) } }
+        std.sys.Fs.write(path, bytes)?
+    }
+    ..
+}
+
+/// The council found it (round 1, #938): of ten pages three were saved, and nothing was said.
+test "a slow disk that works is not cut off at the end, however long all pages take together (#938)" {
+    provide { std.sys.Host, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), ui.WindowHost, desktop.Clipboard } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let around = Around { env: git.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let queues = Queues.new()
+        let told = std.sync.Channel.new<Msg>(0)
+        let tell = told.sink()
+        let stop = std.sync.Channel.new<bool>(0)
+        let gone = std.sync.Channel.new<bool>(0)
+        let d = window("")
+        d.s.folder = folder.clone()
+        d.s.history = history.State { folder: folder.clone() }
+        let all = false
+        provide { Lazy_wiki } {
+            scope {
+                let workers = fork { crew(queues, around, tell, stop, gone) }
+                for n in 0u64..8 { queues.give(around, .Wiki(.Do { folder: folder.clone(), nr: n + 1, wish: .Save { path: "p${n}.md", known: .Some(""), text: "# Page ${n}\n" }, pages: [] })) }
+                // Less than all of them need, and more than one.
+                all = d.s.part(told, stop, gone, around, 1_200_000_000)
+                std.tasks.Task.join_ok(move workers)
+            }
+        }
+        std.sync.Channel.release(move stop)
+        std.sync.Channel.release(move gone)
+        std.sync.Sink.release(move tell)
+        Queues.release(move queues)
+        std.sync.Channel.release(move told)
+        assert all
+        for n in 0u64..8 { std.test.assert_eq_str("p${n}", std.sys.Fs.read_text("${folder}/Wiki/p${n}.md")?, "# Page ${n}\n") }
     }
 }
