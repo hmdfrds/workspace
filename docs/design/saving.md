@@ -112,6 +112,12 @@ sequenceDiagram
 
 Refused, disconnected, paused or closed before the last arrow: the words are back in the field, or above it when something else stands there, and nothing went out. An outbox does the same between a database and a message broker: first the message is saved with the change, then somebody sends it ([Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html), read on 31 December 2026).
 
+**Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
+
+- A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
+- A click that the disk refuses is dropped and said, unlike words. It can be made again, and nobody wrote it.
+- Only the first reading, before there is a window, still waits for the disk. It shall not open dark and turn bright.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -141,7 +147,8 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |
 | The draft of the chat, a message to the AI before it goes | built |
-| Today, Tasks, settings, passwords | still written by the window |
-| Reading `chat.json`, boards, settings | still done by the window |
+| Settings and themes, also reading them | built |
+| Today, Tasks, passwords | still written by the window |
+| Reading `chat.json`, boards | still done by the window |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
