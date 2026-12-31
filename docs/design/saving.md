@@ -45,10 +45,21 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the
 | A pause sends nothing while words of this page are out | However slow the disk is, one save for each page waits, with the newest words |
 | A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
 | An answer that changes nothing on the screen draws nothing (`Msg.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
-| What needs the words waits for the receipts, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
+| What needs the words waits for the flag behind them, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn, then `State.work` makes the wishes. All in one turn |
 
-**What waits:** the history of a page, an old version that goes back, and a message to the AI, for the AI reads the files. It waits for the answers, also for a refusal: a page that another program holds open does not keep the AI waiting, and the page says that it is not saved. If the window closes first, the message is back in its field.
+**The flag.** Several areas write files, and all of it goes through one line with one worker. So nobody counts receipts for each area. Behind each batch in which somebody did something goes a flag, and when the flag is back, everything before it is over, whether it worked or not (`app/kept.blood`). A PostgreSQL client knows the end of a pipeline in the same way: it counts the answers to its Syncs, and "counting command completion responses is unreliable" ([protocol flow, "Pipelining"](https://www.postgresql.org/docs/18/protocol-flow.html), read on 31 December 2026). An area that is moved later only says which of its jobs are owed.
+
+```mermaid
+flowchart LR
+  A["words"] --> L
+  B["tag gets a new name"] --> L
+  C["passwords go out"] --> L
+  L["one line, one worker"] --> F["flag 7"]
+  F -- "7 is back" --> G["the message to the AI goes, or the window closes"]
+```
+
+**What waits:** the history of a page, an old version that goes back, and a message to the AI, for the AI reads the files. It waits for the flag, and that comes back after a refusal too: a page that another program holds open does not keep the AI waiting, and the page says that it is not saved. If the window closes first, the message is back in its field.
 
 **What needs no wait:** a tag that gets another name, and old passwords that go out of the notes. They stand in the same line, so they find the words.
 
@@ -61,7 +72,7 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the
 ```mermaid
 stateDiagram-v2
   open --> leaving: the cross. The last wishes are given, no key and no click counts any more
-  leaving --> gone: every wish is answered
+  leaving --> gone: the last flag is back
   leaving --> gone: "Close anyway"
   gone --> [*]: the workers finish without a window
 ```
@@ -85,10 +96,9 @@ stateDiagram-v2
 | The disk side of an area travels with each job and comes back | Works, but then everything has to ask whether it is at home. The line gives the same order for nothing |
 | One wait for everything, until all is saved | Going to another day would wait, and what is typed meanwhile lands on the old one |
 
-The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. Two things are still to come:
+The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. One thing is still to come: **the end of the Windows session.** Windows is told that all is done before it is, as before this change.
 
-- **The end of the Windows session.** Windows is told that all is done before it is, as before this change.
-- **One number for the whole line**, where the wiki and the boards now have one each. It comes with Today.
+The council wanted a second answer from the worker for every job, and a count of them. One flag for each batch says the same, and every job keeps exactly one answer.
 
 In one thing this differs from the council: when the disk refuses a page, a message to the AI goes all the same. The council would put it back into its field. Then a page that another program holds for an hour would keep the AI away for an hour. Firda decides.
 
