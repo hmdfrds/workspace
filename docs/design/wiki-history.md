@@ -40,6 +40,7 @@ A git store in the folder `History` of the workspace folder, without any folder 
   - Wrong it would be when a command only reads a page in the same moment in which another program writes it.
   - What was there when the history began is by nobody ("before").
 - **When it is kept:** a minute after the last letter [choice], when the program closes, and once a minute for what others wrote. What was typed waits with its bytes and its time until then, so its order is right without keeping it at once.
+- **Which pages are read:** only those that changed since the last look (#921), as git does with its index: a page with the same time and size as at the last look, whose words the store holds, is not read again. Each start reads all of them once. A page that was written less than three seconds before the look is read once more, for some disks count time in steps of two seconds. Not found before the next start: a program that writes other words of the same length and sets the old time back.
 - **Which git:** the one of Windows, and only when there is none the one in the Linux of the projects (#338). Git 2.43 there and 2.54 here take turns in one store. A command takes 170 ms in place of 70 then.
 - **What is different** git says itself (`diff-tree`). `pkg/history/versions.blood` takes away what a person does not need: names of files, the gap above the first line, and "No newline at end of file".
 
@@ -78,6 +79,7 @@ The scripts: [trials/wiki-history](https://github.com/hmdfrds/workspace-evidence
 ## States
 
 - **The store:** not there (it is made), being made by another window (tried again a minute later), ready, busy (another window was faster: `fast-import` refuses, and the next time everything is kept), broken, or the name `History` is taken by something else (said where the history is shown; writing pages goes on, and what waits is tried again every minute).
+- **What is known of a page** (`pages.blood`): nothing (at the start, or it is too young), or its time, its size and the name of its words. Known only counts while the store holds these very words: a store that was lost gets every page again.
 - **A page:** as kept, changed by you, changed by somebody else. Not allowed: from "changed by you" to "changed by somebody else" without keeping yours first.
 
 ## The tests that would break it
