@@ -144,6 +144,8 @@ sequenceDiagram
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
 | `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. An AI inside a Linux gets the paths of that Linux (#734) |
 | `ws wiki check` | which pages of the wiki say something that the code no longer has, on which only the code has moved on, and what could not be looked at ([wiki.md](wiki.md), section 6) |
+| `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
+| `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
@@ -487,4 +489,4 @@ Everything the program offers, through the same three doors, and it stands in th
 | | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
 | 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
 | | Scripts of their own, on Windows and Linux (`pkg/script`, `app/scripts.blood`) | built |
-| 5 | The other areas, one at a time, what is really used first | |
+| 5 | The other areas, one at a time, what is really used first: the history of a page (`pkg/history/story.blood`, #902) is built | begun |
