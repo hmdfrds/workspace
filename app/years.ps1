@@ -1,8 +1,8 @@
 # What the built program does while nobody touches it, in a workspace after three years (#921): 5,000 pages, 1,100 days, 2,000 tasks and 7,500 lines for the AI.
 # No small folder shows it: there each look at the files, every 20 seconds, once took the window 140 ms and read 4 MB. Red when a look takes more than the limits.
-# None of them is a time, for the disk alone can take seconds. They are for GitHub's machine, whose .NET gives another yardstick than Windows PowerShell. Where they come from stands in docs/design/architecture.md, "After three years".
-param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Settle = 10, [int]$Looks = 2,
-    [double]$MostWork = 26, [int]$MostReads = 100, [double]$MostRead = 1)
+# None of them is a time, for the disk alone can take seconds. The work is counted in million steps of the processor. The limits are for GitHub's machines; where they come from stands in docs/design/architecture.md, "After three years".
+param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Settle = 25, [int]$Looks = 2,
+    [double]$MostWork = 190, [double]$MostRest = 12, [int]$MostReads = 100, [double]$MostRead = 1)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
 
@@ -43,8 +43,6 @@ function Get-Done([System.Diagnostics.Process]$Process, [IntPtr]$Thread) {
     [pscustomobject]@{ Work = [Workspace.Work]::Of($Thread); Reads = [double]$all.ReadOperationCount; Read = [double]$all.ReadTransferCount; Processor = ($all.KernelModeTime + $all.UserModeTime) / 1e7; Memory = $all.PrivatePageCount / 1MB }
 }
 
-$page = New-Page 10000
-$before = [Workspace.Work]::Yardstick($page)
 $env:WORKSPACE_FOLDER = New-Years
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $process = Start-Process $Program -PassThru
@@ -52,23 +50,28 @@ try {
     $null = Wait-Window $process
     $shown = $watch.Elapsed.TotalSeconds
     $thread = Open-WindowThread $process
-    # It reads everything once.
+    # It reads everything once, and the first look, 20 s after the start, costs more than each one behind it.
     Start-Sleep $Settle
     $from = Get-Done $process $thread
-    Start-Sleep (20 * $Looks)
+    $last = $from.Work
+    $seconds = for ($n = 0; $n -lt 20 * $Looks; $n++) { Start-Sleep 1; $new = [Workspace.Work]::Of($thread); $new - $last; $last = $new }
     $null = Get-ProgramWindow $process 'last'
     $to = Get-Done $process $thread
 } finally {
     if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     Remove-Item -Recurse -Force "$temp/years-$PID"
 }
-# Whatever else runs on the machine only adds to it, so the lower one is nearer to the truth.
-$yard = [Math]::Min($before, [Workspace.Work]::Yardstick($page))
-$work = ($to.Work - $from.Work) / $yard / $Looks
+# The look alone, and by itself what the window does in every second: that differs four times from machine to machine, and 20 seconds of it would hide a dear look.
+$rest = ($seconds | Sort-Object)[10 * $Looks] / 1e6
+$each = for ($n = 0; $n -lt $Looks; $n++) { (($seconds[(20 * $n)..(20 * $n + 19)] | Measure-Object -Sum).Sum / 1e6 - 20 * $rest) }
+# Whatever else runs on the machine only adds to it, so the lowest one is nearest to the truth.
+$work = ($each | Measure-Object -Minimum).Minimum
 $reads = ($to.Reads - $from.Reads) / $Looks
 $read = ($to.Read - $from.Read) / 1MB / $Looks
 'After three years: window after {0:n2} s, {1:n0} MB of its own. Every 20 seconds, at rest:' -f $shown, $to.Memory
-'  window     {0:n1} times the yardstick, at most {1} (the yardstick {2:n1} million steps of the processor)' -f $work, $MostWork, ($yard / 1e6)
+'  window     {0:n0} million steps of the processor, at most {1} (each look: {2}), and between two looks {3:n1} a second, at most {4}' -f $work, $MostWork, (($each | ForEach-Object { $_.ToString('n0') }) -join ', '), $rest, $MostRest
 '  disk       {0:n0} reads of {1:n1} MB, at most {2} of {3}' -f $reads, $read, $MostReads, $MostRead
 '  processor  {0:n2} s, all threads' -f (($to.Processor - $from.Processor) / $Looks)
-if ($work -gt $MostWork -or $reads -gt $MostReads -or $read -gt $MostRead) { throw 'A workspace of three years takes more at rest than it may' }
+# A program that does not look any more would seem to be the cheapest of all.
+if ($work -lt 10) { throw 'The window did not look at its files' }
+if ($work -gt $MostWork -or $rest -gt $MostRest -or $reads -gt $MostReads -or $read -gt $MostRead) { throw 'A workspace of three years takes more at rest than it may' }
