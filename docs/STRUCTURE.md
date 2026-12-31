@@ -153,7 +153,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    line in `do_deed`. `app/refused_tests.blood` lets the disk refuse those writes and work again (#850), and `app/unread_tests.blood` the reads of the start and of a look (#904).
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
-8. **No warning of `blood lint`** (job `lint` of `.github/workflows/tests.yml`, #972; the packages that are not clean yet stand there by name). Above all, a `catch`
+8. **No warning of `blood lint`** (job `lint` of `.github/workflows/tests.yml`, #972). Above all, a `catch`
    names the failures it expects (`std.sys.IoError { .. } | std.Malformed { .. }`) and never says `_`: a kind that comes later is then refused by
    the compiler and not hidden. What is only advice stops nobody. Blood can switch off a kind (`blood-lint.json`) and not a single place, so two are off:
    - `empty_catch_swallow`: it also warns when the failure is named and the empty answer is meant, as "no file yet, so no text". `silent_catch` stays on.
