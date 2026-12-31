@@ -193,6 +193,7 @@ sequenceDiagram
 - Refused, or the chat is another one by then, or the window closes: nothing goes out, the line says "not sent", and number 7 is kept for the next try.
 - A line that was sent and never confirmed, and a reply, ask the disk first whether it still has what they belong to.
 - Another window can write this file too. The worker says what it found, and the window decides: it takes these lines in, or, when something happened here meanwhile, writes its own and keeps the others beside them.
+- What the disk refused goes along with whatever is given to it next: a reply, a line once more, the look after 20 seconds at the latest, and the end. So nobody is turned away by a disk that is well again (#1017).
 - Before the file was read, no number is given and nothing is written.
 
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
