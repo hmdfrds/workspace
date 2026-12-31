@@ -90,7 +90,7 @@ stateDiagram-v2
 - **Changes lends project facts** (#670, #701). The page reads the projects, their trees and the uncommitted work. A visit takes what is known in [one value](../../pkg/changes/facts.blood). It can [borrow more](../../pkg/changes/guest.blood) as results come in. Reading them for the visit marks nothing as seen.
 - **Every question has a return address** (#811). The page and two successive visits can each ask question 1 about the same commit. The list of callers in other projects can change between those questions.
   - [The worker](../../app/behind.blood) returns files, search results, callers and comparisons to the view that asked. [The window](../../app/shown.blood) checks the visit number and the area checks its own question. Back ends the visit, even if a worker finishes later.
-  - The page watches the main lines for both. Before a visit sends a batch of commit sizes or a check across branches, it compares the full question with the page’s pending one. Only identical questions share an answer. A comparison can therefore stay open under a visit that checks different branches. Measurements from `ws changes` add to the page's cache and finish neither batch.
+  - The page watches the main lines for both. Before a visit sends a batch of commit sizes or a check across branches, it compares the full question with the page’s pending one. Only identical questions share an answer. A comparison can therefore stay open under a visit that checks different branches. Measurements from `ws changes` and `ws branches` add to the page's cache and finish neither batch.
   - Before a worker starts a queued read, it checks that its visit is still open. Pasting a file still finishes. A search for callers checks again between projects whether its view still needs it. The page and visit can stop independently. [Tests](../../app/change_reply_tests.blood) return the same two questions in reverse order.
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
   somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
@@ -147,6 +147,7 @@ sequenceDiagram
 | `ws wiki delete ADDRESS`, `ws wiki undo ADDRESS` | throws a page of the wiki away as the button does, and brings the last one back to its place. The answer names the pages that still link to it (`pkg/wiki/act.blood`, #905) |
 | `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
 | `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
+| `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
@@ -178,7 +179,7 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - **Nobody sleeps at it.** The window looks at four places each turn. A thread that waits there would take one of the program's few places for work.
 - **`show` says only what is so** (above). When the person went on or something newer was shown, the older question is over and covers nothing.
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
-- What takes long (`about`, `changes`, `projects` and `wiki check` read all projects) has a worker for itself, so nobody at the screen waits for it.
+- What takes long (`about`, `branches`, `changes`, `projects` and `wiki check` read all projects) has a worker for itself, so nobody at the screen waits for it.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.

@@ -412,6 +412,21 @@ The rules have not looked at these yet: 09ab3f5e6d7c.
   the first time and 0.12 to 0.17 the second. Claude Haiku, given only the question, asked `ws changes` first in 3 of 3 orders.
 - An answer when it is asked for, and no file: a file is old exactly when it is needed, seconds after a pull.
 
+**"Which branches are open, whose are they, and is any of them risky?"** (#908). The same way, with `ws branches`: the open work of the picture, however old it is.
+
+```
+Project shop in C:/work/shop: `main` at 218780f4cd59, `release/2026.11` at cecc8663f54f.
+Not landed, the last commit first:
+- [A discount never goes below zero](Changes/shop/46323acbb94b), Citra, `112-discount` for `main`, 1 commit, the last yesterday 16:20, 1 change behind. Fixed rules found: A security rule was changed (RefundResource.java)
+- [107-csv-export](Changes/shop/801a1b5ef706), Budi, `107-csv-export` for `main`, 2 commits, the last yesterday 11:05, 1 change behind
+Landed, and the branch is still there: `98-login-message` with [aabbd9b1c2d3](Changes/shop/aabbd9b1c2d3).
+What fixed rules found stands behind a branch. They miss most things: read all of a branch with `git diff LINE...COMMIT`. A branch with nothing behind it is not known to be safe.
+```
+
+- Without it an AI let a helper look with git: 4 of 4 answers called the landed branch open, and none saw the lost rule ([open-branches](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/908-open-branches/README.md)).
+- A branch without a commit for 90 days is only named, and those of robots are only counted. Nobody looks into them, and the answer says so.
+- Where git gave no answer, or the time was up, it says "Whether these landed as one commit is not known". `ws changes` says it too.
+
 **New part of `lead.md`:**
 
 ```
