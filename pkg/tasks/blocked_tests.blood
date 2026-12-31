@@ -139,8 +139,8 @@ test "B on the list opens the reason and belongs to the field while typing (#552
 }
 
 
-test "an interrupted change of a reason never discards a draft or saves a second marker (#552)" {
-    provide { std.sim.SimDisk, std.sys.SimFs } {
+test "a reason goes into the title at once, and a disk that refuses it or stops leaves it to be saved once (#552, #938)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
         let before = "---\nfrom: old\nother: keep\n---\n# Ship #orders @2099-01-08\nNote\n"
         let after = before.replace("@2099-01-08", "@2099-01-08 @blocked(Waiting)")
         let path = "/w/Tasks/1.md"
@@ -149,28 +149,24 @@ test "an interrupted change of a reason never discards a draft or saves a second
             let at = 1u64
             loop {
                 let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
-                let s = with_files("/w", [("1.md", before.clone())])?
-                s.learn(files.changed("/w/Tasks", [], 0))
+                let k = with_files("/w", [("1.md", before.clone())])?
+                let s = on_folder("/w")
+                s.refresh()
+                settle(mut s, mut k)
                 let target = s.cards[0].target(0)
-                let _ = act(mut s, .Block { target })
-                let _ = act(mut s, .Reason("Waiting"))
-                let _ = act(mut s, .SaveReason)
+                for msg in [Msg.Block { target }, Msg.Reason("Waiting"), Msg.SaveReason] { say(mut s, msg.clone()) }
+                assert s.apply_reason() is .None && s.reason is .None && s.changing is .None && s.cards[0].blocked()
                 let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: !late })?
-                let _ = s.apply_reason()
+                settle(mut s, mut k)
                 let hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
                 let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
                 let disk = std.sys.Fs.read_text(path)?
                 assert disk == before || disk == after
-                if disk == before {
-                    assert s.reason is .Some(r) && r.words == "Waiting" && s.said.trouble != "" && s.last_reason is .None
-                    assert !s.tasks[0].unsaved && s.tasks[0].raw() == before
-                }
-                if s.reason is .Some(_) {
-                    let _ = act(mut s, .SaveReason)
-                    let _ = s.apply_reason()
-                }
-                assert std.sys.Fs.read_text(path)? == after && s.tasks[0].raw() == after
-                assert s.changing is .None && s.reason is .None
+                if s.tasks[0].unsaved { assert s.report().trouble.contains("could not be saved") } else { assert disk == after }
+                s.keep_all()
+                settle(mut s, mut k)
+                assert std.sys.Fs.read_text(path)? == after && s.tasks[0].raw() == after && !s.tasks[0].unsaved && s.report().trouble == ""
+                assert files.changed("/w/Tasks", [], 0).read.len() == 1
                 if !hit { break }
                 cuts += 1
                 at += 1
@@ -180,22 +176,29 @@ test "an interrupted change of a reason never discards a draft or saves a second
     }
 }
 
-test "editing a page keeps the title, unknown header and history separate from the day (#552)" {
-    provide { std.sim.SimDisk, std.sys.SimFs } {
+test "a reason keeps the title, unknown header and history separate from the day, and Undo takes it back once (#552)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
         let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
-        let before = "---\ncustom: keep\n---\n# Ship\n# Ship\n"
-        let s = with_files("/w", [("1.md", before.clone())])?
-        s.learn(files.changed("/w/Tasks", [], 0))
-        let target = s.cards[0].target(0)
-        let _ = act(mut s, .Block { target })
-        let _ = act(mut s, .Reason("ask Jo"))
-        let _ = act(mut s, .SaveReason)
-        assert s.apply_reason() is .None && s.acts.len() == 1 && !s.acts[0].ai
-        assert std.sys.Fs.read_text("/w/Tasks/1.md")? == "---\ncustom: keep\n---\n# Ship @blocked(ask Jo)\n# Ship\n"
-        let _ = act(mut s, .UndoReason)
-        let _ = s.apply_reason()
-        assert std.sys.Fs.read_text("/w/Tasks/1.md")? == before
-        assert s.acts.len() == 2 && !s.acts[1].ai
+        let path = "/w/Tasks/1.md"
+        for (before, words, after) in [
+            ("---\ncustom: keep\n---\n# Ship\n# Ship\n", "ask Jo", "---\ncustom: keep\n---\n# Ship @blocked(ask Jo)\n# Ship\n"),
+            ("# Ship @blocked(ask Jo (QA))\n", "", "# Ship\n")
+        ] {
+            let k = with_files("/w", [("1.md", before.clone())])?
+            let s = on_folder("/w")
+            s.refresh()
+            settle(mut s, mut k)
+            let target = s.cards[0].target(0)
+            if words == "" { say(mut s, .GoOn { target }) } else { for msg in [Msg.Block { target }, Msg.Reason(words.clone()), Msg.SaveReason] { say(mut s, msg.clone()) } }
+            assert s.apply_reason() is .None
+            settle(mut s, mut k)
+            assert std.sys.Fs.read_text(path)? == after && s.last_reason is .Some(_)
+            say(mut s, .UndoReason)
+            let _ = s.apply_reason()
+            settle(mut s, mut k)
+            assert std.sys.Fs.read_text(path)? == before && s.last_reason is .None
+            assert s.acts.len() == 2 && !s.acts.any(|a| a.ai)
+        }
     }
 }
 
@@ -248,40 +251,12 @@ test "a card cannot be ticked or sent by mistake in the middle of a reason (#552
 }
 
 test "saving an unchanged reason leaves its spelling alone (#552)" {
-    provide { std.sim.SimDisk, std.sys.SimFs } {
-        let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
-        let before = "# Ship @blocked(ask Jo (QA))\n"
-        let path = "/w/Tasks/1.md"
-        let s = with_files("/w", [("1.md", before.clone())])?
-        s.learn(files.changed("/w/Tasks", [], 0))
-        let target = s.cards[0].target(0)
-        say(mut s, .Block { target: target.clone() })
-        say(mut s, .SaveReason)
-        assert s.changing is .None && s.reason is .None && s.last_reason is .None
-        assert s.acts.len() == 0 && std.sys.Fs.read_text(path)? == before
-    }
-}
-
-test "an interrupted Undo can be retried without losing the saved reason (#552)" {
-    provide { std.sim.SimDisk, std.sys.SimFs } {
-        let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
-        let before = "# Ship @blocked(ask Jo (QA))\n"
-        let path = "/w/Tasks/1.md"
-        let s = with_files("/w", [("1.md", before.clone())])?
-        s.learn(files.changed("/w/Tasks", [], 0))
-        let target = s.cards[0].target(0)
-        say(mut s, .GoOn { target })
-        let _ = s.apply_reason()
-        assert s.last_reason is .Some(_) && std.sys.Fs.read_text(path)? == "# Ship\n"
-        say(mut s, .UndoReason)
-        let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 1, before: true })?
-        let _ = s.apply_reason()
-        let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: 0, before: false })?
-        assert s.said.trouble != "" && s.last_reason is .Some(_) && std.sys.Fs.read_text(path)? == "# Ship\n"
-        say(mut s, .UndoReason)
-        let _ = s.apply_reason()
-        assert s.said.trouble == "" && s.last_reason is .None && std.sys.Fs.read_text(path)? == before
-    }
+    let before = "# Ship @blocked(ask Jo (QA))\n"
+    let s = with([Task.of("1.md", before)], [])
+    say(mut s, .Block { target: s.cards[0].target(0) })
+    say(mut s, .SaveReason)
+    assert s.changing is .None && s.reason is .None && s.last_reason is .None
+    assert s.wants.len() == 0 && s.jobs.len() == 0 && s.tasks[0].raw() == before
 }
 
 test "extra spaces at the edge of a handwritten reason keep the same card before and after Go on (#552)" {

@@ -1,0 +1,267 @@
+/// The window goes on while the disk takes its time (#938). What the keeper does and what the window hears of it are two steps here, as they are in the program.
+namespace tasks
+
+/// The line between the window and the keeper: what was given and not begun, and what was done and not heard of. `said`: what an AI was answered.
+struct Queue { given: Vec<Job> = [], told: Vec<Msg> = [], said: Vec<(u64, Reply)> = [] }
+
+fn Queue.take(mut l: Queue, mut s: State) needs { std.sys.Clock } { let _ = s.work(); for j in move std.mem.replace(mut s.jobs, []) { l.given.push(move j) } }
+/// The keeper does the first one.
+fn Queue.work(mut l: Queue, mut k: Keeper) needs { std.sys.Fs } { if l.given.len() > 0 { let j = l.given.remove(0) ?? return; l.told.push(do_job(move j, 0, mut k)) } }
+/// The window hears of the first one.
+fn Queue.hear(mut l: Queue, mut s: State) {
+    if l.told.len() == 0 { return }
+    let m = l.told.remove(0) ?? return
+    if s.on(move m, mut ui.Cmds.new<Msg>()) is .Some(.Answer { number, reply }) { l.said.push((number, reply.clone())) }
+}
+fn Queue.all(mut l: Queue, mut s: State, mut k: Keeper) needs { std.sys.Clock, std.sys.Fs } {
+    l.take(mut s)
+    while l.given.len() + l.told.len() > 0 { l.work(mut k); while l.told.len() > 0 { l.hear(mut s) }; l.take(mut s) }
+}
+fn Queue.saves(l: Queue) -> u64 { l.given.count(|j| j.is_owed()) }
+
+priv fn next(mut seed: u64, below: u64) -> u64 {
+    seed = (seed * 48_271) % 2_147_483_647
+    seed % below
+}
+
+/// At the end of a task, as by hand.
+fn State.add(mut s: State, file: str, words: str) {
+    if s.opened != file { say(mut s, .Open { file: file.clone() }) }
+    let end = s.page.page.text.len
+    s.page.page.put(end, end)
+    say(mut s, .Page(.Page { top: 0.0, stroke: .Write { text: words.clone() } }))
+}
+
+/// A window that has read these tasks.
+fn started(folder: str, all: [(str, str)]) -> (State, Keeper) needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let k = with_files(folder, all)?
+    let s = on_folder(folder)
+    s.refresh()
+    settle(mut s, mut k)
+    (move s, move k)
+}
+
+test "whoever writes on while the disk is slow loses nothing, and one save waits with the newest words (#938)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = started("/w", [("a.md", "# Parcel\nzero")])?
+        let l = Queue {}
+        s.add("a.md", " one")
+        s.wants.push(.Keep { file: "a.md" })
+        l.take(mut s)
+        assert l.saves() == 1
+        for word in [" two", " three", " four"] { s.add("a.md", word); s.wants.push(.Keep { file: "a.md" }); l.take(mut s) }
+        // A look neither sends the words once more nor stands twice in the line.
+        for _ in 0..5 { s.keep_all(.Look); s.refresh(); l.take(mut s) }
+        assert l.saves() == 1 && l.given.len() == 2 && s.page.page.text == "# Parcel\nzero one two three four"
+        l.work(mut k)
+        l.hear(mut s)
+        // What stands on the screen is not touched, and the rest goes.
+        assert s.page.page.text == "# Parcel\nzero one two three four" && s.tasks[0].unsaved && !s.report().any()
+        l.all(mut s, mut k)
+        assert std.sys.Fs.read_text("/w/Tasks/a.md")? == "# Parcel\nzero one two three four" && !s.tasks[0].unsaved && s.out.len() == 0 && s.saving() == 0
+        // Something needs them on the disk now: also behind some that are on their way, and only when there are newer words.
+        s.add("a.md", "x")
+        s.keep_all()
+        s.keep_all()
+        s.add("a.md", "y")
+        s.keep_all()
+        l.take(mut s)
+        assert l.saves() == 2 && s.saving() == 1
+        l.all(mut s, mut k)
+        assert std.sys.Fs.read_text("/w/Tasks/a.md")?.ends_with("xy") && !s.tasks[0].unsaved
+    }
+}
+
+test "a card shows a click at once, and the way there and back in one turn of a slow disk ends where the person is (#938)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = started("/w", [("a.md", "# Parcel")])?
+        let l = Queue {}
+        say(mut s, .Tick { key: "a.md" })
+        assert s.cards[0].now == Now.Done
+        say(mut s, .Delete { key: "a.md" })
+        assert s.cards[0].now == Now.Deleted && s.tasks.len() == 0
+        say(mut s, .Undo { key: "a.md" })
+        assert s.tasks.len() == 1 && s.tasks[0].done == "yes"
+        say(mut s, .Delete { key: "a.md" })
+        // Nothing of it is on the disk yet.
+        assert std.sys.Fs.read_text("/w/Tasks/a.md")? == "# Parcel"
+        l.take(mut s)
+        while l.given.len() > 0 { l.work(mut k); l.hear(mut s); assert s.tasks.len() == 0 && s.dropped.len() == 1 && !s.said.any() }
+        assert std.sys.Fs.read_text("/w/Tasks/Deleted/a.md")? == "---\ndone: yes\n---\n# Parcel" && !std.sys.Fs.exists("/w/Tasks/a.md")?
+    }
+}
+
+test "a click whose boxes could not be written down goes, and what was typed since stays (#938)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = started("/w", [("20241004-080000.md", "# Ship")])?
+        let l = Queue {}
+        s.know([box("2024-10-04", "- [ ] Ship")], [], std.time.civil_from_days(20_000))
+        s.arrange()
+        say(mut s, .Tick { key: "20241004-080000.md" })
+        assert s.tasks[0].done == "yes"
+        l.take(mut s)
+        s.add("20241004-080000.md", "\nBy train")
+        provide { refused.Held("/pending-boxes.json", false, true) } { l.work(mut k) }
+        l.hear(mut s)
+        assert s.said.trouble != "" && s.page.page.text == "# Ship\nBy train"
+        s.keep_all()
+        l.all(mut s, mut k)
+        assert std.sys.Fs.read_text("/w/Tasks/20241004-080000.md")? == "# Ship\nBy train" && s.tasks[0].done == "" && !s.tasks[0].unsaved && s.ready_boxes().len() == 0
+        // The click can be made again, and then the day gets it.
+        say(mut s, .Tick { key: "20241004-080000.md" })
+        l.all(mut s, mut k)
+        assert std.sys.Fs.read_text("/w/Tasks/20241004-080000.md")?.starts_with("---\ndone: yes\n") && s.ready_boxes().len() == 1
+    }
+}
+
+test "words that the disk refused stay when a click after them could not be written down, and the click goes (#938)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let file = "20241004-080000.md"
+        let (s, k) = started("/w", [(file.clone(), "# Ship")])?
+        let l = Queue {}
+        s.know([box("2024-10-04", "- [ ] Ship")], [], std.time.civil_from_days(20_000))
+        s.arrange()
+        provide { refused.Held("/pending-boxes.json", false, true) } { provide { refused.Held("/Tasks/${file}", false, true) } {
+            s.add(file, "\nBy train")
+            s.keep_all()
+            l.all(mut s, mut k)
+            assert s.tasks[0].unsaved && s.unsaved != ""
+            say(mut s, .Tick { key: file.clone() })
+            assert s.tasks[0].done == "yes"
+            l.all(mut s, mut k)
+            assert s.tasks[0].done == "" && s.tasks[0].unsaved && s.page.page.text == "# Ship\nBy train" && s.cards.any(|c| c.key == file && c.now == Now.Open)
+        } }
+        s.keep_all()
+        l.all(mut s, mut k)
+        assert std.sys.Fs.read_text("/w/Tasks/${file}")? == "# Ship\nBy train" && !s.tasks[0].unsaved && s.unsaved == ""
+    }
+}
+
+test "a closed window leaves no save behind, and what only looks is not waited for (#938)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs, std.sys.SystemEnv } {
+        let (s, _) = started("/w", [("a.md", "# Parcel"), ("b.md", "# Tape")])?
+        let l = Queue {}
+        s.refresh()
+        s.ask_list(1, false)
+        l.take(mut s)
+        assert l.given.len() == 2 && l.saves() == 0
+        say(mut s, .Tick { key: "a.md" })
+        say(mut s, .Delete { key: "b.md" })
+        say(mut s, .Undo { key: "b.md" })
+        s.before_day("2024-10-04", markdown.boxes_in("- [ ] Parcel"), markdown.boxes_in("- [x] Parcel"))
+        s.saved_day("2024-10-04", markdown.boxes_in("- [x] Parcel"))
+        l.take(mut s)
+        assert l.saves() >= 4 && l.given.len() == l.saves() + 2
+    }
+}
+
+/// 3,000 orders of everything that can come between a hand and the disk, on two tasks. Each word is in its own task at the end, whoever wrote it and wherever that task lies, and the window shows
+/// what the disk holds. The person, the other program and the AI each write in a line of their own, so no page is put beside another.
+test "no order of writing, ticking, deleting, asking, refusing and hearing loses anything (#938)" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, std.sim.SimDisk, std.sys.SimFs } {
+        let names = ["a.md", "b.md"]
+        let (refusals, moves, helped) = (0u64, 0u64, 0u64)
+        for run in 1u64..3_001u64 {
+            let seed = run
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            let text = "# Parcel\n\nother\n\nrobot\n\nend"
+            let (s, k) = started("/w", [(names[0].clone(), text.clone()), (names[1].clone(), text.clone())])?
+            let l = Queue {}
+            let words: Vec<(u64, str)> = []
+            let never: Vec<str> = []
+            let seen: Vec<str> = ["", ""]
+            let ticks: Vec<bool> = [false, false]
+            let away: Vec<bool> = [false, false]
+            let (said, trouble) = ("", false)
+            // The disk refused the way back, and words that were written meanwhile made the task anew. Then an older one lies in Deleted.
+            let anew = false
+            for step in 0..24u64 {
+                let which = next(mut seed, 2)
+                let file = names[which].clone()
+                let live = "/w/Tasks/${file}"
+                match next(mut seed, 17) {
+                    0 | 1 => if s.task_at(file).is_some() { let word = " I${step}."; s.add(file, word); words.push((which, word)) }
+                    2 => if s.task_at(file).is_some() { say(mut s, .Tick { key: file.clone() }); ticks[which] = !ticks[which] }
+                    3 => if s.task_at(file).is_some() && next(mut seed, 2) == 0 { say(mut s, .Delete { key: file.clone() }); away[which] = true; moves += 1 }
+                    4 => if s.dropped.any(|t| t.file == file) { say(mut s, .Undo { key: file.clone() }); away[which] = false }
+                    5 => { s.keep_all(.Look); s.refresh() }
+                    6 => if next(mut seed, 2) == 0 { s.wants.push(.Keep { file: file.clone() }) } else { s.keep_all() }
+                    7 | 8 => l.hear(mut s)
+                    9 => if std.sys.Fs.exists(live)? {
+                        let word = " they${step}."
+                        std.sys.Fs.write(live, std.bytes.of_str(std.sys.Fs.read_text(live)?.replace("other", "other${word}")))?
+                        words.push((which, word))
+                    }
+                    10 | 11 | 12 => if seen[which] == "" { s.ask_version(which, "Tasks/${file}") } else {
+                        s.ask_change(which, .Edit { at: Observed { task: "Tasks/${file}", version: seen[which].clone() }, before: "robot", text: "robot ai${step}." })
+                        seen[which] = ""
+                    }
+                    _ => {
+                        let (end, bin) = ("/Tasks/${file}", "/Deleted/${file}")
+                        match next(mut seed, 7) {
+                            0 => provide { refused.Disk(end, .Not) } { l.work(mut k) }
+                            1 => provide { refused.Disk(end, .Done) } { l.work(mut k) }
+                            2 => provide { refused.Disk(end, .Unseen) } { l.work(mut k) }
+                            3 => provide { refused.Disk(bin, .Not) } { l.work(mut k) }
+                            _ => l.work(mut k)
+                        }
+                        if k.stuck.owes() { refusals += 1 }
+                    }
+                }
+                l.take(mut s)
+                said.push(s.said.note)
+                if s.said.trouble != "" { trouble = true }
+                if s.said.note == ANEW { anew = true }
+                heard(mut l, mut seen, mut words, mut never)
+            }
+            // The rest, and the next look.
+            for _ in 0..2 {
+                l.all(mut s, mut k)
+                s.keep_all()
+                s.refresh()
+            }
+            l.all(mut s, mut k)
+            heard(mut l, mut seen, mut words, mut never)
+            said.push(s.said.note)
+            if s.said.trouble != "" { trouble = true }
+            if s.said.note == ANEW { anew = true }
+            for (_, word) in words { if word.contains("ai") { helped += 1 } }
+            std.test.assert_msg(!said.contains("("), "run ${run}: a page was put beside another: ${said}")
+            for ix in 0..2u64 {
+                let (live, bin) = ("/w/Tasks/${names[ix]}", "/w/Tasks/Deleted/${names[ix]}")
+                let here = std.sys.Fs.exists(live)?
+                std.test.assert_msg(anew && here || here != std.sys.Fs.exists(bin)?, "run ${run}: ${names[ix]} lies in both places, or in none")
+                let now = std.sys.Fs.read_text(if here { live } else { bin })?
+                match s.task_at(names[ix]) {
+                    .Some(at) => std.test.assert_msg(here && s.tasks[at].raw() == now && !s.tasks[at].unsaved, "run ${run}: '${now}' is not what stands there: '${s.tasks[at].raw()}'")
+                    .None => std.test.assert_msg(!here, "run ${run}: ${names[ix]} is on the disk and not on the board")
+                }
+                // Something that the disk refused can be taken back on the board too, and then it says so.
+                if !trouble && !anew {
+                    std.test.assert_msg(here != away[ix], "run ${run}: the last click on ${names[ix]} does not count")
+                    std.test.assert_msg(now.contains("done: yes") == ticks[ix], "run ${run}: the tick of ${names[ix]} in '${now}'")
+                }
+                // What another program wrote just before it was deleted is in the older one, and the note says where that lies.
+                if anew && here && std.sys.Fs.exists(bin)? { now.push(std.sys.Fs.read_text(bin)?) }
+                for (at, word) in words { std.test.assert_msg(now.contains(word) == (at == ix), "run ${run}: ${word} of ${names[at]}, ${names[ix]} has '${now}'") }
+                for word in never { std.test.assert_msg(!now.contains(word), "run ${run}: ${word} was refused and is there") }
+            }
+            std.test.assert_msg(s.unsaved == "" && s.out.len() == 0 && s.moves.len() == 0, "run ${run}: ${s.unsaved}")
+        }
+        std.test.assert_msg(refusals > 200 && moves > 500 && helped > 100, "${refusals} refusals, ${moves} deleted, ${helped} by the AI")
+    }
+}
+
+/// What the AI heard: a version to work with, or whether its words are in the task.
+priv fn heard(mut l: Queue, mut seen: Vec<str>, mut words: Vec<(u64, str)>, mut never: Vec<str>) {
+    for (which, reply) in std.mem.replace(mut l.said, []) {
+        match reply {
+            .Seen(.Found { version, .. }) => seen[which] = version.clone()
+            .Changed { change: .Edit { text, .. }, answer } => {
+                let word = text.replace("robot", "")
+                match answer { .Done { .. } => words.push((which, word)), .No { .. } | .Unavailable { .. } => never.push(word), .Unknown { .. } => {} }
+            }
+            _ => {}
+        }
+    }
+}
