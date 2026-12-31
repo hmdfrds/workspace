@@ -18,12 +18,6 @@ fn read_day(folder: str, day: std.time.Date) -> str needs { std.sys.Fs } fails {
     files.held(path)? ?? fail std.Malformed { at: 0 }
 }
 
-/// Saves the page, see `files.keep`. The file of a page without text goes away.
-priv fn keep_day(folder: str, day: std.time.Date, known: str, text: str, mut acts: Vec<files.Act>) -> files.Kept needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all("${folder}/Today")?
-    files.keep(file_of(folder, day), known, text, mut acts, true)?
-}
-
 /// Does what was asked for in `State.wants`. True when there was something.
 pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
     let wants = std.mem.replace(mut s.wants, [])
@@ -38,89 +32,67 @@ pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
             }
             .Enter { day, caret, goal, at, held } => s.enter(day, caret, goal, at, held)
             .Find { day, caret, at } => { s.enter(day, caret, -1.0, at, .None); if s.day == day { s.page.look_here() } }
-            .Turn { day, row, line, to } => s.turn_day(day, row, line, to)
-            .Tick { day, was, next } => s.tick_day(day, was, next)
         }
     }
     wants.len() > 0
 }
 
-/// Saves the page, unless somebody is in the middle of a password. When that fails, the text stays on the screen and a red line says why.
+/// Saves every day with words that wait. When that fails they stay on the screen and a red line says why.
 pub fn State.keep(mut s: State) needs { std.sys.Fs } {
-    s.keep_ticks()
     s.stuck.clear(s.folder)
-    let change = s.page.page.changes
-    if change == s.kept || s.page.halfway() { return }
-    match s.stuck.keep(s.folder, below(s.day), s.known, s.page.page.text, "This page", mut s.acts, true) {
-        .Some(now) => s.saved(now)
-        .None => s.said.trouble = s.stuck.say()
-    }
-}
-
-/// Typing, a task and a line from another place use the same receipt for the open day.
-fn State.saved(mut s: State, now: files.Kept) needs { std.sys.Fs } {
-    s.stuck.free(s.folder, below(s.day))
-    s.said.trouble = ""
-    if now.aside != "" { s.said.note = files.aside_note(now.aside) }
-    s.kept = s.page.page.changes
-    s.known = now.text.clone()
-    // Somebody else wrote in other lines of it.
-    if now.text != s.page.page.text { s.page.now(now.text.clone()); s.kept = s.page.page.changes }
-    s.wrote(s.day, now.text)
+    let _ = s.save(s.day)
+    for day in [o.day for o in s.owed] { let _ = s.save(day) }
 }
 
 /// Change just this box of the day, whether it is open or closed. Keep the current typing and its
 /// selection. An older view of the disk cannot grant a card permission to change newer words (#552).
 pub fn State.reason_on(mut s: State, day: std.time.Date, at: u64, edit: markdown.ReasonEdit) -> str needs { std.sys.Fs } {
-    let here = day == s.day
     let stale = "This day changed. Check its reason again."
-    if here && s.page.halfway() { return "Finish writing on the day first. Its reason is unchanged." }
-    let known = if here { s.known.clone() } else {
-        let ix = s.days.find_index(|d| d.day == day) ?? return stale
-        s.days[ix].text.clone()
+    if day == s.day {
+        if s.page.halfway() { return "Finish writing on the day first. Its reason is unchanged." }
+        let _ = s.current()
     }
-    let page = if here { s.page.page.clone() } else { s.left.take(name_of(day), known) }
+    let page = s.page_on(day) ?? return stale
     if !page.apply_reason(edit, .Some(at)) { return stale }
-    let now = try {
-        if read_day(s.folder, day)? != known { s.refresh(); return stale }
-        keep_day(s.folder, day, known, page.text, mut s.acts)?
-    } catch {
-        std.sys.IoError { path, .. } => return "This reason could not be saved: ${path}"
-        std.Malformed { .. } => return "This day is not plain text: ${name_of(day)}"
-    }
-    if here {
-        s.page.page = page
-        s.saved(now)
-    } else {
-        if now.aside != "" { s.said.note = files.aside_note(now.aside) }
-        s.left.put(name_of(day), page)
-        s.wrote(day, now.text)
-    }
-    ""
+    s.give(day, page, true)
+    if s.save(day) == Saved.GaveWay { stale } else { "" }
 }
 
-/// Goes to another day. The page on the screen is saved first, and stays when that is not possible.
+/// Goes to another day. The page on the screen is saved first, and when that is not possible its words wait with those of the other days.
 pub fn State.open(mut s: State, day: std.time.Date) needs { std.sys.Fs } {
     s.page.rest()
     // What was said until now goes away, and not what is said while this page is saved: where the version of another program lies (#378).
     s.said = look.Notice {}
     s.source = look.Notice {}
     s.keep()
-    if s.kept != s.page.page.changes { return }
-    let text = try { read_day(s.folder, day)? } catch {
-        std.sys.IoError { path, .. } => { s.said.trouble = "This page could not be read: ${path}"; return }
-        std.Malformed { .. } => { s.said.trouble = "This page is not plain text: ${file_of(s.folder, day)}"; return }
+    if day == s.day && s.kept != s.page.page.changes { return }
+    let next = match s.owed.find_index(|o| o.day == day) {
+        .Some(ix) => s.owed[ix].clone()
+        .None => {
+            let text = try { read_day(s.folder, day)? } catch {
+                std.sys.IoError { path, .. } => { s.said.trouble = "This page could not be read: ${path}"; return }
+                std.Malformed { .. } => { s.said.trouble = "This page is not plain text: ${file_of(s.folder, day)}"; return }
+            }
+            Owed { day, known: text.clone(), text, clicks: true }
+        }
+    }
+    s.owed.retain(|o| o.day != day)
+    if s.kept != s.page.page.changes {
+        s.owed.push(Owed { day: s.day, known: s.known.clone(), text: s.page.page.text.clone(), clicks: s.clicked == .Some(s.page.page.changes) })
+        s.shows(s.day, s.page.page.text)
     }
     s.left.put(name_of(s.day), s.page.page)
     if day != s.day { s.larger = false }
     s.earlier = .None
     s.day = day
-    s.known = text.clone()
+    s.known = next.known.clone()
     let (keys, find) = (s.page.keys, s.page.find.clone())
     // Whoever comes back to this day can still take back what was typed there.
-    let page = s.left.take(name_of(day), text)
-    page.put(text.len, text.len)
+    let page = s.left.take(name_of(day), next.text)
+    page.put(page.text.len, page.text.len)
     s.kept = page.changes
+    if next.text != next.known { page.changes += 1 }
+    s.clicked = if next.clicks { .Some(page.changes) } else { .None }
     s.page = editor.State { page: move page, dir: "Today", keys, gives: true, find }
     s.at = .None
 }
@@ -147,13 +119,11 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
     let _ = s.current()
 }
 
-priv fn State.current(mut s: State) -> bool needs { std.sys.Fs } {
+fn State.current(mut s: State) -> bool needs { std.sys.Fs } {
     if s.kept != s.page.page.changes { return true }
     let text = try { read_day(s.folder, s.day)? } catch { _ => return false }
     if text == s.known { return true }
-    s.known = text.clone()
-    s.page.now(text)
-    s.kept = 0
+    s.is_as_file(s.day, text)
     true
 }
 

@@ -7,19 +7,19 @@
 /// Tests: boxes_tests.blood.
 namespace today
 
-/// The page of one day, and its lines with a box. `text` is empty when there are no words. `found`: what the search counted in it (find.blood). Another text
+/// The page of one day, and its lines with a box. `blank`: there are no words on it. `found`: what the search counted in it (find.blood). Another text
 /// is another `Day`, so the number goes away with the text it was counted in. `lines`: how many there are, for the scroll bar guesses from it how high a
 /// day is that was not laid out.
-pub struct Day { day: std.time.Date, text: str, lines: u64, boxes: Vec<markdown.BoxLine>, stamp: files.Stamp, found: Found = Found {} }
+pub struct Day { day: std.time.Date, text: str, blank: bool, lines: u64, boxes: Vec<markdown.BoxLine>, stamp: files.Stamp, found: Found = Found {} }
 
 /// These words stand there at so many places.
 pub struct Found { words: str = "", places: u64 = 0 }
 
-fn Day.of(day: std.time.Date, text: str, move stamp: files.Stamp) -> Day { Day { day, lines: text.split("\n").len(), text: if text.trim() == "" { "" } else { text.clone() }, boxes: markdown.boxes_in(text), stamp } }
+fn Day.of(day: std.time.Date, text: str, move stamp: files.Stamp) -> Day { Day { day, lines: text.split("\n").len(), blank: text.trim() == "", text: text.clone(), boxes: markdown.boxes_in(text), stamp } }
 
 /// `writes`: how many pages this program had written when it asked.
 pub struct Job { folder: str, known: Vec<files.Stamp>, writes: u64 }
-pub struct Told { writes: u64, days: Vec<Day>, names: Vec<str>, wrong: bool, unread: look.Notice = look.Notice {} }
+pub struct Told { writes: u64, days: Vec<Day>, names: Vec<str>, wrong: bool, unreadable: Vec<std.time.Date> = [], unread: look.Notice = look.Notice {} }
 
 /// `now`: milliseconds.
 pub fn do_job(j: Job, now: i64) -> Told needs { std.sys.Fs } {
@@ -31,7 +31,9 @@ pub fn do_job(j: Job, now: i64) -> Told needs { std.sys.Fs } {
     let odd = [n.clone() for n in seen.odd if day_of(n) is .Some(_)]
     let unread = if seen.wrong || bad.len() > 0 { look.Notice { trouble: "The days before could not be read: ${j.folder}/Today${if seen.wrong { "" } else { "/${bad[0]}" }}" } }
         else { look.Notice { note: if odd.len() > 0 { "This page is not plain text and is left out: ${odd[0]}" } else { beside_note([n.clone() for n in seen.names if is_beside(n)]) } } }
-    Told { unread, writes: j.writes, days, names: seen.names.clone(), wrong: seen.wrong }
+    let unreadable: Vec<std.time.Date> = []
+    for names in [bad, odd] { for n in names { if day_of(n) is .Some(day) { unreadable.push(day) } } }
+    Told { unread, writes: j.writes, days, names: seen.names.clone(), wrong: seen.wrong, unreadable }
 }
 
 /// "2026-12-24.md"
@@ -69,9 +71,13 @@ fn State.take(mut s: State, told: Told) {
     // A set, for each day is held against each name, in the window and at every look (#921).
     let names = std.Set.new<str>()
     for n in told.names { let _ = names.insert(n.clone()) }
-    s.days.retain(|d| names.contains(d.stamp.name))
-    for d in told.days { s.put_day(d.clone()) }
+    s.odd = told.unreadable.clone()
+    // What waits for the disk is newer than any file.
+    s.days.retain(|d| names.contains(d.stamp.name) || s.owed.any(|o| o.day == d.day))
+    for d in told.days { if !s.owed.any(|o| o.day == d.day) { s.put_day(d.clone()) } }
     s.days.sort_by(|a, b| b.day.cmp(a.day))
+    // A box that waited for its day can go there now (`State.linked`).
+    if !s.read { s.read = true; s.wants.push(.Keep) }
 }
 
 priv fn State.put_day(mut s: State, move page: Day) {
@@ -82,6 +88,11 @@ priv fn State.put_day(mut s: State, move page: Day) {
 /// This program wrote the page of `day`. Its file is read again at the next look all the same: only then its time is known.
 fn State.wrote(mut s: State, day: std.time.Date, text: str) {
     s.writes += 1
+    s.shows(day, text)
+}
+
+/// The scroll, Tasks and Search have these words for that day.
+fn State.shows(mut s: State, day: std.time.Date, text: str) {
     s.put_day(Day.of(day, text, files.Stamp { name: "${std.time.format_date(day)}.md", at: 0, long: 0 }))
     s.days.sort_by(|a, b| b.day.cmp(a.day))
 }
@@ -95,54 +106,24 @@ pub fn State.boxes(s: State) -> Vec<(std.time.Date, Vec<markdown.BoxLine>)> {
     all
 }
 
-/// Puts `to` in place of the line `line` on the page that is open. What cannot be done is told by `unturned`.
-fn State.turn_here(mut s: State, row: u64, line: str, to: str) {
-    if s.page.page.turn(line, to, .Some(row)) { s.wants.push(.Keep) } else { s.unturned.push((s.day, line.clone())) }
+/// Puts `to` in place of the line `line` of that day. What cannot be done is told by `unturned`.
+fn State.turn(mut s: State, day: std.time.Date, row: u64, line: str, to: str) {
+    if s.page_on(day) is .Some(p) {
+        let page = p.clone()
+        if page.turn(line, to, .Some(row)) { s.give(day, page, true); s.wants.push(.Keep); return }
+    }
+    // Somebody changed the line meanwhile. Then it is another one, and nothing is written.
+    s.unturned.push((day, line.clone()))
+    if day != s.day { s.ask_days() }
 }
 
-/// Two clicks on the same day before work are one save of the words that were drawn.
-/// A tick changes a single byte, so the start of the other line does not move.
-fn State.plan_tick(mut s: State, day: std.time.Date, line: u64) {
-    let ix = s.days.find_index(|d| d.day == day) ?? return
-    let text = s.days[ix].text
-    if line >= text.len { return }
-    for i in 0..s.wants.len() {
-        if s.wants[i] is .Tick { day: other, was, next } && other == day && was == text {
-            let page = markdown.Page { text: next.clone() }
-            page.tick(line)
-            s.wants[i] = .Tick { day, was: text.clone(), next: page.text }
-            return
-        }
-    }
-    let page = markdown.Page { text: text.clone() }
+/// A click on a box of a day that is not open. `line`: where it starts in the words that were drawn.
+fn State.tick(mut s: State, day: std.time.Date, line: u64) {
+    let page = s.page_on(day) ?? return
+    if line >= page.text.len { return }
+    let before = page.text.clone()
     page.tick(line)
-    if page.text != text { s.wants.push(.Tick { day, was: text.clone(), next: page.text }) }
-}
-
-/// A close can come before work. Only saves belong here, never a request to open a page.
-fn State.keep_ticks(mut s: State) needs { std.sys.Fs } {
-    if !s.wants.any(|w| w is .Tick { .. }) { return }
-    for want in move std.mem.replace(mut s.wants, []) {
-        if want is .Tick { day, was, next } { s.tick_day(day, was, next) }
-        else { s.wants.push(move want) }
-    }
-}
-
-fn State.tick_day(mut s: State, day: std.time.Date, was: str, next: str) needs { std.sys.Fs } {
-    if was == next { return }
-    try {
-        if read_day(s.folder, day)? != was {
-            s.said.note = "The page of ${name_of(day)} changed. Check the box there."
-            s.ask_days()
-            return
-        }
-        let aside = files.write(file_of(s.folder, day), was, next, mut s.acts)?
-        if aside != "" { s.said.note = files.aside_note(aside) }
-        s.wrote(day, next)
-    } catch {
-        std.sys.IoError { path, .. } => s.said.trouble = "This page could not be changed: ${path}"
-        std.Malformed { .. } => s.ask_days()
-    }
+    if page.text != before { s.give(day, page, true); s.wants.push(.Keep) }
 }
 
 /// The preview of an actual save. Reading a different day from disk never supplies one.
@@ -155,9 +136,10 @@ pub fn State.saving_boxes(s: State, all: bool) -> Vec<BoxSave> {
         let next = markdown.boxes_in(s.page.page.text)
         if was != next { plans.push(BoxSave { day: s.day, was, next }) }
     }
-    for want in s.wants {
-        if want is .Tick { day, was, next } && was != next {
-            plans.push(BoxSave { day, was: markdown.boxes_in(was), next: markdown.boxes_in(next) })
+    if all || s.wants.len() > 0 {
+        for o in s.owed {
+            let (was, next) = (markdown.boxes_in(o.known), markdown.boxes_in(o.text))
+            if was != next { plans.push(BoxSave { day: o.day, was, next }) }
         }
     }
     plans
@@ -165,30 +147,7 @@ pub fn State.saving_boxes(s: State, all: bool) -> Vec<BoxSave> {
 
 /// Wait through an unsaved draft, also one that could not be restored at the last start.
 pub fn State.saved_boxes(s: State, day: std.time.Date) -> Option<Vec<markdown.BoxLine>> needs { std.sys.Fs } {
-    if day == s.day && s.kept != s.page.page.changes { return .None }
+    if day == s.day && s.kept != s.page.page.changes || s.owed.any(|o| o.day == day) { return .None }
     if files.waits_for(s.folder, below(day)) { return .None }
     try { .Some(markdown.boxes_in(read_day(s.folder, day)?)) } catch { _ => .None }
-}
-
-/// The same on the page of any day.
-fn State.turn_day(mut s: State, day: std.time.Date, row: u64, line: str, to: str) needs { std.sys.Fs } {
-    if day == s.day { s.turn_here(row, line, to); return }
-    let path = file_of(s.folder, day)
-    let done = try {
-        let text = read_day(s.folder, day)?
-        match markdown.with_line(text, line, to, .Some(row)) {
-            .Some(next) => {
-                let aside = files.write(path, text, next, mut s.acts)?
-                if aside != "" { s.said.note = files.aside_note(aside) }
-                s.wrote(day, next)
-                true
-            }
-            // Somebody changed the line meanwhile. Then it is another one, and nothing is written.
-            .None => { s.ask_days(); false }
-        }
-    } catch {
-        std.sys.IoError { path, .. } => { s.said.trouble = "This page could not be changed: ${path}"; false }
-        std.Malformed { .. } => { s.said.trouble = "This page is not plain text: ${path}"; false }
-    }
-    if !done { s.unturned.push((day, line.clone())) }
 }

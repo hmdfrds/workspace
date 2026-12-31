@@ -1,0 +1,160 @@
+/// The one way in which a day changes (change.blood). The disk is real.
+namespace today
+
+priv const OLD: str = "2024-10-01.md"
+
+priv fn old_day() -> std.time.Date { std.time.civil_from_days(TODAY - 3) }
+priv fn click(mut s: State, line: u64) { tell(mut s, .Other { day: old_day(), m: .Page { top: 0.0, stroke: .Tick { line } } }) }
+priv fn file(s: State, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("${s.folder}/Today/${name}")? }
+
+test "a click on another day is on the screen before the disk has it, and a second one builds on the first (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = started(dir.path(), [(OLD, "- [ ] one\n- [ ] two")])?
+        click(mut s, 0)
+        click(mut s, 10)
+        assert boxes_of(s) == "2024-10-01: - [x] one | - [x] two" && file(s, OLD)? == "- [ ] one\n- [ ] two"
+        // What Tasks is told before the save is all of it.
+        let plan = s.saving_boxes(false)
+        assert plan.len() == 1 && plan[0].was[0].text == "- [ ] one" && plan[0].next[1].text == "- [x] two"
+        settle(mut s)
+        assert file(s, OLD)? == "- [x] one\n- [x] two" && s.acts.len() == 1 && s.owed.len() == 0
+        // It is a step like any other for whoever goes there.
+        s.open(old_day())
+        s.stroke(.Undo)
+        assert s.page.page.text == "- [x] one\n- [ ] two"
+    }
+}
+
+test "a reading that began before a click does not take the click back (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = started(dir.path(), [(OLD, "- [ ] one")])?
+        s.refresh()
+        let told = do_job(s.jobs[0], 0)
+        s.jobs = []
+        click(mut s, 0)
+        tell(mut s, .Read(told))
+        assert boxes_of(s) == "2024-10-01: - [x] one"
+        settle(mut s)
+        assert file(s, OLD)? == "- [x] one"
+    }
+}
+
+test "a click gives way where another program wrote in its line, and typed words do not (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for open in [false, true] {
+            for typed in [false, true] {
+                let dir = std.test.TempDir.new()?
+                defer std.test.TempDir.close_quiet(move dir)
+                let s = started(dir.path(), [(OLD, "- [ ] one\nend")])?
+                if open { s.open(old_day()) }
+                if typed {
+                    if !open { s.open(old_day()) }
+                    s.stroke(.Write { text: "!" })
+                    s.page.page.put(0, 0)
+                }
+                tell(mut s, .Turned { day: old_day(), row: 0, line: "- [ ] one", to: "- [x] one" })
+                std.sys.Fs.write("${s.folder}/Today/${OLD}", std.bytes.of_str("- [ ] one and a half\nend"))?
+                settle(mut s)
+                if typed {
+                    assert file(s, OLD)? == "- [x] one\nend!" && file(s, "2024-10-01 (2).md")? == "- [ ] one and a half\nend"
+                } else {
+                    assert file(s, OLD)? == "- [ ] one and a half\nend" && s.said.note.contains("Check the box") && s.acts.len() == 0
+                    assert !std.sys.Fs.exists("${s.folder}/Today/2024-10-01 (2).md")?
+                }
+                assert s.text_on(old_day()) == .Some(file(s, OLD)?) && s.owed.len() == 0
+            }
+        }
+    }
+}
+
+test "a click and what another program wrote in other lines are both there (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = started(dir.path(), [(OLD, "- [ ] one\nend")])?
+        click(mut s, 0)
+        std.sys.Fs.write("${s.folder}/Today/${OLD}", std.bytes.of_str("- [ ] one\nmore\nend"))?
+        settle(mut s)
+        assert file(s, OLD)? == "- [x] one\nmore\nend" && s.text_on(old_day()) == .Some("- [x] one\nmore\nend") && !s.said.any()
+        // A file that is only half there is one that is being written.
+        std.sys.Fs.write("${s.folder}/Today/${OLD}", std.bytes.of_str("- [x] one\nmore"))?
+        click(mut s, 0)
+        settle(mut s)
+        assert file(s, OLD)? == "- [x] one\nmore" && s.said.note.contains("Check the box")
+    }
+}
+
+test "a day that cannot be saved can be left, and its words wait until the disk takes them (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = started(dir.path(), [(OLD, "old"), ("2024-10-04.md", "- [ ] now")])?
+        let day = s.day
+        let path = "${s.folder}/Today/2024-10-04.md"
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.make_dir_all(path)?
+        s.stroke(.Write { text: " and here" })
+        s.open(old_day())
+        assert s.day == old_day() && s.said.trouble.contains("could not be saved")
+        s.stroke(.Write { text: "er" })
+        // Not on the disk, so nobody may believe that it is.
+        assert s.waits() == .Some(old_day())
+        s.keep()
+        assert s.waits() == .Some(day)
+        assert s.saved_boxes(day) is .None && boxes_of(s) == "2024-10-04: - [ ] now and here"
+        assert s.to_show().owed.len() == 0
+        s.open(day)
+        assert s.page.page.text == "- [ ] now and here" && file(s, OLD)? == "older"
+        std.sys.Fs.remove_tree(path)?
+        s.keep()
+        assert file(s, "2024-10-04.md")? == "- [ ] now and here" && s.said.trouble == "" && s.waits() is .None
+        s.stroke(.Undo)
+        assert s.page.page.text == "- [ ] now"
+    }
+}
+
+test "a day that nobody could read is not taken for an empty one (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let early = place_in(dir.path())
+        assert early.text_on(old_day()) is .None
+        std.sys.Fs.make_dir_all("${dir.path()}/Today")?
+        std.sys.Fs.write("${dir.path()}/Today/${OLD}", [255u8, 254])?
+        let s = started(dir.path(), [])?
+        assert s.text_on(old_day()) is .None && s.text_on(std.time.add_days(old_day(), 1)) == .Some("")
+        // Its file was a page when the box was drawn.
+        std.sys.Fs.write("${dir.path()}/Today/${OLD}", std.bytes.of_str("- [ ] one"))?
+        s.refresh()
+        settle(mut s)
+        click(mut s, 0)
+        std.sys.Fs.write("${dir.path()}/Today/${OLD}", [255u8, 254])?
+        settle(mut s)
+        assert std.sys.Fs.read("${dir.path()}/Today/${OLD}")? == [255u8, 254] && s.owed.len() == 0
+    }
+}
+
+test "a password on a day that was left while neither the vault nor the disk took it is still found (#169, #938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = started(dir.path(), [(OLD, "old")])?
+        let day = s.day
+        let path = "${s.folder}/Today/2024-10-04.md"
+        std.sys.Fs.make_dir_all(path)?
+        s.stroke(.Write { text: "db ||made up||" })
+        s.open(old_day())
+        assert s.day == old_day() && s.waits() == .Some(day)
+        let .Some(v) = s.value() else { assert false; return }
+        assert v.value == "made up"
+        s.named(v, "db")
+        assert s.value() is .None && s.page.page.text == "old"
+        std.sys.Fs.remove_tree(path)?
+        settle(mut s)
+        assert file(s, "2024-10-04.md")?.contains("db") && !file(s, "2024-10-04.md")?.contains("made up")
+    }
+}

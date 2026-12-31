@@ -104,9 +104,26 @@ The line shows a link to the open task, wiki page, place on the map or single co
 
 Enter uses the day of that moment. Today keeps the open draft and carries its undo steps past the new line, also when that day was left earlier. A box on the new line appears in Tasks.
 
-A failed save leaves the field open. If the answer was lost, Enter checks the original day against the bytes before and after the write. When neither matches, the line stays in the field and nothing is added again. This check belongs to this field alone. You can write the same line twice on purpose.
+The line stands on its day at once and is [saved like typed words](#saving-a-day). If the disk refuses it, a line says so on every page, and there is nothing to enter again. The field stays open only for a line that cannot go there: a password, or a day that nobody can read.
 
-The window lends the keys in `app/front.blood`. `app/quick.blood` keeps the link you saw. `pkg/today/notes.blood` saves through the same path as typing.
+The window lends the keys in `app/front.blood`. `app/quick.blood` keeps the link you saw. `pkg/today/notes.blood` adds the line.
+
+### Saving a day
+
+Seven things change a day: typing, a tick on another day, a line that Tasks turns, a linked box, a reason, a line from another place, and going to another day. All go one way (`pkg/today/change.blood`, #938).
+
+```mermaid
+stateDiagram-v2
+  [*] --> file: as its file
+  file --> unsaved: typed, clicked or added. It is on the screen at once
+  unsaved --> file: saved
+  unsaved --> unsaved: the disk refuses. A line says so, each look tries again
+  unsaved --> file: only clicks, and another program wrote in that line. The click gives way
+```
+
+- **A day that cannot be saved can be left.** Its words wait with it. They are also in `unsaved.json`, so a restart keeps them.
+- **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
+- **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one.
 
 ### A picture of the result
 

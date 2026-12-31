@@ -1,0 +1,115 @@
+/// The one way in which a day changes, whoever changes it: somebody types, ticks a box here or on another day, or adds a line from another place; Tasks turns a line, ticks a
+/// linked box or writes a reason (docs/design/today.md, "Saving a day", #938). The words are changed here first, and stand on the screen at once. Then one place saves them.
+///
+///     as its file ──typed, clicked or added──▶ unsaved ──`save`──▶ as its file
+///                                                ▲  │ the disk says no: the words stay here, a line says so, and each look tries again
+///                                                └──┘
+///                     only clicks, and another program wrote in the same line ──▶ as its file, and a note: the click gives way
+///
+/// Words that somebody typed never give way: both versions are kept (`files.keep`). A click can be made again, and it was meant for the line that was drawn.
+/// Tests: change_tests.blood, notes_tests.blood, linked_tests.blood, app/saved_day_tests.blood.
+namespace today
+
+/// A day that is not on the screen, and its words that are not on the disk. `known`: what the file held. `clicks`: nobody typed any of it.
+/// The open day has the same in `State.known`, `State.kept` and `State.clicked`.
+struct Owed { day: std.time.Date, known: str, text: str, clicks: bool }
+
+/// `Waits`: the disk did not take it, or somebody is in the middle of a password. `GaveWay`: the day is again as its file.
+@derive(Copy, Eq)
+enum Saved { Done, Waits, GaveWay }
+
+/// What stands on that day now. None: it was not read yet, or nobody can read it, and then nothing may be written there.
+fn State.text_on(s: State, day: std.time.Date) -> Option<str> {
+    if day == s.day { return .Some(s.page.page.text.clone()) }
+    if s.owed.find_index(|o| o.day == day) is .Some(ix) { return .Some(s.owed[ix].text.clone()) }
+    if s.days.find_index(|d| d.day == day) is .Some(ix) { return .Some(s.days[ix].text.clone()) }
+    if s.read && !s.odd.contains(day) { .Some("") } else { .None }
+}
+
+/// A day whose words wait for the disk, the open one first.
+pub fn State.waits(s: State) -> Option<std.time.Date> {
+    if s.kept != s.page.page.changes { .Some(s.day) } else if s.owed.len() > 0 { .Some(s.owed[0].day) } else { .None }
+}
+
+/// The same with the steps of Ctrl+Z.
+fn State.page_on(s: State, day: std.time.Date) -> Option<markdown.Page> {
+    if day == s.day { return .Some(s.page.page.clone()) }
+    let text = s.text_on(day) ?? return .None
+    .Some(s.left.take(name_of(day), text))
+}
+
+/// That day is this page now, and `save` puts it on the disk. `page` comes from `page_on`.
+fn State.give(mut s: State, day: std.time.Date, page: markdown.Page, clicks: bool) {
+    if day == s.day {
+        let only = clicks && !s.typed()
+        s.page.page = page.clone()
+        s.clicked = if only { .Some(page.changes) } else { .None }
+        return
+    }
+    let next = Owed { day, known: s.text_on(day) ?? "", text: page.text.clone(), clicks }
+    if s.owed.find_index(|o| o.day == day) is .Some(ix) {
+        let o = s.owed.remove(ix) ?? return
+        next.known = o.known.clone()
+        next.clicks = clicks && o.clicks
+    }
+    s.left.put(name_of(day), page)
+    s.shows(day, page.text)
+    s.owed.push(next)
+}
+
+/// The open day has words that are not on the disk, and somebody typed some of them.
+priv fn State.typed(s: State) -> bool { s.kept != s.page.page.changes && s.clicked != .Some(s.page.page.changes) }
+
+/// Saves one day. Nothing else in this area writes a page.
+fn State.save(mut s: State, day: std.time.Date) -> Saved needs { std.sys.Fs } {
+    let o = if day == s.day {
+        if s.kept == s.page.page.changes { return .Done }
+        if s.page.halfway() { return .Waits }
+        Owed { day, known: s.known.clone(), text: s.page.page.text.clone(), clicks: !s.typed() }
+    } else { match s.owed.find_index(|x| x.day == day) { .Some(ix) => s.owed[ix].clone(), .None => return .Done } }
+    if o.clicks && !s.fits(o) { return .GaveWay }
+    let now = s.stuck.keep(s.folder, below(day), o.known, o.text, "This page", mut s.acts, true)
+    // Of this one or of another day that waits.
+    s.said.trouble = s.stuck.say()
+    let now = now ?? return .Waits
+    if now.aside != "" { s.said.note = files.aside_note(now.aside) }
+    s.is_as_file(day, now.text)
+    s.wrote(day, now.text)
+    .Done
+}
+
+/// A click needs the line that it was made on. False when another program wrote there, or made something of the file that is no text: then the day is as its file again.
+priv fn State.fits(mut s: State, o: Owed) -> bool needs { std.sys.Fs } {
+    let there = try { read_day(s.folder, o.day)? } catch {
+        // `save` meets the same, and says it.
+        std.sys.IoError { .. } => return true
+        std.Malformed { .. } => { s.give_way(o.day, o.known); return false }
+    }
+    // An emptied file, or the beginning of it, can be one that is being written at this moment (`files.keep`).
+    let cut = o.known.starts_with(there) && o.known.trim_end() != there.trim_end()
+    if there == o.known || !cut && files.both(o.known, there, o.text) is .Some(_) { return true }
+    s.give_way(o.day, there)
+    false
+}
+
+priv fn State.give_way(mut s: State, day: std.time.Date, text: str) needs { std.sys.Fs } {
+    s.stuck.free(s.folder, below(day))
+    s.said = look.Notice { trouble: s.stuck.say(), note: "The page of ${name_of(day)} changed. Check the box there." }
+    s.is_as_file(day, text)
+    s.shows(day, text)
+    s.ask_days()
+}
+
+/// Nothing of this day waits any more. The file can have more in it than what was sent there.
+fn State.is_as_file(mut s: State, day: std.time.Date, text: str) {
+    if day == s.day {
+        s.page.now(text.clone())
+        s.known = text.clone()
+        s.kept = s.page.page.changes
+        s.clicked = .None
+        return
+    }
+    let was = s.text_on(day) ?? text.clone()
+    s.owed.retain(|o| o.day != day)
+    if was != text { s.left.put(name_of(day), s.left.take(name_of(day), was).now(text.clone())) }
+}
