@@ -262,17 +262,17 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 
 **On every pull request**, `app/quick.ps1` starts the built program and types into it:
 
-| | Limit | Before #720 (0.7.0) | Since (0.8.0 to 0.11.0) |
+| | Limit | Before #720 (0.7.0) | Since (0.8.0 to 0.14.0) |
 |---|---|---|---|
 | start until a letter is in the file | 2 s | 0.19 to 0.73 s | 0.21 to 1.37 s |
-| what 10,000 lines add to the work of a letter, in yardsticks | 13 | **18.6 to 25.8** | 7.6 to 11.1 |
+| what 10,000 lines add to the work of a letter, in yardsticks | 15 | **18.6 to 25.8** | 7.6 to 13.0 |
 
 - **The yardstick** is a fixed piece of work that the same machine does just before and after: to walk through 10,000 lines and their words. GitHub gives six kinds of processors, on which the same program needs up to twice as long. In milliseconds a slow program on a quick machine looked like a quick one on a slow machine, and about once in 70 builds a program without a fault was called too slow (#837).
 - **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
 - **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
 - **Only the thread of the window counts, and each letter has half a second.** That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. With ten letters in a second the old program left pictures out and looked as cheap as the new one.
 
-Measured 108 times on 23 machines on 30 December 2026: all 16 measurements of 0.7.0 were red, and none of the 92 others was over the limit for a letter. A new version of .NET can change the yardstick; then the limit is measured anew.
+Measured 108 times on 23 machines on 30 December 2026: all 16 measurements of 0.7.0 were red, and none of the 92 others was over the limit for a letter. That was 13 then. In 106 builds from then to 31 December it took 7.9 to 13.0, with the same steps of the processor on the same kind of machine at the beginning and at the end, so the limit lies in the middle of the gap now: 2 above the dearest good one, 3.6 below the cheapest slow one. A new version of .NET can change the yardstick; then the limit is measured anew.
 
 Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 

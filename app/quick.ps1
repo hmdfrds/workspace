@@ -1,7 +1,7 @@
 # How soon the built program can be written in, and what a letter costs on a long page: the three limits of its speed (#20). It starts it with a made-up
 # folder, clicks into the day and types, with messages to that window only. Red when it takes more than the limits. GitHub runs it for every pull request.
 # The limits are for GitHub's machine, which draws with the processor. Where they come from stands in docs/design/architecture.md, "How quick it is".
-param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Letters = 20, [double]$MostStart = 2, [double]$MostLetter = 13)
+param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Letters = 20, [double]$MostStart = 2, [double]$MostLetter = 15)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
 
