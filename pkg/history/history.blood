@@ -15,11 +15,12 @@ pub struct State {
     /// What the program did and is not kept yet.
     done: Vec<Done> = []
     /// The same by names, on the disk, and whether the file has to be written anew (`new_marks`). `again`: the disk did not take them,
-    /// and the next look tries once more. `found`: those of a program that was killed.
+    /// and the next look tries once more. `marking`: they are being written. `found`: those of a program that was killed, and none until they were read (`look_back`).
     marks: Vec<files.Mark> = []
     marked: bool = false
     again: bool = false
-    found: Vec<files.Mark> = []
+    marking: bool = false
+    found: Option<Vec<files.Mark>> = Option<Vec<files.Mark>>.None
     /// When it did the last of it, and when a worker looked at all pages last; both in milliseconds.
     last: i64 = 0
     looked: i64 = 0
@@ -74,8 +75,8 @@ pub enum Msg {
 }
 
 pub enum Job {
-    /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds.
-    Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark> = [], known: Vec<Look> = [] }
+    /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds. `marks`: none when nobody read them yet, and then they still lie on the disk.
+    Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Option<Vec<files.Mark>> = Option<Vec<files.Mark>>.None, known: Vec<Look> = [] }
     Every { folder: str, deleted: bool, now: i64, most: u64 = MOST }
     List { folder: str, path: str, now: i64, most: u64 = MOST }
     Show { folder: str, path: str, version: Version }
@@ -101,16 +102,18 @@ pub fn State.note(mut s: State, move acts: Vec<files.Act>, now: i64, seen: Vec<s
     }
 }
 
-/// Reads the marks of a program that was killed, before the first page is written.
-pub fn State.look_back(mut s: State) needs { std.sys.Fs } { if !s.off { s.found = files.marks_in(s.folder) } }
+/// The marks of a program that was killed, as the worker read them at the start (wiki/seen.blood). Nothing goes over them before that.
+pub fn State.look_back(mut s: State, marks: Vec<files.Mark>) { if s.found is .None { s.found = .Some(marks.clone()) } }
 
 /// What comes now is a change of its own, also when it follows at once: an old version goes back, and what was typed right before it has to stay in one (#17).
 pub fn State.end_change(mut s: State) { for ix in 0..s.done.len() { s.done[ix].ended = true } }
 
-/// The marks, when they are to be written anew (`files.put_marks`): after every save, and at the next look when the disk refused them.
+/// The marks, when they are to be written anew (`files.put_marks`): after every save, and at the next look when the disk refused them. One is on its way at a time
+/// (#938): what was written meanwhile goes with the next.
 pub fn State.new_marks(mut s: State) -> Option<Vec<files.Mark>> {
-    if !s.marked || s.off { return .None }
+    if !s.marked || s.marking || s.off || s.found is .None { return .None }
     s.marked = false
+    s.marking = true
     .Some(s.marks.clone())
 }
 
@@ -154,7 +157,7 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
             let later = std.mem.replace(mut s.done, left)
             for d in later { put(mut s.done, d.clone()) }
             if trouble == "" {
-                s.found = []
+                s.found = .Some([])
                 // What was written while the worker was at it is not kept yet.
                 s.marks.retain(|m| s.done.any(|d| d.path == m.path))
                 s.marked = true
@@ -194,7 +197,7 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
         .Foot { asked, at } => return .Some(.Foot { asked, at })
         .Older => if s.view is .Some(w) { s.older_versions(w.clone()) }
         .Only { .. } | .Versions | .Nothing => {}
-        .Marked { kept } => s.again = !kept
+        .Marked { kept } => { s.marking = false; s.again = !kept }
     }
     .None
 }
@@ -231,14 +234,16 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
 priv const BEFORE: i64 = 600_000
 
 /// Keeps what is new. Says whether the store holds anything now.
-priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark>, mut looks: Vec<Look>, who: |i64| -> Vec<talk.Wrote>) -> bool needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Option<Vec<files.Mark>>, mut looks: Vec<Look>, who: |i64| -> Vec<talk.Wrote>) -> bool needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     begin(git, folder)?
     unlock(folder, now)
     let tip = newest(git, folder)?
     let store = held(git, folder, tip)?
     let disk = pages(folder, store, done, now, mut looks)?
     // After the pages, so that none of them is newer than this list.
-    let fresh = [m.clone() for m in files.marks_in(folder) if !marks.any(|o| o.path == m.path && o.was == m.was && o.now == m.now)]
+    let there = files.marks_in(folder)
+    let marks = marks ?? there.clone()
+    let fresh = [m.clone() for m in there if !marks.any(|o| o.path == m.path && o.was == m.was && o.now == m.now)]
     let all = plan(store, done, disk, tip == "", now, marks, fresh)
     // Packs the many small files of the store when there are too many of them, once for each start; mostly it finds nothing to do (14 ms, 2026-12-25).
     if since == 0 { let _ = try { asked(git, folder, ["gc", "--auto", "--quiet"])? } catch { NoStore { .. } => [] } }
