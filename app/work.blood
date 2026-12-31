@@ -15,7 +15,7 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     // Only to show a day: it has nothing to save.
     for ix in 0..s.shown.len() { let _ = s.shown[ix].in.today.work() }
     let lent = s.read_for_shown(std.sys.Clock.wall().ns / 1_000_000_000)
-    let tasks = s.tasks.work() || s.tasks.checked_ticks()
+    let tasks = s.tasks.work()
     if s.block_task() { tasks = true }
     if tasks || today || s.today.written { s.linked_boxes() }
     // Its files are written by a worker, and this is what became of them.
@@ -24,15 +24,14 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     let settings = s.settings.work()
     let secrets = s.secrets.work()
     let map = s.map.work()
-    let lines = s.sent.work()
-    if lines { s.saved_replies() }
+    s.sent.work()
     s.keep_round()
     let beat = s.chat.tick(std.sys.Clock.wall().ns / 1_000_000)
     if settings { s.tell_settings(reading) }
     let wants = std.mem.replace(mut s.wants, [])
     let requests = wants.len() > 0
     let kept = s.do_held()
-    let some = today || tasks || wiki || settings || secrets || map || lines || requests || kept
+    let some = today || tasks || wiki || settings || secrets || map || requests || kept
     while wants.len() > 0 {
         match move (wants.remove(0) ?? break) {
             .Look => { s.look(); s.ask_again(); s.gather_acts(); s.wiki.keep_seen(); s.history.look(s.chat.now); s.aside.look(); s.changes.look_at_links(); s.look_shown() }
@@ -80,7 +79,9 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     s.chat.work()
     if s.hear_chat() { some = true }
     let observed = s.tell_observed(|at: i64| -> Option<std.time.DateTime> { local_time(at) })
-    if some { s.tell_tasks(); s.ask_live(true); s.gather(); s.gather_acts() }
+    if some { s.tell_tasks(); s.ask_live(true); s.gather() }
+    // Also when nothing on the screen is another one: a program that is killed knows only of what was written down here (`history.State.new_marks`).
+    s.gather_acts()
     let front = s.agents.front
     s.ask_places(std.sys.Clock.wall().ns / 1_000_000, front)
     s.ask_scripts(std.sys.Clock.wall().ns / 1_000_000, front)
@@ -98,7 +99,7 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     // Nothing comes from a git that is silent, so nothing else would draw the page again.
     let silent = s.aside.tick(std.sys.Clock.now())
     if silent { s.gather() }
-    let branches = s.work_branches(lines || settings || requests || beat)
+    let branches = s.work_branches(settings || requests || beat)
     some || lent || beat || observed || beside || boards || there || shown || draw_visit || silent || branches
 }
 
@@ -137,9 +138,10 @@ fn State.rest(mut s: State) {
 }
 
 /// The last clicks, once the passwords are in the vault. Everything is saved after that (`State.keep_all`).
-fn State.end_writing(mut s: State) needs { std.sys.Fs } {
-    // A last click can be Delete.
+fn State.end_writing(mut s: State) needs { std.sys.Clock, std.sys.Fs } {
+    // A last click can be Delete, and a last Enter a new task.
     let _ = s.wiki.work()
+    let _ = s.tasks.work()
     // A last click can be Stop or Leave out. Save the final project list
     // before its permissions, without handing another job to a worker.
     let _ = s.settings.work()
@@ -186,7 +188,8 @@ fn State.look(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     s.tell_settings(reading)
     // The AI can have written a detail (`secret.exe detail`).
     if s.place == Place.Secrets { s.secrets.look() }
-    s.sent.refresh(now.ns / 1_000_000)
+    // What somebody else wrote there comes later (`State.lines_read`).
+    s.sent.refresh()
     s.tell_made()
     s.name_lines()
     s.read_replies()
@@ -222,7 +225,7 @@ priv fn State.hear_chat(mut s: State) -> bool {
 
 /// Saves everything that is not on the disk yet.
 fn State.keep_all(mut s: State, why: files.Why = .Needed) needs { std.sys.Fs } {
-    s.tasks.keep_all()
+    s.tasks.keep_all(why)
     // A click on a card changes the page of its day, so the days go last.
     s.linked_boxes()
     s.saving_days(why)
@@ -271,8 +274,12 @@ fn State.hand_out(mut s: State, around: Around, give: |move Job| -> ()) {
     let lined = s.has_lined()
     // First of all: whatever is done with the files after this has to find the words in them (kept.blood).
     for j in move std.mem.replace(mut s.wiki.jobs, []) { give(.Wiki(move j)) }
+    // Before the days: a task has to know of a box that was ticked before its day is saved (tasks.State.before_day).
+    for j in move std.mem.replace(mut s.tasks.jobs, []) { give(.Tasks(move j)) }
     for j in move std.mem.replace(mut s.today.jobs, []) { give(.Today(move j)) }
     for j in move std.mem.replace(mut s.map.keeps, []) { give(.Notes(move j)) }
+    // Before the setup of the chat, which lies among `s.jobs`: so the lines are known when the chat tells of them.
+    for j in move s.sent.take_keeps() { give(.Lines(move j)) }
     for j in move s.chat.take_keeps() { give(.Draft(move j)) }
     for j in move std.mem.replace(mut s.settings.keeps, []) { give(.Settings(move j)) }
     for j in move std.mem.replace(mut s.chat.jobs, []) { give(s.for_chat(move j)) }
@@ -286,7 +293,6 @@ fn State.hand_out(mut s: State, around: Around, give: |move Job| -> ()) {
     }
     for job in move std.mem.replace(mut s.history.jobs, []) { give(.History { job: move job, door: s.chat.talk.door.clone(), chat: s.chat.talk.chat.clone(), linux: s.linux() }) }
     for j in move std.mem.replace(mut s.backup.jobs, []) { give(.Backup(move j)) }
-    for j in move std.mem.replace(mut s.tasks.jobs, []) { give(.Tasks(move j)) }
     // Without opencode only "Stop" comes here, and that is the same everywhere.
     let (linux, login) = match s.chat.talk.door { .Some(d) => (d.linux.clone(), d.login), .None => ("", false) }
     for job in move std.mem.replace(mut s.scripts.jobs, []) { give(.Script { job: move job, linux: linux.clone(), login }) }

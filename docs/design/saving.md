@@ -1,6 +1,6 @@
 # Saving without waiting
 
-Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built for the wiki and for Today; the last table says what is still to come.
+Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built for the wiki, Today and Tasks; the last table says what is still to come.
 
 ## What was wrong
 
@@ -26,8 +26,8 @@ flowchart LR
   K -- "receipt 7" --> W
 ```
 
-- **The window writes no page of the wiki and no day.** What somebody does stands on the screen at once. It goes away as a wish with a number, together with everything that is needed to do it (`pkg/wiki/given.blood`, `pkg/today/change.blood`).
-- **One keeper for each area does its wishes, one after the other** (`pkg/wiki/keeper.blood`, `pkg/today/keeper.blood`). They live with the worker for files (`Keepers` in `app/behind.blood`), and the window has none: a function that writes says `needs { std.sys.Fs }`, and `State.on` does not.
+- **The window writes no page of the wiki, no day and no task.** What somebody does stands on the screen at once. It goes away as a wish with a number, together with everything that is needed to do it (`pkg/wiki/given.blood`, `pkg/today/change.blood`, `pkg/tasks/given.blood`).
+- **One keeper for each area does its wishes, one after the other** (`pkg/wiki/keeper.blood`, `pkg/today/keeper.blood`, `pkg/tasks/keeper.blood`). They live with the worker for files (`Keepers` in `app/behind.blood`), and the window has none: a function that writes says `needs { std.sys.Fs }`, and `State.on` does not.
 - **A receipt says what became of it.** Is the page still as it was sent, then it is saved. Was more typed, then the rest goes next.
 
 ```mermaid
@@ -39,7 +39,7 @@ stateDiagram-v2
   out --> unsaved: the disk did not take them. A line says so, every look tries again
 ```
 
-Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood` and in `pkg/today/keeper_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
+Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `pkg/today/keeper_tests.blood` and `pkg/tasks/keeper_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
 
 | Rule | Why |
 |---|---|
@@ -47,6 +47,7 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood` and 
 | A pause sends nothing while words of this page are out, and neither does a look at the files. Only what reads the file does, as a message to the AI (`pkg/files/why.blood`) | However slow the disk is, one save for each page waits, with the newest words |
 | A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
 | An answer that changes nothing on the screen draws nothing (`State.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
+| What a click changed on the cards is told to the menu in the next turn (`State.arrange` in `pkg/tasks/card.blood`), and who wrote a page is noted in every turn (`State.gather_acts`) | Both hung on the answer of the disk before. Now that a quiet answer draws nothing, the menu showed a task that was done until the next look, and the history took a change for one of another program |
 | What needs the words waits for the flag behind them, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn. Only then `State.work` makes the wishes |
 
@@ -67,7 +68,7 @@ flowchart LR
 
 **A changed board** is shown at once and goes the same way (`app/boards.blood`): the worker puts the change into the newest text of the file, for an AI may have written in it. Until the answer comes the window does not look at the file, or the board would jump back.
 
-**An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it.
+**An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it. **Put words back** on a task is different: it changes the page that is open, so it is saved like typed words, and what another program wrote in the same line meanwhile is kept beside it.
 
 An old day, an old task or old notes of the map go back in the same line (`write_again` in `app/past.blood`), and every area reads its files again when the answer is there. Before that a look would still find the new text.
 
@@ -89,9 +90,15 @@ stateDiagram-v2
 
 **Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
 
-**A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders for the wiki and 3,000 for the days, and now no page is put beside another in any of them.
+**A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders each for the wiki, the days and the tasks, and now no page is put beside another in any of them.
 
-**A click on a card** changes a task and the box on its day. The box is changed on the page at once, and the card is done when the disk has the day (`pkg/today/linked.blood`).
+**Tasks.** A task is changed by the person, by an AI, by the box on its day and by other programs. So the keeper alone knows what the files hold, and each receipt brings every file that is another one since the last receipt (`pkg/tasks/keeper.blood`, [tasks.md](tasks.md#who-writes-the-files)).
+
+- What an AI asks stands in the same line, behind what the person did. Its answer comes back with a receipt, and its change is one step on the open page, so Ctrl+Z takes it back.
+- A task is given to the AI only after a look behind its words: the file has to hold what the person saw.
+- What the AI shows is a copy that gives no wishes. It hears the news of the files, and no answer that belongs to somebody at the door.
+
+**A click on a card** changes a task and the box on its day. The card shows it at once. The keeper first writes down which boxes wait, then it changes the task, then the day gets the click (`pkg/tasks/linked.blood`, `pkg/today/linked.blood`). If the list cannot be written, the click goes and what was typed since stays.
 
 **A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses waits in `unsaved-Map.json` for the next start; before, it was lost when the program ended.
 
@@ -164,6 +171,30 @@ stateDiagram-v2
 - Nothing goes over `written.json` before it was read: it says whose the words of a killed program are.
 - Each of the two is whole every time, and one of it is on its way at a time. The next one has everything that came meanwhile. Before, each look sent one more, and a slow disk still wrote them when the window was long closed. The notes on the map that the disk refused are tried again by the same rule.
 
+**The lines that the AI was given** (`conversations.json`) go away as a whole, one version after the other (`pkg/sent/keeper.blood`). Before, the window wrote them, and the list for the chat (`open-today.json`) after that.
+
+- A line goes to the AI only when the disk has its number and its ID. So Ctrl+Enter waits twice: for the pages, then for that (`app/giving.blood`).
+
+```mermaid
+sequenceDiagram
+  participant P as somebody
+  participant W as window
+  participant K as keeper
+  participant O as opencode
+  P->>W: Ctrl+Enter on a line
+  W->>K: the pages, a flag
+  K->>W: the flag
+  W->>K: the lines, with number 7 and its ID, a flag
+  K->>W: receipt: conversations.json has it
+  K->>W: the flag
+  W->>O: the line
+```
+
+- Refused, or the chat is another one by then, or the window closes: nothing goes out, the line says "not sent", and number 7 is kept for the next try.
+- A line that was sent and never confirmed, and a reply, ask the disk first whether it still has what they belong to.
+- Another window can write this file too. The worker says what it found, and the window decides: it takes these lines in, or, when something happened here meanwhile, writes its own and keeps the others beside them.
+- Before the file was read, no number is given and nothing is written.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -201,7 +232,7 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | The page Secrets, and a password for the clipboard | built |
 | Which scripts may run, and which projects may push | built |
 | Passwords that are typed between bars | built |
-| Tasks | still written by the window |
+| Tasks: typing, clicks, new ones, what an AI changes, also reading them | built |
 | Reading the boards in sight | built |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.

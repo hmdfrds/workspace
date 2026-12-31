@@ -1,0 +1,178 @@
+/// Who writes the tasks. There is one, it lives with the worker for files (`work_behind` in app/behind.blood), and it does what the window gives it one after the other
+/// (docs/design/saving.md, #938). The window has none: it shows a change at once, gives it away, and hears later what became of it (given.blood).
+///
+///     window ──Wish, with a number──▶ the line of the worker ──▶ Keeper ──Receipt, the same number──▶ window
+///
+/// Two pictures of a task, each with one owner: the keeper knows what the files hold, the window what stands on the screen. With each answer goes every file that is another one since the
+/// last answer, so the window never asks what the disk holds, and no answer can be older than the one before.
+/// Here lies what only somebody who sees the disk can know: the words that it did not take, the list of the boxes that wait for their days (pending.blood, linked.blood), and which
+/// version of a task an AI has seen (version.blood).
+/// Tests: keeper_tests.blood, disk_tests.blood, linked_tests.blood, act_tests.blood; what the window does meanwhile: given_tests.blood.
+namespace tasks
+
+pub struct Keeper {
+    folder: str = ""
+    /// As the files are. Only words that the disk refused are `unsaved` here, and `known` is then still what the file holds.
+    tasks: Vec<Task> = []
+    stamps: Vec<files.Stamp> = []
+    /// What the last look could not take in, the pages that could not be checked, and whether every page was read.
+    unread: look.Notice = look.Notice {}
+    unread_pages: Vec<str> = []
+    listed: bool = false
+    links: Links = Links {}
+    stuck: files.Stuck = files.Stuck {}
+    /// At most one current version and one confirmed change per recently inspected task (version.blood).
+    versions: Vec<Version> = []
+    /// What the person was doing when this wish was given.
+    person: Person = Person {}
+    /// For the answer to this wish: the files that are other ones now, and what there is to say.
+    news: Vec<str> = []
+    acts: Vec<files.Act> = []
+    revised: Option<Revised> = .None
+    trouble: str = ""
+    note: str = ""
+}
+
+/// What the window wants from the disk. It has all that is needed, for the window goes on meanwhile.
+pub enum Wish {
+    /// Looks what other programs wrote. `tell`: said again also when it is not news here. `owed`: something is to be tried again, so it is done after the window is closed too.
+    Look { tell: Vec<str>, owed: bool }
+    /// `known`: what the window read or sent last. `all`: the boxes that change with it.
+    Save { file: str, known: str, raw: str, all: Vec<OnDay> }
+    Drop { file: str, known: str, all: Vec<OnDay> }
+    Return { file: str, known: str, all: Vec<OnDay> }
+    /// Somebody ticked boxes of tasks on this day. Given before the day itself.
+    Ticks { day: str, all: Vec<Ticked> }
+    /// The day is on the disk with these boxes: now its tasks can follow.
+    Follow { day: str, boxes: Vec<markdown.BoxLine> }
+    /// The day has the clicks of these tasks.
+    Settled { day: str, files: Vec<str> }
+    /// From an AI. `person`: what the person does at the moment.
+    Ask { number: u64, ask: Ask, person: Person }
+}
+
+/// What somebody who is not at the window wants (act.blood, version.blood, from_day.blood, ask.blood). `fresh`: a version that nobody can guess. `time`: the name for a new task.
+pub enum Ask {
+    List { due: bool }
+    Inspect { task: str, fresh: str }
+    FromDay { day: str, title: str, time: str }
+    Change(Change)
+}
+
+pub enum Reply { Listed { due: bool, wrong: bool }, Seen(Inspection), Here(FromDay), Changed { change: Change, answer: Answer } }
+
+/// Only the window knows it. `open`: the page on the screen. `halfway`: a password is half typed there. `reason`: the task whose reason is being written, and whether that stands on a day.
+pub struct Person { open: str = "", halfway: bool = false, reason: Option<(str, bool)> = .None }
+
+/// What became of a wish.
+pub enum Became {
+    Nothing
+    /// The file holds this now: what was sent, and what others wrote in other lines.
+    Saved { file: str, raw: str }
+    /// The disk did not take it. Every look tries again.
+    Waits { file: str }
+    /// The boxes of this change could not be written down, so the task is as it was. `refused`: words from before that the disk did not take either.
+    Undone { file: str, refused: Option<str> }
+    /// `why`: it is still where it was.
+    Moved { file: str, away: bool, why: str }
+}
+
+/// A change by an AI, for the way back with Ctrl+Z. `raw`: what the file held before it.
+pub struct Revised { file: str, raw: str, passage: Passage }
+
+pub struct Receipt {
+    nr: u64
+    became: Became = Became.Nothing
+    answer: Option<(u64, Reply)> = .None
+    /// The files that are other ones since the last answer. None: it is gone.
+    news: Vec<(str, Option<str>)> = []
+    revised: Option<Revised> = .None
+    acts: Vec<files.Act> = []
+    trouble: str = ""
+    note: str = ""
+    /// What is said as long as something is not on the disk or a waiting box could not be checked, and whether there is something to try again.
+    unsaved: str = ""
+    behind: str = ""
+    owing: bool = false
+    /// Words of a task are neither in its file nor in the list for the next start (`files.Stuck.nowhere`).
+    nowhere: bool = false
+    unread: look.Notice = look.Notice {}
+    unread_pages: Vec<str> = []
+    listed: bool = false
+    /// What still waits for a day or a task, and the clicks that a day can have now.
+    waiting: Waiting = Waiting { tasks: [] }
+    ready: Vec<DueDay> = []
+}
+
+/// `owner`: the window of the person, which goes on with what waits since the last time.
+pub struct Job { folder: str, nr: u64, wish: Wish, owner: bool }
+
+/// It writes what somebody did, so it is done also after the window is closed. An AI that hears no answer takes nothing for done.
+pub fn Job.is_owed(j: Job) -> bool { match j.wish { .Look { owed, .. } => owed, .Ask { .. } => false, _ => true } }
+
+/// `now`: milliseconds.
+pub fn do_job(move j: Job, now: i64, mut k: Keeper) -> Msg needs { std.sys.Fs } { .Done(k.fulfil(move j, now)) }
+
+fn Keeper.fulfil(mut k: Keeper, move j: Job, now: i64) -> Receipt needs { std.sys.Fs } {
+    let first = k.folder == ""
+    k.folder = j.folder.clone()
+    if j.owner { k.recover_boxes() }
+    // Whatever is asked of it, it knows the files.
+    if first && !(j.wish is .Look { .. }) { k.look(now) }
+    let r = Receipt { nr: j.nr }
+    match move j.wish {
+        .Look { tell, .. } => {
+            k.stuck.clear(k.folder)
+            k.look(now)
+            for file in tell { k.tells(file) }
+        }
+        .Save { file, known, raw, all } => r.became = k.save(file, known, raw, all)
+        .Drop { file, known, all } => { let why = k.drop(file, known, all); r.became = .Moved { file, away: true, why } }
+        .Return { file, known, all } => { let why = k.bring_back(file, known, all); r.became = .Moved { file, away: false, why } }
+        .Ticks { day, all } => k.before_day(day, all)
+        .Follow { day, boxes } => { k.look(now); k.saved_day(day, boxes) }
+        .Settled { day, files } => k.answered(day, files)
+        .Ask { number, ask, person } => {
+            k.person = person
+            r.answer = .Some((number, k.answer(move ask, now)))
+            k.person = Person {}
+        }
+    }
+    r.ready = k.ready_boxes()
+    k.report(move r)
+}
+
+/// Fills in what this answer says besides what became of the wish. What it tells is no news any more.
+fn Keeper.report(mut k: Keeper, move r: Receipt) -> Receipt {
+    r.waiting = k.links.waiting.clone()
+    r.unsaved = k.stuck.say()
+    r.behind = k.behind()
+    r.owing = k.stuck.owes() || k.links.dirty
+    r.nowhere = k.stuck.nowhere()
+    r.unread = k.unread.clone()
+    r.unread_pages = k.unread_pages.clone()
+    r.listed = k.listed
+    r.trouble = std.mem.replace(mut k.trouble, "")
+    r.note = std.mem.replace(mut k.note, "")
+    r.acts = std.mem.replace(mut k.acts, [])
+    r.revised = std.mem.replace(mut k.revised, .None)
+    let told = std.Set.new<str>()
+    for file in std.mem.replace(mut k.news, []) {
+        if told.insert(file.clone()) { r.news.push((file.clone(), match k.task_at(file) { .Some(ix) => .Some(k.tasks[ix].known.clone()), .None => .None })) }
+    }
+    move r
+}
+
+priv fn Keeper.answer(mut k: Keeper, move ask: Ask, now: i64) -> Reply needs { std.sys.Fs } {
+    match move ask {
+        .List { due } => .Listed { due, wrong: !k.look(now) }
+        .Inspect { task, fresh } => .Seen(k.inspect(task, fresh))
+        .FromDay { day, title, time } => .Here(k.from_day(day, title, time))
+        .Change(change) => { let answer = k.change(change); .Changed { change, answer } }
+    }
+}
+
+fn Keeper.task_at(k: Keeper, file: str) -> Option<u64> { k.tasks.find_index(|t| t.file == file) }
+
+/// The answer says what this file holds, or that it is gone.
+fn Keeper.tells(mut k: Keeper, file: str) { k.news.push(file.clone()) }

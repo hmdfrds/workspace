@@ -46,6 +46,8 @@ If the match went away, the answer stays in sight. If you have started typing or
 
 **In Tasks** opens the task. **Not sent** means the request could not leave Workspace.
 
+The same words twice on one day are one request, as they are [one card in Tasks](tasks.md): the AI gets the words and not their place, so both lines have the same mark and the second is not sent again (#1012). On another day, or with other words, it is another request.
+
 **Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. Click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
 
 Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. **×** takes the line out of this list. It leaves the words on the day.
@@ -167,7 +169,7 @@ The commit and its tests stay in Changes when you switch chats. Git can still re
 
 Compare the last commit, the index and the file in that checkout. Count each file once. Check again on opening. A new answer, order, connection, folder or dismissal invalidates the result. Patches stay in memory. A restart asks again. A failed check gives no count.
 
-**Saved state.** `conversations.json` keeps the next number and groups requests and received lines by store and chat. Each line keeps its number, day, words, messages, orders, commits, activity and state. A damaged file stays untouched. With 7,500 lines the file has 4 MB, so the look every 20 seconds [reads it only](../../pkg/sent/kept.blood) when its time or size is another one (#921). An older file that is put back with its old time is read all the same. The window makes `open-today.json` separately from the saved lines. The copy lists confirmed Today lines in the menu, including the location of those in other chats. Unconfirmed requests stay out. A failed save marks the list unavailable where possible. If only the list fails, Workspace retries it separately.
+**Saved state.** `conversations.json` keeps the next number and groups requests and received lines by store and chat. Each line keeps its number, day, words, messages, orders, commits, activity and state. A damaged file stays untouched. With 7,500 lines the file has 4 MB, so the look every 20 seconds [reads it only](../../pkg/sent/keeper.blood) when its time or size is another one (#921). An older file that is put back with its old time is read all the same. The worker for the files writes both, and the window waits for neither ([saving.md](saving.md)). It writes `open-today.json` separately, after the saved lines. The copy lists confirmed Today lines in the menu, including the location of those in other chats. Unconfirmed requests stay out. A failed save marks the list unavailable where possible. If only the list fails, Workspace retries it separately.
 
 ## 7. What the AI is asked
 

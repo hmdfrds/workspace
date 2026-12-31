@@ -1,4 +1,4 @@
-/// A command names the task as the caller saw it (#680). The version belongs to this window.
+/// A command names the task as the caller saw it (#680). The version belongs to this window and is kept by the worker, who alone sees the files.
 /// An entry holds fingerprints, never a copy of a page. Eviction costs one fresh look.
 /// Tests: version_tests.blood, act_tests.blood.
 namespace tasks
@@ -51,35 +51,36 @@ fn one(dir: str, file: str) -> std.Result<Option<str>, str> needs { std.sys.Fs }
     } catch { std.sys.IoError { .. } => .Err(bad) }
 }
 
-fn State.snapshot(s: State, file: str) -> std.Result<Snapshot, str> needs { std.sys.Fs } {
-    let dir = "${s.folder}/Tasks"
+fn Keeper.snapshot(k: Keeper, file: str) -> std.Result<Snapshot, str> needs { std.sys.Fs } {
+    let dir = "${k.folder}/Tasks"
     let live = match one(dir, file) { .Ok(x) => x.clone(), .Err(why) => return .Err(why.clone()) }
     let deleted = match one("${dir}/Deleted", file) { .Ok(x) => x.clone(), .Err(why) => return .Err(why.clone()) }
     let now = Snapshot { live, deleted }
-    if s.task_at(file) is .Some(ix) && s.tasks[ix].unsaved {
-        if s.halfway(file) || !(now.live is .Some(raw) && s.tasks[ix].known == raw) {
+    if k.is_halfway(file) { return .Err("This task has unsaved changes. Check Tasks/${file} first.") }
+    if k.task_at(file) is .Some(ix) && k.tasks[ix].unsaved {
+        if !(now.live is .Some(raw) && k.tasks[ix].known == raw) {
             return .Err("This task has unsaved changes. Check Tasks/${file} first.")
         }
-        now.draft = .Some(s.tasks[ix].raw())
+        now.draft = .Some(k.tasks[ix].raw())
     }
     .Ok(now)
 }
 
-fn State.forget(mut s: State, file: str) { s.versions.retain(|v| v.file != file) }
+fn Keeper.forget(mut k: Keeper, file: str) { k.versions.retain(|v| v.file != file) }
 
-fn State.remember(mut s: State, entry: Version) {
-    s.forget(entry.file)
-    if s.versions.len() >= 128 { let oldest = s.versions[0].file.clone(); s.forget(oldest) }
-    s.versions.push(entry.clone())
+fn Keeper.remember(mut k: Keeper, entry: Version) {
+    k.forget(entry.file)
+    if k.versions.len() >= 128 { let oldest = k.versions[0].file.clone(); k.forget(oldest) }
+    k.versions.push(entry.clone())
 }
 
 /// A worker may see a removal or a change between two commands, even if the same words later come back.
-fn State.observed(mut s: State, seen: files.Seen) {
-    if s.versions.len() == 0 { return }
-    if seen.wrong { s.versions = []; return }
-    s.versions.retain(|v| !seen.bad.contains(v.file) && !seen.odd.contains(v.file) && seen.names.contains(v.file) == v.mark.live.is_some())
+fn Keeper.observed(mut k: Keeper, seen: files.Seen) {
+    if k.versions.len() == 0 { return }
+    if seen.wrong { k.versions = []; return }
+    k.versions.retain(|v| !seen.bad.contains(v.file) && !seen.odd.contains(v.file) && seen.names.contains(v.file) == v.mark.live.is_some())
     for (stamp, raw) in seen.read {
-        if s.versions.find_index(|v| v.file == stamp.name) is .Some(ix) && s.versions[ix].mark.live != .Some(fingerprint(raw)) { s.forget(stamp.name) }
+        if k.versions.find_index(|v| v.file == stamp.name) is .Some(ix) && k.versions[ix].mark.live != .Some(fingerprint(raw)) { k.forget(stamp.name) }
     }
 }
 
@@ -94,38 +95,47 @@ priv fn Snapshot.describe(t: Snapshot, file: str) -> str {
     "${state}${older}${draft} · ${short}"
 }
 
-/// A restore applies only to the page the person had in front of them when History opened.
-/// A second caller can read the same version. Any change seen since then invalidates it.
-pub fn State.history_version(mut s: State, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
-    let ix = s.task_at(s.opened) ?? return .None
-    if path != "Tasks/${s.opened}" || s.writing_reason(s.opened) || s.halfway(s.opened) { return .None }
-    if s.tasks[ix].unsaved || s.tasks[ix].text != s.page.page.text { return .None }
-    let .Found { version, .. } = s.inspect(path) else { return .None }
-    let known = fingerprint(s.tasks[ix].known)
-    if !s.versions.any(|v| v.file == s.opened && v.current == version && v.mark.live == .Some(known)) { return .None }
-    .Some(version.clone())
-}
-
-/// Another caller can see the same version. A fresh read cannot turn a receipt back into a writable version.
-pub fn State.inspect(mut s: State, task: str) -> Inspection needs { std.sys.Fs, std.sys.Random } {
+/// A new version for an AI. Nobody can guess it. "" when this computer has no chance to give.
+fn fresh_version() -> str needs { std.sys.Random } {
     let bytes = std.sys.Random.bytes(12) ?? []
-    if bytes.len() != 12 { return .Unavailable { why: "Could not issue a task version." } }
-    s.inspect_as(task, "v${std.enc.base64_str(bytes, .Standard).replace("+", "-").replace("/", "_")}")
+    if bytes.len() == 12 { "v${std.enc.base64_str(bytes, .Standard).replace("+", "-").replace("/", "_")}" } else { "" }
 }
 
-fn State.inspect_as(mut s: State, task: str, fresh: str) -> Inspection needs { std.sys.Fs } {
+/// Another caller can see the same version. A fresh read cannot turn a receipt back into a writable version. `fresh`: `fresh_version`.
+fn Keeper.inspect(mut k: Keeper, task: str, fresh: str) -> Inspection needs { std.sys.Fs } {
+    if fresh == "" { return .Unavailable { why: "Could not issue a task version." } }
     let file = file_of(task) ?? return .No { why: "A task has an address like Tasks/20261224-163012.md, and this is none: ${task}" }
-    let now = match s.snapshot(file) {
-        .Err(why) => { s.forget(file); return .Unavailable { why: why.clone() } }
+    let now = match k.snapshot(file) {
+        .Err(why) => { k.forget(file); return .Unavailable { why: why.clone() } }
         .Ok(value) => value.clone()
     }
-    if now.live is .None && now.deleted is .None { s.forget(file); return .Absent { why: "There is no task ${task}" } }
+    if now.live is .None && now.deleted is .None { k.forget(file); return .Absent { why: "There is no task ${task}" } }
     let entry = Version { file: file.clone(), mark: now.mark(), current: fresh.clone() }
-    if s.versions.find_index(|v| v.file == file && v.mark == entry.mark) is .Some(ix) {
-        let old = s.versions[ix]
+    if k.versions.find_index(|v| v.file == file && v.mark == entry.mark) is .Some(ix) {
+        let old = k.versions[ix]
         if old.current != "" { entry.current = old.current.clone() }
         entry.receipt = old.receipt.clone()
     }
-    s.remember(entry)
+    k.remember(entry)
     .Found { text: now.describe(file), version: entry.current.clone() }
+}
+
+/// A restore applies only to the words the person had in front of them when History opened.
+pub fn State.history_version(s: State, path: str) -> Option<str> {
+    let ix = s.task_at(s.opened) ?? return .None
+    if path != "Tasks/${s.opened}" || s.writing_reason(s.opened) || s.halfway(s.opened) { return .None }
+    if s.tasks[ix].unsaved || s.tasks[ix].text != s.page.page.text { return .None }
+    .Some(proof(s.tasks[ix].known))
+}
+
+/// Puts older words back on the open page, as an edit like any other: Ctrl+Z takes it back, and the next save writes it. The old version may have a different head, and this one stays.
+/// False when the page is another one than at that time.
+pub fn State.restore_words(mut s: State, at: Observed, raw: str) -> bool {
+    if s.history_version(at.task) != .Some(at.version.clone()) { return false }
+    let words = Task.of(s.opened, normalized(raw)).text
+    if problem(words) != "" { return false }
+    let before = s.page.page.changes
+    if words != s.page.page.text { s.page.page.put_all(words) }
+    if s.typed(before) { s.wants.push(.Keep { file: s.opened.clone() }) }
+    true
 }
