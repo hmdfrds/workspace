@@ -54,19 +54,31 @@ priv fn Conversation.after(c: Conversation) -> u64 {
 
 priv fn State.path(s: State) -> str { "${s.folder}/conversations.json" }
 
-/// Reads the file at the start, and again when another program wrote it. What is not written yet counts more.
-pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
+/// Reads the file at the start, and again when another program wrote it. What is not written yet counts more. `now`: milliseconds.
+/// With 7,500 lines it has 4 MB, and the window waits for it at every look. So it is read only when its time or size is another one (#921).
+pub fn State.refresh(mut s: State, now: i64) needs { std.sys.Fs } {
     if (s.changed || s.unsaved) && s.wrong == "" { return }
     // The list can be missing or out of date even when the saved lines are the same.
     s.check_list = true
-    let text = try { if std.sys.Fs.exists(s.path())? { files.held(s.path())? } else { Option.Some("") } } catch { std.sys.IoError { path, .. } => { s.unusable("could not be read: ${path}"); return } }
+    let stamp: Option<files.Stamp> = .None
+    let text = try {
+        if std.sys.Fs.exists(s.path())? {
+            // The time first: a change between the two is found at the next look.
+            let stat = std.sys.Fs.stat(s.path())?
+            let there = files.Stamp { name: s.path(), at: stat.modified.ns, long: stat.len }
+            if s.stamp == .Some(there.clone()) { return }
+            if there.settled(now) { stamp = .Some(move there) }
+            files.held(s.path())?
+        } else { Option.Some("") }
+    } catch { std.sys.IoError { path, .. } => { s.unusable("could not be read: ${path}"); return } }
     let .Some(raw) = text else { s.unusable("is not plain text"); return }
-    if raw == s.file { s.usable(); return }
+    if raw == s.file { s.usable(); s.stamp = stamp; return }
     // Taken away because it could not be used: what is known here is written anew.
     if raw.trim() == "" && s.wrong != "" && (s.here.has_work() || s.parked.len() != 0) { s.usable(); s.file = raw; s.changed = true; return }
     let kept = if raw.trim() == "" { Kept { here: Conversation {} } } else { try { std.json.decode<Kept>(raw)? } catch { std.json.Bad { .. } => { s.unusable("is damaged"); return } } }
     if !kept.distinct() { s.unusable("has inconsistent conversations, message IDs or numbers"); return }
     s.usable()
+    s.stamp = stamp
     let connected = s.here.source.clone()
     s.file = raw
     s.retire()
@@ -83,6 +95,8 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
 }
 
 priv fn State.unusable(mut s: State, why: str) {
+    // The good file can come back with its old time.
+    s.stamp = .None
     if s.wrong == why { return }
     s.wrong = why.clone()
     s.said = look.Notice { trouble: "${s.path()} ${why}. It is left as it is, and until it is repaired or taken away no line of the page goes to the AI" }
@@ -192,6 +206,7 @@ priv fn State.save_lines(mut s: State) needs { std.sys.Fs } {
     for e in s.edits.possible { if s.at(e.number) is .Some(ix) { here.lines[ix].looked = "" } }
     let text = "${std.json.encode(Kept { next: s.next, here, parked: s.parked.clone(), torn: s.torn.clone() })}\n"
     s.changed = false
+    s.stamp = .None
     let said = try {
         std.sys.Fs.make_dir_all(s.folder)?
         // Not only at the end: the next try can fail for good, and then the file still holds the one before.
