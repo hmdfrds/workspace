@@ -36,7 +36,7 @@ try {
     if ($there -cne $written) { throw "The file has other letters than were typed.`nTyped:`n$written`nIn the file:`n$there" }
     '{0} times a page came over the one that was written on, and all {1} letters stand in the file' -f $Rounds, $written.Length
 } finally {
-    if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    Stop-Program $process
     # Only the folder that was made above.
     if ((Split-Path $folder -Leaf) -eq $name) { Remove-Item -Recurse -Force -LiteralPath $folder }
 }

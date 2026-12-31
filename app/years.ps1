@@ -58,7 +58,7 @@ try {
     $null = Get-ProgramWindow $process 'last'
     $to = Get-Done $process $thread
 } finally {
-    if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    Stop-Program $process
     Remove-Item -Recurse -Force "$temp/years-$PID"
 }
 # The look alone, and by itself what the window does in every second: that differs four times from machine to machine, and 20 seconds of it would hide a dear look.

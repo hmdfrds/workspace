@@ -47,7 +47,7 @@ try {
                 $slowest = [math]::Max($slowest, $took)
                 $calls++
             }
-        } finally { if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() } }
+        } finally { Stop-Program $process }
     }
     '{0} starts on one core, {1} calls, the slowest took {2:n1} s' -f $Starts, $calls, $slowest
 } finally {

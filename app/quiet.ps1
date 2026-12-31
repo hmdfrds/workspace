@@ -65,7 +65,7 @@ try {
     'The place of its window: {0}' -f ($kept | ConvertTo-Json -Compress)
     if (($kept | ConvertTo-Json -Compress) -ne ($place | ConvertTo-Json -Compress)) { throw "Its window was given another place: $($place | ConvertTo-Json -Compress)" }
 } finally {
-    if (-not $window.HasExited) { $window.Kill(); $window.WaitForExit() }
+    Stop-Program $window
     Remove-Item -Recurse -Force $folder
 }
 
