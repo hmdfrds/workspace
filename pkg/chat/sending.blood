@@ -1,0 +1,113 @@
+/// A typed message on its way to opencode (#763, #938). Its ID, target and words are in draft.json before a worker gets it, so nothing is lost and nothing goes twice when the
+/// power goes in between. The window does not wait for the disk meanwhile:
+///
+///     Enter ──checked (`submit`)──▶ out: on the screen, and in the line for the disk ──the receipt──▶ saved ──the pages are too (`go`)──▶ with the worker
+///                                    │                                                   │
+///                                    └──refused, disconnected, paused, or the window closes──▶ back in the field, or above it
+///
+/// `go` comes from the program, when everything that was given to the disk before the message is through (app/kept.blood): the AI reads those files.
+/// Tests: sending_tests.blood, app/unconfirmed_tests.blood, app/picture_post_tests.blood.
+namespace chat
+
+/// `nr`: the `Keep` that has it. `was`: the unsent message that it is sent from once more.
+struct Sending { nr: u64, id: str, was: Option<Posted>, files: Vec<talk.Picture>, saved: bool = false }
+
+/// An open password is deliberately absent from `held`. Neither that nor
+/// an unreadable file may be mistaken for a successful save.
+priv fn State.before_post(mut s: State, draft: Draft) -> str {
+    if !s.talk.can_send() || s.talk.door is .None || s.talk.chat == "" { return "Check the chat first." }
+    if is_open(draft.whole()) { return "Finish or remove the password first." }
+    if s.saving.last != Last.Taken { s.due = true; return UNREAD }
+    if s.saving.copied { s.due = true; return COPIED }
+    ""
+}
+
+/// The words leave the field for the time that their pictures are read, and stand in the file as a message above it. A first assignment can be cancelled
+/// here, but the user's copy stays on its page.
+pub fn State.prepare_pictures(mut s: State, ticket: u64, draft: Draft, retry: str, given: bool) -> str {
+    let why = s.before_post(draft)
+    if why != "" { return why }
+    let source = s.talk.origin()
+    let stand = Post.Preparing(ticket)
+    if retry == "" { s.posted.push(Posted { id: "", draft: draft.clone(), source, stand, given }); return "" }
+    let ix = s.posted.find_index(|p| p.id == retry && p.source == source && p.draft == draft && p.stand == Post.Page) ?? return "Check the earlier message in the chat."
+    s.posted[ix].stand = stand
+    ""
+}
+
+/// Why it does not go out, or "". A retry keeps the ID only for the same draft, conversation and picture bytes.
+pub fn State.submit(mut s: State, id: str, draft: Draft, move pictures: talk.Pictures = talk.Pictures {}) -> str {
+    if id == "" { return "Check the chat first." }
+    let why = s.before_post(draft)
+    if why != "" { return why }
+    let was = s.posted.find_index(|p| p.id == id && p.source == s.talk.origin())
+    if was is .Some(ix) && s.posted[ix].pictures != pictures.proof {
+        // Keep this retry tied to the original. Only an explicit “Edit as new” releases the ID.
+        s.posted[ix].stand = .Changed
+        return "The pictures changed. Check the chat before sending a new message."
+    }
+    let before: Option<Posted> = match was { .Some(ix) => .Some(s.posted[ix].clone()), .None => .None }
+    s.post(id, draft, false, pictures.proof)
+    s.due = false
+    let now = s.snapshot()
+    let nr = s.give(now, true)
+    s.saving.sends.push(Sending { nr, id: id.clone(), was: before, files: move pictures.files })
+    s.echo(id, draft)
+    ""
+}
+
+/// The disk has heard of the message with this number.
+fn State.sent_or_not(mut s: State, nr: u64, why: str) {
+    let ix = s.saving.sends.find_index(|x| x.nr == nr) ?? return
+    if why == "" { s.saving.sends[ix].saved = true; return }
+    let one = try { s.saving.sends.remove(ix)? } catch { std.NotFound { .. } => return }
+    s.unsend(one, why)
+}
+
+/// The pages are on the disk too, so the worker gets it. Without a receipt it goes nowhere.
+pub fn State.go(mut s: State, id: str) {
+    let ix = s.saving.sends.find_index(|x| x.id == id) ?? return
+    let one = try { s.saving.sends.remove(ix)? } catch { std.NotFound { .. } => return }
+    // A retry can have reached opencode the first time, which told of it just now.
+    let .Some(at) = s.posted.find_index(|p| p.stand == Post.Way && p.id == id) else { return }
+    if !one.saved || !s.talk.can_send() { s.unsend(one, NOT_NOW); return }
+    let draft = s.posted[at].draft.clone()
+    s.dispatch(id, draft, move one.files)
+}
+
+/// The program will not come back to it: no `go` follows.
+pub fn State.withdraw(mut s: State, id: str) {
+    let ix = s.saving.sends.find_index(|x| x.id == id) ?? return
+    let one = try { s.saving.sends.remove(ix)? } catch { std.NotFound { .. } => return }
+    s.unsend(one, NOT_NOW)
+}
+
+const NOT_NOW: str = "Check the chat first."
+
+/// It never left: its new ID goes, and an earlier one stays with the message.
+priv fn State.unsend(mut s: State, one: Sending, why: str) {
+    let ix = s.posted.find_index(|p| p.stand == Post.Way && p.id == one.id) ?? return
+    let p = try { s.posted.remove(ix)? } catch { std.NotFound { .. } => return }
+    s.talk.hear(.Unconfirmed { source: p.source.clone(), id: one.id.clone() })
+    if s.place == (Place.First { id: one.id.clone() }) { s.place = .End }
+    s.put_back(match one.was { .Some(was) => was.clone(), .None => Posted { id: "", draft: p.draft.clone(), source: p.source.clone() } })
+    s.add_note("Not sent. ${why}")
+    s.saving.refused = "Not sent. ${why}"
+}
+
+/// An answer after a pause, a lost connection or close must never restart a send.
+fn State.cancel_unsaved(mut s: State) { for one in move std.mem.replace(mut s.saving.sends, []) { s.unsend(one, NOT_NOW) } }
+
+/// The echo is visible at once. Only a report from the host can turn it
+/// into a message that the lines of the page may act on.
+fn State.echo(mut s: State, id: str, draft: Draft) {
+    s.talk.put(talk.Said { id: id.clone(), who: .Me, echo: true, bits: [.Words { text: draft.whole() }] })
+    s.place = .First { id: id.clone() }
+    s.seen = s.last_word()
+}
+
+fn State.dispatch(mut s: State, id: str, draft: Draft, move files: Vec<talk.Picture>) {
+    let ask = talk.Ask.Say { id: id.clone(), text: draft.whole(), files: move files, original: draft.original.clone() }
+    if s.models.choosing is .Some(_) { s.after_model.push(move ask) }
+    else { s.ask(move ask) }
+}

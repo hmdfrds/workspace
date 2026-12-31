@@ -95,6 +95,29 @@ stateDiagram-v2
 
 **A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses waits in `unsaved-Map.json` for the next start; before, it was lost when the program ended.
 
+**The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). One draft waits for a slow disk, the newest.
+
+- What the last time left comes back with a receipt. Only the window can put it together with what was typed meanwhile, so until it has heard of these words nothing goes over the file. A draft that was given before that says so itself (`Keep.heard`).
+- When the disk refuses, the keeper puts the draft into `draft-recovery.json`, as before ([agents.md](agents.md#2-chat)).
+
+**A message to the AI** must be in `draft.json` with its ID before anybody sends it, or it could be lost or go twice. So Enter puts it into the same line, behind the pages, and the flag behind it says that both are through (`pkg/chat/sending.blood`):
+
+```mermaid
+sequenceDiagram
+  participant P as somebody
+  participant W as window
+  participant K as keeper
+  participant O as opencode
+  P->>W: Enter
+  W->>P: the message stands in the conversation, the field is empty
+  W->>K: the pages, the draft with the message, a flag
+  K->>W: receipt: draft.json has it
+  K->>W: the flag
+  W->>O: the message
+```
+
+Refused, disconnected, paused or closed before the last arrow: the words are back in the field, or above it when something else stands there, and nothing went out. An outbox does the same between a database and a message broker: first the message is saved with the change, then somebody sends it ([Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html), read on 31 December 2026).
+
 **Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
 
 - A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
@@ -131,8 +154,9 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Notes on the map, also reading them | built |
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |
+| The draft of the chat, a message to the AI before it goes | built |
 | Settings and themes, also reading them | built |
-| Tasks, the chat, passwords | still written by the window |
+| Tasks, passwords | still written by the window |
 | Reading `chat.json`, boards | still done by the window |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.

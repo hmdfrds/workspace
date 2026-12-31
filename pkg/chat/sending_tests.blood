@@ -1,0 +1,205 @@
+/// A message between Enter and the worker, on a disk that takes its time: the answers of the keeper are given by hand here. What the disk refuses: recovery_tests.blood,
+/// late_tests.blood.
+namespace chat
+
+priv fn asked(s: State) -> str { std.text.join([match j { .Ask { what: .Say { id, .. }, .. } => id.clone(), _ => "" } for j in s.jobs], " ") }
+
+priv fn stands(s: State, id: str) -> bool { s.talk.said.any(|x| x.id == id) }
+
+/// Typed, and Enter. The disk has not answered yet. `retry`: the earlier message with these words.
+priv fn enter(mut d: desk.Desk<Table, Msg>, id: str, words: str) needs { std.test.Asserts } {
+    d.type(words)
+    d.key(.Enter)
+    std.test.assert_eq_str("checked", d.s.chat.submit(id, Draft { words: words.clone() }), "")
+}
+
+priv fn connected(folder: str) -> desk.Desk<Table, Msg> needs { std.sys.Fs } {
+    let d = talking()
+    d.s.chat.folder = folder.clone()
+    d.s.restore()
+    d
+}
+
+test "a message is on the screen at once, and with the worker when the disk has it and the pages (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = connected(dir.path())
+        enter(mut d, "one", "Read the wiki")
+        assert d.s.chat.begun().words == "" && stands(d.s.chat, "one") && asked(d.s.chat) == ""
+        d.s.answer()
+        assert in_file(dir.path())?.contains("Read the wiki") && asked(d.s.chat) == ""
+        // The power goes now: the next start has it, and sends nothing.
+        let after = opened_draft(dir.path())
+        assert after.chat.unsent().len() == 1 && after.chat.unsent()[0].unsure && after.chat.jobs.len() == 0
+        d.s.chat.go("one")
+        d.s.chat.go("one")
+        std.test.assert_eq_str("once", asked(d.s.chat), "one")
+    }
+}
+
+test "without the answer of the disk nothing goes to a worker, and the words are back (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = connected(dir.path())
+        enter(mut d, "one", "Read the wiki")
+        d.s.chat.go("one")
+        assert asked(d.s.chat) == "" && !stands(d.s.chat, "one") && d.s.chat.begun().words == "Read the wiki"
+        d.s.keep()
+        d.s.chat.go("one")
+        assert asked(d.s.chat) == "" && !in_file(dir.path())?.contains("one")
+    }
+}
+
+test "a refused message goes back to where it can be sent from, and both notes are read (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for typed in ["", "Something else"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = connected(dir.path())
+            enter(mut d, "one", "Read the wiki")
+            d.type(typed)
+            provide { refused.Disk(d.s.keeper.path(), .Not) } {
+                d.s.answer()
+                std.test.assert_eq_str("why", d.s.chat.note, "Not sent. Could not save draft.json.")
+                // The program shows it, and then hears of the save behind it.
+                d.s.chat.note = ""
+                d.s.work()
+            }
+            std.test.assert_eq_str("both", d.s.chat.note, "Not sent. Could not save draft.json. Chat kept a recovery copy.")
+            assert !stands(d.s.chat, "one") && asked(d.s.chat) == ""
+            std.test.assert_eq_str("the field", d.s.chat.begun().words, if typed == "" { "Read the wiki" } else { typed })
+            assert d.s.chat.unsent().len() == (if typed == "" { 0u64 } else { 1u64 })
+            let after = opened_draft(dir.path())
+            assert after.chat.begun() == d.s.chat.begun() && after.chat.unsent() == d.s.chat.unsent()
+        }
+    }
+}
+
+test "whoever loses the connection, pauses or closes before the disk answers has the words back, and the late answer sends nothing (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for why in ["down", "pause", "close"] {
+            for late in [false, true] {
+                let dir = std.test.TempDir.new()?
+                defer std.test.TempDir.close_quiet(move dir)
+                let d = connected(dir.path())
+                enter(mut d, "one", "Read the wiki")
+                if late { d.s.answer() }
+                match why {
+                    "down" => d.send(.Told(.Down { why: "gone" }))
+                    "pause" => { d.s.chat.talk.busy = true; d.send(.Control(.Pause)) }
+                    _ => d.s.chat.cancel_sends()
+                }
+                std.test.assert_eq_str("${why} ${late}", d.s.chat.begun().words, "Read the wiki")
+                assert !d.s.chat.posted.any(|p| p.unsure || p.id != "") && !stands(d.s.chat, "one")
+                d.s.keep()
+                d.s.chat.go("one")
+                assert asked(d.s.chat) == ""
+                let after = opened_draft(dir.path())
+                assert after.chat.begun().words == "Read the wiki" && after.chat.unsent().len() == 0
+            }
+        }
+    }
+}
+
+test "a retry that the disk refuses keeps its id, and one that opencode tells of meanwhile does not go twice (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for told in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = connected(dir.path())
+            let source = d.s.chat.talk.origin()
+            let draft = Draft { words: "Ship" }
+            d.s.chat.posted.push(Posted { id: "earlier", draft: draft.clone(), source: source.clone(), stand: .Page, unsure: true })
+            std.test.assert_eq_str("checked", d.s.chat.submit("earlier", draft), "")
+            if told {
+                d.s.answer()
+                d.send(.Told(.Accepted(talk.Receipt { id: "earlier", chat: source.chat.clone(), linux: source.linux.clone() })))
+                d.s.chat.go("earlier")
+                assert d.s.chat.begun().words == "" && d.s.chat.unsent().len() == 0
+            } else {
+                provide { refused.Disk(d.s.keeper.path(), .Not) } { d.s.answer() }
+                assert d.s.chat.begun() == draft && d.s.chat.posted == [Posted { id: "earlier", draft: draft.clone(), source, stand: .Field, unsure: true }]
+            }
+            assert asked(d.s.chat) == ""
+        }
+    }
+}
+
+test "two messages go in their order, and the second is no victim of the first (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for refuse in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = connected(dir.path())
+            enter(mut d, "one", "First")
+            enter(mut d, "two", "Second")
+            let all = d.s.chat.take_keeps()
+            assert all.len() == 2
+            for job in move all {
+                let msg = if refuse && job.nr == d.s.chat.saving.given - 1 { provide { refused.Disk("${dir.path()}/draft.json", .Not) } { keep_words(move job, mut d.s.keeper) } } else { keep_words(move job, mut d.s.keeper) }
+                let _ = d.s.chat.on(move msg, mut ui.Cmds.new<Msg>())
+            }
+            for id in ["one", "two"] { d.s.chat.go(id) }
+            std.test.assert_eq_str("refused ${refuse}", asked(d.s.chat), if refuse { "two" } else { "one two" })
+            d.s.work()
+            // Only the one that did not go is typed words again.
+            assert opened_draft(dir.path()).chat.begun().words == (if refuse { "First" } else { "" })
+        }
+    }
+}
+
+test "however slow the disk is, one draft waits for it, and then the newest goes (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = opened_draft(dir.path())
+        for _ in 0..50 { s.chat.paste("a"); s.chat.work() }
+        assert s.chat.saving.keeps.len() == 1
+        // The end of the program does not wait for the answer.
+        s.chat.keep()
+        s.chat.keep()
+        assert s.chat.saving.keeps.len() == 2
+        s.answer()
+        assert opened_draft(dir.path()).chat.begun().words.len == 50
+        s.chat.keep()
+        assert !s.chat.has_keeps()
+    }
+}
+
+test "what was given before the window heard of the old words goes over nothing, a message neither (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for post in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let old = std.json.encode(Kept { field: Draft { words: "old" } })
+            files.put("${dir.path()}/draft.json", old)?
+            let k = Keeper {}
+            let first = k.keep(Keep { folder: dir.path().clone(), nr: 1, heard: 0, now: Kept { field: Draft {} } })
+            assert first.found.len() == 1 && first.owing
+            let new = Kept { field: Draft { words: "new" } }
+            let second = k.keep(Keep { folder: dir.path().clone(), nr: 2, heard: 0, now: new.clone(), post })
+            assert second.owing && (second.why != "") == post && std.sys.Fs.read_text("${dir.path()}/draft.json")? == old
+            let third = k.keep(Keep { folder: dir.path().clone(), nr: 3, heard: 1, now: new.clone(), post })
+            assert third.why == "" && !third.owing && opened_draft(dir.path()).chat.begun().words == "new"
+        }
+    }
+}
+
+test "words typed while the old ones are on their way are put below them, however many drafts were given by then (#938)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        files.put("${dir.path()}/draft.json", std.json.encode(Kept { field: Draft { words: "old" } }))?
+        let s = of_folder(dir.path())
+        s.chat.keep()
+        s.chat.paste("new")
+        s.chat.keep()
+        s.answer()
+        assert s.outs.len() == 1 && s.outs[0] is .Found
+        s.work()
+        std.test.assert_eq_str("on the screen", s.chat.begun().words, "old\n\nnew")
+        std.test.assert_eq_str("after a start", opened_draft(dir.path()).chat.begun().words, "old\n\nnew")
+    }
+}
