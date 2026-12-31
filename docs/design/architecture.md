@@ -438,6 +438,8 @@ The same holds for files (#904). One that cannot be read at the first look is no
 
 Inside a Linux Windows is told nothing, but the Linux tells it itself (#1037). Git writes a line into a small file whenever another commit is checked out, and one `tail -F` for each Linux sleeps until such a file grows (`pkg/listen/afar.blood`). So a commit, a switch, a merge or a rebase starts the look at once; a branch or a tag made alone, a fetch and changed files come with the clock. Measured on 1 January 2027 as above, with both projects in a Linux: 12.2 s on average before, up to 19.7 s; now 1.0 s, at most 1.1 s. When the program was closed, and when it was killed, no `tail` and no `wsl.exe` of it was left.
 
+It also keeps the Linux standing while the program is open. Windows ends a Linux about 15 seconds after its last program, so when nobody else worked in it, each look every 20 seconds started it anew (kernel log of the Linux, 1 January 2027). Three minutes at rest with two projects took the Linux 8.7 s of a processor before and 0.3 s now; the program 0.4 s and 0.6 s.
+
 ```mermaid
 stateDiagram-v2
   [*] --> listens: a look finds projects there
