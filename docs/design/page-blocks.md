@@ -86,4 +86,4 @@ An entry can stand in another one, as deep as one likes (#793). 7 to 25 % of the
 ## Limits
 
 - An old version of a page and "Changed since you last saw it" show their tables in the column of text: step 3 is left out there too.
-- The chat asks for the 20 newest pictures and boards; older ones are links. The window holds 256 pictures at most.
+- The chat asks for the 20 newest pictures and boards; older ones are links. The window holds 1,024 pictures at most (Blood 0.0.28).

@@ -102,7 +102,7 @@ One order, from below: the page with the menu and the chat, the small window bes
 
 - **At most one of each, and the order is fixed.** What comes later in time does not come to the front. A small window that opens below Search waits
   there. Esc closes the uppermost.
-- **Keys and clicks stop at the uppermost.** Blood's toolkit does that (`pkg/ui/step.blood:3843-3892`, 0.0.25).
+- **Keys and clicks stop at the uppermost.** Blood's toolkit does that (`pkg/ui/step.blood:4176-4225`, 0.0.28).
 - **Who asks for the keys from below does not get them now**, but when what lies above is closed. Every message passes one function (`on`), so no area
   has to know of Search. Before, each news about a line gave the keys to opencode.
 - **Who loses the keys to something above is not told**, for they come back. A page takes it for the end of the writing: a half typed `@friday` became

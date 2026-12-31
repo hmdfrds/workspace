@@ -9,11 +9,11 @@ empty space. The edge of the large one would be thinner than a pixel there, and 
 
 **The icon is made of them and kept in git.** `blood run logo.main` writes `app/workspace.ico`, and a test fails when it does not show the drawings any
 more. It is not made at each build, because Blood reads it from the package while it builds: `windows: Windows { icon: "workspace.ico" }` in
-`app/package.blood` (Blood 0.0.25, docs/guide/packages.md, "Windows"). It has every size that Windows asks for in the title bar, the taskbar and Start from 100 to 400 percent
+`app/package.blood` (Blood 0.0.28, docs/guide/packages.md, "Windows"). It has every size that Windows asks for in the title bar, the taskbar and Start from 100 to 400 percent
 ([Microsoft Learn, "Construct your Windows app's icon"](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-construction), 2026-08-05).
 
 **Nothing else has to say it.** The Explorer and the entry in the Start menu show the icon of the file. Blood's toolkit gives it to the window, in the size that
-fits the screen, and the taskbar takes it from there (Blood 0.0.25, `pkg/ui/win/shell_win.c:363`).
+fits the screen, and the taskbar takes it from there (Blood 0.0.28, `pkg/ui/win/shell_win.c:407`).
 
 ## Compared with other logos
 

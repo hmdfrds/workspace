@@ -85,8 +85,8 @@ things in it says more, with `look.opens` or `look.writes`: a page, the tree of 
 part of every place, clicks it and compares. What is under the mouse gets `look.pointed`, the ink of the theme over what lies below, as strong in
 every theme.
 
-`app/borders_tests.blood` holds this order: Blood 0.0.21 itself lets a package use any other one of the workspace, also in a
-circle (tried in #68).
+`app/borders_tests.blood` holds this order. The compiler itself refuses a package that `package.blood` does not name, and a circle
+(Blood 0.0.28, tried in #877).
 
 What covers the page has one fixed order, and `State.middle` in `app/middle.blood` knows it (#528): the older words of a page, a picture or a board
 seen large, a file of a project, what the AI shows. Whoever goes somewhere else calls `State.uncover`. What floats above all that and leaves the page in sight is in
