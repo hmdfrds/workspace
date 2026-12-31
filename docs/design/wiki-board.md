@@ -14,7 +14,7 @@ name.board  ->  read, place, draw (glideboard)  ->  page, chat, small window, la
 - **The notation is D2** (d2lang.com), only the part that the board draws.
 - **A page shows it** by a line of its own, `![](name.board)`, like a picture. The board is a file beside the page.
 - **Scenes** are the `scenarios` of D2: each says only what is different from the first one. Boxes with the same name glide.
-- **It follows the file.** `app/boards.blood` looks at the files of the boards in sight four times a second, and a change glides in.
+- **It follows the file.** A worker reads the files of the boards in sight four times a second (`app/boards.blood`), and a change glides in.
 - **It holds real things:** a picture, code, a table, a note, a sign, or a smaller board. Boxes can be placed by hand, and those lines stay.
 
 ## Old and new in one picture
