@@ -37,7 +37,7 @@ Five rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, th
 | A pause sends nothing while words of this page are out | However slow the disk is, one save for each page waits, with the newest words |
 | A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
 | What needs the words waits for the receipts, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
-| Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), then `State.work` makes the wishes. All in one turn |
+| Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn, then `State.work` makes the wishes. All in one turn |
 
 **What waits:** the history of a page, an old version that goes back, moving passwords out of the notes. A tag that gets another name needs no wait: it stands in the same line.
 
