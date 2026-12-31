@@ -39,7 +39,8 @@ The logo is drawn in `pkg/logo`. After a change there, `blood run logo.main` mak
 
 Windows 10 or 11, nothing to install first. Unpack `Workspace.zip` anywhere and start `workspace.exe`. Windows does not know who
 made the program and asks once: "More info", then "Run anyway". A newer version is unpacked over the old one while the program is
-closed; your files lie somewhere else and stay as they are. Git has to be there, in Windows or in WSL, wherever your projects are,
+closed; your files lie somewhere else and stay as they are. Git 2.40 or newer has to be there, in Windows or in WSL, wherever your projects are
+([what an older one lacks](docs/design/architecture.md#what-git-is-told)),
 and [opencode](https://opencode.ai) for the chat.
 
 ## Your files
@@ -118,7 +119,7 @@ back, also of what the AI took away.
   and from far, a click opens a change beside it, and Esc closes it. "Nothing new" stands there only when all projects were fetched today; otherwise a
   button asks the AI to fetch, because the program itself never does. A release branch is known by its name (`release`, `support`) or by
   the tag of a release on it.
-- **Projects** use the installed `git`. Workspace never fetches. A folder can hold several projects. “Leave out” in Settings
+- **Projects** use the installed `git`, and your own settings of it change nothing in what is found. Workspace never fetches. A folder can hold several projects. “Leave out” in Settings
   hides one from Changes and the map, with all its worktrees. Each project starts at **Wait for me**. You can
   [allow a new branch](docs/design/today.md#when-a-line-has-its-own-branch) for finished lines in one project on GitHub.
   Workspace leaves existing branches alone. Merge through a pull request.
