@@ -406,6 +406,7 @@ The same holds for files (#904). One that cannot be read at the first look is no
 |---|---|
 | Inside a Linux | one script for all projects of the look: the files that git finds changed or new, and the small files of git, each with its time and size (`pkg/git/heard.blood`) |
 | On Windows | nobody listens yet, and git is asked as before |
+| The list of projects of a folder inside a Linux | the last one stands while nothing moved in the folder, in the `.git` of each project and in what git knows of its worktrees; the same script looks there |
 | Something was left out, by the script or by git | asked again at the next look |
 | What moves outside of a project, such as the settings of git for the whole computer | all is asked once more after ten minutes |
 
