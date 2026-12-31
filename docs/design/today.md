@@ -206,7 +206,8 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   signed-in user. The choice names its purpose, workspace, project, server and starting branch.
   A copy in another workspace does nothing. A program running as this user can write another choice.
   If saving fails, all projects wait in this window. Check the choice on restart.
-- Workspace records the starting commit and local branch names before handing over the request. The
+- Workspace records the starting commit before handing over the request, and the names of the branches here
+  and of those last fetched from `origin`. It does not ask the server at that moment. The
   full message including selected text, a numbered order to one helper, its commands and the numbered answer must agree.
   A retry, a time in Git's log or an unnumbered answer cannot give permission.
 - The helper stages the intended files, uses `git -c core.abbrev=no commit -m 'Subject'` with the project's
