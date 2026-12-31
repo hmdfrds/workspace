@@ -52,6 +52,9 @@ flowchart LR
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It never takes the keys.** If somebody is writing on the page, or Search, a quick note or a small window has the keys, Workspace offers the address. The person can open it in their own time.
 - **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
+- **What the person decides there holds** (#918). "Tell me when it is in main", the x on lost work and "Leave it" name the thing and what is to be so ([a decision](../../pkg/changes/decision.blood)), so the
+  page below takes the same one, and the visit stays. Before, only the copy knew of it: the row said "You are told", and after Back nobody waited. Writing still opens the page, for there the words have to stand under the caret.
+  How somebody looks at it (two columns, an old release) ends with the visit. [Tests](../../app/visit_decision_tests.blood).
 - **It is complete.** What a page needs to be seen as it is (pictures, boards, proofs, git), each of the two windows asks and holds itself, through one function (`State.ask_workers`, `app/work.blood`). What is no page is there only once: the chat, the
   lines that the AI was given, the history. That is drawn from the window of the person. So a question that somebody adds to a page works in both (#707). It is there to be read, so it begins at its top.
 - **Open goes where the person is reading** (#791). Following a link can lead to another file or commit. [Open and quick notes ask the page for one address](../../app/pages.blood). It can name a page, a Map box or file, or a single commit with all its known digits. A heading stays with its own document.
