@@ -1,40 +1,66 @@
 /// `round.json` holds one comparison across a restart (#109, #845).
-/// Changes knows which messages belong together. The window owns the file.
+/// Changes knows which messages belong together. The window knows what the file has to hold, and the worker for files reads and writes it (#938).
 /// Tests: round_tests.blood and round_owner_tests.blood.
 namespace workspace
 
-/// One derived record, written by Workspace alone. A new comparison
-/// replaces the old one even when only reading the old file is refused.
-enum RoundFile { New, Held, Clear, Pending(str) }
+/// One derived record, written by Workspace alone. A new comparison replaces the old one, also when nobody could read that yet.
+///
+///     New ──the first look──▶ Reading ──▶ Clear
+///                                └──the disk says no──▶ Held ──the next look──▶ Reading
+///     any of them ──a new comparison──▶ Out ──the disk has it──▶ Clear
+///                                        └──the disk says no──▶ Pending ──the next look, or the end──▶ Out
+@derive(Eq)
+enum RoundFile { New, Reading, Held, Clear, Pending(str), Out(str) }
 
-priv fn State.round_path(s: State) -> str { "${s.folder}/round.json" }
+priv fn round_path(folder: str) -> str { "${folder}/round.json" }
 
-/// Only a new record, a look at the files or a close can touch the disk.
-fn State.keep_round(mut s: State, again: bool = false) needs { std.sys.Fs } {
-    let next = s.changes.take_round()
-    if next is .None {
-        if !again { return }
-        if s.comparison is .New || s.comparison is .Held {
-            s.recall_round()
-            // The chat may have continued while the file was held.
-            next = s.changes.take_round()
-        }
+/// Nobody knows yet what the file holds.
+fn State.round_unread(s: State) -> bool { s.comparison is .New || s.comparison is .Reading || s.comparison is .Held }
+
+/// `again`: a look at the files, or the end.
+fn State.keep_round(mut s: State, again: bool = false) {
+    if s.changes.take_round() is .Some(record) { s.write_round("${std.json.encode(record)}\n"); return }
+    if !again { return }
+    match s.comparison.clone() {
+        .New | .Held => { s.comparison = .Reading; s.jobs.push(.Round { folder: s.folder.clone(), text: .None }) }
+        .Pending(text) => s.write_round(text)
+        .Reading | .Clear | .Out(_) => {}
     }
-    if next is .Some(record) { s.comparison = .Pending("${std.json.encode(record)}\n") }
-    let .Pending(text) = s.comparison else { return }
-    try {
-        std.sys.Fs.make_dir_all(s.folder)?
-        files.put(s.round_path(), text)?
-        s.comparison = .Clear
-    } catch { std.sys.IoError { .. } => {} }
 }
 
-priv fn State.recall_round(mut s: State) needs { std.sys.Fs } {
-    let path = s.round_path()
-    let text = try {
-        if std.sys.Fs.exists(path)? { files.held(path)? } else { Option<str>.None }
-    } catch { std.sys.IoError { .. } => { s.comparison = .Held; return } }
+priv fn State.write_round(mut s: State, text: str) {
+    s.comparison = .Out(text.clone())
+    s.jobs.push(.Round { folder: s.folder.clone(), text: .Some(text.clone()) })
+}
+
+/// What the worker did. `taken`: the disk did not refuse it. `text`: what it read or wrote.
+pub struct RoundTold { wrote: bool, taken: bool, text: str = "" }
+
+fn round_job(folder: str, text: Option<str>) -> RoundTold needs { std.sys.Fs } {
+    let path = round_path(folder)
+    let wrote = text is .Some(_)
+    try {
+        if text is .Some(next) {
+            std.sys.Fs.make_dir_all(folder)?
+            files.put(path, next)?
+            return RoundTold { wrote, taken: true, text: next.clone() }
+        }
+        RoundTold { wrote, taken: true, text: if std.sys.Fs.exists(path)? { files.held(path)? ?? "" } else { "" } }
+    } catch { std.sys.IoError { .. } => RoundTold { wrote, taken: false, text: (text ?? "").clone() } }
+}
+
+fn State.round_told(mut s: State, r: RoundTold) {
+    if r.wrote {
+        // A newer one can be on its way.
+        if s.comparison == RoundFile.Out(r.text.clone()) { s.comparison = if r.taken { .Clear } else { .Pending(r.text.clone()) } }
+        return
+    }
+    if s.comparison != RoundFile.Reading { return }
+    if !r.taken { s.comparison = .Held; return }
     s.comparison = .Clear
-    let kept = try { std.json.decode<changes.KeptRound>(text ?? return)? } catch { std.json.Bad { .. } => return }
+    let kept = try { std.json.decode<changes.KeptRound>(r.text)? } catch { std.json.Bad { .. } => return }
     s.changes.recall(kept)
+    // The chat may have come first, or gone on meanwhile.
+    s.keep_round()
+    s.tell_changes(.Look)
 }
