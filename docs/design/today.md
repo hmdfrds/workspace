@@ -110,20 +110,24 @@ The window lends the keys in `app/front.blood`. `app/quick.blood` keeps the link
 
 ### Saving a day
 
-Seven things change a day: typing, a tick on another day, a line that Tasks turns, a linked box, a reason, a line from another place, and going to another day. All go one way (`pkg/today/change.blood`, #938).
+Seven things change a day: typing, a tick on another day, a line that Tasks turns, a linked box, a reason, a line from another place, and going to another day. All go one way (`pkg/today/change.blood`, #938). It is on the screen at once, and nobody waits for the disk: [Saving without waiting](saving.md) has the rules, which are the same as for the wiki.
 
 ```mermaid
 stateDiagram-v2
   [*] --> file: as its file
-  file --> unsaved: typed, clicked or added. It is on the screen at once
-  unsaved --> file: saved
-  unsaved --> unsaved: the disk refuses. A line says so, each look tries again
-  unsaved --> file: only clicks, and another program wrote in that line. The click gives way
+  file --> unsaved: typed, clicked or added
+  unsaved --> out: given to the keeper of the days (keeper.blood)
+  out --> file: the disk took it, nothing was done since
+  out --> unsaved: taken, and more was done. Or refused: a line says so, each look tries again
+  out --> file: only clicks, and another program wrote in that line. The click gives way
 ```
 
 - **A day that cannot be saved can be left.** Its words wait with it. They are also in `unsaved-Today.json`, so a restart keeps them.
 - **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
-- **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one.
+- **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one. The open day is read before the first picture, all others by a worker.
+- **A click on a card counts when the disk has it.** Until then the card waits, and nobody clicks twice (`pkg/today/linked.blood`).
+
+The test that holds this together does 3,000 random orders of typing, clicking, going to another day, saving, refusing and another program that writes (`pkg/today/keeper_tests.blood`). It found a case that no one had thought of: the disk takes a tick and says no, another program writes elsewhere on the page, and the person takes the tick back. The tick stayed, for it was taken for one of the other program. Now the page remembers what it tried, line by line (`pkg/files/unsaved.blood`).
 
 ### A picture of the result
 

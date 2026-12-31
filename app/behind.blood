@@ -214,14 +214,15 @@ fn Job.retired(j: Job, a: Around) -> Option<u64> {
 
 /// What the worker of the files has to remember between two jobs: for each area the words that the disk did not take, and what else only it can know. A window has one of these, for as
 /// long as it is open.
-pub struct Keepers { wiki: wiki.Keeper = wiki.Keeper {}, notes: map.Keeper = map.Keeper {}, draft: chat.Keeper = chat.Keeper {} }
+pub struct Keepers { wiki: wiki.Keeper = wiki.Keeper {}, days: today.Keeper = today.Keeper {}, notes: map.Keeper = map.Keeper {}, draft: chat.Keeper = chat.Keeper {} }
 
 /// False: it needs no keeper (`do_job`).
-fn Keepers.takes(j: Job) -> bool { j is .Wiki(_) || j is .Notes(_) || j is .Draft(_) }
+fn Keepers.takes(j: Job) -> bool { j is .Wiki(_) || j is .Today(_) || j is .Notes(_) || j is .Draft(_) }
 
-fn Keepers.do_job(mut k: Keepers, move job: Job) -> Option<Msg> needs { std.sys.Fs } {
+fn Keepers.do_job(mut k: Keepers, move job: Job, now: i64) -> Option<Msg> needs { std.sys.Fs } {
     match move job {
         .Wiki(j) => .Some(.Wiki(wiki.do_job(move j, mut k.wiki)))
+        .Today(j) => .Some(.Today(today.do_job(move j, now, mut k.days)))
         .Notes(j) => .Some(.Map(map.keep_notes(move j, mut k.notes)))
         .Draft(j) => .Some(.Chat(chat.keep_words(move j, mut k.draft)))
         _ => .None
@@ -229,7 +230,7 @@ fn Keepers.do_job(mut k: Keepers, move job: Job) -> Option<Msg> needs { std.sys.
 }
 
 /// One worker: takes work until the window closes. What was given away before that and not begun is left out, except what
-/// writes or sends something. It writes the pages of the wiki, the notes of the map and the draft of the chat too (`Keepers`). Only one worker ever gets such a job,
+/// writes or sends something. It writes the pages of the wiki, the days, the notes of the map and the draft of the chat too (`Keepers`). Only one worker ever gets such a job,
 /// the one with the line of the files, so nobody else writes what it writes.
 pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     let keepers = Keepers {}
@@ -237,7 +238,7 @@ pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.S
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
         if !Keepers.takes(job) { around.takes(move job, tell); continue }
         let (held, owed) = (job.holds(), job.is_owed())
-        if owed || !std.tasks.scope_cancelled() { if keepers.do_job(move job) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() } }
+        if owed || !std.tasks.scope_cancelled() { if keepers.do_job(move job, std.sys.Clock.wall().ns / 1_000_000) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() } }
         if held { around.free() }
     }
 }
@@ -247,6 +248,7 @@ fn Job.is_owed(j: Job) -> bool {
     if j is .Picture { job, .. } { return !(job.from is .Disk) }
     if j is .Secrets(job) { return job.is_owed() }
     if j is .Wiki(job) { return job.is_owed() }
+    if j is .Today(job) { return job.is_owed() }
     if j is .Notes(job) { return job.owed }
     if j is .Settings(job) { return job.owed() }
     j is .Branch(.Before { .. }) || j is .Talk(_) || j is .Draft(_) || j is .EditBoard(_) || j is .WriteAgain { .. } || j is .Round { text: .Some(_), .. } || j is .Rename { .. } || j is .History { .. } || j is .Marks { .. }
@@ -260,9 +262,10 @@ fn Job.holds(j: Job) -> bool {
         .Repo { .. } | .Callers { .. } | .Fits { .. } | .Ahead { .. } | .Watch(_) | .Asks { .. } | .Inquiry { .. } | .Map { .. } | .Reach(_) => false
         .Round { text, .. } => text is .Some(_)
         .Wiki(job) => job.is_owed()
+        .Today(job) => job.is_owed()
         .Notes(job) => job.owed
         .Settings(job) => job.owed()
-        .Find { .. } | .Today(_) | .Tasks(_) | .Collect { .. } | .Photos { .. } | .Names { .. } | .Linuxes | .Ask { .. } | .Screen(_) | .Flag { .. } => false
+        .Find { .. } | .Tasks(_) | .Collect { .. } | .Photos { .. } | .Names { .. } | .Linuxes | .Ask { .. } | .Screen(_) | .Flag { .. } => false
         // A window in which nobody will choose any more. To stay with opencode ends when it is told to. The worker of the scripts holds for all of them.
         .Choose { .. } | .Talk(.Follow { .. }) | .Script { .. } => false
         .Branch(_) | .Open { .. } | .Show { .. } | .Edit { .. } | .EditBoard(_) | .WriteAgain { .. } | .Rename { .. } | .Picture { .. } | .Send(_) | .Secrets(_) | .Talk(_) | .Draft(_) | .Setup(_) | .History { .. } | .Backup(_) | .Marks { .. } => true
@@ -314,7 +317,6 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Photos { folder, paths } => { let _ = tell.try_send(.Photos(photos_of(folder, paths))) }
         .Names { folder } => { let _ = tell.try_send(.PicturesThere(names_in(folder))) }
         .Send(j) => { let _ = tell.try_send(.Packed(packed(move j))) }
-        .Today(j) => { let _ = tell.try_send(.Today(.Read(today.do_job(j, std.sys.Clock.wall().ns / 1_000_000)))) }
         .Tasks(j) => { let _ = tell.try_send(.Tasks(.Read(tasks.do_job(j, std.sys.Clock.wall().ns / 1_000_000)))) }
         .Marks { folder, all } => { let _ = tell.try_send(.History(.Marked { kept: files.put_marks(folder, all) })) }
         .Flag { nr } => { let _ = tell.try_send(.Through { nr }) }
@@ -345,7 +347,7 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Branch(j) => branch_behind(move j, around, tell)
         .Talk(j) => talk_behind(j, around, tell)
         // The scripts have a worker of their own (`scripts_behind`), and the pages have their keepers (`work_behind`).
-        .Script { .. } | .Wiki(_) | .Notes(_) | .Draft(_) => {}
+        .Script { .. } | .Wiki(_) | .Today(_) | .Notes(_) | .Draft(_) => {}
     }
 }
 
