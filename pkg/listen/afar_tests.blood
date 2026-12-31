@@ -1,0 +1,131 @@
+/// The real one leaves a folder in the /tmp of the Linux, as those of pkg/vcs do.
+namespace listen
+
+/// One with a worktree beside it, and one that nobody has committed in yet.
+priv const YARD: str = "set -e
+cd \"$$(mktemp -d)\"
+export GIT_AUTHOR_NAME=Ana GIT_AUTHOR_EMAIL=ana@example.com GIT_COMMITTER_NAME=Ana GIT_COMMITTER_EMAIL=ana@example.com
+git init -q -b main \"Ana's shop\"
+cd \"Ana's shop\"
+git commit -q --allow-empty -m Start
+git worktree add -q ../side -b side
+git init -q -b main ../new
+dirname \"$$PWD\""
+
+/// What is done in the shop, and whether it is heard.
+priv fn deeds_there() -> Vec<(str, str, bool)> {
+    [
+        ("a file, a branch and a tag", "echo x > a.txt; git add a.txt; git branch more; git tag v1", false),
+        ("a commit", "git commit -q -m Two", true),
+        ("another branch", "git switch -q more", true),
+        ("the last commit in other words", "git commit -q --amend --allow-empty -m Three", true),
+        // Git puts a new file in the place of the old one, an empty one here.
+        ("the log is written anew", "git reflog expire --expire=now --all", false),
+        ("a commit after that", "git commit -q --allow-empty -m Four", true),
+        ("a commit in the worktree", "git -C ../side commit -q --allow-empty -m Side", true),
+    ]
+}
+
+priv fn do_there(linux: str, folder: str, script: str) needs { std.sys.Process, std.test.Asserts } {
+    let begin = "export GIT_AUTHOR_NAME=Ana GIT_AUTHOR_EMAIL=ana@example.com GIT_COMMITTER_NAME=Ana GIT_COMMITTER_EMAIL=ana@example.com\ncd \"$$1\" || exit 1\n"
+    std.test.assert_msg(wsl.answer(linux, "sh", ["-c", "${begin}${script}", "sh", folder.clone()]) is .Some(_), script)
+}
+
+/// How many `tail` run there for these projects.
+priv fn tails(linux: str, made: str) -> str needs { std.sys.Process } { wsl.answer(linux, "sh", ["-c", "ps -o args= -C tail | grep -c -F -- \"$$1\"; true", "sh", made.clone()]) ?? "no answer" }
+
+/// Whether this many run within ten seconds.
+priv fn run_there(linux: str, made: str, many: str) -> bool needs { std.sys.Clock, std.sys.Process } {
+    let end = std.sys.Clock.now() + 10_000_000_000
+    while std.sys.Clock.now() < end { if tails(linux, made) == many { return true } }
+    false
+}
+
+/// Whether something is heard within this time.
+priv fn heard_within(mut ears: Listener, ns: u64) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let end = std.sys.Clock.now() + ns
+    while std.sys.Clock.now() < end { if ears.stirred() { return true }; std.sys.Clock.sleep(std.time.millis(20)) }
+    false
+}
+
+priv fn in_linux(at: str, name: str, store: str, dir: str) -> repo.Project { repo.Project { name: name.clone(), path: "${at}/${name}", store: "${at}/${store}", dir: "${at}/${dir}" } }
+
+test "each Linux that answered has one that listens, and a new worktree makes another list (issue #1037)" {
+    let (ubuntu, debian) = ("//wsl.localhost/Ubuntu/work", "//wsl.localhost/Debian/work")
+    let shop = in_linux(ubuntu, "shop", "shop/.git", "shop/.git")
+    let side = in_linux(ubuntu, "side", "shop/.git", "shop/.git/worktrees/side")
+    let few: Vec<repo.Found> = [repo.Found { folder: ubuntu.clone(), projects: [shop.clone()] }, repo.Found { folder: "C:/work", projects: [in_linux("C:/work", "ui", "ui/.git", "ui/.git")] }]
+    assert wanted_in(few) == [Wanted { linux: "Ubuntu", stores: ["/work/shop/.git"], dirs: ["/work/shop/.git"] }]
+    let more: Vec<repo.Found> = [repo.Found { folder: ubuntu.clone(), projects: [shop.clone(), side.clone()] }, repo.Found { folder: debian.clone(), projects: [in_linux(debian, "api", "api/.git", "api/.git")] }]
+    assert wanted_in(more) == [Wanted { linux: "Ubuntu", stores: ["/work/shop/.git"], dirs: ["/work/shop/.git", "/work/shop/.git/worktrees/side"] }, Wanted { linux: "Debian", stores: ["/work/api/.git"], dirs: ["/work/api/.git"] }]
+    // One that did not answer the last look is not woken for this.
+    let asleep: Vec<repo.Found> = [repo.Found { silent: true, ..more[1].clone() }]
+    assert wanted_in(asleep).len() == 0
+}
+
+test "where nothing can listen it is quiet, and only a look tries it again (issue #1037)" {
+    provide { std.sys.Host, std.os.Libc } {
+        let ears = Listener.new()
+        defer Listener.close(move ears)
+        let at = "//wsl.localhost/no-such-linux/work"
+        let found: Vec<repo.Found> = [repo.Found { folder: at.clone(), projects: [in_linux(at, "shop", "shop/.git", "shop/.git")] }]
+        let _ = ears.hear(found)
+        assert ears.afar.len_linear() == 1
+        let began = ears.afar.view_linear()[0].began
+        // wsl.exe says that there is none, and ends.
+        let end = std.sys.Clock.now() + 30_000_000_000
+        while std.sys.Clock.now() < end && ears.afar.view_linear()[0].child is .Some(_) { let _ = ears.stirred(); std.sys.Clock.sleep(std.time.millis(20)) }
+        for _ in 0..3 { let _ = ears.stirred() }
+        assert ears.afar.view_linear()[0].child is .None && ears.afar.view_linear()[0].began == began
+        let _ = ears.hear(found)
+        assert ears.afar.len_linear() == 1 && ears.afar.view_linear()[0].began > began
+        let _ = ears.hear([])
+        assert ears.afar.len_linear() == 0
+    }
+}
+
+test "linux: a commit is heard at once, by one that ends with the listener and starts again only at a look (issue #1037)" {
+    provide { std.sys.Host, std.os.Libc } {
+        let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
+        if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
+        let made = wsl.answer(linux, "sh", ["-c", YARD]) ?? ""
+        assert made.starts_with("/tmp/")
+        let shop = "${made}/Ana's shop"
+        let at = wsl.Place { distro: linux.clone(), path: made.clone() }.outside()
+        let all: Vec<repo.Project> = [in_linux(at, "Ana's shop", "Ana's shop/.git", "Ana's shop/.git"), in_linux(at, "side", "Ana's shop/.git", "Ana's shop/.git/worktrees/side"), in_linux(at, "new", "new/.git", "new/.git")]
+        let found: Vec<repo.Found> = [repo.Found { folder: at.clone(), projects: all }]
+        let ears = Listener.new()
+        let _ = ears.hear(found)
+        let words: Vec<str> = []
+        if !run_there(linux, made, "1") { words.push("none listens") }
+        for (name, script, told) in deeds_there() {
+            do_there(linux, shop, script)
+            if heard_within(mut ears, if told { 5_000_000_000 } else { 500_000_000 }) != told { words.push(name.clone()) }
+            // It says so until somebody looks, and then no more; and the same one goes on.
+            if told && !ears.stirred() { words.push("${name}: said once") }
+            let _ = ears.hear(found)
+            if ears.stirred() { words.push("${name}: said after the look") }
+        }
+        if tails(linux, made) != "1" { words.push("another one") }
+        if tails(linux, "${made}/new") != "0" { words.push("one looks for a file that is not there") }
+        // Its time is over.
+        let later = std.sys.Clock.now() + AGAIN
+        ears.keep_afar(move followed(move std.mem.replace(mut ears.afar, move Vec.new_linear<Follower>()), wanted_in(found), later))
+        if ears.afar.len_linear() != 1 || ears.afar.view_linear()[0].began != later { words.push("the old one goes on") }
+        if !run_there(linux, made, "1") { words.push("none after its time") }
+        // Somebody ends it. That is no news, and nobody starts another one before the next look.
+        do_there(linux, shop, "for p in $$(ps -o pid=,args= -C tail | grep -F -- \"$$(dirname \"$$PWD\")\" | awk '{print $$1}'); do kill $$p; done")
+        if heard_within(mut ears, 500_000_000) || tails(linux, made) != "0" { words.push("ended") }
+        let _ = ears.hear(found)
+        if !run_there(linux, made, "1") { words.push("none listens again") }
+        do_there(linux, shop, "git commit -q --allow-empty -m Five")
+        if !heard_within(mut ears, 5_000_000_000) { words.push("a commit for the new one") }
+        let _ = ears.hear([])
+        if !run_there(linux, made, "0") { words.push("one listens for nobody") }
+        let _ = ears.hear(found)
+        if !run_there(linux, made, "1") { words.push("none after nobody") }
+        Listener.close(move ears)
+        if !run_there(linux, made, "0") { words.push("one is left") }
+        std.test.assert_eq_str("not as it should be", std.text.join(words, ", "), "")
+    }
+}
