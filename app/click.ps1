@@ -47,7 +47,7 @@ try {
     }
     '{0} times a new task came above the one that was pressed, and each time that one was opened' -f $Rounds
 } finally {
-    if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    Stop-Program $process
     # Only the folder that was made above.
     if ((Split-Path $folder -Leaf) -eq $name) { Remove-Item -Recurse -Force -LiteralPath $folder }
 }
