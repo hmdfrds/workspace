@@ -8,8 +8,13 @@ const BRANCH_CHOICES: str = "workspace.branches.v1"
 @derive(std.Json)
 priv struct Permissions { purpose: str, folder: str, identity: str, choices: Vec<repo.FinishAt> }
 
+/// `save`: the choices are newer than their file. `keeping`: the worker for files writes them, one after the other (#938). Until the answer nothing is sent, for a push needs the version of
+/// the file that holds its choice (`seal`).
+///
+///     a choice ──▶ save ──▶ keeping ──written──▶ `seal` is the new version, and what waited is looked at
+///                                └──not──▶ all projects wait
 struct Branches {
-    epoch: u64 = 0, save: bool = false, seal: str = "", check: bool = false
+    epoch: u64 = 0, save: bool = false, keeping: bool = false, seal: str = "", check: bool = false
     fresh: Vec<(str, u64)> = []
     waiting: Vec<(str, Vec<publish.Start>)> = []
     sending: Option<Shipment> = .None, turn: u64 = 0
@@ -21,18 +26,25 @@ pub enum BranchJob {
     Check { turn: u64, folder: str, project: repo.Project }
     Before { epoch: u64, message: str, choices: Vec<repo.FinishAt>, job: talk.Job }
     Send(Shipment)
+    /// Writes the choices.
+    Keep(Keeping)
 }
+
+/// `seal`: the version that this window knows. Another window may have written since, and then nothing is changed.
+struct Keeping { file: str, folder: str, seal: str, choices: Vec<repo.FinishAt> }
 
 pub enum BranchResult {
     Checked { turn: u64, target: Option<repo.Target>, why: str }
     Started { epoch: u64, message: str, starts: Vec<publish.Start> }
     Delivered { turn: u64, result: repo.Delivery }
+    /// The version that was written. None: it could not be.
+    Kept { seal: Option<str> }
 }
 
 fn State.permissions(s: State) -> str { "${s.folder}/branches.allowed" }
 
-priv fn State.identity(s: State) -> str needs { std.sys.Fs } {
-    let id = try { std.sys.Fs.stat(s.folder)?.file_id() } catch { std.sys.IoError { .. } => .None }
+priv fn identity(folder: str) -> str needs { std.sys.Fs } {
+    let id = try { std.sys.Fs.stat(folder)?.file_id() } catch { std.sys.IoError { .. } => .None }
     if id is .Some(i) { repo.disk_id(i) } else { "" }
 }
 
@@ -51,7 +63,7 @@ fn State.begin_branches(mut s: State, opening: desktop.Opening) needs { std.sys.
     s.branches.seal = seal.clone()
     let raw = vault.from_seal(seal) ?? return
     let p = try { std.json.decode<Permissions>(raw)? } catch { std.json.Bad { .. } => return }
-    if p.purpose != BRANCH_CHOICES || p.folder != s.folder || p.identity == "" || p.identity != s.identity() { return }
+    if p.purpose != BRANCH_CHOICES || p.folder != s.folder || p.identity == "" || p.identity != identity(s.folder) { return }
     for a in p.choices {
         if a.how == repo.Finish.Wait || !s.includes(a.target) || p.choices.count(|b| a.target.store == b.target.store) != 1 { continue }
         s.settings.finishing.allowed.push(a.clone())
@@ -92,23 +104,25 @@ fn saved_choice(file: str, expected: str) -> Option<str> needs { std.sys.Fs, vau
     .Some(seal)
 }
 
-priv fn State.save_branches(mut s: State) needs { std.sys.Fs, vault.Vault } {
-    s.branches.save = false
-    let file = s.permissions()
-    let p = Permissions { purpose: BRANCH_CHOICES, folder: s.folder.clone(), identity: s.identity(), choices: s.settings.finishing.allowed.clone() }
+fn Keeping.done(k: Keeping) -> Option<str> needs { std.sys.Fs, vault.Vault } {
+    let p = Permissions { purpose: BRANCH_CHOICES, folder: k.folder.clone(), identity: identity(k.folder), choices: k.choices.clone() }
     let text = if p.choices.len() == 0 { "" } else { std.json.encode(p) }
-    let present: Option<str> = if std.sys.Fs.exists(file) ?? true { branch_seal(file) } else { .Some("") }
-    let written = if p.identity == "" || present != .Some(s.branches.seal.clone()) { false } else {
-        try { vault.hold(file, text)?; true } catch { vault.NotKept { .. } => false }
-    }
-    let seal: Option<str> = if written { saved_choice(file, text) } else { .None }
+    let present: Option<str> = if std.sys.Fs.exists(k.file) ?? true { branch_seal(k.file) } else { .Some("") }
+    if p.identity == "" || present != .Some(k.seal.clone()) { return .None }
+    try { vault.hold(k.file, text)? } catch { vault.NotKept { .. } => return .None }
+    saved_choice(k.file, text)
+}
+
+priv fn State.branches_kept(mut s: State, seal: Option<str>) {
+    s.branches.keeping = false
+    s.branches.check = true
     let .Some(version) = seal else {
         s.settings.finishing.allowed = []
         s.branches = Branches { turn: s.branches.turn, epoch: s.branches.epoch + 1 }
         s.note = "Could not save the choice. All projects wait for now. Check Settings on restart."
         return
     }
-    s.branches.seal = version
+    s.branches.seal = version.clone()
 }
 
 fn State.inspect_project(mut s: State, turn: u64, folder: str, store: str) {
@@ -125,11 +139,14 @@ fn State.inspect_project(mut s: State, turn: u64, folder: str, store: str) {
 }
 
 /// An assignment can wait for a page, pictures or a model choice. A new
-/// permission during that wait never applies to the earlier click.
-fn State.branch_epoch(s: State) -> Option<u64> {
-    if !s.settings.finishing.owner || s.settings.wrong != "" || s.branches.save || s.branches.seal == "" || s.settings.finishing.allowed.len() == 0 { return .None }
+/// permission during that wait never applies to the earlier click. This one is for the click: the choice that it goes with may still be on its way to the file, in the line in front of it.
+fn State.epoch_asked(s: State) -> Option<u64> {
+    if !s.settings.finishing.owner || s.settings.wrong != "" || s.settings.finishing.allowed.len() == 0 { return .None }
     .Some(s.branches.epoch)
 }
+
+/// The same when the file holds the choice. Nothing goes to a server before that.
+fn State.branch_epoch(s: State) -> Option<u64> { if s.branches.save || s.branches.keeping || s.branches.seal == "" { .None } else { s.epoch_asked() } }
 
 /// On a retry the original request ID is used again. It must never obtain a
 /// fresh starting point, even if its first answer was lost.
@@ -167,6 +184,7 @@ fn State.branch_result(mut s: State, move answer: BranchResult) {
             s.sent.forget_line(x.done.message)
             s.branches.check = true
         }
+        .Kept { seal } => s.branches_kept(seal)
     }
 }
 
@@ -178,15 +196,17 @@ priv fn State.known_project(s: State, start: publish.Start, done: repo.Finished)
 }
 
 /// A project which returns later needs a new choice.
-fn State.keep_choices(mut s: State) -> bool needs { std.sys.Fs, vault.Vault } {
+fn State.keep_choices(mut s: State) -> bool {
     let removed = [a.target.store.clone() for a in s.settings.finishing.allowed if !s.includes(a.target)]
     for store in removed { s.change_finish(store, .None) }
-    if !s.branches.save { return false }
-    s.save_branches()
+    if !s.branches.save || s.branches.keeping { return false }
+    s.branches.save = false
+    s.branches.keeping = true
+    s.jobs.push(.Branch(.Keep(Keeping { file: s.permissions(), folder: s.folder.clone(), seal: s.branches.seal.clone(), choices: s.settings.finishing.allowed.clone() })))
     true
 }
 
-fn State.work_branches(mut s: State, changed: bool) -> bool needs { std.sys.Fs, vault.Vault } {
+fn State.work_branches(mut s: State, changed: bool) -> bool {
     if s.settings.finishing.allowed.len() == 0 && !s.branches.save { return false }
     if !changed && !s.branches.save && !s.branches.check { return false }
     s.branches.check = false
@@ -196,6 +216,8 @@ fn State.work_branches(mut s: State, changed: bool) -> bool needs { std.sys.Fs, 
         s.sent.forget_line(x.done.message)
         s.branches.sending = .None
     }
+    // It is looked at again when the file has the choice.
+    if s.branches.save || s.branches.keeping { return saved }
     for (message, starts) in move std.mem.replace(mut s.branches.waiting, []) {
         if starts.len() == 0 || s.settings.wrong != "" || !s.sent.watching(message) || (s.sent.here.pending.any(|p| p.id == message) && !s.chat.on_way(message)) { s.sent.forget_line(message); continue }
         if s.branches.sending is .None && s.sent.finished(message, s.chat.talk) is .Some(done) {
@@ -212,7 +234,7 @@ fn State.work_branches(mut s: State, changed: bool) -> bool needs { std.sys.Fs, 
 
 fn State.sending(s: State) -> u64 { if s.branches.sending is .Some(x) { x.turn } else { 0 } }
 
-fn branch_behind(move job: BranchJob, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+fn branch_behind(move job: BranchJob, around: Around, tell: std.sync.Sink<Msg>) needs { vault.Vault, desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     match move job {
         .Check { turn, folder, project } => {
             let (target, why) = publish.inspect(around.env.all, folder, project)
@@ -228,5 +250,6 @@ fn branch_behind(move job: BranchJob, around: Around, tell: std.sync.Sink<Msg>) 
             let result = publish.send(around.env.all, around.room, x.start, x.done, || !std.tasks.scope_cancelled() && around.sending.load(.Acquire) == x.turn && unchanged(x.file, x.seal))
             let _ = tell.try_send(.Branch(.Delivered { turn: x.turn, result }))
         }
+        .Keep(k) => { let _ = tell.try_send(.Branch(.Kept { seal: k.done() })) }
     }
 }

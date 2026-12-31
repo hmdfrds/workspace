@@ -8,6 +8,24 @@ priv fn allows(s: State) -> str { let all = ["${a.path} ${a.sum}" for a in s.scr
 /// A start in that folder.
 priv fn starts(dir: str) -> State needs { std.sys.Fs, std.sys.Random, vault.Vault } { let s = State.of(dir, THAT_DAY); s.begin_scripts(); s }
 
+/// The worker does what is about the two files with permissions, and the window hears of it. True when there was something.
+fn rights_by(mut s: State) -> bool needs { std.sys.Fs, vault.Vault } {
+    let left: Vec<Job> = []
+    let some = false
+    for j in move std.mem.replace(mut s.jobs, []) {
+        match move j {
+            .Allowed { file, text, .. } => { some = true; s.allowed_told(allowed_job(file, text)) }
+            .Branch(.Keep(k)) => { some = true; s.branch_result(.Kept { seal: k.done() }) }
+            other => left.push(move other)
+        }
+    }
+    for j in move left { s.jobs.push(move j) }
+    some
+}
+
+/// The window gives away what was allowed, and the worker does it.
+priv fn kept(mut s: State) needs { std.sys.Fs, vault.Vault } { s.keep_scripts(); let _ = rights_by(mut s) }
+
 /// The person reads this script on its page and allows it.
 priv fn reads_and_allows(mut s: State, path: str, sum: str) {
     s.scripts.seen.insert(path.clone(), .Asks { sum: sum.clone(), code: "" })
@@ -20,7 +38,7 @@ test "scripts that were allowed stay allowed when their file cannot be read at t
         defer std.test.TempDir.close_quiet(move dir)
         let s = starts(dir.path())
         for (path, sum) in [("Wiki/a.ts", "a1"), ("Wiki/b.ts", "b1"), ("Wiki/c.ts", "c1")] { reads_and_allows(mut s, path, sum) }
-        s.keep_scripts()
+        kept(mut s)
         let next = State.of(dir.path(), THAT_DAY)
         provide { refused.Held("/scripts.allowed", true, false) } {
             next.begin_scripts()
@@ -31,16 +49,19 @@ test "scripts that were allowed stay allowed when their file cannot be read at t
             reads_and_allows(mut next, "Wiki/c.ts", "c2")
             next.take_back("Wiki/c.ts")
             next.note = ""
-            for _ in 0..3 { next.scripts.refused = false; next.keep_scripts() }
+            for _ in 0..3 { next.scripts.refused = false; kept(mut next) }
             // Said once.
             assert next.note == ""
         }
         std.test.assert_eq_str("the file is as it was", allows(starts(dir.path())), "Wiki/a.ts a1, Wiki/b.ts b1, Wiki/c.ts c1")
         // Nothing before the next look.
-        next.keep_scripts()
+        kept(mut next)
         assert !next.scripts.taken
         next.scripts.refused = false
+        // First it is read, and what was decided meanwhile is written after that. Whoever closes the window now waits for both.
         next.keep_scripts()
+        assert next.jobs.all(|j| j.is_lined()) && rights_by(mut next)
+        kept(mut next)
         for x in [allows(next), allows(starts(dir.path()))] { std.test.assert_eq_str("both", x, "Wiki/a.ts a1, Wiki/b.ts b2, Wiki/n.ts n1") }
     }
 }
@@ -52,13 +73,36 @@ test "a permission that was taken back is gone after a restart, also when the di
             defer std.test.TempDir.close_quiet(move dir)
             let s = starts(dir.path())
             reads_and_allows(mut s, "Wiki/a.ts", "a1")
-            s.keep_scripts()
+            kept(mut s)
             s.take_back("Wiki/a.ts")
-            provide { refused.Held("/scripts.allowed", true, true) } { s.keep_scripts() }
+            provide { refused.Held("/scripts.allowed", true, true) } { kept(mut s) }
             assert s.note.contains("could not be saved") && allows(starts(dir.path())) == "Wiki/a.ts a1"
             // With the next look, or with the end of the program.
-            if at_end { s.end_writing() } else { s.look(); s.keep_scripts() }
+            if at_end { s.end_writing(); let _ = rights_by(mut s) } else { s.look(); kept(mut s) }
             std.test.assert_eq_str("after a restart", allows(starts(dir.path())), "")
+        }
+    }
+}
+
+test "two scripts that are allowed while the first is on its way to the disk are both in the file, and one that is refused goes with the next (#938)" {
+    provide { std.sys.Host, vault.Vault } {
+        for refused_first in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = starts(dir.path())
+            reads_and_allows(mut s, "Wiki/a.ts", "a1")
+            s.keep_scripts()
+            reads_and_allows(mut s, "Wiki/b.ts", "b1")
+            s.keep_scripts()
+            // One at a time, and the second waits.
+            assert s.jobs.len() == 1 && s.scripts.unsaved && allows(s) == "Wiki/a.ts a1, Wiki/b.ts b1"
+            if refused_first { provide { refused.Held("/scripts.allowed", true, true) } { let _ = rights_by(mut s) } } else { let _ = rights_by(mut s) }
+            assert s.scripts.refused == refused_first
+            s.scripts.refused = false
+            kept(mut s)
+            std.test.assert_eq_str("after a restart", allows(starts(dir.path())), "Wiki/a.ts a1, Wiki/b.ts b1")
+            s.keep_scripts()
+            assert s.jobs.len() == 0
         }
     }
 }
