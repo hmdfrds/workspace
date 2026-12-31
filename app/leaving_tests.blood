@@ -5,12 +5,13 @@ namespace workspace
 priv struct Worker { jobs: Vec<Job> = [], keeper: wiki.Keeper = wiki.Keeper {} }
 
 /// Does the first job. What came of it is told as in the program.
-priv fn Worker.next(mut l: Worker, told: std.sync.Channel<Msg>) needs { std.sys.Fs } {
+priv fn Worker.next(mut l: Worker, told: std.sync.Channel<Msg>) needs { std.sys.Fs, vault.Vault } {
     let .Some(job) = (try { .Some(l.jobs.remove(0)?) } catch { std.NotFound { .. } => .None }) else { return }
     let _ = match move job {
         .Wiki(j) => told.try_send(.Wiki(wiki.do_job(move j, mut l.keeper)))
         .EditBoard(j) => told.try_send(.BoardDone(j.done()))
         .Rename { folder, what, old, new } => { let acts: Vec<files.Act> = []; let said = rename_all(folder, what, old, new, mut acts); told.try_send(.Renamed { what, old, new, said, acts }) }
+        .Secrets(j) => told.try_send(.Secrets(secrets.do_job(j)))
         .Flag { nr } => told.try_send(.Through { nr })
         _ => told.try_send(.Left)
     }
@@ -125,7 +126,7 @@ test "a window that waits for the disk says so after 1.2 seconds, in every theme
         d.give(.Down { x: 20.0, y: 20.0 })
         d.give(.Up { x: 20.0, y: 20.0 })
         assert !may_go(mut d, mut l, told, 9_000_000_000)
-        std.test.assert_eq_str("given away", std.text.join([match j { .Wiki(.Do { wish: .Save { path, .. }, .. }) => "saves ${path}", .Wiki(.Do { wish: .Again, .. }) => "again", .Wiki(.Do { .. }) => "another wish", .Marks { .. } => "marks", .EditBoard(_) => "board", _ => "something else" } for j in l.jobs], ", "), "saves a.md")
+        std.test.assert_eq_str("given away", std.text.join([match j { .Wiki(.Do { wish: .Save { path, .. }, .. }) => "saves ${path}", .Wiki(.Do { wish: .Again, .. }) => "again", .Wiki(.Do { .. }) => "another wish", .Marks { .. } => "marks", .EditBoard(_) => "board", .Flag { .. } => "flag", _ => "something else" } for j in l.jobs], ", "), "saves a.md, flag")
         click_on(mut d, "Close anyway")
         assert may_go(mut d, mut l, told, 9_000_000_000)
         // The words were given away before, and the worker still has them.
@@ -143,7 +144,7 @@ test "words that the disk refuses hold the window only while they are nowhere, a
             defer std.sync.Channel.release(move told)
             let (d, l) = (left_open(dir.path())?, Worker {})
             assert !may_go(mut d, mut l, told, 0)
-            provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk(if listed { "nothing" } else { "/unsaved-Wiki.json" }, .Not) } { l.next(told) } }
+            provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk(if listed { "nothing" } else { "/unsaved-Wiki.json" }, .Not) } { while l.jobs.len() > 0 { l.next(told) } } }
             // The next start saves what stands in the list.
             assert may_go(mut d, mut l, told, 1_000) == listed && d.s.wiki.pages[0].unsaved
             if listed { assert std.sys.Fs.read_text("${dir.path()}/unsaved-Wiki.json")?.contains("Brown"); continue }
@@ -180,5 +181,28 @@ test "a page with news that is on the screen when the window closes is no news a
         while !may_go(mut d, mut l, told, 0) { l.next(told) }
         while l.jobs.len() > 0 { l.next(told) }
         assert std.sys.Fs.read_text("${dir.path()}/seen.json")?.contains("Theirs")
+    }
+}
+
+test "old passwords on their way out of the notes hold the window until none is left there, and who did it is known (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let (d, l) = (on_disk(folder, [("Wiki/a.md", "# Boxes\ndb password: hunter2\n")])?, Worker {})
+        d.send(.Go(.Secrets))
+        d.send(.Secrets(.Old))
+        d.send(.Secrets(.Search))
+        for j in std.mem.replace(mut d.s.secrets.jobs, []) { d.send(.Secrets(secrets.do_job(j))) }
+        d.send(.Secrets(.MoveAll))
+        let _ = d.s.work(0)
+        d.s.acts = []
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 0) && all_files(folder)?.contains("hunter2")
+        while !may_go(mut d, mut l, told, 0) { std.test.assert_msg(l.jobs.len() > 0, "nothing is on its way, and the window stays"); l.next(told) }
+        assert !all_files(folder)?.contains("hunter2") && vault.value(folder, "db-password")? == "hunter2"
+        assert d.s.acts.any(|a| a.path.ends_with("Wiki/a.md"))
     }
 }
