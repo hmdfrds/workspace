@@ -68,7 +68,7 @@ flowchart LR
 
 **A changed board** is shown at once and goes the same way (`app/boards.blood`): the worker puts the change into the newest text of the file, for an AI may have written in it. Until the answer comes the window does not look at the file, or the board would jump back.
 
-**An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it.
+**An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it. **Put words back** on a task is different: it changes the page that is open, so it is saved like typed words, and what another program wrote in the same line meanwhile is kept beside it.
 
 An old day, an old task or old notes of the map go back in the same line (`write_again` in `app/past.blood`), and every area reads its files again when the answer is there. Before that a look would still find the new text.
 
