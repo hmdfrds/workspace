@@ -6,17 +6,16 @@ namespace workspace
 const COPIED: str = "Copied: "
 
 /// Does the waiting work. True when something on the screen may have changed.
-fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard } {
+fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard } {
     s.lent.end(std.sys.Clock.now())
     // The areas first: when the list of projects is another one, `look` tells it to the others.
     s.saving_days(.Pause)
     let today = s.today.work()
-    if s.quick is .Some(_) && s.save_note(std.sys.Clock.wall()) { today = true }
     // Only to show a day: it has nothing to save.
     for ix in 0..s.shown.len() { let _ = s.shown[ix].in.today.work() }
     let lent = s.read_for_shown(std.sys.Clock.wall().ns / 1_000_000_000)
     let tasks = s.tasks.work()
-    if s.block_task() { tasks = true }
+    if s.take_in() { today = true; tasks = true }
     if tasks || today || s.today.written { s.linked_boxes() }
     // Its files are written by a worker, and this is what became of them.
     let wiki = s.wiki.work()
@@ -33,13 +32,13 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     let kept = s.do_held()
     let some = today || tasks || wiki || settings || secrets || map || requests || kept
     while wants.len() > 0 {
-        match move (wants.remove(0) ?? break) {
+        let want = s.change_files(move wants.remove(0) ?? break) ?? continue
+        match move want {
             .Look => { s.look(); s.ask_again(); s.gather_acts(); s.wiki.keep_seen(); s.history.look(s.chat.now); s.aside.look(); s.changes.look_at_links(); s.look_shown() }
             .Asked { number, call } => s.answer_asked(number, call)
             // What was typed until now belongs to it.
             .Old { deleted, path } => s.once_kept(.Old { deleted, path })
             .History { path, title } => s.once_kept(.History { path, title })
-            .PutBack { path, text, order, restore } => s.once_kept(.PutBack { path, text, order, restore })
             .Copy { text, what } => { let said = put_words(window, text, what); if what != "" || said == NOT_COPIED { s.note = said } }
             .CopyPage { dir, text } => s.send_page(dir, text)
             .CopyBoard { path } => s.send_board(path)
@@ -57,21 +56,16 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
             .CopySecret { name } => s.secrets.lend(name)
             .Lend { name, value } => s.note = s.lent.put(value, name, std.sys.Clock.now())
             .Fill { name } => match take_words(window) { .Some(text) => s.secrets.fill(name, text), .None => s.note = NOT_READ }
-            // The notes are changed, so what was typed has to be in them.
-            .Move(old) => { s.keep_all(); s.secrets.move_old(old) }
-            // The files are changed, so what was typed has to be in them.
-            .Rename { old, new } => { s.keep_all(); s.jobs.push(.Rename { folder: s.folder.clone(), what: Named.Tag, old, new }) }
-            .RenameSecret { old, new } => s.name_in_notes(old, new)
             .Hang(reply) => s.hang(move reply, window)
             .Free { image } => { let _ = ui.WindowHost.release_image(window, image.raw.to_u64()) }
-            .Board { path, edits } => s.write_board(path, edits)
-            .Untidy => s.untidy()
             .Connect => s.find_chat(opencode.new_id("ses"), true)
             // Only when it could not be kept (`State.seal`): the AI gets no password.
             .Say { draft, retry, .. } if markdown.value_in(draft.whole()) is .Some(_) => { s.chat.take_back(draft, retry); s.chat.note = "Not sent, for a password stands in it. ${s.unkept}" }
             .Say { draft, source, retry } => s.deliver(draft, source, retry)
             .Assign(a) => s.once_kept(.Assign(a))
             .Collected { ticket, result } => s.collected(ticket, move result)
+            // `State.change_files` did it.
+            .PutBack { .. } | .Move(_) | .Rename { .. } | .RenameSecret { .. } | .Board { .. } | .Untidy => {}
         }
     }
     if s.reading_pictures is .Some(_) { s.request_pictures() }
@@ -103,6 +97,29 @@ fn State.work(mut s: State, window: u64) -> bool needs { std.sys.Fs, std.sys.Clo
     some || lent || beat || observed || beside || boards || there || shown || draw_visit || silent || branches
 }
 
+/// What a person confirmed in a small window and no page has yet: a note for Today, the reason of a task. The two ways to the disk call this, a turn of the window and its end, so whoever
+/// adds a small window adds it for both (#938). There is no password in these: `today.State.add_note` and `markdown.reason_edit` take none.
+priv fn State.take_in(mut s: State) -> bool needs { std.sys.Clock } {
+    let noted = s.save_note(std.sys.Clock.wall())
+    s.block_task() || noted
+}
+
+/// What changes files is done here, also when the window closes in the same moment (`State.hold_back`). Everything else comes back: it shows something, sends it or asks the clipboard.
+fn State.change_files(mut s: State, move want: Want) -> Option<Want> needs { std.sys.Clock, std.sys.Random } {
+    match move want {
+        .PutBack { path, text, order, restore } => s.once_kept(.PutBack { path, text, order, restore })
+        // The notes are changed, so what was typed has to be in them.
+        .Move(old) => { s.keep_all(); s.secrets.move_old(old) }
+        // The files are changed, so what was typed has to be in them.
+        .Rename { old, new } => { s.keep_all(); s.jobs.push(.Rename { folder: s.folder.clone(), what: Named.Tag, old, new }) }
+        .RenameSecret { old, new } => s.name_in_notes(old, new)
+        .Board { path, edits } => s.write_board(path, edits)
+        .Untidy => s.untidy()
+        other => return .Some(move other)
+    }
+    .None
+}
+
 /// Once a day (#18). What was typed until the day began is on the disk: `look` keeps it before the day changes.
 priv fn State.back_up(mut s: State) needs { std.sys.Clock } {
     s.backup.choose(s.settings.backup_to)
@@ -110,7 +127,7 @@ priv fn State.back_up(mut s: State) needs { std.sys.Clock } {
 }
 
 /// A secret has another name, and every note gets it. What was typed has to be in the files first.
-fn State.name_in_notes(mut s: State, old: str, new: str) needs { std.sys.Fs } { s.keep_all(); s.jobs.push(.Rename { folder: s.folder.clone(), what: Named.Secret, old: old.clone(), new: new.clone() }) }
+fn State.name_in_notes(mut s: State, old: str, new: str) { s.keep_all(); s.jobs.push(.Rename { folder: s.folder.clone(), what: Named.Secret, old: old.clone(), new: new.clone() }) }
 
 /// For Settings.
 fn State.backup_told(s: State) -> settings.Backup { settings.Backup { said: s.backup.say(), wrong: s.backup.wrong(), near: s.backup.near() } }
@@ -138,10 +155,11 @@ fn State.rest(mut s: State) {
 }
 
 /// The last clicks, once the passwords are in the vault. Everything is saved after that (`State.keep_all`).
-fn State.end_writing(mut s: State) needs { std.sys.Clock, std.sys.Fs } {
+fn State.end_writing(mut s: State) needs { std.sys.Clock } {
     // A last click can be Delete, and a last Enter a new task.
     let _ = s.wiki.work()
     let _ = s.tasks.work()
+    let _ = s.take_in()
     // A last click can be Stop or Leave out. Save the final project list
     // before its permissions, without handing another job to a worker.
     let _ = s.settings.work()
@@ -170,7 +188,7 @@ fn State.come_back(mut s: State, now: u64) {
 }
 
 /// The clock and all files, as they are now. What was typed is saved first.
-fn State.look(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+fn State.look(mut s: State) needs { std.sys.Clock } {
     let now = std.sys.Clock.wall()
     s.unkept = ""
     s.today.dawn(today.day_at(now) ?? s.today.now)
@@ -224,7 +242,7 @@ priv fn State.hear_chat(mut s: State) -> bool {
 }
 
 /// Saves everything that is not on the disk yet.
-fn State.keep_all(mut s: State, why: files.Why = .Needed) needs { std.sys.Fs } {
+fn State.keep_all(mut s: State, why: files.Why = .Needed) {
     s.tasks.keep_all(why)
     // A click on a card changes the page of its day, so the days go last.
     s.linked_boxes()
