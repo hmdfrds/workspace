@@ -6,40 +6,43 @@ namespace opencode
 /// A conversation at work, the one it belongs to at the top, and itself as a helper when it has one above it.
 priv struct Working { id: str, top: str, helper: Option<talk.Helper>, via: str }
 
-/// None for one that is gone.
-priv fn climb(door: talk.Door, chat: str, id: str) -> Option<Working> needs { http.Client } fails { NoAnswer } {
+/// Where a conversation belongs. `Unclear`: opencode knows it, and what it says about it was not understood.
+priv enum Place { In(Working), Gone, Unclear }
+
+priv fn climb(door: talk.Door, chat: str, id: str) -> Place needs { http.Client } fails { NoAnswer } {
     let helper: Option<talk.Helper> = .None
     let via = ""
     let at = id.clone()
     let seen: Vec<str> = []
     while at != chat {
-        if at == "" || at.starts_with(".") || escaped(at) != at || seen.contains(at) { return .None }
+        if at == "" || at.starts_with(".") || escaped(at) != at || seen.contains(at) { return .Unclear }
         seen.push(at.clone())
-        let text = try { ask(door, .Get, "/api/session/${at}", "")? } catch { NoAnswer { gone: true, .. } => return .None, _ => ? }
-        let .Some((one, above)) = read_child(text) else { return .None }
-        if one.id != at { return .None }
+        let text = try { ask(door, .Get, "/api/session/${at}", "")? } catch { NoAnswer { gone: true, .. } => return .Gone, _ => ? }
+        let .Some((one, above)) = read_child(text) else { return .Unclear }
+        if one.id != at { return .Unclear }
         if above == "" { break }
         if above == chat && at != id { via = at.clone() }
         if helper is .None { helper = .Some(one) }
         at = above
     }
-    .Some(Working { id: id.clone(), top: at, helper, via })
+    .In(Working { id: id.clone(), top: at, helper, via })
 }
 
 /// What is going on, all of it, as it is now. `since`: what ended before the chat was made is no news.
 fn look_at(door: talk.Door, chat: str, since: i64) -> talk.Told needs { http.Client } fails { NoAnswer } {
-    let active = read_active(ask(door, .Get, "/api/session/active", "")?)
+    let .Some(active) = active_ids(ask(door, .Get, "/api/session/active", "")?) else { fail NoAnswer { why: NOT_UNDERSTOOD.clone() } }
+    // Something was not told, or not understood: then nobody may believe that nothing waits.
+    let deaf = false
     let all: Vec<Working> = []
-    for id in active { if climb(door, chat, id)? is .Some(w) { all.push(w) } }
+    for id in active { match climb(door, chat, id)? { .In(w) => all.push(w), .Gone => {}, .Unclear => deaf = true } }
     let helpers: Vec<talk.Helper> = []
     for w in all { if w.top == chat && w.helper is .Some(h) { helpers.push(h.clone()) } }
     helpers.sort_by(|a, b| b.since.cmp(a.since))
-    let deaf = ""
     let questions: Vec<talk.Question> = []
     // Only a conversation that is at work can wait for an answer. The chat first, then its newest helper.
     let own = [h.id.clone() for h in helpers]
     if active.contains(chat) { own = [chat.clone()]; for h in helpers { own.push(h.id.clone()) } }
-    for id in own { for q in read_all(ask(door, .Get, "/api/session/${id}/permission", "")?, read_question) { questions.push(q.clone()) } }
+    for id in own { for q in read_each(ask(door, .Get, "/api/session/${id}/permission", "")?, read_question, mut deaf) { questions.push(q.clone()) } }
     questions = let_pass(door, questions)
     for id in own { for q in forms_of(door, id, mut deaf) { questions.push(q.clone()) } }
     // The line knows the chat's own helper. A reply must still go to the session and question that asked.
@@ -47,16 +50,15 @@ fn look_at(door: talk.Door, chat: str, since: i64) -> talk.Told needs { http.Cli
         if all.find_index(|w| w.id == questions[ix].session) is .Some(at) { questions[ix].via = all[at].via.clone() }
     }
     let sessions = sessions_of(door, chat, since, all, mut deaf)
-    if deaf != "" { deaf = "opencode${version_of(door)} does not say what its sessions ask" }
-    .Round { busy: active.contains(chat), helpers, questions, active, sessions, deaf }
+    .Round { busy: active.contains(chat), helpers, questions, active, sessions, deaf: if deaf { "opencode${version_of(door)} does not say what its sessions ask" } else { "" } }
 }
 
 /// The sessions of the person. What this needs is not needed by the chat, so another version of opencode that does not answer it breaks only this.
-priv fn sessions_of(door: talk.Door, chat: str, since: i64, all: Vec<Working>, mut deaf: str) -> Vec<talk.Session> needs { http.Client } {
+priv fn sessions_of(door: talk.Door, chat: str, since: i64, all: Vec<Working>, mut deaf: bool) -> Vec<talk.Session> needs { http.Client } {
     // The last changed come first (core/src/session/store.ts:175).
-    let text = try { ask(door, .Get, "/api/session?parentID=null&archived=false&limit=100", "")? } catch { NoAnswer { why, .. } => { deaf = why; return [] } }
+    let text = try { ask(door, .Get, "/api/session?parentID=null&archived=false&limit=100", "")? } catch { NoAnswer { .. } => { deaf = true; return [] } }
     let sessions: Vec<talk.Session> = []
-    for found in read_all(text, read_session) {
+    for found in read_each(text, read_session, mut deaf) {
         if found.id == chat { continue }
         let one = found.clone()
         if one.idle <= since { one.seen = true }
@@ -71,18 +73,18 @@ priv fn sessions_of(door: talk.Door, chat: str, since: i64, all: Vec<Working>, m
 }
 
 /// The first thing that a conversation waits for, and whether that is a yes.
-priv fn asked_by(door: talk.Door, id: str, mut deaf: str) -> Option<(str, bool)> needs { http.Client } {
+priv fn asked_by(door: talk.Door, id: str, mut deaf: bool) -> Option<(str, bool)> needs { http.Client } {
     let forms = forms_of(door, id, mut deaf)
     if forms.len() > 0 { return .Some((forms[0].about.clone(), false)) }
     // Nobody says yes here: the window with the session does, when it was opened to do so (`--yolo`), and one without that is the person's wish.
-    let text = try { ask(door, .Get, "/api/session/${id}/permission", "")? } catch { NoAnswer { why, .. } => { deaf = why; return .None } }
-    let all = read_all(text, read_question)
+    let text = try { ask(door, .Get, "/api/session/${id}/permission", "")? } catch { NoAnswer { .. } => { deaf = true; return .None } }
+    let all = read_each(text, read_question, mut deaf)
     if all.len() > 0 { .Some(("${all[0].action} ${all[0].about}", true)) } else { .None }
 }
 
-priv fn forms_of(door: talk.Door, id: str, mut deaf: str) -> Vec<talk.Question> needs { http.Client } {
-    let text = try { ask(door, .Get, "/api/session/${id}/form", "")? } catch { NoAnswer { why, .. } => { deaf = why; return [] } }
-    [q.clone() for q in read_all(text, read_form)]
+priv fn forms_of(door: talk.Door, id: str, mut deaf: bool) -> Vec<talk.Question> needs { http.Client } {
+    let text = try { ask(door, .Get, "/api/session/${id}/form", "")? } catch { NoAnswer { .. } => { deaf = true; return [] } }
+    read_each(text, read_form, mut deaf)
 }
 
 priv fn version_of(door: talk.Door) -> str needs { http.Client } {

@@ -148,6 +148,12 @@ Click **asks you** on a [line](today.md#3-the-words) to open the question of tha
 
 The Workspace conversation and its helpers can ask for permission or for words. `pkg/opencode/opencode.blood` answers non-required permissions once. A required permission or a failed reply stays for you. OpenCode handles forms that need words. For separate sessions Workspace reads the questions and opens OpenCode to answer them.
 
+Another version of OpenCode can give answers of another shape. Such an answer is never read as an empty list, for a helper would wait and the window would show nobody waiting (#920). [Which rule holds](../../pkg/opencode/read.blood) depends on what the list is for:
+
+- **Questions, forms and sessions:** each row counts. One that cannot be read is enough for Chat to say "opencode 3.0.0 does not say what its sessions ask". What could be read stays, and the chat goes on.
+- **Messages, models and services:** a row of an unknown kind is left out. An answer without a list shows "opencode gave an answer that this program does not understand".
+- **Who is at work:** nothing else can be known without it, so Chat shows that sentence and tries again.
+
 ## 6. Opening a session
 
 The chat ID lives in `chat.json`. If another program holds that file at the start, Workspace reads it again every 20 seconds and connects when it can. A damaged one is left alone, and the chat says what to do (#838). A change of store can keep the same ID. [Numbered lines](today.md) stay with their original conversation. The menu shows where to find them. Dismissal and Undo work here. Reply works only in the original chat. `pkg/opencode/opencode.blood` connects to the configured server and asks for this conversation. It reads recent messages and outstanding submissions, then follows events. A connection failure is shown in the window.
