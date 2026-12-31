@@ -169,7 +169,7 @@ stateDiagram-v2
 | A page of the list has no file | in the tree `missing`, and which file is not there |
 | Git is asked | the line under the title stays as it was; at first it is only `AI` |
 | Git is silent | after two seconds `AI. Git has not answered yet`, when nothing is known of the page. Else nothing yellow would look as if all was well |
-| Git has failed | `library-backend cannot be read`. The window behind the line says why, for example `git gave no answer for a minute` |
+| Git has failed | `library-backend cannot be read`. The window behind the line says why, for example `git gave no answer in time` |
 
 ![Git is silent, and the pages are being read](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/wiki-states-waiting.png?raw=true)
 
@@ -420,7 +420,7 @@ flowchart LR
 
 - **One rule.** The open page and this answer use the same questions (`claims_in`) and the same judgement (`git.held_of`, `other_value`), so they cannot differ. Work that is on its way is not called out of date.
 - **It never says that a page is true.** For the second group a sentence can be wrong all the same, so its places are named to be read.
-- **Time.** 50 pages with 150 quotes in a project with 30,826 commits: 1.0 s when 2 had something gone, 6.5 s when 21 had. One page after the other took 14.9 s. After 18 s no further piece is begun, and the answer says from which page on nobody looked.
+- **Time.** 50 pages with 150 quotes in a project with 30,826 commits: 1.0 s when 2 had something gone, 6.5 s when 21 had. One page after the other took 14.9 s. It has 24 s, and a project that hangs at most half of what is left (#912): then the answer says from which page on nobody looked.
 - **No AI is told to begin with it.** Claude's smallest model, 40 made-up pages with 6 false ones, five runs each: without it, it mended 6 of 6 each time. Told to use it, it either read a quarter less and once overlooked two false pages, or found all and read no less ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/755-wiki-check/README.md)). So it is there for whoever asks, with one line in the list of commands. Not tried: a wiki with more code than a model can read through.
 
 ## 7. What the AI is told

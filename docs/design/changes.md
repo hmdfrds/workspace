@@ -388,7 +388,7 @@ flowchart LR
   Q["What came in, and why?"] --> L[the leading AI] -->|changes| W[the open window]
   W --> G[git: which projects, their history, merged as one commit?]
   G --> R[the rules, the newest changes first]
-  R -->|all known, or 18 seconds are over| A[the answer]
+  R -->|all known, or its 24 seconds are over| A[the answer]
   A --> L --> H[helpers read the changes] --> P[what you must know]
 ```
 

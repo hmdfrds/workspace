@@ -25,7 +25,7 @@ priv const ASKED_AT_ONCE: u64 = 4
 pub const PROJECTS_AT_ONCE: u64 = 4
 
 /// One answer for each question, in their order.
-pub fn ask_all(env: repo.Env, path: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Process } {
+pub fn ask_all(env: repo.Env, path: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Clock, std.sys.Process } {
     if all.len() > 1 && wsl.place_of(path) is .Some(p) { return ask_there(env, path, p.distro, all) }
     let replies = [Reply {} for _ in all]
     let from = 0u64
@@ -38,10 +38,10 @@ pub fn ask_all(env: repo.Env, path: str, all: Vec<Question>) -> Vec<Reply> needs
 }
 
 /// Starts git for the question `ix`, then for the next ones, and only then waits for its answer.
-priv fn ask_from(env: repo.Env, path: str, all: Vec<Question>, ix: u64, to: u64, mut replies: Vec<Reply>) needs { std.sys.Process } {
+priv fn ask_from(env: repo.Env, path: str, all: Vec<Question>, ix: u64, to: u64, mut replies: Vec<Reply>) needs { std.sys.Clock, std.sys.Process } {
     if ix == to { return }
     let args = all[ix].args.clone()
-    let begun: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command(env, path, args, []))?) } catch { std.sys.IoError { kind, .. } => { replies[ix] = no_answer(env, kind); .None } }
+    let begun: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command(env, path, args, [])?)?) } catch { std.sys.IoError { kind, .. } => { replies[ix] = no_answer(env, kind); .None } }
     match move begun {
         .None => ask_from(env, path, all, ix + 1, to, mut replies)
         .Some(started) => {
@@ -63,7 +63,10 @@ priv fn ask_from(env: repo.Env, path: str, all: Vec<Question>, ix: u64, to: u64,
 /// has started, and the other answers of the trip are not lost (#881). Where a Linux has none, the end of the trip is the end for all.
 priv const ANSWERS_IN: u64 = 60
 /// The trip may take as long as its questions, those that run side by side counted once, and a Linux that slept needs some seconds to wake [choice: 20, as in `wsl.home`].
-fn trip_seconds(questions: u64) -> u64 { (questions + ASKED_AT_ONCE - 1) / ASKED_AT_ONCE * ANSWERS_IN + 20 }
+fn trip_seconds(questions: u64) -> u64 { in_rows(questions) * ANSWERS_IN + 20 }
+priv fn in_rows(questions: u64) -> u64 { (questions + ASKED_AT_ONCE - 1) / ASKED_AT_ONCE }
+/// So long each of them may take when the trip has only `left` seconds: then the ones that hang end before the trip, and the others come home with it. A second is for the way back [choice]. Never 0, which is no limit at all for `timeout`.
+fn answer_seconds(questions: u64, left: u64) -> u64 { if left >= trip_seconds(questions) { ANSWERS_IN } else { std.num.max(1, std.num.min(ANSWERS_IN, (std.num.max(left, 1) - 1) / in_rows(questions))) } }
 
 /// What the sh of the Linux does. The answers wait in its memory, in a new folder that only this person can read. The folder goes however the sh ends:
 /// a trip that is cut off ends it with a signal, and without the traps the folder stayed in 36 of 40 (#751). So its name is known before it is made.
@@ -93,24 +96,26 @@ fn script_of(words: Vec<Vec<str>>, inputs: Vec<str>, most: u64 = MOST_SAID, seco
 /// For sh everything between two `'` is what it is.
 priv fn quoted(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
 
-priv fn ask_there(env: repo.Env, path: str, distro: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Process } {
+priv fn ask_there(env: repo.Env, path: str, distro: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Clock, std.sys.Process } {
+    let most = env.left(trip_seconds(all.len()) * 1_000_000_000)
+    if most == 0 { let none = no_answer(env, .TimedOut); return [none.clone() for _ in all] }
     // The same command as for one alone, without what starts it from outside.
     let words: Vec<Vec<str>> = []
     for q in all {
-        let args = command(env, path, q.args, []).args.clone()
+        let args = worded(env, path, q.args, []).args.clone()
         let at = args.find_index(|a| a == "--exec") ?? 0
         words.push([args[ix].clone() for ix in at + 1..args.len()])
     }
     let trip = wsl.command(distro, "sh", ["-s"], .Some(env.all.clone()))
-    std.sys.timeout(mut trip, trip_seconds(all.len()) * 1_000_000_000)
-    let (raw, wrong) = told_by_sh(trip, path, script_of(words, [q.input.clone() for q in all]))
+    std.sys.timeout(mut trip, most)
+    let (raw, wrong) = told_by_sh(trip, path, script_of(words, [q.input.clone() for q in all], MOST_SAID, answer_seconds(all.len(), most / 1_000_000_000)))
     // Whoever was cut off may have told half of an answer.
     if wrong != "" { env.miss(); return [Reply { why: wrong.clone() } for _ in all] }
     parted_replies(env, path, all, raw)
 }
 
 /// What this sh writes when it is given `script`, and why not all of it may be there.
-fn told_by_sh(cmd: std.sys.Command, path: str, script: str) -> (Vec<u8>, str) needs { std.sys.Process } {
+fn told_by_sh(cmd: std.sys.Command, path: str, script: str) -> (Vec<u8>, str) needs { std.sys.Clock, std.sys.Process } {
     try {
         let child = std.sys.spawn_stdin(cmd)?
         try { child.write_all(script)? } catch { std.sys.IoError { .. } => {} }
