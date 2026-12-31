@@ -7,6 +7,14 @@ priv fn heard(mut d: desk.Desk<State, Msg>, said: Vec<str>) {
     d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [talk.Said { id: x.clone(), who: .Me } for x in said], mark: "" })))
 }
 
+/// The worker reads or writes the comparison. Every other job waits on.
+fn round_by(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs } {
+    for j in move std.mem.replace(mut d.s.jobs, []) { if j is .Round { folder, text } { d.send(.RoundTold(round_job(folder, text))) } else { d.s.jobs.push(move j) } }
+}
+
+/// A look at the files, and what the worker reads for it.
+fn look_again(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs, std.sys.Clock } { d.s.look(); round_by(mut d) }
+
 /// "marks 1, since 1 from h1": what git is asked about rounds.
 priv fn rounds_asked(d: desk.Desk<State, Msg>) -> str {
     let all: Vec<str> = []
@@ -36,18 +44,18 @@ test "a program that was closed while the AI worked asks after the next start wh
         assert std.sys.Fs.exists("${dir.path()}/round.json")?
         // The next program. The AI has finished meanwhile.
         let next = on_disk(dir.path(), [])?
-        next.s.look()
+        look_again(mut next)
         heard(mut next, ["msg_1"])
         std.test.assert_eq_str("the same message", rounds_asked(next), "since 1 from h1 h2")
         // Somebody has written to it from the terminal meanwhile: of that message nobody knows what lay there.
         let other = on_disk(dir.path(), [])?
-        other.s.look()
+        look_again(mut other)
         heard(mut other, ["msg_1", "msg_2"])
         std.test.assert_eq_str("another one", rounds_asked(other), "")
         // A file with half of it is no round.
         std.sys.Fs.write("${dir.path()}/round.json", std.bytes.of_str("{\"message\": \"msg"))?
         let torn = on_disk(dir.path(), [])?
-        torn.s.look()
+        look_again(mut torn)
         heard(mut torn, ["msg_1"])
         std.test.assert_eq_str("torn", rounds_asked(torn), "")
     }
@@ -75,15 +83,15 @@ test "the last comparison is read when its file is free, also after the chat arr
         std.sys.Fs.rename(path, "${dir.path()}/old")?
         std.sys.Fs.make_dir_all(path)?
         let d = on_disk(dir.path(), [])?
-        d.s.look()
+        look_again(mut d)
         heard(mut d, ["m1"])
         assert rounds_asked(d) == ""
         std.sys.Fs.rename(path, "${dir.path()}/busy")?
         std.sys.Fs.rename("${dir.path()}/old", path)?
         done(mut d)
         assert rounds_asked(d) == ""
-        d.s.look()
-        d.s.look()
+        look_again(mut d)
+        look_again(mut d)
         std.test.assert_eq_str("once, from the original mark", rounds_asked(d), "since 1 from h1")
     }
 }
@@ -104,9 +112,10 @@ test "after a refused save only the latest comparison is due when the window clo
         done(mut d)
         assert !std.sys.Fs.exists(path)?
         d.s.keep_all()
+        round_by(mut d)
         assert std.sys.Fs.exists(path)?
         let next = on_disk(dir.path(), [])?
-        next.s.look()
+        look_again(mut next)
         heard(mut next, ["m1", "m2"])
         std.test.assert_eq_str("latest", rounds_asked(next), "since 1 from h2")
     }
@@ -125,12 +134,12 @@ test "the latest question resumes the comparison from the first one when both we
         assert rounds_asked(d) == "marks 1"
         done(mut d)
         let next = on_disk(dir.path(), [])?
-        next.s.look()
+        look_again(mut next)
         heard(mut next, ["m1", "m2"])
         std.test.assert_eq_str("same answer", rounds_asked(next), "since 1 from h1")
         assert next.s.changes.round.from == "m1"
         let other = on_disk(dir.path(), [])?
-        other.s.look()
+        look_again(mut other)
         heard(mut other, ["m1", "m2", "m3"])
         assert rounds_asked(other) == ""
     }
@@ -148,7 +157,7 @@ test "a new question while the file is unread wins over the old comparison, also
         std.sys.Fs.rename(path, "${dir.path()}/old")?
         std.sys.Fs.make_dir_all(path)?
         let d = on_disk(dir.path(), [])?
-        d.s.look()
+        look_again(mut d)
         heard(mut d, ["old"])
         waiting_file(mut d, 1, "new")
         done(mut d)
@@ -156,12 +165,38 @@ test "a new question while the file is unread wins over the old comparison, also
         arrive(mut d, "Ubuntu", [talk.Said { id: "old", who: .Me }])
         std.sys.Fs.rename(path, "${dir.path()}/busy")?
         std.sys.Fs.rename("${dir.path()}/old", path)?
-        d.s.look()
+        look_again(mut d)
         assert !d.s.changes.jobs.any(|j| j is .Since { .. })
         let next = on_disk(dir.path(), [])?
-        next.s.look()
+        look_again(mut next)
         heard(mut next, ["old", "new"])
         assert rounds_asked(next) == "since 1 from h1"
         assert next.s.changes.round.from == "new"
+    }
+}
+
+test "a comparison that is read only after the chat has come is taken up all the same, and one from this moment wins over it (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for newer in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let old = on_disk(dir.path(), [])?
+            heard(mut old, [])
+            waiting_file(mut old, 1, "m1")
+            done(mut old)
+            let d = on_disk(dir.path(), [])?
+            d.s.look()
+            d.s.look()
+            assert d.s.jobs.count(|j| j is .Round { .. }) == 1 && d.s.round_unread()
+            heard(mut d, ["m1"])
+            if newer { waiting_file(mut d, 1, "m2") }
+            assert !d.s.changes.jobs.any(|j| j is .Since { .. })
+            if newer { let _ = d.s.work(0) }
+            round_by(mut d)
+            assert d.s.comparison == RoundFile.Clear
+            std.test.assert_eq_str("asked", rounds_asked(d), if newer { "marks 1" } else { "since 1 from h1" })
+            // What was only read is no work for a window that closes, and what is written is.
+            assert !Job.Round { folder: "", text: .None }.is_owed() && Job.Round { folder: "", text: .Some("") }.is_owed() && !Job.Round { folder: "", text: .Some("") }.is_lined()
+        }
     }
 }
