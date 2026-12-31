@@ -1,13 +1,18 @@
 /// A page or a board for somebody who has not got this program, on the clipboard: the button "Copy" above a page of the wiki, and "Copy as picture" below a
-/// large board (docs/design/wiki.md, section 8, #495). The window draws the boards, a worker packs them, and the window puts all of it there at once.
+/// large board (docs/design/wiki.md, section 8, #495). Only the window can draw, and only a worker may wait for the disk (#938), so it goes to and fro:
 ///
-/// From nothing to `sending` with the button, and back with the answer of the worker, whatever that is. Until then the button does nothing more.
+///     Rest ──the button──▶ Photos: a worker reads those on the boards ──▶ Packs: the boards are drawn, a worker packs all of it ──▶ Rest: it is on the clipboard
+///
+/// Each answer comes, whatever it says, and until the last one the button does nothing more.
 /// Tests: sending_tests.blood.
 namespace workspace
 
 /// What the worker needs. `number`: what the clipboard had counted when the button was pressed. `boards`: the points of each one that could be drawn.
 /// `alone`: only the first of them, as a picture.
 pub struct Sending { number: u32, folder: str, dir: str = "", page: str = "", boards: Vec<(str, Vec<editor.Print>)> = [], pictures: Vec<str> = [], alone: bool = false }
+
+/// How far the copy is. `Photos`: these boards, by their paths, wait for the photos on their cards.
+pub enum Copying { Rest, Photos { job: Sending, boards: Vec<(str, editor.Drawing)> }, Packs }
 
 /// What goes on the clipboard. `png` and `bitmap`: the board alone. `plain`: the page as words, or the name of the board.
 pub struct Packed { number: u32, plain: str, html: markdown.Html = markdown.Html {}, alone: bool = false, png: Vec<u8> = [], bitmap: Vec<u8> = [] }
@@ -16,8 +21,8 @@ const OTHER_COPIED: str = "Not copied: something else was copied meanwhile."
 const NOT_DRAWN: str = "Not copied: the diagram could not be drawn."
 priv const PASSWORD: str = "Not copied: a password stands on this page. Give it a name first, then only its name goes out."
 
-fn State.send_page(mut s: State, dir: str, text: str) needs { std.sys.Fs, ui.WindowHost, desktop.Clipboard } {
-    if s.sending { return }
+fn State.send_page(mut s: State, dir: str, text: str) needs { desktop.Clipboard } {
+    if !(s.copying is .Rest) { return }
     if markdown.value_in(text) is .Some(_) { s.note = PASSWORD; return }
     // What the page asked goes out as it was answered.
     let page = markdown.for_others(dir, markdown.with_answers(dir, text, s.album.answers))
@@ -25,30 +30,47 @@ fn State.send_page(mut s: State, dir: str, text: str) needs { std.sys.Fs, ui.Win
     s.send(Sending { number: desktop.times_copied(), folder: s.folder.clone(), dir: dir.clone(), page }, shown)
 }
 
-fn State.send_board(mut s: State, path: str) needs { std.sys.Fs, ui.WindowHost, desktop.Clipboard } {
-    if !s.sending { s.send(Sending { number: desktop.times_copied(), folder: s.folder.clone(), alone: true }, [path.clone()]) }
+fn State.send_board(mut s: State, path: str) needs { desktop.Clipboard } {
+    if s.copying is .Rest { s.send(Sending { number: desktop.times_copied(), folder: s.folder.clone(), alone: true }, [path.clone()]) }
 }
 
-/// Draws the boards among these files at once, on a light ground: a mail is white. One in which a password stands is not drawn. The worker looks for the other
-/// files, and what is no picture there either goes out by its name.
-priv fn State.send(mut s: State, move j: Sending, paths: Vec<str>) needs { std.sys.Fs, ui.WindowHost } {
-    let names: Vec<str> = []
-    let all: Vec<(editor.Drawing, Vec<editor.Loose>)> = []
+/// Takes the boards among these files as they are now. One in which a password stands is not drawn. The worker looks for the other files, and what is no picture
+/// there either goes out by its name.
+priv fn State.send(mut s: State, move j: Sending, paths: Vec<str>) {
+    let boards: Vec<(str, editor.Drawing)> = []
+    let photos: Vec<str> = []
     for path in paths {
         let .Some(d) = s.album.drawing(path) else { j.pictures.push(path.clone()); continue }
         if markdown.value_in(d.board.text) is .Some(_) { continue }
-        let photos: Vec<editor.Loose> = []
-        for (name, file) in d.photos {
-            let p = pictures.do_job(pictures.Job { folder: j.folder.clone(), path: file.clone(), w: editor.WIDE * 2.0, h: editor.TALL * 2.0 })
-            if p.wrong == "" { photos.push(editor.Loose { name: name.clone(), w: p.w.to_f32(), h: p.h.to_f32(), wide: p.shown_w.to_u64(), high: p.shown_h.to_u64(), pixels: p.pixels }) }
-        }
-        names.push(path.clone())
-        all.push((d, photos))
+        for (_, file) in d.photos { if !photos.contains(file) { photos.push(file.clone()) } }
+        boards.push((path.clone(), move d))
+    }
+    s.note = "Copying …"
+    s.jobs.push(.Photos { folder: s.folder.clone(), paths: photos })
+    s.copying = .Photos { job: move j, boards: move boards }
+}
+
+/// For a worker: the photos on the boards, twice as large as on the page. One that cannot be read is missing on the card, as on the screen.
+fn photos_of(folder: str, paths: Vec<str>) -> Vec<pictures.Told> needs { std.sys.Fs } {
+    [pictures.do_job(pictures.Job { folder: folder.clone(), path: path.clone(), w: editor.WIDE * 2.0, h: editor.TALL * 2.0 }) for path in paths]
+}
+
+/// Draws the boards at once, on a light ground: a mail is white.
+fn State.print_boards(mut s: State, photos: Vec<pictures.Told>) needs { ui.WindowHost } {
+    if !(s.copying is .Photos { .. }) { return }
+    let .Photos { job, boards } = move std.mem.replace(mut s.copying, .Rest) else { return }
+    let j = move job
+    let names: Vec<str> = []
+    let all: Vec<(editor.Drawing, Vec<editor.Loose>)> = []
+    for (path, d) in move boards {
+        let on: Vec<editor.Loose> = []
+        for (name, file) in d.photos { for p in photos { if p.path == file && p.wrong == "" { on.push(editor.Loose { name: name.clone(), w: p.w.to_f32(), h: p.h.to_f32(), wide: p.shown_w.to_u64(), high: p.shown_h.to_u64(), pixels: p.pixels.clone() }) } } }
+        names.push(path)
+        all.push((d, on))
     }
     let prints = provide { look.Theme.Of(look.LIGHT.palette()) } { editor.printed(all, j.alone) }
     for ix in 0..names.len() { j.boards.push((names[ix].clone(), prints[ix].clone())) }
-    s.sending = true
-    s.note = "Copying …"
+    s.copying = .Packs
     s.jobs.push(.Send(move j))
 }
 
@@ -72,7 +94,7 @@ fn packed(move j: Sending) -> Packed needs { std.sys.Fs } {
 
 /// Puts it there, unless somebody has copied something else since the button: that stays. The words go first, for they make the clipboard ours.
 fn State.hand_over(mut s: State, window: u64, move all: Packed) needs { ui.WindowHost, desktop.Clipboard, std.sys.Clock } {
-    s.sending = false
+    s.copying = .Rest
     if all.alone && all.png.len() == 0 { s.note = NOT_DRAWN; return }
     if desktop.times_copied() != all.number { s.note = OTHER_COPIED; return }
     s.note = put_words(window, all.plain, if all.alone { "the diagram as a picture" } else { told_of(all.html) })

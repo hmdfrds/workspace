@@ -48,7 +48,7 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood` and 
 | A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
 | An answer that changes nothing on the screen draws nothing (`State.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
 | What needs the words waits for the flag behind them, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
-| Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn, then `State.work` makes the wishes. All in one turn |
+| Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn. Only then `State.work` makes the wishes |
 
 **The flag.** Several areas write files, and all of it goes through one line with one worker. So nobody counts receipts for each area. Behind each batch in which somebody did something goes a flag, and when the flag is back, everything before it is over, whether it worked or not (`app/kept.blood`). A PostgreSQL client knows the end of a pipeline in the same way: it counts the answers to its Syncs, and "counting command completion responses is unreliable" ([protocol flow, "Pipelining"](https://www.postgresql.org/docs/18/protocol-flow.html), read on 31 December 2026). What the program only remembers for itself, as who wrote a page and what was seen, gets no flag: nobody has to wait for it. An area that is moved later only says which of its jobs a person waits for.
 
@@ -118,6 +118,12 @@ sequenceDiagram
 
 Refused, disconnected, paused or closed before the last arrow: the words are back in the field, or above it when something else stands there, and nothing went out. An outbox does the same between a database and a message broker: first the message is saved with the change, then somebody sends it ([Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html), read on 31 December 2026).
 
+**Which chat it is** stands in `chat.json`, beside the texts that this program wrote for the AI. At the start and after a click on "Connect opencode" the worker reads the file and writes these texts, up to six files with a flush for each (`prepare` in `pkg/opencode/setup.blood`). Until it answers, the chat says "Connecting to opencode". Each question has a number, and only the answer to the last one connects (`app/host.blood`): a click can come while a look has asked already, and following one chat twice would begin it anew.
+
+**What is only read** can keep the window waiting too. The PATH of a person can name a drive that is gone, and Windows then waits 21 s (measured on 30 December 2026). So a worker looks for opencode before its screen is started (`app/terminal.blood`), and reads the photos on the boards that are copied (`app/sending.blood`). A pasted file keeps its name when that is free. For that a worker lists the folder `Pictures` with each look (`app/pictures.blood`), for the link has to stand on the page at once. What came there since the last look is never overwritten: the picture then says that it could not be saved.
+
+**The boards in sight** are looked at four times in a second, for an AI may draw in one of them at any moment. The window asks for all of them at once, and asks again a quarter of a second after the answer, never before it (`app/boards.blood`). So a slow disk gets fewer questions, not a line of them. An answer that was read before a hand changed the board is dropped, for the change is still on its way to the file. An answer in which nothing is another one draws nothing.
+
 **Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
 
 - A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
@@ -130,6 +136,20 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 - A new name goes into the vault first, and only then into the notes. When the vault refuses it, no note is changed.
 - What was typed into the form of a secret is there again when the disk refuses it.
 - Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
+
+**A password that is typed between bars** goes into the vault before the page is saved and before the AI gets a word (`app/sealing.blood`). The vault is a file too, and `secret.exe` can hold it for some seconds. So the worker does it:
+
+```mermaid
+stateDiagram-v2
+  nothing --> away: a value stands in a text
+  away --> nothing: the vault has it, and its name stands in the text
+  away --> refused: the vault does not take it. That is said, and the value stays in the text
+  refused --> away: the next look at the files
+```
+
+- While it is away the window draws and takes keys. It saves nothing and sends nothing, not even what was clicked before. So no wish and no message can have the password in it.
+- Whoever types on finds the name in the right place: the text is looked through for the value once more (`Value.again`). Ctrl+Z takes back what was typed since, then the name, and never shows the password.
+- A window that closes puts the password away first, then it gives the last words away. "Close anyway" saves them as they are.
 
 **What was allowed.** Which scripts may run (`app/scripts.blood`) and which projects may push (`app/branches.blood`) are two files that only this person can open. Each is written by the worker, one version after the other.
 
@@ -168,11 +188,13 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |
 | The draft of the chat, a message to the AI before it goes | built |
+| Which chat it is (`chat.json`) and the texts for the AI, also reading them | built |
+| Where opencode is, the photos on a board that is copied, what lies in `Pictures`: only read | built |
 | Settings and themes, also reading them | built |
 | The page Secrets, and a password for the clipboard | built |
 | Which scripts may run, and which projects may push | built |
+| Passwords that are typed between bars | built |
 | Tasks | still written by the window |
-| Passwords that are typed between bars | still written by the window |
-| Reading `chat.json`, boards | still done by the window |
+| Reading the boards in sight | built |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
