@@ -42,7 +42,7 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood` and 
 | Rule | Why |
 |---|---|
 | While words are out, `known` is what was **sent** | Two saves can follow each other without waiting. If the first was refused, the keeper still knows what the file held (`files.Stuck`) |
-| A pause sends nothing while words of this page are out | However slow the disk is, one save for each page waits, with the newest words |
+| A pause sends nothing while words of this page are out, and neither does a look at the files. Only what reads the file does, as a message to the AI (`pkg/files/why.blood`) | However slow the disk is, one save for each page waits, with the newest words |
 | A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
 | An answer that changes nothing on the screen draws nothing (`State.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
 | What needs the words waits for the flag behind them, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
