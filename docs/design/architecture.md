@@ -400,6 +400,17 @@ The same holds for files (#904). One that cannot be read at the first look is no
 
 **A picture that is still right is not made again** (#955). An open page of Changes asks every 20 seconds, and nearly always nothing moved. So each picture has a stamp for everything it was made of: where branches and tags stand, what is checked out, who looks and since when, which old releases are wanted, where a cut clone ends, and the day. The page brings the stamp along, and while it holds git reads no history and only the time of the last fetch comes back (`picture_stamp`, `pkg/git/tree.blood`). Whoever comes back to the page brings none and gets everything anew. An answer that git gave only in part has no stamp.
 
+**A project in which nothing moved is not asked at all** (#979). To find out that a stamp still holds took git three to five starts for each project, and inside a Linux 69 programs. So each look first hears whether something moved: in the files, or where git keeps the branches (`repo.Heard`). Each answer keeps the question that it answered, with what was heard in it; when the next question would be the same to the letter, none is sent (`pkg/changes/unmoved.blood`).
+
+| | |
+|---|---|
+| Inside a Linux | one script for all projects of the look: the files that git finds changed or new, and the small files of git, each with its time and size (`pkg/git/heard.blood`) |
+| On Windows | nobody listens yet, and git is asked as before |
+| Something was left out, by the script or by git | asked again at the next look |
+| What moves outside of a project, such as the settings of git for the whole computer | all is asked once more after ten minutes |
+
+It never says what moved, so a mistake in it can only cost a question, or show something ten minutes late.
+
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one. The same holds for the tasks (#921): a look that reads no file and misses none leaves the cards as they are (`State.take` in [Tasks](../../pkg/tasks/disk.blood)). So whatever else changes what a card shows arranges the cards itself. And what the window does with all lines, tasks or days at a look goes through them once, with a map or a set and never with a search for each of them.
 
 ```mermaid

@@ -1,0 +1,110 @@
+/// Whether something moved in the projects that lie inside a Linux (#979, repo/heard.blood). To ask git all over again starts 69 programs there for a project, and one look at ten of them took
+/// 1.9 s of a core every 20 seconds, day and night. Windows tells nobody when a file of a Linux changes (it refuses to watch `//wsl.localhost`, tried on 2026-12-31). So one script looks at all of
+/// them: git names the files that are not as they were staged, with new ones, and each has a time and a size; and the small files, in which git keeps where the branches stand, have theirs. That
+/// takes 0.26 s for the same ten.
+///
+/// It says only whether to ask, never what: whatever goes wrong here leaves the words empty, and git is asked as before. Tests: heard_tests.blood, with a real Linux.
+namespace git
+
+/// The page waits for the list of projects meanwhile, so the script ends after so many seconds; and a project that hangs keeps the others waiting this long [choice].
+priv const LISTENS: u64 = 15
+priv const EACH: u64 = 5
+
+/// A `stat` that knows parts of a second and an `xargs` that takes any name; without them nobody listens. Then each project: what `stat` cannot find was deleted, and that it says so is news too.
+priv const LISTEN: str = "exec 3>&1 2>/dev/null\ncase $$(printf '/\\0' | xargs -0 -r stat -c %.9Y) in *.?*) ;; *) exit 9 ;; esac\nlimit=\ncommand -v timeout >/dev/null && limit='timeout ${EACH}'\nfiles() {\n  printf '\\0f%s\\n' $$1; at=$$2; shift 2\n  { $$limit \"$$@\" || printf '\\0!' >&3; } | (cd \"$$at\" && exec xargs -0 -r stat -c '%.9Y %s %n' 2>&1)\n}\n"
+
+/// Where the branches stand, what a fetch wrote down, and the settings of the project (gitrepository-layout(5)). Names of objects are no news: what names them moves too.
+priv const STORED: [str; 8] = ["HEAD", "config", "packed-refs", "shallow", "FETCH_HEAD", "info", "refs", "reftable"]
+/// What each worktree has for itself.
+priv const OWN_KEPT: [str; 4] = ["HEAD", "index", "FETCH_HEAD", "config.worktree"]
+
+/// What of these projects was heard. One that lies in Windows, or in a Linux that does not answer, is not named.
+fn listen_to(env: repo.Env, found: Vec<repo.Found>) -> Vec<repo.Heard> needs { std.sys.Clock, std.sys.Process } {
+    let all: Vec<(str, repo.Project)> = []
+    let linuxes: Vec<str> = []
+    for f in found {
+        if f.silent { continue }
+        for p in f.projects {
+            let .Some(at) = wsl.place_of(p.path) else { continue }
+            all.push((at.distro.clone(), p.clone()))
+            if !linuxes.contains(at.distro) { linuxes.push(at.distro.clone()) }
+        }
+    }
+    let heard: Vec<repo.Heard> = []
+    // A script that failed is no doubt about the projects.
+    let own = env.apart()
+    for l in linuxes { for h in listen_in(own, l, [x.1.clone() for x in all if x.0 == l]) { heard.push(h.clone()) } }
+    heard
+}
+
+priv fn listen_in(env: repo.Env, distro: str, projects: Vec<repo.Project>) -> Vec<repo.Heard> needs { std.sys.Clock, std.sys.Process } {
+    let most = env.left(LISTENS * 1_000_000_000)
+    if most == 0 || projects.len() == 0 { return [] }
+    let trip = wsl.command(distro, "sh", ["-s"], .Some(env.all.clone()))
+    std.sys.timeout(mut trip, most)
+    let (raw, wrong) = told_by_sh(trip, projects[0].path, script_for(env, projects))
+    if wrong != "" { return [] }
+    heard_in(projects, std.text.from_utf8_lossy(raw))
+}
+
+/// Nobody looks at the files of a project whose own settings can start a program when files are compared (work.blood, `own_filters`).
+fn script_for(env: repo.Env, projects: Vec<repo.Project>) -> str {
+    let settings: Vec<str> = []
+    let kept: Vec<str> = []
+    let looks = ""
+    for n in 0..projects.len() {
+        let p = projects[n]
+        let (store, dir) = (inner(p.store), inner(p.dir))
+        let (its, more) = (quoted("${store}/config"), quoted("${dir}/config.worktree"))
+        for w in [its.clone(), more.clone()] { if !settings.contains(w) { settings.push(w.clone()) } }
+        for name in STORED { let w = quoted("${store}/${name}"); if !kept.contains(w) { kept.push(w) } }
+        for name in OWN_KEPT { let w = quoted("${dir}/${name}"); if !kept.contains(w) { kept.push(w) } }
+        let words = std.text.join([quoted(w) for w in words_there(env, p.path, ["ls-files", "-z", "-m", "-o", "--exclude-standard"], [])], " ")
+        looks.push("case $$own in *${its}* | *${more}*) ;; *) files ${n} ${quoted(inner(p.path))} ${words} ;; esac\n")
+    }
+    // `grep -l` names the files that have such a part, one on each line, and says nothing of one that is not there.
+    let own = "own=$$(grep -ils -e '\\[[[:space:]]*filter' -e '\\[[[:space:]]*include' -- ${std.text.join(settings, " ")})\n"
+    "${LISTEN}${own}${looks}printf '\\0g\\n'\nfind ${std.text.join(kept, " ")} -type f -exec stat -c '%.9Y %s %n' {} +\nprintf '\\0e'\nexit 0\n"
+}
+
+priv fn inner(path: str) -> str { match wsl.place_of(path) { .Some(p) => p.path.clone(), .None => path.clone() } }
+
+/// What the script wrote, taken apart. A zero byte is in no name.
+fn heard_in(projects: Vec<repo.Project>, said: str) -> Vec<repo.Heard> {
+    let parts = said.split("\0")
+    // Without the end some of it is missing.
+    if parts.len() == 0 || parts[parts.len() - 1] != "e" { return [] }
+    let folders = [Option<str>.None for _ in projects]
+    let kept: Vec<str> = []
+    let last = projects.len()
+    for part in parts {
+        // Git gave up on the files of this one.
+        if part.starts_with("!") { if last < folders.len() { folders[last] = .None }; continue }
+        let head = std.text.find(part, "\n") ?? continue
+        let rest = part[head + 1..part.len].clone()
+        if part.starts_with("f") {
+            last = repo.to_number(part[1..head])
+            if last < folders.len() { folders[last] = .Some(rest) }
+        } else if part.starts_with("g") { last = projects.len(); kept = [l.clone() for l in rest.lines()] }
+    }
+    [heard_of(projects[n], folders[n].clone(), kept) for n in 0..projects.len()]
+}
+
+priv fn heard_of(p: repo.Project, files: Option<str>, kept: Vec<str>) -> repo.Heard {
+    let (store, dir) = (inner(p.store), inner(p.dir))
+    let (branches, staged, whole) = ("", "", false)
+    for line in kept {
+        // "1767170000.123456789 41 /home/ana/shop/.git/HEAD"
+        let words = line.split(" ")
+        if words.len() < 3 { continue }
+        let path = line[words[0].len + words[1].len + 2..line.len].clone()
+        if path == "${dir}/index" { staged = line.clone(); continue }
+        // What is staged in another worktree of the same project is the matter of that one.
+        if path.ends_with("/index") || !path.starts_with("${store}/") && !path.starts_with("${dir}/") { continue }
+        if path == "${store}/HEAD" { whole = true }
+        branches.push("${line}\n")
+    }
+    // Every repository has this file, so without it nothing was heard there.
+    if !whole { return repo.Heard { path: p.path.clone() } }
+    repo.Heard { path: p.path.clone(), store: short_for(branches), folder: if files is .Some(f) { short_for("${staged}\n${f}") } else { "" } }
+}
