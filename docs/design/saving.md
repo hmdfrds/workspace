@@ -120,6 +120,8 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 
 **Which chat it is** stands in `chat.json`, beside the texts that this program wrote for the AI. At the start and after a click on "Connect opencode" the worker reads the file and writes these texts, up to six files with a flush for each (`prepare` in `pkg/opencode/setup.blood`). Until it answers, the chat says "Connecting to opencode". Each question has a number, and only the answer to the last one connects (`app/host.blood`): a click can come while a look has asked already, and following one chat twice would begin it anew.
 
+**What is only read** can keep the window waiting too. The PATH of a person can name a drive that is gone, and Windows then waits 21 s (measured on 30 December 2026). So a worker looks for opencode before its screen is started (`app/terminal.blood`), and reads the photos on the boards that are copied (`app/sending.blood`). A pasted file keeps its name when that is free. For that a worker lists the folder `Pictures` with each look (`app/pictures.blood`), for the link has to stand on the page at once. What came there since the last look is never overwritten: the picture then says that it could not be saved.
+
 **Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
 
 - A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
@@ -171,6 +173,7 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | An old version of a day, a task or the map that goes back | built |
 | The draft of the chat, a message to the AI before it goes | built |
 | Which chat it is (`chat.json`) and the texts for the AI, also reading them | built |
+| Where opencode is, the photos on a board that is copied, what lies in `Pictures`: only read | built |
 | Settings and themes, also reading them | built |
 | The page Secrets, and a password for the clipboard | built |
 | Which scripts may run, and which projects may push | built |
