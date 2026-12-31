@@ -27,13 +27,13 @@ priv fn prepared(page: str, children: str = EMPTY_HISTORY) needs { http.ClientSt
 }
 
 /// Use the same worker as the card. If nothing can be established there is no test report.
-priv fn work_checked(what: talk.Ask) -> Vec<talk.Told> needs { http.Client } {
+priv fn work_checked(what: talk.Ask) -> Vec<talk.Told> needs { http.Client, std.sys.Clock } {
     let answers: Vec<talk.Told> = []
     do_ask(here(), "ses_1", what, |move t: talk.Told| { answers.push(move t) })
     answers
 }
 
-priv fn checked_tests() -> Vec<talk.Told> needs { http.Client } {
+priv fn checked_tests() -> Vec<talk.Told> needs { http.Client, std.sys.Clock } {
     work_checked(.Tests { read: talk.TestRead { round: 4, request: 8 }, from: "msg_0" })
 }
 
@@ -42,7 +42,7 @@ test "a valid empty history answers, a broken message or helper list never does"
         prepared(EMPTY_HISTORY)
         let seen = checked_tests()
         assert seen.len() == 1 && seen[0] is .Tests { all, .. } && all.len() == 0
-        for bad in ["", "{", "{}", "[]", r#"{"data":null,"cursor":{}}"#, r#"{"data":{},"cursor":{}}"#, r#"{"data":[{}],"cursor":{}}"#, r#"{"data":[],"cursor":{"next":23}}"#] {
+        for bad in ["", "{", "{}", "[]", r#"{"data":[]}"#, r#"{"data":[],"cursor":null}"#, r#"{"data":[],"cursor":{"next":""}}"#, r#"{"data":null,"cursor":{}}"#, r#"{"data":{},"cursor":{}}"#, r#"{"data":[{}],"cursor":{}}"#, r#"{"data":[],"cursor":{"next":23}}"#] {
             prepared(bad)
             assert checked_tests().len() == 0
             prepared(EMPTY_HISTORY, bad)
@@ -112,5 +112,153 @@ test "a helper can be on the next page of sessions" {
         command_page("ses_2", history_page(answer_with(200, step("pytest", 210, "1 failed in 0.7s", "\"exit\":1"))))
         let seen = checked_tests()
         assert seen.len() == 1 && seen[0] is .Tests { all, .. } && all.len() == 1 && all[0].bad()
+    }
+}
+
+test "unknown messages do no harm, a damaged step cannot hide a command" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let example = step("pytest", 220, "3 passed")
+        let a = answer_with(210, example)
+        let later = r#"{"type":"future","id":"msg_future","time":{"created":300}}"#
+        prepared(history_page("${later},${a}"))
+        let good = checked_tests()
+        assert good.len() == 1 && good[0] is .Tests { all, .. } && all.len() == 1
+        for row in [
+            r#"{"type":"assistant","id":"bad","time":{"created":100}}"#
+            r#"{"type":"assistant","id":"bad","time":{"created":100},"content":{}}"#
+            answer_with(220, "null")
+            answer_with(220, r#"{"type":"tool","name":"shell","state":{}}"#)
+            answer_with(220, example.replace("\"command\":", "\"unknown\":"))
+            answer_with(220, example.replace("\"ran\":", "\"waiting\":"))
+            answer_with(220, example.replace("\"completed\"", "\"unclear\""))
+            a.replace("\"time\":", "\"notTime\":")
+            a.replace("\"id\":", "\"notID\":")
+        ] {
+            prepared(history_page("${a},${row}"))
+            assert checked_tests().len() == 0
+        }
+        for row in [r#"{"id":"ses_other"}"#, r#"{"time":{"updated":500}}"#] {
+            prepared(history_page(a), history_page(row))
+            assert checked_tests().len() == 0
+        }
+    }
+}
+
+test "cursors belong to their list and a repeated cursor cannot settle it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let at = "a+/=%&b"
+        let page = history_page("", at)
+        prepared(page, page)
+        let answer = history_page(answer_with(200, step("pytest", 210, "1 failed", "\"exit\":1")))
+        command_page("ses_1", answer, at)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session?limit=100&cursor=a%2B%2F%3D%25%26b" }, 200, EMPTY_HISTORY)
+        let seen = checked_tests()
+        assert seen.len() == 1 && seen[0] is .Tests { all, .. } && all.len() == 1 && all[0].bad()
+        let first = history_page("", "first")
+        prepared(first)
+        command_page("ses_1", history_page("", "second"), "first")
+        command_page("ses_1", first, "second")
+        assert checked_tests().len() == 0
+        prepared(EMPTY_HISTORY, first)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session?limit=100&cursor=first" }, 200, first)
+        assert checked_tests().len() == 0
+    }
+}
+
+test "the last page may finish the read or leave it incomplete" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        for end in ["", "beyond"] {
+            prepared(history_page("", "1"))
+            for number in 1..PAGES {
+                let to = if number + 1 == PAGES { end.clone() } else { "${number + 1}" }
+                command_page("ses_1", history_page("", to), "${number}")
+            }
+            if end != "" { command_page("ses_1", EMPTY_HISTORY, end) }
+            assert (checked_tests().len() == 1) == (end == "")
+        }
+    }
+}
+
+test "the limit counts distinct conversations, including the first" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        for count in [HELPERS - 1, HELPERS] {
+            let rows = std.text.join(["{\"id\":\"h${i}\",\"time\":{\"updated\":200}}" for i in 0..count], ",")
+            prepared(EMPTY_HISTORY, history_page(rows))
+            for i in 0..count {
+                descendants_of("h${i}", EMPTY_HISTORY)
+                command_page("h${i}", EMPTY_HISTORY)
+            }
+            assert (checked_tests().len() == 1) == (count == HELPERS - 1)
+        }
+    }
+}
+
+test "an older group of sessions and the requested root message end their own lists only" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        // Neither cursor has a route. The helper was updated exactly on the boundary.
+        let children = history_page(r#"{"id":"h","time":{"updated":100}},{"id":"older","time":{"updated":99}}"#, "older")
+        let start = history_page(r#"{"type":"user","id":"msg_0","time":{"created":100},"text":"run"}"#, "earlier")
+        prepared(start, children)
+        descendants_of("h", EMPTY_HISTORY)
+        command_page("h", history_page(answer_with(205, step("pytest", 210, "1 failed", "\"exit\":1"))))
+        let answers = checked_tests()
+        assert answers.len() == 1 && answers[0] is .Tests { all, .. } && all.len() == 1 && all[0].bad()
+    }
+}
+
+test "a whole answer requires the folder too when a command is relative" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        prepared(history_page(answer_with(900, step("git commit -qm done", 950, ""))))
+        http.ClientStubCtrl.on_get("/api/session/ses_1", 200, "{}")
+        let answers = work_checked(.Commits { turn: 1, number: 7, spans: [talk.Span { helper: "ses_1", from: 100 }] })
+        assert answers.len() == 1 && answers[0] is .Commits { all: .None, .. }
+    }
+}
+
+test "the same missing helper prevents a test report and an only pulled report" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        prepared(history_page(answer_with(200, step("git pull", 240, ""))), history_page(r#"{"id":"ses_2","time":{"updated":400}}"#))
+        descendants_of("ses_2", EMPTY_HISTORY)
+        http.ClientStubCtrl.on_get("/api/session/ses_2/message", 404, r#"{"message":"Session not found"}"#)
+        assert checked_tests().len() == 0
+        assert work_checked(.Pulled { answer: "a", spans: [talk.Span { helper: "ses_1", from: 100 }] }).len() == 0
+    }
+}
+
+test "a repeated helper is read once and an expired read never starts another request" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        prepared(EMPTY_HISTORY, history_page(r#"{"id":"ses_2","time":{"updated":400}},{"id":"ses_2","time":{"updated":400}}"#))
+        descendants_of("ses_2", EMPTY_HISTORY)
+        command_page("ses_2", EMPTY_HISTORY)
+        let before = http.ClientStubCtrl.requests().len()
+        let expired = History { door: here(), until: std.sys.Clock.now() }
+        try { let _ = expired.get("/api/session/ses_1")?; assert false } catch { NoAnswer { .. } => {} }
+        assert http.ClientStubCtrl.requests().len() == before
+        assert checked_tests().len() == 1
+        // Starting time, two lists of helpers, two lists of messages.
+        assert http.ClientStubCtrl.requests().len() == before + 5
+    }
+}
+
+test "the last nonempty message list still has a cursor in opencode" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        for beyond in [EMPTY_HISTORY, history_page(answer_with(220, "")), history_page("", "again"), "{"] {
+            prepared(history_page(answer_with(500, ""), "1"))
+            for i in 1..PAGES {
+                command_page("ses_1", history_page(answer_with(500 - i, ""), "${i + 1}"), "${i}")
+            }
+            let target = "/api/session/ses_1/message?limit=1&cursor=${PAGES}"
+            http.ClientStubCtrl.on(.Get, .Target { target }, 200, beyond)
+            assert (checked_tests().len() == 1) == (beyond == EMPTY_HISTORY)
+        }
+    }
+}
+
+test "a different message cannot set the start of the check" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/session/ses_1/message/msg_0", 200, r#"{"data":{"id":"other","type":"user","text":"run","time":{"created":100}}}"#)
+        descendants_of("ses_1", EMPTY_HISTORY)
+        command_page("ses_1", EMPTY_HISTORY)
+        assert checked_tests().len() == 0
     }
 }

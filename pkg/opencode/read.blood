@@ -146,13 +146,18 @@ priv fn read_child(text: str) -> Option<(talk.Helper, str)> {
 }
 
 /// A session with the time something last happened in it.
-priv fn read_alive(n: std.json.DocNode) -> Option<(str, i64)> { if word(n, "id") == "" { .None } else { .Some((word(n, "id"), number_in(n, "time", "updated") ?? 0)) } }
+priv fn read_alive(n: std.json.DocNode) -> Option<(str, i64)> {
+    let id = word(n, "id")
+    let updated = number_in(n, "time", "updated") ?? return .None
+    if id == "" || id.starts_with(".") || escaped(id) != id { return .None }
+    .Some((id, updated))
+}
 
 priv fn number_in(n: std.json.DocNode, part: str, key: str) -> Option<i64> { match n.get(part) { .Some(v) => match v.get(key) { .Some(x) => x.as_i64(), .None => .None }, .None => .None } }
 
 /// The tests in some messages, every command that ran (`did`), and what can have written a file (wrote.blood). A command in the background ends in a message of its own, which knows it
 /// by the id of its shell; what it was and when it began is in the step. `at`: when the message was made.
-struct Runs { at: i64, all: Vec<repo.Tested> = [], begun: Vec<Begun> = [], ended: Vec<Ended> = [], did: Vec<repo.Run> = [], wrote: Vec<talk.Wrote> = [] }
+struct Runs { id: str = "", at: i64, all: Vec<repo.Tested> = [], begun: Vec<Begun> = [], ended: Vec<Ended> = [], did: Vec<repo.Run> = [], wrote: Vec<talk.Wrote> = [] }
 struct Begun { shell: str, command: str, folder: str, at: i64 }
 struct Ended { shell: str, exit: Option<i64>, printed: str, at: i64, cut: bool = false }
 
@@ -195,42 +200,68 @@ fn Runs.steps(r: Runs) -> Vec<repo.Run> {
 priv fn read_runs(n: std.json.DocNode) -> Option<Runs> { steps_of(n, false) }
 
 /// Other callers look for commands or paths only. They do not need the contents of edits.
-priv fn read_edits(n: std.json.DocNode) -> Option<Runs> { steps_of(n, word(n, "type") == "assistant") }
+priv fn read_edits(n: std.json.DocNode) -> Option<Runs> { steps_of(n, true) }
+
+/// A known tool with no usable order could hide an edit or a failing test.
+/// Check the fields that decide what ran. A completed tool can carry no output.
+priv fn step_known(part: std.json.DocNode, state: std.json.DocNode, name: str, status: str) -> bool {
+    if name == "" { return false }
+    if status != "completed" { return status == "streaming" || status == "running" || status == "error" }
+    if state.get("content") is .Some(items) && !items.is_array() { return false }
+    let writes = WRITERS.any(|w| w == name)
+    if name != "shell" && name != "execute" && name != "patch" && !writes { return true }
+    if number_in(part, "time", "ran") is .None { return false }
+    if name == "shell" { return word_in(state, "input", "command") != "" }
+    if writes { return word_in(state, "input", "path") != "" }
+    true
+}
 
 priv fn steps_of(n: std.json.DocNode, edits: bool) -> Option<Runs> {
-    let r = Runs { at: number_in(n, "time", "created") ?? 0 }
-    if word(n, "type") == "synthetic" && word_in(n, "metadata", "source") == "shell" {
+    let at = number_in(n, "time", "created") ?? return .None
+    let kind = word(n, "type")
+    let r = Runs { at, id: word(n, "id") }
+    if kind == "" || r.id == "" { return .None }
+    if kind == "synthetic" && word_in(n, "metadata", "source") == "shell" {
         r.ended.push(Ended { shell: word_in(n, "metadata", "shellID"), exit: number_in(n, "metadata", "exit"), printed: word(n, "text"), at: r.at, cut: is_cut(n) })
         return .Some(r)
     }
-    if n.get("content") is .Some(content) {
-        let parts = content.elems()
-        while parts.next(content) is .Some(part) {
-            for w in writes_of(part) { r.wrote.push(w.clone()) }
-            if edits && edited(part) is .Some(edit) { r.did.push(edit.clone()) }
-            for run in scripted(part) { if run.tested is .Some(t) { r.all.push(t.clone()) }; r.did.push(run.clone()) }
-            if word(part, "type") != "tool" || word(part, "name") != "shell" { continue }
-            let .Some(state) = part.get("state") else { continue }
-            let (command, folder) = (word_in(state, "input", "command"), word_in(state, "input", "workdir"))
-            // One that somebody refused is kept too, as an error, and never ran. One that was cut off can have made its commit before.
-            let ran = number_in(part, "time", "ran")
-            if ran is .Some(from) {
-                let (did, then) = does_of(command)
-                r.did.push(repo.Run { text: command.clone(), folder: folder.clone(), from, to: if word_in(state, "metadata", "status") == "running" { from + NO_END } else { number_in(part, "time", "completed") ?? from + NO_END }, commits: makes_commits(command), does: did, then })
-            }
-            if word(state, "status") != "completed" { continue }
-            let at = ran ?? number_in(part, "time", "created") ?? 0
-            if word_in(state, "metadata", "status") == "running" { r.begun.push(Begun { shell: word_in(state, "metadata", "shellID"), command, folder, at }); continue }
-            let printed = ""
-            if state.get("content") is .Some(some) { let all = some.elems(); while all.next(some) is .Some(x) { printed.push(word(x, "text")); printed.push("\n") } }
-            if edits && ran is .Some(_) && folder != "" && number_in(part, "time", "completed") is .Some(_) {
-                let last = r.did.len() - 1
-                r.did[last].tip = named_branch(state, command)
-            }
-            if tested(command, number_in(state, "metadata", "exit"), printed, at, folder, is_cut(state)) is .Some(t) {
-                if ran is .Some(_) { let last = r.did.len() - 1; r.did[last].tested = .Some(t.clone()) }
-                r.all.push(t)
-            }
+    // A new kind of message does not add a command. A broken step of a
+    // kind we use makes the work unknown.
+    if kind != "assistant" { return .Some(r) }
+    let .Some(content) = n.get("content") else { return .None }
+    if !content.is_array() { return .None }
+    let parts = content.elems()
+    while parts.next(content) is .Some(part) {
+        let what = word(part, "type")
+        if what == "" { return .None }
+        if what != "tool" { continue }
+        let name = word(part, "name")
+        let .Some(state) = part.get("state") else { return .None }
+        let status = word(state, "status")
+        if !step_known(part, state, name, status) { return .None }
+        for w in writes_of(part) { r.wrote.push(w.clone()) }
+        if edits && edited(part) is .Some(edit) { r.did.push(edit.clone()) }
+        for run in scripted(part) { if run.tested is .Some(t) { r.all.push(t.clone()) }; r.did.push(run.clone()) }
+        if name != "shell" { continue }
+        let (command, folder) = (word_in(state, "input", "command"), word_in(state, "input", "workdir"))
+        // One that somebody refused is kept too, as an error, and never ran. One that was cut off can have made its commit before.
+        let ran = number_in(part, "time", "ran")
+        if ran is .Some(from) {
+            let (did, then) = does_of(command)
+            r.did.push(repo.Run { text: command.clone(), folder: folder.clone(), from, to: if word_in(state, "metadata", "status") == "running" { from + NO_END } else { number_in(part, "time", "completed") ?? from + NO_END }, commits: makes_commits(command), does: did, then })
+        }
+        if status != "completed" { continue }
+        let at = ran ?? number_in(part, "time", "created") ?? 0
+        if word_in(state, "metadata", "status") == "running" { r.begun.push(Begun { shell: word_in(state, "metadata", "shellID"), command, folder, at }); continue }
+        let printed = ""
+        if state.get("content") is .Some(some) { let all = some.elems(); while all.next(some) is .Some(x) { printed.push(word(x, "text")); printed.push("\n") } }
+        if edits && ran is .Some(_) && folder != "" && number_in(part, "time", "completed") is .Some(_) {
+            let last = r.did.len() - 1
+            r.did[last].tip = named_branch(state, command)
+        }
+        if tested(command, number_in(state, "metadata", "exit"), printed, at, folder, is_cut(state)) is .Some(t) {
+            if ran is .Some(_) { let last = r.did.len() - 1; r.did[last].tested = .Some(t.clone()) }
+            r.all.push(t)
         }
     }
     .Some(r)
