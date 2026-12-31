@@ -55,7 +55,7 @@ flowchart LR
   - The first key that writes brings the own page back, and then the same key is handed on. So it stands where the caret was. Keys that only look (PageDown, Ctrl+C) stay with Lead's page.
   - Whoever writes to the AI is not on the page, so it comes at once and the field keeps the keys.
   - [The test](../../app/hands_tests.blood) writes a sentence without a pause in each kind of field and lets the page come in between.
-  - Not solved: an input method (Japanese, Chinese) is off while nothing has the keys, so the first letter of a word arrives as it stands on the key.
+  - An input method (Japanese, Chinese, Korean) is on over Lead's page too, for the field below it. So the first letter that goes home is part of the word ([how](page-blocks.md#a-word-that-is-not-finished), #949).
 - **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
 - **What the person decides there holds** (#918). "Tell me when it is in main", the x on lost work and "Leave it" name the thing and what is to be so ([a decision](../../pkg/changes/decision.blood)), so the
   page below takes the same one, and the visit stays. Before, only the copy knew of it: the row said "You are told", and after Back nobody waited. Writing still opens the page, for there the words have to stand under the caret.

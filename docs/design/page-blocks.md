@@ -75,6 +75,26 @@ An entry can stand in another one, as deep as one likes (#793). 7 to 25 % of the
 
 **Left out:** a list or a quote inside a quote: 44 lines in 4,312 documents.
 
+## A word that is not finished
+
+Whoever writes Japanese, Chinese or Korean types letters and then chooses the word (#1036). Until then it belongs to the caret and not to the page: [the editor keeps it beside the text](../../pkg/editor/word.blood), and what is drawn is the text with the word put in, underlined.
+
+```mermaid
+stateDiagram-v2
+    [*] --> None
+    None --> Word: the input method has letters
+    Word --> Word: more letters, another choice
+    Word --> None: chosen, the page writes what was chosen
+    Word --> None: Escape, nothing was written and a selection is back
+    Word --> None: anything else is done, the page writes it as it stands
+```
+
+- So the file, the history, the search and Ctrl+Z cannot see half a word, and none of them has to know about it. When another program writes on the page meanwhile, the word stays with its line.
+- What is drawn is the same text as after the word is written. So a click lands where it was seen.
+- **One rule:** the input method has a word exactly when the page has it. When the page wrote it because of a click, the input method is told to forget it, or it would come twice.
+- Blood has the input method on only for its own fields of one line. [The hands](../../app/hands.blood) say where the next letter is written in all other places, and the words to choose from stand below it.
+- Blood's own field does it the same way (0.0.28, `pkg/ui/slab/field.blood:342`). **Refused:** the word in the text with a mark around it, as in a browser (CodeMirror 6.43.15, `src/docview.ts:79`). There whoever saves, joins or searches has to leave it out, and one that forgets writes half a word on the disk.
+
 ## The tests that would break it
 
 1. One text with every kind of block goes through every place: each kind is drawn in each place, with the same height at the same width (`pkg/editor/blocks_tests.blood`).
