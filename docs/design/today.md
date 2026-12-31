@@ -84,6 +84,8 @@ The normal quiet checks can show **no answer** before the hour. After two quiet 
 
 A day starts at 06:30 local time. `Today/2026-12-28.md` holds one page. Typing schedules a save after a third of a second. A failed save keeps the draft and shows the error.
 
+Another version of a day, `2026-12-28 (2).md` from here or `2026-12-28-LAPTOP.md` from a program that syncs the folder, is no page. A line at the top names the file as long as it is there (`is_beside`, `pkg/today/boxes.blood`).
+
 Click another day to write there. Selection, Ctrl+A and undo stay within one day. A tick on another day leaves the caret where you were writing. The other days only need drawing while they are in sight.
 
 A line keeps its word while its day and request match. Changing its date or reason to wait keeps the link. Editing the request can break it. The words already sent stay with the answer.
