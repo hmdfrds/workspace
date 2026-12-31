@@ -56,7 +56,20 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the
 
 **An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it.
 
-**The end.** The window closes at once. The program stays until the line is empty (`app/crew.blood`). It gives up only when nothing was finished for 75 seconds: a slow disk that works is not cut off. Then it does what still waited for the words, and only then writes what was seen and the history.
+**The end.** The window stays until the disk has every word (`app/leaving.blood`). On a disk that works nobody sees it: a save takes 3 to 5 ms in the middle.
+
+```mermaid
+stateDiagram-v2
+  open --> leaving: the cross. The last wishes are given, no key and no click counts any more
+  leaving --> gone: every wish is answered
+  leaving --> gone: "Close anyway"
+  gone --> [*]: the workers finish without a window
+```
+
+- After 1.2 seconds it says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
+- It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
+- Words that the disk refused hold nobody up when they stand in the list: the next start saves them. When the disk refused the list too, as a full one does, the window says that they are not saved, stays, and tries again every two seconds.
+- After "Close anyway" the workers go on with what they were given. An old version that still waited to go back does not go back; it stays in the history.
 
 **Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
 
@@ -72,9 +85,8 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the
 | The disk side of an area travels with each job and comes back | Works, but then everything has to ask whether it is at home. The line gives the same order for nothing |
 | One wait for everything, until all is saved | Going to another day would wait, and what is typed meanwhile lands on the old one |
 
-The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. Three things are still to come:
+The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. Two things are still to come:
 
-- **The window stays until the words are saved.** Now it goes at once, and the program writes on without it. VS Code keeps its window, says after 1.2 seconds what it waits for, and has a button to close all the same. That is better: a person sees it, and Windows ends a program without a window sooner.
 - **The end of the Windows session.** Windows is told that all is done before it is, as before this change.
 - **One number for the whole line**, where the wiki and the boards now have one each. It comes with Today.
 
