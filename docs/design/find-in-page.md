@@ -18,7 +18,7 @@ It works on a day, on the page of a task and on a page of the wiki. In the field
 
 - **What one reads.** "bold words" is found in `**bold** words`. A link counts once, although its address says the same as its words.
 - **A line in which nothing is found like that, as it is written.** So an address is found too. When one comes to such a place it is shown as it is written, because nothing would be marked otherwise. The same holds for the lines of a board. The search over all pages has the same rule (`read_as` in `pkg/search/words.blood`).
-- Capital and small letters are the same. "cafe" does not find "café": Blood's `std` has no table that takes accents off, and the search over all pages makes the same difference.
+- Capital and small letters are the same. "cafe" does not find "café" yet, here and in the search over all pages (#973).
 - **On Today, all days.** They stand below each other in one scroll, and a word that one sees in the day of yesterday must not be "0 of 0". Enter goes from one day into the next.
 
 ## How it is built

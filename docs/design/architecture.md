@@ -280,12 +280,19 @@ Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
 **On every pull request**, `app/years.ps1` opens the built program on a made-up workspace with 5,000 pages, 1,100 days, 2,000 tasks and 7,500 lines for the AI, and touches nothing (#921). What it does then for each look at the files, every 20 seconds:
 
-| | Limit | Before #936 | Since #936 | Since #954 |
-|---|---|---|---|---|
-| work of the window, in yardsticks | 26 | **30.8 to 39.6** | 11.3 to 21.8 | 11.3 to 20.3 |
-| read from the disk | 1 MB | **3.4 MB**, the file of the lines | **3.4 MB** | less than 0.1 MB |
+| | Limit | Before #936 | Now |
+|---|---|---|---|
+| work of the window for one look, in million steps of the processor | 190 | **278 to 471** | 81 to 125 |
+| its work in each second between two looks | 12 | 1.1 to 4.3 | 1.1 to 4.3 |
+| read from the disk | 1 MB | **3.4 MB**, the file of the lines | less than 0.1 MB |
 
-Measured 48 times on eight of GitHub's machines with three kinds of processors on 31 December 2026, each program twice on each.
+Measured on 18 of GitHub's machines with five kinds of processors on 31 December 2026. On eight of them the script itself said red for the program before #936, green for the one of today, and red for a window that looks at nothing, 24 times of 24.
+
+- **No yardstick here.** At first the work was held against the one of a letter, above. It fits there, and not here: on a quick kind of processor the yardstick takes half the steps and the look nearly as many as anywhere, for it goes through thousands of names and texts in memory. So a good program was red there, once in 32 builds. Four measures were tried on the same machines. With the plain steps there are 2.2 times between the dearest good one and the cheapest slow one. A yardstick that looks names up in memory had 2.35, which is not worth a second piece of work.
+- **One look is counted, and not 20 seconds.** What the window does all the time, look or not, differs four times from machine to machine. It has a limit of its own.
+- **The first look after the start does not count**, it costs up to twice as much. Of the two behind it the cheaper one counts, for whatever else runs on the machine only adds to it.
+- **A window that does not look at all is red**, or it would be the cheapest.
+- Refused: how much more a look takes when the workspace is twice as large. It needs no limit for a processor, but it does not tell the two programs apart: 1.4 to 1.95 times now, 2.1 to 2.9 before.
 
 - **Times are shown and have no limit.** The disk alone can take seconds on a busy computer (#938).
 - **Not in it:** the history, which looks once a minute, and typing. The history has a test of its own, with a disk that refuses each page that did not change (`pkg/history/pages_tests.blood`).
@@ -385,7 +392,7 @@ A git older than 2.40 is therefore named in Changes and for the AI, with its ver
 
 **What comes late still counts** (#881). The pages look every 20 seconds, and git may take a minute. A question about a folder is therefore out once, and its answer counts whenever it comes, as long as the folder is still there: `State.owed` in [Changes](../../pkg/changes/asking.blood) and on the [Map](../../pkg/map/map.blood). A number for each look is right only where the question itself becomes another one, as for a comparison. Before that, a project whose git needed more than 20 seconds never showed its uncommitted work, and each look asked again beside the last one. The Wiki reads all its files the same way since #887 (`State.ask` in [Wiki](../../pkg/wiki/wiki.blood)): once at a time, and once more when somebody asked or something was written here meanwhile.
 
-**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason. That holds inside a Linux too, where several questions travel together: each has its own minute there (`timeout`, coreutils), and ends its own git when the trip is cut off ([`ask.blood`](../../pkg/git/ask.blood)).
+**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason. That holds inside a Linux too, where several questions travel together: each has its own minute there (`timeout`, coreutils), and ends its own git when the trip is cut off ([`ask.blood`](../../pkg/git/ask.blood)). It holds between projects as well (#966): one clone without the contents of its files silenced the red alarm for 205 projects, and let them all be searched again every 20 seconds. Now it is named beside the alarm. A refusal of git is an answer and holds until something moves; only a silence is asked again, and less and less often while it lasts ([broken.blood](../../pkg/calls/broken.blood)).
 
 **Nothing is no "no"** (#893). Git answers yes, no, or not at all: it was not there, took too long, or was stopped. A silence that was taken for a no stayed for as long as the program ran: a merged branch in the open work, a lost access rule without its mark. So the place where every question to git passes notes a silence in what the question was asked with (`repo.Env`, [env.blood](../../pkg/repo/env.blood)), and no function in between can lose it. Each project and each question has a note of its own (`Env.apart`). [unsure.blood](../../pkg/git/unsure.blood) says for every kind of answer what it is worth then; a new kind does not compile without its line. Changes says it, and asks again when the person comes back (`Facts.ask_again`). [no_answer_tests.blood](../../pkg/git/no_answer_tests.blood) silences each git of each question once. The questions who calls what and those of the map have the same test beside them (#900): `pkg/calls` names the projects in which nobody could look, or says `unsaid`; the map says `lost`, and its questions that are asked only once, where a moved file went and which files a change has, are asked again.
 
