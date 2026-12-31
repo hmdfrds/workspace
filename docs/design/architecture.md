@@ -280,12 +280,19 @@ Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
 **On every pull request**, `app/years.ps1` opens the built program on a made-up workspace with 5,000 pages, 1,100 days, 2,000 tasks and 7,500 lines for the AI, and touches nothing (#921). What it does then for each look at the files, every 20 seconds:
 
-| | Limit | Before #936 | Since #936 | Since #954 |
-|---|---|---|---|---|
-| work of the window, in yardsticks | 26 | **30.8 to 39.6** | 11.3 to 21.8 | 11.3 to 20.3 |
-| read from the disk | 1 MB | **3.4 MB**, the file of the lines | **3.4 MB** | less than 0.1 MB |
+| | Limit | Before #936 | Now |
+|---|---|---|---|
+| work of the window for one look, in million steps of the processor | 190 | **278 to 471** | 81 to 125 |
+| its work in each second between two looks | 12 | 1.1 to 4.3 | 1.1 to 4.3 |
+| read from the disk | 1 MB | **3.4 MB**, the file of the lines | less than 0.1 MB |
 
-Measured 48 times on eight of GitHub's machines with three kinds of processors on 31 December 2026, each program twice on each.
+Measured on 18 of GitHub's machines with five kinds of processors on 31 December 2026. On eight of them the script itself said red for the program before #936, green for the one of today, and red for a window that looks at nothing, 24 times of 24.
+
+- **No yardstick here.** At first the work was held against the one of a letter, above. It fits there, and not here: on a quick kind of processor the yardstick takes half the steps and the look nearly as many as anywhere, for it goes through thousands of names and texts in memory. So a good program was red there, once in 32 builds. Four measures were tried on the same machines. With the plain steps there are 2.2 times between the dearest good one and the cheapest slow one. A yardstick that looks names up in memory had 2.35, which is not worth a second piece of work.
+- **One look is counted, and not 20 seconds.** What the window does all the time, look or not, differs four times from machine to machine. It has a limit of its own.
+- **The first look after the start does not count**, it costs up to twice as much. Of the two behind it the cheaper one counts, for whatever else runs on the machine only adds to it.
+- **A window that does not look at all is red**, or it would be the cheapest.
+- Refused: how much more a look takes when the workspace is twice as large. It needs no limit for a processor, but it does not tell the two programs apart: 1.4 to 1.95 times now, 2.1 to 2.9 before.
 
 - **Times are shown and have no limit.** The disk alone can take seconds on a busy computer (#938).
 - **Not in it:** the history, which looks once a minute, and typing. The history has a test of its own, with a disk that refuses each page that did not change (`pkg/history/pages_tests.blood`).
