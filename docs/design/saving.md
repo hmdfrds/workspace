@@ -1,6 +1,6 @@
 # Saving without waiting
 
-Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built for the wiki and for Today; the last table says what is still to come.
+Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built for the wiki, Today and Tasks; the last table says what is still to come.
 
 ## What was wrong
 
@@ -26,8 +26,8 @@ flowchart LR
   K -- "receipt 7" --> W
 ```
 
-- **The window writes no page of the wiki and no day.** What somebody does stands on the screen at once. It goes away as a wish with a number, together with everything that is needed to do it (`pkg/wiki/given.blood`, `pkg/today/change.blood`).
-- **One keeper for each area does its wishes, one after the other** (`pkg/wiki/keeper.blood`, `pkg/today/keeper.blood`). They live with the worker for files (`Keepers` in `app/behind.blood`), and the window has none: a function that writes says `needs { std.sys.Fs }`, and `State.on` does not.
+- **The window writes no page of the wiki, no day and no task.** What somebody does stands on the screen at once. It goes away as a wish with a number, together with everything that is needed to do it (`pkg/wiki/given.blood`, `pkg/today/change.blood`, `pkg/tasks/given.blood`).
+- **One keeper for each area does its wishes, one after the other** (`pkg/wiki/keeper.blood`, `pkg/today/keeper.blood`, `pkg/tasks/keeper.blood`). They live with the worker for files (`Keepers` in `app/behind.blood`), and the window has none: a function that writes says `needs { std.sys.Fs }`, and `State.on` does not.
 - **A receipt says what became of it.** Is the page still as it was sent, then it is saved. Was more typed, then the rest goes next.
 
 ```mermaid
@@ -39,7 +39,7 @@ stateDiagram-v2
   out --> unsaved: the disk did not take them. A line says so, every look tries again
 ```
 
-Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood` and in `pkg/today/keeper_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
+Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `pkg/today/keeper_tests.blood` and `pkg/tasks/keeper_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
 
 | Rule | Why |
 |---|---|
@@ -89,9 +89,15 @@ stateDiagram-v2
 
 **Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
 
-**A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders for the wiki and 3,000 for the days, and now no page is put beside another in any of them.
+**A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders each for the wiki, the days and the tasks, and now no page is put beside another in any of them.
 
-**A click on a card** changes a task and the box on its day. The box is changed on the page at once, and the card is done when the disk has the day (`pkg/today/linked.blood`).
+**Tasks.** A task is changed by the person, by an AI, by the box on its day and by other programs. So the keeper alone knows what the files hold, and each receipt brings every file that is another one since the last receipt (`pkg/tasks/keeper.blood`, [tasks.md](tasks.md#who-writes-the-files)).
+
+- What an AI asks stands in the same line, behind what the person did. Its answer comes back with a receipt, and its change is one step on the open page, so Ctrl+Z takes it back.
+- A task is given to the AI only after a look behind its words: the file has to hold what the person saw.
+- What the AI shows is a copy that gives no wishes. It hears the news of the files, and no answer that belongs to somebody at the door.
+
+**A click on a card** changes a task and the box on its day. The card shows it at once. The keeper first writes down which boxes wait, then it changes the task, then the day gets the click (`pkg/tasks/linked.blood`, `pkg/today/linked.blood`). If the list cannot be written, the click goes and what was typed since stays.
 
 **A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses waits in `unsaved-Map.json` for the next start; before, it was lost when the program ended.
 
@@ -117,6 +123,12 @@ sequenceDiagram
 ```
 
 Refused, disconnected, paused or closed before the last arrow: the words are back in the field, or above it when something else stands there, and nothing went out. An outbox does the same between a database and a message broker: first the message is saved with the change, then somebody sends it ([Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html), read on 31 December 2026).
+
+**Which chat it is** stands in `chat.json`, beside the texts that this program wrote for the AI. At the start and after a click on "Connect opencode" the worker reads the file and writes these texts, up to six files with a flush for each (`prepare` in `pkg/opencode/setup.blood`). Until it answers, the chat says "Connecting to opencode". Each question has a number, and only the answer to the last one connects (`app/host.blood`): a click can come while a look has asked already, and following one chat twice would begin it anew.
+
+**What is only read** can keep the window waiting too. The PATH of a person can name a drive that is gone, and Windows then waits 21 s (measured on 30 December 2026). So a worker looks for opencode before its screen is started (`app/terminal.blood`), and reads the photos on the boards that are copied (`app/sending.blood`). A pasted file keeps its name when that is free. For that a worker lists the folder `Pictures` with each look (`app/pictures.blood`), for the link has to stand on the page at once. What came there since the last look is never overwritten: the picture then says that it could not be saved.
+
+**The boards in sight** are looked at four times in a second, for an AI may draw in one of them at any moment. The window asks for all of them at once, and asks again a quarter of a second after the answer, never before it (`app/boards.blood`). So a slow disk gets fewer questions, not a line of them. An answer that was read before a hand changed the board is dropped, for the change is still on its way to the file. An answer in which nothing is another one draws nothing.
 
 **Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
 
@@ -168,11 +180,13 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |
 | The draft of the chat, a message to the AI before it goes | built |
+| Which chat it is (`chat.json`) and the texts for the AI, also reading them | built |
+| Where opencode is, the photos on a board that is copied, what lies in `Pictures`: only read | built |
 | Settings and themes, also reading them | built |
 | The page Secrets, and a password for the clipboard | built |
 | Which scripts may run, and which projects may push | built |
-| Tasks | still written by the window |
+| Tasks: typing, clicks, new ones, what an AI changes, also reading them | built |
 | Passwords that are typed between bars | still written by the window |
-| Reading `chat.json`, boards | still done by the window |
+| Reading the boards in sight | built |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.

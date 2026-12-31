@@ -3,7 +3,11 @@
 ///
 /// A board goes from `Coming` to `Board` or `Wrong`, and with every look from one of these to the other.
 ///
-/// The window writes no board (#938). What a hand did is shown at once and goes to the worker of the files, who puts it into the newest text and answers with what became of it. Until
+/// The window reads no board itself (#938). A worker of the files reads all that are in sight at once, and the next question waits for its answer:
+///
+///     at rest ──a quarter of a second, or a board that is new here──▶ asked ──the answer──▶ at rest
+///
+/// It writes none either. What a hand did is shown at once and goes to the worker of the files, who puts it into the newest text and answers with what became of it. Until
 /// then the file is not looked at, for it would show the board as it was:
 ///
 ///     as in the file ──a hand──▶ on its way ──the answer──▶ as in the file, also when the disk refused: that is said
@@ -14,12 +18,38 @@ namespace workspace
 /// Often enough to feel at once, and one file of a few thousand letters each time.
 priv const EVERY_MS: u64 = 250
 
-/// Reads the files of the boards again that are to be seen, each one once (#355). True when something has to be drawn.
-fn State.watch(mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock } {
+/// Where the reading of the boards is. The time counts from the moment in which the window sees that the answer is `Back`, not from the question: a disk that takes longer than `EVERY_MS` would have no rest otherwise.
+@derive(Copy)
+pub enum Looking { Rest { since: u64 }, Asked, Back }
+
+/// The next look is due now. One that is on its way may have read the file before it changed, and the one after it finds that.
+fn State.look_soon(mut s: State) { if !(s.looking is .Asked) { s.looking = .Rest { since: 0 } } }
+
+/// The clock of the computer can be set back.
+priv fn is_due(since: u64, now: u64) -> bool { now >= since + EVERY_MS || now < since }
+
+/// For a worker: the boards that are to be seen, each one once (#355). `to`: the page of the person, or what the AI shows.
+pub struct BoardsLook { to: Receiver, folder: str, paths: Vec<str> }
+
+/// What each of them holds, or why it says nothing.
+pub struct BoardsSeen { all: Vec<(str, std.Result<str, str>)> }
+
+fn BoardsLook.done(j: BoardsLook) -> BoardsSeen needs { std.sys.Fs } {
+    BoardsSeen { all: [(path.clone(), board_in("${j.folder}/${path}")) for path in j.paths] }
+}
+
+priv fn board_in(file: str) -> std.Result<str, str> needs { std.sys.Fs } {
+    try { if files.held(file)? is .Some(text) { .Ok(text.clone()) } else { .Err("cannot be read") } } catch { std.sys.IoError { kind: .NotFound, .. } => .Err("not found"), std.sys.IoError { .. } => .Err("cannot be read") }
+}
+
+/// Asks for the files of the boards that are to be seen, and draws what an answer or a page says. True when something has to be drawn.
+fn State.watch(mut s: State) -> bool needs { std.sys.Clock } {
     let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
-    // The clock of the computer can be set back.
-    let soon = now >= s.watched + EVERY_MS || now < s.watched
-    if soon { s.watched = now }
+    if s.looking is .Back { s.looking = .Rest { since: now } }
+    let look = s.looking is .Rest { since } && is_due(since, now)
+    let draw = is_due(s.redrawn, now)
+    if draw { s.redrawn = now }
+    let paths: Vec<str> = []
     let some = false
     for path in s.album.live.clone() {
         if s.album.shown.get_view(path) is .Some(.Board(b)) && b.fresh.len() > 0 {
@@ -27,21 +57,42 @@ fn State.watch(mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock } {
             if next.grown() { some = true }
             s.album.shown.insert(path.clone(), .Board(move next))
         }
-        if (soon || s.album.shown.lookup(path) is .Some(.Drawing)) && (if markdown.drawn_of(path) is .Some((base, lines)) { s.draw_said(path, base, lines) } else { !s.boards_out.contains(path) && s.read_board(path) }) { some = true }
+        let new = s.album.shown.lookup(path) is .Some(.Drawing)
+        if markdown.drawn_of(path) is .Some((base, lines)) { if (draw || new) && s.draw_said(path, base, lines) { some = true } }
+        else if (look || new) && !s.boards_out.contains(path) { paths.push(path.clone()) }
+    }
+    if paths.len() > 0 && !(s.looking is .Asked) {
+        s.looking = .Asked
+        s.jobs.push(.Boards(BoardsLook { to: s.receiver, folder: s.folder.clone(), paths }))
     }
     some
 }
 
-/// True when the file holds something else than what is shown.
-priv fn State.read_board(mut s: State, path: str) -> bool needs { std.sys.Fs } {
-    let file = "${s.folder}/${path}"
-    let why = ""
-    let text: Option<str> = try { if std.sys.Fs.exists(file)? { files.held(file)? } else { why = "not found"; .None } } catch { std.sys.IoError { .. } => .None }
-    if text is .Some(t) { return s.show_board(path, t) }
-    if why == "" { why = "cannot be read" }
-    if s.album.shown.get_view(path) is .Some(.Wrong { why: old, .. }) && old == why { return false }
-    s.album.shown.insert(path.clone(), .Wrong { why })
-    true
+/// The answer. What a hand changed since it was asked for stays. True when something has to be drawn.
+fn State.boards_seen(mut s: State, seen: BoardsSeen) -> bool {
+    s.looking = .Back
+    let some = false
+    for (path, found) in seen.all {
+        if !s.is_news(path, found) { continue }
+        match found { .Ok(text) => { let _ = s.show_board(path, text) }, .Err(why) => s.album.shown.insert(path.clone(), .Wrong { why: why.clone() }) }
+        some = true
+    }
+    some
+}
+
+/// Nobody has to draw the page again for an answer in which every board is as it is shown: four of them come in a second.
+fn State.boards_same(s: State, seen: BoardsSeen) -> bool { !seen.all.any(|x| s.is_news(x.0, x.1)) }
+
+/// The file holds something else than what is shown.
+priv fn State.is_news(s: State, path: str, found: std.Result<str, str>) -> bool {
+    if s.boards_out.contains(path) { return false }
+    match s.album.shown.get_view(path) {
+        // Its page is gone.
+        .None => false
+        .Some(.Board(b)) => !(found is .Ok(text) && b.text == text)
+        .Some(.Wrong { why: old, .. }) => !(found is .Err(why) && old == why)
+        .Some(_) => true
+    }
 }
 
 /// Shows the board that stands in an answer or on a page, `lines`, together with the one in the file `base` as that is now: what would come and go in one
@@ -156,7 +207,7 @@ fn State.untidy(mut s: State) {
 fn State.board_done(mut s: State, move d: BoardDone) {
     if s.boards_out.find_index(|p| p == d.path) is .Some(ix) { let _ = s.boards_out.remove(ix) ?? "" }
     // Whatever happened, what is shown is again what the file holds.
-    s.watched = 0
+    s.look_soon()
     if d.note != "" { s.note = d.note.clone() }
     if d.tidied is .Some(x) { s.tidied = .Some(x.clone()) }
     s.wiki.done_to_files(d.acts)
