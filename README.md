@@ -54,7 +54,7 @@ back, also of what the AI took away.
 
 | File | What it is |
 |---|---|
-| `Today/2026-12-24.md` | the page of a day; a new one starts at 6:30 |
+| `Today/2026-12-24.md` | the page of a day; a new one starts at midnight |
 | `conversations.json` | requests and answers grouped by OpenCode store and chat, with one sequence of line numbers for the folder |
 | `open-today.json` | the last saved list of open Today lines for the chat, made from `conversations.json` and the menu |
 | `draft.json` | the chat draft, its subject and messages that still need confirmation |
@@ -78,7 +78,7 @@ back, also of what the AI took away.
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
 - **The menu** folds to a strip of icons with the button at its lower end or Ctrl+Shift+B. A number there says how much waits for you. A click on it brings the words back.
-- **Today**: one page for each day, a new one at 6:30 in the morning. The days before stand below it in the same scroll, the newest first. Click into one, or go there with the arrow keys, and write. "Today" in the menu brings you back to the page of today.
+- **Today**: one page for each day, a new one at midnight. The days before stand below it in the same scroll, the newest first. Click into one, or go there with the arrow keys, and write. "Today" in the menu brings you back to the page of today.
 - **Tasks**: a box (`- [ ] `) on any day is a task, and stands in Tasks until you tick it, here or there. Ctrl+L makes one of a line, Ctrl+N writes a new one from everywhere and brings you back. One that needs more words or a picture gets a page: "Make a page" behind the box. Ctrl+Enter on a card, or on its page, gives the task to the AI, with all that stands on its page. What the AI is at stands in the menu and not in Tasks. Type `@friday` behind it, and it stands under "Waiting for you" from that day on; until then it is the last among the cards.
 - **Tables and quotes**: a Markdown table on a page is drawn as a table, and `> ` starts a quote. Put the caret into a table and its lines are there to
   write on. `*slanted*`, `**bold**`, `~~struck~~`. A quote whose first line is `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is a coloured note, as on GitHub.

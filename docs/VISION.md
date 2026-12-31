@@ -58,7 +58,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 ## What never changes without asking Firda
 
 - **The page of the day is read-only for AIs.** It was called "foot note" then. Everything else an AI may do. "ai basically can do everything. i think the idea of my foot notes readonly is good" (#19, #38)
-- **A new day starts at 6:30 in the morning.** Confirmed 2026-12-23 00:24. (#38)
+- **A day goes from midnight to midnight.** "let's just follow like normal day timing" (2026-12-31, #931; it replaces 6:30 in the morning, #38)
 - **The tasks are private to Firda.** "it's just for me" (#39)
 - **The ordinary terms of the trade.** "let's be professional" (2026-12-23; it replaces "never formal"). *Proposed* with it: a risk is always said straight, never as a joke.
 - **No points, levels or streaks.** "no game mechanics like that. just look" (#39)
