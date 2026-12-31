@@ -21,6 +21,8 @@ pub struct State {
     /// When it did the last of it, and when a worker looked at all pages last; both in milliseconds.
     last: i64 = 0
     looked: i64 = 0
+    /// Every page as the last worker found it, so that the next one reads only those that changed. It goes along with the job and comes back.
+    known: Vec<Look> = []
     /// A worker is at it. Only one at a time, for they would write the same.
     busy: bool = false
     /// Why nothing was kept the last time; since when that is so, in milliseconds and as the hour, or 0; and whether it was said (`failed`).
@@ -42,7 +44,7 @@ pub struct State {
 
 pub enum Msg {
     /// `left`: what could not be kept. `hour`: `at` as the clock shows it where the person is.
-    Kept { at: i64, trouble: str, left: Vec<Done>, some: bool = false, hour: str = "" }
+    Kept { at: i64, trouble: str, left: Vec<Done>, some: bool = false, hour: str = "", known: Vec<Look> = [] }
     /// The newest changes, or what was deleted.
     Found { deleted: bool, all: Vec<Change>, today: Option<std.time.Date>, trouble: str }
     /// The versions of a page, and the day it is; and one of them: `text` is what was different (`in_block`), `then` the page after it.
@@ -69,7 +71,7 @@ pub enum Msg {
 
 pub enum Job {
     /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds.
-    Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark> = [] }
+    Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark> = [], known: Vec<Look> = [] }
     Every { folder: str, deleted: bool, now: i64, most: u64 = MOST }
     List { folder: str, path: str, now: i64, most: u64 = MOST }
     Show { folder: str, path: str, version: Version }
@@ -120,7 +122,7 @@ pub fn State.close(mut s: State, now: i64) { if s.done.len() > 0 { s.ask(now) } 
 fn State.ask(mut s: State, now: i64) {
     if s.off { return }
     s.busy = true
-    s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now, marks: s.found.clone() })
+    s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now, marks: s.found.clone(), known: std.mem.replace(mut s.known, []) })
 }
 
 /// Hears whether the last try worked. When none did for some time the person is told, once for each start: else only somebody who opens a history
@@ -137,7 +139,8 @@ fn State.failed(mut s: State, at: i64, hour: str) -> Option<Out> {
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     if s.view is .None && s.every is .Some(e) && (msg is .Choose { .. } || msg is .Step { .. } || msg is .PutBack(_) || msg is .Close || msg is .Only { .. } || msg is .Versions || msg is .Older) { return s.on_every(e.clone(), msg) }
     match move msg {
-        .Kept { at, trouble, left, some, hour } => {
+        .Kept { at, trouble, left, some, hour, known } => {
+            s.known = known
             s.some = s.some || some
             s.busy = false
             // Also when it did not work: the next time is in a minute, not at once.
@@ -194,11 +197,12 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
 /// `local`: seconds as the day and hour where the person is.
 pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i64| -> Option<std.time.DateTime>) -> Msg needs { std.sys.Fs, std.sys.Process } {
     match move job {
-        .Keep { folder, done, since, now, marks } => {
+        .Keep { folder, done, since, now, marks, known } => {
             let some = false
-            let trouble = try { some = keep(git, folder, done, since, now, marks, who)?; "" } catch { NoStore { why } => why }
+            let looks = known
+            let trouble = try { some = keep(git, folder, done, since, now, marks, mut looks, who)?; "" } catch { NoStore { why } => why }
             let hour = match local(now / 1000) { .Some(t) => on_clock(t), .None => "" }
-            .Kept { at: now, trouble: trouble.clone(), some, left: if trouble == "" { [] } else { done }, hour }
+            .Kept { at: now, trouble: trouble.clone(), some, left: if trouble == "" { [] } else { done }, hour, known: looks }
         }
         .Every { folder, deleted: only, now, most } => {
             let trouble = ""
@@ -221,14 +225,15 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
 priv const BEFORE: i64 = 600_000
 
 /// Keeps what is new. Says whether the store holds anything now.
-priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark>, who: |i64| -> Vec<talk.Wrote>) -> bool needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
-    let disk = pages(folder)?
-    // After the pages, so that none of them is newer than this list.
-    let fresh = [m.clone() for m in files.marks_in(folder) if !marks.any(|o| o.path == m.path && o.was == m.was && o.now == m.now)]
+priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Vec<files.Mark>, mut looks: Vec<Look>, who: |i64| -> Vec<talk.Wrote>) -> bool needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     begin(git, folder)?
     unlock(folder, now)
     let tip = newest(git, folder)?
-    let all = plan(held(git, folder, tip)?, done, disk, tip == "", now, marks, fresh)
+    let store = held(git, folder, tip)?
+    let disk = pages(folder, store, done, now, mut looks)?
+    // After the pages, so that none of them is newer than this list.
+    let fresh = [m.clone() for m in files.marks_in(folder) if !marks.any(|o| o.path == m.path && o.was == m.was && o.now == m.now)]
+    let all = plan(store, done, disk, tip == "", now, marks, fresh)
     // Packs the many small files of the store when there are too many of them, once for each start; mostly it finds nothing to do (14 ms, 2026-12-25).
     if since == 0 { let _ = try { asked(git, folder, ["gc", "--auto", "--quiet"])? } catch { NoStore { .. } => [] } }
     if all.len() == 0 { return tip != "" }
@@ -241,25 +246,6 @@ priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks
     }
     fed(git, folder, ["fast-import", "--quiet", "--done"], told(all, tip, now))?
     true
-}
-
-/// All pages on the disk. When one cannot be read nothing is kept this time, or it would look as if it was gone.
-priv fn pages(folder: str) -> Vec<Found> needs { std.sys.Fs } fails { NoStore } {
-    let all: Vec<Found> = []
-    try { for dir in files.PAGES { scan(folder, dir, mut all)? } } catch { std.sys.IoError { path, .. } => fail NoStore { why: "${path} cannot be read" } }
-    all
-}
-
-priv fn scan(folder: str, dir: str, mut all: Vec<Found>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists("${folder}/${dir}")? { return }
-    for e in std.sys.Fs.list("${folder}/${dir}")? {
-        let path = "${dir}/${e.name}"
-        if e.kind is .Dir { scan(folder, path, mut all)?; continue }
-        if !keeps(path) { continue }
-        // The time first: a change between the two is found at the next look.
-        let at = std.sys.Fs.stat("${folder}/${path}")?.modified.ns / 1_000_000
-        all.push(Found { path: path.clone(), bytes: std.sys.Fs.read("${folder}/${path}")?, at })
-    }
 }
 
 /// The entries as `git fast-import` reads them (git-fast-import(1), "Input Format"): one for each change, and a single one for everything that

@@ -3,6 +3,9 @@
 ///
 ///     waits ──room for its project and at its place──▶ worked on, by a task of its own ──▶ over, and the next one has room
 ///
+/// The places are there to spare the processor, and a git that hangs needs none. So a turn that takes longer than `SLOW` gives its place back, and two projects that hang
+/// hold up nobody (#940); Go's scheduler does the same with a thread that is blocked in a call (runtime/proc.go, `retake`). For its project it still counts.
+///
 /// One task keeps the line and starts the others when they are needed. Workers that stood ready for the worst case took 28 MB of a window at rest
 /// (#766, app/quiet.ps1: 163 MB with 24 of them, 135 before).
 ///
@@ -13,17 +16,24 @@ namespace workspace
 /// What a piece of work asks. `project`: its folder, or nothing when it asks several. Those have a place of their own, for each can hang on any project.
 struct Subject { place: str, project: str }
 
+/// Hardly any question takes so long: 300 commits of DSpace took 2.5 s (came.blood) [choice].
+priv const SLOW: u64 = 3_000_000_000
+/// When a whole drive hangs, everything on it does. So many wait for it at once, and no more: four times as many as work [choice].
+priv const STUCK: u64 = 4
+
 priv const SEVERAL: str = "*"
 
 /// `each`: so many run at once for one project, and `most` for one place [choice: 4 as the council took it, #751].
 @derive(Copy)
 struct Limits { each: u64, most: u64 }
 
-/// `running`: one for each piece that is worked on.
-struct Standing { limits: Limits, waiting: Vec<Job> = [], running: Vec<Subject> = [] }
+/// A piece that is worked on, by its number, and since when.
+struct Turn { number: u64, of: Subject, since: u64 }
+
+struct Standing { limits: Limits, waiting: Vec<Job> = [], running: Vec<Turn> = [], last: u64 = 0 }
 
 /// What the one that keeps the line hears.
-pub enum Word { Given(Job), Over(Subject) }
+pub enum Word { Given(Job), Over(u64) }
 
 fn Job.subject(j: Job) -> Subject {
     let path = match j {
@@ -36,28 +46,34 @@ fn Job.subject(j: Job) -> Subject {
     Subject { place: match wsl.place_of(path) { .Some(p) => p.distro.clone(), .None => "" }, project: path }
 }
 
-/// Takes out what may begin now, the oldest first. What has no room is passed by.
-fn Standing.due(mut s: Standing) -> Vec<Job> {
-    let all: Vec<Job> = []
+/// Takes out what may begin `now`, the oldest first, each with its number. What has no room is passed by.
+fn Standing.due(mut s: Standing, now: u64) -> Vec<(u64, Job)> {
+    let all: Vec<(u64, Job)> = []
     let ix = 0u64
     while ix < s.waiting.len() {
         let of = s.waiting[ix].subject()
         let own = 0u64
-        let there = 0u64
+        let (there, stuck) = (0u64, 0u64)
         for r in s.running {
-            if of.project != "" && r.project == of.project { own += 1 }
-            if r.place == of.place { there += 1 }
+            if of.project != "" && r.of.project == of.project { own += 1 }
+            if r.of.place == of.place { if now < r.since + SLOW { there += 1 } else { stuck += 1 } }
         }
-        if own >= s.limits.each || there >= s.limits.most { ix += 1; continue }
-        s.running.push(of)
-        all.push(s.waiting.remove(ix) ?? break)
+        if own >= s.limits.each || there >= s.limits.most || there + stuck >= s.limits.most * STUCK { ix += 1; continue }
+        s.last += 1
+        s.running.push(Turn { number: s.last, of, since: now })
+        all.push((s.last, s.waiting.remove(ix) ?? break))
     }
     all
 }
 
-/// One of these is over.
-fn Standing.over(mut s: Standing, of: Subject) {
-    if s.running.find_index(|r| r.project == of.project && r.place == of.place) is .Some(ix) { let _ = s.running.remove(ix) ?? return }
+fn Standing.over(mut s: Standing, number: u64) { s.running.retain(|r| r.number != number) }
+
+/// When the next one gives its place back, for those that wait. None: only another word can change something.
+fn Standing.wait(s: Standing, now: u64) -> Option<u64> {
+    if s.waiting.len() == 0 { return .None }
+    let next: Option<u64> = .None
+    for r in s.running { let left = r.since + SLOW; if left > now && (next ?? left) >= left { next = .Some(left) } }
+    match next { .Some(at) => .Some(at - now), .None => .None }
 }
 
 /// Keeps the line until it is closed: hears what is asked and what is over, and starts a task for whatever has room now. Nobody else touches `Standing`, so
@@ -65,15 +81,17 @@ fn Standing.over(mut s: Standing, of: Subject) {
 fn keep_turns(words: std.sync.Channel<Word>, limits: Limits, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     let s = Standing { limits }
     // A task cannot be given what somebody owns, so it takes it from here: as many tasks as pieces.
-    let ready = std.sync.Channel.new<Job>(0)
+    let ready = std.sync.Channel.new<(u64, Job)>(0)
     scope {
         let begun: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         loop {
-            let word = try { words.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-            match move word { .Given(job) => s.waiting.push(move job), .Over(of) => s.over(of) }
+            match s.wait(std.sys.Clock.now()) {
+                .None => { let word = try { words.recv()? } catch { std.sync.ChannelClosed { .. } => break }; s.hear(move word) }
+                .Some(time) => { let word = words.recv_timeout(time); if !(word is .Err(.Timeout)) { let .Ok(one) = move word else { break }; s.hear(move one) } }
+            }
             // Every task has to be joined once. When nothing runs any more, none of them is waited for.
             if s.running.len() == 0 { for one in move begun { std.tasks.Task.join_ok(move one) }; begun = [] }
-            for job in move s.due() { let _ = ready.try_send(move job); begun.push_linear(fork { take_turn(ready, words, around, tell) }) }
+            for one in move s.due(std.sys.Clock.now()) { let _ = ready.try_send(move one); begun.push_linear(fork { take_turn(ready, words, around, tell) }) }
         }
         // The window is closed. What is owed and still had no room is done here, whatever hangs; the rest nobody will see.
         for job in move std.mem.replace(mut s.waiting, []) { if job.holds() { around.takes(move job, tell) } }
@@ -82,10 +100,11 @@ fn keep_turns(words: std.sync.Channel<Word>, limits: Limits, around: Around, tel
     std.sync.Channel.release(move ready)
 }
 
+fn Standing.hear(mut s: Standing, move word: Word) { match move word { .Given(job) => s.waiting.push(move job), .Over(number) => s.over(number) } }
+
 /// One turn. To be over is its last word, and in a closed line nobody needs it.
-priv fn take_turn(ready: std.sync.Channel<Job>, words: std.sync.Channel<Word>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
-    let .Ok(job) = move ready.try_recv() else { return }
-    let of = job.subject()
+priv fn take_turn(ready: std.sync.Channel<(u64, Job)>, words: std.sync.Channel<Word>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
+    let .Ok((number, job)) = move ready.try_recv() else { return }
     around.takes(move job, tell)
-    let _ = words.try_send(.Over(move of))
+    let _ = words.try_send(.Over(number))
 }
