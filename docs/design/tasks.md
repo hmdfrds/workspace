@@ -68,7 +68,7 @@ The mark `@blocked(reason)` holds the entire state. `#blocked` is an ordinary ta
 - Leave a space on either side, or end the line there. Parentheses can be nested. Write `\)` for a lone closing parenthesis, `\(` for a lone opening one and `\\` for a backslash. The card writes those signs for you. Keep passwords in Secrets.
 - Code, links and words under the title cannot block the task. A blank or unfinished field, two fields on one line or a field with no task name needs a correction on the page. Go on cannot guess which words to erase.
 - A new reason goes on the page title when the task has a page. Otherwise it goes on its box. **Make a page** leaves the original reason in its box. A task with reasons in more than one place shows each with its source. Go on changes just that source. The first part of a split request keeps the reason of the original box.
-- Each click checks the page, box and task again before writing. A newer title or a box that belongs to another task now needs a fresh click. A refused save leaves the draft in the field. **Undo** on the board restores the previous spelling.
+- Each click checks the page, box and task again before writing. A newer title or a box that belongs to another task now needs a fresh click. A refused save of a task page leaves the draft in the field. A reason on a box is on its day at once and [saved with it](today.md#saving-a-day). **Undo** on the board restores the previous spelling.
 
 ## 4. Dates
 
@@ -133,7 +133,7 @@ If another program replaces the pending list, Workspace stops using the old one 
 
 1. [Tasks](../../pkg/tasks/linked.blood) records the click in `Tasks/pending-boxes.json` before it changes the task. A refused move leaves the day alone. A save still waiting on the disk keeps its boxes waiting too. An unreadable list stops a linked click. You can still type and save.
 2. Tasks checks the saved bytes and, for a move, both locations. It records that answer before releasing any day. A later edit of the body keeps the outstanding work. A second click on the same task waits. If a box is still open because a deletion is unfinished, it does not make a second card.
-3. [The window](../../app/boxes.blood) groups the confirmed clicks by day. [Today](../../pkg/today/linked.blood) checks the row, words and code fences in one copy of that page. Two claims on the same row cancel both. A changed line stops that task's edits on the day. Other tasks can still share one save. Only the saved copy takes the place of the open editor.
+3. [The window](../../app/boxes.blood) groups the confirmed clicks by day. [Today](../../pkg/today/linked.blood) checks the row, words and code fences in one copy of that page. Two claims on the same row cancel both. A changed line stops that task's edits on the day. Other tasks can still share one save. The click stands on the day at once and counts as done when the day is saved.
 4. The window checks again on a refresh, at close and when opening the folder. A busy day stays on the list. A finished day drops out. Already correct rows need no second write. After a restart a newer day may mean you undid the change yourself. Workspace leaves it alone and asks you to check it.
 
 If the disk refuses a [list write](../../pkg/tasks/pending.blood), Tasks reads it back. The exact new text counts as saved. If even the check fails, the next look compares the file with both versions. A different list belongs to someone else and stays untouched.
