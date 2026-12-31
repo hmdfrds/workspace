@@ -68,7 +68,7 @@ try {
     $to = Get-Done $process $thread
 } finally {
     Stop-Program $process
-    Remove-Item -Recurse -Force "$temp/years-$PID"
+    Remove-Trial "$temp/years-$PID"
 }
 $work = ($each | Measure-Object -Minimum).Minimum
 $reads = ($to.Reads - $from.Reads) / $each.Count

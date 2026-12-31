@@ -66,7 +66,7 @@ try {
     if (($kept | ConvertTo-Json -Compress) -ne ($place | ConvertTo-Json -Compress)) { throw "Its window was given another place: $($place | ConvertTo-Json -Compress)" }
 } finally {
     Stop-Program $window
-    Remove-Item -Recurse -Force $folder
+    Remove-Trial $folder
 }
 
 $time = ($to.At - $from.At).TotalSeconds

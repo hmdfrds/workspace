@@ -49,5 +49,5 @@ try {
 } finally {
     Stop-Program $process
     # Only the folder that was made above.
-    if ((Split-Path $folder -Leaf) -eq $name) { Remove-Item -Recurse -Force -LiteralPath $folder }
+    if ((Split-Path $folder -Leaf) -eq $name) { Remove-Trial $folder }
 }

@@ -55,7 +55,7 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
         [pscustomobject]@{ Shown = $shown; Written = $written; Letter = $letter }
     } finally {
         Stop-Program $process
-        Remove-Item -Recurse -Force $folder
+        Remove-Trial $folder
     }
 }
 

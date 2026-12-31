@@ -51,6 +51,6 @@ try {
     }
     '{0} starts on one core, {1} calls, the slowest took {2:n1} s' -f $Starts, $calls, $slowest
 } finally {
-    # Only the folder that was made above. Git makes its files read-only.
-    if ((Split-Path $top -Leaf) -eq $name) { Remove-Item -Recurse -Force -LiteralPath $top }
+    # Only the folder that was made above.
+    if ((Split-Path $top -Leaf) -eq $name) { Remove-Trial $top }
 }
