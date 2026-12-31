@@ -122,6 +122,8 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 
 **What is only read** can keep the window waiting too. The PATH of a person can name a drive that is gone, and Windows then waits 21 s (measured on 30 December 2026). So a worker looks for opencode before its screen is started (`app/terminal.blood`), and reads the photos on the boards that are copied (`app/sending.blood`). A pasted file keeps its name when that is free. For that a worker lists the folder `Pictures` with each look (`app/pictures.blood`), for the link has to stand on the page at once. What came there since the last look is never overwritten: the picture then says that it could not be saved.
 
+**The boards in sight** are looked at four times in a second, for an AI may draw in one of them at any moment. The window asks for all of them at once, and asks again a quarter of a second after the answer, never before it (`app/boards.blood`). So a slow disk gets fewer questions, not a line of them. An answer that was read before a hand changed the board is dropped, for the change is still on its way to the file. An answer in which nothing is another one draws nothing.
+
 **Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
 
 - A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
@@ -163,6 +165,6 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Where opencode is, the photos on a board that is copied, what lies in `Pictures`: only read | built |
 | Settings and themes, also reading them | built |
 | Tasks, passwords | still written by the window |
-| Reading boards | still done by the window |
+| Reading the boards in sight | built |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.

@@ -19,8 +19,9 @@ fn told(mut d: desk.Desk<State, Msg>, move m: boardview.Msg) { d.send(.Large(.Bo
 fn shown(d: desk.Desk<State, Msg>) -> str { match d.s.album.shown.lookup(BOARD) { .Some(.Board(b)) => b.text.clone(), .Some(.Wrong { why, .. }) => why, .Some(_) => "coming", .None => "not here" } }
 /// The next look at the files is due, in what the AI shows too.
 fn later(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
-    d.s.watched = 0
-    for ix in 0..d.s.shown.len() { d.s.shown[ix].in.watched = 0 }
+    d.s.look_soon()
+    d.s.redrawn = 0
+    for ix in 0..d.s.shown.len() { d.s.shown[ix].in.look_soon(); d.s.shown[ix].in.redrawn = 0 }
     finish(mut d)
 }
 
@@ -81,13 +82,13 @@ test "a board stays as the hand left it while the disk is at it, a second hand g
         d.s.collect_jobs() { move j => if j.is_lined() || j is .Flag { .. } { jobs.push(move j) } }
         let both = "${LOGIN}\na.left: 5\na.top: 7"
         // A look in between does not take it back, and the history waits for both.
-        for _ in 0u64..2 { d.s.watched = 0; let _ = d.s.work(0); std.test.assert_eq_str("while it is out", shown(d), both) }
+        for _ in 0u64..2 { d.s.look_soon(); let _ = d.s.work(0); std.test.assert_eq_str("while it is out", shown(d), both) }
         assert std.sys.Fs.read_text(file)? == LOGIN && jobs.len() == 3 && d.s.held.len() == 1
         std.sys.Fs.write(file, std.bytes.of_str("${LOGIN}\nc: New"))?
         for j in move jobs {
             let last = j is .Flag { .. }
             match move j { .EditBoard(b) => d.send(.BoardDone(b.done())), .Flag { nr } => d.send(.Through { nr }), _ => {} }
-            d.s.watched = 0
+            d.s.look_soon()
             let _ = d.s.work(0)
             assert (d.s.held.len() == 0) == last
         }
@@ -95,6 +96,7 @@ test "a board stays as the hand left it while the disk is at it, a second hand g
         std.test.assert_eq_str("on the screen", shown(d), all)
         std.test.assert_eq_str("in the file", std.sys.Fs.read_text(file)?, all)
         assert d.s.note == "" && d.s.boards_out.len() == 0
+        finish(mut d)
         // A disk that refuses: it is said, and the file is what is shown again.
         d.s.write_board(BOARD, [.Set { scene: "", id: "b", key: "left", value: "9" }])
         for j in move std.mem.replace(mut d.s.jobs, []) { if move j is .EditBoard(b) { provide { refused.Disk("/login.board", .Not) } { d.send(.BoardDone(b.done())) } } }
@@ -109,6 +111,52 @@ test "a board stays as the hand left it while the disk is at it, a second hand g
         assert !(d.s.may_go(told, 0) { move j => given.push(move j) })
         for j in move given { match move j { .EditBoard(b) => { let _ = told.try_send(.BoardDone(b.done())) }, .Flag { nr } => { let _ = told.try_send(.Through { nr }) }, _ => assert false } }
         assert (d.s.may_go(told, 0) { move _j => () }) && std.sys.Fs.read_text(file)?.contains("b.left: 8")
+    }
+}
+
+/// What the window asked for, taken away before a worker has it.
+priv fn look_out(mut d: desk.Desk<State, Msg>) -> Vec<BoardsLook> {
+    let out: Vec<BoardsLook> = []
+    for j in move std.mem.replace(mut d.s.jobs, []) { if j is .Boards(x) { out.push(BoardsLook { to: x.to, folder: x.folder.clone(), paths: x.paths.clone() }) } else { d.s.jobs.push(move j) } }
+    out
+}
+
+test "the boards are read by a worker, one question at a time, and an answer from before a hand is dropped (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = with_board(dir.path())?
+        let file = "${dir.path()}/${BOARD}"
+        d.s.look_soon()
+        let _ = d.s.work(0)
+        let asked = look_out(mut d)
+        assert asked.len() == 1 && asked[0].paths == [BOARD.clone()] && !Job.Boards(BoardsLook { to: .Page, folder: "", paths: [] }).holds()
+        // A slow disk is not asked again, however long it takes.
+        for _ in 0u64..3 { d.s.look_soon(); let _ = d.s.work(0); assert look_out(mut d).len() == 0 }
+        // Nothing is another one: nothing has to be drawn.
+        let same = asked[0].done()
+        assert d.s.unseen(.BoardsSeen(same))
+        // Read before the hand came, and answered after it.
+        std.sys.Fs.write(file, std.bytes.of_str("a: Old"))?
+        let (old, asked_again) = (asked[0].done(), asked[0].done())
+        assert !d.s.unseen(.BoardsSeen(old))
+        d.s.write_board(BOARD, [.Set { scene: "", id: "a", key: "left", value: "5" }])
+        d.send(.BoardsSeen(asked_again))
+        std.test.assert_eq_str("as the hand left it", shown(d), "${LOGIN}\na.left: 5")
+        // The next one waits a moment after the answer, and then it comes.
+        finish(mut d)
+        d.s.look_soon()
+        finish(mut d)
+        std.test.assert_eq_str("both", shown(d), "a: Old\na.left: 5")
+        // The page is another one before the answer: it brings no board back.
+        d.s.look_soon()
+        let _ = d.s.work(0)
+        let late = look_out(mut d)
+        assert late.len() == 1
+        d.send(.Go(.Today))
+        finish(mut d)
+        d.send(.BoardsSeen(late[0].done()))
+        assert shown(d) == "not here"
     }
 }
 
