@@ -1,54 +1,37 @@
-/// The file `settings.json`. Fields this program does not know stay in it as they are, and a file that cannot be read is
-/// never written over. Tests: file_tests.blood, saving_tests.blood.
+/// What stands in `settings.json`, and how a change is made in it. Fields this program does not know stay in it as they are. keeper.blood reads and writes the file.
+/// Tests: file_tests.blood, saving_tests.blood.
 namespace settings
 
-priv fn path_in(folder: str) -> str { "${folder}/settings.json" }
-
-/// Takes in the file, which another program may have changed. When it cannot be used, what was known stays, and nothing is
-/// written over it.
-pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
-    s.read_file()
-    s.refresh_themes()
-}
-
-priv fn State.read_file(mut s: State) needs { std.sys.Fs } {
-    let path = path_in(s.folder)
-    let text = try {
-        if std.sys.Fs.exists(path)? { Option.Some(std.sys.Fs.read_text(path)?) } else { Option<str>.None }
-    } catch {
-        std.sys.IoError { path, .. } => { s.cannot_read("settings.json could not be read: ${path}"); return }
-        std.Malformed { .. } => { s.cannot_read("settings.json is not plain text, and is left as it is: ${path}"); return }
-    }
-    let .Some(raw) = text else {
-        if !(s.saved is .NoFile) || s.wrong != "" { s.take("", false) }
-        return
-    }
-    if raw == s.file && s.wrong == "" && !(s.saved is .NoFile) && !(s.saved is .Unknown) { return }
-    s.take(raw, true)
-}
-
-priv fn State.cannot_read(mut s: State, why: str) {
+/// What was known stays.
+fn State.cannot_read(mut s: State, why: str) {
     s.wrong = why.clone()
     s.theme_issue = ""
     s.observe(.Unknown)
 }
 
-priv fn State.take(mut s: State, raw: str, present: bool) {
-    try { s.read(raw, present)? } catch {
-        std.json.Bad { .. } => s.cannot_read("settings.json is not valid JSON, and is left as it is until somebody corrects it: ${path_in(s.folder)}")
-    }
+/// The keeper has looked at it: it is an object, or there is no file.
+fn State.take(mut s: State, raw: str, present: bool) {
+    try {
+        let doc = std.json.Doc.parse(object_of(raw)?)?
+        s.wrong = ""
+        s.file = raw.clone()
+        s.read_theme(raw, present)
+        s.read_type(doc.root())
+        // These are changed without asking what was there before, so what is on its way stands already.
+        s.read_rest(std.json.Doc.parse(object_of(s.with_sent())?)?)
+    } catch { std.json.Bad { .. } => s.cannot_read("settings.json could not be understood") }
 }
 
-priv fn State.read(mut s: State, raw: str, present: bool) fails { std.json.Bad } {
-    // A file being emptied by another editor is not permission to create a fresh one.
-    if present && raw.replace("\u{feff}", "").trim() == "" { fail std.json.Bad { at: 0, field: .None, expected: "an object", found: .Other } }
-    let json = object_of(raw)?
-    let doc = std.json.Doc.parse(json)?
-    s.wrong = ""
-    s.file = raw.clone()
-    s.roots = repo.Roots { folders: words_in(doc, "projects"), left_out: words_in(doc, "left_out") }
+/// The list of projects, also when the file is the same: a change of it that was refused goes from the page.
+fn State.lay_roots(mut s: State) {
+    try {
+        let doc = std.json.Doc.parse(object_of(s.with_sent())?)?
+        s.roots = repo.Roots { folders: words_in(doc, "projects"), left_out: words_in(doc, "left_out") }
+    } catch { std.json.Bad { .. } => {} }
+}
+
+priv fn State.read_rest(mut s: State, doc: std.json.Doc) {
     s.ended_lines = words_in(doc, "ended_lines")
-    s.read_theme(doc, present)
     s.looked = seen_in(doc, "looked")
     s.shown = seen_in(doc, "shown")
     s.since_of = tips_in(doc.root(), "compared_from")
@@ -60,7 +43,6 @@ priv fn State.read(mut s: State, raw: str, present: bool) fails { std.json.Bad }
     s.window = stand_in(doc.root())
     s.host = host_in(if doc.root().get("opencode_in") is .Some(x) { x.as_str() ?? "" } else { "" })
     s.backup_to = if doc.root().get("backup_to") is .Some(x) { files.typed_folder(x.as_str() ?? "") } else { "" }
-    s.read_type(doc.root())
 }
 
 /// None: nothing is written, or something that is no place for a window. Windows counts its screens in 16 bits.
@@ -77,7 +59,7 @@ priv fn stand_in(root: std.json.DocNode) -> Option<Stand> {
 }
 
 /// What stands in the file, when it is an object. An editor may put a mark in front of the text that JSON does not know.
-priv fn object_of(raw: str) -> str fails { std.json.Bad } {
+fn object_of(raw: str) -> str fails { std.json.Bad } {
     let text = if raw.starts_with("\u{feff}") { raw[3..raw.len].clone() } else { raw.clone() }
     if text.trim() == "" { text = "{}" }
     if !std.json.Doc.parse(text)?.root().is_object() { fail std.json.Bad { at: 0, field: .None, expected: "an object", found: .Other } }
@@ -116,55 +98,6 @@ fn tips_of(all: std.Map<str, str>) -> std.Map<str, str> {
     let same = std.Map.new<str, str>()
     for store in all.keys() { same.insert(store.clone(), all.lookup(store) ?? "") }
     same
-}
-
-/// Writes the changes that are waiting. True when there were some, so that something else may be on the screen.
-pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
-    let wants = std.mem.replace(mut s.wants, [])
-    let restore = std.mem.replace(mut s.restore_theme, "")
-    if restore != "" { s.restore(restore) }
-    // No worker owns a theme write. Drain the latest choice once, even for a rapid A, B, A.
-    // Write it before an unrelated change can turn a missing settings file into an object.
-    if s.saving is .Pending && wants.any(|edit| edit is .Theme { name } && name == s.theme) { s.keep_theme() }
-    for edit in wants { if !(edit is .Theme { .. }) { s.keep(edit) } }
-    wants.len() > 0 || restore != ""
-}
-
-/// Workspace writers share one stable lock file. Removing it could give another window a different lock.
-/// A competing editor that ignores this lock can still change the file between comparison and replacement.
-fn State.write_if_current(s: State, next: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if s.wrong != "" { return false }
-    std.sys.Fs.make_dir_all(s.folder)?
-    let lock = std.sys.Fs.open("${s.folder}/.workspace-settings.lock", .ReadWriteCreateNoFollow)?
-    defer std.sys.Fs.close_quiet(move lock)
-    if !(std.sys.Fs.stat_fd(lock)?.kind is .File) { return false }
-    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
-    let path = path_in(s.folder)
-    if std.sys.Fs.exists(path)? {
-        if s.saved is .NoFile || !(std.sys.Fs.stat(path)?.kind is .File) { return false }
-        if std.sys.Fs.read(path)? != std.bytes.of_str(s.file) { return false }
-    } else if !(s.saved is .NoFile) { return false }
-    // A stopped process must never leave half a settings file.
-    files.put(path, next)?
-    true
-}
-
-/// Makes one change in the file as it is now, so that what others wrote in it since stays.
-priv fn State.keep(mut s: State, edit: Edit) needs { std.sys.Fs } {
-    if edit is .Reading { restore, .. } { s.keep_type(edit, restore); return }
-    s.refresh()
-    if s.wrong != "" {
-        // What was seen is written again at the next visit, and where the window stands when it loses the front; a click is not.
-        if !(edit is .Seen { .. } || edit is .Broken { .. } || edit is .Visits(_) || edit is .Window(_)) { s.said = look.Notice { trouble: "Nothing was saved, because settings.json cannot be used" } }
-        return
-    }
-    let next = try { edited(s.file, edit)? } catch { std.json.Bad { .. } => { s.wrong = "The settings could not be written"; return } }
-    let said = try {
-        if s.write_if_current(next)? { look.Notice {} } else { look.Notice { trouble: "Settings changed before this edit could be saved. Try again." } }
-    } catch { std.sys.IoError { path, .. } => look.Notice { trouble: "The settings could not be saved: ${path}" } }
-    s.read_file()
-    // A note that nobody has read yet stays. What is over is that the last change could not be saved.
-    if said.any() || s.said.trouble != "" { s.said = said }
 }
 
 fn edited(raw: str, edit: Edit) -> str fails { std.json.Bad } {
