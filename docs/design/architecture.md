@@ -197,6 +197,27 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
 
+## What is pressed stays
+
+Somebody comes back to the window with a click on a row, and at that moment a new row comes above it. A click counts when the button goes down and up on the same thing, so it was lost: 8 of 8 times (#990).
+
+```mermaid
+stateDiagram-v2
+  free: free, everything is shown as it comes
+  click: a click is under way, nothing from outside is shown
+  drag: the button stays down, everything is shown as it comes
+  free --> click: the button goes down
+  click --> free: the button goes up, or the window loses the front
+  click --> drag: half a second is over
+  drag --> free: the button goes up, or the window loses the front
+```
+
+- One place decides, the loop of the window (`run` in [main.blood](../../app/main.blood), `Hands.clicks` in [hands.blood](../../app/hands.blood)). No list has to know of it, and a new one has it by itself.
+- What waits: the answers of the workers, the look at the files, callers at the door, the screen of a terminal. The window goes on drawing what the person does.
+- Refused: opening the row that was pressed wherever the button goes up. Pressing, moving away and letting go is how a click is taken back.
+- Refused: opening at the press, for the same reason. The tree of the wiki does it, for its rows can be pulled to another place.
+- Not solved: a row that moves just before the press. No program can know what was meant.
+
 ## At rest
 
 Nobody types and nothing comes: then the window sleeps (`app/sleep.blood`, #644).

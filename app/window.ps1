@@ -1,5 +1,5 @@
 # What the scripts that measure the built program share: its window, the place they give it, and the page it opens with, and how much a thread has worked
-# (quiet.ps1, quick.ps1, letters.ps1, one-core.ps1, years.ps1).
+# (quiet.ps1, quick.ps1, letters.ps1, click.ps1, one-core.ps1, years.ps1).
 # The input indicator can be a visible window of this process too (#692).
 # Exactly one visible, unminimised window must have a maximise button.
 Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
@@ -8,6 +8,7 @@ private delegate bool Visit(IntPtr window, IntPtr data);
 [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
 [DllImport("user32.dll")] private static extern int GetWindowLongW(IntPtr window, int index);
+[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint code, IntPtr w, IntPtr l);
 
@@ -58,6 +59,12 @@ function Send-Message([IntPtr]$Window, [int]$Code, [int]$W, [int]$L) {
 function Send-Letter([IntPtr]$Window, [char]$Letter) { Send-Message $Window 0x102 $Letter 1 }   # WM_CHAR
 
 function Send-Key([IntPtr]$Window, [int]$Key) { Send-Message $Window 0x100 $Key 1 }   # WM_KEYDOWN
+
+# Where the messages of the mouse are, for a place as the program counts it: on a screen with larger letters that is another point.
+function Get-Point([IntPtr]$Window, [int]$X, [int]$Y) {
+    $scale = [Workspace.Screen]::GetDpiForWindow($Window) / 96
+    ([int]($Y * $scale) -shl 16) -bor [int]($X * $scale)
+}
 
 # A click into the words of the day, which then has the keys.
 function Enter-Page([IntPtr]$Window) {
