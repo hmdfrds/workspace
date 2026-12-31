@@ -88,6 +88,67 @@ test "a check cannot borrow another window's decision or an earlier reading (#83
     }
 }
 
+/// A server whose chat is at this point, with one message that waits.
+priv fn stands_at(reply: str) needs { http.ClientStubCtrl } {
+    // The first route that fits answers.
+    http.ClientStubCtrl.clear_routes()
+    server("", "")
+    quiet("ses_1")
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=10&order=desc" }, 200, r#"{"data":[]}"#)
+    http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, STEER)
+    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply)
+}
+
+/// The chat goes on between the reads of one look, as in run 52902613181 of 2026-12-31: Stop had ended, the message that waited was let in, and
+/// the look in between said "Unknown". The Stop that was confirmed afterwards could not take its place.
+test "a look that falls between two steps of Stop is taken again, and the confirmed Stop counts (#939)" {
+    let open = HELD.replace(r#""state":"stopped""#, r#""state":"open""#).replace("second", "third").replace(r#""serial":4"#, r#""serial":7"#)
+    let checking = HELD.replace(r#""state":"stopped""#, r#""state":"checking""#)
+    // The first look, or only its second half, meets the change.
+    for (first, reads) in [(HELD.clone(), 3u64), (checking, 1)] {
+        provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+            let door = here()
+            door.folder = "shop"
+            stands_at(first)
+            let s = talk.State { chat: "ses_1", link: .Ready, busy: true, door: .Some(door.clone()) }
+            s.control = talk.Control { instance: "run", serial: 3, ticket: "first" }
+            let .Some(.Control { request, .. }) = s.press(.Stop) else { assert false; return }
+            let event = std.json.Doc.parse(r#"{"type":"session.execution.interrupted","data":{"sessionID":"ses_1","reason":"user"}}"#)?
+            let pieces = Pieces {}
+            scope {
+                let goes_on = fork {
+                    while http.ClientStubCtrl.request_count() < reads { std.time.sleep(std.time.millis(1)) }
+                    stands_at(open)
+                }
+                let heard_it = try { heard(door, "ses_1", 0, event, mut pieces, |move t: talk.Told| { s.hear(move t) })?; true } catch { NoAnswer { .. } => false }
+                std.tasks.Task.join_ok(move goes_on)
+                assert heard_it
+            }
+            assert s.pending is .Some(_) && s.control.state == talk.Run.Open && s.control.serial == 7
+            s.hear(.Controlled { request, control: talk.Control { instance: "run", serial: 6, ticket: "third" } })
+            std.test.assert_msg(s.can_send(), "${reads}: ${s.control.why}")
+        }
+    }
+}
+
+test "a chat that never comes to rest still ends in Check (#939)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let door = here()
+        door.folder = "shop"
+        // The number of the answer never grows, so the second read never fits the first.
+        stands_at(HELD)
+        assert seen_control(door, "ses_1")?.state == talk.Run.Unknown
+        assert http.ClientStubCtrl.request_count() > 6
+        // An inbox that cannot be read is no change of the chat, and nobody waits for it.
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 500, "")
+        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD)
+        assert seen_control(door, "ses_1")?.state == talk.Run.Unknown
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
 test "a partial account of a stop is never permission for the next message (#125)" {
     let good = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"second","state":"open","usage":null,"stopped":{"messages":["m1"],"helpers":["h"]}}}"#
     let held = proof(good, "ses_1", "first")?
