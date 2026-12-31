@@ -1,21 +1,23 @@
-/// The lines live in `conversations.json`. The chat can read their open list from `open-today.json`. Only the program writes
-/// these files (app/assistant.blood). A file that cannot be read is left alone.
+/// The lines live in `conversations.json`. The chat can read their open list from `open-today.json`. Only the program writes these files (app/assistant.blood).
 ///
-///     as on the disk ──something changed──▶ changed ──`work`──▶ as on the disk
-///                                              ▲          └──could not be saved──▶ unsaved ──`keep`, every 20 seconds and at the end──┐
-///                                              └──────────────────────────────────────────────────────────────────────────────────────┘
-///     A disk can take the file and say no all the same (#860). So before it is written again: what stands there and is what was `tried` last, is ours (#863).
-///     any ──cannot be read──▶ `wrong` ──the same text again, repaired, or taken away──▶ as on the disk, or changed
+/// Here is what the window does for them. It never waits for a disk: it gives all lines away with a number, or asks what the disk has, and hears later what became of it (keeper.blood, #938).
 ///
+///     not known ──the first look──▶ as given ──something changed──▶ changed ──`work`, when nothing is out──▶ out ──the receipt──▶ as given
+///                                              ▲                                                              └──refused──▶ unsaved ──`keep`, every 20 seconds and at the end──┐
+///                                              └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+///     as given ──somebody else wrote the file──▶ their lines are taken in. What happened here meanwhile counts more: then theirs go beside the file
+///     any ──the file cannot be used──▶ `wrong`: nothing is given and no line goes to the AI, until it can be
+///
+/// Before the first look nobody knows which lines there are, so nothing is written and no number is given.
 /// Tests: kept_tests.blood.
 namespace sent
 
 @derive(std.Json)
-priv struct Kept { next: u64 = 1, here: Conversation, parked: Vec<Conversation> = [], torn: Vec<str> = [] }
+pub struct Kept { next: u64 = 1, here: Conversation, parked: Vec<Conversation> = [], torn: Vec<str> = [] }
 
 /// The folder owns every number once. A message ID is unique only within
 /// a conversation. Never give ownership of an ambiguous file to a live chat.
-priv fn Kept.distinct(k: Kept) -> bool {
+fn Kept.distinct(k: Kept) -> bool {
     let sources: Vec<talk.Source> = [k.here.source.clone()]
     let numbers = std.Map.new<u64, bool>()
     if !k.here.unique(mut numbers) { return false }
@@ -52,35 +54,104 @@ priv fn Conversation.after(c: Conversation) -> u64 {
     n
 }
 
-priv fn State.path(s: State) -> str { "${s.folder}/conversations.json" }
+/// What was given away, and what the last receipt said.
+pub struct Saving {
+    keeps: Vec<Keep> = []
+    given: u64 = 0
+    heard: u64 = 0
+    /// The last one with lines in it, and the last receipt whose lines were taken in.
+    wrote: u64 = 0
+    base: u64 = 0
+    /// The file was read once, or there is none.
+    known: bool = false
+    /// The file has something.
+    there: bool = false
+    trouble: str = ""
+}
 
-/// Reads the file at the start, and again when another program wrote it. What is not written yet counts more. `now`: milliseconds.
-/// With 7,500 lines it has 4 MB, and the window waits for it at every look. So it is read only when its time or size is another one (#921).
-pub fn State.refresh(mut s: State, now: i64) needs { std.sys.Fs } {
-    if (s.changed || s.unsaved) && s.wrong == "" { return }
-    // The list can be missing or out of date even when the saved lines are the same.
-    s.check_list = true
-    let stamp: Option<files.Stamp> = .None
-    let text = try {
-        if std.sys.Fs.exists(s.path())? {
-            // The time first: a change between the two is found at the next look.
-            let stat = std.sys.Fs.stat(s.path())?
-            let there = files.Stamp { name: s.path(), at: stat.modified.ns, long: stat.len }
-            if s.stamp == .Some(there.clone()) { return }
-            if there.settled(now) { stamp = .Some(move there) }
-            files.held(s.path())?
-        } else { Option.Some("") }
-    } catch { std.sys.IoError { path, .. } => { s.unusable("could not be read: ${path}"); return } }
-    let .Some(raw) = text else { s.unusable("is not plain text"); return }
-    if raw == s.file { s.usable(); s.stamp = stamp; return }
-    // Taken away because it could not be used: what is known here is written anew.
-    if raw.trim() == "" && s.wrong != "" && (s.here.has_work() || s.parked.len() != 0) { s.usable(); s.file = raw; s.changed = true; return }
-    let kept = if raw.trim() == "" { Kept { here: Conversation {} } } else { try { std.json.decode<Kept>(raw)? } catch { std.json.Bad { .. } => { s.unusable("is damaged"); return } } }
-    if !kept.distinct() { s.unusable("has inconsistent conversations, message IDs or numbers"); return }
-    s.usable()
-    s.stamp = stamp
+/// The keeper has something that it did not answer yet.
+priv fn State.is_out(s: State) -> bool { s.saving.heard < s.saving.given }
+
+/// The file has everything that is known here.
+fn State.is_saved(s: State) -> bool { s.saving.known && !s.changed && !s.unsaved && s.wrong == "" && s.saving.heard >= s.saving.wrote }
+
+/// Lines are given only over a file that can be used and that is known.
+priv fn State.can_write(s: State) -> bool { s.changed && s.saving.known && s.wrong == "" }
+
+/// Gives the lines away when they changed, or the list alone. Between every two pictures. However slow the disk is, one of them waits for it, the newest.
+pub fn State.work(mut s: State) { if (s.can_write() || s.check_list) && !s.is_out() { s.give_away() } }
+
+/// Asks what the disk has. What is on its way already does that itself, and what the disk refused is tried again.
+pub fn State.refresh(mut s: State) {
+    if s.is_out() { return }
+    if s.unsaved { s.changed = true }
+    s.give_away()
+}
+
+/// At once, also behind another one: something is asked for that needs the file as it is here, or the program ends.
+pub fn State.keep(mut s: State) {
+    if s.is_out() { if s.can_write() { s.give_away() }; return }
+    if s.unsaved { s.changed = true }
+    // What the disk refused can also be the list alone, and then no line is changed.
+    if s.can_write() || !s.saving.known || s.saving.trouble != "" { s.give_away() }
+}
+
+/// Why no line can go to the AI, as a sentence. "" when the file can be used.
+fn State.no_use(s: State) -> str { if s.wrong == "" { "" } else { "conversations.json ${s.wrong}." } }
+
+/// Asks once more what the disk has, behind everything that was given. Whoever does so waits for the flag behind it (app/kept.blood).
+pub fn State.ask_disk(mut s: State) { s.give_away() }
+
+priv fn State.give_away(mut s: State) {
+    s.saving.given += 1
+    let now = if s.can_write() { s.changed = false; s.saving.wrote = s.saving.given; Option<Kept>.Some(s.whole()) } else { Option<Kept>.None }
+    s.check_list = false
+    s.saving.keeps.push(Keep { folder: s.folder.clone(), nr: s.saving.given, base: s.saving.base, now, open: s.open_today() })
+}
+
+/// After a restart ask for the original tool result again. No source code in the lines file.
+priv fn State.whole(s: State) -> Kept {
+    let here = s.here.clone()
+    for e in s.edits.possible { if s.at(e.number) is .Some(ix) { here.lines[ix].looked = "" } }
+    Kept { next: s.next, here, parked: s.parked.clone(), torn: s.torn.clone() }
+}
+
+/// Something lies here for the worker of the files.
+pub fn State.has_keeps(s: State) -> bool { s.saving.keeps.len() > 0 }
+pub fn State.take_keeps(mut s: State) -> Vec<Keep> { std.mem.replace(mut s.saving.keeps, []) }
+
+/// Nothing on the screen becomes another one with it.
+pub fn State.is_unseen(s: State, r: Receipt) -> bool { r.found is .None && !r.gone && r.note == "" && r.trouble == s.saving.trouble && r.wrong == s.wrong }
+
+/// What became of what was given away. True when the lines of somebody else were taken in.
+fn State.take_receipt(mut s: State, move r: Receipt) -> bool {
+    let before = std.mem.replace(mut s.wrong, r.wrong.clone())
+    let first = !s.saving.known && r.wrong == ""
+    s.saving.heard = r.nr
+    s.saving.there = r.there
+    if first { s.saving.known = true }
+    // Only the last one says how the file and the lines here stand to each other.
+    if r.nr == s.saving.wrote { s.unsaved = r.refused }
+    s.say(r)
+    if r.gone && (s.here.has_work() || s.parked.len() != 0) { s.changed = true }
+    let .Some(kept) = r.found else { return false }
+    let newer = s.changed || s.unsaved || s.saving.wrote > r.nr
+    if newer && !first && before == "" { return false }
+    s.saving.base = r.nr
+    s.take_lines(kept)
+    true
+}
+
+/// The same words are said once. What was said is taken back when it is over.
+priv fn State.say(mut s: State, r: Receipt) {
+    let before = std.mem.replace(mut s.saving.trouble, r.trouble.clone())
+    if r.trouble == "" { if before != "" && s.said.trouble == before { s.said = look.Notice {} } }
+    else if r.trouble != before || r.wrong == "" { s.said = look.Notice { trouble: r.trouble.clone() } }
+    if r.note != "" { s.said.note = r.note.clone() }
+}
+
+priv fn State.take_lines(mut s: State, kept: Kept) {
     let connected = s.here.source.clone()
-    s.file = raw
     s.retire()
     s.changed = false
     s.unsaved = false
@@ -94,39 +165,16 @@ pub fn State.refresh(mut s: State, now: i64) needs { std.sys.Fs } {
     s.show_rows()
 }
 
-priv fn State.unusable(mut s: State, why: str) {
-    // The good file can come back with its old time.
-    s.stamp = .None
-    if s.wrong == why { return }
-    s.wrong = why.clone()
-    s.said = look.Notice { trouble: "${s.path()} ${why}. It is left as it is, and until it is repaired or taken away no line of the page goes to the AI" }
-}
-
-priv fn State.usable(mut s: State) {
-    if s.wrong == "" { return }
-    s.wrong = ""
-    s.said = look.Notice {}
-}
-
 /// A one-line answer to a question, made only from saved lines. Never read back into State.
 /// The count goes last so a cut after the last row is still incomplete.
 @derive(std.Json)
-priv struct OpenLine { number: u64, day: str, words: str, say: str }
+struct OpenLine { number: u64, day: str, words: str, say: str }
 
 @derive(std.Json)
-priv struct OpenToday { open_today: Vec<OpenLine>, open_today_count: u64 }
+struct OpenToday { open_today: Vec<OpenLine>, open_today_count: u64 }
 
-priv const LIST_BYTES: u64 = 48 * 1024
-priv const UNAVAILABLE: str = "{\"open_today_unavailable\":true}\n"
-
-/// The new name may have belonged to somebody else. Even a file with extra fields is kept.
-priv fn our_list(text: str) -> bool {
-    if text == UNAVAILABLE { return true }
-    if text.len > LIST_BYTES + 1 || !text.starts_with("{\"open_today\":[") { return false }
-    let list = try { std.json.decode<OpenToday>(text)? } catch { std.json.Bad { .. } => return false }
-    list.open_today_count == list.open_today.len() && text == "${std.json.encode(list)}\n"
-}
-
+const LIST_BYTES: u64 = 48 * 1024
+/// "" when it is too long for one read.
 priv fn State.open_today(s: State) -> str {
     let rows: Vec<OpenLine> = []
     let size = 0u64
@@ -134,94 +182,17 @@ priv fn State.open_today(s: State) -> str {
         if l.day.starts_with("Tasks/") || !s.in_menu(l) { continue }
         let say = s.say_for(l)
         size += l.day.len + l.words.len + say.len
-        if size > LIST_BYTES { return UNAVAILABLE.clone() }
+        if size > LIST_BYTES { return "" }
         rows.push(OpenLine { number: l.number, day: l.day.clone(), words: l.words.clone(), say })
     }
     for r in s.other_lines() {
         if r.stand != Stand.Menu || r.day.starts_with("Tasks/") || r.pending != "" { continue }
         size += r.day.len + r.words.len + r.say.len
-        if size > LIST_BYTES { return UNAVAILABLE.clone() }
+        if size > LIST_BYTES { return "" }
         rows.push(OpenLine { number: r.number, day: r.day.clone(), words: r.words.clone(), say: r.say.clone() })
     }
     // OpenCode keeps at most 50 KiB in one read. Count the whole object, including escaped text.
     let count = rows.len()
     let text = std.json.encode(OpenToday { open_today: rows, open_today_count: count })
-    if text.len > LIST_BYTES { UNAVAILABLE.clone() } else { "${text}\n" }
-}
-
-priv fn State.publish(mut s: State, saved: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if s.folder == "" { return false }
-    let path = "${s.folder}/open-today.json"
-    let ready = s.wrong == "" && !s.unsaved && s.file.trim() != ""
-    let text = if ready { s.open_today() } else { UNAVAILABLE.clone() }
-    let known = ""
-    if std.sys.Fs.exists(path)? {
-        if files.held(path)? is .Some(raw) {
-            if raw == text { return false }
-            if our_list(raw) { known = raw.clone() }
-        }
-    }
-    if !ready && known == "" { return false }
-    // Check before retrying. Another window can have saved newer lines in the meantime.
-    if !saved && ready {
-        let .Some(latest) = files.held(s.path())? else { return false }
-        if latest != s.file { return false }
-    }
-    // If that name already belonged to somebody else, keep their file beside the new one.
-    let aside = files.save(path, known, text)?
-    if aside != "" { s.said.note = files.aside_note(aside) }
-    true
-}
-
-/// The person chose to retry. Refuse if the page has been moved or edited
-/// since the last read. This path neither rewrites the file nor allocates an ID.
-fn State.still_saved(s: State) -> bool needs { std.sys.Fs } {
-    if s.unsaved || s.wrong != "" || s.file == "" { return false }
-    let latest = try { files.held(s.path())? } catch { std.sys.IoError { .. } => return false }
-    latest is .Some(raw) && raw == s.file
-}
-
-/// Save the lines first. If writing the list alone fails, retry it separately.
-pub fn State.work(mut s: State) -> bool needs { std.sys.Fs } {
-    let save = s.changed && s.wrong == ""
-    if !save && !s.check_list { return false }
-    s.check_list = false
-    if save { s.save_lines() }
-    let retry = s.list_unsaved
-    s.list_unsaved = false
-    let wrote = try { s.publish(save)? } catch {
-        std.sys.IoError { path, .. } => {
-            s.list_unsaved = true
-            if !s.unsaved && s.wrong == "" { s.said.trouble = "The list of open lines for the chat could not be saved: ${path}" }
-            false
-        }
-    }
-    if retry && !s.list_unsaved && !s.unsaved && s.wrong == "" { s.said.trouble = "" }
-    save || (s.wrong == "" && (wrote || retry != s.list_unsaved))
-}
-
-priv fn State.save_lines(mut s: State) needs { std.sys.Fs } {
-    // After a restart ask for the original tool result again. No source code in the lines file.
-    let here = s.here.clone()
-    for e in s.edits.possible { if s.at(e.number) is .Some(ix) { here.lines[ix].looked = "" } }
-    let text = "${std.json.encode(Kept { next: s.next, here, parked: s.parked.clone(), torn: s.torn.clone() })}\n"
-    s.changed = false
-    s.stamp = .None
-    let said = try {
-        std.sys.Fs.make_dir_all(s.folder)?
-        // Not only at the end: the next try can fail for good, and then the file still holds the one before.
-        if s.tried != "" && std.sys.Fs.exists(s.path())? && files.held(s.path())? == .Some(s.tried.clone()) { s.file = s.tried.clone() }
-        s.tried = text.clone()
-        look.Notice { note: files.aside_note(files.save(s.path(), s.file, text)?) }
-    } catch { std.sys.IoError { path, .. } => look.Notice { trouble: "What became of your lines could not be saved: ${path}" } }
-    s.unsaved = said.trouble != ""
-    if !s.unsaved { s.file = text }
-    if said.any() || s.said.trouble != "" { s.said = said }
-}
-
-/// Retry on the next look or on exit, never between every two pictures.
-pub fn State.keep(mut s: State) needs { std.sys.Fs } {
-    if s.unsaved { s.changed = true }
-    if s.list_unsaved { s.check_list = true }
-    let _ = s.work()
+    if text.len > LIST_BYTES { "" } else { "${text}\n" }
 }
