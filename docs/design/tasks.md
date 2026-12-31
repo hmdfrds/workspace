@@ -34,7 +34,7 @@ A page warns about its own file or the whole folder. A [save error](https://gith
 
 `pkg/tasks/card.blood` puts each open task in one place.
 
-- A task with the AI appears in **Waiting for you**. “Not sent” means it could not leave Workspace. “Delivery unconfirmed” means the chat may have received it. Check the chat before giving a new order.
+- A task with the AI appears in **Waiting for you**. An open card that says “not sent” could not leave Workspace. “Delivery unconfirmed” means the chat may have received it. Check the chat before giving a new order.
 - Remove the row with ×, or read its ordinary answer, and the open card returns. **Reply** continues the same request.
 - A tick or a change that Git finds in the main line puts the task under **Done**. Git leaves the box itself untouched. You judge whether the work meets the request.
 - A date brings the task to the menu until you finish it, give it away, move the date or remove it with ×. The earliest reminder comes first.
@@ -143,7 +143,7 @@ The box changes on screen at once. [Today](../../pkg/today/boxes.blood) compares
 3. A draft still waiting on either file holds the change. Only the named day counts. A copy saved beside it cannot tick a task. A line above the box can move it. The same words must still belong to the same single page.
 4. An agreeing task needs no write. Otherwise Tasks checks its contents, file identity and last write time before changing the tick. A replacement, a new part or different words can stop the change. A busy file gets another try.
 
-If another program replaces the pending list, Workspace stops using the old one and asks you to reopen the folder. An editor outside Workspace can still change a link after the worker reads it, or write between the last check and the save. A change that leaves the same identity, time and text looks the same. [Tests on disk](../../app/saved_day_tests.blood) cover the order of saves and restarts. [Task tests](../../pkg/tasks/from_box_tests.blood) cover a late reply and a second part.
+If another program replaces the pending list, Workspace stops using the old one and asks you to open it again. An editor outside Workspace can still change a link after the worker reads it, or write between the last check and the save. A change that leaves the same identity, time and text looks the same. [Tests on disk](../../app/saved_day_tests.blood) cover the order of saves and restarts. [Task tests](../../pkg/tasks/from_box_tests.blood) cover a late reply and a second part.
 
 ### When one click changes several files
 
@@ -193,7 +193,7 @@ The window takes one request at a time. It writes a complete new file under a fr
 
 [Text edits](../../pkg/tasks/text.blood) keep the whole header. The window owns `done:` and sets `from:` when it makes a linked task. Other header fields belong to the person. Dates, tags and reasons are words on the page. No task command writes to Today.
 
-[The version](../../pkg/tasks/version.blood) covers the saved words, your draft and the deleted copy. If you typed more, the request stops before saving anything. A state change can save a known draft first, with your name in the history. A text edit waits for a saved page. Tasks checks the result on disk before saying `Done`.
+[The version](../../pkg/tasks/version.blood) covers the saved words, the deleted copy and any words that the disk refused. What you typed is saved before each request, with your name in the history (`State.ask`, `pkg/tasks/given.blood`). If the AI had not seen those words, the request stops and changes nothing. It also stops while the disk refuses them. Tasks checks the result on disk before saying `Done`.
 
 - Repeating a confirmed tick, untick, delete or undo can say `Already` while the result still holds. It cannot write. An edit spends its version. Bringing a task back through Workspace retires the old version even with identical words.
 - Each window keeps versions for up to 128 tasks. Closing it or losing an entry means you must inspect again. A list never gives a new version.

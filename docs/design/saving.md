@@ -39,7 +39,7 @@ stateDiagram-v2
   out --> unsaved: the disk did not take them. A line says so, every look tries again
 ```
 
-Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `pkg/today/keeper_tests.blood` and `pkg/tasks/keeper_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
+Seven rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `pkg/today/keeper_tests.blood` and `pkg/tasks/keeper_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
 
 | Rule | Why |
 |---|---|

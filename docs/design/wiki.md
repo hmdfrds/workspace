@@ -175,7 +175,7 @@ stateDiagram-v2
 
 ![No page yet, the folder cannot be read, one page cannot be opened, is no text, has no file, and a project cannot be read](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/wiki-states.png?raw=true)
 
-Files, git and the AI wait in three lines (`Queue` in `app/behind.blood`), so nothing that hangs in the other two can hold up the pages. The price: while one project cannot be read, every look asks for all projects of the page again.
+Whatever can hang waits in a line of its own (`Queue` in `app/behind.blood`): the files, git, the AI, and what else takes long. So a git that hangs does not hold up the pages. The price: while one project cannot be read, every look asks for all projects of the page again.
 
 ### A decided value that is another one in the code
 

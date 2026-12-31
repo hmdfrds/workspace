@@ -125,3 +125,13 @@ function New-Page([int]$Lines) { ((0..($Lines - 1) | ForEach-Object { $words[$_ 
 function Stop-Program([System.Diagnostics.Process]$Process) {
     if (-not $Process.HasExited) { $Process.Kill($true); $Process.WaitForExit() }
 }
+
+# Clears the folder of a trial. A program that was ended is gone at once, but a git that it had started can hold a file for a moment longer: seen on GitHub with a pack of the
+# history, 1 January 2027. So it is tried again, and after 20 s it is a fault.
+function Remove-Trial([string]$Folder) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (Test-Path -LiteralPath $Folder) {
+        # Git makes its files read-only.
+        try { Remove-Item -Recurse -Force -LiteralPath $Folder -ErrorAction Stop } catch { if ($clock.Elapsed.TotalSeconds -gt 20) { throw }; Start-Sleep -Milliseconds 100 }
+    }
+}
