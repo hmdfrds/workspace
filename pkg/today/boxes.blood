@@ -2,7 +2,7 @@
 /// first time only those that changed. The page that is written on counts as it is there, for it is newer than its file.
 ///
 ///     quiet ──`refresh`──▶ asked ──answer──▶ quiet
-///                          asked ──`refresh`, or a page was written meanwhile──▶ asked once more after the answer, which may be old
+///                          asked ──`refresh`, or words were sent meanwhile──▶ asked once more after the answer, which may be old
 ///
 /// Tests: boxes_tests.blood.
 namespace today
@@ -17,23 +17,43 @@ pub struct Found { words: str = "", places: u64 = 0 }
 
 fn Day.of(day: std.time.Date, text: str, move stamp: files.Stamp) -> Day { Day { day, lines: text.split("\n").len(), blank: text.trim() == "", text: text.clone(), boxes: markdown.boxes_in(text), stamp } }
 
-/// `writes`: how many pages this program had written when it asked.
-pub struct Job { folder: str, known: Vec<files.Stamp>, writes: u64 }
-pub struct Told { writes: u64, days: Vec<Day>, names: Vec<str>, wrong: bool, unreadable: Vec<std.time.Date> = [], unread: look.Notice = look.Notice {} }
+/// `turn`: how many wishes this program had given when it asked. An answer to an older question can hold what was in the file before them.
+/// `waits`: the days whose words are in the list of those that could not be saved; None when nobody can read it.
+pub struct Told { turn: u64, days: Vec<Day>, names: Vec<str>, wrong: bool, unreadable: Vec<std.time.Date> = [], unread: look.Notice = look.Notice {}, waits: Option<Vec<std.time.Date>> = .Some([]) }
+
+/// What the worker for files does for this area, one after the other (keeper.blood).
+pub enum Job {
+    Read { folder: str, known: Vec<files.Stamp>, turn: u64 }
+    Do { folder: str, nr: u64, wish: Wish }
+}
+
+/// It writes what somebody did, so it is done also after the window is closed.
+pub fn Job.is_owed(j: Job) -> bool { j is .Do { .. } }
 
 /// `now`: milliseconds.
-pub fn do_job(j: Job, now: i64) -> Told needs { std.sys.Fs } {
-    let seen = files.changed("${j.folder}/Today", j.known, now)
+pub fn do_job(move j: Job, now: i64, mut k: Keeper) -> Msg needs { std.sys.Fs } {
+    match move j {
+        .Read { folder, known, turn } => .Read(read(folder, known, turn, now))
+        .Do { folder, nr, wish } => .Done(k.fulfil(folder, nr, wish))
+    }
+}
+
+fn read(folder: str, known: Vec<files.Stamp>, turn: u64, now: i64) -> Told needs { std.sys.Fs } {
+    let seen = files.changed("${folder}/Today", known, now)
     let days: Vec<Day> = []
     for (stamp, text) in seen.read { if day_of(stamp.name) is .Some(day) { days.push(Day.of(day, text, stamp.clone())) } }
     // Files that are not named after a day are nobody's page. One that only begins with a day holds words that would be seen nowhere (`beside`).
     let bad = [n.clone() for n in seen.bad if day_of(n) is .Some(_)]
     let odd = [n.clone() for n in seen.odd if day_of(n) is .Some(_)]
-    let unread = if seen.wrong || bad.len() > 0 { look.Notice { trouble: "The days before could not be read: ${j.folder}/Today${if seen.wrong { "" } else { "/${bad[0]}" }}" } }
+    let unread = if seen.wrong || bad.len() > 0 { look.Notice { trouble: "The days before could not be read: ${folder}/Today${if seen.wrong { "" } else { "/${bad[0]}" }}" } }
         else { look.Notice { note: if odd.len() > 0 { "This page is not plain text and is left out: ${odd[0]}" } else { beside_note([n.clone() for n in seen.names if is_beside(n)]) } } }
     let unreadable: Vec<std.time.Date> = []
     for names in [bad, odd] { for n in names { if day_of(n) is .Some(day) { unreadable.push(day) } } }
-    Told { unread, writes: j.writes, days, names: seen.names.clone(), wrong: seen.wrong, unreadable }
+    let waits: Option<Vec<std.time.Date>> = match files.waiting_in(folder, "Today") {
+        .Some(all) => { let days: Vec<std.time.Date> = []; for path in all { if source_day(path) is .Some(day) { days.push(day) } }; .Some(days) }
+        .None => .None
+    }
+    Told { unread, turn, days, names: seen.names.clone(), wrong: seen.wrong, unreadable, waits }
 }
 
 /// "2026-12-24.md"
@@ -60,24 +80,31 @@ fn State.ask_days(mut s: State) {
     if s.asked { s.again = true; return }
     s.asked = true
     s.again = false
-    s.jobs.push(Job { folder: s.folder.clone(), known: [d.stamp.clone() for d in s.days], writes: s.writes })
+    s.jobs.push(.Read { folder: s.folder.clone(), known: [d.stamp.clone() for d in s.days], turn: s.turn })
 }
 
 fn State.take(mut s: State, told: Told) {
+    // Whoever asked last asked before this reading began.
+    let newest = !s.again && told.turn == s.turn
     s.asked = false
-    if s.again || told.writes != s.writes { s.ask_days() }
+    if !newest { s.ask_days() }
     s.unread = told.unread.clone()
-    if told.wrong || told.writes != s.writes { return }
+    if told.wrong || told.turn != s.turn { return }
     // A set, for each day is held against each name, in the window and at every look (#921).
     let names = std.Set.new<str>()
     for n in told.names { let _ = names.insert(n.clone()) }
     s.odd = told.unreadable.clone()
+    s.waiting = told.waits.clone()
     // What waits for the disk is newer than any file.
-    s.days.retain(|d| names.contains(d.stamp.name) || s.owed.any(|o| o.day == d.day))
-    for d in told.days { if !s.owed.any(|o| o.day == d.day) { s.put_day(d.clone()) } }
+    let unsaved = s.unsaved_days()
+    s.days.retain(|d| names.contains(d.stamp.name) || unsaved.contains(d.day))
+    for d in told.days { if !unsaved.contains(d.day) { s.put_day(d.clone()) } }
     s.days.sort_by(|a, b| b.day.cmp(a.day))
-    // A box that waited for its day can go there now (`State.linked`).
-    if !s.read { s.read = true; s.wants.push(.Keep) }
+    if !unsaved.contains(s.day) && !s.odd.contains(s.day) { s.is_as_file(s.day, match s.days.find_index(|d| d.day == s.day) { .Some(ix) => s.days[ix].text.clone(), .None => "" }) }
+    // A click that waited for this since the last start goes on now, and not with the next look.
+    if !s.read { s.read = true; s.landed = true }
+    if std.mem.replace(mut s.awaits, .None) is .Some(want) { s.wants.push(want.clone()) }
+    if newest { s.look_once_more() }
 }
 
 priv fn State.put_day(mut s: State, move page: Day) {
@@ -85,15 +112,10 @@ priv fn State.put_day(mut s: State, move page: Day) {
     match s.days.find_index(|d| d.day == day) { .Some(ix) => s.days[ix] = page, .None => s.days.push(page) }
 }
 
-/// This program wrote the page of `day`. Its file is read again at the next look all the same: only then its time is known.
-fn State.wrote(mut s: State, day: std.time.Date, text: str) {
-    s.writes += 1
-    s.shows(day, text)
-}
-
-/// The scroll, Tasks and Search have these words for that day.
+/// The scroll, Tasks and Search have these words for that day. Its file is read again at the next look all the same: only then its time is known. Until then it is newer than all that
+/// was done before this start (`BoxChange.apply`).
 fn State.shows(mut s: State, day: std.time.Date, text: str) {
-    s.put_day(Day.of(day, text, files.Stamp { name: "${std.time.format_date(day)}.md", at: 0, long: 0 }))
+    s.put_day(Day.of(day, text, files.Stamp { name: "${std.time.format_date(day)}.md", at: std.i64.MAX, long: 0, young: true }))
     s.days.sort_by(|a, b| b.day.cmp(a.day))
 }
 
@@ -110,7 +132,7 @@ pub fn State.boxes(s: State) -> Vec<(std.time.Date, Vec<markdown.BoxLine>)> {
 fn State.turn(mut s: State, day: std.time.Date, row: u64, line: str, to: str) {
     if s.page_on(day) is .Some(p) {
         let page = p.clone()
-        if page.turn(line, to, .Some(row)) { s.give(day, page, true); s.wants.push(.Keep); return }
+        if page.turn(line, to, .Some(row)) { s.give(day, page, true); return }
     }
     // Somebody changed the line meanwhile. Then it is another one, and nothing is written.
     s.unturned.push((day, line.clone()))
@@ -123,31 +145,29 @@ fn State.tick(mut s: State, day: std.time.Date, line: u64) {
     if line >= page.text.len { return }
     let before = page.text.clone()
     page.tick(line)
-    if page.text != before { s.give(day, page, true); s.wants.push(.Keep) }
+    if page.text != before { s.give(day, page, true) }
 }
 
 /// The preview of an actual save. Reading a different day from disk never supplies one.
 pub struct BoxSave { day: std.time.Date, was: Vec<markdown.BoxLine>, next: Vec<markdown.BoxLine> }
 
-pub fn State.saving_boxes(s: State, all: bool) -> Vec<BoxSave> {
+/// The boxes in the words that go away next (`State.work`), or for another reason than a pause (`State.keep`). Only what is really sent: a box that is taken back while
+/// older words are out never went anywhere, and Tasks would tick its task for it.
+pub fn State.saving_boxes(s: State, why: files.Why) -> Vec<BoxSave> {
     let plans: Vec<BoxSave> = []
-    if (all || s.wants.len() > 0) && s.kept != s.page.page.changes && !s.page.halfway() && s.known.contains("- [") {
-        let was = markdown.boxes_in(s.known)
-        let next = markdown.boxes_in(s.page.page.text)
-        if was != next { plans.push(BoxSave { day: s.day, was, next }) }
-    }
-    if all || s.wants.len() > 0 {
-        for o in s.owed {
-            let (was, next) = (markdown.boxes_in(o.known), markdown.boxes_in(o.text))
-            if was != next { plans.push(BoxSave { day: o.day, was, next }) }
-        }
+    if why is .Pause && !s.wants.any(|w| w is .Keep) { return plans }
+    for day in s.unsaved_days() {
+        let o = s.to_send(day, why) ?? continue
+        if !o.known.contains("- [") { continue }
+        let (was, next) = (markdown.boxes_in(o.known), markdown.boxes_in(o.text))
+        if was != next { plans.push(BoxSave { day, was, next }) }
     }
     plans
 }
 
-/// Wait through an unsaved draft, also one that could not be restored at the last start.
-pub fn State.saved_boxes(s: State, day: std.time.Date) -> Option<Vec<markdown.BoxLine>> needs { std.sys.Fs } {
-    if day == s.day && s.kept != s.page.page.changes || s.owed.any(|o| o.day == day) { return .None }
-    if files.waits_for(s.folder, below(day)) { return .None }
-    try { .Some(markdown.boxes_in(read_day(s.folder, day)?)) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
+/// The boxes of that day as they are on the disk. None as long as something of it waits, also from before this start.
+pub fn State.saved_boxes(s: State, day: std.time.Date) -> Option<Vec<markdown.BoxLine>> {
+    let waits = match s.waiting { .Some(all) => all.contains(day), .None => true }
+    if waits || !s.read || s.is_unsaved(day) { return .None }
+    .Some(markdown.boxes_in(s.text_on(day) ?? return .None))
 }
