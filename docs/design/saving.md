@@ -61,7 +61,7 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the
 ```mermaid
 stateDiagram-v2
   open --> leaving: the cross. The last wishes are given, no key and no click counts any more
-  leaving --> gone: every wish is answered, and nothing waits for one
+  leaving --> gone: every wish is answered
   leaving --> gone: "Close anyway"
   gone --> [*]: the workers finish without a window
 ```
