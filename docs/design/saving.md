@@ -126,6 +126,13 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 - A click that the disk refuses is dropped and said, unlike words. It can be made again, and nobody wrote it.
 - Only the first reading, before there is a window, still waits for the disk. It shall not open dark and turn bright.
 
+**Secrets.** Every click goes to the worker, also the reading ones (`pkg/secrets/keeper.blood`). Its answer brings all names and details as they are by then.
+
+- The value for "Show" and for the clipboard comes with the answer. Whoever pressed "Hide", went to another place or asked for another one meanwhile does not get to see it.
+- A new name goes into the vault first, and only then into the notes. When the vault refuses it, no note is changed.
+- What was typed into the form of a secret is there again when the disk refuses it.
+- Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -159,7 +166,9 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | The draft of the chat, a message to the AI before it goes | built |
 | Which chat it is (`chat.json`) and the texts for the AI, also reading them | built |
 | Settings and themes, also reading them | built |
-| Tasks, passwords | still written by the window |
+| The page Secrets, and a password for the clipboard | built |
+| Tasks | still written by the window |
+| Passwords that are typed between bars, and what was allowed (branches, scripts) | still written by the window |
 | Reading boards | still done by the window |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
