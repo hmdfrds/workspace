@@ -215,7 +215,7 @@ stateDiagram-v2
 - One place decides, the loop of the window (`run` in [main.blood](../../app/main.blood), `Hands.clicks` in [hands.blood](../../app/hands.blood)). No list has to know of it, and a new one has it by itself.
 - What waits: the answers of the workers, the look at the files, callers at the door, the screen of a terminal. The window goes on drawing what the person does.
 - Refused: opening the row that was pressed wherever the button goes up. Pressing, moving away and letting go is how a click is taken back.
-- Refused: opening at the press. A task that is dragged to another place would open first.
+- Refused: opening at the press, for the same reason. The tree of the wiki does it, for its rows can be pulled to another place.
 - Not solved: a row that moves just before the press. No program can know what was meant.
 
 ## At rest
