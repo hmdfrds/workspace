@@ -22,6 +22,8 @@ flowchart LR
 | "SSH", "Database" and "Login" only put empty rows there | nobody types "host" and "port" by hand, and an empty row is not saved | a kind in the file |
 | A detail is taken with `secret.name`, a dot and its name | as [`op://vault/item/field`](https://www.1password.dev/cli/secret-reference-syntax/): when a server moves, the scripts stay as they are | writing the host into every script |
 | Details are not hidden from the AI | without the host it has to ask, and asking is what this saves | |
+| An address with a password in it is offered to be taken apart, by a button | databases hand out one long address. Apart, its host can be read and a tool gets the password alone. Some programs need it whole (`DATABASE_URL`), so it is never done by itself | taking it apart at once; reading the strange forms too (several servers, SQL Server's `;`) |
+| The AI writes details with `secret.exe detail orders-db host=…`, and hears what stood there before | it can put back what it changed. It is refused where the value holds the password itself | a way through the window, which has to be open for it |
 | One that reads like a password is pointed out, and still saved | it lies in the file as plain words. "password hint" is one too, so nobody is kept from it | hiding it by itself |
 
 (Sources read on 31 December 2026.)
@@ -34,4 +36,7 @@ flowchart LR
 | Undo brings back what the file held, also after the secret got another name | `pkg/secrets/edit_tests.blood` |
 | Another name takes the details along | `pkg/secrets/edit_tests.blood` |
 | What a command prints of a detail is not made dots: `5432` or `localhost` would vanish from every answer | `pkg/command/command_tests.blood` |
+| No password waits in the form: an address is opened when it is needed, and again when it is saved | `pkg/secrets/edit_tests.blood` |
+| What an AI wrote while the form was open is shown before it is written over | `pkg/secrets/edit_tests.blood` |
+| An AI writes all the details of one call or none | `pkg/command/command_tests.blood` |
 | An ordinary detail never gets the warning | `pkg/secrets/edit_tests.blood` |
