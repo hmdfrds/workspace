@@ -41,7 +41,7 @@ A page warns about its own file or the whole folder. A [save error](https://gith
 
 ### One request, several parts
 
-**Make a page** links the page to its box by day and words. A new page title keeps that link. Changing a date keeps it too. Changing the words on the day can break it. On one day two identical open boxes share one card. A tick changes the first open one.
+**Make a page** links the page to its box by day and words. It is not offered while the tasks cannot be read, for the box may have a page (#904). A new page title keeps that link. Changing a date keeps it too. Changing the words on the day can break it. On one day two identical open boxes share one card. A tick changes the first open one.
 
 **Add part** opens the cards of this request. Type a title and press Enter for another page with its own reply. All parts carry the first page's number. A reply stays with its page. While several pages share a box, ticking or deleting one leaves the box alone.
 
