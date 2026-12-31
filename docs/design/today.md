@@ -51,7 +51,7 @@ The same words twice on one day are one request, as they are [one card in Tasks]
 
 **Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. Click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
 
-Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. **×** takes the line out of this list. It leaves the words on the day.
+Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. A line that was not sent keeps its words and loses the colour, until the tick is taken back (#1028). **×** takes the line out of this list. It leaves the words on the day.
 
 ### A request can outlast its answer
 
