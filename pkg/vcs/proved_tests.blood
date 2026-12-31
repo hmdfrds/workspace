@@ -1,0 +1,74 @@
+/// The steps of a helper around commits that real repositories have in their logs.
+namespace vcs
+
+const BASE: i64 = 1_700_000_000
+
+/// A step of the helper of line 47, `at` seconds after the beginning, which takes one second.
+fn step_at(at: i64, text: str, folder: str, does: repo.Does = repo.Does.Nothing) -> repo.Run {
+    repo.Run { number: 47, helper: "ses_47", text: text.clone(), folder: folder.clone(), from: (BASE + at) * 1000 - 400, to: (BASE + at) * 1000 + 600, does }
+}
+fn wrote_at(at: i64, path: str) -> repo.Run { repo.Run { path: path.clone(), ..step_at(at, "", "/w/shop", .Writes) } }
+fn test_at(at: i64, folder: str, passed: u64 = 12) -> repo.Run { repo.Run { tested: .Some(repo.Tested { command: "npm test", passed, end: .Good, at: (BASE + at) * 1000 - 400 }), ..step_at(at, "npm test", folder) } }
+fn commit_at(at: i64, text: str, folder: str) -> repo.Run { repo.Run { commits: true, ..step_at(at, text, folder) } }
+
+/// "shop 12, shop-ui none"
+fn proofs(t: trial.Trial, runs: Vec<repo.Run>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let all = ["${m.name} ${match m.proved { .Some(p) => if p.tests.len() == 0 { "none" } else { "${std.text.join(["${x.passed}" for x in p.tests], "+")}${if p.between { "?" } else { "" }}" }, .None => "unknown" }}" for m in ask_made(t, runs).0]
+    all.sort()
+    std.text.join(all, ", ")
+}
+
+test "tests count for the project they ran in, and only when nothing was changed after them" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        for name in ["shop", "shop-ui"] { t.start(name)?; let _ = t.commit(name, "Start", "", "Ana", BASE)? }
+        let _ = t.commit("shop", "Pay", "", "Ana", BASE + 100)?
+        let _ = t.commit("shop-ui", "Button", "", "Ana", BASE + 100)?
+        // The case of the issue: the one is changed, tested, then the other is changed, and one command commits both.
+        let both = commit_at(100, "cd /w/shop && git commit -qam x && cd ../shop-ui && git commit -qam y", "/w")
+        let runs: Vec<repo.Run> = [wrote_at(10, "/w/shop/src/A.java"), test_at(20, "/w/shop"), wrote_at(30, "/w/shop-ui/src/a.ts"), both.clone()]
+        std.test.assert_eq_str("both", proofs(t, runs), "shop 12, shop-ui none")
+        let one = commit_at(100, "git commit -qam x", "/w/shop")
+        let cases: Vec<(str, Vec<repo.Run>, str)> = [
+            ("no test", [wrote_at(10, "/w/shop/a.txt")], "shop none")
+            ("changed after", [test_at(20, "/w/shop"), wrote_at(30, "/w/shop/a.txt")], "shop none")
+            ("a page of the workspace is no file of the project", [test_at(20, "/w/shop"), wrote_at(30, "/home/ana/Workspace/Tasks/a.md")], "shop 12")
+            ("nobody knows", [test_at(20, "/w/shop"), step_at(30, "node build.mjs", "/w/shop", .Perhaps)], "shop 12?")
+            ("nobody knows, but it was elsewhere", [test_at(20, "/w/shop"), step_at(30, "node build.mjs", "/w/shop-ui", .Perhaps)], "shop 12")
+            ("another branch before the commit", [test_at(20, "/w/shop"), step_at(30, "git checkout main", "/w/shop", .Writes)], "shop none")
+            ("tested behind the commit", [test_at(120, "/w/shop", 7)], "shop 7")
+            ("changed behind the commit, then tested", [wrote_at(110, "/w/shop/a.txt"), test_at(120, "/w/shop", 7)], "shop none")
+            ("the same command twice", [test_at(20, "/w/shop", 11), test_at(40, "/w/shop", 12)], "shop 12")
+        ]
+        for (name, steps, says) in cases {
+            let all = steps.clone()
+            all.push(one.clone())
+            std.test.assert_eq_str(name, proofs(t, all), says)
+        }
+        // Tests and commit in one command, and what another line did in between.
+        let whole = repo.Run { commits: true, ..test_at(100, "/w/shop") }
+        std.test.assert_eq_str("one command", proofs(t, [whole.clone()]), "shop 12")
+        std.test.assert_eq_str("changed in it", proofs(t, [repo.Run { then: .Writes, ..whole }]), "shop none")
+        std.test.assert_eq_str("of another line", proofs(t, [repo.Run { number: 48, ..test_at(20, "/w/shop") }, one]), "shop none")
+    }
+}
+
+test "tests that ran after a commit was found are added to it, though no branch has moved" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", BASE)?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "47-export"])
+        let _ = t.commit("shop", "Export", "", "Ana", BASE + 100)?
+        let one = commit_at(100, "git commit -qam x", "/w/shop")
+        let (first, stamps) = ask_made(t, [one.clone()])
+        assert first.len() == 1 && first[0].proved == .Some(repo.Proved {})
+        let (second, _) = ask_made(t, [one, test_at(200, "/w/shop", 9)], first, stamps)
+        assert second.len() == 1
+        match second[0].proved { .Some(p) => assert p.tests.len() == 1 && p.tests[0].passed == 9, .None => assert false }
+    }
+}

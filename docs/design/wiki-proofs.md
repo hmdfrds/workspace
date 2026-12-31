@@ -10,7 +10,7 @@ Asked for on 2026-12-25: "sometime the code that prove it is like multiple place
 - A click opens one small window (`pkg/aside`) with all of them, in the order in which it happens. Each has a few words that say what this place does ("stops it", "tests it"), its file and project, and the few lines of code, coloured, with their numbers.
 - At most three places are open; more are folded below as "2 more" [choice].
 - A click on a snippet opens the whole file in the middle of the window, with the words marked, "Back" and "Open on the Map". It is the file as the main line has it, for the words were looked for there.
-- When the words are gone: `These words are gone. Changed on 19 December, 3f2a91c`, with the lines that went in red and what came in their place in green, at most 8. The commit is the one of the main line after which the words are gone, found by halving its commits (`pkg/git/lost.blood`).
+- When the words are gone: `These words are gone. Changed on 19 December, 3f2a91c`, with the lines that went in red and what came in their place in green, at most 8. The commit is the one of the main line after which the words are gone, found by halving its commits (`pkg/vcs/lost.blood`).
 - A link into the code whose title holds words opens the same window, with one place.
 
 ![Words that are gone](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/wiki-proof-gone.png?raw=true)
@@ -85,9 +85,9 @@ There (once) | gone (old line and new line) | several times in the file (says ho
 
 ## The tests that would break it
 
-1. Lines are moved within the file, and nothing else: still "there", with the new line number. (`pkg/git/quotes_tests.blood`)
+1. Lines are moved within the file, and nothing else: still "there", with the new line number. (`pkg/vcs/quotes_tests.blood`)
 2. The first place is unchanged and the test is renamed: the number keeps its quiet colour, and the window says it at the second place. (`pkg/aside/known_tests.blood`)
-3. A sentence with places in two projects, one ahead of its main line and one not. (`pkg/git/quotes_tests.blood`)
+3. A sentence with places in two projects, one ahead of its main line and one not. (`pkg/vcs/quotes_tests.blood`)
 
 Those of the values: `pkg/repo/settings_tests.blood`, `pkg/markdown/decided_tests.blood`, `pkg/editor/others_tests.blood`.
 

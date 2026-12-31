@@ -1,0 +1,115 @@
+/// Repositories as git 2 makes them, with files, and as git 3 will, with tables and longer numbers (#745). The other tests of this package run with both kinds too, but
+/// on this computer with the one that its git chooses.
+namespace vcs
+
+priv const KINDS: [(str, str); 2] = [("files", "sha1"), ("reftable", "sha256")]
+
+/// A repository of this kind with two commits, and beside it worktrees: on a branch, on none, and before the first commit of its branch.
+fn begun_as(dir: str, kind: (str, str)) -> trial.Trial needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let t = trial.at(dir, env_of(std.sys.Env.vars_bytes()))?
+    let _ = t.run("", ["init", "-q", "-b", "main", "--ref-format=${kind.0}", "--object-format=${kind.1}", "${t.folder}/shop"])
+    let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+    let _ = t.commit("shop", "Export", "", "Budi", 1_700_000_100)?
+    let _ = t.run("shop", ["worktree", "add", "-q", "-b", "fix/login", "${t.folder}/on"])
+    let _ = t.run("shop", ["worktree", "add", "-q", "--detach", "${t.folder}/off", "HEAD~1"])
+    t
+}
+
+fn is_on(p: repo.Project) -> str { match p.on { .Branch(name) => "${p.name} on ${name}", .Commit(sha) => "${p.name} at ${sha.len}", .Unknown => "${p.name} ?" } }
+
+/// As a look of Changes and `ws projects` get it.
+fn all_on(t: trial.Trial) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    match do_job(.Find { turn: 0, roots: rooted([t.folder.clone()]), last: 0, before: [] }, t.env, now(), |at| local(at)) {
+        .Found { found, .. } => std.text.join([is_on(p) for p in found[0].projects], ", ")
+        _ => ""
+    }
+}
+
+test "what is checked out is known of every folder, whichever way git keeps it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for kind in KINDS {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let t = begun_as(dir.path(), kind)?
+            let size = t.run("shop", ["rev-parse", "HEAD"]).len
+            std.test.assert_eq_str(kind.0, all_on(t), "off at ${size}, on on fix/login, shop on main")
+            // Of one before its first commit git says less, and then nothing about the others in the same breath.
+            let _ = t.run("shop", ["worktree", "add", "-q", "--orphan", "-b", "new", "${t.folder}/bare"])
+            std.test.assert_eq_str("${kind.0}, a new one too", all_on(t), "bare on new, off at ${size}, on on fix/login, shop on main")
+        }
+    }
+}
+
+test "a move is told with its branch or folder, whoever is asked, and a branch of the server too" {
+    provide { std.sys.Host } {
+        for kind in KINDS {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let t = begun_as(dir.path(), kind)?
+            let _ = t.run("on", ["commit", "-q", "--allow-empty", "-m", "Pay: once"], "Citra", 1_700_000_200)
+            for name in ["shop", "on"] {
+                let all = moves(t.env, project_in(t, name), ["--all"])
+                let last = [m.clone() for m in all if m.at == 1_700_000_200]
+                std.test.assert_eq_str("${kind.0} ${name}", std.text.join(["${m.of} ${m.who} ${m.said}" for m in last], ", "), "refs/heads/fix/login Citra commit: Pay: once, worktrees/on/HEAD Citra commit: Pay: once")
+                assert all.any(|m| m.of == ITSELF && m.at == 1_700_000_100) && last.all(|m| m.sha == last[0].sha && m.sha.len >= 40)
+            }
+            // One without a log.
+            assert moves(t.env, project_in(t, "shop"), ["refs/heads/none"]).len() == 0
+        }
+    }
+}
+
+test "when a commit came with the server's branch: with a fetch, with the clone, or nobody knows" {
+    provide { std.sys.Host } {
+        for kind in KINDS {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let t = begun_as(dir.path(), kind)?
+            let first = t.run("shop", ["rev-parse", "main"])
+            let _ = t.run("", ["clone", "-q", "--ref-format=${kind.0}", "${t.folder}/shop", "${t.folder}/copy"], "Ana", 1_700_001_000)
+            assert arrived_at(t.env, project_in(t, "copy"), "origin/main", first) == .Some(1_700_001_000)
+            let next = t.commit("shop", "Later", "", "Budi", 1_700_001_500)?
+            let _ = t.run("copy", ["fetch", "-q"], "Ana", 1_700_002_000)
+            let last = t.commit("shop", "Last", "", "Budi", 1_700_002_500)?
+            let _ = t.run("copy", ["fetch", "-q"], "Ana", 1_700_003_000)
+            let copy = project_in(t, "copy")
+            let came = [arrived_at(t.env, copy, "origin/main", sha) ?? 0 for sha in [first.clone(), next, last]]
+            assert came == [1_700_001_000, 1_700_002_000, 1_700_003_000]
+            // A branch that began here with a fetch was nowhere before.
+            let _ = t.run("shop", ["branch", "late"])
+            let _ = t.run("copy", ["fetch", "-q"], "Ana", 1_700_004_000)
+            assert arrived_at(t.env, copy, "origin/late", first) == .Some(1_700_004_000) && arrived_at(t.env, copy, "origin/none", first) is .None
+        }
+    }
+}
+
+test "a table that only fetching wrote is no other commit in the folder" {
+    provide { std.sys.Host } {
+        for kind in KINDS {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let t = begun_as(dir.path(), kind)?
+            let shop = project_in(t, "shop")
+            let _ = t.run("", ["clone", "-q", "--ref-format=${kind.0}", "${t.folder}/shop", "${t.folder}/copy"], "Ana", 1_700_001_000)
+            // The files are as old as the test, and what is written down in them is older.
+            assert checked_out_since(t.env, project_in(t, "copy"), now() - 600) == (kind.0 == "files")
+            let _ = t.run("shop", ["commit", "-q", "--allow-empty", "-m", "Now"], "Ana", now())
+            assert checked_out_since(t.env, shop, now() - 600) && !checked_out_since(t.env, shop, now() + 600)
+        }
+    }
+}
+
+test "work on no branch is noticed too: in the time of the last work, and in what is checked out where" {
+    provide { std.sys.Host } {
+        for kind in KINDS {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let t = begun_as(dir.path(), kind)?
+            let shop = project_in(t, "shop")
+            let (worked, branches, there) = (worked_at(shop.store), moved_at(shop.store), standing_now(shop))
+            assert worked_at(shop.store) == worked && standing_now(shop) == there
+            let _ = t.run("off", ["commit", "-q", "--allow-empty", "-m", "Loose"])
+            assert worked_at(shop.store) > worked && moved_at(shop.store) == branches && standing_now(shop) != there
+        }
+    }
+}

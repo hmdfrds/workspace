@@ -1,0 +1,193 @@
+namespace vcs
+
+fn pictured_in(t: trial.Trial, name: str, seen: str = "") -> repo.Tree needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let p = project_in(t, name)
+    tree(p, t.env, repo.Viewer { heads: loose_in(p), seen: seen.clone() }, now(), |at| local(at))
+}
+
+test "a fix that was merged into two releases is one box with two dots, and nothing is lost" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let day = now() - 86_400
+        let p = Past {}
+        let a = p.commit("main", "Ana", day - 10 * 86_400, "Start", [], [("a.txt", "a")])
+        let r1 = p.commit("release/2026.11", "Ana", day - 9 * 86_400, "Eleven", [a], [("r.txt", "11")])
+        let r2 = p.commit("release/2027.01", "Ana", day - 8 * 86_400, "One", [a], [("r.txt", "01")])
+        let f = p.commit("fix", "Budi", day - 100, "Repair the export", [a], [("fix.txt", "x")])
+        let _ = p.commit("release/2026.11", "Ana", day, "Merge branch 'fix' into release/2026.11", [r1, f], [("fix.txt", "x")])
+        let _ = p.commit("release/2027.01", "Ana", day + 1, "Merge branch 'fix' into release/2027.01", [r2, f], [("fix.txt", "x")])
+        p.write_to(t, "shop")?
+        let s = pictured_in(t, "shop")
+        assert s.wrong == "" && s.lines == ["main", "release/2027.01", "release/2026.11"]
+        assert s.ends == [t.run("shop", ["rev-parse", l.clone()]).trim().clone() for l in s.lines]
+        let last = s.boxes[s.boxes.len() - 1]
+        assert last.entry.title == "Repair the export" && last.entry.who == ["Budi"]
+        assert [d.0 for d in last.dots] == [repo.Dot.Unknown, repo.Dot.Landed, repo.Dot.Landed]
+        // It landed, so it is no open work, and what was seen is not new.
+        assert s.open.len() == 0 && last.new
+        assert !pictured_in(t, "shop", s.tips).boxes.any(|b| b.new)
+    }
+}
+
+test "a copy that stayed behind does not hide what the project itself has" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let p = Past {}
+        let a = p.commit("main", "Ana", now() - 5 * 86_400, "Start", [])
+        let _ = p.commit("theirs", "Budi", now() - 86_400, "Round the prices", [a], [("a.txt", "a")])
+        p.write_to(t, "shop")?
+        let (old, new) = (t.run("shop", ["rev-parse", "main"]).trim().clone(), t.run("shop", ["rev-parse", "theirs"]).trim().clone())
+        let _ = t.run("shop", ["branch", "-D", "theirs"])
+        for (mine, project) in [("origin", "upstream"), ("mine", "company")] {
+            let _ = t.run("shop", ["update-ref", "refs/remotes/${mine}/main", old.clone()])
+            let _ = t.run("shop", ["update-ref", "refs/remotes/${project}/main", new.clone()])
+            let s = pictured_in(t, "shop")
+            assert s.lines == ["main"] && s.ends == [new.clone()] && s.boxes[s.boxes.len() - 1].entry.title == "Round the prices"
+            let _ = t.run("shop", ["update-ref", "-d", "refs/remotes/${mine}/main"])
+            let _ = t.run("shop", ["update-ref", "-d", "refs/remotes/${project}/main"])
+        }
+    }
+}
+
+test "without a main branch, what is checked out is the line" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let p = Past {}
+        let a = p.commit("old", "Ana", now() - 5 * 86_400, "Start", [])
+        let _ = p.commit("work", "Ana", now() - 86_400, "Add a page", [a], [("a.txt", "a")])
+        p.write_to(t, "shop")?
+        // Nothing is checked out yet: the branch that was written to last.
+        assert pictured_in(t, "shop").lines == ["work"]
+        let _ = t.run("shop", ["checkout", "-q", "old"])
+        let old = pictured_in(t, "shop")
+        assert old.lines == ["old"] && old.open.len() == 1 && old.open[0].names == ["work"]
+        // As after `git clone --branch <tag>`: a commit is checked out, and no branch is left.
+        let steps: Vec<Vec<str>> = [["tag", "v1.0", "work"], ["checkout", "-q", "v1.0"], ["branch", "-qD", "old"], ["branch", "-qD", "work"]]
+        for args in steps { let _ = t.run("shop", args) }
+        let s = pictured_in(t, "shop")
+        assert s.wrong == "" && s.lines == ["no branch"] && s.boxes.len() == 2 && s.open.len() == 0 && s.refs.len() == 1
+    }
+}
+
+test "a project without a commit, and one that is gone" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("empty")?
+        let none = pictured_in(t, "empty")
+        assert none.wrong == "" && none.boxes.len() == 0 && none.lines.len() == 0
+        let p = find("${t.folder}/empty").projects[0]
+        std.sys.Fs.rename("${t.folder}/empty", "${t.folder}/moved")?
+        assert tree(p, t.env, repo.Viewer {}, now(), |at| local(at)).wrong.starts_with("git says: ")
+    }
+}
+
+test "work without a branch is open work, and the first commit of a cut clone is marked" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let p = Past {}
+        let a = p.commit("main", "Ana", now() - 5 * 86_400, "Start", [], [("a.txt", "a")])
+        let _ = p.commit("main", "Ana", now() - 4 * 86_400, "Next", [a], [("a.txt", "b")])
+        let _ = p.commit("loose", "Ana", now() - 86_400, "Try a page", [a], [("p.txt", "p")])
+        p.write_to(t, "shop")?
+        let steps: Vec<Vec<str>> = [["checkout", "-q", "--detach", "loose"], ["branch", "-qD", "loose"]]
+        for args in steps { let _ = t.run("shop", args) }
+        let s = pictured_in(t, "shop")
+        let head = loose_in(project_in(t, "shop"))[0]
+        assert s.open.len() == 1 && s.open[0].names == [repo.loose_name(head)] && s.open[0].entry.sha == head && !s.open[0].server
+        assert !s.boxes.any(|b| b.entry.cut)
+        let far: Vec<str> = ["clone", "-q", "--depth", "1", "--no-local", "${t.folder}/shop", "${t.folder}/short"]
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.run("shop", far)
+        let short = pictured_in(t, "short")
+        assert short.boxes.len() == 1 && short.boxes[0].entry.title == "Next" && short.boxes[0].entry.cut
+    }
+}
+
+/// The next look of an open page that has the picture `had`.
+priv fn look_once_more(t: trial.Trial, had: repo.Tree, at: i64, by: repo.Viewer = repo.Viewer {}) -> repo.Tree needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let p = project_in(t, "shop")
+    let on: Vec<str> = if p.on is .Branch(name) { [name.clone()] } else { [] }
+    tree(p, t.env, repo.Viewer { heads: loose_in(p), on, stood: had.tips.clone(), lost: had.lost.clone(), stamp: had.stamp.clone(), ..by.clone() }, at, |x| local(x))
+}
+
+priv fn histories(folder: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { [1u64 for w in trial.begun(folder)? if w.contains("--max-count=${WHOLE}")].len() }
+
+test "while nothing moved no history is read, and whatever changes the picture brings a new one (issue #955)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let plain = begin(dir.path())?
+        let t = trial.Trial { folder: plain.folder.clone(), env: trial.traced(plain.folder, plain.env)? }
+        let at = now()
+        let p = Past {}
+        let a = p.commit("main", "Ana", at - 5 * 86_400, "Start", [], [("a.txt", "a")])
+        let b = p.commit("main", "Ana", at - 4 * 86_400, "Next", [a], [("a.txt", "b")])
+        let _ = p.commit("fix", "Budi", at - 86_400, "Repair the export", [b], [("fix.txt", "x")])
+        p.write_to(t, "shop")?
+        let had = look_once_more(t, repo.Tree { store: "", name: "", path: "" }, at)
+        std.test.assert_msg(had.wrong == "" && !had.same && had.stamp != "" && had.boxes.len() == 2, "the first look: ${had.wrong}")
+        std.test.assert_msg(histories(t.folder)? == 1, "the first look reads the history")
+        // A file of its own, because `begun` tells the same words only once.
+        let later = "${t.folder}/later"
+        std.sys.Fs.make_dir_all(later)?
+        let still = look_once_more(trial.Trial { folder: t.folder.clone(), env: trial.traced(later, plain.env)? }, had, at)
+        std.test.assert_msg(still.same && still.stamp == had.stamp && still.wrong == "" && histories(later)? == 0 && trial.begun(later)?.len() > 0, "nothing moved")
+        // Somebody fetched, and nothing came.
+        let _ = t.run("shop", ["update-ref", "refs/remotes/origin/main", "main"])
+        had = look_once_more(t, had, at)
+        std.test.assert_msg(!had.same && had.fetched == repo.Fetch.Unknown, "a branch of the server is new")
+        t.write("shop/.git/FETCH_HEAD", "${had.tips}\t\tbranch 'main' of https://example.com/shop\n")?
+        still = look_once_more(t, had, at)
+        std.test.assert_msg(still.same && still.fetched is .At(_), "the fetch is told")
+        // Each of these alone.
+        let steps: Vec<(str, Vec<str>)> = [
+            ("a tag", ["tag", "v1", "main~1"]), ("a branch where another one stands", ["branch", "more", "main"]), ("another name", ["branch", "-m", "more", "less"])
+            ("another checkout", ["checkout", "-q", "fix"]), ("no branch", ["checkout", "-q", "--detach", "fix"]), ("a commit", ["commit", "-q", "--allow-empty", "-m", "More"])
+            ("a branch went", ["branch", "-qD", "less"]), ("a tag went", ["tag", "-d", "v1"])
+        ]
+        for (what, args) in steps {
+            let _ = t.run("shop", args)
+            had = look_once_more(t, had, at)
+            std.test.assert_msg(!had.same && had.wrong == "" && had.boxes.len() > 0, what)
+            std.test.assert_msg(look_once_more(t, had, at).same, "${what}, and then nothing more")
+        }
+        let first = t.run("shop", ["rev-parse", "main~1"])
+        let others: Vec<(str, repo.Viewer)> = [("seen", repo.Viewer { seen: first.clone() }), ("last", repo.Viewer { last: at - 60 }), ("back", repo.Viewer { back: ["release/1"] })]
+        for (what, by) in others {
+            let new = look_once_more(t, had, at, by)
+            std.test.assert_msg(!new.same && new.wrong == "", what)
+            std.test.assert_msg(look_once_more(t, new, at, by).same, "${what}, and then nothing more")
+        }
+        std.test.assert_msg(!look_once_more(t, had, at + 86_400).same, "the next day")
+    }
+}
+
+test "a cut clone that gets older commits has another picture, though every branch stays" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let p = Past {}
+        let at = now()
+        let a = p.commit("main", "Ana", at - 5 * 86_400, "Start", [])
+        let b = p.commit("main", "Ana", at - 4 * 86_400, "Next", [a], [("a.txt", "b")])
+        let _ = p.commit("main", "Ana", at - 3 * 86_400, "Last", [b], [("a.txt", "c")])
+        p.write_to(t, "whole")?
+        let _ = t.run("whole", ["clone", "-q", "--depth", "1", "--no-local", "${t.folder}/whole", "${t.folder}/shop"])
+        let had = look_once_more(t, repo.Tree { store: "", name: "", path: "" }, at)
+        assert had.boxes.len() == 1 && look_once_more(t, had, at).same
+        let _ = t.run("shop", ["fetch", "-q", "--deepen=1"])
+        let more = look_once_more(t, had, at)
+        assert !more.same && more.tips == had.tips && more.boxes.len() == 2
+    }
+}

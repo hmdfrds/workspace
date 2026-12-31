@@ -1,0 +1,194 @@
+namespace vcs
+
+test "a folder that is a project, holds some, or is none of both" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("work/library-ui")?
+        t.start("work/library-backend")?
+        t.write("work/notes/a.txt", "a")?
+        let both = find("${t.folder}/work")
+        assert both.wrong == "" && both.projects.len() == 2
+        assert find("${t.folder}/work/library-ui").projects[0].name == "library-ui"
+        assert find("${t.folder}/nowhere").wrong == "There is no such folder"
+        assert find("${t.folder}/work/notes/a.txt").wrong.starts_with("This is a file")
+        assert find("${t.folder}/work/notes").wrong.starts_with("There is no git repository here")
+        std.sys.Fs.make_dir_all("${t.folder}/work/library-ui/src")?
+        assert find("${t.folder}/work/library-ui/src").wrong == "This is a part of a project. Add the whole project instead: ${t.folder}/work/library-ui"
+        assert find("library-ui").wrong.starts_with("Give the whole path")
+        // The same name twice.
+        t.start("other/library-ui")?
+        let all = find_all(rooted(["${t.folder}/work", "${t.folder}/other", "${t.folder}/work/library-ui"]))
+        assert all[1].projects[0].name == "other/library-ui" && all[1].projects[0].first
+        assert all[2].projects.len() == 0 && all[2].wrong == ""
+        // And a third time, below a folder that is called like the one of the second.
+        t.start("more/other/library-ui")?
+        assert find_all(rooted(["${t.folder}/work", "${t.folder}/other", "${t.folder}/more/other"]))[2].projects[0].name == "more/other/library-ui"
+    }
+}
+
+test "what cannot be read is said, and an empty folder is not such a thing (#670)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("work/ui")?
+        t.write("work/notes/a.txt", "a")?
+        assert find("${t.folder}/work").unread.len() == 0 && find("${t.folder}/work/notes").unread.len() == 0
+        // The cut of the power left an empty file.
+        t.write("work/api/.git/HEAD", "")?
+        t.write("alone/api/.git/HEAD", "")?
+        let work = find("${t.folder}/work")
+        assert work.wrong == "" && work.projects.len() == 1 && work.unread.len() == 1
+        assert work.unread[0].path == "${t.folder}/work/api" && work.unread[0].why == "Its git repository is damaged" && work.unread[0].what == repo.Lack.Project
+        std.test.assert_eq_str("no other one", find("${t.folder}/alone").wrong, "api: Its git repository is damaged")
+        std.test.assert_eq_str("the project itself", find("${t.folder}/work/api").wrong, "Its git repository is damaged")
+        for folder in ["${t.folder}/nowhere", "nowhere"] {
+            let none = find(folder)
+            assert none.unread.len() == 1 && none.unread[0].what == repo.Lack.Folder && none.unread[0].why == none.wrong
+        }
+    }
+}
+
+test "a project that is left out is in no answer, and its worktrees go with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        for name in ["ui", "notes"] { t.start("work/${name}")?; let _ = t.commit("work/${name}", "Start", "a.txt", "Ana", 1_700_000_000)? }
+        let _ = t.run("work/notes", ["worktree", "add", "-q", "${t.folder}/work/a-notes"])
+        let folders: Vec<str> = ["${t.folder}/work"]
+        let roots = rooted(folders, [find("${t.folder}/work/notes").projects[0].store.clone()])
+        let all = find_all(roots)
+        assert [p.name.clone() for p in all[0].projects] == ["ui"] && all[0].left_out.len() == 2 && all[0].wrong == ""
+        // Every question that goes over the folders leaves it out.
+        t.env = with_cache(t)?
+        let before = marks(t.env, rooted(folders))
+        assert before.len() == 3
+        for name in ["ui", "notes"] { t.write("work/${name}/b.txt", "b")? }
+        match answer_to(t, .Find { turn: 1, roots: roots.clone(), last: 0 }) { .Found { found, .. } => assert found[0].projects.len() == 1, _ => assert false }
+        match answer_to(t, .Marks { round: 1, roots: roots.clone() }) { .Marks { marks, .. } => assert marks.len() == 1 && marks[0].path.ends_with("/ui"), _ => assert false }
+        match answer_to(t, .Since { round: 1, roots: roots.clone(), marks: before.clone(), began: 0, title: "" }) { .Since { all, .. } => assert all.len() == 1 && all[0].name == "ui", _ => assert false }
+        let sha = t.run("work/notes", ["rev-parse", "HEAD"])
+        for (out, commits) in [(rooted(folders), 1u64), (roots.clone(), 0)] {
+            // By the folder of the project, and by the one of its worktree.
+            for name in ["notes", "a-notes"] { match answer_to(t, .Links { roots: out.clone(), asked: ["Changes/${name}/${sha}"], known: [] }) { .Links(all) => assert all.len() == commits && all.all(|l| l.made is .Some(_)), _ => assert false } }
+            match answer_to(t, .Spot { turn: 1, roots: out.clone(), path: "notes/a.txt" }) { .Spot { place, .. } => assert (place.wrong == "") == (commits == 1), _ => assert false }
+            match answer_to(t, .Quotes { turn: 1, roots: out.clone(), all: [repo.Quote { path: "notes/a.txt", words: "a" }], about: [("notes/a.txt", sha.clone())] }) {
+                .Quotes { all, sources, .. } => assert (all[0].stands is .Unknown { .. }) == (commits == 0) && (sources[0].wrong == "") == (commits == 1)
+                _ => assert false
+            }
+            match answer_to(t, .Made { turn: 7, roots: out.clone(), runs: [ran(1, 1_700_000_000, "git commit", "/work/notes")], known: [], stamps: std.Map.new<str, str>() }) { .Made { turn: 7, all, .. } => assert all.len() == commits, _ => assert false }
+        }
+    }
+}
+
+/// "a-notes notes!, ui!": the projects of each folder, with a sign behind the first of its repository.
+priv fn named_in(all: Vec<repo.Found>) -> str { std.text.join([std.text.join(["${p.name}${if p.first { "!" } else { "" }}" for p in f.projects], " ") for f in all], ", ") }
+
+test "the repository itself is the project, wherever a worktree of it stands in the list, and no worktree takes the name of a project (#740)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("work/notes")?
+        let sha = t.commit("work/notes", "Start", "a.txt", "Ana", 1_700_000_000)?
+        t.start("work/ui")?
+        // One beside it that comes before it in the alphabet, and one in another folder with the name of another project.
+        for path in ["work/a-notes", "tool/ui"] { let _ = t.run("work/notes", ["worktree", "add", "-q", "${t.folder}/${path}"]) }
+        let (work, tool) = ("${t.folder}/work", "${t.folder}/tool")
+        std.test.assert_eq_str("one folder", named_in(find_all(rooted([work.clone()]))), "a-notes notes! ui!")
+        std.test.assert_eq_str("the other one first", named_in(find_all(rooted([tool.clone(), work.clone()]))), "tool/ui, a-notes notes! ui!")
+        // Without it the first worktree is the project, and only one of them.
+        std.test.assert_eq_str("only worktrees", named_in(find_all(rooted([tool.clone(), "${work}/a-notes"]))), "ui!, a-notes")
+        // Left out, it is still known which of them it is: Settings has its name.
+        let out = find_all(rooted([work.clone()], [find("${work}/notes").projects[0].store.clone()]))[0].left_out
+        assert [p.name.clone() for p in out if p.first] == ["notes"] && out.len() == 2
+        // A link with the name of a worktree that lies in no chosen folder.
+        let _ = t.run("work/notes", ["worktree", "add", "-q", "${t.folder}/away/fix"])
+        for name in ["notes", "a-notes", "away/fix", "fix"] {
+            let r = try { reach(t.env, rooted([work.clone()]), name, sha)?.project.name.clone() } catch { repo.Missed { why, .. } => why.clone() }
+            std.test.assert_eq_str(name, r, "notes")
+            let links = linked(t.env, rooted([work.clone()]), ["Changes/${name}/${sha}"], [])
+            assert links.len() == 1 && links[0].made is .Some(m) && m.name == "notes"
+            // A place of the code on a page, and what happened at a place of the map.
+            match answer_to(t, .Quotes { turn: 1, roots: rooted([work.clone()]), all: [repo.Quote { path: "${name}/a.txt", words: "a" }], about: [] }) { .Quotes { all, .. } => assert all[0].project == "notes" && all[0].file == "a.txt", _ => assert false }
+            match answer_to(t, .Spot { turn: 1, roots: rooted([work.clone()]), path: "${name}/a.txt" }) { .Spot { place, .. } => assert place.project == "notes" && place.wrong == "" && place.there, _ => assert false }
+        }
+    }
+}
+
+test "a worktree is found wherever it lies, once, and behind the chosen folders (issue #196)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("work/shop")?
+        let _ = t.commit("work/shop", "Start", "a.txt", "Ana", 1_700_000_000)?
+        for (path, branch) in [("work/near", "near"), ("tool/ab12/shop", "csv"), ("tool/gone", "gone"), ("tool/other", "other")] { let _ = t.run("work/shop", ["worktree", "add", "-q", "-b", branch.clone(), "${t.folder}/${path}"]) }
+        let _ = t.run("work/shop", ["worktree", "add", "-q", "--detach", "${t.folder}/tool/loose"])
+        std.sys.Fs.remove_tree("${t.folder}/tool/gone")?
+        std.sys.Fs.remove_tree("${t.folder}/tool/other")?
+        t.start("tool/other")?
+        let folders: Vec<str> = ["${t.folder}/work"]
+        assert find_all(rooted(folders))[0].projects.len() == 2
+        let found = find_all(rooted(folders), true)
+        read_heads(t.env, mut found)
+        let all = found[0].projects
+        assert all.len() == 4 && !all[0].beside && !all[1].beside
+        for name in ["ab12/shop", "loose"] { assert all.any(|p| p.name == name && p.beside && !p.first && p.store == all[0].store) }
+        assert all.any(|p| p.name == "loose" && p.on is .Commit(_)) && all.any(|p| p.name == "ab12/shop" && p.on == repo.On.Branch("csv"))
+        // Only a worktree is chosen: then the repository itself is one of the others.
+        let two = find_all(rooted(["${t.folder}/tool/loose"]), true)[0].projects
+        assert two.len() == 4 && two[0].name == "loose" && two[0].first
+        // By the number that the disk gives it: git writes the long name of a folder where the test may have got the short one, `RUNNER~1` (GitHub's Windows machine).
+        let real = std.sys.Fs.stat("${t.folder}/work/shop")?.file_id()
+        let own = 0u64
+        for p in two { if p.beside && std.sys.Fs.stat(p.path)?.file_id() == real { own += 1 } }
+        assert own == 1
+        // Chosen later in the list, it is no other one.
+        let apart = find_all(rooted(["${t.folder}/work", "${t.folder}/tool"]), true)
+        assert apart[0].projects.len() == 3 && apart[1].projects.any(|p| p.name == "loose" && !p.beside)
+        // Left out with its project.
+        assert find_all(rooted(folders, [all[0].store.clone()]), true)[0].projects.len() == 0
+        // The card in the chat counts what is written there.
+        t.env = with_cache(t)?
+        let before = marks(t.env, rooted(folders))
+        t.write("tool/ab12/shop/b.txt", "b")?
+        std.test.assert_eq_str("card", differ(t, t.env, before, 1_700_000_000, folders)?, "ab12/shop: b.txt")
+        // A message does not wait for all that lie around: of these the two that were written into longest ago have no mark.
+        for n in 0..6u64 { let _ = t.run("work/shop", ["worktree", "add", "-q", "-b", "more${n}", "${t.folder}/tool/more${n}"]) }
+        let some = [std.path.file_name(m.path) ?? "" for m in marks(t.env, rooted(folders))]
+        assert some.len() == 2 + MOST_TREES && [n for n in 0..6u64 if some.contains("more${n}")].len() == 6
+    }
+}
+
+test "a repository behind a drive letter that stands for a folder is the same one" {
+    if !(std.os.target() is .Windows) { std.test.skip("only on Windows") }
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("work/notes")?
+        let _ = t.commit("work/notes", "Start", "a.txt", "Ana", 1_700_000_000)?
+        let _ = t.run("work/notes", ["worktree", "add", "-q", "${t.folder}/work/a-notes"])
+        // The first letter that can be had. One that a test which was stopped has left behind looks free, for its folder is gone. It goes away again, whatever the test finds.
+        let letter = ""
+        for x in ["B:", "Q:", "X:", "Y:", "J:"] { if letter == "" && subst([x.clone(), "${t.folder}/work".replace("/", "\\")]) { letter = x.clone() } }
+        if letter == "" { std.test.skip("every letter for a drive is taken") }
+        defer { let _ = subst([letter.clone(), "/D"]) }
+        let found = find_all(rooted(["${letter}/"]))[0].projects
+        assert found.len() == 2 && found[0].store == found[1].store && found[0].first != found[1].first
+        // Left out by the one name, it is left out by the other.
+        let real = find("${t.folder}/work/notes").projects[0].store.clone()
+        assert find_all(rooted(["${letter}/"], [real]))[0].projects.len() == 0
+    }
+}
+
+/// Whether Windows did it.
+priv fn subst(args: Vec<str>) -> bool needs { std.sys.Clock, std.sys.Process } {
+    let cmd = std.sys.command("subst")
+    for a in args { std.sys.arg(mut cmd, a) }
+    try { std.sys.run_bytes(cmd, 0)?.status is .Code(0) } catch { std.sys.IoError { .. } => false }
+}

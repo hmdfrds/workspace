@@ -1,0 +1,115 @@
+/// Which files a commit changed, how many lines, what of it has to be read, and the changed lines of one file.
+/// Tests: files_tests.blood, must_tests.blood and proof_tests.blood.
+namespace vcs
+
+/// The files of commits, in the order git gives them. A merge counts against the line it was merged into.
+pub fn read_files(env: repo.Env, path: str, shas: Vec<str>) -> Vec<(str, Vec<repo.File>)> needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let text = feed(env, path, [
+        "log", "-z", "--no-walk=unsorted", "--format=tformat:%x01%H", "--raw", "--numstat", "--abbrev=4", "--diff-merges=first-parent"
+        "-M", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--ignore-missing", "--stdin"
+    ], "${std.text.join(shas, "\n")}\n")?
+    let all: Vec<(str, Vec<repo.File>)> = []
+    let at = 0u64
+    let nth = 0u64
+    while at < text.len {
+        let p = piece(text, mut at)
+        if p.starts_with("\u{1}") { all.push((p[1..p.len].clone(), [])); nth = 0; continue }
+        let word = if p.starts_with("\n") { p[1..p.len].clone() } else { p }
+        if word == "" || all.len() == 0 { continue }
+        let last = all.len() - 1
+        if word.starts_with(":") {
+            // ":100644 100644 a1b2 c3d4 R087", the old name, the new name.
+            let letter = word[(std.text.rfind(word, " ") ?? 0) + 1..word.len][0..1].clone()
+            let old = if letter == "R" || letter == "C" { piece(text, mut at) } else { "" }
+            let name = piece(text, mut at)
+            all[last].1.push(repo.File {
+                group: repo.Group.of(name), path: name, old
+                what: if letter == "A" || letter == "C" { .New } else if letter == "D" { .Deleted } else if letter == "R" { .Moved } else { .Changed }
+            })
+            continue
+        }
+        // "12\t3\tname", or for a moved file "12\t3\t", the old name, the new name.
+        let parts = word.split("\t")
+        if parts.len() < 3 { continue }
+        if parts[2] == "" { let _ = piece(text, mut at); let _ = piece(text, mut at) }
+        if nth < all[last].1.len() {
+            all[last].1[nth].binary = parts[0] == "-"
+            all[last].1[nth].plus = repo.to_number(parts[0])
+            all[last].1[nth].minus = repo.to_number(parts[1])
+        }
+        nth += 1
+    }
+    all
+}
+
+/// What one commit is about: how big it is, and what of it has to be read. Every sha gets an answer; one that git cannot
+/// measure is not `known`, and one where nobody could look for what has to be read is in the last list.
+priv fn read_sizes(env: repo.Env, path: str, shas: Vec<str>) -> (Vec<repo.Size>, Vec<Vec<repo.Must>>, Vec<repo.Blind>) needs { std.sys.Clock, std.sys.Process } {
+    let blind: Vec<repo.Blind> = []
+    let all = try { read_files(env, path, shas)? } catch { repo.Error { why, .. } => {
+        for sha in shas { blind.push(repo.Blind { sha: sha.clone(), why: why.clone() }) }
+        []
+    } }
+    // Without the files there is nothing that the lines could belong to.
+    let found = if blind.len() == 0 { read_found(env, path, all, own_names(env, path, all), mut blind) } else { std.Map.new<str, Found>() }
+    let by = std.Map.new<str, u64>()
+    for ix in 0..all.len() { by.insert(all[ix].0.clone(), ix) }
+    let sizes: Vec<repo.Size> = []
+    let musts: Vec<Vec<repo.Must>> = []
+    for sha in shas {
+        let at = by.lookup(sha)
+        sizes.push(match at { .Some(ix) => repo.Size.of(all[ix].1), .None => repo.Size { known: false } })
+        musts.push(match at { .Some(ix) => name_steps(env, path, sha, all[ix].1, musts_in(found.lookup(sha), all[ix].1)), .None => [] })
+    }
+    (sizes, musts, blind)
+}
+
+/// How much is read of the changed lines of one file.
+priv const BYTES: u64 = 16 * 1024 * 1024
+
+/// Said in place of "No line changed", which would be wrong (#815).
+priv const BACKSLASH: str = "Git for Windows finds no file by a name with a backslash in it, so its lines cannot be shown here"
+
+/// The lines, and what to know about them.
+priv fn read_lines(env: repo.Env, path: str, sha: str, file: str, old: str) -> (Vec<repo.Line>, str) needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    // It takes each backslash of a path that it is asked for as a slash (tried with 2.54). The git of a Linux does not.
+    if (file.contains("\\") || old.contains("\\")) && wsl.place_of(path) is .None { return ([], BACKSLASH.clone()) }
+    let args: Vec<str> = ["log", "--no-walk", "--format=", "-p", "-U3", "--inter-hunk-context=0", "--diff-merges=first-parent", "-M", "--no-ext-diff", "--no-textconv", "--submodule=short", sha.clone(), "--", file.clone()]
+    if old != "" { args.push(old.clone()) }
+    let (text, cut) = run(env, path, args, BYTES)?
+    shown_lines(text, cut)
+}
+
+/// With more lines or files than this nobody reads a change as a whole [choice]. The largest edit that was the same everywhere has 361 files and 722 lines
+/// (ThingsBoard, 8a3fe43eec).
+priv const AS_WHOLE: (u64, u64) = (4_000, 1_000)
+
+/// The lines of all files of a change, asked for once. Empty when there are too many, or when git tells them apart in another way than the list of files: then
+/// each is asked for when it is opened.
+priv fn read_texts(env: repo.Env, path: str, sha: str, files: Vec<repo.File>) -> Vec<repo.Text> needs { std.sys.Clock, std.sys.Process } {
+    let lines = 0u64
+    for f in files { lines += f.plus + f.minus }
+    if files.len() == 0 || files.len() > AS_WHOLE.1 || lines > AS_WHOLE.0 { return [] }
+    let args: Vec<str> = ["log", "--no-walk", "--format=", "-p", "-U3", "--inter-hunk-context=0", "--diff-merges=first-parent", "-M", "--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=none", sha.clone()]
+    let (text, cut) = try { run(env, path, args, BYTES)? } catch { repo.Error { .. } => return [] }
+    // Every line of a file has a sign before it, so this can only be git's own.
+    let each = "\n${text}".split("\ndiff --git ")
+    if cut || each.len() != files.len() + 1 { return [] }
+    let all: Vec<repo.Text> = []
+    for ix in 0..files.len() {
+        let (lines, note) = repo.lines_of(each[ix + 1])
+        let (plus, minus) = (0u64, 0u64)
+        for l in lines { match l.kind { .Added => plus += 1, .Removed => minus += 1, _ => {} } }
+        if (plus, minus) != (files[ix].plus, files[ix].minus) { return [] }
+        all.push(repo.Text { path: files[ix].path.clone(), lines, note: note.words() })
+    }
+    all
+}
+
+/// Git always ends a patch line with LF. A fragment at the byte limit cannot prove a finding.
+priv fn shown_lines(text: str, cut: bool) -> (Vec<repo.Line>, str) {
+    if !cut { let (lines, note) = repo.lines_of(text); return (lines, note.words()) }
+    let end = try { std.text.rfind(text, "\n")? + 1 } catch { std.NotFound { .. } => 0 }
+    let (lines, _) = repo.lines_of(text[0..end].clone())
+    (lines, "This is only the beginning: the changes of this file are larger than 16 MB")
+}

@@ -91,7 +91,7 @@ stateDiagram-v2
 
 - A page names a control and its pane (`State.landmark` in `app/pages.blood`). For a heading the editor names the row by its byte in the text, so wrapping can change. For a day it also names the date. Changes points to the title of the open change. Map points to the file after its lines arrive, or supplies a rectangle inside the map. The reader distinguishes notes (an empty file, different line endings) from failures (binary, too large or missing).
 - The window checks the start against the pane, the room below Back and the size of the window (`app/visible.blood`, `pkg/look/target.blood`). The window waits while Blood has a frame to submit. The reply concerns that one layout. It promises neither the whole document nor that somebody looked at it. Another program can cover Workspace.
-- "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/git/reach.blood`, `pkg/git/have.blood`).
+- "There is no such commit" is said only after a complete look: every project that the name can mean, and every commit that git has a name for (`pkg/vcs/reach.blood`, `pkg/vcs/have.blood`).
 - A place is read as the map reads it, and one rule says what is there and which box shows it (`pkg/map/reach.blood`, `box_at`).
 - A page is there by exactly its name (`pkg/files/named.blood`), in the folder of the Wiki or of Tasks. The page below takes it over, so both have it; what somebody typed and is not saved yet stays.
 - Only the newest call is alive. An older one hears so at once, and what git still says to it covers nothing.
@@ -367,7 +367,7 @@ flowchart LR
 - Refused by the [council](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md): rounds over all projects (each waits for the slowest one), an `sh` that stays open in the Linux (joined questions are as quick), and a list of silent projects (one that hangs has its own tasks and no more).
 - **One task keeps the line, and starts another when there is something to ask.** The first try had 24 workers that stood ready for the worst case. A window at rest took 163 MB in place of 135, and `app/quiet.ps1` refused it. Threads that have nothing to do for 5 s go back to Windows (Blood 0.0.25, `CARRIER_IDLE_NS`).
 
-**What does not wait for each other travels together** (#751, `git.ask_all`). Before, each search of a project waited for the one before it.
+**What does not wait for each other travels together** (#751, `vcs.ask_all`). Before, each search of a project waited for the one before it.
 
 ```mermaid
 flowchart LR
@@ -376,7 +376,7 @@ flowchart LR
 
 - **No search for a kind of code that no file is of** (`calls.Kinds`): each one walks through the whole folder.
 - **Every line that names a class or an interface is asked for once** (`DECLARED`). Where a type above a controller stands is looked up in there, in place of a search for each level.
-- **A search has four threads**, and not one for each core as git would take: on 32 cores that took longer and asked for three times the memory (`pkg/git/settings.blood`). With 32 threads only two searches of a project were let run at once; with four that rule changed nothing any more, so it is gone.
+- **A search has four threads**, and not one for each core as git would take: on 32 cores that took longer and asked for three times the memory (`pkg/vcs/settings.blood`). With 32 threads only two searches of a project were let run at once; with four that rule changed nothing any more, so it is gone.
 
 ### What git is told
 
@@ -385,7 +385,7 @@ A person sets how git shows things to eyes; here a program reads them. With `gre
 ```mermaid
 flowchart LR
   P["settings of the person<br/>and of the project"] --> G
-  L["one list, before every command<br/>(pkg/git/settings.blood)"] -->|goes before them| G[git] --> A["the same answer<br/>on every computer"]
+  L["one list, before every command<br/>(pkg/vcs/settings.blood)"] -->|goes before them| G[git] --> A["the same answer<br/>on every computer"]
 ```
 
 - **One list for every git**, and not a switch at each question, for the next question would lack it. Each of 71 settings was tried alone against 34 questions of all kinds: 12 changed answers. What is on the list has a test that fails without it.
@@ -400,7 +400,7 @@ flowchart LR
 
 A git older than 2.40 is therefore named in Changes and for the AI, with its version and with what is missing, for Windows and for each Linux (#933, `pkg/repo/gits.blood`). A new enough one is asked once, an old one at every look, so that the line goes when it was renewed.
 
-**An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
+**An answer about all projects looks at four of them side by side** (#751, `vcs.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
 
 | ten projects, seconds | in a Linux | on Windows |
 |---|---|---|
@@ -408,31 +408,32 @@ A git older than 2.40 is therefore named in Changes and for the AI, with its ver
 | what is different after the answer | 1.3, now **0.6** | 0.5, now **0.3** |
 | what colleagues brought meanwhile | 1.2, now **0.6** | 0.3, now **0.1** |
 
-- One project that cannot be read loses its own answer and no other (`pkg/git/side_tests.blood`).
+- One project that cannot be read loses its own answer and no other (`pkg/vcs/side_tests.blood`).
 - The red alarm compares each main line with itself in the same way. Who still calls what is gone is looked for one after the other: it is rare, and reads all projects.
 
 **What comes late still counts** (#881). The pages look every 20 seconds, and git may take a minute. A question about a folder is therefore out once, and its answer counts whenever it comes, as long as the folder is still there: `State.owed` in [Changes](../../pkg/changes/asking.blood) and on the [Map](../../pkg/map/map.blood). A number for each look is right only where the question itself becomes another one, as for a comparison. Before that, a project whose git needed more than 20 seconds never showed its uncommitted work, and each look asked again beside the last one. The Wiki reads all its files the same way since #887 (`State.ask` in [Wiki](../../pkg/wiki/wiki.blood)): once at a time, and once more when somebody asked or something was written here meanwhile.
 
-**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason. That holds inside a Linux too, where several questions travel together: each has its own minute there (`timeout`, coreutils), and ends its own git when the trip is cut off ([`ask.blood`](../../pkg/git/ask.blood)). It holds between projects as well (#966): one clone without the contents of its files silenced the red alarm for 205 projects, and let them all be searched again every 20 seconds. Now it is named beside the alarm. A refusal of git is an answer and holds until something moves; only a silence is asked again, and less and less often while it lasts ([broken.blood](../../pkg/calls/broken.blood)).
+**What is not known takes nothing else with it** (#881). When git does not tell what is not committed, the files stand on the Map and the branches in Changes all the same, and a line names the reason. That holds inside a Linux too, where several questions travel together: each has its own minute there (`timeout`, coreutils), and ends its own git when the trip is cut off ([`ask.blood`](../../pkg/vcs/ask.blood)). It holds between projects as well (#966): one clone without the contents of its files silenced the red alarm for 205 projects, and let them all be searched again every 20 seconds. Now it is named beside the alarm. A refusal of git is an answer and holds until something moves; only a silence is asked again, and less and less often while it lasts ([broken.blood](../../pkg/calls/broken.blood)).
 
-**Nothing is no "no"** (#893). Git answers yes, no, or not at all: it was not there, took too long, or was stopped. A silence that was taken for a no stayed for as long as the program ran: a merged branch in the open work, a lost access rule without its mark. So the place where every question to git passes notes a silence in what the question was asked with (`repo.Env`, [env.blood](../../pkg/repo/env.blood)), and no function in between can lose it. Each project and each question has a note of its own (`Env.apart`). [unsure.blood](../../pkg/git/unsure.blood) says for every kind of answer what it is worth then; a new kind does not compile without its line. Changes says it, and asks again when the person comes back (`Facts.ask_again`). [no_answer_tests.blood](../../pkg/git/no_answer_tests.blood) silences each git of each question once. The questions who calls what and those of the map have the same test beside them (#900): `pkg/calls` names the projects in which nobody could look, or says `unsaid`; the map says `lost`, and its questions that are asked only once, where a moved file went and which files a change has, are asked again.
+**Nothing is no "no"** (#893). Git answers yes, no, or not at all: it was not there, took too long, or was stopped. A silence that was taken for a no stayed for as long as the program ran: a merged branch in the open work, a lost access rule without its mark. So the place where every question to git passes notes a silence in what the question was asked with (`repo.Env`, [env.blood](../../pkg/repo/env.blood)), and no function in between can lose it. Each project and each question has a note of its own (`Env.apart`). [unsure.blood](../../pkg/vcs/unsure.blood) says for every kind of answer what it is worth then; a new kind does not compile without its line. Changes says it, and asks again when the person comes back (`Facts.ask_again`). [no_answer_tests.blood](../../pkg/vcs/no_answer_tests.blood) silences each git of each question once. The questions who calls what and those of the map have the same test beside them (#900): `pkg/calls` names the projects in which nobody could look, or says `unsaid`; the map says `lost`, and its questions that are asked only once, where a moved file went and which files a change has, are asked again.
 
 The same holds for files (#904). One that cannot be read at the first look is not one that is not there: Today offers no second page for a line then, the Map says that it lacks its notes, a page of the wiki is not told as new later, and a WSL that does not answer is not "no Linux" (`wsl.names`). [unread_tests.blood](../../app/unread_tests.blood) lets each read of a window that opens fail, and each one of the look after another program changed everything: a page shows what it shows else, or says what it lacks.
 
-**A picture that is still right is not made again** (#955). An open page of Changes asks every 20 seconds, and nearly always nothing moved. So each picture has a stamp for everything it was made of: where branches and tags stand, what is checked out, who looks and since when, which old releases are wanted, where a cut clone ends, and the day. The page brings the stamp along, and while it holds git reads no history and only the time of the last fetch comes back (`picture_stamp`, `pkg/git/tree.blood`). Whoever comes back to the page brings none and gets everything anew. An answer that git gave only in part has no stamp.
+**A picture that is still right is not made again** (#955). An open page of Changes asks every 20 seconds, and nearly always nothing moved. So each picture has a stamp for everything it was made of: where branches and tags stand, what is checked out, who looks and since when, which old releases are wanted, where a cut clone ends, and the day. The page brings the stamp along, and while it holds git reads no history and only the time of the last fetch comes back (`picture_stamp`, `pkg/vcs/tree.blood`). Whoever comes back to the page brings none and gets everything anew. An answer that git gave only in part has no stamp.
 
-**A project in which nothing moved is not asked at all** (#979). To find out that a stamp still holds took git three to five starts for each project, and inside a Linux 69 programs and threads. So each look first hears whether something moved: in the files, or where git keeps the branches (`repo.Heard`). Each answer keeps the question that it answered, with what was heard in it; when the next question would be the same to the letter, none is sent (`pkg/changes/unmoved.blood`).
+**A project in which nothing moved is not asked at all** (#979). To find out that a stamp still holds took git three to five starts for each project, and inside a Linux 69 programs and threads. So one look every 20 seconds, for all pages together, first hears whether something moved: in the files, or where git keeps the branches (`repo.Heard`). Each answer keeps the question that it answered, with what was heard in it; when the next question would be the same to the letter, none is sent (`pkg/changes/unmoved.blood`). That holds for the pictures, the lists and the open work of a project, and for the main lines of all of them, on which the red alarm and "tell me when it is in main" stand. Those are asked for behind the look, with the list of projects that it has just read (`State.watch`); before, they read all folders once more, on every page.
 
 | | |
 |---|---|
-| Inside a Linux | one script for all projects of the look: the files that git finds changed or new, and the small files of git, each with its time and size (`pkg/git/heard.blood`) |
+| Inside a Linux | one script for all projects of the look: the files that git finds changed or new, and the small files of git, each with its time and size (`pkg/vcs/heard.blood`) |
 | On Windows | nobody listens yet, and git is asked as before |
+| The list of projects of a folder inside a Linux | the last one stands while nothing moved in the folder, in the `.git` of each project and in what git knows of its worktrees; the same script looks there |
 | Something was left out, by the script or by git | asked again at the next look |
 | What moves outside of a project, such as the settings of git for the whole computer | all is asked once more after ten minutes |
 
 It never says what moved, so a mistake in it can only cost a question, or show something ten minutes late.
 
-Measured on 31 December 2026 with ten projects in a Linux and nobody at the window, processor time in three minutes: the Linux 17.8 s before and 7.6 s now, the program 2.4 s and 1.1 s. Most of what is left is the list of projects itself, whose small files the program reads through the share of Windows: 90 of them cost the Linux 2.7 s when they were read in one go.
+Measured on 31 December 2026 with ten projects in a Linux and nobody at the window, processor time in three minutes: the Linux 17.8 s before and 7.6 s with the first step, the program 2.4 s and 1.1 s. A trace of the file server in the Linux then showed who else read there: the question for the main lines, which went through all folders again on every page. Without that, and with the list of projects that stands, the same evening and one after the other: the Linux 9.3 s and 4.3 s, the program 1.2 s and 0.2 s. What is left is the script that listens.
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one. The same holds for the tasks (#921): a look that reads no file and misses none leaves the cards as they are (`State.take` in [Tasks](../../pkg/tasks/disk.blood)). So whatever else changes what a card shows arranges the cards itself. And what the window does with all lines, tasks or days at a look goes through them once, with a map or a set and never with a search for each of them.
 
@@ -456,7 +457,7 @@ A name in Linux can have any sign but `/`. Windows allows nine of them (`" * : <
 
 - **The whole program uses the name that git has.** One layer in front of all files gives Windows the other one, and gives the real one back when a folder is listed (`pkg/shares/named.blood`, `pkg/wsl/signs.blood`). No area knows about it.
 - **Not covered:** a new file in a folder whose own name has such a sign. The program writes into no folder of a project.
-- A made history with such names is asked every question that the program has for git, on Windows and inside a Linux (`pkg/git/history_tests.blood`).
+- A made history with such names is asked every question that the program has for git, on Windows and inside a Linux (`pkg/vcs/history_tests.blood`).
 
 ## When files do not answer
 
@@ -475,7 +476,7 @@ stateDiagram-v2
 - **While it is silent, every other call fails at once.** Other Linux systems and the files of Windows are read as always. "Not there" is an answer like any other.
 - **It is one layer in front of all files**, for the workers and the window. An area only sees a call that failed with `TimedOut`.
 - **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
-- **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
+- **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/vcs/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
 - **The program ends without what nobody will see** (`app/crew.blood`, #879). After the window is closed it waits for what is owed: a message, a new name in the pages, the history, a copy. It gives up when nothing was finished for 75 seconds, for a program that a worker has started may take a minute, and a slow disk that works is not cut off (#938). What only reads is not waited for (`Job.holds` in `app/behind.blood`), and Windows ends its git with the program. Then the last words are kept.
 
 ## On a computer with one processor core

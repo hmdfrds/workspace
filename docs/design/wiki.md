@@ -142,7 +142,7 @@ The head of a page is for the program and the AI, so it is folded. "Edit", or th
 | 6 | the commit of the page, or a file, is not on this computer | grey, and it says that |
 | 7 | nobody has it | **yellow** |
 
-In the code: `pkg/git/holds.blood` (the rule) and `pkg/git/gather.blood` (how git is asked). The 128 situations and the ideas that were refused: [council-releases.md](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/wiki/council-releases.md).
+In the code: `pkg/vcs/holds.blood` (the rule) and `pkg/vcs/gather.blood` (how git is asked). The 128 situations and the ideas that were refused: [council-releases.md](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/wiki/council-releases.md).
 
 **A page without any proof is judged by its places** (#308): did `develop` itself ever have the lines that the page's side wrote there? 85 of 100 are enough. So nothing is said after a merge, a squash or a port by hand, and `in release/10, not in develop` after a merge that took nothing over. Four ways and 660 measured places: [trials/wiki-arrived](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-arrived/README.md).
 
@@ -421,7 +421,7 @@ flowchart LR
   J --> C[not known, and why]
 ```
 
-- **One rule.** The open page and this answer use the same questions (`claims_in`) and the same judgement (`git.held_of`, `other_value`), so they cannot differ. Work that is on its way is not called out of date.
+- **One rule.** The open page and this answer use the same questions (`claims_in`) and the same judgement (`vcs.held_of`, `other_value`), so they cannot differ. Work that is on its way is not called out of date.
 - **It never says that a page is true.** For the second group a sentence can be wrong all the same, so its places are named to be read.
 - **Time.** 50 pages with 150 quotes in a project with 30,826 commits: 1.0 s when 2 had something gone, 6.5 s when 21 had. One page after the other took 14.9 s. It has 24 s, and a project that hangs at most half of what is left (#912): then the answer says from which page on nobody looked.
 - **No AI is told to begin with it.** Claude's smallest model, 40 made-up pages with 6 false ones, five runs each: without it, it mended 6 of 6 each time. Told to use it, it either read a quarter less and once overlooked two false pages, or found all and read no less ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/755-wiki-check/README.md)). So it is there for whoever asks, with one line in the list of commands. Not tried: a wiki with more code than a model can read through.

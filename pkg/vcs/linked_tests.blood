@@ -1,0 +1,97 @@
+/// Links to commits, asked of real repositories.
+namespace vcs
+
+/// Projects are looked for right below a folder, so the two of one name need one each.
+fn ask_linked(t: trial.Trial, asked: Vec<str>, known: Vec<repo.Linked> = []) -> Vec<repo.Linked> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } { linked(t.env, rooted([t.folder.clone(), "${t.folder}/old", "${t.folder}/new"]), asked, known) }
+
+fn linked_words(all: Vec<repo.Linked>) -> str { std.text.join([if l.made is .Some(m) { m.stand() } else { "nowhere" } for l in all], ", ") }
+
+test "the word of a link follows its commit: not merged, merged, rebased, taken in as one commit (issue #197)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let start = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "export"])
+        let a = t.commit("shop", "Export", "", "Ana", 1_700_000_100)?
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let asked: Vec<str> = ["Changes/shop/${a[0..12]}", "Changes/shop/${start[0..7]}"]
+        let first = ask_linked(t, asked)
+        std.test.assert_eq_str("open", linked_words(first), "not merged, in main")
+        let _ = t.run("shop", ["merge", "-q", "--no-ff", "-m", "Merge export", "export"], "Ana", 1_700_000_200)
+        std.test.assert_eq_str("merged", linked_words(ask_linked(t, asked, first)), "in main, in main")
+        // Rebased: the link has the old commit, and the word is of the new one.
+        let _ = t.run("shop", ["checkout", "-q", "-b", "tax"])
+        let b = t.commit("shop", "Tax", "", "Ana", 1_700_000_300)?
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.commit("shop", "Other", "", "Ben", 1_700_000_400)?
+        let _ = t.run("shop", ["checkout", "-q", "tax"])
+        let _ = t.run("shop", ["rebase", "-q", "main"], "Ana", 1_700_000_500)
+        std.test.assert_eq_str("rebased", linked_words(ask_linked(t, ["Changes/shop/${b}"])), "not merged")
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.run("shop", ["merge", "-q", "--squash", "tax"])
+        let _ = t.run("shop", ["commit", "-q", "-m", "Tax (#7)"], "Ana", 1_700_000_600)
+        std.test.assert_eq_str("as one commit", linked_words(ask_linked(t, ["Changes/shop/${b}"])), "in main")
+    }
+}
+
+test "a commit is nowhere only when every project of that name was asked and has all of its past (issue #197)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        for name in ["old/api", "new/api"] { t.start(name)? }
+        let _ = t.commit("old/api", "Old", "", "Ana", 1_700_000_000)?
+        let sha = t.commit("new/api", "New", "", "Ana", 1_700_000_100)?
+        let nobody = "Changes/api/0123456789ab"
+        std.test.assert_eq_str("asked", linked_words(ask_linked(t, [nobody.clone(), "Changes/api/${sha}"])), "in main, nowhere")
+        // A project that is not here, and no commit at all.
+        assert ask_linked(t, ["Changes/shop/0123456789ab", "Changes/api/x", "Map/api"]).len() == 0
+        // Its old commits were left out when it was cloned.
+        t.write("old/api/.git/shallow", "${sha}\n")?
+        assert ask_linked(t, [nobody.clone()]).len() == 0
+        // Git cannot read it now.
+        t.write("old/api/.git/shallow", "")?
+        std.sys.Fs.remove("${t.folder}/old/api/.git/shallow")?
+        t.write("old/api/.git/config", "[core\n")?
+        assert ask_linked(t, [nobody.clone()]).len() == 0
+    }
+}
+
+test "a link that git cannot decide keeps no other link from its answer, and a damaged project of that name could have the commit (#670)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("new/api")?
+        let sha = t.commit("new/api", "Start", "", "Ana", 1_700_000_000)?
+        let two = "Changes/api/${twins(t, "new/api")[0][0..7]}"
+        let nobody = "Changes/api/0123456789ab"
+        // One of the folders is not there: a drive that is not plugged in could have it.
+        std.test.assert_eq_str("a folder is missing", linked_words(ask_linked(t, [nobody.clone(), "Changes/api/${sha}"])), "in main")
+        t.write("old/notes.txt", "a")?
+        let all = ask_linked(t, [two.clone(), nobody.clone(), "Changes/api/${sha}"])
+        assert !all.any(|l| l.address == two)
+        std.test.assert_eq_str("the others", linked_words(all), "in main, nowhere")
+        t.write("old/api/.git/HEAD", "")?
+        std.test.assert_eq_str("beside a damaged one", linked_words(ask_linked(t, [nobody.clone(), "Changes/api/${sha}"])), "in main")
+    }
+}
+
+test "while no branch moved the answer is the one from before (issue #197)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let sha = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let asked: Vec<str> = ["Changes/shop/${sha}"]
+        let first = ask_linked(t, asked)
+        // Nobody would say this of it when asked.
+        let known: Vec<repo.Linked> = [repo.Linked { made: .None, ..first[0].clone() }]
+        assert linked_words(ask_linked(t, asked, known)) == "nowhere"
+        let _ = t.commit("shop", "More", "", "Ana", 1_700_000_100)?
+        assert linked_words(ask_linked(t, asked, known)) == "in main"
+    }
+}

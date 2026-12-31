@@ -1,0 +1,297 @@
+/// The clock of git against the clock of opencode, on small repositories whose commits have fixed seconds.
+namespace vcs
+
+/// A command that ran for a few seconds around `at`.
+fn ran(number: u64, at: i64, text: str, folder: str = "") -> repo.Run { repo.Run { number, helper: "ses_${number}", text: text.clone(), folder: folder.clone(), from: at * 1000 - 1500, to: at * 1000 + 1500, commits: true } }
+
+/// "47 shop Pay here" for each commit, in the order of the lines.
+fn made_words(all: Vec<repo.Made>) -> str {
+    let rows = ["${m.number} ${m.name} ${m.title} ${match m.far { .Gone => "gone", .Alone => "alone", .Here => "here", .Server => "server", .Main => "in ${std.text.join(m.lines, "+")}", .Back => "back" }}" for m in all]
+    rows.sort()
+    std.text.join(rows, ", ")
+}
+
+fn ask_made(t: trial.Trial, runs: Vec<repo.Run>, known: Vec<repo.Made> = [], was: std.Map<str, str> = std.Map.new<str, str>()) -> (Vec<repo.Made>, std.Map<str, str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    made(t.env, rooted([t.folder.clone()]), runs, known, was, |at| local(at))
+}
+
+test "while a long command runs, what others commit elsewhere is not its own" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        for name in ["shop", "shop-ui"] { t.start(name)?; let _ = t.commit(name, "Start", "", "Ana", 1_700_000_000)? }
+        let _ = t.commit("shop", "Other", "", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop-ui", "Button", "", "Ana", 1_700_000_110)?
+        // It began in the one and committed in the other.
+        let r = ran(47, 1_700_000_100, "cd ../shop-ui && npm test && git commit -qam x", "/w/shop")
+        r.to = 1_700_000_120_000
+        std.test.assert_eq_str("goes there", made_by(t, [r.clone()]), "47 shop-ui Button in main")
+        r.text = "npm test && git commit -qam x"
+        std.test.assert_eq_str("stays here", made_by(t, [r]), "47 shop Other in main")
+    }
+}
+
+test "one commit command cannot claim two commits in the same folder (#152)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.commit("shop", "By hand", "", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop", "Export", "", "Ana", 1_700_000_110)?
+        let r = ran(47, 1_700_000_100, "mvn verify && git commit", "/w/shop")
+        r.to = 1_700_000_111_000
+        std.test.assert_eq_str("cannot tell which", made_by(t, [r.clone()]), "")
+        r.text = "git commit -m 'Fix commit message'"
+        std.test.assert_eq_str("still one", made_by(t, [r.clone()]), "")
+        let both = "47 shop By hand in main, 47 shop Export in main"
+        for text in ["git commit && git commit", "git rebase main", "git cherry-pick a b"] {
+            r.text = text.clone()
+            std.test.assert_eq_str("can make both", made_by(t, [r.clone()]), both)
+        }
+        std.test.assert_eq_str("two commands", made_by(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_110, "git commit", "/w/shop")]), both)
+        r.text = "mvn verify && git commit"
+        std.test.assert_eq_str("one clear match", made_by(t, [r.clone(), ran(47, 1_700_000_110, "git commit", "/w/shop")]), "47 shop Export in main")
+        let _ = t.commit("shop", "Login", "", "Ana", 1_700_000_111)?
+        r.text = "git commit && git commit"
+        std.test.assert_eq_str("two orders cannot make three", made_by(t, [r]), "")
+    }
+}
+
+test "one odd letter in an old title hides no commit of the log (#401)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        // Git warns of a title that is not in UTF-8, and writes its bytes into the log as they are.
+        let odd = std.bytes.of_str("Old title\n")
+        odd[3] = 0x97
+        std.sys.Fs.write("${t.folder}/title", odd)?
+        let _ = t.run("shop", ["commit", "-q", "--allow-empty", "-F", "${t.folder}/title"], "Ana", 1_700_000_000)
+        let _ = t.commit("shop", "Export", "", "Ana", 1_700_000_100)?
+        std.test.assert_eq_str("the newer one", made_by(t, [ran(47, 1_700_000_100, "git commit", "/w/shop")]), "47 shop Export in main")
+        assert made_by(t, [ran(48, 1_700_000_000, "git commit", "/w/shop")]).starts_with("48 shop Old")
+    }
+}
+
+test "a rebase makes another commit of the same work" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "47-export"])
+        let old = t.commit("shop", "Export: both lists", "", "Ana", 1_700_000_100)?
+        let (first, stamps) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop")])
+        std.test.assert_eq_str("before", made_words(first), "47 shop Export: both lists alone")
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        // The same title at another time is somebody else's.
+        let _ = t.commit("shop", "Export: both lists", "other.txt", "Ben", 1_700_000_150)?
+        let _ = t.run("shop", ["checkout", "-q", "47-export"])
+        let _ = t.run("shop", ["rebase", "-q", "main"], "Ana", 1_700_000_200)
+        let now = t.run("shop", ["rev-parse", "HEAD"])
+        let (second, _) = ask_made(t, [], first, stamps)
+        assert now != old && second.len() == 1 && second[0].sha == now && second[0].was == old && second[0].far == repo.Far.Alone
+        // Without a branch it is gone.
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.run("shop", ["branch", "-q", "-D", "47-export"])
+        std.test.assert_eq_str("gone", made_words(ask_made(t, [], first).0), "47 shop Export: both lists gone")
+    }
+}
+
+fn made_by(t: trial.Trial, runs: Vec<repo.Run>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { made_words(ask_made(t, runs).0) }
+
+test "a commit belongs to the command that ran in its second and names its project" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        for name in ["shop", "shop-ui"] { t.start(name)?; let _ = t.commit(name, "Start", "", "Ana", 1_700_000_000)? }
+        let _ = t.commit("shop", "Pay", "", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop-ui", "Button", "", "Ana", 1_700_000_200)?
+        std.test.assert_eq_str("by the folder", made_by(t, [ran(47, 1_700_000_100, "git commit -m x", "C:\\work\\Shop")]), "47 shop Pay in main")
+        std.test.assert_eq_str("by the command", made_by(t, [ran(47, 1_700_000_200, "cd ../shop-ui && git commit -qam x")]), "47 shop-ui Button in main")
+        // Another project, a throwaway one, another time, and a name that only begins the same.
+        std.test.assert_eq_str("not named", made_by(t, [ran(47, 1_700_000_100, "cd /tmp/try && git commit -qam x")]), "")
+        std.test.assert_eq_str("too late", made_by(t, [ran(47, 1_700_000_110, "git commit", "shop")]), "")
+        std.test.assert_eq_str("longer name", made_by(t, [ran(47, 1_700_000_100, "git commit", "/w/shop-ui")]), "")
+        // Two lines, each with its own.
+        std.test.assert_eq_str("two lines", made_by(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(48, 1_700_000_200, "git commit", "/w/shop-ui")]), "47 shop Pay in main, 48 shop-ui Button in main")
+        // One order to commit that fits in both projects says nothing, and two orders in one command are two commits.
+        let both = ran(47, 1_700_000_150, "for p in shop shop-ui; do git -C $$p commit; done")
+        both.from = 1_700_000_099_000
+        both.to = 1_700_000_201_000
+        std.test.assert_eq_str("one order", made_by(t, [both.clone()]), "")
+        both.text = "git -C shop commit -qm x && git -C shop-ui commit -qm x"
+        std.test.assert_eq_str("two orders", made_by(t, [both]), "47 shop Pay in main, 47 shop-ui Button in main")
+    }
+}
+
+test "either checkout can come first and the commit still names one repository (#134)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["worktree", "add", "-q", "-b", "134-parcel", "../parcel box"])
+        let sha = t.commit("parcel box", "Weight", "", "Ana", 1_700_000_100)?
+        let .Some(main) = project_at("${t.folder}/shop") else { assert false; return }
+        let .Some(other) = project_at("${t.folder}/parcel box") else { assert false; return }
+        let .Some(id) = std.sys.Fs.stat(main.store)?.file_id() else { assert false; return }
+        let order = ran(1, 1_700_000_100, "git commit -m Weight", other.path)
+        for (a, b) in [(main.clone(), other.clone()), (other.clone(), main.clone())] {
+            let projects: Vec<repo.Project> = [repo.Project { first: true, ..a.clone() }, repo.Project { first: false, ..b.clone() }]
+            let all = found_in(t.env, projects, [order.clone()], |_at: i64| Option<std.time.DateTime>.None)
+            assert all.len() == 1 && all[0].sha == sha && all[0].path == a.path
+            assert all[0].store_id == repo.disk_id(id)
+        }
+    }
+}
+
+test "commits of a worktree are found, also when it was removed" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["worktree", "add", "-q", "-b", "47-export", "../aside/shop-47"])
+        let _ = t.commit("aside/shop-47", "Export", "", "Ana", 1_700_000_100)?
+        // Beside it, in the same second, somebody else commits in the project itself.
+        let _ = t.commit("shop", "Other", "", "Ana", 1_700_000_100)?
+        let runs: Vec<repo.Run> = [ran(47, 1_700_000_100, "git commit -qam x", "/w/aside/shop-47")]
+        std.test.assert_eq_str("there", made_words(ask_made(t, runs).0), "47 shop Export alone")
+        std.test.assert_eq_str("the project itself", made_words(ask_made(t, [ran(48, 1_700_000_100, "git commit", "/w/shop")]).0), "48 shop Other in main")
+        let _ = t.run("shop", ["worktree", "remove", "../aside/shop-47"])
+        std.test.assert_eq_str("removed", made_words(ask_made(t, runs).0), "47 shop Export alone")
+    }
+}
+
+test "how far a commit has come, and what is asked again" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["clone", "-q", "--bare", ".", "../server"])
+        let _ = t.run("shop", ["remote", "add", "origin", "../server"])
+        let _ = t.run("shop", ["fetch", "-q", "origin"])
+        let _ = t.run("shop", ["checkout", "-q", "-b", "47-export"])
+        let _ = t.commit("shop", "Export", "", "Ana", 1_700_000_100)?
+        let (first, stamps) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop")])
+        std.test.assert_eq_str("only here", made_words(first), "47 shop Export here")
+        // Nothing moved, so nothing is asked.
+        assert ask_made(t, [], first, stamps).0.len() == 0
+        // Merged on this computer only: the server has it not.
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.run("shop", ["merge", "-q", "--no-ff", "-m", "Merge it", "47-export"])
+        std.test.assert_eq_str("merged here", made_words(ask_made(t, [], first, stamps).0), "47 shop Export here")
+        let _ = t.run("shop", ["push", "-q", "origin", "47-export"])
+        let (second, again) = ask_made(t, [], first, stamps)
+        std.test.assert_eq_str("pushed", made_words(second), "47 shop Export server")
+        // Taken in as another commit, and the branch is gone everywhere: it was there.
+        let _ = t.run("shop", ["reset", "-q", "--hard", "HEAD^"])
+        let _ = t.run("shop", ["push", "-q", "origin", ":47-export"])
+        let _ = t.run("shop", ["branch", "-q", "-D", "47-export"])
+        std.test.assert_eq_str("was there", made_words(ask_made(t, [], second, again).0), "47 shop Export server")
+        std.test.assert_eq_str("never was there", made_words(ask_made(t, [], first).0), "47 shop Export gone")
+        let _ = t.run("shop", ["push", "-q", "origin", "${second[0].sha}:refs/heads/main"])
+        std.test.assert_eq_str("landed", made_words(ask_made(t, [], second, again).0), "47 shop Export in main")
+    }
+}
+
+test "a branch that was merged as one commit is in main, with all its commits, also when it was deleted" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["clone", "-q", "--bare", ".", "../server"])
+        let _ = t.run("shop", ["remote", "add", "origin", "../server"])
+        let _ = t.run("shop", ["checkout", "-q", "-b", "47-export"])
+        let _ = t.commit("shop", "Export", "", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop", "Tests", "", "Ana", 1_700_000_200)?
+        let _ = t.run("shop", ["push", "-q", "origin", "47-export"])
+        let (first, stamps) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_200, "git commit", "/w/shop")])
+        std.test.assert_eq_str("pushed", made_words(first), "47 shop Export server, 47 shop Tests server")
+        // Somebody presses the button on the server, and the branch goes.
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.run("shop", ["merge", "-q", "--squash", "47-export"])
+        let _ = t.run("shop", ["commit", "-q", "-m", "Export (#12)"], "Budi", 1_700_000_500)
+        let _ = t.run("shop", ["push", "-q", "origin", "main"])
+        let (second, _) = ask_made(t, [], first, stamps)
+        std.test.assert_eq_str("merged", made_words(second), "47 shop Export in main, 47 shop Tests in main")
+        // Work goes on in the branch: only what was there at the time came in.
+        let _ = t.run("shop", ["checkout", "-q", "47-export"])
+        let _ = t.commit("shop", "More", "", "Ana", 1_700_000_600)?
+        let _ = t.run("shop", ["push", "-q", "origin", "47-export"])
+        let (more, _) = ask_made(t, [ran(47, 1_700_000_600, "git commit", "/w/shop")], first, stamps)
+        std.test.assert_eq_str("and went on", made_words(more), "47 shop Export in main, 47 shop More server, 47 shop Tests in main")
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.run("shop", ["push", "-q", "origin", ":47-export"])
+        let _ = t.run("shop", ["branch", "-q", "-D", "47-export"])
+        std.test.assert_eq_str("and deleted at once", made_words(ask_made(t, [], first, stamps).0), "47 shop Export in main, 47 shop Tests in main")
+        // git throws the old commits away after some weeks.
+        let _ = t.run("shop", ["reflog", "expire", "--expire=now", "--all"])
+        let _ = t.run("shop", ["gc", "-q", "--prune=now"])
+        std.test.assert_eq_str("and forgotten", made_words(ask_made(t, [], second).0), "47 shop Export in main, 47 shop Tests in main")
+    }
+}
+
+test "commits that came one by one are in their line, which is named once" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "47-export"])
+        let _ = t.commit("shop", "Export", "", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop", "Tests", "", "Ana", 1_700_000_200)?
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        // Both of them and the end of the branch are there, so each is found in two ways.
+        let _ = t.run("shop", ["cherry-pick", "47-export~1", "47-export"], "Budi", 1_700_000_500)
+        let (all, _) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_200, "git commit", "/w/shop")])
+        std.test.assert_eq_str("both", made_words(all), "47 shop Export in main, 47 shop Tests in main")
+        assert all.all(|m| m.lines == ["main"])
+    }
+}
+
+test "a line of git's log is a commit only when it made one" {
+    let titles: Vec<str> = []
+    for what in ["commit: Pay: once", "commit (amend): Pay", "commit (merge): Merge x", "merge 47-x: Merge made by the 'ort' strategy.", "merge 47-x: Fast-forward", "rebase (pick): A", "rebase (start): checkout main", "rebase (finish): returning to refs/heads/x", "checkout: moving from a to b", "reset: moving to HEAD~1", "cherry-pick: B", "revert: Revert \"B\"", "pull: Fast-forward", "clone: from x"] {
+        if noted(Move { of: ITSELF.clone(), sha: "2222", at: 1_700_000_000, who: "Ana Lee", said: what.clone() }) is .Some(m) { assert m.sha == "2222" && m.who == "Ana Lee" && m.at == 1_700_000_000; titles.push("${m.title}${if m.merge { "*" } else { "" }}") }
+    }
+    std.test.assert_eq_str("titles", std.text.join(titles, ", "), "Pay: once, Pay, Merge x*, Merge 47-x*, A, B, Revert \"B\"")
+}
+
+test "each commit says what has to be read of it, once, and again after a rebase (issue #199)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.commit("shop", "alter table orders add note text;", "src/main/resources/db/migration/V2__note.sql", "Ana", 1_700_000_100)?
+        let _ = t.commit("shop", "Words", "words.txt", "Ana", 1_700_000_200)?
+        let (all, _) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_200, "git commit", "/w/shop")])
+        assert all.len() == 2 && all[0].must == .Some("adds the column orders.note") && all[1].must == .Some("")
+        // It is kept, and not looked for again.
+        let known: Vec<repo.Made> = [repo.Made { must: .Some("kept"), far: .Alone, ..all[0].clone() }]
+        assert ask_made(t, [], known).0[0].must == .Some("kept")
+        // Written anew with more in it: what was read of the old one does not hold.
+        let last: Vec<repo.Made> = [repo.Made { must: .Some("kept"), far: .Alone, ..all[1].clone() }]
+        t.write("shop/src/main/resources/db/migration/V3__paid.sql", "alter table orders add paid int;\n")?
+        let _ = t.run("shop", ["add", "-A"])
+        let _ = t.run("shop", ["commit", "-q", "--amend", "--no-edit"], "Ana", 1_700_000_300)
+        let again = ask_made(t, [], last).0
+        assert again[0].was == all[1].sha && again[0].must == .Some("adds the column orders.paid")
+    }
+}
