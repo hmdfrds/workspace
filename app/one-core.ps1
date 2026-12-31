@@ -30,7 +30,15 @@ try {
         try { $process = Start-Process $Program -PassThru } finally { $me.ProcessorAffinity = $all }
         try {
             $null = Wait-Window $process
-            foreach ($words in @('tasks'), @('projects'), @('changes'), @('wiki', 'check'), @('about', 'Map/shop/src')) {
+            # The window is there a moment before anybody can be heard.
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ($true) {
+                $said = & $ws tasks
+                if ($LASTEXITCODE -eq 0) { break }
+                if ($clock.Elapsed.TotalSeconds -gt 30) { throw "Start ${start}: nobody answers: $said" }
+                Start-Sleep -Milliseconds 50
+            }
+            foreach ($words in @('projects'), @('changes'), @('wiki', 'check'), @('about', 'Map/shop/src')) {
                 $clock = [Diagnostics.Stopwatch]::StartNew()
                 $said = & $ws @words
                 $took = $clock.Elapsed.TotalSeconds
