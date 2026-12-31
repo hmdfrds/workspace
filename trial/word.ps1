@@ -37,42 +37,44 @@ try {
         if ((Get-File $day) -like '*か*') { "on with 0x$('{0:x}' -f $key)"; break }
         foreach ($n in 1..3) { [Trial.Keys]::Press(8) }; Send-Keys '!'
     }
-    Compare-Page 'ka' $day 'Packing list/second/か'
+    Compare-Page 'ka' $day 'Packing list/second//か'
     Send-Keys 'nihon'; Start-Sleep 1; Save-Screen 'day-letters'
-    Compare-Page 'the word is not finished, and not in the file' $day 'Packing list/second/か'
+    Compare-Page 'the word is not finished, and not in the file' $day 'Packing list/second//か'
     Send-Keys '_'; Start-Sleep 1; Send-Keys '_'; Start-Sleep 1; Save-Screen 'day-choosing'
     [Trial.Keys]::Press(0x1B); [Trial.Keys]::Press(0x1B); [Trial.Keys]::Press(0x1B); Start-Sleep 1; Save-Screen 'day-escape'
-    Compare-Page 'Escape until it is gone' $day 'Packing list/second/か'
+    Compare-Page 'Escape until it is gone' $day 'Packing list/second//か'
     Send-Keys 'nihon_!'
-    Compare-Page 'chosen' $day 'Packing list/second/か日本'
+    Compare-Page 'chosen' $day 'Packing list/second//か日本'
     Send-Chord 0x11 0x5A
-    Compare-Page 'Ctrl+Z' $day 'Packing list/second/か'
+    Compare-Page 'Ctrl+Z takes back one word' $day 'Packing list/second//か'
     Send-Chord 0x11 0x59
     Send-Keys 'nihon_sushi_!'
-    Compare-Page 'the next word begins while the last one is chosen' $day 'Packing list/second/か日本日本寿司'
+    Compare-Page 'the next word begins while the last one is chosen' $day 'Packing list/second//か日本日本寿司'
 
     # Something else is done while the word is not finished.
     Send-Keys 'sora'; Send-Click 275 176; Save-Screen 'day-clicked'
     Send-Keys 'ka!'
-    Compare-Page 'a click at the beginning of the page, and on' $day 'かPacking list/second/か日本日本寿司そら'
+    Compare-Page 'a click at the beginning of the page, and on' $day 'かPacking list/second//か日本日本寿司そら'
     Send-Chord 0x11 0x23
     Send-Keys 'umi'; Send-Click 103 155     # Tasks
-    Compare-Page 'another place' $day 'かPacking list/second/か日本日本寿司そらうみ'
+    Compare-Page 'another place' $day 'かPacking list/second//か日本日本寿司そらうみ'
     Send-Click 100 124; Send-Click 400 400; Send-Chord 0x11 0x23
-    Send-Keys 'yama'; $null = & $ws show 'Tasks/20260601-120000.md' ; Start-Sleep 1; Save-Screen 'day-lead-waits'
-    $box = Start-Process notepad -PassThru; Start-Sleep 4; Save-Screen 'day-other-window'
-    Stop-Process $box; Start-Sleep 1; Set-Front $window; Start-Sleep 1; Save-Screen 'day-back'
-    "another window was in front (what Windows makes of the word is the question): $(Get-File $day)"
-    [Trial.Keys]::Press(0x1B); Start-Sleep 1; Send-Click 400 400; Send-Chord 0x11 0x23; Send-Keys 'ka!'
-    "and on: $(Get-File $day)"
+    Send-Keys 'yama'; Start-Sleep 1; $null = & $ws show 'Tasks/20260601-120000.md'
+    Compare-Page 'a word is on its way, and Lead waits' $day 'かPacking list/second//か日本日本寿司そらうみ'
+    $box = Start-Process notepad -PassThru; Start-Sleep 4
+    Compare-Page 'another window is in front' $day 'かPacking list/second//か日本日本寿司そらうみやま'
+    Stop-Process $box; Start-Sleep 1; Set-Front $window
+    # At once somewhere else on the page.
+    Send-Click 275 176; Send-Keys 'ka!'; Save-Screen 'day-back'
+    Compare-Page 'back, a click elsewhere, and on' $day 'かかPacking list/second//か日本日本寿司そらうみやま'
     Save-Screen 'day-end'
 
     # The other pages.
     Send-Click 103 155; Start-Sleep 1; Save-Screen 'tasks'; Send-Click 400 176; Start-Sleep 1; Save-Screen 'task'
     Send-Click 400 500; Send-Chord 0x11 0x23; Send-Keys 'ka!'; Send-Keys 'nihon_!'; Save-Screen 'task-written'
-    "the task: $(Get-File $task)"
+    Compare-Page 'the task' $task '# Order two trays/か日本' 
     Send-Click 100 279; Start-Sleep 1; Save-Screen 'wiki'; Send-Click 500 500; Send-Chord 0x11 0x23; Send-Keys 'ka!'; Send-Keys 'nihon_!'; Save-Screen 'wiki-written'
-    "the wiki: $(Get-File $wiki)"
+    Compare-Page 'the wiki' $wiki '# Packing/か日本' 
     Send-Chord 0x11, 0x10 0x4E; Send-Keys 'ka!'; Send-Keys 'nihon_'; Start-Sleep 1; Save-Screen 'note'; Send-Keys '!'; Start-Sleep 1; Save-Screen 'note-chosen'; Send-Keys '!'
     "the day with the note: $(Get-File $day)"
     Send-Click 100 124
