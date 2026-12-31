@@ -118,6 +118,8 @@ sequenceDiagram
 
 Refused, disconnected, paused or closed before the last arrow: the words are back in the field, or above it when something else stands there, and nothing went out. An outbox does the same between a database and a message broker: first the message is saved with the change, then somebody sends it ([Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html), read on 31 December 2026).
 
+**Which chat it is** stands in `chat.json`, beside the texts that this program wrote for the AI. At the start and after a click on "Connect opencode" the worker reads the file and writes these texts, up to six files with a flush for each (`prepare` in `pkg/opencode/setup.blood`). Until it answers, the chat says "Connecting to opencode". Each question has a number, and only the answer to the last one connects (`app/host.blood`): a click can come while a look has asked already, and following one chat twice would begin it anew.
+
 **Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
 
 - A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
@@ -168,11 +170,12 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |
 | The draft of the chat, a message to the AI before it goes | built |
+| Which chat it is (`chat.json`) and the texts for the AI, also reading them | built |
 | Settings and themes, also reading them | built |
 | The page Secrets, and a password for the clipboard | built |
 | Which scripts may run, and which projects may push | built |
 | Tasks | still written by the window |
 | Passwords that are typed between bars | still written by the window |
-| Reading `chat.json`, boards | still done by the window |
+| Reading boards | still done by the window |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
