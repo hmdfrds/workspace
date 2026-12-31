@@ -13,6 +13,8 @@ Chat follows you from page to page on the right. It is one conversation with the
 
 ## 2. Chat
 
+Before the first connection Chat says in one sentence what OpenCode is. **What is opencode?** opens its own page, and only **Connect opencode** starts anything. If OpenCode is missing, Chat says where to get it and keeps trying. Each try [looks for it again](../../pkg/opencode/installed.blood), also behind the script that npm installs, so nobody has to restart Workspace after installing it (#920).
+
 Enter sends. Shift+Enter starts a new line. **Reply** puts the subject above the field for one message. Remove the subject with × and keep what you wrote. F6 moves the keys between the field and the page without sending.
 
 The field and its subject live in `draft.json`. Clearing the field saves an empty draft before removing the file. Even if the removal is lost, the earlier words stay gone. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went ([kept.blood](../../pkg/chat/kept.blood)).
