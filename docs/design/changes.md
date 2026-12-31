@@ -383,6 +383,8 @@ Fixed rules found: endpoint changed or gone (OrderController.java). They miss mo
 
 A second AI only here, because only here is there a wish to hold the work against. The line with the wish stands there only when there is one.
 
+**What it may call "not as asked".** Only a wish that is not met, not what nobody promised. Before it says what an edit does, it follows the value through the code around it. On 17 real changes of an open source project it told 20 of 20 hidden edits, and 41 of 48 answers about a change without a fault had nothing there, before 31 ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/64-checker/README.md), one small model, #64).
+
 **"Ask" on the heading:**
 
 ```
