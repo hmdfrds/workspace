@@ -78,6 +78,7 @@ stateDiagram-v2
 ```
 
 - After 1.2 seconds it says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
+- **Somebody signs out or switches the computer off.** Windows asks each window first. Workspace says no, with the reason "Saving your pages", and closes as after the cross; Windows then goes on by itself (`pkg/desktop/session.blood`). When it takes about a second or longer, Windows shows the reason with "Sign out anyway" and "Cancel". Before, the window said yes and was ended at once: in a real sign-out 3 of 20 letters were lost on a quick disk and all 20 on a slow one, and now none (workspace-evidence, `docs/design/trials/938-session-end`). To say yes and to hold the next answer until all is saved, as Chromium does (`BrowserProcessImpl::EndSession`), was tried too: the thread of the window stands still meanwhile, and ours is the one that gives the last words away. Whoever ends the session by force still loses what was typed since the last save.
 - It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
 - Words that the disk refused hold nobody up when they stand in the list: the next start saves them. When the disk refused the list too, as a full one does, the window says that they are not saved, stays, and tries again every two seconds.
 - After "Close anyway" the workers go on with what they were given. An old version that still waited to go back does not go back; it stays in the history.
@@ -96,9 +97,7 @@ stateDiagram-v2
 | The disk side of an area travels with each job and comes back | Works, but then everything has to ask whether it is at home. The line gives the same order for nothing |
 | One wait for everything, until all is saved | Going to another day would wait, and what is typed meanwhile lands on the old one |
 
-The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. One thing is still to come: **the end of the Windows session.** Windows is told that all is done before it is, as before this change.
-
-The council wanted a second answer from the worker for every job, and a count of them. One flag for each batch says the same, and every job keeps exactly one answer.
+The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. The council wanted a second answer from the worker for every job, and a count of them. One flag for each batch says the same, and every job keeps exactly one answer.
 
 In one thing this differs from the council: when the disk refuses a page, a message to the AI goes all the same. The council would put it back into its field. Then a page that another program holds for an hour would keep the AI away for an hour. Firda decides.
 
