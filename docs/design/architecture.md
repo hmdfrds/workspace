@@ -303,7 +303,7 @@ Not measured: a slower laptop, and a screen with more than 60 pictures a second.
 
 | | Limit | Before #936 | Now |
 |---|---|---|---|
-| work of the window for one look, in million steps of the processor | 190 | **278 to 471** | 81 to 125 |
+| work of the window for one look, in million steps of the processor | 160 | **278 to 471** | 81 to 125 |
 | its work in each second between two looks | 12 | 1.1 to 4.3 | 1.1 to 4.3 |
 | read from the disk | 1 MB | **3.4 MB**, the file of the lines | less than 0.1 MB |
 
@@ -312,6 +312,7 @@ Measured on 18 of GitHub's machines with five kinds of processors on 31 December
 - **No yardstick here.** At first the work was held against the one of a letter, above. It fits there, and not here: on a quick kind of processor the yardstick takes half the steps and the look nearly as many as anywhere, for it goes through thousands of names and texts in memory. So a good program was red there, once in 32 builds. Four measures were tried on the same machines. With the plain steps there are 2.2 times between the dearest good one and the cheapest slow one. A yardstick that looks names up in memory had 2.35, which is not worth a second piece of work.
 - **One look is counted, and not 20 seconds.** What the window does all the time, look or not, differs four times from machine to machine. It has a limit of its own.
 - **The first look after the start does not count**, it costs up to twice as much. Of the two behind it the cheaper one counts, for whatever else runs on the machine only adds to it.
+- **The limit was 190 until 1 January 2027.** Then #1009 made each look dearer by 40 %, 155 on average, and only one of 16 builds was red. In 45 builds without that fault a look took 79 to 154, so 160 is above every one of them. It is still coarse: 5 of the 16 would be red. Above the limit two more looks are taken, and the cheapest of the four counts.
 - **A window that does not look at all is red**, or it would be the cheapest.
 - Refused: how much more a look takes when the workspace is twice as large. It needs no limit for a processor, but it does not tell the two programs apart: 1.4 to 1.95 times now, 2.1 to 2.9 before.
 
@@ -430,7 +431,7 @@ The same holds for files (#904). One that cannot be read at the first look is no
 | A folder in the network, or one that is gone | nobody listens, and git is asked as before |
 | The list of projects of a folder | the last one stands while nothing moved in the folder, in the `.git` of each project and in what git knows of its worktrees; the same script, or Windows, says so |
 | Something was left out, by the script or by git | asked again at the next look |
-| The Map | the same question, with the place of the project on the map. Its parts file lies in the folder of the program, where nobody listens, so the worker looks at the time of that file, and starts git only when something is another one (`read_ground`, `pkg/map/ground.blood`). A project with files that git was told not to compare is always read |
+| The Map | the same question, with the place of the project on the map. Its parts file lies in the folder of the program, where nobody listens, so the worker looks at the time of that file, and starts git only when something is another one (`read_ground`, `pkg/map/ground.blood`). A project with files that git was told not to compare is always read, and so are parts that were written in the last three seconds (`Stamp.settled`, `pkg/files/changed.blood`) |
 | What moves outside of a project, such as the settings of git for the whole computer | all is asked once more after ten minutes |
 
 It never says what moved, so a mistake in it can only cost a question, or show something ten minutes late.
@@ -439,7 +440,7 @@ Windows does not rename a folder that lies above a watched one while the program
 
 Measured on 31 December 2026 with ten projects in a Linux and nobody at the window, processor time in three minutes: the Linux 17.8 s before and 7.6 s with the first step, the program 2.4 s and 1.1 s. A trace of the file server in the Linux then showed who else read there: the question for the main lines, which went through all folders again on every page. Without that, and with the list of projects that stands, the same evening and one after the other: the Linux 9.3 s and 4.3 s, the program 1.2 s and 0.2 s. What is left is the script that listens.
 
-On Windows, on 1 January 2027, with three projects and nobody at the window: 135 gits in three minutes before, 7.2 s of their own time and 1.5 s of the program; now none, and 0.6 s of the program.
+On Windows, on 1 January 2027, with three projects and nobody at the window: 135 gits in three minutes before, 7.2 s of their own time and 1.5 s of the program; now none, and 0.6 s of the program. With the Map open: 54 gits, 4.1 s and 1.5 s before; now none, and 0.7 s of the program.
 
 **What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one. The same holds for the tasks (#921): a look that reads no file and misses none leaves the cards as they are (`State.take` in [Tasks](../../pkg/tasks/disk.blood)). So whatever else changes what a card shows arranges the cards itself. And what the window does with all lines, tasks or days at a look goes through them once, with a map or a set and never with a search for each of them.
 
