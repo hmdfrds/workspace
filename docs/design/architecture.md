@@ -430,6 +430,7 @@ The same holds for files (#904). One that cannot be read at the first look is no
 | A folder in the network, or one that is gone | nobody listens, and git is asked as before |
 | The list of projects of a folder | the last one stands while nothing moved in the folder, in the `.git` of each project and in what git knows of its worktrees; the same script, or Windows, says so |
 | Something was left out, by the script or by git | asked again at the next look |
+| The Map | the same question, with the place of the project on the map. Its parts file lies in the folder of the program, where nobody listens, so the worker looks at the time of that file, and starts git only when something is another one (`read_ground`, `pkg/map/ground.blood`). A project with files that git was told not to compare is always read |
 | What moves outside of a project, such as the settings of git for the whole computer | all is asked once more after ten minutes |
 
 It never says what moved, so a mistake in it can only cost a question, or show something ten minutes late.

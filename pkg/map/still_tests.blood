@@ -1,0 +1,110 @@
+/// A project in which nothing moved is not read again for the map (#979).
+namespace map
+
+test "a ground is read again unless the question is the same, and one that is not sure is always read again (#979)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        let _ = t.commit("shop", "one\n", "src/a.ts")?
+        t.write("home/Map/shop.json", "{\"parts\": []}")?
+        let p = vcs.find("${t.folder}/shop").projects[0]
+        let held = ""
+        let all: Vec<str> = []
+        for step in ["nobody listens", "first", "nothing", "a word", "nothing", "parts", "nothing", "bad parts", "bad parts still", "good parts", "nothing", "marked", "marked still"] {
+            match step {
+                "parts" => t.write("home/Map/shop.json", "{\"parts\": [] }")?
+                "bad parts" => t.write("home/Map/shop.json", "{\"parts\": [")?
+                "good parts" => t.write("home/Map/shop.json", "{\"parts\":  []}")?
+                "marked" => { let _ = t.run("shop", ["update-index", "--assume-unchanged", "src/a.ts"]) }
+                _ => {}
+            }
+            let word = match step { "nobody listens" => "", "first" | "nothing" => if all.len() < 3 { "1" } else { "2" }, "marked" | "marked still" => "3", _ => "2" }
+            let g = read_ground(trial.traced(t.folder, t.env)?, p, "${t.folder}/home", frame_of(0, 1), word, held)
+            let gits = trial.begun(t.folder)?.len()
+            all.push("${step}: ${if g.same { "same" } else { "${g.at.len()} places" }}${if gits == 0 { ", no git" } else { "" }}${if g.asked == "" { ", not held" } else { "" }}")
+            held = g.asked
+        }
+        let places = read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1)).at.len()
+        assert places > 0
+        let read = "${places} places"
+        std.test.assert_eq_str("steps", std.text.join(all, "\n"), std.text.join([
+            "nobody listens: ${read}, not held", "first: ${read}", "nothing: same, no git", "a word: ${read}", "nothing: same, no git", "parts: ${read}", "nothing: same, no git"
+            "bad parts: ${read}, not held", "bad parts still: ${read}, not held", "good parts: ${read}", "nothing: same, no git", "marked: ${read}, not held", "marked still: ${read}, not held"
+        ], "\n"))
+        // A git that gave no answer is asked again, whichever it was.
+        let _ = t.run("shop", ["update-index", "--no-assume-unchanged", "src/a.ts"])
+        let _ = read_ground(trial.traced(t.folder, t.env)?, p, "${t.folder}/home", frame_of(0, 1), "4")
+        let begun = trial.begun(t.folder)?
+        assert begun.len() >= 2
+        for words in begun {
+            let g = read_ground(repo.Env { mute: words.clone(), ..t.env.apart() }, p, "${t.folder}/home", frame_of(0, 1), "4")
+            std.test.assert_msg(g.asked == "", "held without ${trial.asked(words)}")
+        }
+        assert read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1), "4").asked != ""
+        // Nor is a project held that git does not open.
+        t.write("shop/.git/config", "[core")?
+        let broken = read_ground(t.env, p, "${t.folder}/home", frame_of(0, 1), "4")
+        assert broken.wrong != "" && broken.asked == ""
+    }
+}
+
+priv fn ground_jobs(mut d: desk.Desk<Table, Msg>) -> Vec<(str, str)> { [(asked.clone(), held.clone()) for j in move std.mem.replace(mut d.s.s.jobs, []) if j is .Ground { asked, held, .. }] }
+
+test "the map brings the question that its ground answers, and keeps the ground when it was the same (#979)" {
+    let d = empty()
+    // Nobody listens there.
+    d.s.s.read(d.s.c)
+    let first = ground_jobs(mut d)
+    std.test.assert_eq_str("no words", "${first.len()} '${first[0].0}' '${first[0].1}'", "1 '' ''")
+    d.send(.Ground { ground: made(few(), []) })
+    d.s.c.facts.heard = repo.Ears { projects: [repo.Heard { path: shop().path, store: "b7", folder: "f1" }] }
+    d.s.s.read(d.s.c)
+    let second = ground_jobs(mut d)
+    assert second.len() == 1 && second[0].0.contains("b7") && second[0].0.contains("f1") && second[0].1 == ""
+    // While it is on its way, nothing is asked twice.
+    d.s.s.read(d.s.c)
+    assert ground_jobs(mut d).len() == 0
+    d.send(.Ground { ground: Ground { asked: "answered", ..made(few(), [repo.File { path: "readme.md" }]) } })
+    d.s.s.read(d.s.c)
+    let third = ground_jobs(mut d)
+    assert third.len() == 1 && third[0].0 == second[0].0 && third[0].1 == "answered"
+    d.send(.Ground { ground: Ground { project: shop(), asked: "answered", same: true } })
+    assert d.s.s.grounds.len() == 1 && d.s.s.grounds[0].work.len() == 1 && d.s.s.grounds[0].at.len() > 0 && d.s.s.jobs.len() == 0
+    // And it is asked at the next look again.
+    d.s.s.read(d.s.c)
+    assert ground_jobs(mut d).len() == 1
+    // The files moved: another question, and what comes is taken.
+    d.send(.Ground { ground: Ground { asked: "newer", ..made(["readme.md"], []) } })
+    assert d.s.s.grounds[0].asked == "newer" && d.s.s.grounds[0].work.len() == 0
+}
+
+test "a ground that is said to be the same, but is not there any more, is read anew (#979)" {
+    let d = empty()
+    d.send(.Ground { ground: Ground { asked: "answered", ..made(few(), []) } })
+    d.s.s.read(d.s.c)
+    assert ground_jobs(mut d)[0].1 == "answered"
+    // The project is taken out of the settings and comes back before the answer.
+    let found = d.s.c.facts.found.clone()
+    d.s.c.facts.found = []
+    d.s.s.read(d.s.c)
+    d.s.c.facts.found = found
+    d.send(.Ground { ground: Ground { project: shop(), asked: "answered", same: true } })
+    let again = ground_jobs(mut d)
+    std.test.assert_eq_str("anew", "${d.s.s.grounds.len()} ${again.len()} '${again[0].1}'", "0 1 ''")
+    d.send(.Ground { ground: made(few(), []) })
+    assert d.s.s.grounds.len() == 1
+}
+
+test "another place on the map is another question (#979)" {
+    let d = empty()
+    d.s.c.facts.heard = repo.Ears { projects: [repo.Heard { path: shop().path, store: "b", folder: "f" }] }
+    d.s.s.read(d.s.c)
+    let alone = ground_jobs(mut d)[0].0
+    d.send(.Ground { ground: made(few(), []) })
+    d.s.c.facts.found[0].projects.push(web())
+    d.s.s.read(d.s.c)
+    let beside = ground_jobs(mut d)
+    assert beside.len() == 2 && beside[0].0 != "" && beside[0].0 != alone
+}
