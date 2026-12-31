@@ -368,7 +368,9 @@ flowchart LR
 |---|---|
 | 2.40, 2.41, 2.43 | the same |
 | 2.38, 2.39 | what is new in a branch since you read it cannot be told apart, and that is said |
-| 2.31, 2.34, 2.36 | the same as above, and neither conflicts nor what was written by hand in a merge are shown, which is not said |
+| 2.31, 2.34, 2.36 | the same as above, and neither conflicts nor what was written by hand in a merge are shown |
+
+A git older than 2.40 is therefore named in Changes and for the AI, with its version and with what is missing, for Windows and for each Linux (#933, `pkg/repo/gits.blood`). A new enough one is asked once, an old one at every look, so that the line goes when it was renewed.
 
 **An answer about all projects looks at four of them side by side** (#751, `git.PROJECTS_AT_ONCE`, `std.tasks.for_n_bounded` of Blood, which keeps the order). It was one after the other, and before each message to the AI too.
 
@@ -434,6 +436,10 @@ stateDiagram-v2
 - **The window says it** in one line, "The files of Ubuntu do not answer. They are asked again every minute.", until they do. Then the pages are read again.
 - **What was read before stays**, and the page says how old it is. A file that cannot be read looks as if it were not there, so a look at a folder counts only when the folder answers before and after it (`pkg/git/find.blood`). Git is still asked for the list of changes, for it runs inside the Linux.
 - **The program ends without what nobody will see** (`app/crew.blood`, #879). After the window is closed it waits for what is owed: a message, a new name in the pages, the history, a copy. That has 75 seconds, for a program that a worker has started may take a minute. What only reads is not waited for (`Job.holds` in `app/behind.blood`), and Windows ends its git with the program. Then the last words are kept.
+
+## On a computer with one processor core
+
+Blood lets as many workers run at once as there are cores, and the thread that starts workers keeps one of these places until it has waited for one. The window starts all of them and then sleeps in Windows. On one core most workers never started, and `ws` hung for 20 to 30 s. So the window waits once for an empty task when all are started, and has no place from then on (`step_aside`, `app/crew.blood`, #964, [tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/one-core)).
 
 ## When the program ends by itself
 
