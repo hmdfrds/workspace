@@ -18,7 +18,7 @@ Cards run left to right. Those you can work on come first, then those with a rea
 
 Open **History** on a task page, choose an older version and press **Put words back**. Ctrl+Z undoes that one edit. The title, text, date and any `@blocked(reason)` come back together. The tick, the link to the day and other header lines stay as they are.
 
-[History](wiki-history.md) records the edit as yours. The page must still be open and unchanged since History opened. Tasks checks the saved version again and confirms the write before changing the editor (`pkg/tasks/version.blood` and `text.blood`, #699).
+[History](wiki-history.md) records the edit as yours. The page must still be open and unchanged since History opened. The words stand there at once and are [saved like typed ones](#who-writes-the-files): what another program wrote in other lines meanwhile stays (`pkg/tasks/version.blood`, #699, #938).
 
 ### While Tasks reads
 
@@ -68,7 +68,7 @@ The mark `@blocked(reason)` holds the entire state. `#blocked` is an ordinary ta
 - Leave a space on either side, or end the line there. Parentheses can be nested. Write `\)` for a lone closing parenthesis, `\(` for a lone opening one and `\\` for a backslash. The card writes those signs for you. Keep passwords in Secrets.
 - Code, links and words under the title cannot block the task. A blank or unfinished field, two fields on one line or a field with no task name needs a correction on the page. Go on cannot guess which words to erase.
 - A new reason goes on the page title when the task has a page. Otherwise it goes on its box. **Make a page** leaves the original reason in its box. A task with reasons in more than one place shows each with its source. Go on changes just that source. The first part of a split request keeps the reason of the original box.
-- Each click checks the page, box and task again before writing. A newer title or a box that belongs to another task now needs a fresh click. A refused save of a task page leaves the draft in the field. A reason on a box is on its day at once and [saved with it](today.md#saving-a-day). **Undo** on the board restores the previous spelling.
+- A click changes exactly the box or the title that the card shows. If that line is another one by now, it needs a fresh click. A reason in a title stands there at once and is [saved like typed words](#who-writes-the-files). A reason on a box is on its day at once and [saved with it](today.md#saving-a-day). **Undo** on the board restores the previous spelling.
 
 ## 4. Dates
 
@@ -112,16 +112,34 @@ from: {"id":"20260307-120201","day":"2026-03-05","words":"Explain the changes"}
 # Show a call to a removed address
 ```
 
-The worker lists file times and lengths, then reads new and changed files (`pkg/files/changed.blood`). It retries a failed read even at the same timestamp. A file that was written less than 3 seconds before the look is read once more at the next one, for some disks count time in steps of two seconds and a second change would look like the first (#951). [Reading and listing 1,000 files](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/tasks/design.md#6-where-each-fact-comes-from). A write invalidates an earlier read in flight. When you change a box, Today finds the exact line again. The open editor handles its own undo. If the line is gone, the card follows the page.
+The worker lists file times and lengths, then reads new and changed files (`pkg/files/changed.blood`). It retries a failed read even at the same timestamp. A file that was written less than 3 seconds before the look is read once more at the next one, for some disks count time in steps of two seconds and a second change would look like the first (#951). [Reading and listing 1,000 files](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/tasks/design.md#6-where-each-fact-comes-from). When you change a box, Today finds the exact line again. The open editor handles its own undo. If the line is gone, the card follows the page.
 
 Days and tasks share `Pictures/`. A card can show the first picture on its page. The board asks for up to 60 distinct pictures (`pkg/tasks/card.blood`).
+
+### Who writes the files
+
+The window writes no task. What you do stands on the card at once and goes to [one keeper](saving.md), which does one wish after the other and is the only one that knows what the files hold (`pkg/tasks/keeper.blood`, #938).
+
+```mermaid
+flowchart LR
+  P[you type, tick, delete] --> W[the card changes at once]
+  A[an AI asks] --> W
+  O[another program writes] --> F[(Tasks/*.md)]
+  W -- "wish 7" --> K[the keeper, in the worker for files]
+  K <--> F
+  K -- "receipt 7: what became of it, and every file that is another one now" --> W
+```
+
+- **Two pictures of a task, each with one owner.** The keeper has what the files hold, the window what stands on the screen. Whatever another program or an AI changed comes with the next receipt. A task with newer words here keeps them, and they go over it with the next save.
+- **What the disk refuses.** Typed words stay, with a line that says so, and every look tries again. A task that could not be deleted is on the board again, and one that could not come back is among the deleted ones. If you clicked once more meanwhile, only the last click counts.
+- **An AI asks the keeper too.** Its request stands behind everything that you did until then. So it never works with a file that is older than what you see.
 
 ### A tick on the day
 
 The box changes on screen at once. [Today](../../pkg/today/boxes.blood) compares the previous day with what you are saving. A click or a typed tick can close the task. Undo before saving cancels it. If the same request appears twice on one day, both copies must be ticked. Adding or removing a copy, moving a line or reloading a file gives no order to change a task.
 
 1. [Tasks](../../pkg/tasks/from_box.blood) records the day, a fingerprint of the words, the number of copies, the tick, the file and its version in `Tasks/pending-boxes.json`. If Tasks has yet to load, the page cannot be identified or the list cannot be saved, you get a warning. You can still save the day.
-2. [The window](../../app/boxes.blood) asks the task worker to read again after the save. An older reply cannot release the tick. If you close the window first, the next start can finish the check.
+2. When the day is saved, [the window](../../app/boxes.blood) says so to the keeper. It reads the task again, and then the tick can go there. If you close the window first, the next start can finish the check.
 3. A draft still waiting on either file holds the change. Only the named day counts. A copy saved beside it cannot tick a task. A line above the box can move it. The same words must still belong to the same single page.
 4. An agreeing task needs no write. Otherwise Tasks checks its contents, file identity and last write time before changing the tick. A replacement, a new part or different words can stop the change. A busy file gets another try.
 
@@ -131,8 +149,8 @@ If another program replaces the pending list, Workspace stops using the old one 
 
 **Delete**, **Undo**, a tick and removing a reminder can change a task and boxes on several days. A box without a task file stays entirely with Today. A command from the AI changes the task alone.
 
-1. [Tasks](../../pkg/tasks/linked.blood) records the click in `Tasks/pending-boxes.json` before it changes the task. A refused move leaves the day alone. A save still waiting on the disk keeps its boxes waiting too. An unreadable list stops a linked click. You can still type and save.
-2. Tasks checks the saved bytes and, for a move, both locations. It records that answer before releasing any day. A later edit of the body keeps the outstanding work. A second click on the same task waits. If a box is still open because a deletion is unfinished, it does not make a second card.
+1. The card shows the click at once. [The keeper](../../pkg/tasks/linked.blood) records it in `Tasks/pending-boxes.json` before it changes the task. If it cannot be recorded, the card is what it was, and what you typed since stays. A refused move leaves the day alone. A save still waiting on the disk keeps its boxes waiting too. An unreadable list stops a linked click. You can still type and save.
+2. It checks the saved bytes and, for a move, both locations. It records that answer before releasing any day. A later edit of the body keeps the outstanding work. A second click on the same task waits. If a box is still open because a deletion is unfinished, it does not make a second card.
 3. [The window](../../app/boxes.blood) groups the confirmed clicks by day. [Today](../../pkg/today/linked.blood) checks the row, words and code fences in one copy of that page. Two claims on the same row cancel both. A changed line stops that task's edits on the day. Other tasks can still share one save. The click stands on the day at once and counts as done when the day is saved.
 4. The window checks again on a refresh, at close and when opening the folder. A busy day stays on the list. A finished day drops out. Already correct rows need no second write. After a restart a newer day may mean you undid the change yourself. Workspace leaves it alone and asks you to check it.
 
