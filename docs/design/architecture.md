@@ -374,7 +374,7 @@ flowchart LR
 
 The same holds for files (#904). One that cannot be read at the first look is not one that is not there: Today offers no second page for a line then, the Map says that it lacks its notes, a page of the wiki is not told as new later, and a WSL that does not answer is not "no Linux" (`wsl.names`). [unread_tests.blood](../../app/unread_tests.blood) lets each read of a window that opens fail, and each one of the look after another program changed everything: a page shows what it shows else, or says what it lacks.
 
-**What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one.
+**What did not change is not searched again** (#751). Who uses whom takes the Map 2 to 11 searches through all files of a project. So the answer belongs to a stamp, and the look at all projects, on each visit and every 20 seconds, brings the stamp of each one. The same holds for the tasks (#921): a look that reads no file and misses none leaves the cards as they are (`State.take` in [Tasks](../../pkg/tasks/disk.blood)). So whatever else changes what a card shows arranges the cards itself. And what the window does with all lines, tasks or days at a look goes through them once, with a map or a set and never with a search for each of them.
 
 ```mermaid
 stateDiagram-v2
