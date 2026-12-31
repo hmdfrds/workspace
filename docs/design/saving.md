@@ -44,7 +44,7 @@ Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the
 | While words are out, `known` is what was **sent** | Two saves can follow each other without waiting. If the first was refused, the keeper still knows what the file held (`files.Stuck`) |
 | A pause sends nothing while words of this page are out | However slow the disk is, one save for each page waits, with the newest words |
 | A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
-| An answer that changes nothing on the screen draws nothing (`Msg.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
+| An answer that changes nothing on the screen draws nothing (`State.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
 | What needs the words waits for the flag behind them, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn, then `State.work` makes the wishes. All in one turn |
 
@@ -67,6 +67,8 @@ flowchart LR
 
 **An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it.
 
+An old day, an old task or old notes of the map go back in the same line (`write_again` in `app/past.blood`), and every area reads its files again when the answer is there. Before that a look would still find the new text.
+
 **The end.** The window stays until the disk has every word (`app/leaving.blood`). On a disk that works nobody sees it: a save takes 3 to 5 ms in the middle.
 
 ```mermaid
@@ -84,6 +86,8 @@ stateDiagram-v2
 - After "Close anyway" the workers go on with what they were given. An old version that still waited to go back does not go back; it stays in the history.
 
 **Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
+
+**A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses waits in `unsaved-Map.json` for the next start; before, it was lost when the program ended.
 
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
@@ -110,7 +114,10 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Wiki: pages, order, boards put back, `seen.json` | built |
 | Boards that a hand changes, old passwords that go out of the notes | built |
 | Who wrote the last words (`written.json`) | built |
-| Today, Tasks, notes on the map, the chat, settings, passwords | still written by the window |
+| Notes on the map, also reading them | built |
+| The last comparison of Changes (`round.json`), also reading it | built |
+| An old version of a day, a task or the map that goes back | built |
+| Today, Tasks, the chat, settings, passwords | still written by the window |
 | Reading `chat.json`, boards, settings | still done by the window |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
