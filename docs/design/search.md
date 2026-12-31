@@ -1,7 +1,7 @@
 # Search
 
 One field over daily pages, tasks, wiki pages, notes on the map and tags (#67, #41). Since #521 it is no place but a window above everything: Firda
-wants to look something up without leaving what she is writing.
+wants to look something up without leaving the page.
 
 ```
   Today      | Friday 25 December                          | (chat)
