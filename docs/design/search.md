@@ -43,6 +43,23 @@ above the day of this week.
 - When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
   fewer of them, the page opens and the caret goes nowhere.
 
+## Which letters are the same
+
+One place in the code answers this for both searches, this one and the one in the open page (`pkg/markdown/letters.blood`, #973): capital and small
+letters are the same, and a letter that is typed without an accent finds those with one too.
+
+| Typed | café | cafe |
+|---|---|---|
+| cafe | found | found |
+| café | found | not found |
+
+- **That is "asymmetric search" of Unicode** ([UTS #10](https://www.unicode.org/reports/tr10/)), letter by letter: "résume" finds "résumé", not "resume".
+  Whoever types the accent means it.
+- **"é" is one letter**, written as one character or as "e" with a sign behind it. It is marked whole.
+- **Only Latin and Greek letters lose their accents.** In Thai and Hindi such signs are vowels, and the Russian "й" is another letter than "и".
+- "ø" and "ł" are not found by "o" and "l": Unicode does not take them apart, and a list of our own would never be complete.
+- A tag stays a name: "#cafe" is not the tag "#café".
+
 ## Lines with a last word
 
 A line of a day that the AI was given is a result of its own (#126, `pkg/search/lines.blood`): its words, below them the day, on the right the last word
