@@ -120,3 +120,8 @@ function Open-WindowThread([System.Diagnostics.Process]$Process) {
 
 $words = 'plain words about the shop and how it is paid', 'a line with **bold** words and `code` in it', 'see [the page](../Wiki/a.md) for the #shop', '- [ ] a box that is still open'
 function New-Page([int]$Lines) { ((0..($Lines - 1) | ForEach-Object { $words[$_ % 4] }) -join "`n") + "`n" }
+
+# With what it started: a git that still writes into the folder of the trial keeps that from being cleared.
+function Stop-Program([System.Diagnostics.Process]$Process) {
+    if (-not $Process.HasExited) { $Process.Kill($true); $Process.WaitForExit() }
+}
