@@ -89,6 +89,8 @@ stateDiagram-v2
 
 **A click on a card** changes a task and the box on its day. The box is changed on the page at once, and the card is done when the disk has the day (`pkg/today/linked.blood`).
 
+**A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses waits in `unsaved-Map.json` for the next start; before, it was lost when the program ended.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -116,7 +118,8 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Who wrote the last words (`written.json`) | built |
 | Today: typing, clicks, lines from other places | built |
 | Reading the days | built. Only the open one is read by the window, once before the first picture: whoever types at once types behind the words that are there |
-| Tasks, notes on the map, the chat, settings, passwords | still written by the window |
+| Notes on the map, also reading them | built |
+| Tasks, the chat, settings, passwords | still written by the window |
 | Reading `chat.json`, boards, settings | still done by the window |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.

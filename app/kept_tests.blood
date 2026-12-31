@@ -1,7 +1,7 @@
 /// What waits for the words, and the last ones when the window is closed (#938).
 namespace workspace
 
-/// The worker does what the wiki and Today gave away, but for reading. True when there was something. For a disk that takes everything: what it refused, and which page was deleted last, is
+/// The worker does what the wiki, Today and the notes of the map gave away, but for reading. True when there was something. For a disk that takes everything: what it refused, and which page was deleted last, is
 /// forgotten after it (`kept_by`).
 fn saved(mut d: desk.Desk<State, Msg>) -> bool needs { std.sys.Fs } { kept_by(mut d, mut Keepers {}, false) }
 
@@ -9,6 +9,7 @@ fn saved(mut d: desk.Desk<State, Msg>) -> bool needs { std.sys.Fs } { kept_by(mu
 fn kept_by(mut d: desk.Desk<State, Msg>, mut keeper: Keepers, all: bool) -> bool needs { std.sys.Fs } {
     let reads: Vec<wiki.Job> = []
     let some = days_by(mut d, mut keeper, all)
+    some = notes_by(mut d, mut keeper, all) || some
     while d.s.wiki.jobs.len() > 0 {
         for j in move std.mem.replace(mut d.s.wiki.jobs, []) { if !all && j is .Read { .. } { reads.push(move j) } else { some = true; d.send(.Wiki(wiki.do_job(move j, mut keeper.wiki))) } }
     }
@@ -24,6 +25,15 @@ fn days_by(mut d: desk.Desk<State, Msg>, mut keeper: Keepers, all: bool) -> bool
         for j in move std.mem.replace(mut d.s.today.jobs, []) { if all || j.is_owed() { some = true; d.send(.Today(today.do_job(move j, 0, mut keeper.days))) } else { reads.push(move j) } }
     }
     for j in move reads { d.s.today.jobs.push(move j) }
+    some
+}
+
+/// The same for the notes of the map alone.
+fn notes_by(mut d: desk.Desk<State, Msg>, mut keeper: Keepers, all: bool) -> bool needs { std.sys.Fs } {
+    let reads: Vec<map.Keep> = []
+    let some = false
+    for j in move std.mem.replace(mut d.s.map.keeps, []) { if all || j.owed { some = true; d.send(.Map(map.keep_notes(move j, mut keeper.notes))) } else { reads.push(move j) } }
+    d.s.map.keeps = reads
     some
 }
 
@@ -227,6 +237,9 @@ test "a message waits for everything that was given before it, in whichever area
         // One from each area. The words were typed after the tag got its name, and still they stand before it: it has to find them.
         let day = d.s.today.day
         assert d.s.today.add_note(day, "Tape #old", "") == ""
+        // Not with a click on the map, for that takes the keys away from the page.
+        d.s.map.tool = map.Tool.Write { from: "shop", to: "", was: "", text: "Tape #old", ai: false }
+        d.s.map.put()
         d.s.secrets.jobs.push(.Move { home: "", folder: folder.clone(), chosen: [] })
         d.s.wants.push(.Rename { old: "#old", new: "#new" })
         d.s.wants.push(.Say { draft: chat.Draft { words: "Second" }, source: d.s.chat.talk.origin() })
@@ -235,13 +248,14 @@ test "a message waits for everything that was given before it, in whichever area
         assert d.s.held.len() == 1 && d.s.note == SAVING_FIRST
         let line: Vec<Job> = []
         d.s.collect_jobs() { move j => if j.is_lined() || j is .Flag { .. } { line.push(move j) } }
-        std.test.assert_eq_str("the line", std.text.join([match j { .Wiki(_) => "words", .Today(_) => "day", .Rename { .. } => "tag", .Secrets(_) => "passwords", .Flag { .. } => "flag", _ => "?" } for j in line], " "), "words day tag passwords flag")
+        std.test.assert_eq_str("the line", std.text.join([match j { .Wiki(_) => "words", .Today(_) => "day", .Notes(_) => "note", .Rename { .. } => "tag", .Secrets(_) => "passwords", .Flag { .. } => "flag", _ => "?" } for j in line], " "), "words day note tag passwords flag")
         let keeper = Keepers {}
         for j in move line {
             assert outgoing(d).len() == 0 && d.s.is_out()
             match move j {
                 .Wiki(w) => d.send(.Wiki(wiki.do_job(move w, mut keeper.wiki)))
                 .Today(t) => d.send(.Today(today.do_job(move t, 0, mut keeper.days)))
+                .Notes(n) => d.send(.Map(map.keep_notes(move n, mut keeper.notes)))
                 .Rename { folder: at, what, old, new } => { let acts: Vec<files.Act> = []; let said = rename_all(at, what, old, new, mut acts); d.send(.Renamed { what, old, new, said, acts }) }
                 .Secrets(m) => d.send(.Secrets(secrets.do_job(m)))
                 .Flag { nr } => d.send(.Through { nr })
@@ -251,11 +265,24 @@ test "a message waits for everything that was given before it, in whichever area
         }
         assert outgoing(d).len() == 1 && d.s.held.len() == 0 && !d.s.is_out()
         assert std.sys.Fs.read_text("${folder}/Wiki/a.md")?.contains("Brown #new") && std.sys.Fs.read_text("${folder}/Today/${std.time.format_date(day)}.md")? == "Tape #new"
+        assert std.sys.Fs.read_text("${folder}/Map/Notes.md")?.ends_with("- shop: Tape #new\n")
         // The tag alone is enough to wait for, when no words are on their way.
         d.s.chat.jobs = []
         d.s.wants.push(.Rename { old: "#new", new: "#newer" })
         d.s.wants.push(.Say { draft: chat.Draft { words: "Third" }, source: d.s.chat.talk.origin() })
         let _ = d.s.work(0)
         assert !d.s.wiki.jobs.any(|j| j is .Do { .. }) && d.s.held.len() == 1 && outgoing(d).len() == 0
+        let back = 0u64
+        d.s.collect_jobs() { move j => if j is .Flag { nr } { back = nr } }
+        d.send(.Through { nr: back })
+        let _ = d.s.work(0)
+        assert d.s.held.len() == 0 && !d.s.is_out()
+        // And a note on the map alone.
+        d.s.chat.jobs = []
+        d.s.map.tool = map.Tool.Write { from: "shop", to: "", was: "", text: "Cord", ai: false }
+        d.s.map.put()
+        d.s.wants.push(.Say { draft: chat.Draft { words: "Fourth" }, source: d.s.chat.talk.origin() })
+        let _ = d.s.work(0)
+        assert d.s.map.keeps.len() == 1 && d.s.held.len() == 1 && outgoing(d).len() == 0
     }
 }
