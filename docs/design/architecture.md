@@ -426,12 +426,15 @@ The same holds for files (#904). One that cannot be read at the first look is no
 | | |
 |---|---|
 | Inside a Linux | one script for all projects of the look: the files that git finds changed or new, and the small files of git, each with its time and size (`pkg/vcs/heard.blood`) |
-| On Windows | nobody listens yet, and git is asked as before |
-| The list of projects of a folder inside a Linux | the last one stands while nothing moved in the folder, in the `.git` of each project and in what git knows of its worktrees; the same script looks there |
+| On Windows | Windows tells what moves under the folders of the settings, and each place in them keeps the number of the last look at which it had moved (`pkg/listen`). When too much comes at once, everything there counts as moved |
+| A folder in the network, or one that is gone | nobody listens, and git is asked as before |
+| The list of projects of a folder | the last one stands while nothing moved in the folder, in the `.git` of each project and in what git knows of its worktrees; the same script, or Windows, says so |
 | Something was left out, by the script or by git | asked again at the next look |
 | What moves outside of a project, such as the settings of git for the whole computer | all is asked once more after ten minutes |
 
 It never says what moved, so a mistake in it can only cost a question, or show something ten minutes late.
+
+Windows does not rename a folder that lies above a watched one while the program is open. The folder of the settings itself, and everything in it, can be renamed and removed as before.
 
 Measured on 31 December 2026 with ten projects in a Linux and nobody at the window, processor time in three minutes: the Linux 17.8 s before and 7.6 s with the first step, the program 2.4 s and 1.1 s. A trace of the file server in the Linux then showed who else read there: the question for the main lines, which went through all folders again on every page. Without that, and with the list of projects that stands, the same evening and one after the other: the Linux 9.3 s and 4.3 s, the program 1.2 s and 0.2 s. What is left is the script that listens.
 
