@@ -78,7 +78,7 @@ This needs no lock and no word between the two workers. The first idea was that 
 | being made | *there*, or *failed* with the reason |
 | failed | *being made*, after ten minutes, or at once with another folder |
 | there, but something could not be read | *being made*, after ten minutes. A file over 64 MB does not count: another try would not bring it |
-| there | *due*, when the page of a new day begins (6:30) |
+| there | *due*, when the page of a new day begins |
 
 Nothing of this is on the disk but the copy and its note. "Is there a file with the name of today, and no note beside it?" is asked anew at every start, so there is no date that a wrong clock could spoil. An answer that belongs to the
 folder of before is dropped (`State.on`).
