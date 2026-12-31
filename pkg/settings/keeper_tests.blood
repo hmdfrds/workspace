@@ -1,0 +1,141 @@
+/// Settings on their way to the file and back, with what happens in between (#938).
+namespace settings
+
+/// One turn of the program and its worker, until nothing is left. True when something else may be on the screen.
+fn State.turn(mut s: State) -> bool needs { std.sys.Fs } {
+    let some = s.work()
+    while s.keeps.len() > 0 { s.answer(); if s.work() { some = true } }
+    some
+}
+
+/// The worker does the first job in the line, and the window has not looked at the answer yet.
+priv fn State.answer(mut s: State) needs { std.sys.Fs } { let k = s.keeps.remove(0) ?? return; s.heard.push(k.done()) }
+
+priv fn State.click(mut s: State, move msg: Msg) { let _ = s.on(move msg, mut ui.Cmds.new<Msg>()); let _ = s.work() }
+
+test "a theme that is chosen while another one is on its way goes next, and our own writing is nobody else's (#938)" {
+    provide { std.sys.Host } {
+        for start in ["", "{}", "{\"theme\": \"Light\", \"mine\": 1}"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/settings.json"
+            if start != "" { std.sys.Fs.write(path, std.bytes.of_str(start))? }
+            let s = State { folder: dir.path().clone() }
+            s.refresh()
+            for name in ["Slate", "Porcelain", "Shadow Gate"] { s.click(.Theme { name: name.clone() }) }
+            assert s.keeps.len() == 1 && s.saving is .Pending && s.theme == "Shadow Gate"
+            s.answer()
+            assert s.work() && s.saving is .Pending && s.theme == "Shadow Gate" && !s.theme_conflict && s.keeps.len() == 1
+            assert std.sys.Fs.read_text(path)?.contains("Slate")
+            s.answer()
+            assert s.work() && s.saving is .Confirmed && s.keeps.len() == 0 && !s.said.any()
+            assert std.sys.Fs.read_text(path)?.contains("\"theme\": \"Shadow Gate\"")
+            // Away and back to the same one, while it is on its way.
+            for name in ["Dark", "Light", "Dark"] { s.click(.Theme { name: name.clone() }) }
+            assert s.turn() && s.saving is .Confirmed && s.theme == "Dark" && std.sys.Fs.read_text(path)?.contains("\"theme\": \"Dark\"")
+            // Somebody else wrote one between two of ours: that is a choice of somebody.
+            s.click(.Theme { name: "Light" })
+            s.answer()
+            s.click(.Theme { name: "Slate" })
+            std.sys.Fs.write(path, std.bytes.of_str("{\"theme\": \"Porcelain\"}"))?
+            assert s.turn() && s.saving is .Unsaved && s.theme_conflict && s.theme == "Slate" && std.sys.Fs.read_text(path)? == "{\"theme\": \"Porcelain\"}"
+        }
+    }
+}
+
+test "sizes that are chosen while others are on their way go next, and the page never jumps back (#938)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.write(path, std.bytes.of_str("{\"code_size\": 16}"))?
+        let s = State { folder: dir.path().clone() }
+        s.refresh()
+        s.click(.Reading(17))
+        s.click(.Code(14))
+        assert s.keeps.len() == 1
+        s.answer()
+        assert s.work() && s.reading == look.Preferences { text: 17 } && !s.letters.failed && !s.letters.conflict && s.keeps.len() == 1
+        s.answer()
+        assert s.work() && s.reading == look.Preferences { text: 17 } && !s.letters.failed && !s.letters.conflict && s.letters.out is .None
+        assert !std.sys.Fs.read_text(path)?.contains("code_size") && std.sys.Fs.read_text(path)?.contains("\"reading_size\": 17")
+        // The first is refused, and the one behind it takes both.
+        s.click(.Code(16))
+        provide { refused.Disk("settings.json", .Not) } { s.answer() }
+        s.click(.Reading(16))
+        assert !s.letters.failed && s.turn() && !s.letters.failed && s.reading == look.Preferences { code: 16 }
+        assert !std.sys.Fs.read_text(path)?.contains("reading_size") && std.sys.Fs.read_text(path)?.contains("\"code_size\": 16")
+    }
+}
+
+test "a click counts at once, an older answer does not take it back, and one that is refused goes from the page and is said (#938)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.write(path, std.bytes.of_str("{\"projects\": [\"C:/a\"]}"))?
+        let s = State { folder: dir.path().clone() }
+        s.refresh()
+        s.wants.push(.Add { folder: "C:/b" })
+        assert s.work() && s.roots.folders == ["C:/a", "C:/b"] && !std.sys.Fs.read_text(path)?.contains("C:/b")
+        s.click(.Remove { folder: "C:/a" })
+        s.click(.Menu(.Icons))
+        assert s.keeps.len() == 3 && s.keeps.all(|k| k.owed())
+        s.answer()
+        // The file has both by now, and the page has what comes of it in the end.
+        assert s.work() && s.roots.folders == ["C:/b"] && s.menu == Menu.Icons && std.sys.Fs.read_text(path)?.contains("C:/a")
+        assert s.turn() && s.roots.folders == ["C:/b"] && s.menu == Menu.Icons && s.sent.len() == 0
+        s.click(.Remove { folder: "C:/b" })
+        assert s.roots.folders.len() == 0
+        provide { refused.Disk("settings.json", .Not) } { s.answer() }
+        assert s.work() && s.roots.folders == ["C:/b"] && s.said.trouble.contains("could not be saved") && !s.work()
+        // The next one that works ends that.
+        s.click(.Split(true))
+        assert s.turn() && !s.said.any()
+    }
+}
+
+test "a look that finds nothing new draws nothing and holds nobody up, and one asks for all (#938)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settings.json"
+        std.sys.Fs.write(path, std.bytes.of_str("{\"theme\": \"Light\"}"))?
+        let s = State { folder: dir.path().clone() }
+        s.refresh()
+        s.look()
+        s.look()
+        assert s.keeps.len() == 1 && !s.keeps[0].owed() && !s.turn()
+        std.sys.Fs.write(path, std.bytes.of_str("{\"theme\": \"Slate\"}"))?
+        s.look()
+        assert s.turn() && s.theme == "Slate" && !s.turn()
+        std.sys.Fs.make_dir_all("${dir.path()}/Themes")?
+        std.sys.Fs.write("${dir.path()}/Themes/Paper.json", std.bytes.of_str("{}"))?
+        // A click that is still here takes the look with it.
+        s.click(.Split(true))
+        s.look()
+        assert s.keeps.len() == 1 && s.keeps[0].owed() && s.turn() && s.available("Paper")
+    }
+}
+
+test "the saved theme is read again before it is used, and a newer choice wins over it (#938)" {
+    provide { std.sys.Host } {
+        for newer in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/settings.json"
+            std.sys.Fs.write(path, std.bytes.of_str("{\"theme\": \"Dark\"}"))?
+            let s = State { folder: dir.path().clone() }
+            s.refresh()
+            s.click(.Theme { name: "Light" })
+            provide { refused.Disk("settings.json", .Not) } { s.answer() }
+            assert s.work() && s.saving is .Unsaved && s.can_use_saved()
+            s.click(.UseSaved { name: "Dark" })
+            assert s.keeps.len() == 1 && !s.keeps[0].owed() && s.saving is .Unsaved && s.theme == "Light"
+            if newer { s.click(.Theme { name: "Slate" }) }
+            assert s.turn() && s.saving is .Confirmed
+            std.test.assert_eq_str("the theme", s.theme, if newer { "Slate" } else { "Dark" })
+            assert std.sys.Fs.read_text(path)?.contains(s.theme)
+        }
+    }
+}
