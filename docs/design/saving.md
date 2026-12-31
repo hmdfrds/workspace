@@ -67,6 +67,8 @@ flowchart LR
 
 **An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it.
 
+An old day, an old task or old notes of the map go back in the same line (`write_again` in `app/past.blood`), and every area reads its files again when the answer is there. Before that a look would still find the new text.
+
 **The end.** The window stays until the disk has every word (`app/leaving.blood`). On a disk that works nobody sees it: a save takes 3 to 5 ms in the middle.
 
 ```mermaid
@@ -119,6 +121,8 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Today: typing, clicks, lines from other places | built |
 | Reading the days | built. Only the open one is read by the window, once before the first picture: whoever types at once types behind the words that are there |
 | Notes on the map, also reading them | built |
+| The last comparison of Changes (`round.json`), also reading it | built |
+| An old version of a day, a task or the map that goes back | built |
 | Tasks, the chat, settings, passwords | still written by the window |
 | Reading `chat.json`, boards, settings | still done by the window |
 
