@@ -36,10 +36,10 @@ try {
     Start-Sleep 5
     # "Changes" in the menu, the newest change, and the folder behind the name of its file.
     Send-Click 65 156; Start-Sleep 5
-    Send-Click 300 562; Start-Sleep 3
+    Send-Click 452 531; Start-Sleep 3
     foreach ($time in 'the first time', 'once more') {
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        Send-Click 473 201
+        Send-Click 459 218
         do {
             if ($clock.Elapsed.TotalSeconds -gt $Most) { throw "${time}: nothing is chosen after $Most s, in $(@(Get-Folder).Count) windows" }
             Start-Sleep -Milliseconds 100
@@ -51,7 +51,7 @@ try {
     # Closed as soon as it is there: nobody opens it again.
     Get-Folder | ForEach-Object { $_.Quit() }
     Start-Sleep 1
-    Send-Click 473 201
+    Send-Click 459 218
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Get-Folder)) { if ($clock.Elapsed.TotalSeconds -gt $Most) { throw 'The folder did not come a third time' }; Start-Sleep -Milliseconds 20 }
     Get-Folder | ForEach-Object { $_.Quit() }
