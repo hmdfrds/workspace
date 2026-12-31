@@ -1,21 +1,24 @@
 namespace workspace
 
 test "a look at the projects brings along what was heard, goes on to git, and the worker ends with its line (issue #979)" {
-    provide { std.sys.Host, std.os.Libc, shares.Threads, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, desktop.Bell, shares.Threads, std.tasks.PoolTasks } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let t = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
         t.start("work/ui")?
         let roots = repo.Roots { folders: ["${t.folder}/work"], left_out: [] }
         let .Found { found, .. } = vcs.do_job(.Find { turn: 1, roots: roots.clone(), last: 0 }, t.env, 0, |_at: i64| -> Option<std.time.DateTime> { .None }) else { std.test.assert_msg(false, "no list"); return }
-        let (jobs, next) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Word>(0))
-        defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move next) }
+        let (jobs, next, told) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Word>(0), std.sync.Channel.new<Msg>(0))
+        defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move next); std.sync.Channel.release(move told) }
+        let tell = told.sink()
+        defer std.sync.Sink.release(move tell)
+        let around = Around { env: t.env.apart(), out: opencode.Outside {} }
         let words: Vec<str> = []
         let silence = shares.Silence.new()
         defer shares.Silence.release(move silence)
         // The files as the program has them (main.blood).
         provide { shares.Named } { provide { shares.Patient(silence) } { scope {
-            let one = fork { listen_behind(jobs, next) }
+            let one = fork { listen_behind(jobs, next, around, tell) }
             for n in 1u64..4 {
                 let _ = jobs.try_send(.Repo { to: .Page, job: .Find { turn: n, roots: roots.clone(), last: 7, before: found.clone(), was: .Some(repo.Ears {}) } })
                 if next.recv_timeout(20_000_000_000) is .Ok(.Given(.Repo { job: .Find { turn, last, before, here, .. }, .. })) { words.push("${turn} ${last} ${before == found} ${here.projects[0].store}/${here.projects[0].folder} ${here.folders[0].1}") }
@@ -25,4 +28,56 @@ test "a look at the projects brings along what was heard, goes on to git, and th
         } } }
         std.test.assert_eq_str("each", std.text.join(words, ", "), "1 7 true look 1/look 1 look 1, 2 7 true look 1/look 1 look 1, 3 7 true look 1/look 1 look 1")
     }
+}
+
+test "a commit between two looks is told at once, again until somebody looks, and a changed file is not (issue #1025)" {
+    provide { std.sys.Host, std.os.Libc, desktop.Bell, shares.Threads, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        t.start("work/ui")?
+        let roots = repo.Roots { folders: ["${t.folder}/work"], left_out: [] }
+        let .Found { found, .. } = vcs.do_job(.Find { turn: 1, roots: roots.clone(), last: 0 }, t.env, 0, |_at: i64| -> Option<std.time.DateTime> { .None }) else { std.test.assert_msg(false, "no list"); return }
+        let (jobs, next, told) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Word>(0), std.sync.Channel.new<Msg>(0))
+        defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move next); std.sync.Channel.release(move told) }
+        let tell = told.sink()
+        defer std.sync.Sink.release(move tell)
+        let around = Around { env: t.env.apart(), out: opencode.Outside {} }
+        let silence = shares.Silence.new()
+        defer shares.Silence.release(move silence)
+        // What it was told, in order: "at once" within three seconds, and whether two of them have a rest between them.
+        let words: Vec<str> = []
+        provide { shares.Named } { provide { shares.Patient(silence) } { scope {
+            let one = fork { listen_behind(jobs, next, around, tell) }
+            let last = 0u64
+            for step in ["a look", "a commit", "nobody looked", "a look", "a file"] {
+                match step {
+                    "a look" => { let _ = jobs.try_send(.Repo { to: .Page, job: .Find { turn: 1, roots: roots.clone(), last: 7, before: found.clone(), was: .Some(repo.Ears {}) } }); words.push(if next.recv_timeout(20_000_000_000) is .Ok(_) { "looked" } else { "no look" }); continue }
+                    "a commit" => { try { let _ = t.commit("work/ui", "Two")? } catch { std.sys.IoError { .. } => words.push("no commit") } }
+                    "a file" => try { t.write("work/ui/new.txt", "x")? } catch { std.sys.IoError { .. } => words.push("no file") }
+                    _ => {}
+                }
+                let answer = told.recv_timeout(3 * HEARS)
+                let now = std.sys.Clock.now()
+                words.push(if answer is .Ok(.Changes(.Moved { now: at })) { if at > 1_600_000_000 && now >= last + PAUSE - HEARS / 10 { "told" } else { "too soon" } } else { "quiet" })
+                last = now
+            }
+            std.sync.Channel.close(jobs)
+            std.tasks.Task.join_ok(move one)
+        } } }
+        std.test.assert_eq_str("told", std.text.join(words, ", "), "looked, told, told, looked, quiet")
+    }
+}
+
+test "when branches moved only the projects are looked at, and no page is saved or read for it (issue #1025)" {
+    let d = window("- [ ] export")
+    d.s.changes.know(repo.Roots { folders: ["C:/work"], left_out: [] }, "", [], repo.Seen {}, repo.Seen {})
+    d.s.wants = []
+    d.s.jobs = []
+    d.send(.Changes(.Moved { now: 1_800_000_000 }))
+    let asked = d.s.changes.jobs.count(|j| j is .Find { .. })
+    std.test.assert_eq_str("moved", "${asked} ${d.s.wants.len()} ${d.s.jobs.len()}", "1 0 0")
+    // The clock looks at everything.
+    d.send(.Minute)
+    assert d.s.wants.len() == 1
 }
