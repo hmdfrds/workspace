@@ -2,22 +2,22 @@
 /// this one page, commit or file after the question was put (`Reach.page`, git/reach.blood, map/reach.blood), and until it is found nothing on the screen becomes another one. So an
 /// AI can write a page and show it at once, and what is shown is what the disk has now. Only a day begins at Arriving.
 ///
-///     call_for -> Looking -> Arriving -> Drawing -> the window answers once
-///                  absent    heading     the last layout of this visit, or why it cannot be shown
-///                  unread    file
-///                  offered   change
+///     call_for -> Looking -> Waiting -> Arriving -> Drawing -> the window answers once
+///                  absent    the hands   heading     the last layout of this visit, or why it cannot be shown
+///                  unread    rest        file
+///                                        change
 ///
 /// Only the newest call is alive, for an older one must not cover what came after it: whoever waits for that one hears so at once. A call never waits without
 /// work and never without an end, because one function begins it, gives its work away and plans its end.
 /// Tests: asked_tests.blood, reach_tests.blood, visible_tests.blood.
 namespace workspace
 
-/// `Arriving` waits for the page. Only `Drawing` can answer from the next frame.
+/// `Waiting`: it is there and comes as soon as the hands of the person rest (hands.blood). `Arriving` waits for the page. Only `Drawing` can answer from the next frame.
 @derive(Copy, Eq)
-enum Stage { Looking, Arriving(Place), Drawing(Place) }
+enum Stage { Looking, Waiting, Arriving(Place), Drawing(Place) }
 
-/// `whom`: the number of the question from outside. None: the person said yes to an offer, and sees what becomes of it.
-struct Call { id: u64, whom: Option<u64>, address: addresses.Address, stage: Stage = Stage.Looking }
+/// `whom`: the number of the question from outside. What was found for it lies in `State.brought` while it waits, for the ground of a map is too large to be copied with it.
+struct Call { id: u64, whom: u64, address: addresses.Address, stage: Stage = Stage.Looking }
 
 /// The look for it. Everything it needs travels with it.
 /// `clicked`: the person waits for it (clicked.blood).
@@ -93,16 +93,23 @@ fn repo_words(m: repo.Missed) -> str { if m.sure { m.why.clone() } else { "Nobod
 /// So long whoever asked waits. ws.exe waits longer (pkg/door/ask.blood).
 priv const CALL_ENDS: i64 = 20_000
 
-fn State.call_for(mut s: State, whom: Option<u64>, address: addresses.Address, mut cmds: ui.Cmds<Msg>) {
+fn State.call_for(mut s: State, whom: u64, address: addresses.Address, mut cmds: ui.Cmds<Msg>) {
     s.newest()
     s.calls += 1
     s.call = .Some(Call { id: s.calls, whom, address: address.clone() })
     cmds.after(std.time.millis(CALL_ENDS), .CallEnds { id: s.calls })
-    if asks_first(address) { s.jobs.push(.Reach(s.reach_for(address, false))); return }
     // A day has a page from its first letter on, so there is nothing to look up.
-    let shows = s.show_for(address, mut cmds, whom is .None)
-    s.opened_call(shows)
+    if asks_first(address) { s.jobs.push(.Reach(s.reach_for(address, false))) } else { s.waits(.None) }
 }
+
+/// It is there. The loop of the window, which has the clock, lets it come (`State.may_come`).
+priv fn State.waits(mut s: State, move brought: Option<Outcome>) {
+    let .Some(c) = s.call.clone() else { return }
+    s.brought = move brought
+    s.call = .Some(Call { stage: .Waiting, ..c })
+}
+
+fn State.may_come(s: State, now: u64) -> bool { s.call is .Some(c) && c.stage == Stage.Waiting && !s.is_busy(now) }
 
 fn State.reach_for(s: State, address: addresses.Address, clicked: bool) -> Reach {
     Reach { receiver: s.receiver, id: s.calls, to: address.clone(), home: s.folder.clone(), roots: s.card.roots.clone(), clicked }
@@ -120,7 +127,8 @@ fn State.newest(mut s: State) { s.end_call(.Refused, REPLACED) }
 fn State.end_call(mut s: State, status: door.Status, text: str) {
     let .Some(c) = s.call.clone() else { return }
     s.call = .None
-    match c.whom { .Some(number) => s.reply(number, status, text), .None => if status != .Shown { s.note = text.clone() } }
+    s.brought = .None
+    s.reply(c.whom, status, text)
 }
 
 /// The worker looked. An answer to a call or a click that has ended changes nothing.
@@ -128,36 +136,41 @@ fn State.reached(mut s: State, id: u64, move to: Outcome, mut cmds: ui.Cmds<Msg>
     if s.click is .Some(c) && c.id == id { s.clicked(c.clone(), move to, mut cmds); return }
     let .Some(c) = s.call.clone() else { return }
     if c.id != id || c.stage != Stage.Looking { return }
-    let shows = match move to {
-        .Missed(m) => { s.end_call(if m.sure { .Absent } else { .Unavailable }, repo_words(m)); return }
-        .Page(p) => {
-            if p.text is .None { s.end_call(.Unavailable, "${p.page.path()} is not plain text and cannot be shown."); return }
-            s.take_paper(p)
-            s.show_for(c.address, mut cmds, c.whom is .None)
-        }
-        .Change(there) => s.show_change(c.address, there, c.whom is .None, mut cmds)
-        .Place(there) => s.show_on_map(c.address, move there, c.whom is .None, mut cmds)
-    }
-    s.opened_call(shows)
+    if to is .Missed(m) { s.end_call(if m.sure { .Absent } else { .Unavailable }, repo_words(m)); return }
+    if to is .Page(p) && p.text is .None { s.end_call(.Unavailable, "${p.page.path()} is not plain text and cannot be shown."); return }
+    s.waits(.Some(move to))
 }
 
-priv fn State.opened_call(mut s: State, shows: Shows) {
+/// The hands rest, so it covers the page.
+fn State.comes(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(c) = s.call.clone() else { return }
-    match shows {
-        .Offered => { s.end_call(.Offered, OFFERED); return }
-        .Nowhere { why } => { s.end_call(.Refused, why); return }
-        .Now => {}
+    if c.stage != Stage.Waiting { return }
+    let shows = match std.mem.replace(mut s.brought, .None) {
+        .None => s.show_for(c.address, mut cmds)
+        .Some(.Page(p)) => { s.take_paper(p); s.show_for(c.address, mut cmds) }
+        .Some(.Change(there)) => s.show_change(c.address, there, mut cmds)
+        .Some(.Place(there)) => s.show_on_map(c.address, move there, mut cmds)
+        // It ended when it arrived (`State.reached`).
+        .Some(.Missed(_)) => return
     }
-    // The person sees the rest.
-    s.call = if c.whom is .None { .None } else { .Some(Call { stage: .Arriving(s.shown[0].in.place), ..c }) }
+    match shows {
+        .Nowhere { why } => s.end_call(.Refused, why)
+        .Now => s.call = .Some(Call { stage: .Arriving(s.shown[0].in.place), ..c })
+    }
 }
 
 fn State.call_ends(mut s: State, id: u64) {
     if s.click_ends(id) { return }
     let .Some(c) = s.call.clone() else { return }
     if c.id != id { return }
-    s.end_call(.Unavailable, if c.stage == Stage.Looking { still_silent(c.address, c.address.say()) } else { "The time to show ${c.address.say()} ran out." })
+    match c.stage {
+        .Looking => s.end_call(.Unavailable, still_silent(c.address, c.address.say()))
+        .Waiting => s.end_call(.Refused, BUSY)
+        .Arriving(_) | .Drawing(_) => s.end_call(.Unavailable, "The time to show ${c.address.say()} ran out.")
+    }
 }
+
+const BUSY: str = "Not on the screen: the person was writing or in the middle of something else the whole time. Give them the link in your answer."
 
 /// `name`: what it is called there.
 fn still_silent(address: addresses.Address, name: str) -> str { "${if is_paper(address) { "The disk" } else { "Git" }} has not answered yet whether it is there: ${name}" }

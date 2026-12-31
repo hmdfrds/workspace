@@ -347,13 +347,16 @@ stateDiagram-v2
 | the file is empty, or only the beginning of what it was | not joined, for a program may be in the middle of writing it |
 | the file was deleted | the page is written again, for its words are only in the window |
 | it cannot be written | the text stays in the window, "This page could not be saved" is said, and the next save tries again. Nothing of the file is taken over, or it would count as typed here |
-| the file changes once more between reading and writing | that version goes beside the page, for it was in no comparison |
+| the file changes while the new one is being written, which takes seconds on a busy disk | it is compared once more when the new one lies flushed beside it, and joined or put beside like any other (#938) |
+| somebody writes it again and again, faster than the disk | after five tries nothing is written: the text stays in the window, and the next save tries again |
 
 **By lines and not by letters:** two changes in one line can fit as letters and be nonsense as a sentence. Git, too, joins by lines. Unlike git, neighbouring lines are joined: in a page each line is a paragraph or an entry of its own, and an AI writes the entry below the one you type in.
 
 **Ctrl+Z goes on across it (#331),** as in CodeMirror 6, which keeps changes of others out of the undo list and carries each step across them (`src/history.ts:71` and `:276`, version 6.10.3). Each of your steps is held against each change of the other one (`pkg/markdown/across.blood`): it lies before (stays), behind (moves), or they touch (the step is dropped). Ctrl+Z never takes back what somebody else wrote.
 
 **After a power cut** the words are in the page, and only their author would be forgotten. So one small file, `written.json`, says of each page of the last minute what this program wrote last (`pkg/files/marks.blood`). *Limit:* when somebody else wrote on the same page too before the next start, everything on it is shown as changed.
+
+**What is left:** between the last look and the new name lie about 5 ms (`pkg/files/place.blood`). No system has a "rename only if nobody changed it" for programs that share no lock.
 
 ## 6. Where each fact comes from
 
