@@ -95,6 +95,12 @@ stateDiagram-v2
 
 **A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses waits in `unsaved-Map.json` for the next start; before, it was lost when the program ended.
 
+**Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
+
+- A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
+- A click that the disk refuses is dropped and said, unlike words. It can be made again, and nobody wrote it.
+- Only the first reading, before there is a window, still waits for the disk. It shall not open dark and turn bright.
+
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
 
 ## What else was considered
@@ -125,7 +131,8 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Notes on the map, also reading them | built |
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |
-| Tasks, the chat, settings, passwords | still written by the window |
-| Reading `chat.json`, boards, settings | still done by the window |
+| Settings and themes, also reading them | built |
+| Tasks, the chat, passwords | still written by the window |
+| Reading `chat.json`, boards | still done by the window |
 
 When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.
