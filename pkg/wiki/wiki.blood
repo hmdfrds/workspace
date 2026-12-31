@@ -1,6 +1,6 @@
 /// The wiki: pages as a tree in the order that somebody chose, and beside it the open page, written like the page of a
-/// day. Here is what it knows and how it answers; tree.blood and page.blood draw it, order.blood and disk.blood keep
-/// it. Tests: wiki_tests.blood, below_tests.blood, reading_tests.blood, narrow_tests.blood.
+/// day. Here is what it knows and how it answers; tree.blood and page.blood draw it, order.blood and disk.blood read
+/// it, given.blood and keeper.blood save it. Tests: wiki_tests.blood, below_tests.blood, reading_tests.blood, narrow_tests.blood.
 namespace wiki
 
 pub struct State {
@@ -62,8 +62,9 @@ pub struct State {
     /// the open page would go, once the mouse was moved.
     held: f32 = -1.0
     over: Option<Step> = .None
-    dropped: Option<Dropped> = .None
-    /// Goes up with everything that is written here. An answer of the worker that is older than the last change here is thrown away.
+    /// The page that was deleted last and can come back, by its path, "" for none.
+    dropped: str = ""
+    /// Goes up with everything that is given to the disk. A reading that was asked for before the last change here is thrown away.
     turn: u64 = 0
     /// All files are read once at a time, however long that takes, and once more when somebody asked meanwhile (`State.ask`, #887).
     asking: bool = false
@@ -72,17 +73,26 @@ pub struct State {
     early: bool = false
     /// The times and lengths of the files that were read last (`read`).
     print: str = ""
-    /// Work on the disk that is waiting for `State.work`, and slow work that is waiting for `do_job`.
-    wants: Vec<Want> = []
+    /// Work that is waiting for a worker.
     jobs: Vec<Job> = []
-    /// Pages whose words the disk did not take.
-    stuck: files.Stuck = files.Stuck {}
-    /// Changes of the order that wait for SUMMARY.md, what that file held last, and why it did not take them (due.blood).
-    due: Vec<Waits> = []
+    /// The number of the last wish that went to the keeper of the files, of the last one that was answered, and whether one was since the program looked (given.blood).
+    given: u64 = 0
+    answered: u64 = 0
+    landed: bool = false
+    /// Pages that are being deleted, until the disk has done it.
+    leaving: Vec<Page> = []
+    /// The page that was open, with so many changes, when one was deleted or wanted back. Is it still so when that one comes, then it comes on the screen too.
+    awaits: Option<(str, u64)> = .None
+    /// Changes of the order that wait for SUMMARY.md, and what that file held last (due.blood).
+    due: Vec<Owed> = []
     listed: str = ""
-    refused: str = ""
-    /// What this area did to its files, until the program takes it for the history of the pages (`State.gather_acts` in app/work.blood).
+    /// What the keeper could not do yet: what is said about it, and whether there is something to try again.
+    unsaved: str = ""
+    owing: bool = false
+    /// What this area did to its files, until the program takes it for the history of the pages (`State.gather_acts` in app/work.blood), and in which of them nothing is news
+    /// after that (`State.own`).
     acts: Vec<files.Act> = []
+    clear: Vec<str> = []
 }
 
 pub enum Msg {
@@ -91,6 +101,10 @@ pub enum Msg {
     Here(bool)
     Open { path: str, beside: bool = false, changed: bool = false }
     Found { turn: u64, files: Files }
+    /// The keeper did what it was given.
+    Done(Receipt)
+    /// Whether `seen.json` was written.
+    SeenKept(bool)
     /// Something in the tree, while it was scrolled to `top`.
     Tree { top: f32, act: Act }
     /// Something in the small list below the tree, while it was scrolled to `top`.
@@ -145,6 +159,8 @@ pub enum Out {
     Linking { address: str, to: str }
     /// Says this to the AI.
     Ask { text: str }
+    /// What became of what was asked for at the door (act.blood).
+    Answer { number: u64, answer: Answer }
 }
 
 /// "Write the first page". Without "ask me nothing" the AI would begin with questions, and most decisions have no reason that somebody wrote down
@@ -166,10 +182,23 @@ pub enum Act {
     Move { step: Step }
 }
 
-/// Reads all pages behind the window.
-pub enum Job { Read { folder: str, turn: u64, print: str = "" } }
+/// Work for the disk, all of it in one line behind the window. `Do`: a wish for the keeper, with the paths and titles of all pages.
+pub enum Job {
+    Read { folder: str, turn: u64, print: str = "" }
+    Do { folder: str, nr: u64, wish: Wish, pages: Vec<Page> }
+    Seen { folder: str, texts: Vec<Text> }
+}
 
-pub fn do_job(job: Job) -> Msg needs { std.sys.Fs } { match job { .Read { folder, turn, print } => .Found { turn, files: read(folder, print) } } }
+/// It writes what somebody did, so it is done also after the window is closed.
+pub fn Job.is_owed(j: Job) -> bool { !(j is .Read { .. }) }
+
+pub fn do_job(move job: Job, mut k: Keeper) -> Msg needs { std.sys.Fs } {
+    match move job {
+        .Read { folder, turn, print } => .Found { turn, files: read(folder, print) }
+        .Do { folder, nr, wish, pages } => { k.folder = folder; .Done(k.fulfil(nr, move wish, move pages)) }
+        .Seen { folder, texts } => .SeenKept(write_seen(folder, move texts))
+    }
+}
 
 pub fn State.page_at(s: State, path: str) -> Option<u64> {
     let low = 0u64
@@ -260,7 +289,7 @@ pub fn State.title(s: State, l: Line) -> str {
     if l.words != "" { plain(l.words) } else { l.path.clone() }
 }
 
-/// Answers. Nothing here touches the disk or waits: that is asked for in `wants` and `jobs`. What comes out is for the
+/// Answers. Nothing here touches the disk or waits: that is asked for in `jobs`. What comes out is for the
 /// program around.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     // A row or a page that was only asked for now is drawn with the next picture, and takes the keys after that.
@@ -277,6 +306,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.ask()
         }
         .Found { turn, files } => s.take_in(turn, move files, mut cmds)
+        .Done(r) => return s.land(move r)
+        .SeenKept(kept) => if !kept { s.seen.changed = true }
         .Tree { top, act } => {
             s.top = top
             s.follow = false
@@ -290,13 +321,13 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
                 .Over { step } => { s.over = .Some(step.clone()); s.mouse = -1.0 }
                 .Drop => {
                     // The mouse went down on a page and up again: that one was chosen.
-                    if s.over is .Some(step) { s.wants.push(.Move { id: s.open.clone(), step: step.clone() }) } else if s.held >= 0.0 { s.lists = false }
+                    if s.over is .Some(step) { s.carry(s.open.clone(), step) } else if s.held >= 0.0 { s.lists = false }
                     s.over = .None
                     s.held = -1.0
                 }
                 .Stop => s.let_go()
                 .Fold { id, closed } => { s.closed.retain(|c| c != id); if closed { s.closed.push(id.clone()) } }
-                .Move { step } => s.wants.push(.Move { id: s.open.clone(), step: step.clone() })
+                .Move { step } => s.carry(s.open.clone(), step)
             }
         }
         .Below { top, act } => s.on_below(top, act, mut cmds)
@@ -307,7 +338,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             return .Some(.Page(move out))
         }
         .Write => if s.here && !s.adding { s.lists = false; cmds.focus(if s.compares { s.compare_id() } else { s.page_id() }) }
-        .Keep { path, change } => if s.pace.due(change, s.page.page.changes) || s.open != path { s.wants.push(.Keep { path }) }
+        .Keep { path, change } => if s.pace.due(change, s.page.page.changes) || s.open != path { s.save_page(path) }
         .Add { under } => {
             if !s.adding { s.draft = "" }
             s.adding = true
@@ -319,11 +350,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         }
         .Lists(on) => { s.lists = on; if !on { s.adding = false }; cmds.focus(s.tree_id()) }
         .Draft { title } => s.draft = title
-        // The line stays until the page is made, so that a title is not lost when that fails.
-        .Create => if s.draft.trim() != "" { s.wants.push(.New { under: s.under.clone(), title: s.draft.trim().clone() }); cmds.after(soon, .Write) }
+        .Create => if s.draft.trim() != "" { s.make(s.under.clone(), s.draft.trim().clone()); cmds.after(soon, .Write) }
         .Leave => { s.adding = false; s.over = .None; s.held = -1.0; cmds.focus(s.tree_id()) }
-        .Delete => { s.wants.push(.Drop { id: s.open.clone() }); cmds.focus(s.tree_id()) }
-        .Return => s.wants.push(.Return)
+        .Delete => { s.drop(s.open.clone()); cmds.focus(s.tree_id()) }
+        .Return => s.give_back()
         .History => {
             let ix = s.written() ?? return .None
             return .Some(.History { path: "Wiki/${s.pages[ix].path}", title: s.pages[ix].title.clone() })
@@ -344,7 +374,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .CompareAt { top, wide } => { s.compared_at = .Some((top, wide)); s.compared_type = .None }
         .CompareBar { hand, to, wide } => { s.hand = hand; if to is .Some(top) { return s.on(.CompareAt { top, wide }, mut cmds) } }
         .PutBack(place) => s.put_place_back(place)
-        .PutBoard { path, known } => if s.boards.lookup(path) is .Some(now) && now == known && s.seen.texts.lookup(path) is .Some(text) { s.put.push((path.clone(), known.clone())); s.wants.push(.Board { path: path.clone(), known: known.clone(), text }) }
+        .PutBoard { path, known } => if s.boards.lookup(path) is .Some(now) && now == known && s.seen.texts.lookup(path) is .Some(text) { s.put.push((path.clone(), known.clone())); s.write_board(path, known, text) }
         .PutAgain => return s.put_again(mut cmds)
     }
     .None
@@ -360,7 +390,7 @@ priv fn State.link_here(s: State) -> Option<str> {
 
 /// Opens another page, and what was said about the last one goes away, but for words that are still not saved.
 fn State.turn_to(mut s: State, id: str) {
-    if id != s.open { s.said = look.Notice { trouble: s.unsaved() } }
+    if id != s.open { s.said = look.Notice { trouble: s.unsaved.clone() } }
     s.show(id)
 }
 
@@ -426,7 +456,7 @@ priv fn State.write(mut s: State, move m: editor.Msg, mut cmds: ui.Cmds<Msg>) ->
 pub fn State.paste(mut s: State, move text: str) {
     let before = s.page.page.changes
     s.page.write(move text)
-    if s.typed(before) is .Some(path) { s.wants.push(.Keep { path }) }
+    if s.typed(before) is .Some(path) { s.save_page(path) }
 }
 
 /// Puts an old text in place of the whole page, as if it had been pasted there: Ctrl+Z takes it back, and it is saved and kept like everything that
@@ -436,12 +466,9 @@ pub fn State.put_back(mut s: State, path: str, text: str) -> bool {
     if "Wiki/${s.pages[ix].path}" != path { return false }
     let before = s.page.page.changes
     s.page.page.put_all(text)
-    if s.typed(before) is .Some(own) { s.wants.push(.Keep { path: own }) }
+    if s.typed(before) is .Some(own) { s.save_page(own) }
     true
 }
-
-/// Makes a deleted page again, with this path below the folder of the workspace.
-pub fn State.bring(mut s: State, path: str, text: str) { if path.starts_with("Wiki/") { s.wants.push(.Bring { path: path["Wiki/".len..path.len].clone(), text: text.clone() }) } }
 
 pub fn State.holds(s: State) -> bool { s.page.holds() || s.hand.holds() || s.held >= 0.0 }
 pub fn State.let_go(mut s: State) { s.page.let_go(); s.hand.let_go(); s.held = -1.0; s.over = .None }
@@ -474,7 +501,7 @@ priv fn State.put_again(mut s: State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
         let (path, text) = s.put[s.put.len() - 1].clone()
         s.put.truncate(s.put.len() - 1)
         // Not over what another program wrote into it since.
-        if path != "" { if s.boards.lookup(path) is .Some(now) { s.wants.push(.Board { path, known: now, text }) }; return .None }
+        if path != "" { if s.boards.lookup(path) is .Some(now) { s.write_board(path, now, text) }; return .None }
     }
     let _ = s.write(.Page { top: s.page.top, wide: s.page.wide, stroke: .Undo }, mut cmds)
     .None
@@ -487,7 +514,7 @@ priv fn State.put_place_back(mut s: State, place: markdown.Changed) {
     let change = s.page.page.changes
     s.page.page.swap(place.from, place.to, place.old)
     s.put.push(("", ""))
-    if s.typed(change) is .Some(path) { s.wants.push(.Keep { path }) }
+    if s.typed(change) is .Some(path) { s.save_page(path) }
 }
 
 /// A password on the open page, and the name that takes its place (issue #169).
@@ -496,7 +523,7 @@ pub fn State.value(s: State) -> Option<markdown.Value> { if s.written() is .Some
 pub fn State.named(mut s: State, v: markdown.Value, name: str) {
     let before = s.page.page.changes
     s.page.page.put_name(v, name)
-    if s.typed(before) is .Some(path) { s.wants.push(.Keep { path }) }
+    if s.typed(before) is .Some(path) { s.save_page(path) }
 }
 
 /// Takes the text of the open page over into the list, when it is not the one of change `before` any more.

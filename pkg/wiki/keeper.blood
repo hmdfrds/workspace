@@ -1,0 +1,184 @@
+/// Who writes the files of the wiki. There is one, it lives with the worker for files (`files_behind` in app/behind.blood), and it does what the window gives it one after the
+/// other (#938). The window never waits for a disk: it shows what was done here at once, gives it away with all the words that are needed for it, and hears later what became of
+/// it (given.blood).
+///
+///     window ──Wish, with a number──▶ the line of the worker ──▶ Keeper ──Receipt, the same number──▶ window
+///
+/// Because there is one line, whatever stands behind a wish finds it done: the next wish, a reading of all files, a tag that gets another name.
+/// Here lies what only somebody who sees the disk can know: the words that it did not take (`files.Stuck`), the changes of the order that wait for SUMMARY.md (due.blood), and where
+/// the page is that was deleted last. The window has no `Keeper`, so it cannot use one by mistake.
+/// Tests: disk_tests.blood, due_tests.blood, act_tests.blood, power_tests.blood; what the window does meanwhile: given_tests.blood.
+namespace wiki
+
+pub struct Keeper {
+    folder: str = ""
+    /// Pages whose words the disk did not take.
+    stuck: files.Stuck = files.Stuck {}
+    /// Changes of the order that wait for SUMMARY.md, what that file held when this wish looked last, and why it did not take them.
+    due: Vec<Waits> = []
+    listed: Option<str> = .None
+    refused: str = ""
+    dropped: Option<Dropped> = .None
+    /// The pages as the window had them when it gave the wish: only their paths and titles.
+    pages: Vec<Page> = []
+}
+
+/// What the window wants from the disk. It has all that is needed, for the window goes on meanwhile.
+pub enum Wish {
+    /// `place`: what it means for the order when the page has no file yet.
+    Save { path: str, known: str, text: str, place: Option<Due> = .None }
+    Place { due: Due }
+    /// `words`: what is not saved yet, with what is known of the file. `ai`: the number of the question at the door, and the pages that link here.
+    Drop { path: str, id: str, words: Option<(str, str)> = .None, ai: Option<u64> = .None, links: Vec<str> = [] }
+    /// The page that was deleted last. For an AI only when it is this one.
+    Return { ai: Option<u64> = .None, path: str = "" }
+    /// Gives a board, or any other file, this text, when it still holds `known`.
+    Board { path: str, known: str, text: str }
+    /// Tries once more what the disk refused.
+    Again
+}
+
+/// What became of a wish.
+pub enum Became {
+    Placed
+    /// `text`: what the page holds now, with what others wrote in other lines. None: the disk did not take it.
+    Saved { path: str, typed: str, text: Option<str> }
+    /// `why`: it is still there.
+    Dropped { path: str, title: str, why: str, ai: bool }
+    /// Without a page only its line came back.
+    Back { path: str, page: Option<Page>, why: str, ai: bool }
+    Board { path: str, saved: bool }
+}
+
+pub struct Receipt {
+    nr: u64
+    became: Became = Became.Placed
+    /// What there is to say now, "" for nothing. None: this wish has nothing to do with it.
+    trouble: Option<str> = .None
+    note: str = ""
+    acts: Vec<files.Act> = []
+    /// What SUMMARY.md holds, when this wish looked, and what still waits for it.
+    listed: Option<str> = .None
+    left: Vec<Due> = []
+    /// What is said as long as something is not on the disk, and whether there is something to try again.
+    unsaved: str = ""
+    owing: bool = false
+    /// The page that can come back, "" for none.
+    dropped: str = ""
+    answer: Option<(u64, Answer)> = .None
+}
+
+/// The page that was deleted last: its name in `Deleted`, and SUMMARY.md before and after, once the line went (due.blood).
+struct Dropped { path: str, bin: str, before: str, after: str }
+
+/// Does one wish. `pages`: as in `Keeper`.
+pub fn Keeper.fulfil(mut k: Keeper, nr: u64, move wish: Wish, move pages: Vec<Page>) -> Receipt needs { std.sys.Fs } {
+    let r = Receipt { nr }
+    k.pages = move pages
+    k.listed = .None
+    match move wish {
+        .Save { path, known, text, place } => { if place is .Some(due) { k.owe(due.clone()) }; k.save(path, known, text, mut r) }
+        .Place { due } => { k.owe(due); k.settle(mut r) }
+        .Drop { path, id, words, ai, links } => match ai {
+            .Some(number) => r.answer = .Some((number, k.drop_for_ai(path, id, links, mut r)))
+            .None => { let why = k.drop(path, id, words, mut r); r.became = .Dropped { path: path.clone(), title: "", why, ai: false } }
+        }
+        .Return { ai, path } => match ai {
+            .Some(number) => r.answer = .Some((number, k.return_for_ai(path, mut r)))
+            .None => { let _ = k.bring_last(false, mut r) }
+        }
+        .Board { path, known, text } => {
+            let saved = try { k.write_board(path, known, text, mut r)?; true } catch { std.sys.IoError { path: at, .. } => { r.trouble = .Some("This board could not be put back: ${at}"); false } }
+            r.became = .Board { path: path.clone(), saved }
+        }
+        .Again => { k.stuck.clear(k.folder); k.settle(mut r) }
+    }
+    r.listed = k.listed.clone()
+    r.left = [w.due.clone() for w in k.due]
+    r.unsaved = k.unsaved()
+    r.owing = k.due.len() > 0 || k.stuck.owes()
+    r.dropped = match k.dropped { .Some(d) => d.path.clone(), .None => "" }
+    move r
+}
+
+/// Saves one page, and its title is due in SUMMARY.md when that is another one now.
+priv fn Keeper.save(mut k: Keeper, path: str, known: str, text: str, mut r: Receipt) needs { std.sys.Fs } {
+    // Words that were refused before never reached the file, whatever the window thinks it holds by now.
+    let before = markdown.title_of(k.stuck.known_of("Wiki/${path}") ?? known)
+    let saved = k.stuck.keep(k.folder, "Wiki/${path}", known, text, "This page", mut r.acts)
+    r.became = .Saved { path: path.clone(), typed: text.clone(), text: if saved is .Some(now) { .Some(now.text.clone()) } else { .None } }
+    if saved is .Some(now) {
+        if now.aside != "" { r.note = files.aside_note(now.aside) }
+        if now.again { r.note = "Another program removed or moved ${path}. It was written again with your text." }
+        let title = markdown.title_of(text)
+        if title != "" && title != before { k.owe(.Name { path: path.clone(), title }) }
+    }
+    k.settle(mut r)
+    r.trouble = .Some(k.unsaved())
+}
+
+priv fn Keeper.write_board(mut k: Keeper, path: str, known: str, text: str, mut r: Receipt) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = "${k.folder}/Wiki/${path}"
+    std.sys.Fs.make_dir_all(files.folder_of(file))?
+    let aside = files.write(file, known, text, mut r.acts)?
+    if aside != "" { r.note = files.aside_note(aside) }
+    r.trouble = .Some(k.unsaved())
+}
+
+/// Moves a page to `Wiki/Deleted`, and its line goes. Why it could not, or "".
+fn Keeper.drop(mut k: Keeper, path: str, id: str, words: Option<(str, str)>, mut r: Receipt) -> str needs { std.sys.Fs } {
+    let dir = "${k.folder}/Wiki"
+    let bin = ""
+    try {
+        if words is .Some((known, text)) {
+            // What was typed last goes with the page, so that it comes back with it.
+            let saved = k.stuck.keep(k.folder, "Wiki/${path}", known, text, "This page", mut r.acts)
+            if saved is .None { return k.stuck.say() }
+            if saved is .Some(now) && now.aside != "" { r.note = files.aside_note(now.aside) }
+        }
+        if words is .Some(_) || std.sys.Fs.exists("${dir}/${path}")? {
+            bin = free_path("${dir}/Deleted", path)?
+            files.move_to("${dir}/${path}", "${dir}/Deleted/${bin}", mut r.acts)?
+        }
+    } catch { std.sys.IoError { path: at, .. } => return "This page could not be deleted: ${at}" }
+    k.dropped = .Some(Dropped { path: path.clone(), bin, before: "", after: "" })
+    k.owe(.Take { id: id.clone() })
+    k.settle(mut r)
+    ""
+}
+
+/// The page that was deleted last comes back to its place. Why it could not, or "".
+fn Keeper.bring_last(mut k: Keeper, ai: bool, mut r: Receipt) -> str needs { std.sys.Fs } {
+    let dir = "${k.folder}/Wiki"
+    // Its line may be gone although that was called refused, and then its place is known now.
+    k.settle(mut r)
+    let .Some(d) = k.dropped.clone() else { return "" }
+    let page: Option<Page> = .None
+    let why = ""
+    if d.bin != "" {
+        try {
+            if std.sys.Fs.exists("${dir}/${d.path}")? { why = "There is another page ${d.path} now. The deleted one is Wiki/Deleted/${d.bin}" }
+            else { files.move_to("${dir}/Deleted/${d.bin}", "${dir}/${d.path}", mut r.acts)? }
+        } catch { std.sys.IoError { path, .. } => why = "This page could not come back: ${path}" }
+        if why == "" {
+            let back = read_page(k.folder, d.path)
+            k.pages.push(back.clone())
+            k.pages.sort_by(|a, b| a.path.cmp(b.path))
+            page = .Some(move back)
+        }
+    }
+    if why == "" {
+        k.dropped = .None
+        if !k.spare() { k.owe(.Back { before: d.before.clone(), after: d.after.clone() }) }
+        k.settle(mut r)
+        r.trouble = .Some(k.unsaved())
+    }
+    r.became = .Back { path: d.path.clone(), page: move page, why: why.clone(), ai }
+    why
+}
+
+/// What is said as long as something is not on the disk. Words that wait come before the order.
+fn Keeper.unsaved(k: Keeper) -> str {
+    let words = k.stuck.say()
+    if words == "" && k.due.len() > 0 { k.refused.clone() } else { words }
+}

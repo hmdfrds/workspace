@@ -2,13 +2,41 @@ namespace wiki
 
 fn wiki_in(folder: str) -> State { State { folder: folder.clone(), here: true } }
 
-fn State.read(mut s: State) needs { std.sys.Fs } {
-    s.ask()
-    for job in std.mem.replace(mut s.jobs, []) { let _ = s.on(do_job(job), mut ui.Cmds.new<Msg>()) }
+/// Does what the window gave away, all of it, as the worker for files does. What was asked to be read stays for later: `read`.
+fn State.done(mut s: State, mut k: Keeper) needs { std.sys.Fs } {
+    let reads: Vec<Job> = []
+    while s.jobs.len() > 0 {
+        for job in move std.mem.replace(mut s.jobs, []) {
+            if job is .Read { .. } { reads.push(move job) } else { let _ = s.on(do_job(move job, mut k), mut ui.Cmds.new<Msg>()) }
+        }
+    }
+    s.jobs = move reads
 }
 
+/// Everything that waits, and then all files.
+fn State.read(mut s: State, mut k: Keeper) needs { std.sys.Fs } {
+    s.done(mut k)
+    s.ask()
+    while s.jobs.len() > 0 { for job in move std.mem.replace(mut s.jobs, []) { let _ = s.on(do_job(move job, mut k), mut ui.Cmds.new<Msg>()) } }
+}
+
+/// What a person can want, by hand.
+enum Want { Keep { path: str }, Move { id: str, step: Step }, New { under: str, title: str }, Drop { id: str }, Return, Board { path: str, known: str, text: str } }
+
 /// One wish, done at once.
-fn State.asked_for(mut s: State, move want: Want) needs { std.sys.Fs } { s.wants = [move want]; let _ = s.work() }
+fn State.asked_for(mut s: State, mut k: Keeper, want: Want) needs { std.sys.Fs } {
+    match want {
+        .Keep { path } => s.save_page(path)
+        .Move { id, step } => s.carry(id, step)
+        .New { under, title } => s.make(under, title)
+        .Drop { id } => s.drop(id)
+        .Return => s.give_back()
+        .Board { path, known, text } => s.write_board(path, known, text)
+    }
+    s.done(mut k)
+}
+
+fn State.keep_now(mut s: State, mut k: Keeper) needs { std.sys.Fs } { s.keep_all(); s.done(mut k) }
 
 fn State.type(mut s: State, text: str) { let _ = s.on(.Page(.Page { top: 0.0, stroke: .Write { text: text.clone() } }), mut ui.Cmds.new<Msg>()) }
 
@@ -23,20 +51,21 @@ test "unsaved words, an order changed outside and two quick moves all stay" {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         put_file(s.folder, "SUMMARY.md", "# Summary\n\n- [A](a.md)\n- [B](b.md)\n- [C](c.md)\n")?
         for name in ["a", "b", "c", "d"] { put_file(s.folder, "${name}.md", "# ${name}\n")? }
-        s.read()
+        s.read(mut s_k)
         assert shape(s.order) == "a b c d"
         s.show("c.md")
         s.type("My ")
         // Another program adds a line and moves a page, and nobody here has seen it yet.
         put_file(s.folder, "SUMMARY.md", "# Summary\n\n- [D](d.md)\n- [B](b.md)\n- [A](a.md)\nA line of somebody else.\n- [C](c.md)\n")?
-        s.asked_for(.Move { id: "c.md", step: .Up })
-        s.asked_for(.Move { id: "c.md", step: .Up })
+        s.asked_for(mut s_k, .Move { id: "c.md", step: .Up })
+        s.asked_for(mut s_k, .Move { id: "c.md", step: .Up })
         assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")? == "# Summary\n\n- [D](d.md)\n- [C](c.md)\n- [B](b.md)\n- [A](a.md)\nA line of somebody else.\n"
         // The page is renamed while it moves: the file keeps its name, the list gets the new title.
-        s.keep_all()
-        s.read()
+        s.keep_now(mut s_k)
+        s.read(mut s_k)
         assert s.said.trouble == "" && s.said.note == ""
         assert std.sys.Fs.read_text("${s.folder}/Wiki/c.md")? == "# My c\n"
         assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")?.contains("- [My c](c.md)\n- [B]")
@@ -49,18 +78,20 @@ test "a new page gets its place, and two with one title get two files" {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in("${dir.path()}/new")
-        s.read()
+        let s_k = Keeper {}
+        s.read(mut s_k)
         for under in ["", "", "sign-in.md"] {
             s.adding = true
-            s.asked_for(.New { under: under.clone(), title: "Sign in" })
+            s.asked_for(mut s_k, .New { under: under.clone(), title: "Sign in" })
             // Enter pressed twice.
-            s.asked_for(.New { under: under.clone(), title: "Sign in" })
+            s.asked_for(mut s_k, .New { under: under.clone(), title: "Sign in" })
         }
         assert s.said.trouble == ""
         assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")? == "# Summary\n\n- [Sign in](sign-in.md)\n    - [Sign in](sign-in-3.md)\n- [Sign in](sign-in-2.md)\n"
         assert s.open == "sign-in-3.md" && s.page.page.text == "# Sign in\n\n"
         let again = wiki_in(s.folder)
-        again.read()
+        let again_k = Keeper {}
+        again.read(mut again_k)
         assert shape(again.order) == "sign-in(sign-in-3) sign-in-2"
     }
 }
@@ -70,37 +101,38 @@ test "a deleted page comes back to its place with its words, and the pages under
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         put_file(s.folder, "SUMMARY.md", "- [A](a.md)\n    - [B](ui/b.md)\n        - [C](c.md)\n- [Gone](gone.md)\n")?
         for name in ["a", "ui/b", "c"] { put_file(s.folder, "${name}.md", "# ${name}\n")? }
-        s.read()
+        s.read(mut s_k)
         s.show("ui/b.md")
         s.type("New ")
-        s.asked_for(.Drop { id: "ui/b.md" })
+        s.asked_for(mut s_k, .Drop { id: "ui/b.md" })
         assert shape(s.order) == "a(c) gone" && s.open == "c.md"
         // Four spaces: with more, mdBook would take the line for code.
         assert std.sys.Fs.read_text("${s.folder}/Wiki/SUMMARY.md")?.contains("- [A](a.md)\n    - [C](c.md)\n")
         assert std.sys.Fs.read_text("${s.folder}/Wiki/Deleted/ui/b.md")? == "# New ui/b\n"
-        s.asked_for(.Return)
-        s.read()
+        s.asked_for(mut s_k, .Return)
+        s.read(mut s_k)
         assert shape(s.order) == "a(ui/b(c)) gone" && s.open == "ui/b.md"
         assert s.page.page.text == "# New ui/b\n"
         // An entry without a file goes and comes too.
-        s.asked_for(.Drop { id: "gone.md" })
+        s.asked_for(mut s_k, .Drop { id: "gone.md" })
         assert shape(s.order) == "a(ui/b(c))"
-        s.asked_for(.Return)
+        s.asked_for(mut s_k, .Return)
         assert shape(s.order) == "a(ui/b(c)) gone" && s.said.trouble == ""
         // The order was changed in the meantime: the page comes back to the end, and this is said.
-        s.asked_for(.Drop { id: "a.md" })
+        s.asked_for(mut s_k, .Drop { id: "a.md" })
         put_file(s.folder, "SUMMARY.md", "- [C](c.md)\n- [B](ui/b.md)\n")?
-        s.asked_for(.Return)
+        s.asked_for(mut s_k, .Return)
         assert shape(s.order) == "c ui/b a" && s.said.note != ""
         // A second page of the name is never written over, not in `Deleted` and not on the way back.
-        s.asked_for(.Drop { id: "a.md" })
+        s.asked_for(mut s_k, .Drop { id: "a.md" })
         put_file(s.folder, "a.md", "# other a\n")?
-        s.asked_for(.Return)
-        assert s.said.trouble != "" && s.dropped is .Some(_)
-        s.read()
-        s.asked_for(.Drop { id: "a.md" })
+        s.asked_for(mut s_k, .Return)
+        assert s.said.trouble != "" && s.dropped != ""
+        s.read(mut s_k)
+        s.asked_for(mut s_k, .Drop { id: "a.md" })
         assert std.sys.Fs.read_text("${s.folder}/Wiki/Deleted/a.md")? == "# a\n"
         assert std.sys.Fs.read_text("${s.folder}/Wiki/Deleted/a-2.md")? == "# other a\n"
     }
@@ -111,22 +143,23 @@ test "what is not plain text is shown as that and never written over" {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         let odd: Vec<u8> = [255, 254, 65]
         put_file(s.folder, "a.md", "# A\n")?
         std.sys.Fs.write("${s.folder}/Wiki/b.md", odd.clone())?
-        s.read()
+        s.read(mut s_k)
         assert shape(s.order) == "a b" && s.unread == ""
         s.show("b.md")
         s.type("words")
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert std.sys.Fs.read("${s.folder}/Wiki/b.md")? == odd
         std.sys.Fs.write("${s.folder}/Wiki/SUMMARY.md", odd.clone())?
-        s.read()
+        s.read(mut s_k)
         assert s.unread != "" && shape(s.order) == "a b"
-        s.asked_for(.Move { id: "a.md", step: .Down })
+        s.asked_for(mut s_k, .Move { id: "a.md", step: .Down })
         assert s.said.trouble != "" && shape(s.order) == "b a"
         s.adding = true
-        s.asked_for(.New { under: "", title: "New" })
+        s.asked_for(mut s_k, .New { under: "", title: "New" })
         assert s.said.trouble != "" && shape(s.order) == "b a new" && s.open == "new.md"
         assert std.sys.Fs.read("${s.folder}/Wiki/SUMMARY.md")? == odd
     }
@@ -137,38 +170,39 @@ test "words typed while another program changed or removed the page are kept, an
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         put_file(s.folder, "a.md", "# A\n")?
         put_file(s.folder, "b.md", "# B\n")?
-        s.read()
+        s.read(mut s_k)
         put_file(s.folder, "a.md", "# A from outside\n")?
-        s.read()
+        s.read(mut s_k)
         assert s.page.page.text == "# A from outside\n"
         s.type("My ")
         put_file(s.folder, "a.md", "# theirs\n")?
-        s.read()
+        s.read(mut s_k)
         assert s.page.page.text == "# My A from outside\n"
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == "# My A from outside\n"
         assert std.sys.Fs.read_text("${s.folder}/Wiki/a (2).md")? == "# theirs\n"
         assert s.said.note != ""
         s.type("x")
         std.sys.Fs.remove("${s.folder}/Wiki/a.md")?
-        s.read()
-        s.keep_all()
+        s.read(mut s_k)
+        s.keep_now(mut s_k)
         assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == "# My xA from outside\n"
         // It is back, and somebody took it away on purpose: that is said, once (#213).
         std.test.assert_eq_str("taken away", s.said.note, "Another program removed or moved a.md. It was written again with your text.")
         s.said.note = ""
         s.type("y")
-        s.keep_all()
+        s.keep_now(mut s_k)
         std.test.assert_eq_str("said once", s.said.note, "")
         // Whoever writes a page that never had a file, or an empty one, took nothing back.
         put_file(s.folder, "c.md", "")?
-        s.read()
+        s.read(mut s_k)
         std.sys.Fs.remove("${s.folder}/Wiki/c.md")?
         s.show("c.md")
         s.type("new")
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert std.sys.Fs.read_text("${s.folder}/Wiki/c.md")? == "new" && s.said.note == ""
     }
 }
@@ -179,18 +213,19 @@ test "when the disk says no, the typed title and the typed words stay" {
         defer std.test.TempDir.close_quiet(move dir)
         // A file stands where the folder of the wiki should be.
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         std.sys.Fs.write("${s.folder}/Wiki", std.bytes.of_str("no folder"))?
         s.adding = true
         s.draft = "Sign in"
-        s.asked_for(.New { under: "", title: "Sign in" })
+        s.asked_for(mut s_k, .New { under: "", title: "Sign in" })
         // The title stands on the page itself, which waits like typed words (#891).
         assert s.said.trouble != "" && !s.adding && s.open == "sign-in.md" && s.page.page.text == "# Sign in\n\n" && s.pages[0].unsaved
         s.put(Page.of("a.md", .Some("# A\n")))
         s.order = Order.whole("", s.pages)
         s.show("a.md")
         s.type("My ")
-        s.keep_all()
-        s.asked_for(.Drop { id: "a.md" })
+        s.keep_now(mut s_k)
+        s.asked_for(mut s_k, .Drop { id: "a.md" })
         assert s.said.trouble != "" && s.pages[0].unsaved && s.page.page.text == "# My A\n"
     }
 }
@@ -200,26 +235,27 @@ test "a page out of the history comes back at the end or where the order still n
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         put_file(s.folder, "SUMMARY.md", "- [Gone](ui/gone.md)\n- [A](a.md)\n")?
         put_file(s.folder, "a.md", "# a\n")?
-        s.read()
+        s.read(mut s_k)
         // The AI took the file and left the line.
         s.bring("Wiki/ui/gone.md", "# Gone\r\nwords")
-        let _ = s.work()
+        s.done(mut s_k)
         assert shape(s.order) == "ui/gone a" && s.open == "ui/gone.md" && s.said.trouble == "" && s.said.note == ""
         assert std.sys.Fs.read_text("${s.folder}/Wiki/ui/gone.md")? == "# Gone\r\nwords"
         // Its line is gone too.
         s.bring("Wiki/b.md", "# b")
-        let _ = s.work()
+        s.done(mut s_k)
         assert shape(s.order) == "ui/gone a b" && s.open == "b.md"
         // Somebody has made a new one with this name.
         s.bring("Wiki/a.md", "# old a")
-        let _ = s.work()
+        s.done(mut s_k)
         assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == "# a\n" && std.sys.Fs.read_text("${s.folder}/Wiki/a-2.md")? == "# old a"
         assert s.open == "a-2.md" && s.said.note.contains("a-2.md")
         // Nothing but a page of the wiki.
         s.bring("Tasks/1.md", "x")
-        assert !s.work()
+        assert s.jobs.len() == 0
     }
 }
 
@@ -228,8 +264,9 @@ test "only pages are read, not what was deleted and not the hidden folders" {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         for path in ["a.md", "Deleted/b.md", ".git/c.md", "sub/d.md", "SUMMARY.md"] { put_file(s.folder, path, "# A page\n")? }
-        s.read()
+        s.read(mut s_k)
         assert shape(s.order) == "a sub/d" && s.ready
     }
 }
@@ -255,19 +292,20 @@ test "what is typed in one line and what another program writes in others are bo
             let dir = std.test.TempDir.new()?
             defer std.test.TempDir.close_quiet(move dir)
             let s = wiki_in(dir.path())
+            let s_k = Keeper {}
             put_file(s.folder, "a.md", "# A\none\ntwo")?
-            s.read()
+            s.read(mut s_k)
             s.type("My ")
             put_file(s.folder, "a.md", theirs)?
             // Looked at in between: what was typed stays, and the other text is not lost out of sight.
-            s.read()
+            s.read(mut s_k)
             assert s.page.page.text == "# My A\none\ntwo"
-            s.keep_all()
+            s.keep_now(mut s_k)
             assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == both && s.page.page.text == both && s.pages[0].text == both
             assert !s.pages[0].unsaved && s.said.note == "" && s.said.trouble == "" && !std.sys.Fs.exists("${s.folder}/Wiki/a (2).md")?
             // The caret is still behind "My ", and one goes on there.
             s.type("own ")
-            s.keep_all()
+            s.keep_now(mut s_k)
             assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == both.replace("My A", "My own A")
         }
     }
@@ -278,26 +316,27 @@ test "when a page cannot be written nothing of the other program is taken over, 
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         put_file(s.folder, "a.md", "# A\none")?
-        s.read()
+        s.read(mut s_k)
         s.type("My ")
         // A folder has the name of the file.
         std.sys.Fs.remove("${s.folder}/Wiki/a.md")?
         std.sys.Fs.make_dir_all("${s.folder}/Wiki/a.md")?
-        s.keep_all()
-        assert s.said.trouble.contains("could not be saved") && s.pages[0].unsaved && s.pages[0].known == "# A\none" && s.page.page.text == "# My A\none"
+        s.keep_now(mut s_k)
+        assert s.said.trouble.contains("could not be saved") && s.pages[0].unsaved && s_k.stuck.known_of("Wiki/a.md") == .Some("# A\none") && s.page.page.text == "# My A\none"
         std.sys.Fs.remove_tree("${s.folder}/Wiki/a.md")?
         put_file(s.folder, "a.md", "# A\nONE")?
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert s.said.trouble == "" && s.page.page.text == "# My A\nONE" && std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == "# My A\nONE"
         // Another page is on the screen when this one is saved, and stays there.
         put_file(s.folder, "b.md", "# B")?
-        s.read()
+        s.read(mut s_k)
         s.show("a.md")
         s.type("own ")
         s.show("b.md")
         put_file(s.folder, "a.md", "# My A\nTWO")?
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert s.page.page.text == "# B" && std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == s.pages[0].text && s.pages[0].text.contains("own ") && s.pages[0].text.contains("TWO")
     }
 }
@@ -307,9 +346,10 @@ test "a page and the list that begin with the mark of another program have their
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         put_file(s.folder, "SUMMARY.md", "\u{feff}- [B](b.md)\r\n- [A](a.md)\r\n")?
         for name in ["a", "b"] { put_file(s.folder, "${name}.md", "\u{feff}# Page ${name}\r\n")? }
-        s.read()
+        s.read(mut s_k)
         assert shape(s.order) == "b a" && [p.title.clone() for p in s.pages if p.path == "a.md"] == ["Page a"]
     }
 }
@@ -319,22 +359,23 @@ test "Ctrl+Z goes on where it was on a page that somebody comes back to, unless 
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         for name in ["a", "b"] { put_file(s.folder, "${name}.md", "# ${name}\n")? }
-        s.read()
+        s.read(mut s_k)
         s.show("a.md")
         s.type("My ")
         s.show("b.md")
         s.type("Your ")
-        s.keep_all()
-        s.read()
+        s.keep_now(mut s_k)
+        s.read(mut s_k)
         s.show("a.md")
         assert s.page.page.text == "# My a\n"
         let _ = s.on(.Page(.Page { top: 0.0, stroke: .Undo }), mut ui.Cmds.new<Msg>())
         assert s.page.page.text == "# a\n"
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert std.sys.Fs.read_text("${s.folder}/Wiki/a.md")? == "# a\n"
         put_file(s.folder, "b.md", "# Your b\ntheirs\n")?
-        s.read()
+        s.read(mut s_k)
         s.show("b.md")
         let _ = s.on(.Page(.Page { top: 0.0, stroke: .Undo }), mut ui.Cmds.new<Msg>())
         assert s.page.page.text == "# Your b\ntheirs\n"
@@ -346,26 +387,26 @@ test "the red line stays as long as words are unsaved, and the next start has th
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         for name in ["a", "b"] { put_file(s.folder, "${name}.md", "# ${name}")? }
         put_file(s.folder, "c.md", "no title")?
-        s.read()
+        s.read(mut s_k)
         s.show("a.md")
         s.type("My ")
         std.sys.Fs.remove("${s.folder}/Wiki/a.md")?
         std.sys.Fs.make_dir_all("${s.folder}/Wiki/a.md")?
         s.show("b.md")
         s.type("My ")
-        s.keep_all()
+        s.keep_now(mut s_k)
         // The other one is saved, and its new title in the order of the pages, and it is still said. Also on a third page, when that is saved, and when a
         // board is put back.
         assert std.sys.Fs.read_text("${s.folder}/Wiki/b.md")? == "# My b" && s.said.trouble.contains("could not be saved") && s.said.trouble.contains("a.md")
         s.turn_to("c.md")
         assert s.said.trouble.contains("a.md")
         s.type("My ")
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert std.sys.Fs.read_text("${s.folder}/Wiki/c.md")? == "My no title" && s.said.trouble.contains("a.md")
-        s.wants.push(.Board { path: "x.board", known: "", text: "a: A" })
-        let _ = s.work()
+        s.asked_for(mut s_k, .Board { path: "x.board", known: "", text: "a: A" })
         assert std.sys.Fs.read_text("${s.folder}/Wiki/x.board")? == "a: A" && s.said.trouble.contains("a.md")
         // The program ends here, however it does.
         std.sys.Fs.remove_tree("${s.folder}/Wiki/a.md")?
@@ -379,13 +420,14 @@ test "a page with half a password does not get into the file for unsaved words (
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let s = wiki_in(dir.path())
+        let s_k = Keeper {}
         put_file(s.folder, "a.md", "# a\n")?
-        s.read()
+        s.read(mut s_k)
         s.show("a.md")
         std.sys.Fs.remove("${s.folder}/Wiki/a.md")?
         std.sys.Fs.make_dir_all("${s.folder}/Wiki/a.md")?
         s.type("db ||hun")
-        s.keep_all()
+        s.keep_now(mut s_k)
         assert s.pages[0].unsaved && !std.sys.Fs.exists("${s.folder}/unsaved.json")?
     }
 }

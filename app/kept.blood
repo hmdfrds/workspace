@@ -1,0 +1,65 @@
+/// What waits until the words are on the disk, and the worker that puts them there (#938).
+///
+/// The window saves nothing itself: an area gives a wish away and hears later what became of it (wiki/given.blood). Most things go on at once. Some need the files as they are on the
+/// screen: the history of a page, an old version that goes back, passwords that are moved out of the notes. They are kept here until the area has heard of every wish that was given
+/// before them. What a worker does with the files needs no such wait: it stands behind the wishes in the same line (`State.hand_out`).
+///
+///     asked for ──everything is on the disk──▶ done
+///         └──a wish is on its way──▶ held ──its receipt, also when the disk refused: that is said, and the words stay──▶ done
+///
+/// Tests: kept_tests.blood.
+namespace workspace
+
+pub enum Then {
+    /// Show the history of this page, and everything that was changed.
+    History { path: str, title: str }
+    Old { deleted: bool, path: str }
+    PutBack { path: str, text: str, restore: history.Restore }
+    /// It went back: the history has a version more.
+    WentBack
+    /// Old passwords go out of the notes.
+    Move(Vec<secrets.Found>)
+}
+
+/// `wiki`: the last wish that was given before it.
+struct OnceKept { then: Then, wiki: u64 }
+
+/// Saves everything, and does this when the disk has heard of it.
+fn State.once_kept(mut s: State, move then: Then) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    s.keep_all()
+    s.held.push(OnceKept { then, wiki: s.wiki.given })
+    let _ = s.do_held()
+}
+
+/// Does what has waited long enough, in its turn. True when there was something.
+fn State.do_held(mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let some = false
+    while s.held.len() > 0 && s.wiki.answered >= s.held[0].wiki {
+        let OnceKept { then, .. } = s.held.remove(0) ?? return some
+        some = true
+        // The history has to know what was typed until now.
+        s.gather_acts()
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        match move then {
+            .History { path, title } => s.open_history(path, title)
+            .Old { deleted, path } => s.history.open_every(now, deleted, path)
+            .PutBack { path, text, restore } => s.put_back(path, text, restore)
+            .WentBack => s.history.renew(now)
+            .Move(old) => s.secrets.move_old(old)
+        }
+    }
+    some
+}
+
+/// The worker with the files. One is enough: files are read in no time, and what is given after something else finds it done. The keepers are only here, so nobody else writes
+/// what they write.
+pub fn files_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, desktop.Shell, vault.Vault } {
+    let keeper = wiki.Keeper {}
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        if !(job is .Wiki(_)) { around.takes(move job, tell); continue }
+        let (held, owed) = (job.holds(), job.is_owed())
+        if move job is .Wiki(j) && (owed || !std.tasks.scope_cancelled()) { let _ = tell.try_send(.Wiki(wiki.do_job(move j, mut keeper))); around.wake() }
+        if held { around.free() }
+    }
+}
