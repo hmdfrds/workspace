@@ -1,0 +1,95 @@
+# Saving without waiting
+
+Issue [#938](https://github.com/hmdfrds/workspace/issues/938). Built for the wiki first; the last table says what is still to come.
+
+## What was wrong
+
+The window wrote the pages itself, between two pictures. A page is on the disk when the disk says so (a flush), and on a busy disk that took up to four seconds. So long the window stood still, and letters typed in that time were lost: 18 of 395 on a disk that takes three seconds for every tenth write.
+
+Measured in the finished program ([all runs](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/938-disk)), the longest time without an answer while somebody types on the wiki:
+
+| The disk | before | with the keeper |
+|---|---|---|
+| as it is | 24 ms | 2 ms |
+| every third write takes 3 s | 3,031 ms | 8 ms |
+| every write takes 3 s | 6,029 ms | 3 ms |
+
+## How it works now
+
+```mermaid
+flowchart LR
+  P[somebody types, moves, deletes] --> W[the window shows it at once]
+  W -- "wish 7, with the words" --> L[one line]
+  L --> K["the keeper: the only one that writes these files"]
+  K -- "receipt 7" --> W
+```
+
+- **The window writes nothing of the wiki.** What somebody does stands on the screen at once. It goes away as a wish with a number, together with everything that is needed to do it (`pkg/wiki/given.blood`).
+- **One keeper does the wishes, one after the other** (`pkg/wiki/keeper.blood`). It lives with the worker for files (`work_behind` in `app/behind.blood`), and the window has none: a function that writes says `needs { std.sys.Fs }`, and `State.on` does not.
+- **A receipt says what became of it.** Is the page still as it was sent, then it is saved. Was more typed, then the rest goes next.
+
+```mermaid
+stateDiagram-v2
+  saved --> unsaved: typed
+  unsaved --> out: a pause, or something needs the words
+  out --> saved: the disk took them, nothing was typed since
+  out --> unsaved: the disk took them, more was typed
+  out --> unsaved: the disk did not take them. A line says so, every look tries again
+```
+
+Six rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, the last one in `app/secrets_tests.blood`, the one about the screen also in `app/sleep_tests.blood`.
+
+| Rule | Why |
+|---|---|
+| While words are out, `known` is what was **sent** | Two saves can follow each other without waiting. If the first was refused, the keeper still knows what the file held (`files.Stuck`) |
+| A pause sends nothing while words of this page are out | However slow the disk is, one save for each page waits, with the newest words |
+| A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
+| An answer that changes nothing on the screen draws nothing (`Msg.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
+| What needs the words waits for the receipts, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
+| Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn, then `State.work` makes the wishes. All in one turn |
+
+**What waits:** the history of a page, an old version that goes back, and a message to the AI, for the AI reads the files. It waits for the answers, also for a refusal: a page that another program holds open does not keep the AI waiting, and the page says that it is not saved. If the window closes first, the message is back in its field.
+
+**What needs no wait:** a tag that gets another name, and old passwords that go out of the notes. They stand in the same line, so they find the words.
+
+**A changed board** is shown at once and goes the same way (`app/boards.blood`): the worker puts the change into the newest text of the file, for an AI may have written in it. Until the answer comes the window does not look at the file, or the board would jump back.
+
+**An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it.
+
+**The end.** The window closes at once. The program stays until the line is empty (`app/crew.blood`). It gives up only when nothing was finished for 75 seconds: a slow disk that works is not cut off. Then it does what still waited for the words, and only then writes what was seen and the history.
+
+**Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
+
+**When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
+
+## What else was considered
+
+| Idea | Why not |
+|---|---|
+| A layer below everything that says "written" and writes later | A refused save would count as saved, and the history would be told of words that are nowhere |
+| Wait 50 ms, then say "not yet" and try again | Built and tried by the council: with a disk that stays slow nothing is saved at all, 5 of 487 letters in 482 turns, and each try leaves a file behind |
+| Every save on a thread of its own | Two saves of one page can cross: the words were there twice |
+| The disk side of an area travels with each job and comes back | Works, but then everything has to ask whether it is at home. The line gives the same order for nothing |
+| One wait for everything, until all is saved | Going to another day would wait, and what is typed meanwhile lands on the old one |
+
+The council of 31 December 2026 (round 1, in workspace-evidence under `docs/design/rounds/saving`) came to the same design from both sides. Four gaps that it found are closed here: the time limit at the end, the message that did not wait, the two other writers of wiki files (boards, old passwords), and the one list for refused words of all areas. Three things are still to come:
+
+- **The window stays until the words are saved.** Now it goes at once, and the program writes on without it. VS Code keeps its window, says after 1.2 seconds what it waits for, and has a button to close all the same. That is better: a person sees it, and Windows ends a program without a window sooner.
+- **The end of the Windows session.** Windows is told that all is done before it is, as before this change.
+- **One number for the whole line**, where the wiki and the boards now have one each. It comes with Today.
+
+In one thing this differs from the council: when the disk refuses a page, a message to the AI goes all the same. The council would put it back into its field. Then a page that another program holds for an hour would keep the AI away for an hour. Firda decides.
+
+Others do it like this too: VS Code runs one save of a file at a time and keeps it marked as changed when somebody typed meanwhile (`textFileEditorModel.ts`, 1.151.1), and Zed takes a snapshot, writes it in the background and compares versions (`did_save`).
+
+## Where it is used
+
+| Area | State |
+|---|---|
+| Wiki: pages, order, boards put back, `seen.json` | built |
+| Boards that a hand changes, old passwords that go out of the notes | built |
+| Who wrote the last words (`written.json`) | built |
+| Today, Tasks, notes on the map, the chat, settings, passwords | still written by the window |
+| Reading `chat.json`, boards, settings | still done by the window |
+
+When the last one is moved, the loop of the window (`run` in `app/main.blood`) loses its right to the disk, and the compiler keeps it so.

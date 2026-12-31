@@ -1,0 +1,252 @@
+/// What the window does itself when a page of the wiki is written, made, moved or deleted, and what it does when the keeper has done it (#938). Nothing here waits: what
+/// somebody does stands on the screen at once, and goes to the keeper as a wish with a number (keeper.blood).
+///
+/// A page and its words:
+///
+///     saved ──typed──▶ unsaved ──`save_page`──▶ out ──the disk took them, and nothing was typed since──▶ saved
+///                        ▲                       ├────the disk took them, and more was typed──▶ unsaved
+///                        └───────────────────────┴────the disk did not take them: every look tries again, a line says so
+///
+/// While words are out, `known` is what was sent, not what the file held before: if they arrived, whatever is typed on goes over them, and if they were refused, the keeper
+/// remembers what the file held (`files.Stuck`). So nobody has to wait to type, and a second wish may follow the first at once. A pause in typing sends nothing while words are out,
+/// only marks the page (`more`): however slow the disk is, one wish for each page waits, with the newest words.
+///
+/// All that is asked for after a wish is done after it, for there is one line: a reading that was asked for before is too old (`turn`), one that was asked for after it sees it.
+/// Tests: given_tests.blood, disk_tests.blood.
+namespace wiki
+
+/// What somebody wants of the wiki. `State.on` only notes it, and `State.work` does it in the same turn, after the program has put every password that was just typed or pasted into the
+/// vault (`State.seal` in app/work.blood). Done at once it would go to the disk as it was typed. Test: "a password is in no wish ..." in app/secrets_tests.blood.
+enum Want { Keep { path: str }, Move { id: str, step: Step }, New { under: str, title: str }, Drop { id: str }, Return, Board { path: str, known: str, text: str } }
+
+/// Does what is wanted, in its turn. True when something can look different now, or when the keeper did something since. To give words away changes nothing that is seen: with a picture
+/// for it and one for the receipt each save would lay a long page out twice.
+pub fn State.work(mut s: State) -> bool {
+    let some = std.mem.replace(mut s.landed, false)
+    for want in move std.mem.replace(mut s.wants, []) { if !(want is .Keep { .. }) { some = true }; s.do_want(want) }
+    some
+}
+
+fn State.do_want(mut s: State, want: Want) {
+    match want {
+        .Keep { path } => s.save_page(path)
+        .Move { id, step } => s.carry(id, step)
+        .New { under, title } => s.make(under, title)
+        .Drop { id } => s.drop(id)
+        .Return => s.give_back()
+        .Board { path, known, text } => s.write_board(path, known, text)
+    }
+}
+
+priv const NOT_PUT_BACK: str = "The old version was not put back: the page has words that could not be saved yet."
+
+fn State.give(mut s: State, move wish: Wish) -> u64 {
+    s.given += 1
+    s.turn += 1
+    s.jobs.push(.Do { folder: s.folder.clone(), nr: s.given, wish, pages: [Page { path: p.path.clone(), title: p.title.clone() } for p in s.pages] })
+    s.given
+}
+
+/// Sends the words of a page to the disk. `now`: something needs them there, so also when older ones are still on their way.
+fn State.save_page(mut s: State, path: str, now: bool = false) {
+    let .Some(ix) = s.page_at(path) else { return }
+    if !s.pages[ix].unsaved || s.halfway(path) { return }
+    if s.pages[ix].out != 0 {
+        // Just these are on their way.
+        if s.pages[ix].known == s.pages[ix].text { return }
+        if !now { s.pages[ix].more = true; return }
+    }
+    s.send(ix, .Some(s.pages[ix].known.clone()))
+}
+
+/// `known`: as in `Wish.Save`.
+priv fn State.send(mut s: State, ix: u64, move known: Option<str>) {
+    let (path, text) = (s.pages[ix].path.clone(), s.pages[ix].text.clone())
+    let nr = s.give(.Save { path, known, text: text.clone() })
+    s.pages[ix].out = nr
+    s.pages[ix].more = false
+    s.pages[ix].known = text
+}
+
+/// Everything that is not on the disk goes there, and what it refused is tried again.
+pub fn State.keep_all(mut s: State) {
+    for path in [p.path.clone() for p in s.pages if p.unsaved] { s.save_page(path, true) }
+    if s.owing { let _ = s.give(.Again) }
+}
+
+/// Somebody is typing a password into this page at the moment (`editor.State.halfway`).
+priv fn State.halfway(s: State, path: str) -> bool { s.written() is .Some(ix) && s.pages[ix].path == path && s.page.halfway() }
+
+/// A name that no page has. Windows does not tell large letters from small ones. A page that is being deleted can come back, so its name is not free yet.
+/// One that another program made since the last look is not known here: then both are kept, like whenever two write at once (`files.place`).
+priv fn State.free_name(s: State, path: str) -> str {
+    let taken = std.Set.new<str>()
+    for p in s.pages { let _ = taken.insert(std.text.lower(p.path)) }
+    for p in s.leaving { let _ = taken.insert(std.text.lower(p.path)) }
+    let stem = path[0..path.len - 3]
+    let free = path.clone()
+    let n = 2u64
+    while taken.contains(std.text.lower(free)) { free = "${stem}-${n}.md"; n += 1 }
+    free
+}
+
+/// A page that has no file yet. It is on the screen at once and saved like typed words. `place`: what it means for the order.
+priv fn State.begin(mut s: State, path: str, text: str, move place: Due) {
+    let p = Page { path: path.clone(), unsaved: true, known: text.clone() }
+    p.write(text)
+    s.put(p)
+    let nr = s.give(.Save { path: path.clone(), known: .Some(""), text: text.clone(), place: .Some(place.clone()) })
+    if s.page_at(path) is .Some(ix) { s.pages[ix].out = nr }
+    s.due.push(Owed { nr, due: place })
+    s.arrange()
+}
+
+fn State.make(mut s: State, under: str, title: str) {
+    // Enter pressed twice: the first one made the page.
+    if !s.adding { return }
+    let path = s.free_name("${file_name(title)}.md")
+    s.adding = false
+    s.draft = ""
+    s.begin(path, "# ${title}\n\n", .Carry { id: path.clone(), step: if under == "" { Step.End } else { Step.Into { id: under.clone() } } })
+    s.show(path)
+    let end = s.page.page.text.len
+    s.page.page.put(end, end)
+}
+
+fn State.carry(mut s: State, id: str, step: Step) {
+    let due = Due.Carry { id: id.clone(), step: step.clone() }
+    let nr = s.give(.Place { due: due.clone() })
+    s.due.push(Owed { nr, due: move due })
+    s.arrange()
+    s.reveal(s.open.clone())
+}
+
+/// Makes a deleted page again, with this path below the folder of the workspace. It never takes the place of another one.
+pub fn State.bring(mut s: State, address: str, text: str) {
+    if !address.starts_with(ROOT) { return }
+    let path = address[ROOT.len..address.len].clone()
+    let free = s.free_name(path)
+    // Where SUMMARY.md still names it, there it stands again; else at the end.
+    s.begin(free, text, .Stand)
+    if s.dropped == path { s.dropped = "" }
+    s.show(free)
+    if free != path { s.said.note = "There is another page ${path} now, so this one came back as ${free}." }
+}
+
+/// The page and its line go. Another page comes on the screen only when it was the one that went. `ai`: the number of the question at the door.
+fn State.drop(mut s: State, id: str, ai: Option<u64> = .None) {
+    let .Some(at) = s.order.at(id) else { return }
+    let path = s.order.lines[at].path.clone()
+    let links = if ai is .Some(_) { [s.order.lines[l].path.clone() for l in linking_to(s, path)] } else { [] }
+    let next: Option<str> = if s.open == id { .Some(s.beside(id)) } else { .None }
+    let words: Option<(str, str)> = .None
+    if s.page_at(path) is .Some(ix) {
+        let p = s.pages.remove(ix) ?? Page { path: "" }
+        if p.unsaved { words = .Some((p.known.clone(), p.text.clone())) }
+        s.leaving.push(p)
+    }
+    let nr = s.give(.Drop { path: path.clone(), id: id.clone(), words, ai, links })
+    s.due.push(Owed { nr, due: .Take { id: id.clone() } })
+    s.arrange()
+    s.dropped = path
+    if next is .Some(n) { s.show(n); s.awaits = .Some((s.open.clone(), s.page.page.changes)) }
+}
+
+/// The page that was deleted last comes back when the disk has it, and on the screen only when nobody went on writing or reading elsewhere meanwhile (`awaits`).
+fn State.give_back(mut s: State) {
+    if s.dropped == "" { return }
+    s.awaits = .Some((s.open.clone(), s.page.page.changes))
+    let _ = s.give(.Return {})
+    s.dropped = ""
+}
+
+/// Gives a board this text. It is there at once, so that the next one goes over it.
+fn State.write_board(mut s: State, path: str, known: str, text: str) {
+    let _ = s.give(.Board { path: path.clone(), known: .Some(known.clone()), text: text.clone() })
+    s.boards.insert(path.clone(), text.clone())
+    s.join_boards()
+}
+
+/// An old version of any file of the wiki goes back. It goes over whatever the file holds by then: the history keeps that too (`files.Act.was`), so nothing is lost by it, and a
+/// copy beside it would be one that nobody asked for. In the page that is open it is like a paste. A page whose words the disk refused keeps them: they are in no file, so the history
+/// could not give them back (#938).
+pub fn State.put_file(mut s: State, address: str, text: str) {
+    if !address.starts_with(ROOT) || s.put_back(address, text) { return }
+    let path = address[ROOT.len..address.len].clone()
+    if s.page_at(path) is .Some(ix) {
+        // Not those that are on their way: whatever became of them is known before the next old version comes (`State.once_kept` in app/kept.blood).
+        if s.pages[ix].unsaved && s.pages[ix].out == 0 { s.said.trouble = NOT_PUT_BACK; return }
+        if !s.pages[ix].odd { s.pages[ix].write(text); s.pages[ix].unsaved = true; s.send(ix, .None); return }
+    } else if is_page(path) { s.bring(address, text); return }
+    let _ = s.give(.Board { path: path.clone(), known: .None, text: text.clone() })
+    if holds_board(path) { s.boards.insert(path, text.clone()) }
+}
+
+/// What became of a wish. The answer for whoever asked at the door comes out.
+fn State.land(mut s: State, move r: Receipt) -> Option<Out> {
+    s.landed = true
+    s.answered = r.nr
+    s.done_to_files(r.acts)
+    s.unsaved = r.unsaved.clone()
+    s.owing = r.owing
+    // Nothing was done here since.
+    if r.nr == s.given { s.dropped = r.dropped.clone() }
+    if r.listed is .Some(text) { s.listed = text.clone() }
+    let due = [Owed { nr: r.nr, due: d.clone() } for d in r.left]
+    for w in s.due { if w.nr > r.nr { due.push(w.clone()) } }
+    s.due = due
+    let why = r.trouble.clone()
+    match r.became {
+        .Placed => {}
+        .Saved { path, typed, text } => s.saved(r.nr, path, typed, text)
+        .Dropped { path, title, why: no, ai } => {
+            let page: Option<Page> = .None
+            if s.leaving.find_index(|p| p.path == path) is .Some(ix) { page = .Some(s.leaving.remove(ix) ?? Page { path: "" }) }
+            if no != "" {
+                if move page is .Some(p) { p.out = 0; if s.page_at(path) is .None { s.put(p) } }
+                if !ai { why = .Some(no.clone()) }
+                s.read_anew()
+            } else if ai { s.said.note = "An AI deleted “${markdown.before_values(if title != "" { title } else { path })}”." }
+        }
+        .Back { path, page, why: no, ai } => {
+            if page is .Some(p) && s.page_at(path) is .None { s.put(p.clone()) }
+            if no != "" && !ai { why = .Some(no.clone()) }
+        }
+        .Board { path, saved } => if !saved { s.read_anew() }
+    }
+    if r.listed is .Some(_) || r.left.len() > 0 || r.became is .Dropped { .. } || r.became is .Back { .. } { s.arrange() }
+    // Whoever went on elsewhere stays there.
+    let comes = match r.became { .Back { path, why: "", ai: false, .. } => path.clone(), .Dropped { path, why: no, .. } if no != "" => path.clone(), _ => "" }
+    if comes != "" && std.mem.replace(mut s.awaits, .None) is .Some((open, changes)) && open == s.open && changes == s.page.page.changes { s.show(comes) }
+    if why is .Some(w) { s.said.trouble = w }
+    if r.note != "" { s.said.note = r.note.clone() }
+    match r.answer { .Some((number, answer)) => .Some(.Answer { number, answer: answer.clone() }), .None => .None }
+}
+
+/// This was done to the files by the worker, here or for a board that a hand changed (app/boards.blood). It is taken over at once: a reading that follows would take these words for those of
+/// somebody else (seen.blood).
+pub fn State.done_to_files(mut s: State, acts: Vec<files.Act>) {
+    if acts.len() > 0 { s.landed = true }
+    for path in s.own(acts) { s.clear.push(path.clone()) }
+    for a in acts { s.acts.push(a.clone()) }
+}
+
+/// The disk is not as it was thought here: all files are read, also when none is another one.
+priv fn State.read_anew(mut s: State) { s.print = ""; s.turn += 1; s.ask() }
+
+priv fn State.saved(mut s: State, nr: u64, path: str, typed: str, text: Option<str>) {
+    let .Some(ix) = s.page_at(path) else { return }
+    // Newer words are on their way, and only what becomes of these counts.
+    if s.pages[ix].out != nr { return }
+    s.pages[ix].out = 0
+    let more = std.mem.replace(mut s.pages[ix].more, false)
+    let .Some(now) = text else { return }
+    if s.pages[ix].text != typed { if more { s.wants.push(.Keep { path: path.clone() }) }; return }
+    s.pages[ix].unsaved = false
+    s.pages[ix].known = now.clone()
+    // Somebody else wrote in other lines of it.
+    if now != typed {
+        s.pages[ix].write(now)
+        if s.written() == .Some(ix) { s.page.now(now.clone()) }
+    }
+}

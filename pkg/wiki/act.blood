@@ -1,8 +1,10 @@
-/// Deletes a page for an AI or a terminal, and brings it back (#905): the same two steps as the buttons (`State.drop`, `State.bring_last` in disk.blood), without a way on the screen.
+/// Deletes a page for an AI or a terminal, and brings it back (#905): the same two steps as the buttons (`Keeper.drop`, `Keeper.bring_last`), without a way on the screen.
 /// The page that somebody looks at stays, unless it is the one that goes.
 /// Refused: a version, as pkg/tasks/act.blood needs one. A task is changed only through the program, a page is a file that every AI writes itself, and nothing is lost here: its words
 /// lie in Wiki/Deleted and in the history. Refused: bringing any deleted page back, for only the place of the last one is known. The words of the others are read with `ws history`.
-/// Tests: act_tests.blood.
+///
+/// Whether somebody writes on the page only the window knows, and what lies on the disk only the keeper (#938). So the window refuses at once, or gives it on, and the answer comes with
+/// what became of it. Tests: act_tests.blood.
 namespace wiki
 
 @derive(Copy, Eq, Show)
@@ -12,50 +14,57 @@ pub enum Do { Delete, Undo }
 @derive(Eq, Show)
 pub enum Answer { Done { text: str }, Already { text: str }, No { why: str }, Unavailable { why: str }, Unknown { why: str } }
 
-/// `address`: "Wiki/parking.md".
-pub fn State.act(mut s: State, what: Do, address: str) -> Answer needs { std.sys.Fs } {
+/// `address`: "Wiki/parking.md". None: the answer comes later as `Out.Answer`, with this number.
+pub fn State.act(mut s: State, number: u64, what: Do, address: str) -> Option<Answer> {
     let path = if address.starts_with("Wiki/") { address["Wiki/".len..address.len].clone() } else { "" }
-    if path == "" || !is_page(path) { return .No { why: "Use the address of one page of the wiki, like Wiki/login.md. This is none: ${address}" } }
-    let here = match s.on_disk(path) { .Ok(x) => x, .Err(why) => return .Unavailable { why: why.clone() } }
-    // What the person did before and the disk refused is theirs in the history, so it has its turn first.
-    s.settle()
-    let from = s.acts.len()
-    let answer = match what { .Delete => s.delete_one(path, here), .Undo => s.undo_one(path, here) }
-    for ix in from..s.acts.len() { s.acts[ix].ai = true }
-    answer
+    if path == "" || !is_page(path) { return .Some(.No { why: "Use the address of one page of the wiki, like Wiki/login.md. This is none: ${address}" }) }
+    if what == Do.Undo { let _ = s.give(.Return { ai: .Some(number), path }); return .None }
+    let known = s.page_at(path)
+    if known is .Some(ix) && (s.pages[ix].unsaved || s.here && s.page.keys && s.open == path) { return .Some(.No { why: "Somebody is writing on this page: Wiki/${path}. Tell them, and do it when they have left it." }) }
+    let line = s.order.lines.find_index(|l| l.page && l.path == path)
+    if known is .Some(_) && line is .Some(at) { s.drop(s.order.lines[at].id.clone(), .Some(number)); return .None }
+    // Made a moment ago, or never there: the keeper looks.
+    let _ = s.give(.Drop { path: path.clone(), id: path.clone(), ai: .Some(number), links: [s.order.lines[l].path.clone() for l in linking_to(s, path)] })
+    .None
 }
 
-priv fn State.delete_one(mut s: State, path: str, here: bool) -> Answer needs { std.sys.Fs } {
-    let gone = s.dropped is .Some(d) && d.path == path
-    if !here { return if gone { .Already { text: "It was so already. Wiki/${path} is deleted." } } else { .No { why: "There is no page Wiki/${path}. What was deleted: ws history deleted" } } }
-    if s.page_at(path) is .None { s.put(read_page(s.folder, path)); s.turn += 1; s.arrange() }
-    let .Some(ix) = s.page_at(path) else { return .Unknown { why: "Wiki/${path} could not be read." } }
-    if s.pages[ix].unsaved || (s.here && s.page.keys && s.open == path) { return .No { why: "Somebody is writing on this page: Wiki/${path}. Tell them, and do it when they have left it." } }
-    let title = if s.pages[ix].title != "" { s.pages[ix].title.clone() } else { path.clone() }
-    let links = [s.order.lines[at].path.clone() for at in linking_to(s, path)]
-    let why = s.drop(path)
-    if why != "" { return if s.on_disk(path) is .Ok(true) { .No { why } } else { .Unknown { why } } }
-    s.said.note = "An AI deleted “${markdown.before_values(title)}”."
+fn Keeper.drop_for_ai(mut k: Keeper, path: str, id: str, links: Vec<str>, mut r: Receipt) -> Answer needs { std.sys.Fs } {
+    // Until it is gone, the window has to show it again.
+    r.became = .Dropped { path: path.clone(), title: "", why: "It is still there.", ai: true }
+    let here = match k.on_disk(path) { .Ok(x) => x, .Err(why) => return .Unavailable { why: why.clone() } }
+    if !here { return if k.dropped is .Some(d) && d.path == path { .Already { text: "It was so already. Wiki/${path} is deleted." } } else { .No { why: "There is no page Wiki/${path}. What was deleted: ws history deleted" } } }
+    // What the person did before and the disk refused is theirs in the history, so it has its turn first.
+    k.settle(mut r)
+    let from = r.acts.len()
+    let title = read_page(k.folder, path).title
+    let why = k.drop(path, id, .None, mut r)
+    for ix in from..r.acts.len() { r.acts[ix].ai = true }
+    if why != "" { return if k.on_disk(path) is .Ok(true) { .No { why } } else { .Unknown { why } } }
+    r.became = .Dropped { path: path.clone(), title, why: "", ai: true }
     let text = "Done. Wiki/${path} is deleted. To bring it back: ws wiki undo ADDRESS"
     if links.len() > 0 { text.push("\nThese pages still link to it: ${std.text.join(["Wiki/${l}" for l in links], ", ")}") }
-    .Done { text: "${text}${s.waits()}" }
+    .Done { text: "${text}${k.waits()}" }
 }
 
-priv fn State.undo_one(mut s: State, path: str, here: bool) -> Answer needs { std.sys.Fs } {
-    let last = s.dropped is .Some(d) && d.path == path
+fn Keeper.return_for_ai(mut k: Keeper, path: str, mut r: Receipt) -> Answer needs { std.sys.Fs } {
+    let here = match k.on_disk(path) { .Ok(x) => x, .Err(why) => return .Unavailable { why: why.clone() } }
+    let last = k.dropped is .Some(d) && d.path == path
     if here { return if last { .No { why: "There is another page Wiki/${path} by now. The deleted one is in Wiki/Deleted." } } else { .Already { text: "It was so already. Wiki/${path} is there." } } }
     if !last { return .No { why: "Only the page that was deleted last comes back like this, and Wiki/${path} is not it. Its words: ws history Wiki/${path}. To bring it back, write the page and its line in Wiki/SUMMARY.md." } }
-    let why = s.bring_last()
-    if why != "" { return if s.on_disk(path) is .Ok(false) { .No { why } } else { .Unknown { why } } }
-    .Done { text: "Done. Wiki/${path} is back.${s.waits()}" }
+    k.settle(mut r)
+    let from = r.acts.len()
+    let why = k.bring_last(true, mut r)
+    for ix in from..r.acts.len() { r.acts[ix].ai = true }
+    if why != "" { return if k.on_disk(path) is .Ok(false) { .No { why } } else { .Unknown { why } } }
+    .Done { text: "Done. Wiki/${path} is back.${k.waits()}" }
 }
 
 /// The page itself is where it shall be, and SUMMARY.md follows (due.blood).
-priv fn State.waits(s: State) -> str { if s.due.len() > 0 { "\nWiki/SUMMARY.md could not be written yet, and is tried again: ${s.refused}" } else { "" } }
+priv fn Keeper.waits(k: Keeper) -> str { if k.due.len() > 0 { "\nWiki/SUMMARY.md could not be written yet, and is tried again: ${k.refused}" } else { "" } }
 
-/// By the names in the folder, so that another spelling of a name is not another page. The worker may not have read a page that was made a moment ago.
-priv fn State.on_disk(s: State, path: str) -> std.Result<bool, str> needs { std.sys.Fs } {
+/// By the names in the folder, so that another spelling of a name is not another page. The window may not have read a page that was made a moment ago.
+priv fn Keeper.on_disk(k: Keeper, path: str) -> std.Result<bool, str> needs { std.sys.Fs } {
     let paths: Vec<str> = []
-    try { scan("${s.folder}/Wiki", "", mut paths)? } catch { std.sys.IoError { path, .. } => return .Err("The wiki could not be read: ${path}") }
+    try { scan("${k.folder}/Wiki", "", mut paths)? } catch { std.sys.IoError { path, .. } => return .Err("The wiki could not be read: ${path}") }
     .Ok(paths.contains(path))
 }

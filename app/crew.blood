@@ -2,14 +2,15 @@
 ///
 ///     works ──the window is closed──▶ ends ──every worker has come back──────────────────▶ gone
 ///                                      ├─────only what reads is still out (`Job.holds`)──▶ gone all the same
-///                                      └─────GRACE is over─────────────────────────────▶ gone all the same
+///                                      └─────nothing was finished for GRACE─────────────▶ gone all the same
 ///
 /// A read of a Linux whose file server stopped has an end since #111 (pkg/shares/ended.blood). GRACE is for whatever else does not come back: before, the program
 /// waited for that one without a window, and the last words were never kept. A time limit for the end is what servers and services have
 /// (learn.microsoft.com/dotnet/core/extensions/generic-host, "ShutdownTimeout"; systemd.service(5), "TimeoutStopSec").
 namespace workspace
 
-/// A program that a worker has started has a minute (`wsl.command`, pkg/git), and what it wrote then is kept too.
+/// A program that a worker has started has a minute (`wsl.command`, pkg/git), and what it wrote then is kept too. It counts from the last piece of work that was finished: a disk that
+/// takes three seconds for each page is slow and works, and to cut it off would lose the pages that wait (#938).
 const GRACE: u64 = 75_000_000_000
 
 /// Mostly all of them are back by then, and the program ends in good order [choice].
@@ -28,7 +29,7 @@ fn crew(queues: Queues, around: Around, tell: std.sync.Sink<Msg>, stop: std.sync
         // Two ask opencode, for some answers take longer than "Stop" can wait.
         let four = fork { work_behind(queues.ai, around, tell) }
         let five = fork { work_behind(queues.ai, around, tell) }
-        // One is enough: files are read in no time, and a tag gets its other name in all pages before they are read again.
+        // One is enough: files are read in no time, and what is given after something else finds it done. Two would write over each other.
         let six = fork { work_behind(queues.files, around, tell) }
         let seven = fork { work_behind(queues.person, around, tell) }
         // Two: somebody at the door waits 30 s, and most of that can go to a project that hangs (inquiry.blood).
@@ -75,18 +76,36 @@ fn step_aside() needs { std.tasks.Tasks } {
 
 /// The window is closed. Waits for the workers as long as something is owed, but not for ever, and keeps the last words. False: one of them did not come back, and
 /// only the end of the program ends it.
-fn State.part(mut s: State, told: std.sync.Channel<Msg>, stop: std.sync.Channel<bool>, gone: std.sync.Channel<bool>, around: Around, grace: u64) -> bool needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+fn State.part(mut s: State, told: std.sync.Channel<Msg>, stop: std.sync.Channel<bool>, gone: std.sync.Channel<bool>, around: Around, grace: u64) -> bool needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
     std.sync.Channel.close(stop)
     let end = std.sys.Clock.now() + grace
+    let left = around.owed.load(.Acquire)
     let all = gone.recv_timeout(std.num.min(AT_ONCE, grace)) is .Err(.Closed)
-    while !all && around.owed.load(.Acquire) > 0 && std.sys.Clock.now() < end { all = gone.recv_timeout(ASK_AGAIN) is .Err(.Closed) }
+    while !all && around.owed.load(.Acquire) > 0 && std.sys.Clock.now() < end {
+        all = gone.recv_timeout(ASK_AGAIN) is .Err(.Closed)
+        let now = around.owed.load(.Acquire)
+        if now < left { left = now; end = std.sys.Clock.now() + grace }
+    }
     s.keep_rest(told, around.env)
     all
 }
 
 /// What the workers could not keep any more came back in `told`, and is kept here with what was typed since. Nobody waits for this: the window is gone.
-fn State.keep_rest(mut s: State, told: std.sync.Channel<Msg>, env: repo.Env) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    while told.try_recv() is .Ok(msg) { match move msg { .History(m) => { let _ = s.history.on(move m) }, _ => {} } }
+fn State.keep_rest(mut s: State, told: std.sync.Channel<Msg>, env: repo.Env) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    while told.try_recv() is .Ok(msg) {
+        match move msg {
+            .History(m) => { let _ = s.history.on(move m) }
+            .Wiki(.Done(r)) => { let _ = s.wiki.on(.Done(move r), mut ui.Cmds.new<wiki.Msg>()) }
+            .BoardDone(d) => s.board_done(move d)
+            .Renamed { acts, .. } => { for a in acts { s.acts.push(a.clone()) } }
+            _ => {}
+        }
+    }
+    // The last words are on the disk by now, so whatever waited for them can be done, and the history and what was seen can know them.
+    s.do_all()
+    s.wiki.leave()
+    s.wiki.keep_seen()
+    s.do_all()
     s.history.close_view()
     s.history.close(std.sys.Clock.wall().ns / 1_000_000)
     for job in move std.mem.replace(mut s.history.jobs, []) { let _ = of_history(move job, s.chat.talk.door, s.chat.talk.chat, history.Git { env: env.all.clone(), linux: s.linux() }) }

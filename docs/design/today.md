@@ -121,7 +121,7 @@ stateDiagram-v2
   unsaved --> file: only clicks, and another program wrote in that line. The click gives way
 ```
 
-- **A day that cannot be saved can be left.** Its words wait with it. They are also in `unsaved.json`, so a restart keeps them.
+- **A day that cannot be saved can be left.** Its words wait with it. They are also in `unsaved-Today.json`, so a restart keeps them.
 - **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
 - **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one.
 
