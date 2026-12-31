@@ -7,63 +7,72 @@ priv const PAGES: u64 = 20     // for any one list of sessions or messages
 
 /// Share the HTTP client's ordinary time allowance across the requests,
 /// including the nested helpers. Paging does not renew it.
-priv struct History { door: talk.Door, until: u64 }
+struct History { door: talk.Door, until: u64 }
 
 priv fn history(door: talk.Door) -> History needs { std.sys.Clock } {
     History { door: door.clone(), until: std.sys.Clock.now() + http.ClientTimeout.default().total_ms * 1_000_000 }
 }
 
-priv fn History.get(h: History, path: str) -> str needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+fn History.get(h: History, path: str) -> str needs { http.Client, std.sys.Clock } fails { NoAnswer } {
     let now = std.sys.Clock.now()
     if now >= h.until { fail NoAnswer { why: "There was no time to read all of the work." } }
     let left = (h.until - now + 999_999) / 1_000_000
     ask(h.door, .Get, path, "", http.ClientTimeout { total_ms: left })?
 }
 
-priv fn History.start(h: History, chat: str, from: str) -> i64 needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+fn History.start(h: History, chat: str, from: str) -> i64 needs { http.Client, std.sys.Clock } fails { NoAnswer } {
     let bad = NoAnswer { why: "Could not find the starting message." }
     let text = h.get("/api/session/${escaped(chat)}/message/${escaped(from)}")?
     let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => fail bad }
     let .Some(row) = doc.root().get("data") else { fail bad }
-    let created = number_in(row, "time", "created") ?? 0
+    let created = moment(row, "created") ?? 0
     if created <= 0 || word(row, "id") != from || word(row, "type") != "user" { fail bad }
     created
 }
 
-priv fn History.folder(h: History, id: str) -> str needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+fn History.folder(h: History, id: str) -> str needs { http.Client, std.sys.Clock } fails { NoAnswer } {
     let folder = folder_in(h.get("/api/session/${escaped(id)}")?)
     if folder == "" { fail NoAnswer { why: "Could not read the folder of the work." } }
     folder
 }
 
-/// Both lists use data and a cursor. Only the first request has filters or
-/// an order. Only cursor.next says whether there is another page, even if
-/// this one is empty (opencode 2.6.4 and 2.7, protocol groups session and message).
-priv struct Pages { marks: Vec<str> = [] }
-
-priv fn take_page<T>(h: History, mut pages: Pages, path: str, limit: u64, first: str, read: |std.json.DocNode| -> Option<T>) -> (Vec<T>, bool) needs { http.Client, std.sys.Clock } fails { NoAnswer } {
-    let bad = NoAnswer { why: "Could not read the whole history of the work." }
-    let count = pages.marks.len()
-    // OpenCode gives even the last nonempty page a next cursor. After
-    // the final page ask for one row. Only a confirmed end still fits.
-    let probe = count >= PAGES
-    let ask_for = if probe { 1u64 } else { limit }
-    let part = if count == 0 { first.clone() } else { "limit=${ask_for}&cursor=${escaped(pages.marks[count - 1])}" }
-    let text = h.get("${path}?${part}")?
-    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => fail bad }
-    let .Some(data) = doc.root().get("data") else { fail bad }
-    let .Some(cursor) = doc.root().get("cursor") else { fail bad }
-    if !data.is_array() || !cursor.is_object() { fail bad }
+/// One page of a list, as opencode answers it: its rows, and the mark of the
+/// next page or "" at the end. None when any part of it cannot be read, or
+/// when it has more than `most` rows. A page without rows is still a page.
+priv fn page_in<T>(text: str, most: u64, read: |std.json.DocNode| -> Option<T>) -> Option<(Vec<T>, str)> {
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .None }
+    let .Some(data) = doc.root().get("data") else { return .None }
+    let .Some(cursor) = doc.root().get("cursor") else { return .None }
+    if !data.is_array() || !cursor.is_object() { return .None }
     let found: Vec<T> = []
     let it = data.elems()
     while it.next(data) is .Some(n) {
-        if probe || found.len() >= limit { fail bad }
-        let .Some(row) = read(n) else { fail bad }
+        if found.len() >= most { return .None }
+        let .Some(row) = read(n) else { return .None }
         found.push(move row)
     }
-    let .Some(next) = cursor.get("next") else { return (move found, false) }
+    let .Some(next) = cursor.get("next") else { return .Some((move found, "")) }
     let mark = next.as_str() ?? ""
-    if probe || mark == "" || pages.marks.contains(mark) { fail bad }
+    if mark == "" { .None } else { .Some((move found, mark)) }
+}
+
+/// The pages of one list that were read so far, by the marks that they gave.
+priv struct Pages { marks: Vec<str> = [] }
+
+/// The next page, and whether there is another. Only the first request has
+/// filters or an order; a mark carries them (opencode 2.6.4 and 2.7, protocol
+/// groups session and message).
+priv fn take_page<T>(h: History, mut pages: Pages, path: str, limit: u64, first: str, read: |std.json.DocNode| -> Option<T>) -> (Vec<T>, bool) needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+    let bad = NoAnswer { why: "Could not read the whole history of the work." }
+    let count = pages.marks.len()
+    // opencode gives a mark with every page that has rows, the last one too
+    // (server/src/handlers/message.ts). So past the last page allowed one row
+    // is asked for, and only an empty answer without a mark is the end.
+    let probe = count >= PAGES
+    let part = if count == 0 { first.clone() } else { "limit=${if probe { 1u64 } else { limit }}&cursor=${escaped(pages.marks[count - 1])}" }
+    let .Some((found, mark)) = page_in(h.get("${path}?${part}")?, if probe { 0u64 } else { limit }, read) else { fail bad }
+    if mark == "" { return (move found, false) }
+    if probe || pages.marks.contains(mark) { fail bad }
     pages.marks.push(mark)
     (move found, true)
 }
@@ -85,10 +94,13 @@ priv fn History.children(h: History, id: str, begin: i64, mut chats: Vec<str>) n
     }
 }
 
-/// Messages come in sequence order. A queued message can have an earlier
-/// time than its neighbours. Only the actual starting message in this chat
-/// can finish a read early. A helper has no such marker.
-priv fn History.commands(h: History, id: str, start: str, edits: bool) -> Runs needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+/// Messages come in sequence order. Two things finish a read early, and it is
+/// whole then: the starting message itself, and an answer of the AI from
+/// before `begin`. An answer is dated when it begins and follows what was done
+/// before it, so everything behind it is older. A queued message of the person
+/// keeps the time when it was typed, so its time says nothing (opencode 2.6.4,
+/// packages/core/src/session/message-updater.ts and inbox.ts).
+priv fn History.commands(h: History, id: str, begin: i64, start: str, edits: bool) -> Runs needs { http.Client, std.sys.Clock } fails { NoAnswer } {
     let pages = Pages {}
     let runs = Runs { at: 0 }
     let path = "/api/session/${escaped(id)}/message"
@@ -97,6 +109,8 @@ priv fn History.commands(h: History, id: str, start: str, edits: bool) -> Runs n
         for entry in entries {
             if start != "" && entry.id == start { return runs }
             runs.add(entry)
+            // Added first: a step of this answer can have run after `begin`.
+            if entry.answer && entry.at < begin { return runs }
         }
         if !more { return runs }
     }
@@ -104,14 +118,14 @@ priv fn History.commands(h: History, id: str, start: str, edits: bool) -> Runs n
 
 /// Work since a time in a conversation and its helpers. Filter the
 /// individual commands by execution time at the point that uses them.
-priv fn History.runs_since(h: History, chat: str, begin: i64, edits: bool = false, start: str = "") -> Vec<(str, Runs)> needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+fn History.runs_since(h: History, chat: str, begin: i64, edits: bool = false, start: str = "") -> Vec<(str, Runs)> needs { http.Client, std.sys.Clock } fails { NoAnswer } {
     let all: Vec<(str, Runs)> = []
     let chats: Vec<str> = [chat.clone()]
     let next = 0u64
     while next < chats.len() {
         let id = chats[next].clone()
         h.children(id, begin, mut chats)?
-        let runs = h.commands(id, if next == 0 { start } else { "" }, edits)?
+        let runs = h.commands(id, begin, if next == 0 { start } else { "" }, edits)?
         all.push((id, move runs))
         next += 1
     }
