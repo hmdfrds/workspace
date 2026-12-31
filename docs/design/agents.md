@@ -36,6 +36,8 @@ For a [reply to a line](today.md#a-request-can-outlast-its-answer), Chat keeps a
 
 A question is the yes for all the reading that its answer needs. When the wiki has nothing about it, the Lead reads the code and lets a helper ask git, and does not offer to do so ([tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/952-look-by-itself), #952).
 
+What the branch of a line changes and nobody asked for goes back, and nobody is asked about it. Lead sees it by itself: it asks the window for `branches`, where the facts of the fixed rules stand (#908). So there is no file with these facts, and nothing is sent to the AI ([tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/182-goes-back), #182).
+
 ### Choosing a model
 
 Click the model below the field. **Choosing…** stays there until OpenCode answers. You can send a message right away. Chat saves it, then waits for the answer to that choice. A refused choice, a pause, a limit, a lost connection or closing the window keeps the words for you. A confirmation that the message already arrived prevents a second send. [How the field works](../../pkg/chat/models.blood) · [Waiting messages](../../pkg/chat/posted.blood)
