@@ -1,0 +1,47 @@
+/// Files as a commit holds them, against everything that git does to files on their way to the disk.
+namespace vcs
+
+/// The files of a commit with these names.
+priv fn exact_in(t: trial.Trial, sha: str, files: Vec<str>) -> Vec<Vec<u8>> needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let ids = [t.run("p", ["rev-parse", "${sha}:${f}"]) for f in files]
+    let sizes = [std.num.parse_u64(t.run("p", ["cat-file", "-s", id.clone()])) ?? 0 for id in ids]
+    bytes_of(t.env, "${t.folder}/p", ids, sizes)?
+}
+
+test "files come as the commit holds them, and nothing of the project is started" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("p")?
+        t.write("p/deploy/a.txt", "one\ntwo\n")?
+        t.write("p/deploy/empty.txt", "")?
+        t.write("p/deploy/in here/größe.txt", "one\r\n")?
+        t.write("p/deploy/left-out.txt", "x")?
+        t.write("p/deploy/long.txt", "0123456789")?
+        t.write("p/other.txt", "other")?
+        let odd: Vec<u8> = [0, 255, 10, 13, 10, 0]
+        std.sys.Fs.write("${t.folder}/p/deploy/odd.bin", odd)?
+        let _ = t.run("p", ["add", "-A"])
+        let _ = t.run("p", ["commit", "-q", "-m", "x"])
+        t.write("p/.gitattributes", "*.txt filter=evil text eol=crlf\nleft-out.txt export-ignore\n")?
+        // Only this one: git would write the line ends of the others anew when they are as young as its index.
+        let _ = t.run("p", ["add", ".gitattributes"])
+        let _ = t.run("p", ["commit", "-q", "-m", "y"])
+        for name in ["smudge", "clean"] { let _ = t.run("p", ["config", "filter.evil.${name}", "sh -c 'echo started >> ${t.folder}/marker; cat'"]) }
+        let _ = t.run("p", ["config", "filter.evil.required", "true"])
+        let _ = t.run("p", ["config", "core.autocrlf", "true"])
+        let sha = t.run("p", ["rev-parse", "HEAD"])
+        let all = exact_in(t, sha, ["deploy/a.txt", "deploy/empty.txt", "deploy/in here/größe.txt", "deploy/left-out.txt", "deploy/odd.bin"])?
+        assert [std.text.from_utf8_lossy(all[ix]) for ix in 0..4] == ["one\ntwo\n", "", "one\r\n", "x"] && all[4] == odd
+        assert !std.sys.Fs.exists("${t.folder}/marker")?
+        // More than one question to git, and the same content twice.
+        let two = [t.run("p", ["rev-parse", "${sha}:deploy/${name}"]) for name in ["left-out.txt", "long.txt"]]
+        let many = bytes_of(t.env, "${t.folder}/p", [two[ix % 2].clone() for ix in 0..AT_ONCE + 20], [if ix % 2 == 0 { 1u64 } else { 10u64 } for ix in 0..AT_ONCE + 20])?
+        assert many.len() == AT_ONCE + 20
+        for ix in 0..many.len() { assert std.text.from_utf8_lossy(many[ix]) == if ix % 2 == 0 { "x" } else { "0123456789" } }
+        // Another size than it has: then nobody can say where the next one begins.
+        let why = try { let _ = bytes_of(t.env, "${t.folder}/p", [two[0].clone()], [2])?; "" } catch { repo.Error { why, .. } => why }
+        std.test.assert_eq_str("another size", why, "git gave 1 bytes instead of 2")
+    }
+}

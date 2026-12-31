@@ -1,0 +1,327 @@
+/// Asks the installed git about small repositories made for each test (pkg/trial).
+namespace vcs
+
+/// The projects in these folders, but for those of these stores.
+fn rooted(folders: Vec<str>, left_out: Vec<str> = []) -> repo.Roots { repo.Roots { folders: folders.clone(), left_out: left_out.clone() } }
+
+fn begin(folder: str) -> trial.Trial needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } { trial.at(folder, env_of(std.sys.Env.vars_bytes()))? }
+
+fn now() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+fn local(at: i64) -> Option<std.time.DateTime> needs { std.sys.Clock } { try { .Some(std.time.local(std.time.Timestamp { ns: at * 1_000_000_000 })?) } catch { std.sys.IoError { .. } => .None } }
+
+/// What is not finished in a project, at the first look.
+fn left_in(p: repo.Project, env: repo.Env) -> repo.Work needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { work(p, env, .None, |at| local(at)).0 }
+
+/// The project there as a look at all of them has it, with what is checked out.
+fn project_in(t: trial.Trial, name: str) -> repo.Project needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let all: Vec<repo.Found> = [find("${t.folder}/${name}")]
+    read_heads(t.env, mut all)
+    all[0].projects[0].clone()
+}
+
+/// The commit that is checked out where no branch is.
+fn loose_in(p: repo.Project) -> Vec<str> { if p.on is .Commit(sha) { [sha.clone()] } else { [] } }
+
+fn told(t: trial.Trial, name: str, ask: repo.Ask, seen: str = "") -> repo.Story needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let p = project_in(t, name)
+    story(p, t.env, loose_in(p), ask, seen, now(), |at| local(at))
+}
+
+fn titles(s: repo.Story) -> str { std.text.join([e.title.clone() for e in s.entries], " | ") }
+
+/// A history without files, quickly: git takes it all in one piece (git help fast-import).
+struct Past { text: str = "", n: u64 = 0 }
+
+/// The parents are numbers that this function gave back before.
+fn Past.commit(mut p: Past, branch: str, who: str, at: i64, text: str, parents: Vec<u64>, files: Vec<(str, str)> = []) -> u64 {
+    p.n += 1
+    p.text.push("commit refs/heads/${branch}\nmark :${p.n}\nauthor ${who} <${who.lower()}@example.com> ${at} +0000\ncommitter ${who} <${who.lower()}@example.com> ${at} +0000\ndata ${text.len}\n${text}\n")
+    for ix in 0..parents.len() { p.text.push("${if ix == 0 { "from" } else { "merge" }} :${parents[ix]}\n") }
+    for f in files { p.text.push("M 100644 inline \"${f.0}\"\ndata ${f.1.len}\n${f.1}\n") }
+    p.text.push("\n")
+    p.n
+}
+
+fn Past.write_to(p: Past, t: trial.Trial, name: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    t.start(name)?
+    let wrong = try { let _ = feed(t.env, "${t.folder}/${name}", ["fast-import", "--quiet", "--done"], "${p.text}done\n")?; "" } catch { repo.Error { why, .. } => why }
+    assert wrong == ""
+}
+
+const ALL: repo.Ask = repo.Ask { since: repo.Since.All }
+
+fn keys_of(entries: Vec<repo.Entry>) -> str { std.text.join([std.text.join(e.keys, "+") for e in entries], " | ") }
+
+fn keys_drawn(t: trial.Trial, name: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let p = project_in(t, name)
+    keys_of([b.entry.clone() for b in tree(p, t.env, repo.Viewer { heads: loose_in(p) }, now(), |at| local(at)).boxes])
+}
+
+test "a change that names a pull request of another project has the same name as that pull request, and a number alone has not (issue #158)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        // The picture reaches back 90 days.
+        let day = now() - 86_400
+        for name in ["ui", "api"] {
+            let p = Past {}
+            let a = p.commit("main", "Ana", day + 1000, "Start", [], [("a.txt", "a")])
+            if name == "ui" {
+                let b = p.commit("dates", "Budi", day + 2000, "Show the due date", [a], [("b.txt", "b")])
+                let _ = p.commit("main", "Ana", day + 3000, "Merge pull request #7 from shop/dates\n\nLoans show their due date", [a, b], [("b.txt", "b")])
+            } else {
+                let b = p.commit("main", "Budi", day + 2000, "Send the due date, relates to PR Shop/ui#7", [a], [("b.txt", "b")])
+                let _ = p.commit("main", "Budi", day + 3000, "Send no empty names\n\nFixes #7", [b], [("c.txt", "c")])
+            }
+            p.write_to(t, name)?
+            let _ = t.run(name, ["remote", "add", "origin", "https://github.com/Shop/${name}.git"])
+        }
+        std.test.assert_eq_str("ui", keys_of(told(t, "ui", ALL).entries), "shop/ui#7 | ")
+        std.test.assert_eq_str("api", keys_of(told(t, "api", ALL).entries), "shop/api#7 | shop/ui#7 | ")
+        // The picture of Changes says the same.
+        std.test.assert_eq_str("ui drawn", keys_drawn(t, "ui"), " | shop/ui#7")
+        std.test.assert_eq_str("api drawn", keys_drawn(t, "api"), " | shop/ui#7 | shop/api#7")
+    }
+}
+
+test "a merged pull request is one thing with its commits, and a commit outside is one of its own" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let p = Past {}
+        let a = p.commit("main", "Ana", 1000, "Start", [])
+        let b = p.commit("loans", "Budi", 2000, "Show the due date", [a])
+        let c = p.commit("loans", "Citra", 3000, "Test it", [b])
+        let d = p.commit("main", "Ana", 3500, "fix(login): correct a typo", [a])
+        let _ = p.commit("main", "Ana", 4000, "Merge pull request #34 from firma/loans\n\nLoans show their due date (ABC-12)", [d, c])
+        p.write_to(t, "shop")?
+        let s = told(t, "shop", ALL)
+        assert titles(s) == "Loans show their due date (ABC-12) | Correct a typo | Start"
+        assert s.entries[0].who == ["Citra", "Budi"] && s.entries[0].by == "Ana" && s.entries[0].at == 4000
+        assert s.entries[0].keys == ["ABC-12"] && s.entries[0].branch == ""
+        // Every commit is in exactly one entry.
+        assert read_change(t.env, s.path, s.entries[0].sha, true)?.len() == 3
+        assert s.skipped == 0 && !s.entries[2].cut
+    }
+}
+
+test "merges that only bring a branch up to date are left out, and hide nobody's work" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        let p = Past {}
+        let a = p.commit("main", "Ana", 1000, "Start", [])
+        let mine = p.commit("main", "Ana", 2000, "Mine", [a])
+        let theirs = p.commit("other", "Budi", 2500, "Theirs", [a])
+        // What `git pull` writes when both sides went on.
+        let pulled = p.commit("main", "Ana", 3000, "Merge branch 'main' of https://example.com/shop", [mine, theirs])
+        let x = p.commit("feature/ABC-7-cards", "Citra", 3500, "Draw cards", [a])
+        let _ = p.commit("feature/ABC-7-cards", "Citra", 4000, "Merge branch 'main' into feature/ABC-7-cards", [x, pulled])
+        p.write_to(t, "shop")?
+        let _ = t.run("shop", ["branch", "-q", "-D", "other"])
+        let s = told(t, "shop", ALL)
+        assert titles(s) == "Draw cards | Theirs | Mine | Start"
+        assert s.skipped == 2
+        assert s.entries[0].branch == "feature/ABC-7-cards" && s.entries[0].open && s.entries[0].keys == ["ABC-7"]
+        assert s.entries[1].branch == "" && !s.entries[1].open && s.entries[1].who == ["Budi"]
+        let _ = t.commit("shop", "Later on main", "", "Ana", 5000)?
+        // Compared, a branch is not called unmerged: only the two versions count.
+        let new = told(t, "shop", repo.Ask { old: "main", new: "feature/ABC-7-cards" })
+        assert titles(new) == "Draw cards" && !new.entries[0].open && new.skipped == 1
+    }
+}
+
+test "commits that arrive late are news, however old they are" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("theirs")?
+        let _ = t.commit("theirs", "Start")?
+        let _ = t.run("", ["clone", "-q", "${t.folder}/theirs", "${t.folder}/ours"])
+        let before = told(t, "ours", ALL).tips
+        let _ = t.commit("theirs", "Written long ago", "", "Budi", 1_600_000_000)?
+        let _ = t.run("ours", ["fetch", "-q"])
+        let s = told(t, "ours", repo.Ask {}, before)
+        assert titles(s) == "Written long ago"
+        assert s.tips.contains(before) && s.tips != before
+        assert told(t, "ours", repo.Ask {}, s.tips).entries.len() == 0
+        // A commit that was seen and is gone since must not stop git.
+        assert titles(told(t, "ours", repo.Ask {}, "${before} 1234567812345678123456781234567812345678")) == "Written long ago"
+        // Nothing was ever seen: the last seven days.
+        assert told(t, "ours", repo.Ask {}).entries.len() == 0
+        let now = std.time.wall_ns() / 1_000_000_000
+        let _ = t.commit("ours", "Yesterday", "", "Ana", now - 86_400)?
+        assert titles(told(t, "ours", repo.Ask {})) == "Yesterday"
+        assert titles(told(t, "ours", repo.Ask { since: .Week })) == "Yesterday"
+        assert titles(told(t, "ours", repo.Ask { since: .Yesterday })) == "Yesterday"
+    }
+}
+
+test "two versions are compared: what the new one has and the old one has not" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("shop")?
+        let first = t.commit("shop", "One")?
+        let _ = t.run("shop", ["tag", "-a", "v1", "-m", "first"])
+        let _ = t.commit("shop", "Two")?
+        let _ = t.run("shop", ["tag", "v2"])
+        let _ = t.commit("shop", "Three")?
+        assert titles(told(t, "shop", repo.Ask { old: "v1", new: "v2" })) == "Two"
+        assert titles(told(t, "shop", repo.Ask { old: "v1", new: "main" })) == "Three | Two"
+        assert titles(told(t, "shop", repo.Ask { old: first[0..8].clone(), new: "v2" })) == "Two"
+        assert told(t, "shop", repo.Ask { old: "v1", new: "v9" }).note == "shop has no v9"
+        // For whoever compares more than the commits (issue #313).
+        assert told(t, "shop", repo.Ask { old: "v1", new: "v9" }).ends is .None && told(t, "shop", repo.Ask { old: first[0..8].clone(), new: "v2" }).ends is .Some((a, b)) && a == first && b != first
+        // It has no server.
+        assert titles(told(t, "shop", repo.Ask { old: "v1", new: "origin/main" })) == "Three | Two"
+        assert told(t, "shop", repo.Ask { old: "v1", new: "origin/other" }).note == "shop has no origin/other"
+        t.start("server")?
+        let _ = t.commit("server", "Else")?
+        let _ = t.run("shop", ["remote", "add", "up", "${t.folder}/server"])
+        let _ = t.run("shop", ["fetch", "-q", "up"])
+        assert told(t, "shop", repo.Ask { old: "v1", new: "origin/main" }).note == "shop has no origin/main"
+        let other = told(t, "shop", repo.Ask { old: "v2", new: "v1" })
+        assert other.entries.len() == 0 && other.note == "shop: v1 has nothing new, but v2 has 1 commit that v1 has not"
+    }
+}
+
+test "an empty repository, a clone that is cut off, no branch checked out, and two folders of one repository" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("empty")?
+        let none = told(t, "empty", ALL)
+        assert none.wrong == "" && none.entries.len() == 0 && none.tips == ""
+        assert left_in(find("${t.folder}/empty").projects[0], t.env).words() == ""
+        assert read_people(t.env, "${t.folder}/empty").len() == 0
+
+        t.start("full")?
+        let _ = t.commit("full", "One")?
+        let two = t.commit("full", "Two")?
+        let _ = t.commit("full", "Three")?
+        let _ = t.run("", ["clone", "-q", "--depth", "2", "file:///${t.folder}/full", "${t.folder}/cut"])
+        let cut = told(t, "cut", ALL)
+        assert titles(cut) == "Three | Two" && !cut.entries[0].cut && cut.entries[1].cut
+
+        let _ = t.run("full", ["worktree", "add", "-q", "--detach", "${t.folder}/second", two.clone()])
+        t.write("second/x.txt", "x")?
+        let all = find_all(rooted(["${t.folder}/full", "${t.folder}/second"]))
+        read_heads(t.env, mut all)
+        let second = all[1].projects[0]
+        assert !second.first && second.on == repo.On.Commit(two) && second.store == all[0].projects[0].store
+        assert left_in(second, t.env).words() == "1 file not committed"
+        let alone = t.commit("second", "On no branch")?
+        let both = story(all[0].projects[0], t.env, ["", alone.clone()], ALL, "", now(), |at| local(at))
+        assert both.entries.len() == 4 && both.entries.any(|e| e.sha == alone && e.branch == "no branch")
+    }
+}
+
+test "nothing of a repository is started" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("bad")?
+        t.write("bad/.gitattributes", "*.txt diff=evil\n")?
+        let _ = t.commit("bad", "One", "a.txt")?
+        let sha = t.commit("bad", "Two", "a.txt")?
+        for name in ["core.fsmonitor", "core.pager", "pager.log", "diff.external", "diff.evil.command", "diff.evil.textconv", "gpg.program", "core.sshCommand", "core.editor"] {
+            let _ = t.run("bad", ["config", name.clone(), "echo ${name} >> '${t.folder}/started'; cat"])
+        }
+        let _ = t.run("bad", ["config", "log.showSignature", "true"])
+        for hook in ["post-index-change", "post-checkout", "pre-commit"] { t.write("bad/.git/hooks/${hook}", "#!/bin/sh\necho ${hook} >> '${t.folder}/started'\n")? }
+        t.write("bad/a.txt", "Two and more\n")?
+        let p = find("${t.folder}/bad").projects[0]
+        assert told(t, "bad", ALL).entries.len() == 2
+        assert left_in(p, t.env).words() == "1 file not committed" && left_in(p, with_cache(t)?).draft is .Some(_)
+        assert read_files(t.env, p.path, [sha.clone()])?.len() == 1
+        assert read_lines(t.env, p.path, sha, "a.txt", "")?.0.len() == 2
+        assert read_people(t.env, p.path) == ["Ana"]
+        assert !std.sys.Fs.exists("${t.folder}/started")?
+        // The trap works: git without our switches starts them.
+        let cmd = std.sys.command("git")
+        for a in ["-C", p.path.clone(), "log", "-p", "--ext-diff", "-1"] { std.sys.arg(mut cmd, a) }
+        cmd.env = .Some(t.env.all.clone())
+        let _ = std.sys.run_bytes(cmd, 0)?
+        assert std.sys.Fs.exists("${t.folder}/started")?
+        std.sys.Fs.remove("${t.folder}/started")?
+
+        // A filter cannot be switched off, so git is not asked what changed, and that is said.
+        let _ = t.run("bad", ["config", "filter.evil.clean", "echo filter >> '${t.folder}/started'; cat"])
+        t.write("bad/.gitattributes", "*.txt filter=evil\n")?
+        assert left_in(p, t.env).words().starts_with("changes that are not committed are not shown")
+        assert !std.sys.Fs.exists("${t.folder}/started")?
+        // One letter of an old code page in a remark hides nothing of the settings (#401).
+        let settings = std.sys.Fs.read("${p.store}/config")?
+        let odd: Vec<u8> = ['#', 0xE9, '\n']
+        settings.append_move(odd)
+        std.sys.Fs.write("${p.store}/config", settings)?
+        assert left_in(p, t.env).words().starts_with("changes that are not committed are not shown")
+        assert !std.sys.Fs.exists("${t.folder}/started")?
+    }
+}
+
+test "git that is not installed is said in one line" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("shop")?
+        let p = find("${t.folder}/shop").projects[0]
+        assert no_start(.NotFound) == "git is not installed, or not on the PATH"
+        std.sys.Fs.rename("${t.folder}/shop", "${t.folder}/moved")?
+        assert story(p, t.env, [], ALL, "", now(), |at| local(at)).wrong.starts_with("git says: cannot change to")
+    }
+}
+
+test "the environment of git leads to no other repository, changes no answer and speaks English" {
+    let own: Vec<std.sys.EnvEntryBytes> = []
+    for x in [("PATH", "/bin"), ("LC_ALL", "de_DE"), ("GIT_DIR", "/elsewhere"), ("GIT_WORK_TREE", "/x"), ("GIT_LITERAL_PATHSPECS", "1"), ("GIT_ICASE_PATHSPECS", "1"), ("git_diff_opts", "-u0"), ("GIT_EXTERNAL_DIFF", "own"), ("GIT_TRACE", "1"), ("GIT_CONFIG_GLOBAL", "/own")] { own.push(std.sys.EnvEntryBytes { key: std.bytes.Bytes.from_vec(std.bytes.of_str(x.0)), value: std.bytes.Bytes.from_vec(std.bytes.of_str(x.1)) }) }
+    assert env_of(own).all == ["LC_ALL=C", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none", "WSL_UTF8=1", "PATH=/bin", "GIT_CONFIG_GLOBAL=/own"]
+}
+
+/// The answer to one job, asked at noon of day 100 after 1 January 1970, by somebody whose clock is a day ahead.
+fn answer_to(t: trial.Trial, job: repo.Job) -> repo.Answer needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    do_job(job, t.env, 100 * 86_400 + 43_200, |at| .Some(std.time.utc(std.time.Timestamp { ns: (at + 86_400) * 1_000_000_000 })))
+}
+
+test "every job has one answer, and its times are those of the caller" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("shop")?
+        let first = t.commit("shop", "One", "a.txt", "Ana", 99 * 86_400 + 3_600)?
+        let path = "${t.folder}/shop"
+        let p = find(path).projects[0]
+        match answer_to(t, .Find { turn: 7, roots: repo.Roots { folders: [path.clone()], left_out: [] }, last: 60 }) {
+            .Found { turn, now, last, found, .. } => {
+                assert turn == 7 && found[0].projects[0].name == "shop"
+                assert now is .Some(n) && std.time.days_from_civil(n.day) == 101 && n.hour == 12
+                assert last is .Some(l) && std.time.days_from_civil(l.day) == 1 && l.hour == 0 && l.minute == 1
+            }
+            _ => assert false
+        }
+        assert answer_to(t, .Check { folder: "x" }) is .Checked { asked, found } && asked == "x" && found.wrong != ""
+        // Within the last seven days of that caller, though long ago for everybody else.
+        match answer_to(t, .Story { turn: 1, project: p.clone(), heads: [], ask: repo.Ask { since: .Week }, seen: "" }) {
+            .Story { turn: _, story } => assert titles(story) == "One" && story.entries[0].when is .Some(m) && std.time.days_from_civil(m.day) == 100 && m.hour == 1
+            _ => assert false
+        }
+        assert answer_to(t, .Work { project: p.clone() }) is .Work { work: _ }
+        match answer_to(t, .Sizes { path: path.clone(), shas: [first.clone()] }) { .Sizes { sizes, .. } => assert sizes[0].known, _ => assert false }
+        match answer_to(t, .Files { path: path.clone(), sha: first.clone(), merged: false }) { .Files { files, commits, wrong, .. } => assert files.len() == 1 && commits.len() == 1 && commits[0].sha == first && wrong == "", _ => assert false }
+        // The same by its first letters. An address names it either way, so it comes with its commit, for nobody knows its title yet.
+        match answer_to(t, .Files { path: path.clone(), sha: first[0..12].clone(), merged: false, request: 81 }) { .Files { request, files, commits, wrong, .. } => assert request == 81 && files.len() == 1 && commits.len() == 1 && commits[0].sha == first && wrong == "", _ => assert false }
+        match answer_to(t, .Files { path: path.clone(), sha: "123456789012", merged: false, request: 82 }) { .Files { request, files, wrong, .. } => assert request == 82 && files.len() == 0 && wrong == "This project has no commit 123456789012", _ => assert false }
+        match answer_to(t, .Lines { path: path.clone(), sha: first.clone(), file: "a.txt", old: "" }) { .Lines { lines, .. } => assert lines[0].text == "One", _ => assert false }
+        match answer_to(t, .People { request: 47, paths: [path.clone(), path.clone()] }) { .People { request, names } => assert request == 47 && names == ["Ana"], _ => assert false }
+    }
+}

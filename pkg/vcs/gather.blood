@@ -1,0 +1,221 @@
+/// What one look at the pages needs of a project, each question to git once and for everything together: in a Linux one start of git costs 0.09 s, and the
+/// answer to it nearly nothing (#301; docs/design/rounds/wiki/council-releases.md in workspace-evidence, section 2.5). What it is used for: holds.blood.
+///
+/// The files are read as bytes, by their numbers. `cat-file --batch` would need one start less, but what comes back through a program that is written to
+/// is text in Blood 0.0.21 (`std.sys.PipeChild.close`), and a file in another encoding would shift all sizes. Tests: holds_tests.blood.
+namespace vcs
+
+/// More than any file that somebody writes by hand [choice].
+priv const WRITTEN: u64 = 1024 * 1024
+
+/// A commit, and the branch that it was found by.
+priv struct Version { sha: str = "", line: str = "", at: i64 = 0 }
+
+/// What git has under a name. An empty `id`: nothing.
+priv struct Thing { id: str = "", kind: str = "", size: u64 = 0 }
+
+/// A folder where the project is checked out, its own files of git, and the commit there; an empty one: none yet.
+priv struct Folder { path: str, dir: str, on: repo.On, head: str }
+
+/// What the main line itself held in a file, the newest version first, and the one where it and a commit went apart last. An empty number: no file.
+/// `by[n]` took away `ids[n + 1]`, and says when.
+priv struct Versions { ids: Vec<str>, by: Vec<(str, i64)> = [] }
+
+struct Look {
+    env: repo.Env
+    p: repo.Project
+    refs: Refs
+    /// The main line, and its full name.
+    base: Version
+    base_ref: str
+    /// Every branch with its full name, its commit and the second of that.
+    tips: Vec<(str, str, i64)>
+    /// It was cloned without all contents (`git clone --filter`).
+    partial: bool
+    things: std.Map<str, Thing> = std.Map.new<str, Thing>()
+    texts: std.Map<str, str> = std.Map.new<str, str>()
+    /// The second of a commit, by its full number.
+    days: std.Map<str, i64> = std.Map.new<str, i64>()
+    has: std.Map<str, Vec<str>> = std.Map.new<str, Vec<str>>()
+    past: std.Map<str, Versions> = std.Map.new<str, Versions>()
+    /// Where the main line and a commit went apart (arrived.blood).
+    parted: std.Map<str, str> = std.Map.new<str, str>()
+}
+
+priv fn look_at(env: repo.Env, p: repo.Project) -> Look needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let refs = read_refs(env, p.path)?
+    let (base, base_ref) = main_version(env, p.path, refs)?
+    let tips = [(full_name(r), r.sha.clone(), r.at) for r in refs.all if r.kind != repo.RefKind.Tag]
+    Look { env: env.apart(), p: p.clone(), refs, base, base_ref, tips, partial: small("${p.store}/config").contains("promisor") }
+}
+
+priv fn full_name(r: repo.Ref) -> str { if r.kind == repo.RefKind.Remote { "refs/remotes/${r.far}" } else { "refs/heads/${r.name}" } }
+
+/// The main line (main_line.blood), or else what is checked out.
+priv fn main_version(env: repo.Env, path: str, refs: Refs) -> (Version, str) needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    if refs.main() is .Some(r) { return (Version { sha: r.sha.clone(), line: r.name.clone(), at: r.at }, full_name(r)) }
+    let text = run(env, path, ["log", "-1", "--format=%H %ct %D", "--decorate=short"], 0)?.0.trim().clone()
+    let words = [w.clone() for w in text.split(" ")]
+    if words.len() < 2 { fail repo.Error { why: "it has no commit yet" } }
+    let on = if words.len() > 4 && words[2] == "HEAD" { words[4].replace(",", "") } else { "" }
+    (Version { sha: words[0].clone(), line: if on != "" { on.clone() } else { words[0][0..7].clone() }, at: repo.to_number(words[1]).to_i64() }, "refs/heads/${on}")
+}
+
+/// The name under which git finds a file or a folder of a commit; empty for one that no page can mean.
+priv fn at_file(sha: str, path: str) -> str { if sha == "" || path.starts_with("./") || path.starts_with("../") || path.contains("\n") { "" } else { "${sha}:${path}" } }
+
+/// Asks what these names are: commits, files and folders of commits, or numbers of contents.
+fn Look.ask(mut l: Look, wanted: Vec<str>) needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let new: Vec<str> = []
+    for w in wanted { if w != "" && !l.things.contains(w) { l.things.insert(w.clone(), Thing {}); new.push(w.clone()) } }
+    if new.len() == 0 { return }
+    let ix = 0u64
+    // "43decd4… blob 5120", or "<what was asked> missing".
+    for line in feed(l.env, l.p.path, ["cat-file", "--batch-check"], "${std.text.join(new, "\n")}\n")?.lines() {
+        if ix >= new.len() { break }
+        let words = [w.clone() for w in line.split(" ")]
+        if words.len() == 3 && words[0].len >= 40 && repo.is_sha(words[0]) { l.things.insert(new[ix].clone(), Thing { id: words[0].clone(), kind: words[1].clone(), size: std.num.parse_u64(words[2]) ?? 0 }) }
+        ix += 1
+    }
+    if ix != new.len() { fail repo.Error { why: "git gave ${ix} answers instead of ${new.len()}" } }
+}
+
+/// Reads these files, by the names that `ask` takes, in as few goes as a command line takes. Together with them comes the day of `commits`. What goes
+/// beyond the limit is left out and counts as not there.
+fn Look.read(mut l: Look, wanted: Vec<str>, commits: Vec<str>) needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let names = [c.clone() for c in commits if repo.is_sha(c)]
+    for w in wanted { names.push(w.clone()) }
+    l.ask(names)?
+    let (ids, sizes): (Vec<str>, Vec<u64>) = ([], [])
+    let sum = 0u64
+    let took = std.Map.new<str, bool>()
+    for w in wanted {
+        let t = l.things.lookup(w) ?? continue
+        if t.kind != "blob" || t.size > WRITTEN || l.texts.contains(t.id) || took.contains(t.id) { continue }
+        sum += t.size
+        if sum > MOST_BYTES { break }
+        took.insert(t.id.clone(), true)
+        ids.push(t.id.clone())
+        sizes.push(t.size)
+    }
+    // By their full numbers: git shows a commit once, however often and however short it is named.
+    let days: Vec<str> = []
+    for c in commits { if l.things.lookup(c) is .Some(t) && t.kind == "commit" && !l.days.contains(t.id) && !days.contains(t.id) { days.push(t.id.clone()) } }
+    if ids.len() + days.len() == 0 { return }
+    let (found, said) = bytes_and_days(l.env, l.p.path, ids, sizes, days)?
+    for ix in 0..ids.len() { l.texts.insert(ids[ix].clone(), std.text.from_utf8_lossy(found[ix])) }
+    for ix in 0..days.len() { l.days.insert(days[ix].clone(), said[ix]) }
+}
+
+/// The number of what stands under a name that was asked for; empty when it is not here.
+fn Look.id(l: Look, name: str) -> str { if l.things.lookup(name) is .Some(t) { t.id.clone() } else { "" } }
+fn Look.text(l: Look, name: str) -> str { if l.texts.lookup(l.id(name)) is .Some(t) { t.clone() } else { "" } }
+
+/// Whether the words of a claim, a file and its words, stand in what was read under this name.
+fn Look.stands(l: Look, name: str, c: (str, str)) -> repo.Stands {
+    let .Some(t) = l.things.lookup(name) else { return .NoFile }
+    if t.kind != "blob" { return .NoFile }
+    if t.size > WRITTEN { return .Unknown { why: "The file is too large to be read here" } }
+    let .Some(text) = l.texts.lookup(t.id) else { return .Unknown { why: "The file was not read" } }
+    // Reading 484 versions of one large YAML file for its values takes seconds; one that does not even hold the letters needs no reading.
+    if repo.setting_of(c.0, c.1) is .Some(k) && name == t.id && k.value != "" && ![" ", "'", "\"", "\\"].any(|x| k.value.contains(x)) && !text.contains(k.value) { return .Value { now: .None, fits: false, line: 0 } }
+    repo.stands_at(c.0, text, c.1)
+}
+
+/// The commit of a branch and its second.
+fn Look.tip(l: Look, full: str) -> (str, i64) { match l.tips.find(|t| t.0 == full) { .Some(t) => (t.1.clone(), t.2), .None => ("", 0) } }
+
+/// The branches that have a commit, by their full names. None for a commit that is not here.
+fn Look.holders(mut l: Look, sha: str) -> Vec<str> needs { std.sys.Clock, std.sys.Process } {
+    if sha == "" { return [] }
+    if l.has.lookup(sha) is .Some(all) { return all.clone() }
+    let text = try { run(l.env, l.p.path, ["for-each-ref", "--contains", sha.clone(), "--format=%(refname)", "refs/heads", "refs/remotes"], 0)?.0 } catch { repo.Error { .. } => "" }
+    // One that was made since all of them were asked for is left out, and so is `origin/HEAD`, which is only another name.
+    let all = [f.trim().clone() for f in text.lines() if l.tips.any(|t| t.0 == f.trim())]
+    l.has.insert(sha.clone(), all.clone())
+    all
+}
+
+/// When the main line came from the server just as it is here; none when git cannot prove it.
+fn Look.fetched(l: Look, local: |i64| -> Option<std.time.DateTime>) -> Option<repo.Moment> needs { std.sys.Fs } { if !l.refs.server { return .None }; moment(proved_fetch(l.p.store, l.base.line, l.base.sha) ?? return .None, local) }
+
+/// What the main line itself held in these files or folders since it and the commit `sha` went apart; without a commit: ever.
+///
+/// `--first-parent`: a value that only a merged branch had was never in the main line. `--sparse`: without it git leaves out the first merge behind the
+/// parting when only that one changed the file, and 335 of 2,240 words that three projects gave up would be missed. No `-m`: what that shows depends on
+/// `log.diffMerges` of the person. No `merge-base`: after a release was merged forward it points to that merge, and not to where the release was cut.
+fn Look.held(mut l: Look, files: Vec<str>, sha: str) -> std.Map<str, Versions> needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let new = [f.clone() for f in files if f != "" && !l.past.contains("${sha}\n${f}")]
+    for some in batches(new) {
+        let own = std.Map.new<str, Versions>()
+        for f in some { own.insert(f.clone(), Versions { ids: [] }) }
+        let last = std.Map.new<str, str>()
+        let args: Vec<str> = ["log", "--first-parent", "--sparse", "--raw", "-t", "--no-abbrev", "--no-renames", "-z", "--format=%H %ct", if sha == "" { l.base.sha.clone() } else { "${sha}..${l.base.sha}" }, "--"]
+        for f in some { args.push(f.clone()) }
+        let parts = [x.clone() for x in run(l.env, l.p.path, args, 0)?.0.split("\0")]
+        let commit = ("", 0i64)
+        let ix = 0u64
+        // For each commit "<sha> <second>", and for each file ":100644 100644 <number before> <number after> M" and its path.
+        while ix < parts.len() {
+            let head = parts[ix].trim().clone()
+            ix += 1
+            if head == "" { continue }
+            let words = [w.clone() for w in head.split(" ")]
+            if !head.starts_with(":") { if words.len() == 2 { commit = (words[0].clone(), repo.to_number(words[1]).to_i64()) }; continue }
+            if ix >= parts.len() || words.len() != 5 { continue }
+            let file = parts[ix].clone()
+            ix += 1
+            let .Some(p) = own.lookup(file) else { continue }
+            let p = p.clone()
+            p.ids.push(some_id(words[3]))
+            p.by.push(commit.clone())
+            last.insert(file.clone(), some_id(words[2]))
+            own.insert(file, p)
+        }
+        for f in some {
+            let p = (own.lookup(f) ?? continue).clone()
+            p.ids.push(if last.lookup(f) is .Some(id) { id.clone() } else { l.id(at_file(l.base.sha, f)) })
+            l.past.insert("${sha}\n${f}", p)
+        }
+    }
+    let all = std.Map.new<str, Versions>()
+    for f in files { if l.past.lookup("${sha}\n${f}") is .Some(p) { all.insert(f.clone(), p.clone()) } }
+    all
+}
+
+priv fn some_id(id: str) -> str { if id.replace("0", "") == "" { "" } else { id.clone() } }
+
+/// The numbers of all versions, and the last one of each file first: a page that was right when it was written has its words there.
+priv fn told_first(all: std.Map<str, Versions>) -> Vec<str> {
+    let (first, rest): (Vec<str>, Vec<str>) = ([], [])
+    for (_, p) in all.entries() { for ix in 0..p.ids.len() { if ix + 1 == p.ids.len() { first.push(p.ids[ix].clone()) } else { rest.push(p.ids[ix].clone()) } } }
+    for id in rest { first.push(id.clone()) }
+    first
+}
+
+/// The folders where the project is checked out.
+fn Look.folders(l: Look) -> Vec<Folder> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let own = checkouts(l.p)
+    let on = heads(l.env, l.p.path, [c.1.clone() for c in own])
+    let all: Vec<Folder> = []
+    for ix in 0..own.len() {
+        let (path, dir) = own[ix].clone()
+        if path == "" || all.any(|f| f.path == path) { continue }
+        all.push(Folder { path, dir, on: on[ix].clone(), head: match on[ix] { .Branch(name) => l.tip("refs/heads/${name}").0, .Commit(sha) => sha.clone(), .Unknown => "" } })
+    }
+    all
+}
+
+/// Which commit is checked out where, the newest stash, and when these files were written: what `moved_at` does not tell, and an answer can hang on.
+priv fn heads_of(p: repo.Project, files: Vec<str>) -> str needs { std.sys.Fs } {
+    let all: Vec<str> = [standing_now(p)]
+    for (path, _) in checkouts(p) { for f in files { all.push("${time_of("${path}/${f}")}") } }
+    std.text.join(all, " ")
+}
+
+/// A file of a folder as it is now; none when it is not there, or too large.
+priv fn written(path: str) -> Option<str> needs { std.sys.Fs } {
+    let x = facts_of(path) ?? return .None
+    if x.len > WRITTEN { return .None }
+    try { .Some(std.text.from_utf8_lossy(std.sys.Fs.read(path)?)) } catch { std.sys.IoError { .. } => .None }
+}

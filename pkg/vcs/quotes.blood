@@ -1,0 +1,137 @@
+/// Looks for the words of a page in the code, project by project. Who has them, and whether a page is old: holds.blood. An old version of a page is
+/// held against its own commit alone. Rules: docs/design/wiki.md, section 6 and wiki-proofs.md (#94, #301). What became
+/// of words that are gone: lost.blood. Tests: quotes_tests.blood.
+namespace vcs
+
+/// The answers for one page (`held_of`): in the order of its questions and of its places, and the stamp for the next time (`repo.Job.Quotes`).
+priv fn quotes(env: repo.Env, roots: repo.Roots, all: Vec<repo.Quote>, deep: bool, stamp: str, local: |i64| -> Option<std.time.DateTime>, about: Vec<(str, str)> = [], now: i64 = 0) -> (Vec<repo.Stand>, Vec<repo.Source>, str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let (held, next) = held_of(env, roots, [repo.Claims { all: all.clone(), about: about.clone() }], deep, stamp, local, now)
+    if held.len() == 0 { return ([], [], next) }
+    (held[0].stands.clone(), held[0].sources.clone(), next)
+}
+
+/// Holds these pages against the code. Each project is looked at once for all of them, and then each page is judged by itself, as if it were the only one: a page
+/// that takes words out of a project is judged by them, and the one beside it by its places (sources.blood).
+///
+/// `now`: the second it is, which only a `deep` look needs. One answer for each page, or none at all when no branch has moved since `stamp`; the new stamp is
+/// empty when something could not be read.
+fn held_of(env: repo.Env, roots: repo.Roots, pages: Vec<repo.Claims>, deep: bool, stamp: str, local: |i64| -> Option<std.time.DateTime>, now: i64 = 0) -> (Vec<repo.Answered>, str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let folders = repo.folders_of(find_all(roots, true))
+    let projects = folders.projects.clone()
+    // The questions of all pages in one row, and of each the page it stands on.
+    let (all, of): (Vec<repo.Quote>, Vec<u64>) = ([], [])
+    let (about, by): (Vec<(str, str)>, Vec<u64>) = ([], [])
+    for g in 0..pages.len() {
+        for q in pages[g].all { all.push(q.clone()); of.push(g) }
+        for a in pages[g].about { about.push(a.clone()); by.push(g) }
+    }
+    let answers = [repo.Stand { stands: .Unknown { why: "" } } for _q in all]
+    // Which questions are of which project.
+    let own: Vec<Vec<u64>> = [[] for _p in projects]
+    for ix in 0..all.len() {
+        let path = all[ix].path.clone()
+        match project_of(folders, path) {
+            .Some((n, rest)) => { own[n].push(ix); answers[ix].project = projects[n].name.clone(); answers[ix].file = rest }
+            .None => { let cut = path.find("/") ?? path.len; answers[ix] = repo.Stand { stands: .Unknown { why: "${path[0..cut]} is none of the projects here" }, project: path[0..cut].clone(), file: path[std.num.min(cut + 1, path.len)..path.len].clone() } }
+        }
+    }
+    let sources = [repo.Source { place: place.clone(), sha: sha.clone(), wrong: "it is none of the projects here", project: place[0..place.find("/") ?? place.len].clone() } for (place, sha) in about]
+    let places: Vec<Vec<u64>> = [[] for _p in projects]
+    // Each place as it is called in its project, with its commit.
+    let inside = [(place.clone(), sha.clone()) for (place, sha) in about]
+    for ix in 0..about.len() { if project_of(folders, about[ix].0) is .Some((n, rest)) { inside[ix].0 = rest; places[n].push(ix); sources[ix].project = projects[n].name.clone(); sources[ix].wrong = "" } }
+    let next = ""
+    for n in 0..projects.len() {
+        if own[n].len() + places[n].len() == 0 { continue }
+        let files: Vec<str> = []
+        for ix in own[n] { if !all[ix].then && at_file("x", answers[ix].file) != "" && !files.contains(answers[ix].file) { files.push(answers[ix].file.clone()) } }
+        next.push("${projects[n].store} ${moved_at(projects[n].store)} ${heads_of(projects[n], files)}\n")
+    }
+    if stamp != "" && stamp == next { return ([], next) }
+    for n in 0..projects.len() {
+        if own[n].len() + places[n].len() == 0 { continue }
+        // Not to be read now says nothing about later, so nothing counts as told: the next look asks again (#319).
+        let its = env.step()
+        let l = try {
+            let l = look_at(its, projects[n])?
+            // All names in one go, and then all files of today: what follows finds its answers there.
+            let (names, texts, days): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+            for ix in own[n] { if !all[ix].then { texts.push(at_file(l.base.sha, answers[ix].file)); if repo.is_sha(all[ix].sha) { days.push(all[ix].sha.clone()) } } }
+            for ix in places[n] { for name in place_at(l, inside[ix]) { names.push(name.clone()) }; days.push(inside[ix].1.clone()) }
+            for name in texts { names.push(name.clone()) }
+            for sha in days { if repo.is_sha(sha) { names.push(sha.clone()) } }
+            l.ask(names)?
+            l.read(texts, days)?
+            l
+        } catch { repo.Error { why, .. } => { next = ""; unread(why, own[n], places[n], mut answers, mut sources); env.take(its); continue } }
+        env.take(its)
+        for g in 0..pages.len() {
+            let mine = [ix for ix in own[n] if of[ix] == g]
+            let its = [ix for ix in places[n] if by[ix] == g]
+            if mine.len() + its.len() == 0 { continue }
+            try {
+                look_in(mut l, all, mine, mut answers, deep, now, local)?
+                sources_in(mut l, inside, its, mut sources, mine.any(|ix| !all[ix].then), deep, local)?
+                l.env.sure()?
+            } catch { repo.Error { why, .. } => { next = ""; unread(why, mine, its, mut answers, mut sources) } }
+        }
+    }
+    ([repo.Answered { stands: [answers[ix].clone() for ix in 0..all.len() if of[ix] == g], sources: [sources[ix].clone() for ix in 0..about.len() if by[ix] == g] } for g in 0..pages.len()], next)
+}
+
+/// Nobody can say anything of these questions and places.
+priv fn unread(why: str, own: Vec<u64>, places: Vec<u64>, mut answers: Vec<repo.Stand>, mut sources: Vec<repo.Source>) {
+    for ix in own { answers[ix].stands = .Unknown { why: why.clone() } }
+    for ix in places { sources[ix].wrong = why.clone() }
+}
+
+/// The project in which a path lies, and the path in it. Of several with that name the first that has it in its folder (issue #100).
+priv fn project_of(folders: repo.Folders, path: str) -> Option<(u64, str)> needs { std.sys.Fs } {
+    let all = folders.called(path)
+    if all.len() == 0 { return .None }
+    for (n, rest) in all { if all.len() > 1 && there(folders.projects[n].path, rest) { return .Some((n, rest.clone())) } }
+    .Some((all[0].0, all[0].1.clone()))
+}
+
+/// The questions `own` of one project.
+priv fn look_in(mut l: Look, all: Vec<repo.Quote>, own: Vec<u64>, mut answers: Vec<repo.Stand>, deep: bool, now: i64, local: |i64| -> Option<std.time.DateTime>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { repo.Error } {
+    let fetched: Option<repo.Moment> = if deep { l.fetched(local) } else { .None }
+    // Once for each commit that a page names.
+    let done: Vec<str> = []
+    for first in own {
+        if all[first].then || done.contains(all[first].sha) { continue }
+        done.push(all[first].sha.clone())
+        let mine = [ix for ix in own if !all[ix].then && all[ix].sha == all[first].sha]
+        let sha = if repo.is_sha(all[first].sha) { all[first].sha.clone() } else { "" }
+        let judged = l.judge(sha, [(answers[ix].file.clone(), all[ix].words.clone()) for ix in mine])?
+        for n in 0..mine.len() {
+            let (ix, j) = (mine[n], judged[n].clone())
+            answers[ix] = repo.Stand { stands: j.stands, text: j.text, line: j.line, at: if j.at > 0 { moment(j.at, local) } else { .None }, away: j.away, main: l.base.line.clone(), there: j.there, beside: j.beside, ..answers[ix].clone() }
+            if !deep { continue }
+            answers[ix].rows = l.values((answers[ix].file.clone(), all[ix].words.clone()), answers[ix].there, now)?
+            // What only a branch has is not held against the files of the main line.
+            if answers[ix].away is .None { answers[ix].elsewhere = l.elsewhere((answers[ix].file.clone(), all[ix].words.clone())) }
+            answers[ix].fetched = fetched
+            if answers[ix].old() { answers[ix].was = l.lost(sha, (answers[ix].file.clone(), all[ix].words.clone()), local)? }
+        }
+    }
+    for ix in own {
+        if !all[ix].then { continue }
+        let v = version_of(l.env, l.p, all[ix].sha, mut answers[ix])
+        // Said already, by `version_of`.
+        if v.sha == "" { continue }
+        let key = at_file(v.sha, answers[ix].file)
+        l.read([key.clone()], [])?
+        answers[ix] = repo.Stand { stands: l.stands(key, (answers[ix].file.clone(), all[ix].words.clone())), text: l.text(key), line: v.line, at: moment(v.at, local), ..answers[ix].clone() }
+    }
+}
+
+/// The commit that an old version of a page names. When there is none, the answer says why, and its number is empty.
+priv fn version_of(env: repo.Env, p: repo.Project, sha: str, mut answer: repo.Stand) -> Version needs { std.sys.Clock, std.sys.Process } {
+    let none = Version {}
+    if !repo.is_sha(sha) { answer.stands = .Unknown { why: "This version of the page does not say at which commit its code was read" }; return none }
+    let short = sha[0..7].clone()
+    let words = try { run(env, p.path, ["log", "-1", "--format=%H %ct", sha.clone()], 0)?.0.trim().clone() } catch { repo.Error { .. } => "" }
+    let cut = words.find(" ") ?? { answer.stands = .Unknown { why: "The commit ${short} is not in ${p.name} any more" }; return none }
+    Version { sha: words[0..cut].clone(), line: short, at: repo.to_number(words[cut + 1..words.len]).to_i64() }
+}

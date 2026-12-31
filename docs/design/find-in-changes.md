@@ -41,11 +41,11 @@ Git is asked, and nothing is kept: no index that could be behind. In ThingsBoard
 | titles, people, names of files (`git log --name-status`) | 6 changes, 0.3 s | 21 changes, 0.9 s |
 | changed lines (`git log -G`) | 181 changes, 5.8 s | 252 changes, 9 s: here it stops after 64 MB and says so |
 
-So these are two questions (`pkg/git/sought.blood`). The first is asked with the first letters, and the second one after a pause of 0.4 s; what it finds comes between the others, and what one reads stays where it is. Of each kind one is under way at a time, and typing never waits. The slow one runs where no click waits for it (`Queue.Outside`).
+So these are two questions (`pkg/vcs/sought.blood`). The first is asked with the first letters, and the second one after a pause of 0.4 s; what it finds comes between the others, and what one reads stays where it is. Of each kind one is under way at a time, and typing never waits. The slow one runs where no click waits for it (`Queue.Outside`).
 
 `State.seek` (`pkg/changes/seek.blood`) holds what the last question was about: words, how far back, project, and where the branches stand. A letter, another project or a pull changes it, and then it is asked again. An answer to an older question is never shown.
 
-It has the same commits as `git log --branches --remotes` (`pkg/git/sought_tests.blood` holds them against each other). So what somebody only wrote in a merge is not found, and a merged branch is found by the title of its merge.
+It has the same commits as `git log --branches --remotes` (`pkg/vcs/sought_tests.blood` holds them against each other). So what somebody only wrote in a merge is not found, and a merged branch is found by the title of its merge.
 
 ## How others do it
 

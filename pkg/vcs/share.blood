@@ -1,0 +1,133 @@
+/// How much of a change each long-lived branch has, looked up in the code (issue #208; the rule is in pkg/repo/share.blood). Git is started four
+/// times for a change, more often only for a very large one: one start takes 50 ms on Windows and 120 ms in a Linux beside it.
+/// Tests: share_tests.blood.
+namespace vcs
+
+/// A change of more files says nothing in time: every version of each is read [choice; the largest of 570 measured ports had 300].
+priv const MOST_FILES: u64 = 500
+/// So much of the contents is read at a time [choice]: 40 translation files of up to 800 kB in six versions were more than 100 MB.
+priv const PORTION: u64 = 32 * 1024 * 1024
+
+/// One for each of `ends`, the commits where the branches stand; one without lines when nothing can be compared.
+priv fn shares(env: repo.Env, path: str, sha: str, ends: Vec<str>) -> Vec<repo.Share> needs { std.sys.Clock, std.sys.Process } {
+    try { shares_in(env, path, sha, ends)? } catch { repo.Error { .. } => [repo.Share {} for _ in ends] }
+}
+
+priv fn shares_in(env: repo.Env, path: str, sha: str, ends: Vec<str>) -> Vec<repo.Share> needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let tallies = [repo.Tally {} for _ in ends]
+    // A merge is compared with the line it was merged into.
+    let mine = pairs_in(run(env, path, ["diff-tree", "-r", "-z", "--no-renames", "${sha}^1", sha.clone()], 0)?.0)[0].1.clone()
+    if mine.len() == 0 || mine.len() > MOST_FILES { return [repo.Share {} for _ in ends] }
+    let has = versions(env, path, sha, ends, mine)?
+    let ids: Vec<str> = []
+    for p in mine { ids.push(p.old.clone()); ids.push(p.new.clone()) }
+    for h in has { for id in h { ids.push(id.clone()) } }
+    let there: Vec<str> = [sha.clone()]
+    for end in ends { there.push(end.clone()) }
+    let sizes = sizes_of(env, path, ids, there)?
+    let from = 0u64
+    while from < mine.len() {
+        // As many files as fit into one portion, with all their versions.
+        let (names, long): (Vec<str>, Vec<u64>) = ([], [])
+        let sum = 0u64
+        let to = from
+        while to < mine.len() && sum < PORTION {
+            let each: Vec<str> = [h[to].clone() for h in has]
+            each.push(mine[to].old.clone())
+            each.push(mine[to].new.clone())
+            for id in each {
+                let size = sizes.lookup(id) ?? continue
+                if size > WRITTEN || names.contains(id) { continue }
+                names.push(id.clone())
+                long.push(size)
+                sum += size
+            }
+            to += 1
+        }
+        let texts = std.Map.new<str, str>()
+        let found = bytes_of(env, path, names, long)?
+        for ix in 0..names.len() { texts.insert(names[ix].clone(), std.text.from_utf8_lossy(found[ix])) }
+        for ix in from..to {
+            // What cannot be read here, on either side, is not counted.
+            let .Some(before) = text_in(texts, mine[ix].old) else { continue }
+            let .Some(after) = text_in(texts, mine[ix].new) else { continue }
+            let traces = repo.traces_of(before, after)
+            for n in 0..ends.len() { if text_in(texts, has[n][ix]) is .Some(text) { tallies[n].count(traces, text) } }
+        }
+        from = to
+    }
+    [t.share() for t in tallies]
+}
+
+/// What each of `ends` has of each file of the change.
+priv fn versions(env: repo.Env, path: str, sha: str, ends: Vec<str>, mine: Vec<Pair>) -> Vec<Vec<str>> needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    // Git names only what differs from the change.
+    let has: Vec<Vec<str>> = [[p.new.clone() for p in mine] for _ in ends]
+    let place = std.Map.new<str, u64>()
+    for ix in 0..mine.len() { place.insert(mine[ix].file.clone(), ix) }
+    let asked = std.text.join(["${end} ${sha}\n" for end in ends], "")
+    for some in batches([p.file.clone() for p in mine]) {
+        let args: Vec<str> = ["diff-tree", "--stdin", "-r", "-z", "--no-renames", "--"]
+        for name in some { args.push(name.clone()) }
+        for (end, pairs) in pairs_in(feed(env, path, args, asked)?) {
+            for n in 0..ends.len() {
+                if ends[n] != end { continue }
+                for p in pairs { if place.lookup(p.file) is .Some(ix) { has[n][ix] = p.new.clone() } }
+            }
+        }
+    }
+    has
+}
+
+/// One file on both sides, by the numbers that git has for the contents; empty where there is no such file.
+priv struct Pair { file: str, old: str, new: str }
+
+/// An answer of `diff-tree -r -z`: what differs, below the commit it was asked for. The first has no name: that of a single question.
+priv fn pairs_in(text: str) -> Vec<(str, Vec<Pair>)> {
+    let all: Vec<(str, Vec<Pair>)> = [("", [])]
+    let pieces: Vec<str> = [x.clone() for x in text.split("\0")]
+    let ix = 0u64
+    while ix < pieces.len() {
+        if pieces[ix].starts_with(":") && ix + 1 < pieces.len() {
+            // ":100644 100644 b894dcd… 43decd4… M", and then the name.
+            let words = [w.clone() for w in pieces[ix].split(" ")]
+            if words.len() == 5 { all[all.len() - 1].1.push(Pair { file: pieces[ix + 1].clone(), old: number_of(words[0], words[2]), new: number_of(words[1], words[3]) }) }
+            ix += 2
+            continue
+        }
+        if pieces[ix] != "" { all.push((pieces[ix].clone(), [])) }
+        ix += 1
+    }
+    all
+}
+
+/// 000000 is no file, and 160000 a project inside of this one.
+priv fn number_of(kind: str, id: str) -> str { if kind.ends_with("000000") || kind.ends_with("160000") { "" } else { id.clone() } }
+
+/// How long these contents are, by their numbers. `there`: commits that have to be here too, for git passes over a question about one that is not.
+priv fn sizes_of(env: repo.Env, path: str, ids: Vec<str>, there: Vec<str>) -> std.Map<str, u64> needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let all = std.Map.new<str, u64>()
+    let done = std.Map.new<str, bool>()
+    let asked = [sha.clone() for sha in there]
+    for id in ids { if id != "" && done.lookup(id) is .None { done.insert(id.clone(), true); asked.push(id.clone()) } }
+    let ix = 0u64
+    // "43decd4… blob 5120", or "43decd4… missing", in a project that was cloned without all contents.
+    for line in feed(env, path, ["cat-file", "--batch-check"], "${std.text.join(asked, "\n")}\n")?.lines() {
+        let words = [w.clone() for w in line.split(" ")]
+        // A number that is cut short is found here, and was passed over there.
+        if words.len() != 3 || words[0] != asked[ix] { fail repo.Error { why: "not all of it is on this computer" } }
+        if words[1] == "blob" { all.insert(words[0].clone(), std.num.parse_u64(words[2]) ?? 0) }
+        ix += 1
+    }
+    if ix != asked.len() { fail repo.Error { why: "git gave ${ix} answers instead of ${asked.len()}" } }
+    all
+}
+
+/// `.Some(.None)` when there is no such file, and none when it is too large or is no text.
+priv fn text_in(texts: std.Map<str, str>, id: str) -> Option<Option<str>> {
+    if id == "" { return .Some(.None) }
+    match texts.lookup(id) {
+        .Some(t) => if t.contains("\0") { .None } else { .Some(.Some(t.clone())) }
+        .None => .None
+    }
+}
