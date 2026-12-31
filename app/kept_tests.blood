@@ -13,7 +13,15 @@ fn kept_by(mut d: desk.Desk<State, Msg>, mut keeper: wiki.Keeper, all: bool) -> 
         for j in move std.mem.replace(mut d.s.wiki.jobs, []) { if !all && j is .Read { .. } { reads.push(move j) } else { some = true; d.send(.Wiki(wiki.do_job(move j, mut keeper))) } }
     }
     for j in move reads { d.s.wiki.jobs.push(move j) }
-    some
+    flag_back(mut d) || some
+}
+
+/// The flag of the program, for tests that do the jobs of the line themselves: something waits for it, and everything before it is done.
+priv fn flag_back(mut d: desk.Desk<State, Msg>) -> bool {
+    if d.s.held.len() == 0 || d.s.has_lined() { return false }
+    d.s.flags.put += 1
+    d.send(.Through { nr: d.s.flags.put })
+    true
 }
 
 /// The files of the wiki are on a disk that takes its time: nothing is written there before `gate` is closed. `begun` hears of the first that waits.
@@ -54,7 +62,7 @@ test "the window is closed while the disk is slow: the words, an old version tha
                 d.s.once_kept(.PutBack { path: "Wiki/b.md", text: "# Old tape\n", restore: .Page })
                 // It waits for the words.
                 assert d.s.held.len() == 1 && d.s.wiki.pages[1].text == "# Tape\n"
-                for j in move std.mem.replace(mut d.s.wiki.jobs, []) { queues.give(around, .Wiki(move j)) }
+                d.s.hand_out(around) { move j => queues.give(around, move j) }
                 assert begun.recv_timeout(20_000_000_000) is .Ok(_)
                 // Nobody waits for the disk: more is typed while it is at it.
                 d.type("and white ")
@@ -187,5 +195,53 @@ test "a slow disk that works is not cut off at the end, however long all pages t
         std.sync.Channel.release(move told)
         assert all
         for n in 0u64..8 { std.test.assert_eq_str("p${n}", std.sys.Fs.read_text("${folder}/Wiki/p${n}.md")?, "# Page ${n}\n") }
+    }
+}
+
+test "a message waits for everything that was given before it, in whichever area, and for nothing else; one flag goes behind it all (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let d = talking(folder)?
+        // What only reads, what others do and what the program remembers for itself hold nobody up: this one goes at once.
+        d.s.jobs.push(.Marks { folder: folder.clone(), all: [] })
+        d.s.wiki.jobs.push(.Seen { folder: folder.clone(), texts: [] })
+        d.s.jobs.push(.Find { folder: folder.clone(), now: d.s.today.now, round: 1 })
+        d.s.wants.push(.Say { draft: chat.Draft { words: "First" }, source: d.s.chat.talk.origin() })
+        let _ = d.s.work(0)
+        assert outgoing(d).len() == 1 && d.s.held.len() == 0
+        assert !Job.Backup(backup.Job { folder: "", to: "", computer: "", day: "" }).is_lined() && !Job.Repo { to: .Page, job: .Check { folder: "" } }.is_lined()
+        d.s.collect_jobs() { move j => assert !(j is .Flag { .. }) }
+        // One from each area. The words were typed after the tag got its name, and still they stand before it: it has to find them.
+        d.s.secrets.jobs.push(.Move { home: "", folder: folder.clone(), chosen: [] })
+        d.s.wants.push(.Rename { old: "#old", new: "#new" })
+        d.s.wants.push(.Say { draft: chat.Draft { words: "Second" }, source: d.s.chat.talk.origin() })
+        d.type("Brown #old ")
+        let _ = d.s.work(0)
+        assert d.s.held.len() == 1 && d.s.note == SAVING_FIRST
+        let line: Vec<Job> = []
+        d.s.collect_jobs() { move j => if j.is_lined() || j is .Flag { .. } { line.push(move j) } }
+        std.test.assert_eq_str("the line", std.text.join([match j { .Wiki(_) => "words", .Rename { .. } => "tag", .Secrets(_) => "passwords", .Flag { .. } => "flag", _ => "?" } for j in line], " "), "words tag passwords flag")
+        let keeper = wiki.Keeper {}
+        for j in move line {
+            assert outgoing(d).len() == 0 && d.s.is_out()
+            match move j {
+                .Wiki(w) => d.send(.Wiki(wiki.do_job(move w, mut keeper)))
+                .Rename { folder: at, what, old, new } => { let acts: Vec<files.Act> = []; let said = rename_all(at, what, old, new, mut acts); d.send(.Renamed { what, old, new, said, acts }) }
+                .Secrets(m) => d.send(.Secrets(secrets.do_job(m)))
+                .Flag { nr } => d.send(.Through { nr })
+                _ => {}
+            }
+            let _ = d.s.work(0)
+        }
+        assert outgoing(d).len() == 1 && d.s.held.len() == 0 && !d.s.is_out()
+        assert std.sys.Fs.read_text("${folder}/Wiki/a.md")?.contains("Brown #new")
+        // The tag alone is enough to wait for, when no words are on their way.
+        d.s.chat.jobs = []
+        d.s.wants.push(.Rename { old: "#new", new: "#newer" })
+        d.s.wants.push(.Say { draft: chat.Draft { words: "Third" }, source: d.s.chat.talk.origin() })
+        let _ = d.s.work(0)
+        assert !d.s.wiki.jobs.any(|j| j is .Do { .. }) && d.s.held.len() == 1 && outgoing(d).len() == 0
     }
 }
