@@ -1,0 +1,155 @@
+/// Several questions to git at once, for those that do not wait for each other (issue #515). In a project inside a Linux one trip carries them all, and up to
+/// four run side by side in there: 24 questions like those of an opened change take 1.15 s in place of 4.31 s. On this computer up to four git run at once. A
+/// program that stays open in the Linux would save the last trips too; somebody would have to start it, watch it and start it again, so it waits until this is
+/// not enough. Each answer is to the letter what git says alone.
+/// Tests: ask_tests.blood; wsl_tests.blood with a real Linux.
+namespace vcs
+
+/// `input` and `own` as in `feed`.
+pub struct Question { args: Vec<str>, input: str = "", own: Vec<str> = [] }
+
+/// `why` is empty when git had an answer. `big` as in `repo.Error`.
+pub struct Reply { said: str = "", why: str = "", big: bool = false }
+
+/// The answer, or a failure like that of `run`.
+pub fn Reply.text(r: Reply) -> str fails { repo.Error } {
+    if r.why != "" { fail repo.Error { why: r.why.clone(), big: r.big } }
+    r.said.clone()
+}
+
+/// So many run at once: a laptop on which an AI works too has not more cores to spare [choice].
+priv const ASKED_AT_ONCE: u64 = 4
+
+/// An answer about all projects looks at so many of them side by side (`std.tasks.for_n_bounded`), and keeps their order [choice: 4 as the council took it, #751].
+/// One after the other a message to the AI waited 2.3 to 2.7 s for ten projects in a Linux, and 0.45 s for two.
+pub const PROJECTS_AT_ONCE: u64 = 4
+
+/// One answer for each question, in their order.
+pub fn ask_all(env: repo.Env, path: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Clock, std.sys.Process } {
+    if all.len() > 1 && wsl.place_of(path) is .Some(p) { return ask_there(env, path, p.distro, all) }
+    let replies = [Reply {} for _ in all]
+    let from = 0u64
+    while from < all.len() {
+        let to = std.num.min(from + ASKED_AT_ONCE, all.len())
+        ask_from(env, path, all, from, to, mut replies)
+        from = to
+    }
+    replies
+}
+
+/// Starts git for the question `ix`, then for the next ones, and only then waits for its answer.
+priv fn ask_from(env: repo.Env, path: str, all: Vec<Question>, ix: u64, to: u64, mut replies: Vec<Reply>) needs { std.sys.Clock, std.sys.Process } {
+    if ix == to { return }
+    let args = all[ix].args.clone()
+    let begun: Option<std.sys.PipeChild> = try { .Some(std.sys.spawn_stdin(command(env, path, args, all[ix].own)?)?) } catch { std.sys.IoError { kind, .. } => { replies[ix] = no_answer(env, kind); .None } }
+    match move begun {
+        .None => ask_from(env, path, all, ix + 1, to, mut replies)
+        .Some(started) => {
+            let child = move started
+            // Git stops reading when it has something to complain about. What it says comes with `close`.
+            try { child.write_all(all[ix].input)? } catch { std.sys.IoError { .. } => {} }
+            // It begins only now.
+            child.close_stdin()
+            ask_from(env, path, all, ix + 1, to, mut replies)
+            replies[ix] = try {
+                let out = std.sys.PipeChild.close(move child)?
+                Reply { said: out.stdout.clone(), why: wrong_in(env, path, args, out.status, out.stderr) }
+            } catch { std.sys.IoError { kind, .. } => no_answer(env, kind) }
+        }
+    }
+}
+
+/// So many seconds git may take for one answer, as in `command`. In a Linux `timeout` sees to it, a part of coreutils and of busybox: it ends git with whatever git
+/// has started, and the other answers of the trip are not lost (#881). Where a Linux has none, the end of the trip is the end for all.
+priv const ANSWERS_IN: u64 = 60
+/// The trip may take as long as its questions, those that run side by side counted once, and a Linux that slept needs some seconds to wake [choice: 20, as in `wsl.home`].
+fn trip_seconds(questions: u64) -> u64 { in_rows(questions) * ANSWERS_IN + 20 }
+priv fn in_rows(questions: u64) -> u64 { (questions + ASKED_AT_ONCE - 1) / ASKED_AT_ONCE }
+/// So long each of them may take when the trip has only `left` seconds: then the ones that hang end before the trip, and the others come home with it. A second is for the way back [choice]. Never 0, which is no limit at all for `timeout`.
+fn answer_seconds(questions: u64, left: u64) -> u64 { if left >= trip_seconds(questions) { ANSWERS_IN } else { std.num.max(1, std.num.min(ANSWERS_IN, (std.num.max(left, 1) - 1) / in_rows(questions))) } }
+
+/// What the sh of the Linux does. The answers wait in its memory, in a new folder that only this person can read. The folder goes however the sh ends:
+/// a trip that is cut off ends it with a signal, and without the traps the folder stayed in 36 of 40 (#751). So its name is known before it is made.
+/// `d` is empty as long as there is no folder of ours. sh waits with a signal until `mkdir` is over, but `wait` ends at once (POSIX, "Signals and Error Handling").
+priv const BEGIN: str = "d=\ntrap 'rm -rf \"$$d\"' EXIT\ntrap 'exit 1' HUP INT TERM PIPE\nfor at in /dev/shm \"$${TMPDIR:-/tmp}\"; do\n  d=$$(mktemp -u \"$$at/workspace-XXXXXXXXXX\") && (umask 077; mkdir \"$$d\") 2>/dev/null && break\n  d=\ndone\n[ \"$$d\" ] || exit 9\n"
+
+/// One question, in an sh of its own. `timeout` makes a group of its own of git and whatever git starts, which no signal for the trip reaches. So this sh hands it on, or git would go on in the
+/// Linux after the trip was cut off (#881). A program in the background gets no input unless it is given one: that is what 3 is for.
+priv const ONE: str = "one() {\n  n=$$1; shift\n  trap 'kill $$! 2>/dev/null; exit 1' HUP INT TERM PIPE\n  { $$limit \"$$@\" <&3 3<&- >\"$$d/$$n.out\" 2>\"$$d/$$n.err\" & } 3<&0\n  wait $$!; echo $$? >\"$$d/$$n.end\"\n}\n"
+
+/// Before each answer: how git ended, and how many bytes the answer and the complaint have.
+priv const TELL: str = "tell() {\n  s=$$(wc -c <\"$$d/$$1.out\")\n  if [ $$s -gt $$most ]; then : >\"$$d/$$1.out\"; echo big >\"$$d/$$1.end\"; s=0; fi\n  echo $$(cat \"$$d/$$1.end\") $$s $$(wc -c <\"$$d/$$1.err\")\n  cat \"$$d/$$1.out\" \"$$d/$$1.err\"\n}\n"
+
+fn script_of(words: Vec<Vec<str>>, inputs: Vec<str>, most: u64 = MOST_SAID, seconds: u64 = ANSWERS_IN) -> str {
+    let s = "most=${most}\nlimit=\ncommand -v timeout >/dev/null && limit='timeout ${seconds}'\n${BEGIN}${ONE}${TELL}"
+    for ix in 0..words.len() {
+        let line = "one ${ix} ${std.text.join([quoted(w) for w in words[ix]], " ")}"
+        s.push(if inputs[ix] == "" { "${line} </dev/null &\n" } else { "printf %s ${quoted(inputs[ix])} | ${line} &\n" })
+        if ix % ASKED_AT_ONCE == ASKED_AT_ONCE - 1 { s.push("wait\n") }
+    }
+    s.push("wait\n")
+    for ix in 0..words.len() { s.push("tell ${ix}\n") }
+    s.push("exit 0\n")
+    s
+}
+
+/// For sh everything between two `'` is what it is.
+fn quoted(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
+
+priv fn ask_there(env: repo.Env, path: str, distro: str, all: Vec<Question>) -> Vec<Reply> needs { std.sys.Clock, std.sys.Process } {
+    let most = env.left(trip_seconds(all.len()) * 1_000_000_000)
+    if most == 0 { let none = no_answer(env, .TimedOut); return [none.clone() for _ in all] }
+    let words = [words_there(env, path, q.args, q.own) for q in all]
+    let trip = wsl.command(distro, "sh", ["-s"], .Some(env.all.clone()))
+    std.sys.timeout(mut trip, most)
+    let (raw, wrong) = told_by_sh(trip, path, script_of(words, [q.input.clone() for q in all], MOST_SAID, answer_seconds(all.len(), most / 1_000_000_000)))
+    // Whoever was cut off may have told half of an answer.
+    if wrong != "" { env.miss(); return [Reply { why: wrong.clone() } for _ in all] }
+    parted_replies(env, path, all, raw)
+}
+
+/// The same command as for one alone, without what starts it from outside.
+fn words_there(env: repo.Env, path: str, args: [str], own: Vec<str>) -> Vec<str> {
+    let all = worded(env, path, args, own).args.clone()
+    let at = all.find_index(|a| a == "--exec") ?? 0
+    [all[ix].clone() for ix in at + 1..all.len()]
+}
+
+/// What this sh writes when it is given `script`, and why not all of it may be there.
+fn told_by_sh(cmd: std.sys.Command, path: str, script: str) -> (Vec<u8>, str) needs { std.sys.Clock, std.sys.Process } {
+    try {
+        let child = std.sys.spawn_stdin(cmd)?
+        try { child.write_all(script)? } catch { std.sys.IoError { .. } => {} }
+        child.close_stdin()
+        let got = std.bytes.Bytes.new()
+        let cut = try { while child.read_some(mut got)? > 0 { }; "" } catch { std.sys.IoError { kind, .. } => no_start(kind) }
+        let out = std.sys.PipeChild.close(move child)?
+        (std.bytes.Bytes.into_vec(move got), if cut != "" { cut } else if out.status is .Code(0) { "" } else { complaint(path, out.stderr) })
+    } catch { std.sys.IoError { kind, .. } => (Vec.new<u8>(), no_start(kind)) }
+}
+
+/// What `script_of` wrote, taken apart.
+fn parted_replies(env: repo.Env, path: str, all: Vec<Question>, raw: Vec<u8>) -> Vec<Reply> {
+    let replies: Vec<Reply> = []
+    let at = 0u64
+    for q in all {
+        let end = at
+        while end < raw.len() && raw[end] != '\n' { end += 1 }
+        let head = std.text.from_utf8_lossy(raw[at..end]).split(" ")
+        if end == raw.len() || head.len() != 3 {
+            env.miss()
+            replies.push(Reply { why: "git stopped without saying why" })
+            at = raw.len()
+            continue
+        }
+        let from = end + 1
+        let mid = std.num.min(from + repo.to_number(head[1]), raw.len())
+        at = std.num.min(mid + repo.to_number(head[2]), raw.len())
+        if head[0] == "big" { replies.push(Reply { why: TOO_BIG, big: true }); continue }
+        let code = std.num.min(repo.to_number(head[0]), 255).to_u8()
+        // So `timeout` says that the time was over, and the one of busybox: that it ended git with a signal (128 + 15).
+        if code == 124 || code == 143 { replies.push(no_answer(env, .TimedOut)); continue }
+        replies.push(Reply { said: std.text.from_utf8_lossy(raw[from..mid]), why: wrong_in(env, path, q.args, .Code(code), std.text.from_utf8_lossy(raw[mid..at])) })
+    }
+    replies
+}

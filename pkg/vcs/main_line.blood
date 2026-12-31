@@ -1,0 +1,84 @@
+/// Which line of a project is the main one, and on which server: the one place that decides it, so that all parts agree (#919). What the server calls its
+/// main line is the measure. A `develop` or `dev` stands before it, for work arrives there first, but only while it lives. Asked on GitHub on 2026-12-31:
+/// 2,100 projects have 177 such branches beside the line that the server names; to 49 of them most of the last pull requests went, to 107 none did. "It always comes first"
+/// is wrong 107 times, "what the server names" 49 times, and `LIVES` 18 times (docs/design/changes.md, section 4, "The main line"). Tests: main_line_tests.blood.
+namespace vcs
+
+/// The last commit of a `develop` that lives is at most a month older than that of the server's line. 7 to 60 days gave 14 to 25 wrong ones, and the six that
+/// were missed are the same for all of them: 209 days and more, but one with 86.
+priv const LIVES: i64 = 30 * 86_400
+
+/// `mains`: the names of the lines that work is merged into, the first one is the main line. `server`: there is one. `apart`: branches of a second server
+/// that have the name of one of the project; they are called with their server, "origin/main".
+struct Refs { all: Vec<repo.Ref> = [], mains: Vec<str> = [], server: bool = false, stash: str = "", apart: std.Map<str, bool> = std.Map.new<str, bool>() }
+
+/// How a branch is called whose full name git told: "refs/remotes/origin/fix" is "fix".
+fn Refs.called(r: Refs, full: str) -> str {
+    if full.starts_with("refs/remotes/") && r.apart.contains(full[13..full.len]) { full[13..full.len].clone() } else { repo.after_remote(full) }
+}
+
+/// The main line as the server has it, or as it is here when no server has one.
+fn Refs.main(r: Refs) -> Option<repo.Ref> {
+    if r.mains.len() == 0 { return .None }
+    for kind in [repo.RefKind.Remote, repo.RefKind.Local] { for x in r.all { if x.kind == kind && x.name == r.mains[0] { return .Some(x.clone()) } } }
+    .None
+}
+
+priv fn read_refs(env: repo.Env, path: str) -> Refs needs { std.sys.Clock, std.sys.Process } fails { repo.Error } { told_refs(env, path, run(env, path, asks_refs().args, 0)?.0)? }
+
+/// Of the answer to `asks_refs`. Only between two servers git is asked once more.
+priv fn told_refs(env: repo.Env, path: str, text: str) -> Refs needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let (all, heads, stash) = refs_of(text)
+    let own = Refs { stash, server: all.any(|r| r.kind == repo.RefKind.Remote) }
+    let known: Vec<(str, Vec<repo.Ref>, Vec<str>)> = []
+    for r in all {
+        if r.kind != repo.RefKind.Remote { continue }
+        let name = server_of(r.far)
+        match known.find_index(|k| k.0 == name) { .Some(ix) => known[ix].1.push(r.clone()), .None => known.push((name, [r.clone()], [])) }
+    }
+    for ix in 0..known.len() { known[ix].2 = lines_of(known[ix].1, heads.lookup(known[ix].0) ?? "") }
+    known.retain(|k| k.2.len() > 0)
+    if known.len() == 0 {
+        own.mains = lines_of([r.clone() for r in all if r.kind == repo.RefKind.Local], "")
+        own.all = all
+        return own
+    }
+    let home = 0u64
+    if known.len() > 1 { home = home_of(env, path, known)? }
+    own.mains = known[home].2.clone()
+    let there = std.Map.new<str, bool>()
+    for r in known[home].1 { there.insert(r.name.clone(), true) }
+    for r in all {
+        if r.kind == repo.RefKind.Remote && server_of(r.far) != known[home].0 && there.contains(r.name) { own.apart.insert(r.far.clone(), true); own.all.push(repo.Ref { name: r.far.clone(), ..r.clone() }) }
+        else { own.all.push(r.clone()) }
+    }
+    own
+}
+
+priv fn server_of(far: str) -> str { far[0..std.text.find(far, "/") ?? far.len].clone() }
+
+/// The server that has the project itself. `upstream` is how GitHub calls it beside a fork, and what its command line
+/// takes first (docs.github.com, "Configuring a remote repository for a fork"; cli/cli v2.94.0, context/remote.go:60). But a team can keep a fork as its own project: then `origin` has commits
+/// that `upstream` has not, and stays. Without these names the one where something came last, `known` has it first.
+priv fn home_of(env: repo.Env, path: str, known: Vec<(str, Vec<repo.Ref>, Vec<str>)>) -> u64 needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+    let origin = known.find_index(|k| k.0 == "origin")
+    let .Some(up) = known.find_index(|k| k.0 == "upstream") else { return origin ?? 0 }
+    let own = origin ?? return up
+    let (mine, theirs) = (tip_in(known[own]), tip_in(known[up]))
+    if mine == theirs || run(env, path, ["rev-list", "--count", "--max-count=1", mine, "^${theirs}"], 0)?.0.trim() == "0" { up } else { own }
+}
+
+priv fn tip_in(k: (str, Vec<repo.Ref>, Vec<str>)) -> str { for r in k.1 { if r.name == k.2[0] { return r.sha.clone() } }; "" }
+
+/// The branches that others are merged into, out of those of one server or of this computer. `head`: what the server calls its main line, or "".
+priv fn lines_of(some: Vec<repo.Ref>, head: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for name in [head.clone(), "main", "master", "trunk"] { if name != "" && !lines.contains(name) && some.any(|r| r.name == name) { lines.push(name.clone()) } }
+    let first: Vec<str> = if head == "develop" || head == "dev" { [head.clone()] } else { [] }
+    let end = if lines.len() == 0 { 0 } else { last_in(some, lines[0]) }
+    for name in ["develop", "dev"] { if !first.contains(name) && some.any(|r| r.name == name) && last_in(some, name) >= end - LIVES { first.push(name.clone()) } }
+    for name in lines { if !first.contains(name) { first.push(name.clone()) } }
+    first
+}
+
+priv fn last_in(some: Vec<repo.Ref>, name: str) -> i64 { for r in some { if r.name == name { return r.at } }; 0 }

@@ -15,11 +15,11 @@ pkg/
   sent/         the lines the AI was given, in the menu      |
   aside/        the small window beside a sentence           |
   card/         what is known of a place in the code        /
-  git/          asks the installed git about projects       \
+  vcs/          asks the installed git about projects       \
   publish/      sends a new branch with permission for one project |
   calls/        who asks which server for what, from the code |
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
-  history/      keeps every change of a page, and by whom    |  and `map` reads files with `git`
+  history/      keeps every change of a page, and by whom    |  and `map` reads files with `vcs`
   backup/       copies the whole workspace once a day        |
   shares/       the files of a Linux: their names, and silence|
   pictures/     picture files, and their pixels              |
@@ -48,13 +48,13 @@ docs/           what is built and why; docs/design has the agreed design of each
 Dependencies go downwards only, and `package.blood` names them. The program knows every area. No area knows the program,
 another area, or the world outside. The exceptions: `map` shows what `changes` found in the same frame. Their menu speaks `changes.Filter`.
 Only the window passes those actions to `changes.Msg` (#825, `app/borders_tests.blood`). The map reads the lines
-of a file with `git` in its own `do_job`. On the map `calls` supplies who asks whom and itself reads commits with `git`.
+of a file with `vcs` in its own `do_job`. On the map `calls` supplies who asks whom and itself reads commits with `vcs`.
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
-data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `git` does it; who
+data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `vcs` does it; who
 still asks for an endpoint that is gone is found by `calls`, which knows what an address is.
 
-`git` stays read-only. Only the window can combine a live line with a saved permission for one project.
+`vcs` stays read-only. Only the window can combine a live line with a saved permission for one project.
 It gives `publish` one branch and a way to check whether that permission still holds. `settings` and `sent`
 can neither run the command nor supply another destination ([#134](design/today.md#when-a-line-has-its-own-branch)).
 
@@ -147,7 +147,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    A package that reads text from outside (code, a message of git, a page, an answer of the AI) gives each of its readers to `odd_tests.blood`, which damages
    texts at random: a fault cannot be caught in Blood, so one odd file would end the whole program (#794). A new reader is one more line there.
    `app/odd_tests.blood` draws the whole window with such texts and works it with random keys and clicks (#809): a new place is one more line in `random_place`.
-   `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/git/history_tests.blood`,
+   `Odd.history` makes a real git repository with odd names (#815): a new question to git is one more line in `pkg/vcs/history_tests.blood`,
    which asks it on Windows and inside a Linux (#827).
    `app/power_tests.blood` lets the power go at every write of a click and starts the program again (#846): a new deed that changes two files is one more
    line in `do_deed`. `app/refused_tests.blood` lets the disk refuse those writes and work again (#850), and `app/unread_tests.blood` the reads of the start and of a look (#904).

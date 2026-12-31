@@ -1,0 +1,178 @@
+/// Which commit is checked out where, and what git wrote down when a branch moved: the one place that knows how git keeps them. Until git 2 they are files; from
+/// git 3 on they are tables in every new repository, which nothing but git can read, and `HEAD` on the disk says `ref: refs/heads/.invalid` (git-config(1),
+/// `extensions.refStorage`; git's own BreakingChanges). So git is asked. Its files count only where they say the same without a start of git, which takes
+/// 60 ms: the look at all projects reads `HEAD`, and a time says whether asking is worth it at all. The decision: #745. Tests: refs_tests.blood, and GitHub
+/// runs all tests of this package with both kinds.
+namespace vcs
+
+/// How the repository itself is called when git is asked about it from one of its worktrees (gitrevisions(7), git-worktree(1), "Refs").
+priv const ITSELF: str = "main-worktree/HEAD"
+
+/// What is checked out in the folder whose own files of git lie in `dir`. None: that is no repository. `Unknown`: only git knows it.
+priv fn on_in(dir: str) -> Option<repo.On> needs { std.sys.Fs } {
+    let head = small("${dir}/HEAD")
+    if head == "" { return .None }
+    let name = "ref: refs/heads/"
+    .Some(if repo.is_sha(head) { .Commit(head.clone()) } else if head.starts_with(name) && !head.ends_with("/.invalid") { .Branch(head[name.len..head.len].clone()) } else { .Unknown })
+}
+
+/// The same for these folders of one repository, by their files of git, and git is asked about those that only it knows: about all at once.
+priv fn heads(env: repo.Env, path: str, dirs: Vec<str>) -> Vec<repo.On> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let all = [on_in(d) ?? .Unknown for d in dirs]
+    let open = [ix for ix in 0..all.len() if all[ix] is .Unknown]
+    if open.len() == 0 { return all }
+    let names = [head_name(dirs[ix]) for ix in open]
+    let args: Vec<str> = ["rev-parse"]
+    for n in names { args.push(n.clone()) }
+    args.push("--symbolic-full-name")
+    for n in names { args.push(n.clone()) }
+    let said = try { [l.clone() for l in run(env, path, args, 0)?.0.lines()] } catch { repo.Error { .. } => [] }
+    if said.len() == 2 * open.len() {
+        for n in 0..open.len() { all[open[n]] = on_of(said[open.len() + n], said[n]) }
+        return all
+    }
+    // One before its first commit, or a damaged one, and git says nothing about the others either.
+    let asks: Vec<Question> = []
+    for n in names { asks.push(Question { args: ["symbolic-ref", "-q", n.clone()] }); asks.push(Question { args: ["rev-parse", "-q", "--verify", n.clone()] }) }
+    let told = ask_all(env, path, asks)
+    for n in 0..open.len() { all[open[n]] = on_of(told[2 * n].said.trim(), told[2 * n + 1].said.trim()) }
+    all
+}
+
+priv fn on_of(full: str, sha: str) -> repo.On { if full.starts_with("refs/heads/") { .Branch(full[11..full.len].clone()) } else if repo.is_sha(sha) { .Commit(sha.clone()) } else { .Unknown } }
+
+/// `Find` gives the projects without a start of git for each; here follows what only git knows of them.
+priv fn read_heads(env: repo.Env, mut found: Vec<repo.Found>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let stores: Vec<str> = []
+    for f in found { for p in f.projects { if p.on is .Unknown && !stores.contains(p.store) { stores.push(p.store.clone()) } } }
+    for store in stores {
+        let own: Vec<(u64, u64)> = []
+        for f in 0..found.len() { for ix in 0..found[f].projects.len() { let p = found[f].projects[ix]; if p.store == store && p.on is .Unknown { own.push((f, ix)) } } }
+        let dirs = [found[o.0].projects[o.1].dir.clone() for o in own]
+        let its = env.step()
+        let on = heads(its, found[own[0].0].projects[own[0].1].path.clone(), dirs)
+        env.take(its)
+        for n in 0..own.len() { found[own[n].0].projects[own[n].1].on = on[n].clone() }
+    }
+}
+
+priv fn head_name(dir: str) -> str { let id = tree_id(dir); if id == "" { ITSELF.clone() } else { "worktrees/${id}/HEAD" } }
+
+/// The name that git has for a worktree, and none for the repository itself: its own files lie in `worktrees/<name>` (gitrepository-layout(5)).
+priv fn tree_id(dir: str) -> str {
+    let name = std.path.file_name(dir) ?? ""
+    if name != ".git" && (std.path.file_name(std.path.parent(dir) ?? "") ?? "") == "worktrees" { name.clone() } else { "" }
+}
+
+/// Where a repository keeps a folder for each of its worktrees.
+priv fn home_of_trees(store: str) -> str { "${store}/worktrees" }
+
+/// The names of all worktrees of a repository.
+priv fn trees_of(store: str) -> Vec<str> needs { std.sys.Fs } { try { [e.name.clone() for e in std.sys.Fs.list(home_of_trees(store))? if e.kind is .Dir] } catch { std.sys.IoError { .. } => [] } }
+
+/// Where a repository and each of its worktrees keep their own files of git.
+priv fn dirs_of(store: str) -> Vec<str> needs { std.sys.Fs } {
+    let all: Vec<str> = [store.clone()]
+    for name in trees_of(store) { all.push("${home_of_trees(store)}/${name}") }
+    all
+}
+
+/// Each folder where the project is checked out, and its own files of git. The folder of a worktree stands in `gitdir` (gitrepository-layout(5)).
+priv fn checkouts(p: repo.Project) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let all: Vec<(str, str)> = [(p.path.clone(), p.dir.clone())]
+    if p.store.ends_with("/.git") { all.push((p.store[0..p.store.len - 5].clone(), p.store.clone())) }
+    for dir in dirs_of(p.store) {
+        let link = if dir == p.store { "" } else { small("${dir}/gitdir") }
+        if link.ends_with("/.git") { let whole = beside_path(dir, link); all.push((whole[0..whole.len - 5].clone(), dir.clone())) }
+    }
+    all
+}
+
+/// One line that git wrote down: `of` moved to `sha` at the second `at`. `said`: "commit: Round the last cent".
+priv struct Move { of: str, sha: str, at: i64, who: str = "", said: str = "" }
+
+/// What git wrote down of these, the newest first; `--all` is every branch, here and as last fetched, and the `HEAD` of every worktree. Nothing for one without
+/// a log. A commit that git has thrown away since is left out (git-log(1), "--walk-reflogs").
+priv fn moves(env: repo.Env, p: repo.Project, of: [str]) -> Vec<Move> needs { std.sys.Clock, std.sys.Process } {
+    moves_of(p, try { run(env, p.path, asks_moves(of).args, 0)?.0 } catch { repo.Error { .. } => return [] })
+}
+
+/// The same as a question for `ask_all`, whose answer `moves_of` reads.
+priv fn asks_moves(of: [str]) -> Question {
+    let args: Vec<str> = ["log", "--walk-reflogs", "--date=raw", "--format=%gD%x00%H%x00%gn%x00%gs"]
+    for x in of { args.push(x.clone()) }
+    Question { args }
+}
+
+priv fn moves_of(p: repo.Project, text: str) -> Vec<Move> {
+    let all: Vec<Move> = []
+    for row in text.lines() {
+        // "refs/heads/main@{1700000000 +0800}"
+        let parts = row.split("\0")
+        if parts.len() != 4 { continue }
+        let cut = parts[0].rfind("@{") ?? continue
+        let (name, time) = (parts[0][0..cut].clone(), parts[0][cut..parts[0].len].clone())
+        // The one that is asked is "HEAD" for itself.
+        all.push(Move { of: if name == "HEAD" { head_name(p.dir) } else { name }, sha: parts[1].clone(), at: repo.to_number(repo.between(time, "@{", " ")).to_i64(), who: parts[2].clone(), said: parts[3].clone() })
+    }
+    all
+}
+
+/// Whether another commit was checked out in this folder at `began` or later. Fetching does not count: a file of the log holds nothing else, and of a table only git
+/// can say what it was that moved.
+priv fn checked_out_since(env: repo.Env, p: repo.Project, began: i64) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if time_of("${p.dir}/logs/HEAD") / 1_000_000_000 >= began { return true }
+    if head_moved_at(p.dir) / 1_000_000_000 < began { return false }
+    let last = moves(env, p, ["-1", "HEAD"])
+    last.len() > 0 && last[0].at >= began
+}
+
+/// When `git init` or `git worktree add` made it, in seconds, while nothing is written down for it.
+priv fn made_at(dir: str) -> i64 needs { std.sys.Fs } { time_of("${dir}/HEAD") / 1_000_000_000 }
+
+/// When this file or table was written last that holds the log of `HEAD`; in a table other things are too.
+priv fn head_moved_at(dir: str) -> i64 needs { std.sys.Fs } { std.num.max(time_of("${dir}/logs/HEAD"), time_of("${dir}/reftable/tables.list")) }
+
+/// The files and folders of git that tell by their times whether something moved: where the branches stand, what a fetch wrote down and the settings, and then what this worktree has for itself.
+/// Every repository has the first one. Objects are left out, for whatever names a new one moves too (heard.blood).
+priv fn signs_of(store: str, dir: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for name in ["HEAD", "config", "packed-refs", "shallow", "FETCH_HEAD", "info", "refs", "reftable"] { all.push("${store}/${name}") }
+    for name in ["HEAD", "index", "FETCH_HEAD", "config.worktree", "reftable"] { all.push("${dir}/${name}") }
+    all
+}
+
+/// When a branch, here or as last fetched, was made, moved or taken away: git puts a new file in its place, or writes all of them into one, and
+/// both change the time of a folder or of that file.
+priv fn moved_at(store: str) -> str needs { std.sys.Fs } { let (folders, newest) = branches_at(store); "${folders} ${newest}" }
+
+priv fn branches_at(store: str) -> (u64, i64) needs { std.sys.Fs } {
+    let newest = time_of("${store}/packed-refs")
+    let folders: Vec<str> = ["${store}/refs/heads", "${store}/refs/remotes", "${store}/reftable"]
+    let next = 0u64
+    while next < folders.len() {
+        let folder = folders[next].clone()
+        next += 1
+        let names = try { std.sys.Fs.list(folder)? } catch { std.sys.IoError { .. } => continue }
+        newest = std.num.max(newest, time_of(folder))
+        for e in names { if e.kind is .Dir { folders.push("${folder}/${e.name}") } }
+    }
+    (folders.len(), newest)
+}
+
+/// In nanoseconds; 0 for what is not there.
+priv fn time_of(path: str) -> i64 needs { std.sys.Fs } { if facts_of(path) is .Some(x) { x.modified.ns } else { 0 } }
+
+/// When anybody made a commit here the last time, or later: that also makes and takes away a file beside `HEAD` (`index.lock`), where no branch moves.
+priv fn worked_at(store: str) -> i64 needs { std.sys.Fs } {
+    let (_, newest) = branches_at(store)
+    for dir in dirs_of(store) { newest = std.num.max(newest, std.num.max(time_of(dir), time_of("${dir}/reftable"))) }
+    newest
+}
+
+/// Which commit is checked out where, and the newest stash: what `moved_at` does not tell.
+priv fn standing_now(p: repo.Project) -> str needs { std.sys.Fs } {
+    let all: Vec<str> = [small("${p.store}/refs/stash")]
+    for (_, dir) in checkouts(p) { all.push("${small("${dir}/HEAD")} ${time_of("${dir}/reftable")}") }
+    std.text.join(all, " ")
+}
