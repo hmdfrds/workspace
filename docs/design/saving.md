@@ -16,8 +16,8 @@ flowchart LR
   K -- "receipt 7" --> W
 ```
 
-- **The window never writes.** What somebody does stands on the screen at once. It goes away as a wish with a number, together with everything that is needed to do it (`pkg/wiki/given.blood`).
-- **One keeper does the wishes, one after the other** (`pkg/wiki/keeper.blood`). It lives with the worker for files, and the window has none: a function that writes says `needs { std.sys.Fs }`, and `State.on` does not.
+- **The window writes nothing of the wiki.** What somebody does stands on the screen at once. It goes away as a wish with a number, together with everything that is needed to do it (`pkg/wiki/given.blood`).
+- **One keeper does the wishes, one after the other** (`pkg/wiki/keeper.blood`). It lives with the worker for files (`work_behind` in `app/behind.blood`), and the window has none: a function that writes says `needs { std.sys.Fs }`, and `State.on` does not.
 - **A receipt says what became of it.** Is the page still as it was sent, then it is saved. Was more typed, then the rest goes next.
 
 ```mermaid
@@ -40,6 +40,8 @@ Four rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`.
 
 **What waits:** the history of a page, an old version that goes back, moving passwords out of the notes. A tag that gets another name needs no wait: it stands in the same line.
 
+**An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it.
+
 **The end.** The window closes at once. The program stays until the line is empty, at most 75 seconds (`app/crew.blood`), then does what still waited for the words, and only then writes what was seen and the history.
 
 **When the disk refuses to delete a page**, the page is there again, with the words that were typed on it, and on the screen if nobody went elsewhere.
@@ -49,7 +51,7 @@ Four rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`.
 | Idea | Why not |
 |---|---|
 | A layer below everything that says "written" and writes later | A refused save would count as saved, and the history would be told of words that are nowhere |
-| Wait a little, then say "not yet" | With a disk that is always slow nothing is ever finished |
+| Wait 50 ms, then say "not yet" and try again | Built and tried by the council: with a disk that stays slow nothing is saved at all, 5 of 487 letters in 482 turns, and each try leaves a file behind |
 | Every save on a thread of its own | Two saves of one page can cross: the words were there twice |
 | The disk side of an area travels with each job and comes back | Works, but then everything has to ask whether it is at home. The line gives the same order for nothing |
 | One wait for everything, until all is saved | Going to another day would wait, and what is typed meanwhile lands on the old one |
