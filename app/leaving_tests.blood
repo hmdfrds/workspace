@@ -1,0 +1,156 @@
+/// The window stays until the disk has every word (leaving.blood, #938).
+namespace workspace
+
+/// What the window gave away at the end and what a worker does with it, one after the other: the line for files of the program.
+priv struct Worker { jobs: Vec<Job> = [], keeper: wiki.Keeper = wiki.Keeper {} }
+
+/// Does the first job. What came of it is told as in the program.
+priv fn Worker.next(mut l: Worker, told: std.sync.Channel<Msg>) needs { std.sys.Fs } {
+    let .Some(job) = (try { .Some(l.jobs.remove(0)?) } catch { std.NotFound { .. } => .None }) else { return }
+    let _ = match move job {
+        .Wiki(j) => told.try_send(.Wiki(wiki.do_job(move j, mut l.keeper)))
+        .EditBoard(j) => told.try_send(.BoardDone(j.done()))
+        .Rename { folder, what, old, new } => { let acts: Vec<files.Act> = []; let said = rename_all(folder, what, old, new, mut acts); told.try_send(.Renamed { what, old, new, said, acts }) }
+        _ => told.try_send(.Left)
+    }
+}
+
+priv fn may_go(mut d: desk.Desk<State, Msg>, mut l: Worker, told: std.sync.Channel<Msg>, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let given: Vec<Job> = []
+    let gone = d.s.may_go(told, now) { move j => given.push(move j) }
+    for j in move given { l.jobs.push(move j) }
+    d.scene.invalidate()
+    d.show()
+    gone
+}
+
+/// The council's first test for this (round 1, section 14): everything that somebody can do while the first save hangs, and then the cross.
+test "typed, another page, another program, a new name for a tag, an old version and a message, all while the first save hangs, and then the cross: the window stays, and nothing is lost (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for refused_first in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            let told = std.sync.Channel.new<Msg>(0)
+            defer std.sync.Channel.release(move told)
+            let d = on_disk(folder, [("Wiki/a.md", "# Boxes\n\nThe #old tape\n\nLast line\n"), ("Wiki/b.md", "# Tape\n"), ("Wiki/c.md", "# Shelf\n")])?
+            let l = Worker {}
+            d.s.chat.talk.chat = "ses_1"
+            d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+            d.send(.Go(.Wiki))
+            let _ = kept_by(mut d, mut l.keeper, true)
+            let _ = d.s.work(0)
+            d.send(.Wiki(.Open { path: "a.md" }))
+            d.send(.Wiki(.Write))
+            d.type("Brown ")
+            // The first save hangs from here on.
+            d.s.keep_all()
+            // Another program changes another line.
+            std.sys.Fs.write("${folder}/Wiki/a.md", std.bytes.of_str("# Boxes\n\nThe #old tape\n\nLast line, theirs\n"))?
+            d.type("and white ")
+            d.send(.Wiki(.Open { path: "b.md" }))
+            d.send(.Wiki(.Write))
+            d.type("Wide ")
+            d.s.wants.push(.Rename { old: "#old", new: "#new" })
+            d.s.wants.push(.PutBack { path: "Wiki/c.md", text: "# Old shelf\n", restore: .Page })
+            let _ = d.s.work(0)
+            d.s.wants.push(.Say { draft: chat.Draft { words: "Read the wiki" }, source: d.s.chat.talk.origin() })
+            let _ = d.s.work(0)
+            d.type("grey ||hunter2|| ")
+            // The cross.
+            d.s.leave(0)
+            let steps = 0u64
+            while !may_go(mut d, mut l, told, 0) {
+                // It says nothing yet, and takes no key.
+                d.type("lost?")
+                assert !d.words().contains("Saving") && !d.s.wiki.page.page.text.contains("lost?")
+                std.test.assert_msg(l.jobs.len() > 0, "nothing is on its way, and the window stays")
+                assert outgoing(d).len() == 0
+                if refused_first && steps == 0 { provide { refused.Disk("/a.md", .Not) } { l.next(told) } } else { l.next(told) }
+                steps += 1
+                for (path, text) in each_file(folder)? { std.test.assert_msg(!text.contains("hunter"), path) }
+            }
+            // It waited for all words, and what is left is done without it.
+            assert steps >= 4 && !d.s.wiki.pages.any(|p| p.unsaved) && d.s.held.len() == 0
+            while l.jobs.len() > 0 { l.next(told) }
+            d.s.hear_last(told)
+            let how = "refused at first: ${refused_first}"
+            std.test.assert_eq_str(how, std.sys.Fs.read_text("${folder}/Wiki/a.md")?, "# Brown and white Boxes\n\nThe #new tape\n\nLast line, theirs\n")
+            let b = std.sys.Fs.read_text("${folder}/Wiki/b.md")?
+            std.test.assert_msg(b.starts_with("# Wide grey {{") && b.ends_with("Tape\n"), "${how}: ${b}")
+            std.test.assert_eq_str(how, std.sys.Fs.read_text("${folder}/Wiki/c.md")?, "# Old shelf\n")
+            std.test.assert_eq_str(how, d.s.chat.draft.page.text, "Read the wiki")
+            assert !std.sys.Fs.exists("${folder}/unsaved-Wiki.json")?
+            // What was on the screen is no news at the next start.
+            assert std.sys.Fs.read_text("${folder}/seen.json")?.contains("Brown and white")
+        }
+    }
+}
+
+/// Words on the open page, and the window was told to close at 0.
+priv fn left_open(folder: str) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let d = on_disk(folder, [("Wiki/a.md", "# Boxes\n")])?
+    d.send(.Go(.Wiki))
+    let _ = kept_by(mut d, mut wiki.Keeper {}, true)
+    let _ = d.s.work(0)
+    d.send(.Wiki(.Open { path: "a.md" }))
+    d.send(.Wiki(.Write))
+    d.type("Brown ")
+    d.s.leave(0)
+    d
+}
+
+test "a window that waits for the disk says so after 1.2 seconds, in every theme, and only a click on its button closes it at once (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let (d, l) = (left_open(dir.path())?, Worker {})
+        assert !may_go(mut d, mut l, told, 1_199_000_000) && !d.words().contains("Saving")
+        assert !may_go(mut d, mut l, told, 1_200_000_000) && d.words().contains("Saving 1 page") && d.words().contains("Close anyway")
+        for c in theme_choices() {
+            let _ = d.s.settings.on(.Theme { name: c.name.clone() }, mut ui.Cmds.new<settings.Msg>())
+            d.scene.invalidate()
+            d.show()
+            std.test.assert_eq_str(c.name, std.text.join(d.weak(), ", "), "")
+        }
+        for key in [ui.KeyIn.Enter, .Escape, .Space] { d.key(key) }
+        assert !may_go(mut d, mut l, told, 9_000_000_000)
+        // Beside it is no way out either.
+        d.give(.Down { x: 20.0, y: 20.0 })
+        d.give(.Up { x: 20.0, y: 20.0 })
+        assert !may_go(mut d, mut l, told, 9_000_000_000) && l.jobs.len() == 1
+        click_on(mut d, "Close anyway")
+        assert may_go(mut d, mut l, told, 9_000_000_000)
+        // The words were given away before, and the worker still has them.
+        while l.jobs.len() > 0 { l.next(told) }
+        std.test.assert_eq_str("the page", std.sys.Fs.read_text("${dir.path()}/Wiki/a.md")?, "# Brown Boxes\n")
+    }
+}
+
+test "words that the disk refuses hold the window only while they are nowhere, and it goes as soon as the disk takes them (#938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for listed in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let told = std.sync.Channel.new<Msg>(0)
+            defer std.sync.Channel.release(move told)
+            let (d, l) = (left_open(dir.path())?, Worker {})
+            assert !may_go(mut d, mut l, told, 0)
+            provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk(if listed { "nothing" } else { "/unsaved-Wiki.json" }, .Not) } { l.next(told) } }
+            // The next start saves what stands in the list.
+            assert may_go(mut d, mut l, told, 1_000) == listed && d.s.wiki.pages[0].unsaved
+            if listed { assert std.sys.Fs.read_text("${dir.path()}/unsaved-Wiki.json")?.contains("Brown"); continue }
+            std.test.assert_msg(d.words().contains("Your last words are not saved.") && d.words().contains("a.md"), d.words())
+            // It is tried at once and then every two seconds, not with every look.
+            assert l.jobs.len() > 0
+            provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk("/unsaved-Wiki.json", .Not) } { while l.jobs.len() > 0 { l.next(told) } } }
+            assert !may_go(mut d, mut l, told, 1_000_000_000) && l.jobs.len() == 0
+            assert !may_go(mut d, mut l, told, 2_100_000_000) && l.jobs.len() > 0
+            while l.jobs.len() > 0 { l.next(told) }
+            assert may_go(mut d, mut l, told, 2_200_000_000)
+            std.test.assert_eq_str("the page", std.sys.Fs.read_text("${dir.path()}/Wiki/a.md")?, "# Brown Boxes\n")
+        }
+    }
+}
