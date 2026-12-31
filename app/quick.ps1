@@ -58,12 +58,6 @@ function New-Folder([int]$Lines, [int]$Tasks) {
     $folder
 }
 
-function Send-Message([IntPtr]$Window, [int]$Code, [int]$W, [int]$L) {
-    if (-not [Workspace.Screen]::PostMessageW($Window, $Code, [IntPtr]$W, [IntPtr]$L)) { throw "The window did not take the message $Code" }
-}
-
-function Send-Letter([IntPtr]$Window, [char]$Letter) { Send-Message $Window 0x102 $Letter 1 }   # WM_CHAR
-
 # Starts the program, writes a letter as soon as its window is there, and waits until that is in the file. With `Typing` also how much
 # the thread of the window works for a letter: it alone lays the page out, and other threads draw where there is no graphics chip. The middle one of all letters counts,
 # for now and then something else comes in between. Each letter has the time to be drawn. When they come quicker than that, a slow program leaves pictures out and looks as cheap as a quick one (tried on 29 December 2026, #720).
@@ -75,16 +69,9 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process $Program -PassThru
     try {
-        while (($window = [Workspace.Screen]::Find($process.Id)) -eq [IntPtr]::Zero) {
-            if ($watch.Elapsed.TotalSeconds -gt 60 -or $process.HasExited) { throw 'The program shows no window' }
-            Start-Sleep -Milliseconds 5
-        }
+        $window = Wait-Window $process
         $shown = $watch.Elapsed.TotalSeconds
-        $at = 250 -shl 16 -bor 400   # into the words of the day
-        Send-Message $window 7 0 0          # WM_SETFOCUS
-        Send-Message $window 0x200 0 $at    # WM_MOUSEMOVE
-        Send-Message $window 0x201 1 $at    # WM_LBUTTONDOWN
-        Send-Message $window 0x202 0 $at    # WM_LBUTTONUP
+        Enter-Page $window
         Send-Letter $window 'q'
         while ((Get-Item $file).Length -eq $before) {
             if ($watch.Elapsed.TotalSeconds -gt 60) { throw 'The letter never came into the file' }
