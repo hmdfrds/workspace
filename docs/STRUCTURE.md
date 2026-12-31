@@ -138,8 +138,8 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    It does not refuse a `needs` in a package with `caps: []`; there the review has to look.
 4. **No prefixes.** The package gives the name: `wiki.State`, `wiki.Page`, not `WikiState`, `wiki_page`. What works on a
    type is a method of it.
-5. **Small outside.** `priv` for everything that no other file needs. Without it a name is public in Blood 0.0.21
-   (`docs/blood-style.md`, "Visibility").
+5. **Small outside.** `priv` for everything that no other file needs. Without it a name is public in Blood
+   (`docs/style.md` of Blood 0.0.28, "Visibility").
 6. **Files by concept**, about 100 to 500 lines. The file named like the package holds `State`, `Msg` and `on` and is the
    one to read first. No `utils`, no `common`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.
@@ -154,5 +154,16 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
 
-Where this comes from: Blood's own guide (`docs/guide/packages.md`, `docs/guide/style.md`, `docs/blood-style.md`, tag
-v0.0.21). Decided in issue #68.
+Where this comes from: Blood's own guide (`docs/guide/packages.md`, `docs/guide/style.md`, `docs/style.md`, tag
+v0.0.28). Decided in issue #68.
+
+## A new Blood
+
+Whoever takes in a new version looks at two things (Firda, 2026-12-31):
+
+- **What broke**: the pull request with the new version.
+- **What our own code can do better with it**: one issue with a table, as #972. Each row names the new thing, our place (`file:line`), and whether it is
+  worth it and why; what is not worth it stands there too. What is worth it becomes a small pull request, and nothing changes only because it is new.
+
+To look at: the release pages, what we build by hand and Blood has by now (`blood pkg search`), our comments that name a limit of an older version
+(`git grep "Blood 0.0"`), `blood lint` and `blood lint --dead`.
