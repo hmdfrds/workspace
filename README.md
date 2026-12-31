@@ -46,7 +46,8 @@ and [opencode](https://opencode.ai) for the chat.
 
 Everything is a plain file in the folder `Workspace` of your home folder (or the one named in `WORKSPACE_FOLDER`), so any
 other program may read and change it. The program reads it again every 20 seconds; when both changed the same file, it
-keeps both versions. Nothing is ever erased: what is deleted lies in a folder `Deleted`, and
+keeps both versions. One folder belongs to one computer: `History` in it is a git store, and two computers that share it through
+OneDrive, Dropbox or the like can [damage it](https://git-scm.com/docs/gitfaq). For a copy somewhere else there is "Backup" in Settings. Nothing is ever erased: what is deleted lies in a folder `Deleted`, and
 "Old versions" below the wiki shows every change of every page, day, task and board and brings the old words
 back, also of what the AI took away.
 
