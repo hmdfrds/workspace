@@ -33,124 +33,102 @@ priv fn groups(lines: Vec<markdown.BoxLine>) -> Vec<SetOfBoxes> {
 }
 
 /// A replacement task or one reopened after a crash can have exactly the old words.
-priv fn State.page_mark(s: State, file: str, text: str) -> Option<str> needs { std.sys.Fs } {
-    let stat = try { std.sys.Fs.stat("${s.folder}/Tasks/${file}")? } catch { std.sys.IoError { .. } => return .None }
+priv fn Keeper.page_mark(k: Keeper, file: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    let stat = try { std.sys.Fs.stat("${k.folder}/Tasks/${file}")? } catch { std.sys.IoError { .. } => return .None }
     if !(stat.kind is .File) { return .None }
     let id = stat.file_id() ?? return .None
     .Some(proof("${id.dev}/${id.high}/${id.low}/${stat.modified.ns}/${proof(text)}"))
 }
 
-/// Only a save from the person calls this. Adding or removing a copy never counts as a tick.
-/// The first observation stands even if the day needs many attempts to save.
-pub fn State.before_day(mut s: State, day: str, was: Vec<markdown.BoxLine>, next: Vec<markdown.BoxLine>) needs { std.sys.Fs } {
-    if was.len() == 0 || next.len() == 0 { return }
+/// The same boxes as the window saw them turn. `file`: the task that belongs to them.
+pub struct Ticked { file: str, wish: str, count: u64, done: bool }
+
+/// Which boxes of this day are ticked now and were not, or the other way round, by what they are known by. Adding or removing a copy never counts as a tick.
+fn turned_in(was: Vec<markdown.BoxLine>, next: Vec<markdown.BoxLine>) -> Vec<(str, u64, bool)> {
     let old = std.Map.new<str, (u64, bool)>()
     for group in groups(was) { old.insert(group.words.clone(), (group.count, group.done)) }
-    let changed: Vec<SetOfBoxes> = []
-    for g in groups(next) {
-        let before = old.lookup(g.words) ?? continue
-        if before.0 == g.count && before.1 != g.done { changed.push(g.clone()) }
-    }
-    if changed.len() == 0 { return }
-    if !s.links.listed || s.unread.any() {
-        s.said.note = "Tasks could not be checked yet. Check the box on ${day} against its task."
-        return
-    }
-    if s.tasks.len() == 0 { return }
-    try { s.read_links()? } catch { NoList { why } => { s.said.trouble = why; return } }
-    let queue = s.links.waiting.clone()
-    for group in changed {
-        let file = s.homes.single(day, group.words) ?? continue
-        let ix = s.task_at(file) ?? continue
-        let task = s.tasks[ix]
-        let wish = proof(group.words)
-        if queue.ticks.find_index(|x| x.file == file) is .Some(at) {
-            let prior = queue.ticks[at]
-            if prior.day != day || prior.wish != wish {
-                s.said.note = "Another box for Tasks/${file} is still waiting. Check the task."
-            }
-            continue
-        }
-        if (task.done != "") == group.done { continue }
-        let mark = s.page_mark(file, task.known)
-        if task.unsaved || s.halfway(file) || s.busy_boxes(file) || mark is .None {
-            s.said.note = "Check Tasks/${file}. Its box changed while the task was busy."
-            continue
-        }
+    [(g.words.clone(), g.count, g.done) for g in groups(next) if old.lookup(g.words) is .Some((count, done)) && count == g.count && done != g.done]
+}
+
+/// Written down before the day is saved. The first observation stands even if the day needs many attempts to save.
+fn Keeper.before_day(mut k: Keeper, day: str, all: Vec<Ticked>) needs { std.sys.Fs } {
+    try { k.read_links()? } catch { NoList { why } => { k.trouble = why; return } }
+    let queue = k.links.waiting.clone()
+    for t in all {
+        let ix = k.task_at(t.file) ?? continue
+        let task = k.tasks[ix]
+        if (task.done != "") == t.done { continue }
+        let mark = k.page_mark(t.file, task.known)
+        if task.unsaved || queue.has(t.file) || mark is .None { k.note = check_task(t.file); continue }
         let stamp = mark ?? continue
-        queue.ticks.push(FromBox { day: day.clone(), wish, count: group.count, done: group.done, file, mark: stamp })
+        queue.ticks.push(FromBox { day: day.clone(), wish: t.wish.clone(), count: t.count, done: t.done, file: t.file.clone(), mark: stamp })
     }
-    if queue != s.links.waiting { try { s.store_links(queue)? } catch { NoList { why } => s.said.trouble = why } }
+    if queue != k.links.waiting { try { k.store_links(queue)? } catch { NoList { why } => k.trouble = why } }
 }
 
-/// Another page can take the same box while the day is being saved.
-/// The same counter as for a task write retires any earlier listing still on the way.
-/// Only the reply to a fresh listing can release a group. On close it waits for startup.
-pub fn State.days_to_check(mut s: State, saved: bool) -> Vec<str> {
-    let all: Vec<str> = []
-    if s.links.waiting.ticks.len() == 0 { return all }
-    if saved || s.links.owners == Owners.Needed {
-        s.links.owners = .Idle
-        s.writes += 1
-        s.refresh()
-    } else if s.checked_ticks() {
-        for c in s.links.waiting.ticks { if !all.contains(c.day) { all.push(c.day.clone()) } }
-    }
-    all
+fn check_task(file: str) -> str { "Check Tasks/${file}. Its box changed while the task was busy." }
+
+/// The tick that waits for this task, when the file is still the one on which it was made.
+fn Keeper.tick_on(k: Keeper, file: str) -> Option<u64> needs { std.sys.Fs } {
+    let at = k.links.waiting.ticks.find_index(|x| x.file == file) ?? return .None
+    let ix = k.task_at(file) ?? return .None
+    if k.page_mark(file, k.tasks[ix].known) == .Some(k.links.waiting.ticks[at].mark.clone()) { .Some(at) } else { .None }
 }
 
-pub fn State.checked_ticks(s: State) -> bool { s.links.owners == Owners.Ready && !s.unread.any() }
-
-pub fn State.waiting_tick(s: State) -> Option<str> {
-    if s.links.waiting.ticks.len() == 0 { .None } else { .Some(s.links.waiting.ticks[0].day.clone()) }
+/// What a person types in the task while its day is on the way does not make another task of it.
+fn Keeper.still_same(mut k: Keeper, at: u64, file: str, text: str) needs { std.sys.Fs } {
+    let mark = k.page_mark(file, text) ?? return
+    let queue = k.links.waiting.clone()
+    queue.ticks[at].mark = mark
+    let _ = k.save_progress(queue)
 }
 
 enum Follow { Finished, Wait, Different }
 
 /// A repeat or a cancelled click may already agree. A new write needs the same owner and saved version.
-priv fn State.follow_tick(mut s: State, click: FromBox, group: SetOfBoxes) -> Follow needs { std.sys.Fs } {
-    // The worker already checked names. Only read this file again on the window thread.
-    let path = "${s.folder}/Tasks/${click.file}"
+priv fn Keeper.follow_tick(mut k: Keeper, homes: Homes, click: FromBox, group: SetOfBoxes) -> Follow needs { std.sys.Fs } {
+    let path = "${k.folder}/Tasks/${click.file}"
     let now = try {
         if !std.sys.Fs.exists(path)? { return .Different }
         files.held(path)? ?? return .Different
     } catch { std.sys.IoError { .. } => return .Wait }
-    let file = s.homes.single(click.day, group.words) ?? return .Different
+    let file = homes.single(click.day, group.words) ?? return .Different
     if file != click.file || group.count != click.count { return .Different }
-    let ix = s.task_at(file) ?? return .Different
-    if s.tasks[ix].unsaved || s.halfway(file) || s.writing_reason(file) { return .Wait }
-    if files.waits_for(s.folder, "Tasks/${file}") { return .Wait }
+    let ix = k.task_at(file) ?? return .Different
+    if k.tasks[ix].unsaved || files.waits_for(k.folder, "Tasks/${file}") { return .Wait }
     let page = Task.of(file, now)
     if (page.done != "") == group.done { return .Finished }
     if group.done != click.done { return .Different }
-    let current = s.page_mark(file, now) ?? return .Wait
+    let current = k.page_mark(file, now) ?? return .Wait
     if current != click.mark { return .Different }
-    if now != s.tasks[ix].known { return .Wait }
+    if now != k.tasks[ix].known { return .Wait }
     page.done = if click.done { "yes" } else { "" }
-    match s.write_seen(file, now, page.raw(), false) {
+    match k.write_seen(file, now, page.raw(), false) {
         .Done { .. } => .Finished
         .No { .. } | .Unknown { .. } | .Unavailable { .. } => .Wait
     }
 }
 
-pub fn State.saved_day(mut s: State, day: str, boxes: Vec<markdown.BoxLine>) needs { std.sys.Fs } {
-    if !s.checked_ticks() { return }
-    try { s.same_links()? } catch { NoList { why } => { s.links.check_error = why; return } }
+/// `boxes`: what the day holds on the disk. Another page can have taken the same box meanwhile, so every task was looked at right before this.
+fn Keeper.saved_day(mut k: Keeper, day: str, boxes: Vec<markdown.BoxLine>) needs { std.sys.Fs } {
+    if k.unread.any() { return }
+    try { k.same_links()? } catch { NoList { why } => { k.links.check_error = why; return } }
     let all = groups(boxes)
     let by = std.Map.new<str, u64>()
     for ix in 0..all.len() { by.insert(proof(all[ix].words), ix) }
-    let clicks = [c.clone() for c in s.links.waiting.ticks if c.day == day]
+    let homes = homes_of(k.tasks)
+    let clicks = [c.clone() for c in k.links.waiting.ticks if c.day == day]
     for click in clicks {
         let answer = match by.lookup(click.wish) {
-            .Some(ix) => s.follow_tick(click, all[ix])
+            .Some(ix) => k.follow_tick(homes, click, all[ix])
             .None => Follow.Different
         }
         match answer {
             .Wait => continue
-            .Different => s.said.note = "The box or Tasks/${click.file} changed. The task was left alone."
+            .Different => k.note = "The box or Tasks/${click.file} changed. The task was left alone."
             .Finished => {}
         }
-        s.links.waiting.ticks.retain(|c| c.file != click.file)
-        s.links.dirty = true
+        k.links.waiting.ticks.retain(|c| c.file != click.file)
+        k.links.dirty = true
     }
 }
