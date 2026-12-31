@@ -7,7 +7,8 @@
 /// Only the first main line of a project counts, `develop` before `main`; the lines of releases are not compared.
 ///
 /// What nobody could look at is no answer (issue #386): when git is silent the alarm and its commit stay and the next look asks again, and when a project of the
-/// last look is not there, every other one is compared from the same commit as before. Tests: broken_tests.blood.
+/// last look is not there, every other one is compared from the same commit as before. A project that git cannot read costs only itself (issue #966): it is named with the
+/// alarm, and is not asked again before something moves. When git was silent the next look asks again, and then less and less often. Tests: broken_tests.blood, unread_tests.blood.
 namespace calls
 
 /// In seconds [choice]. A longer one finds later merges and costs more: only when an address is gone in this time are all projects read.
@@ -18,31 +19,62 @@ pub fn watch(job: repo.Watch, env: repo.Env, now: i64, local: |i64| -> Option<st
     let since = std.Map.new<str, str>()
     for store in job.since.keys() { since.insert(store.clone(), job.since.lookup(store) ?? "") }
     let today = git.moment(now, local)
-    if are_same(mains, job.mains) { return repo.Watched { since, mains, broken: [b.clone() for b in job.broken], now: today } }
+    remember(mut mains, job.mains)
+    // Then only the lines are looked at again for which git was silent.
+    let same = are_same(mains, job.mains)
+    if same && !mains.any(|m| is_due(m, now)) { return repo.Watched { since, mains, broken: [b.clone() for b in job.broken], now: today } }
     let broken: Vec<repo.Broken> = []
     let all_here = job.mains.all(|x| mains.any(|m| m.project.store == x.project.store))
     let known: Vec<str> = [since.lookup(m.project.store) ?? "" for m in mains]
-    // Each project against itself, side by side (#751). Who still asks for what is gone comes after that, one after the other: it is rare, and reads all of them.
-    let looks = std.tasks.for_n_bounded<Look>(mains.len(), git.PROJECTS_AT_ONCE, |ix| look_at(env, mains[ix], known[ix], now - BACK))
+    // Each project against itself, side by side (#751). Who still asks for what is gone comes after that: it is rare.
+    let looks = std.tasks.for_n_bounded<Look>(mains.len(), git.PROJECTS_AT_ONCE, |ix| if same && !is_due(mains[ix], now) { .Kept } else { look_at(env, mains[ix], known[ix], now - BACK) })
     for ix in 0..mains.len() {
         let m = mains[ix].clone()
         let store = m.project.store.clone()
+        let own = env.apart()
+        let was = [b.clone() for b in job.broken if b.store == store]
         let found: Option<(str, Vec<repo.Broken>)> = match looks[ix] {
+            .Kept => { for b in was { broken.push(b.clone()) }; continue }
             .Alone => { if m.sha != "" { let _ = since.remove(store) }; continue }
-            .Silent => .None
-            .Compared(c) => try { let some = broken_by(m, mains, env, c, local)?; .Some((if some.len() == 0 && c.week != "" && all_here { c.week.clone() } else { c.base.clone() }, some)) } catch { repo.Error { .. } => .None }
+            .Unread { silent } => { if silent { own.miss() }; .None }
+            .Compared(c) => try {
+                let some = broken_by(m, mut mains, was, own, c, local)?
+                if c.gone.len() == 0 { mains[ix].whole = c.base.clone() }
+                .Some((if some.len() == 0 && c.week != "" && all_here && !own.lacks() { c.week.clone() } else { c.base.clone() }, some))
+            } catch { repo.Error { .. } => .None }
         }
+        // A refusal is an answer and holds until something moves. A silence is none.
+        mains[ix].missed = if own.lacks() { m.missed + 1 } else { 0 }
+        mains[ix].again = now + (SOON << std.num.min(m.missed.to_i64(), MOST_WAITS))
         match move found {
             .Some((from, some)) => { since.insert(store, from); for b in some { broken.push(b.clone()) } }
             // Nobody could look, so what was known stays.
-            .None => { mains[ix].missed = true; for b in job.broken { if b.store == store { broken.push(b.clone()) } } }
+            .None => for b in was { broken.push(b.clone()) }
         }
     }
     repo.Watched { since, mains, broken, now: today }
 }
 
-/// One main line against itself. Alone: there is nothing to compare it with. Silent: git did not answer, which says nothing.
-priv enum Look { Alone, Silent, Compared(Compared) }
+/// In seconds [choice]: after the first silence the next look asks again, and each further one doubles the wait, up to 21 minutes, as is usual for what may never answer
+/// (aws.amazon.com/builders-library, "Timeouts, retries, and backoff with jitter"). A clone in which git needs more than its minute for every search is one (#966).
+priv const SOON: i64 = 10
+priv const MOST_WAITS: i64 = 7
+
+priv fn is_due(m: repo.Main, now: i64) -> bool { m.missed > 0 && now >= m.again }
+
+/// What was found about a commit holds as long as the line stands there, whatever else moved.
+priv fn remember(mut mains: Vec<repo.Main>, was: Vec<repo.Main>) {
+    for ix in 0..mains.len() {
+        let old = was[was.find_index(|x| x.project.store == mains[ix].project.store && x.sha == mains[ix].sha) ?? continue]
+        mains[ix].whole = old.whole.clone()
+        mains[ix].without = old.without.clone()
+        mains[ix].missed = old.missed
+        mains[ix].again = old.again
+    }
+}
+
+/// One main line against itself. Kept: the last look holds. Alone: there is nothing to compare it with. Unread: git refused, or was `silent`, which says nothing.
+priv enum Look { Kept, Alone, Unread { silent: bool }, Compared(Compared) }
 
 /// `gone`: what it answered at `base` and does not any more; a `file` in it is a number in `names`. `week`: the commit from before that time, "" without one.
 priv struct Compared { week: str, base: str, gone: Vec<Address> = [], names: Vec<str> = [] }
@@ -56,53 +88,84 @@ priv fn look_at(env: repo.Env, m: repo.Main, known: str, back: i64) -> Look need
     if known != "" { asked.push(git.Question { args: ["merge-base", known.clone(), m.sha.clone()] }) }
     let own = env.apart()
     let told = git.ask_all(own, m.project.path, asked)
-    if told[0].why != "" || own.lacks() { return .Silent }
+    if told[0].why != "" || own.lacks() { return .Unread { silent: own.lacks() } }
     // "" when the line is younger, or when its history was not fetched so far back.
     let week = sha_in(told[1])
     let shared = if known == "" { "" } else { sha_in(told[2]) }
     let c = Compared { base: if shared == "" { week.clone() } else { shared }, week }
     if c.base == "" { return .Alone }
-    if c.base == m.sha { return .Compared(c) }
-    try { let (gone, names) = gone_between(env, m.project.path, c.base, m.sha, touched_between(env, m.project.path, c.base, m.sha)?)?; .Compared(Compared { gone, names, ..c }) } catch { repo.Error { .. } => .Silent }
+    if c.base == m.sha || c.base == m.whole { return .Compared(c) }
+    let found: Option<Compared> = try { let (gone, names) = gone_between(own, m.project.path, c.base, m.sha, touched_between(own, m.project.path, c.base, m.sha)?)?; .Some(Compared { gone, names, ..c }) } catch { repo.Error { .. } => .None }
+    match move found { .Some(all) if !own.lacks() => .Compared(all), _ => .Unread { silent: own.lacks() } }
 }
 
 priv fn sha_in(r: git.Reply) -> str { if r.why == "" { r.said.trim().clone() } else { "" } }
 
+/// Nobody has moved a line or fetched.
 priv fn are_same(a: Vec<repo.Main>, b: Vec<repo.Main>) -> bool {
     if a.len() != b.len() { return false }
-    for ix in 0..a.len() { if b[ix].missed || a[ix].project.store != b[ix].project.store || a[ix].sha != b[ix].sha || a[ix].fetched_at != b[ix].fetched_at || a[ix].fetched != b[ix].fetched { return false } }
+    for ix in 0..a.len() { if a[ix].project.store != b[ix].project.store || a[ix].sha != b[ix].sha || a[ix].fetched_at != b[ix].fetched_at || a[ix].fetched != b[ix].fetched { return false } }
     true
 }
 
 /// A commit on the main line that took an address away, with its time in seconds, and when it came to this computer.
 priv struct Taking { sha: str, at: i64, came: Option<i64> }
 
-/// What of all that the main line `m` took away some main line still asks for, for each commit that did it.
-priv fn broken_by(m: repo.Main, mains: Vec<repo.Main>, env: repo.Env, c: Compared, local: |i64| -> Option<std.time.DateTime>) -> Vec<repo.Broken> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { repo.Error } {
+/// What another project says about some words: none of them stands in it, or what it answers and asks for, or git cannot read it.
+priv enum Other { Without, Named(Source), Unread }
+
+priv fn other_in(env: repo.Env, x: repo.Main, words: Vec<str>) -> Other needs { std.sys.Clock, std.sys.Process } {
+    if x.sha == "" || words.all(|w| x.without.contains(w)) { return .Without }
+    let own = env.step()
+    defer env.take(own)
+    let found: Option<Other> = try { .Some(if is_named_in(own, x.project.path, x.sha, words)? { .Named(source_at(own, x.project, x.sha, [])?) } else { .Without }) } catch { repo.Error { .. } => .None }
+    match move found { .Some(o) if !own.lacks() => o, _ => .Unread }
+}
+
+/// What of all that the main line `m` took away some main line still asks for, for each commit that did it. `was`: what was known of it. It fails when `m` itself cannot be read.
+priv fn broken_by(m: repo.Main, mut mains: Vec<repo.Main>, was: Vec<repo.Broken>, env: repo.Env, c: Compared, local: |i64| -> Option<std.time.DateTime>) -> Vec<repo.Broken> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { repo.Error } {
     let all: Vec<repo.Broken> = []
     if c.gone.len() == 0 { return all }
     let (path, gone) = (m.project.path.clone(), c.gone.clone())
     let words = words_in(gone)
-    let sources: Vec<Source> = []
-    for x in mains { if x.sha != "" { sources.push(source_at(env, x.project, x.sha, if x.project.path == path { [] } else { words })?) } }
+    let own = env.apart()
+    defer env.take(own)
+    let sources: Vec<Source> = [source_at(own, m.project, m.sha, [])?]
+    let others = std.tasks.for_n_bounded<Other>(mains.len(), git.PROJECTS_AT_ONCE, |ix| if mains[ix].project.path == path { .Without } else { other_in(env, mains[ix], words) })
+    let unread: Vec<str> = []
+    for ix in 0..mains.len() {
+        match others[ix] {
+            .Without => if mains[ix].project.path != path { for w in words { if !mains[ix].without.contains(w) { mains[ix].without.push(w.clone()) } } }
+            .Named(s) => sources.push(s.clone())
+            .Unread => unread.push(mains[ix].project.name.clone())
+        }
+    }
+    let callers = still_asked(sources, path, gone)
+    // Who asked for it there when it could be read still does, for all that is known.
+    for b in was { for x in b.callers {
+        if !unread.contains(x.project) { continue }
+        let addresses = [a.clone() for a in x.addresses if gone.any(|g| g.said() == a && !is_answered(sources, g))]
+        if addresses.len() > 0 { callers.push(repo.Caller { project: x.project.clone(), file: x.file.clone(), addresses }) }
+    } }
     let known = std.Map.new<str, Taking>()
-    for asking in still_asked(sources, path, gone) {
+    for asking in callers {
         let asks = mains[mains.find_index(|x| x.project.name == asking.project) ?? continue]
         for address in asking.addresses {
             let a = gone[gone.find_index(|g| g.said() == address) ?? continue]
-            if known.lookup(address) is .None { known.insert(address.clone(), taking_of(env, m, c.base, c.names[a.file], known_word(a))?) }
+            if known.lookup(address) is .None { known.insert(address.clone(), taking_of(own, m, c.base, c.names[a.file], known_word(a))?) }
             let .Some(by) = known.lookup(address) else { continue }
             // Its own calls are as new as the line itself. Another project can be mended on the server since it was fetched. The commit's own time says
             // nothing of that: both can have been pushed long after it was made (issue #192).
             let sure = asks.project.path == path || asks.fetched == repo.Fetch.NoServer || match by.came { .Some(at) => asks.fetched_at > at, .None => false }
             let as_of: Option<repo.Fetch> = if sure { .None } else { .Some(asks.fetched) }
             let ix = all.find_index(|b| b.sha == by.sha && b.as_of == as_of) ?? all.len()
-            if ix == all.len() { all.push(repo.Broken { store: m.project.store.clone(), name: m.project.name.clone(), sha: by.sha.clone(), when: git.moment(by.at, local), callers: [], as_of }) }
+            if ix == all.len() { all.push(repo.Broken { store: m.project.store.clone(), name: m.project.name.clone(), sha: by.sha.clone(), when: git.moment(by.at, local), callers: [], as_of, unread: unread.clone() }) }
             let own = all[ix].callers.find_index(|x| x.project == asking.project && x.file == asking.file) ?? all[ix].callers.len()
             if own == all[ix].callers.len() { all[ix].callers.push(repo.Caller { project: asking.project.clone(), file: asking.file.clone() }) }
             all[ix].callers[own].addresses.push(address.clone())
         }
     }
+    own.sure()?
     // What is sure comes first, for a place that has room for one.
     let some = [b.clone() for b in all if b.as_of is .None]
     for b in all { if b.as_of is .Some(_) { some.push(b.clone()) } }
