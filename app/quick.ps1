@@ -54,7 +54,7 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
         }
         [pscustomobject]@{ Shown = $shown; Written = $written; Letter = $letter }
     } finally {
-        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        Stop-Program $process
         Remove-Item -Recurse -Force $folder
     }
 }
