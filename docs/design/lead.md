@@ -39,39 +39,50 @@ Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](..
 
 ## Show me (#1178, built)
 
-"Show me what a parcel to Ubi costs" names no page. Lead found the table, answered in the chat and left it closed: 16 of 16 times with the smaller model. Now the page opens, with the answer above it.
+"Show me what a parcel to Ubi costs" names no page. Lead found the table, answered in the chat and left it closed: the smaller model opened none of 30 pages that were asked for like this (round 4). Now the page opens, and mostly the answer stands above it.
 
 ```mermaid
 flowchart LR
   W["your words"] --> R["each request to the AI"]
   N["beside your words, for the AI alone:<br>does this ask to see something?"] --> R
-  B["behind what Lead has read:<br>did they ask to see something?"] --> R
+  B["behind what Lead reads for you, until a page is shown:<br>did they ask to see something?"] --> R
   R --> S["show: a page that you named"]
   R --> A["show_answer: the page on which it stands,<br>and the answer above it"]
   R --> L["neither: a link is enough"]
 ```
 
-- **The rule stands where it is needed, and not in the long text.** `lead_tool.blood` puts it beside each of your messages and behind what Lead has read. In the long text it was forgotten: after some reading the wish lies far behind.
+- **The rule stands where it is needed, and not in the long text.** `lead_tool.blood` puts it beside each of your messages and behind what Lead has read for you. In the long text it was forgotten: after some reading the wish lies far behind.
+- **Nothing is asked for twice.** When a page was shown for your message, nothing asks for it again. A helper's report is no message of yours: nothing stands behind it, nor behind what Lead reads because of it. So the page that you read by then stays.
 - **You never see it, and it is not kept.** It is made for each request from what is in the chat. It stands always at the same places, so a request begins as the one before did, and the provider does not read everything anew.
-- **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none (round 7).
+- **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
 - **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
 
-[Ten rounds and a last one](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written before each:
+[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of the words and notes as they are built (round 11):
 
-| The last one: 17 new requests | Claude Haiku | Claude Sonnet |
+| | Claude Haiku | Claude Sonnet |
 |---|---|---|
-| asked about something, and the right page opened | 27 of 30 | 20 of 20 |
-| asked for a page by its name: opened, with nothing above it | 3 of 3 | 2 of 2 |
-| a plain question opened a page | 0 of 18 | 0 of 12 |
-| an untrue sentence | 0 | 0 |
+| asked about something, and the right page opened | 27 of 30 | 10 of 10 |
+| the same in the middle of a chat | 30 of 30 | 10 of 10 |
+| asked about a task or a change, and something opened | 24 of 24 | 12 of 12 |
+| of these, the task or the change itself | **21** | 12 |
+| a page asked for by its name opened | 6 of 6 | 2 of 2 |
+| a plain question opened a page | 0 of 63 | 0 of 23 |
+| a helper's report opened a page | 0 of 15 | 0 of 5 |
+| an untrue sentence above the page | **1** | 0 |
 
-With the smaller model and harder requests 60 of 76 opened (round 10), which is less than the 9 in 10 that was asked for. The answers in the chat became shorter, 54 words in place of 61.5. For a page asked for by its name they became longer, 39.5 in place of 15.
+What falls short:
+
+- **In three of 36 cases about a task or a change the wrong place opened**, all with the smaller model: a page of the wiki about the same thing. One sentence above them was untrue: that there is no change today, and there was one. The issue asks that each place is the right one.
+- With harder requests the smaller model opened 60 of 76 (round 10, with the notes as they were then), and the issue asks for 9 in 10.
+- Not every sentence is an answer. In the last trial of round 10's words 7 of Haiku's 27 only repeat what was asked: "Who may press the button for paying back."
+- The length of the answers in the chat was compared for Haiku alone, with few requests: 54 words in place of 61.5 for "show me" (one of the six became longer, 68 in place of 54), and 39.5 in place of 15 for a page asked for by its name.
 
 What is not proven:
 
 - All of it is one small made-up shop and two models of one maker, in the program `claude`. With opencode only the way of the two notes is tested, not what a model does with them.
-- "Can cheese be sent back?" Twice of three times Haiku said that the wiki has nothing about it. It looked for the word and not for what cheese is.
-- A helper's report is no message of yours, and nothing stands behind it.
+- The chats had at most five messages.
+- For the notes the program reads the chat once more with each request (`session.context`). What that costs in a long chat is not measured.
+- "Can cheese be sent back?" Asked as a plain question, twice of three times Haiku answered in the chat that the wiki has nothing about it, and once of these added "usually yes". The page says no. It looked for the word and not for what cheese is.
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
 
