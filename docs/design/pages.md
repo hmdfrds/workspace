@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057) **and acts** (#1076). A page is code without a face, and everybody calls it through `ws pages`. Data that stays, the face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057), **acts** (#1076) **and data that stays** (#1089). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
 
 ## A page
 
@@ -39,7 +39,7 @@ export default {
 }
 ```
 
-- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page.
+- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page. `ws.read` and `ws.change` are [what it remembers](#what-a-page-remembers).
 - **An ask only looks, and an act changes something.** Both are written the same way. The page says which is which, and whoever wrote it answers for that too.
 - **Nobody is asked for permission** (Firda, 31 December 2026). A page may do whatever you may do. Whoever wrote it tries it and answers for it.
 - **How one is written stands in the answer to `ws pages`**, where somebody looks who wants one. So no AI reads it in every conversation.
@@ -162,11 +162,71 @@ What was done with it last:
 **Who it was** says the caller: `ws.exe` tells `Lead` for Lead's tool, the name in `AI_AGENT` for an AI in a terminal (Claude Code and opencode set it), and else "a terminal". It is for the reader and gives no right to anything, for everybody may do
 everything here.
 
+## What a page remembers
+
+```ts
+asks: { all: { about: 'The notes', run: async (_, ws) => (await ws.read()).notes ?? [] } },
+acts: { add: { about: 'Adds a note', takes: { text: 'text' },
+  run: ({ text }, ws) => ws.change(d => { (d.notes ??= []).push(text); return `${d.notes.length} notes` }) } },
+```
+
+It lies in `Pages/NAME/data.json`, as text that a person can read. **The fingerprint decides**: a change is saved only over what it was made from, else it is done again with the newest. So nothing is lost,
+whoever wrote meanwhile. The turns only spare work, for of two that calculate at once one would do it for nothing:
+
+```mermaid
+sequenceDiagram
+    participant A as Act 1
+    participant B as Act 2
+    participant K as Book (pkg/pages)
+    participant D as data.json
+    A->>K: I want to change it
+    B->>K: me too
+    K->>A: your turn
+    D->>A: it reads the newest
+    A->>K: this is what I made of it, and the fingerprint of what I read
+    K->>D: saved and flushed, if it is still that file
+    K->>A: saved
+    K->>B: your turn
+```
+
+| Rule | Why |
+|---|---|
+| One after the other, in the order in which they came | The saves of a page wait for the disk one after the other anyway. To calculate at once would win nothing |
+| Whoever has the turn for a second while another act waits gives it up. What it sends later is taken all the same when nobody has changed the data meanwhile | An act that hangs costs the others one second, once. One that is only slow is not sent away for it: two slow ones would send each other away for ever |
+| Whoever was beaten by a faster one gets twice the time at the next turn | So a slow change comes to its end also while others change the data without a pause, and holds them up for about twice as long as it needs |
+| When somebody has changed the file meanwhile, nothing is written over and the function runs again. When that was no act, five times at most | So it has to do nothing but change the data. [Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions) says the same of its own: it "might run more than once" |
+| `ws.change` is back when the disk has it | Then "done" is true after a loss of the power too, as [PostgreSQL](https://www.postgresql.org/docs/current/runtime-config-wal.html) does it unless somebody tells it not to. The worker of the files does it, so no question waits for it |
+| Only acts change it | A question that changes something would stand in no list |
+| The function cannot be `async`, and has to change the object that it gets. It gives back text, a number, yes or no, nothing, or something out of that object | What it does after its first `await` would be lost, and so would a list or an object that it has made and only gives back. Whether that was meant to be saved nobody can know, so it is a fault whatever the data is |
+| A `Set`, a `Map`, a `Buffer`, `NaN`, a function, a date that is none, a promise that nobody awaited, or an object of a class of your own is a fault | JSON makes `{}` or `null` of them, or another thing, without a word. A `Date` becomes its text |
+| An act ends when none of its changes is open, also when it does not await them, or has failed | Else the answer would say "done", and the change would be gone with the process |
+| One that is stopped or dies while it saves is over when the disk has said something | Whoever hears that it is over looks what is there. Before that they would see the old, do it again, and have it twice |
+| When nobody can see whether the disk has it, the act says that | "Not saved" would make somebody do it twice |
+| Data that is no JSON object in UTF-8 is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word. Where the disk knows no second names for a file (exFAT is one), there is no such file |
+| Between the last look at the file and the new name lie some ms. Who replaces the file by hand just then is written over | No system replaces a file only if it is still the same. Whoever writes *into* the file then finds it in `data.before.json` |
+| A password between `\|\|` is held back, in any text or name of the data, and nothing is saved. The [name that it has in Secrets](secrets.md) is kept | Everybody and every copy of the day can read the file. The rule is that of Tasks for words from outside, so a value counts in code too, and outside of code also when nobody has closed it. That can be one too many, such as `x \|\|y` in a command: the no shows the words before it, and a space behind the sign says that it is none. What a script writes itself, into a database or another file, nobody sees: there the guide says it, and the agent answers for it |
+| It is refused, and not put into Secrets by itself as on a page that somebody writes ([the study](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/study/13-gap.md), 9) | Of a value in the data of a script nobody knows what it belongs to, so nobody could find it there by its name. And as no change lets one in, the search for old passwords does not read it (the study, 8) |
+| 4 MB at most | It is written whole each time. What is more has a better place, below |
+
+The script reads the file itself, so the data goes through the pipe once. The file is replaced whole: 4,319 looks in the 8 seconds in which it was replaced 1,534 times, and none failed or found a half
+(opencode 2.6.4, Windows 11, 1 January 2027).
+
+**Everything of a page lies in its folder**, and it picks what suits it:
+
+| What | Where | Why there |
+|---|---|---|
+| Choices, a list, up to some thousand things | `data.json`, with `ws.change` | A person and every AI can read it, and two at once lose nothing |
+| Many rows, or rows to search in | `data.db`, a SQLite file. The engine brings `node:sqlite`, so nothing is installed, and it is a part of Node and not of one engine | With 100,000 rows one is found in 0.4 ms, in a JSON file in 23 ms. A new one takes 7 ms, and 55 ms there |
+| A CSV, pictures, reports | any file in `ws.here` | They are what other programs want |
+
+SQLite needs nothing from us: eight processes that wrote at once lost none of 800 changes, and of 20 that were killed while they wrote each file was whole. SQLite says itself that
+[it is made for this](https://www.sqlite.org/whentouse.html). Measured with opencode 2.6.4 on Windows 11, 1 January 2027: [the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/store/README.md).
+
 ## Where it is in the code
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `hand.blood` is the script's side |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back |
 
@@ -174,6 +234,8 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 ## Not yet
 
+- The copy of the day reads a file as it lies there. Of a database of 38 MB that was written all the time 2 of 15 such copies were damaged. It has to ask SQLite for a copy instead (#970).
+- A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
 - The history of the workspace does not show the versions of a page, nor what acts did. It comes when a page can change things of Workspace itself (#970).
