@@ -61,7 +61,7 @@ Each is an issue and a pull request of its own, with a test that fails before.
 | | What | |
 |---|---|---|
 | 1 | the sentence in the bar | built, #1168 |
-| 2 | a finder for words, in a package of its own, which the proofs of the Wiki use too | |
+| 2 | a finder for words, in a package of its own, which the proofs of the Wiki use too | built, #1170 |
 | 3, 4, 5 | marks on pages, in the code of Changes and the Map; an outline for a thing or a number; 1, 2, 3 from two marks on | |
 | 6, 7 | a page belongs to the message that it answers; several places after one another | |
 | 8 to 11 | the chat gets its size from outside, pages give way, then Lead floats and the column goes | |
@@ -75,3 +75,22 @@ Measured before anything is built: [240 questions to two models](https://github.
 - **Exactly once stays.** In none of the nine cases that were refused would the first match have been the right one.
 - **The finder needs four answers and not three:** once, several times, not there, and *there, but not beside what you named*. All 21 times that Lead was told "these words are not on the page" they did stand there.
 - **The line for wrong marks holds only just.** At most 2 of 80 were allowed. It was 2, and 4 when the same was asked again. All six come from the smaller of the two models, and four of them lie in the right row or within three lines. Half of the wrong marks cannot be seen from the number of a line. So the answer to Lead will quote the row with the mark in it, `Ubi | [18]`, and not only count lines.
+
+### One finder (#1170, built)
+
+A proof in the Wiki and a mark by Lead ask the same: do these words stand here, where, and exactly once? `pkg/passage` answers it for both, so the two can never disagree.
+
+| It gets | from |
+|---|---|
+| the letters of a file, as code is read | `passage.Letters.of` |
+| the letters of a page, without the stars and bars of Markdown | `markdown.letters_copied` |
+| the letters of a change, once as the old version has them and once as the new one | `repo.BothSides` |
+
+- **Four answers.** *Once*, with the place. *Often*, with all places. *Apart*: the words stand here, but not beside what was given with them. *Gone*.
+- **A space counts only between two letters or digits**, where it makes two words. `if (card` is `if(card`, and "a in" is not "again". The proofs counted no space and the finder of the trial counted each. This one rule gives both the answers that they had ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1170-one-finder): 3,009 of 3,009 and 1,260 of 1,260 pieces of code, 4,541 of 4,560 phrases).
+- **A number ends where the text ends it.** `tries > 5` is not in `tries > 50`, and 15 is not in 150.
+- **Words that lie over one another are each a place.** `205 205` stands twice in `205 205 205`, and nobody can say which is meant.
+- **In a change, "beside" means beside in the old or in the new version.** A new line that is drawn below an old one never stood beside it.
+- **What is left out stops the words.** Nothing is found over a gap between two parts of a change.
+
+Nobody sees any of this yet. The marks come next, and they use the same answers. Not proven: the numbers are from stand-ins in Python and from the texts of this project.
