@@ -239,8 +239,9 @@ SQLite needs nothing from us: eight processes that wrote at once lost none of 80
 
 ```ts
 const { tasks, missing } = await ws.ask('tasks due')
-const { version } = await ws.ask('tasks inspect', { address: tasks[0].address })
-await ws.do('tasks tick', { address: tasks[0].address, version })   // in an act
+const { address } = tasks.find(t => t.address.startsWith('Tasks/'))   // one in Today/ is a box on a day
+const { version } = await ws.ask('tasks inspect', { address })
+await ws.do('tasks tick', { address, version })   // in an act
 ```
 
 A page does what an AI does at the door: the same names, the same checks, the same table ([commands.blood](../../app/commands.blood)). What is added there tomorrow, a page can do tomorrow too.
@@ -262,11 +263,13 @@ sequenceDiagram
 | The values have names | Of four texts in a row two are soon in the wrong place, and nobody hears it. After a guide with such names Claude Haiku wrote 18 of 18 pages right at the first try ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/page-asks/models/README.md), 1 January 2027; a smaller free model is still to be asked) |
 | `ws.ask` only looks, `ws.do` changes something and is only there in an act. The wrong one of the two is refused, and names the right one | A question that changes something would stand in no list |
 | The answer is an object. `text` is what `ws` prints, and a list of tasks has `tasks` beside it, as rows | A page that takes sentences apart breaks when somebody makes a sentence better. The sentences are made from the rows, so the two cannot differ |
-| `missing` says what could not be read, and is there always | A page that counts would call half a list complete |
+| `missing` says what could not be read, and what was left out behind a hidden value. It is there always | A page that counts would call half a list complete |
+| A box on a day is a row too, and only the person ticks it | The page of a day belongs to the person. Its address begins with `Today/`, and `tasks inspect` takes only `Tasks/` |
 | A row of a task has all its text and its tags, up to the first [hidden value](secrets.md). Then `missing` names the task | The value must not go to a script by itself, and a text that ends there without a word looks whole |
 | What is refused throws. The fault has a `status`: `Refused`, `Absent`, `Unavailable` or `Unknown` | After `Unknown` nobody knows whether it was done, so the script has to look and must not do it again |
+| A refusal that the script does not await is a fault of the whole act | Else the list of what was done would say done for something that Workspace refused |
 | One call of a script after the other | The second often needs what the first has changed. A script that writes them at once gets them one by one |
-| What another worker has to look for (`branches`, `changes`, `projects`, the history) goes out one at a time, for all pages together. Tasks and wiki go at once | Two workers answer that. So one stays for the terminal and for the AI, however many pages ask |
+| What another worker has to look for (`branches`, `changes`, `projects`, `wiki check`, the history) goes out one at a time, for all pages together. Tasks and pages of the wiki go at once | Two workers answer that. So one stays for the terminal and for the AI, however many pages ask |
 | `show`, `help` and `pages` are not for a page | The screen belongs to the person. That one page asks another comes next (#1182): it needs a rule against two that wait for each other |
 
 ## Where it is in the code
