@@ -47,6 +47,11 @@ try {
                 if ($retry) {
                     if ([IO.File]::ReadAllText($lock) -ne '0') { throw 'The notice replaced the old address' }
                     (Get-Item -LiteralPath $lock).IsReadOnly = $false
+                    # A refused lock needs a click even after the folder is writable.
+                    Start-Sleep -Milliseconds 1200
+                    if ([IO.File]::ReadAllText($lock) -ne '0' -or [Workspace.Screen]::Find($process.Id) -ne $window) {
+                        throw 'The editor opened without Try again'
+                    }
                     Send-Message $window 7 0 0
                     Send-Key $window 9
                     Send-Key $window 13

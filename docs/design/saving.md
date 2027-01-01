@@ -155,7 +155,7 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 
 **The boards in sight** are looked at four times in a second, for an AI may draw in one of them at any moment. The window asks for all of them at once, and asks again a quarter of a second after the answer, never before it (`app/boards.blood`). So a slow disk gets fewer questions, not a line of them. An answer that was read before a hand changed the board is dropped, for the change is still on its way to the file. An answer in which nothing is another one draws nothing.
 
-**Settings** are one file that everybody may write in: an editor, a second window, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
+**Settings** are one file that everybody may write in: an editor, Workspace, the AI. So a click goes away as what is to be changed ("this folder too"), and the worker makes it in the text that it read a moment before (`pkg/settings/keeper.blood`). The page shows it at once.
 
 - A theme and the sizes replace what somebody saw as they chose. So they go with that, and are refused when the file holds something else by then. One of each is out at a time, and the next choice waits for its answer: else our own writing would look like that of somebody else.
 - A click that the disk refuses is dropped and said, unlike words. It can be made again, and nobody wrote it.
