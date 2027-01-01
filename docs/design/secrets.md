@@ -68,7 +68,7 @@ The person and the command both edit the entry they saw. The comparison includes
 
 A later reading for the screen cannot change what a click meant. Add still needs a free name when the clipboard answers. Replace needs the chosen entry. If only the details changed, the form shows what the file holds and a second Save is a new decision. A rename can go through with those details intact ([#925](https://github.com/hmdfrds/workspace/issues/925)). An address is taken apart only on the entry from which it came.
 
-Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
+Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. A form opened again before an answer takes the new rows only if nobody has changed them. Otherwise the second edit still compares with the details it showed. A name typed in that second form stays. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
 
 ## What has to hold
 
