@@ -212,6 +212,7 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   A retry, a time in Git's log or an unnumbered answer cannot give permission.
 - The helper stages the intended files, uses `git -c core.abbrev=no commit -m 'Subject'` with the project's
   message, and finishes with a separate `git status --porcelain=v2 --branch` in the same checkout.
+  Without an empty line below the title git takes the next lines for a part of it; Workspace compares the title in the same way and knows the commit.
   Workspace checks Git's full commit IDs and the clean checkout. Extra commits leave the work here.
 - The worker checks the saved choice, the repository, the branch, its checkout and every parent again.
   Only the named branch can be created. [Git's empty lease](https://git-scm.com/docs/git-push)

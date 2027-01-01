@@ -158,6 +158,7 @@ sequenceDiagram
 | `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
 | `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
+| `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers |
 | `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
@@ -291,6 +292,7 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 - **The yardstick** is a fixed piece of work that the same machine does just before and after: to walk through 10,000 lines and their words. GitHub gives six kinds of processors, on which the same program needs up to twice as long. In milliseconds a slow program on a quick machine looked like a quick one on a slow machine, and about once in 70 builds a program without a fault was called too slow (#837).
 - **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
 - **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
+- **A start that took too long is measured once more, and the lower one counts (#1077).** Whatever else runs on the machine only adds time: in 33 runs the start with 1,000 tasks took 0.4 s in the middle and once 2.05 s. The run says when it measured again.
 - **Only the thread of the window counts, and each letter has half a second.** That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. With ten letters in a second the old program left pictures out and looked as cheap as the new one.
 
 Measured 108 times on 23 machines on 30 December 2026: all 16 measurements of 0.7.0 were red, and none of the 92 others was over the limit for a letter. That was 13 then. In 106 builds from then to 31 December it took 7.9 to 13.0, with the same steps of the processor on the same kind of machine at the beginning and at the end, so the limit lies in the middle of the gap now: 2 above the dearest good one, 3.6 below the cheapest slow one. A new version of .NET can change the yardstick; then the limit is measured anew.
@@ -543,7 +545,8 @@ flowchart LR
 - **Nobody sees it move**: Blood shows its window only with the first picture, and that is drawn in the right size at once.
 - **Folded away or with F11 over the whole screen is no place.** The one before stays.
 - **It is put there twice.** On the way to a screen with another scaling Windows lets a window grow by the difference, though the place says already how
-  large it is there. The second time it stays as it is told. Not tried on two screens yet.
+  large it is there. The second time it stays as it is told. Tried with a second screen at 200 %: put there once, a window of 2400 by 1600 points came back with
+  4800 by 2180; twice, it is the same to the point, normal and maximised ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/105-real-hands)).
 - `app/quiet.ps1` gives the built program a place, makes its window large, closes it and reads what was kept, for every pull request.
 
 ## What a new page costs

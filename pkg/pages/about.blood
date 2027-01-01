@@ -1,0 +1,98 @@
+/// What a page says it can answer, and whether the values of somebody who asks fit to it. The page says it in `actions.ts` as `takes: { project: "text", most: "number?" }`;
+/// the script's side (pkg/script/hand.blood) makes `Take` of it. Values come as words, `project=shop`, so nobody writes JSON in a terminal.
+/// Tests: about_tests.blood.
+namespace pages
+
+/// `List`: the same name may come more than once, `also=a also=b`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Text, Number, YesNo, List }
+
+/// `free`: it may be left out.
+@derive(Eq, Show, std.Json)
+pub struct Take { name: str, kind: Kind, free: bool = false }
+
+@derive(Eq, Show, std.Json)
+pub struct Ask { name: str, about: str = "", takes: Vec<Take> = [] }
+
+/// What came out of a page when it was sealed (version.blood). `script`: all its code in one piece.
+@derive(Eq, std.Json)
+pub struct Offer { about: str = "", asks: Vec<Ask> = [], acts: Vec<Ask> = [], script: str = "" }
+
+/// Longer names are in nobody's interest: each stands in the lists that an AI reads [choice].
+priv const NAME_MOST: u64 = 60
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The name of an ask or a value: it stands as a word in a command, and before the "=".
+fn is_name(name: str) -> bool {
+    let b = std.bytes.of_str(name)
+    b.len() > 0 && b.len() <= NAME_MOST && is_letter(b[0]) && b.all(|x| is_letter(x) || is_digit(x) || x == '-' || x == '_')
+}
+
+/// The name of a page is that of its folder. Small letters only: Windows takes "Branches" and "branches" for one folder, and a page would be there twice.
+pub fn is_page(name: str) -> bool { is_name(name) && !std.bytes.of_str(name).any(|x| x == '_' || (x >= 'A' && x <= 'Z')) }
+
+/// What keeps this page from being used. "": nothing.
+fn Offer.wrong(o: Offer) -> str {
+    // Who did what, and "began" before the deed, come first (#970). Until then no act runs, and nobody believes that one would.
+    if o.acts.len() > 0 { return "It has acts, and this Workspace can only ask a page so far. Leave out \"acts\"." }
+    if o.about.trim() == "" { return "It does not say what it is for. Write about: \"...\" beside asks." }
+    if o.asks.len() == 0 { return "It offers nothing. Write asks: { name: { about, takes, run } }." }
+    for a in o.asks {
+        if !is_name(a.name) { return "\"${a.name}\" is no name for an ask. Use letters, digits, - and _." }
+        if a.about.trim() == "" { return "\"${a.name}\" does not say what it answers. Write about: \"...\" in it." }
+        for t in a.takes { if !is_name(t.name) { return "\"${t.name}\" in \"${a.name}\" is no name for a value. Use letters, digits, - and _." } }
+    }
+    ""
+}
+
+/// "project=TEXT [most=NUMBER]"
+priv fn Ask.form(a: Ask) -> str {
+    std.text.join([{ let word = match t.kind { .Text => "${t.name}=TEXT", .Number => "${t.name}=NUMBER", .YesNo => "${t.name}=yes|no", .List => "${t.name}=TEXT ..." }; if t.may_lack() { "[${word}]" } else { word } } for t in a.takes], " ")
+}
+
+/// An empty list is a list.
+priv fn Take.may_lack(t: Take) -> bool { t.free || t.kind == .List }
+
+/// How to ask each thing, one line each.
+fn lines_of(page: str, asks: Vec<Ask>) -> str {
+    std.text.join(["ws pages ask ${page} ${a.name}${if a.takes.len() == 0 { "" } else { " ${a.form()}" }}    ${a.about.trim()}" for a in asks], "\n")
+}
+
+/// The values as one JSON object, or why they do not fit. A fault names what would: whoever asks has not read the page.
+fn Ask.values(a: Ask, words: Vec<str>) -> std.Result<str, str> {
+    let given: Vec<Vec<str>> = [[] for _ in a.takes]
+    for w in words {
+        let at = w.find("=") ?? return .Err("\"${w}\" has no \"=\". Write NAME=VALUE.${a.hint()}")
+        let (name, value) = (w[0..at].clone(), w[at + 1..w.len].clone())
+        let ix = a.takes.find_index(|t| t.name == name) ?? return .Err("It takes no \"${name}\".${a.hint()}")
+        if given[ix].len() > 0 && a.takes[ix].kind != .List { return .Err("\"${name}\" came twice.") }
+        given[ix].push(value)
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("{")
+    for ix in 0..a.takes.len() {
+        let t = a.takes[ix]
+        if given[ix].len() == 0 && t.kind != .List { if t.free { continue }; return .Err("\"${t.name}\" is missing.${a.hint()}") }
+        if out.len() > 1 { out.push_str(",") }
+        std.json.push_str(mut out, t.name)
+        out.push_str(":")
+        match t.kind {
+            .Text => std.json.push_str(mut out, given[ix][0])
+            .Number => out.push_str(number_in(given[ix][0]) ?? return .Err("\"${t.name}\" is a number, and \"${given[ix][0]}\" is none."))
+            .YesNo => match given[ix][0] { "yes" | "true" => out.push_str("true"), "no" | "false" => out.push_str("false"), _ => return .Err("\"${t.name}\" is yes or no.") }
+            .List => { out.push_str("["); for n in 0..given[ix].len() { if n > 0 { out.push_str(",") }; std.json.push_str(mut out, given[ix][n]) }; out.push_str("]") }
+        }
+    }
+    out.push_str("}")
+    .Ok(std.text.from_utf8_lossy(out.view_of()))
+}
+
+/// As JSON writes one, so "1e3" is one and "0x10" and "NaN" are none.
+priv fn number_in(word: str) -> Option<str> {
+    let n = word.trim().clone()
+    try { let _ = std.json.decode<f64>(n)?; .Some(n) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn Ask.hint(a: Ask) -> str { if a.takes.len() == 0 { " It takes no values." } else { " It takes: ${a.form()}" } }
