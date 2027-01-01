@@ -63,12 +63,15 @@ stateDiagram-v2
 
 What it is not: **a wall.** A script that you allowed can do everything that you can do. The permission keeps away what you have not read.
 
+## What came after it
+
+On 31 December 2026 Firda decided otherwise in two points that stood here as refused: a tool that an AI makes is **HTML, CSS and TypeScript, with a place of its own beside the wiki**, and its scripts run without a question. That is
+[pages.md](pages.md), built step by step (#970). What this page describes is in the program until those have a face, and then the scripts here go. Answers and the buttons for the chat stay.
+
 ## What was refused
 
 | | Why |
 |---|---|
-| Pages in HTML | a second kind of page with its own letters, colours, search and history; a browser engine in a light program |
-| An area of its own beside the wiki | it would need its own editor, history, search and bin: the wiki has them |
 | A button that does something at once, in the text of a page | its label can lie |
 | Scripts that put a server into the background, and a file that says which one runs | the file goes stale; after a restart its number can belong to another program |
 | A web server for the pages | a second program that listens, for something that a file and a click can do |
