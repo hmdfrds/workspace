@@ -83,14 +83,16 @@ sequenceDiagram
 ```
 
 **The book decides and touches nothing.** It hears what happened and says what is to be done; it has no right to the disk, the clock or a process. So a test goes through 3,000 small worlds in which processes hang, die and talk nonsense and the
-disk refuses, and holds after each step that every caller hears one answer, no limit is passed and everything ends ([orders_tests.blood](../../pkg/pages/orders_tests.blood)).
+disk refuses, and holds after each step that every caller hears one answer, from the right script, that nobody waits while there is room, no limit is passed and everything ends ([orders_tests.blood](../../pkg/pages/orders_tests.blood)).
 
 | Rule | Why |
 |---|---|
 | Each question has a process for itself while it is answered | A script that hangs holds up nobody else, and `stop` ends just that one with all that it has started |
 | Four at once for a page, twelve for all | One process takes about 60 MB |
 | A further process starts only after 60 ms | Most answers are there by then, and the next question takes the free process |
-| A free process stays for 30 seconds | The next question needs no start |
+| A free process stays for 30 seconds, or until its place is needed | The next question needs no start, and after a new version those with the old one hold up nobody |
+| A process belongs to a script, not to a number | Numbers begin anew when somebody deletes `used.json`, and then version 1 would be answered by the version 1 of before |
+| After a fault that nobody caught a process is not used again | Something of an earlier question still went on there, and nobody knows what else does. [Node says the same](https://nodejs.org/api/process.html#warning-using-uncaughtexception-correctly) |
 | Two at most wait at the door for pages | The door has four places. With all of them taken nobody could say `stop`: [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/full-door/README.md). With a third one the oldest hears its number at once |
 | After 20 seconds a caller hears the number | Whoever asks through the door gives up after 30 |
 | What nobody waited for in 5 minutes is ended | An AI that went on does not come back |
@@ -99,6 +101,10 @@ disk refuses, and holds after each step that every caller hears one answer, no l
 | A long question goes in pieces of 16 KB, the next one when the last was read | Blood has no time limit for writing to a process, and a full pipe would hold up everybody |
 
 What a page prints with `console.log` is no answer. It is told beside the fault when a question fails, for whoever looks for the mistake. A fault names the line of the agent's own file: `no luck (actions.ts:6)`.
+When there is no room for everything, the fault stays and the print is cut.
+
+A question can leave something behind: it answers, and a timer of it fails while the next question runs in the same process. That next one is not to blame and gets its answer. For a promise the engine of
+opencode 2.6.4 (Bun 1.4.4) cannot say whose it was, and then the question that runs is told the fault, with its line.
 
 Git is started so that it takes no lock only to look, and asks for no password in a window that nobody expects.
 
