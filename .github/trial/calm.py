@@ -19,7 +19,7 @@ def begin(line):
     with say.open('a',encoding='utf-8') as f: f.write(line+'\n')
 time.sleep(6)
 LINE=os.environ.get('LINE','280 985 700 40')   # below the map, in the picture that `shot` makes of this window (1902 x 1033)
-print(do('focus in')); print(do('click 66 234')); print(do('wait 60',90)); print(do('shot map'))
+print(do('focus in')); print(do('click '+os.environ.get('CLICK','66 234'))); print(do('wait 60',90)); print(do('shot map'))
 print(do(f'watch rest {LINE} {minutes*60}',minutes*60+60))
 at=next(d for d in sorted(code.iterdir()) if d.name.startswith('podinfo')); k=n+1
 begin(f'watch work {LINE} {minutes*60}'); start=time.time(); step=0
