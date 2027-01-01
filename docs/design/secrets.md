@@ -49,6 +49,8 @@ stateDiagram-v2
 
 **Code inside.** A backtick behind a space, with a word right behind it, begins a piece of code also in a password that is open; strokes in it close nothing. Any other backtick is a letter of the password.
 
+**What a page keeps, or says to be open, others do not get.** They are cut off at it or before it. A test holds this for every line of up to five of the signs that matter, more than 60,000 lines. Whatever touches a name goes with it: it can be the rest of the same password.
+
 Any sign may stand before a password. Only these say that it is none, and in doubt it is one, as #406 decided:
 
 | | Example |
