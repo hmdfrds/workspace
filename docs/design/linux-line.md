@@ -12,6 +12,16 @@ A click on a change asks 3 to 7 questions, one after the other, and each waits f
 | a small change | 0.41 to 0.52 s | 4 | nearly all |
 | a change with Java | 0.73 to 0.94 s | 6 or 7 | two thirds |
 
+**What it is now**, measured on the same day with the same 20 clicks in one large open-source project (DSpace), old and new program in turn, three rounds, all cores:
+
+| A click on | In a Linux before | In a Linux now | The same on Windows |
+|---|---|---|---|
+| a merge without files | 0.34 s | **0.03 s** | 0.10 s |
+| a small change | 0.48 s | **0.07 s** | 0.16 s |
+| a change with Java | 0.85 s | **0.25 s** | 0.40 s |
+
+Middle values, without the window. On Windows nothing changed.
+
 ## How it works
 
 ```mermaid
