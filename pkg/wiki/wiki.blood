@@ -58,6 +58,10 @@ pub struct State {
     adding: bool = false
     under: str = ""
     draft: str = ""
+    /// The field owns the ranges. A new draft clears them but keeps the
+    /// counter, so a late answer cannot name another title (#1095).
+    title_values: markdown.Pending = markdown.Pending {}
+    from_title: Option<(ui.Id, str)> = .None
     /// The mouse button went down at this height of the tree and is still down; below zero: it is not. `over` is where
     /// the open page would go, once the mouse was moved.
     held: f32 = -1.0
@@ -351,17 +355,21 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Write => if s.here && !s.adding { s.lists = false; cmds.focus(if s.compares { s.compare_id() } else { s.page_id() }) }
         .Keep { path, change } => if s.pace.due(change, s.page.page.changes) || s.open != path { s.wants.push(.Keep { path }) }
         .Add { under } => {
-            if !s.adding { s.draft = "" }
+            if !s.adding { s.draft = ""; s.title_values.all = []; s.wants.retain(|w| !(w is .New { .. })) }
             s.adding = true
             s.reveal(under)
             s.closed.retain(|c| c != under)
             s.under = under
-            let at = s.rows().find_index(|r| r == s.order.lines.len()) ?? 0
-            cmds.focus(s.row_id(at).child("title"))
+            cmds.focus(s.title_id())
         }
         .Lists(on) => { s.lists = on; if !on { s.adding = false }; cmds.focus(s.tree_id()) }
-        .Draft { title } => s.draft = title
-        .Create => if s.draft.trim() != "" { s.wants.push(.New { under: s.under.clone(), title: s.draft.trim().clone() }); cmds.after(soon, .Write) }
+        .Draft { title } => {
+            // The earlier Enter can still be waiting for the vault. An
+            // edit takes it back. Only a fresh Enter confirms the new title.
+            if title != s.draft { s.title_values.changed(s.draft, title); s.wants.retain(|w| !(w is .New { .. })) }
+            s.draft = title
+        }
+        .Create => if s.draft.trim() != "" && !s.wants.any(|w| w is .New { .. }) { s.wants.push(.New { under: s.under.clone() }) }
         .Leave => { s.adding = false; s.over = .None; s.held = -1.0; cmds.focus(s.tree_id()) }
         .Delete => { s.wants.push(.Drop { id: s.open.clone() }); cmds.focus(s.tree_id()) }
         .Return => s.wants.push(.Return)
@@ -533,26 +541,38 @@ priv fn State.put_place_back(mut s: State, place: markdown.Changed) {
     if s.typed(change) is .Some(path) { s.wants.push(.Keep { path }) }
 }
 
+/// Only Enter confirms the field. The queue carries no second title.
+priv fn State.confirmed(s: State) -> bool { s.adding && s.wants.any(|w| w is .New { .. }) }
+
 /// A password on the open page, and the name that takes its place (issue #169). Also on every other page that still has to be saved: whoever types the last sign of a password and
 /// opens another page at once has left it before the program looks (#938). Test: "a password on a page that is left in the same moment ..." in app/secrets_tests.blood.
-pub fn State.value(s: State) -> Option<markdown.Value> {
-    if s.written() is .Some(_) && markdown.value_in(s.page.page.text) is .Some(v) { return .Some(v) }
-    for p in s.pages { if p.unsaved && markdown.value_in(p.text) is .Some(v) { return .Some(v) } }
-    .None
+pub fn State.values(mut s: State) -> markdown.Values {
+    let found = markdown.Values {}
+    // The first Save includes the title in the text, the path and the order.
+    if s.confirmed() { s.title_values.watch("title", s.draft, mut found) }
+    let page = s.written()
+    if page is .Some(ix) { s.page.page.watch(s.pages[ix].path, mut found) }
+    for ix in 0..s.pages.len() { if s.pages[ix].unsaved && page != .Some(ix) { s.left.pending.watch(s.pages[ix].path, s.pages[ix].text, mut found) } }
+    found
 }
 
-/// The name comes a moment after `value` found the password (#938), so it is looked for again.
+/// The name comes a moment after `values` found the password (#938), so it is looked for again.
 pub fn State.named(mut s: State, v: markdown.Value, name: str) {
-    if s.written() is .Some(_) && v.again(s.page.page.text) is .Some(now) {
+    if s.confirmed() && s.title_values.here("title", s.draft, v) is .Some(now) {
+        s.title_values.named(now, name)
+        s.draft = markdown.with_name(s.draft, now, name)
+        return
+    }
+    if s.written() is .Some(ix) && v.owner == s.pages[ix].path {
         let before = s.page.page.changes
-        s.page.page.put_name(now, name)
+        if !s.page.page.name(v.owner, v, name) { return }
         if s.typed(before) is .Some(path) { s.wants.push(.Keep { path }) }
         return
     }
     for ix in 0..s.pages.len() {
         if !s.pages[ix].unsaved { continue }
-        let now = v.again(s.pages[ix].text) ?? continue
-        s.pages[ix].write(markdown.with_name(s.pages[ix].text, now, name))
+        let next = s.left.pending.named(s.pages[ix].path, s.pages[ix].text, v, name) ?? continue
+        s.pages[ix].write(next)
         s.wants.push(.Keep { path: s.pages[ix].path.clone() })
         return
     }
@@ -568,6 +588,17 @@ priv fn State.typed(mut s: State, before: u64) -> Option<str> {
 }
 
 pub fn State.tree_id(s: State) -> ui.Id { s.home.child("wiki").child("side").child("tree") }
+fn State.title_id(s: State) -> ui.Id {
+    let at = s.rows().find_index(|r| r == s.order.lines.len()) ?? 0
+    s.row_id(at).child("title")
+}
+
+/// The field whose page just appeared. A later destination cancels the handoff.
+pub fn State.created_from(mut s: State) -> Option<ui.Id> {
+    let (id, path) = std.mem.replace(mut s.from_title, .None) ?? return .None
+    if s.here && !s.adding && s.open == path { .Some(id) } else { .None }
+}
+
 pub fn State.row_id(s: State, at: u64) -> ui.Id { s.tree_id().child("rows").child("row").index(at) }
 pub fn State.page_id(s: State) -> ui.Id { editor.keys_id(s.home.child("wiki").child("page").child("writing")) }
 pub fn State.compare_id(s: State) -> ui.Id { s.home.child("wiki").child("page").child("changed") }

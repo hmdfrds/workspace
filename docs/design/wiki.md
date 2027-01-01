@@ -64,7 +64,7 @@ The menu left, then the tree of the pages, the page, and the chat right.
 
 - The small grey line is the page's origin. A click opens the small window with its places.
 - The faint `2` behind a sentence is a proof with two places in the code.
-- "1 earlier" shall unfold the decision that was replaced. Not built (#1147): today it stands open below the new one, in the same look.
+- "1 earlier" is all that is seen of a decision that was replaced (#1147, `pkg/editor/earlier.blood`). A click or the arrows open it below that line, in grey, and it closes when the caret leaves, but not while one asks the AI about it. Ctrl+F opens it too. In the chat, in an old version and in a comparison it stands open, in the same grey, for there nothing could open it. What is folded away must not be a guess, so an entry counts as replaced only when it is moved in and has a real date in front ("3 March 2026:", "2026-03-03:") that surely is not newer than the one above it. Both need their year: "1 February:" below "12 December 2026:" can be a plan. Anything else that is moved in, "between 22:00 and 6:00" or "Before: eight hours", can be a point that holds, and stays as it is written.
 - Nothing says "verified".
 
 **Without a page:** `No pages yet. Tell the AI in the chat what you decide: it keeps it here.`, with "Write the first page" and "New page". The first gives the chat a question that makes **one** page. It is there only when the AI is connected and not at work.
@@ -189,7 +189,7 @@ The line is yellow. Beside a place that is gone it is the only thing about code 
 
 - The key or the file is not there: `session.hours is not there`, `application.yml is not in develop`.
 - **For work that is on its way it is grey:** `… is 8, and 12 in feature/hours`, or `… and 12 is not committed`. So yellow means: `develop` had it and gave it up, or nobody has it. When the branch of the page has another value by now, both are said: `… is 8, and 14 in feature/hours, not 12`.
-- An entry that was replaced is never compared: its words stay as they were, so it would be yellow for ever.
+- What is moved in is never compared. It was replaced, and its words stay as they were, so it would be yellow for ever; or it is a point of the one above it, and nobody can tell the two apart for sure.
 - A click opens the small window with the line of the file, a table with the value in each release (section 3), and "Check this page" and "Change the code" (#432): the second is for when the page is right, and asks the AI. It asks for a git worktree of its own, so that your checkout stays on its branch (#772).
 
 How a value is read: [wiki-proofs.md](wiki-proofs.md#a-decided-value).
@@ -394,7 +394,7 @@ Plain Markdown, which GitHub shows too. The head has the places, and the commit 
 | none | nothing. A plain link: it opens the small card of that place ([map.md](map.md), section 5) |
 
 - **The words are quoted on until they stand once.** For a right this means: with the head of its method. 813 of 844 rights in ThingsBoard's controllers have the same words elsewhere in their file; with the head of the method 815 of 817 stand once [count]. So nothing has to find a method in Java or TypeScript, and a line of HTML works the same way.
-- **Only entries that are not indented are compared.** An indented one was replaced.
+- **Only entries that are not moved in are compared.** One that is was replaced, or nobody can tell.
 
 | Fact | From |
 |---|---|
