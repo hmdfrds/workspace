@@ -163,11 +163,11 @@ A second start on the same computer [checks the folder](../../app/entrance.blood
 | What happens | What you see |
 |---|---|
 | The first window is ready | It comes to the front ([first trial](https://github.com/hmdfrds/workspace/pull/542)). |
-| The first start has the folder but no window to show yet | After two seconds a small window explains the wait. You can close it. Otherwise it keeps trying until it can show the first window or take the lock and open your pages. |
+| The file is busy and there is no window to show yet | After two seconds a small window explains the wait. You can close it. Otherwise it keeps trying until it can show the first window or take the lock and open your pages. |
 | [Windows keeps the first window in the background](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow) | Workspace points to the taskbar. You can choose **Try again** or **Close**. |
 | The folder cannot be locked | Check the folder, then choose **Try again** or **Close**. |
 
-The [one-core test](../../app/one-core.ps1) also waits and tries again. A copy of the folder on another computer has its own lock.
+Another program can hold the file too. The [one-core test](../../app/one-core.ps1) also waits and tries again. The [notice](../../app/entrance_tests.blood) must fit at one and two pixels per point. Without a display, the first layout uses the size the window asked for in points. A copy of the folder on another computer has its own lock.
 
 **Messages.** Workspace reserves a number in [the lines file](../../pkg/sent/kept.blood) before sending. [A pending first request](../../pkg/sent/delivery.blood) has a recipient and a message ID. Until the host confirms it, it cannot take an answer, own work or appear in the open list for the AI. Neither opening Workspace nor connecting to the chat sends it again.
 
