@@ -1,0 +1,103 @@
+/// Tests of page_calls.blood, and of the names and values that a page writes (commands.blood). That each command answers a page once is in whole_list_tests.blood, and a real page in custom_tests.blood.
+namespace workspace
+
+/// "Files" or why not.
+priv fn refused(name: str, words: Vec<str>, changes: bool = false) -> str { match called_by_page(name, words, changes) { .Ok(_) => "", .Err(why) => why.clone() } }
+
+test "a page names what it wants as in ws help, and hears what is wrong with its values (#1182)" {
+    assert called_by_page("tasks due", [], false) is .Ok(.Files(.List { due: true }))
+    // In any order, and a text can have a = in it and several lines.
+    let edit = called_by_page("tasks edit", ["text=a=b\nc", "before=x", "version=v0123456789_-ABcd", "address=Tasks/a.md"], true)
+    assert edit is .Ok(.Files(.Change(.Edit { at, before, text }))) && at.task == "Tasks/a.md" && before == "x" && text == "a=b\nc"
+    for (name, words, changes, why) in [
+        ("tasks gone", "", false, "Workspace has no \"tasks gone\". Take a name from ws help, without the ws."), ("ws tasks", "", false, "Workspace has no \"ws tasks\"."),
+        ("show", "address=Wiki/a.md", false, "The screen belongs to the person"), ("help", "", false, "ws help is for whoever writes a page"), ("pages ask", "page=a", false, "A page cannot ask another page."), ("pages", "", false, "A page cannot ask another page."),
+        ("tasks tick", "", false, "tasks tick changes something: write ws.do, in an act."), ("tasks due", "", true, "tasks due only looks: write ws.ask."),
+        ("tasks due", "all=yes", false, "tasks due takes no \"all\". It takes no values."), ("tasks inspect", "task=Tasks/a.md", false, "tasks inspect takes no \"task\". It takes: address."),
+        ("tasks tick", "address=Tasks/a.md", true, "\"version\" is missing for tasks tick. It takes: address, version."), ("tasks tick", "address=Tasks/a.md version=1", true, "\"version\" does not fit tasks tick. From inspect"),
+        ("tasks inspect", "address=Tasks/a.md address=Tasks/b.md", false, "\"address\" of tasks inspect is one text, and no list."),
+    ] {
+        let all: Vec<str> = [w.clone() for w in words.split(" ") if w != ""]
+        let said = refused(name, all, changes)
+        std.test.assert_msg(said.starts_with(why), "${name}: ${said}")
+    }
+    // Everything else of the list is there for a page, and is either for ws.ask or for ws.do.
+    for row in tool_calls() {
+        if row.name == "show" || row.name.starts_with("pages") { continue }
+        let name = std.text.join(row.words, " ")
+        let as_ask = refused(name, ["?=1"], false).contains("takes no \"?\"")
+        let as_act = refused(name, ["?=1"], true).contains("takes no \"?\"")
+        std.test.assert_msg(as_ask != as_act && as_act == row.results[0].contains(.Done), name)
+    }
+}
+
+priv fn reach(run: u64, name: str, words: Vec<str> = []) -> pages.Reach { pages.Reach { run, call: run * 10, changes: false, name: name.clone(), words: words.clone(), by: "Lead" } }
+priv fn back_from(run: u64, status: door.Status, text: str, rows: Rows = Rows {}, version: str = "") -> PageAnswer { PageAnswer { number: OF_PAGES + run, reply: door.Reply { status, text: text.clone(), version: version.clone() }, rows: rows.clone() } }
+
+/// The book of the pages while the script of each of these runs waits for the answer to its call.
+fn waited_for(all: [(u64, u64)]) -> pages.Book {
+    let b = pages.Book.new(1)
+    for (run, call) in all { b.runs.push(pages.Run { n: run, page: "todo", what: .Told, asked: 0, left: 0, open: .Some(pages.Open { call, changes: false }) }) }
+    b
+}
+
+test "of what takes long one goes out at a time, for all pages, and the tasks do not wait for it (#1182)" {
+    let c = PageCalls {}
+    for (run, name) in [(1u64, "branches"), (2, "changes"), (3, "tasks"), (4, "projects")] { assert c.take(reach(run, name)) is .None }
+    let all = waited_for([(1, 10), (2, 20), (3, 30), (4, 40)])
+    let first = c.go(5, all)
+    assert [a.number - OF_PAGES for a in first] == [1, 3] && first.all(|a| a.by == "Lead" && a.at == 5)
+    assert c.go(6, all).len() == 0
+    // The tasks answer, and that lets nothing out.
+    assert c.back(back_from(3, .Read, "none")) is .Some(g) && g.run == 3 && g.call == 30
+    assert c.go(7, all).len() == 0
+    // The first one answers. Run 2 was stopped meanwhile, so the next is run 4, and its time begins now.
+    assert c.back(back_from(1, .Read, "branches")) is .Some(_) && c.back(back_from(1, .Read, "branches")) is .None
+    let next = c.go(9, waited_for([(4, 40)]))
+    assert next.len() == 1 && next[0].number == OF_PAGES + 4 && next[0].at == 9
+    assert c.take(reach(5, "nothing")) is .Some(no) && no.run == 5 && no.call == 50 && no.status == "Refused"
+}
+
+test "an answer for a page is an object, half a one says what is missing, and a refusal has its kind (#1182)" {
+    for (a, want) in [
+        (back_from(1, .Read, "a \"b\"", Rows {}, "v1"), "{\"text\":\"a \\\"b\\\"\",\"missing\":[],\"version\":\"v1\"}"), (back_from(1, .Done, "Done."), "{\"text\":\"Done.\",\"missing\":[]}"), (back_from(1, .Already, "So"), "{\"text\":\"So\",\"missing\":[]}"),
+        (back_from(1, .Partial, "1 branch"), "{\"text\":\"1 branch\",\"missing\":[\"The text says what.\"]}"), (back_from(1, .Partial, "1 open", Rows { missing: ["b.md"], tasks: .Some([]) }), "{\"text\":\"1 open\",\"missing\":[\"b.md\"],\"tasks\":[]}"),
+        // An old version of a page, and a list that has said it already.
+        (back_from(1, .Read, "Key ||…\nx"), "{\"text\":\"Key ||…\\nx\",\"missing\":[\"The text leaves out what stands behind a hidden value.\"]}"), (back_from(1, .Partial, "Key ||…"), "{\"text\":\"Key ||…\",\"missing\":[\"The text says what.\",\"The text leaves out what stands behind a hidden value.\"]}"), (back_from(1, .Read, "||…", Rows { missing: ["a"] }), "{\"text\":\"||…\",\"missing\":[\"a\"]}"),
+    ] { let g = a.given(1, 2); std.test.assert_eq_str(want, "${g.gave}${g.no}", want) }
+    for (status, name) in [(door.Status.Refused, "Refused"), (.Absent, "Absent"), (.Unavailable, "Unavailable"), (.Unknown, "Unknown")] {
+        let g = back_from(1, status, "why").given(1, 2)
+        assert g.gave == "" && g.no == "why" && g.status == name
+    }
+}
+
+test "the tasks come to a page as rows, and to the door as words (#1182)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
+        std.sys.Fs.write("${dir.path()}/Tasks/a.md", std.bytes.of_str("# Call the bank"))?
+        let d: desk.Desk<State, Msg> = desk.of(State.of(dir.path(), std.time.civil_from_days(20_000)))
+        d.send(.Start)
+        let words = outside(mut d, "tasks")
+        assert words.contains("- [Call the bank](Tasks/a.md)")
+        let keeper = keepers_of(d.s)
+        d.send(.Asked(Asked { number: OF_PAGES + 3, command: command(["tasks"]) }))
+        for _ in 0..3 { while d.s.work(0) {}; let _ = kept_by(mut d, mut keeper, true) }
+        let heard: Vec<PageAnswer> = []
+        for j in d.s.jobs { if j is .Page(.Answered(a)) { heard.push(a.clone()) } }
+        assert heard.len() == 1 && d.s.answers.len() == 0 && heard[0].number == OF_PAGES + 3
+        assert heard[0].rows.tasks is .Some(rows) && rows.len() == 1 && rows[0].title == "Call the bank" && words.contains(heard[0].reply.text)
+    }
+}
+
+test "the guide names every field of a task, and none that is not there (#1182)" {
+    let parts = [x.clone() for x in pages.HOW.split("tasks: [{ ")]
+    assert parts.len() == 2
+    let own = [x.clone() for x in parts[1].split(" }]")]
+    // "tags: ['#shop']" is the field tags.
+    let named = [[w.clone() for w in f.split(":")][0].clone() for f in own[0].split(", ")]
+    let all = std.json.encode(tasks.OpenTask { address: "", title: "", text: "", day: "", due: "", tags: [], blocked: [], note: "" })
+    let there = [[w.clone() for w in f.split("\"")][1].clone() for f in all.split(",")]
+    std.test.assert_eq_str("fields", std.text.join(named, " "), std.text.join(there, " "))
+}

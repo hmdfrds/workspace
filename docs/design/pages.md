@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057), **acts** (#1076) **and data that stays** (#1089). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
 
 ## A page
 
@@ -39,7 +39,7 @@ export default {
 }
 ```
 
-- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page. `ws.read` and `ws.change` are [what it remembers](#what-a-page-remembers).
+- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page. `ws.read` and `ws.change` are [what it remembers](#what-a-page-remembers), `ws.ask` and `ws.do` [what it wants of Workspace](#what-a-page-asks-of-workspace).
 - **An ask only looks, and an act changes something.** Both are written the same way. The page says which is which, and whoever wrote it answers for that too.
 - **Nobody is asked for permission** (Firda, 31 December 2026). A page may do whatever you may do. Whoever wrote it tries it and answers for it.
 - **How one is written stands in the answer to `ws pages`**, where somebody looks who wants one. So no AI reads it in every conversation.
@@ -235,18 +235,56 @@ The script reads the file itself, so the data goes through the pipe once. The fi
 SQLite needs nothing from us: eight processes that wrote at once lost none of 800 changes, and of 20 that were killed while they wrote each file was whole. SQLite says itself that
 [it is made for this](https://www.sqlite.org/whentouse.html). Measured with opencode 2.6.4 on Windows 11, 1 January 2027: [the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/store/README.md).
 
+## What a page asks of Workspace
+
+```ts
+const { tasks, missing } = await ws.ask('tasks due')
+const { address } = tasks.find(t => t.address.startsWith('Tasks/'))   // one in Today/ is a box on a day
+const { version } = await ws.ask('tasks inspect', { address })
+await ws.do('tasks tick', { address, version })   // in an act
+```
+
+A page does what an AI does at the door: the same names, the same checks, the same table ([commands.blood](../../app/commands.blood)). What is added there tomorrow, a page can do tomorrow too.
+
+```mermaid
+sequenceDiagram
+    participant S as The script
+    participant B as Book (pkg/pages)
+    participant W as Window
+    S->>B: ws.do('tasks tick', { address, version })
+    B->>W: as if it came from the door
+    W->>B: done, or why not
+    B->>S: an object, or a fault with its kind
+    Note over B: an act that is stopped meanwhile is over when this answer is there
+```
+
+| Rule | Why |
+|---|---|
+| The values have names | Of four texts in a row two are soon in the wrong place, and nobody hears it. After a guide with such names Claude Haiku wrote 18 of 18 pages right at the first try ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/page-asks/models/README.md), 1 January 2027; a smaller free model is still to be asked) |
+| `ws.ask` only looks, `ws.do` changes something and is only there in an act. The wrong one of the two is refused, and names the right one | A question that changes something would stand in no list |
+| The answer is an object. `text` is what `ws` prints, and a list of tasks has `tasks` beside it, as rows | A page that takes sentences apart breaks when somebody makes a sentence better. The sentences are made from the rows, so the two cannot differ |
+| `missing` says what could not be read, and what was left out behind a hidden value. It is there always | A page that counts would call half a list complete |
+| A box on a day is a row too, and only the person ticks it | The page of a day belongs to the person. Its address begins with `Today/`, and `tasks inspect` takes only `Tasks/` |
+| A row of a task has all its text and its tags, up to the first [hidden value](secrets.md). Then `missing` names the task | The value must not go to a script by itself, and a text that ends there without a word looks whole |
+| What is refused throws. The fault has a `status`: `Refused`, `Absent`, `Unavailable` or `Unknown` | After `Unknown` nobody knows whether it was done, so the script has to look and must not do it again |
+| A refusal that the script does not await is a fault of the whole act | Else the list of what was done would say done for something that Workspace refused |
+| One call of a script after the other | The second often needs what the first has changed. A script that writes them at once gets them one by one |
+| What another worker has to look for (`branches`, `changes`, `projects`, `wiki check`, the history) goes out one at a time, for all pages together. Tasks and pages of the wiki go at once | Two workers answer that. So one stays for the terminal and for the AI, however many pages ask |
+| `show`, `help` and `pages` are not for a page | The screen belongs to the person. That one page asks another comes next (#1182): it needs a rule against two that wait for each other |
+
 ## Where it is in the code
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `hand.blood` is the script's side |
-| [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back |
+| [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 
 Like the chat: `talk` is the thing itself as data, `opencode` does the work outside, and the program wires them.
 
 ## Not yet
 
+- Branches and changes come to a page only as words, and not as rows yet. A page cannot ask another one (#1182).
 - The copy of the day reads a file as it lies there. Of a database of 38 MB that was written all the time 2 of 15 such copies were damaged. It has to ask SQLite for a copy instead (#970).
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
