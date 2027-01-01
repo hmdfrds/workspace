@@ -45,7 +45,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 | Tried out on real projects, and on a fake one | "can we test on any opensource and moving codebase?" and "what if we do fake project" | #14, #15 |
 | Bitbucket, Jira, Jenkins, later | "maybe that's for future" | #47, #48, #49 |
 | Plugins, later | "maybe in future we can have like plugin ecosystem" | #50 |
-| Public, no licence yet | First "in future i want to opensource this so other can use", then "let's make this go public" (2026-12-28). Everybody can read the repository since that day. | #51 |
+| Public, under the MIT licence | First "in future i want to opensource this so other can use", then "let's make this go public" (2026-12-28) and "the projects license is mit" (2027-01-01). Everybody may read, use and change it. | #51 |
 | A wiki about the projects | "god tier wiki about the projects. with organized structure and arrangement" (2026-12-23) | #94 |
 | Git as a picture | "literally can see all branch, remote and local" (2026-12-25) | #208 |
 | Every change kept, with who made it | "this app should store it's own stuff" (2026-12-22) | #17 |
