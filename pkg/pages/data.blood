@@ -1,0 +1,117 @@
+/// Who may change what a page remembers, and when (#1089). It lies in `Pages/NAME/data.json`, and only acts change it. A change reads it, makes something of it and saves it, and two at once would
+/// lose one of them.
+///
+/// **The fingerprint decides.** The script reads the file itself and sends the fingerprint of what it read along. The worker of the files saves it only while the file is still that one (`Keep.done`),
+/// else the script does it again with the newest. So nothing is lost, whoever wrote meanwhile, also a person with an editor (but for some ms, files/place.blood). And each time that somebody has to do it again somebody else is done.
+///
+/// **The turns only spare work**: of two that calculate at once one would do it for nothing.
+///
+///     Waits ──no other one has it, or saves──▶ Has ──it sends what it made──▶ Saves ──the disk has it──▶ done
+///       ▲                                      │ ▲                           │  │ └──the disk refuses──▶ failed
+///       │                                      │ └──somebody else changed it──┘
+///       └──somebody saves just now─────────────┤
+///                                              └──its time, and another act waits──▶ Late ──it sends what it made──▶ Saves, or Waits, as above
+///
+/// So whoever hangs costs the others TURN_MS once, and whoever is only slow is not sent away for it: two slow ones would send each other away for ever. A process does one thing at a time, so while one
+/// change of an act hangs, its others do not get a turn either. Each time that somebody else was faster the next turn lasts twice as long: so a slow one comes to its end also while others change the data
+/// without a pause, and has held them up for about twice the time that it needs. Without that it began anew as long as they went on.
+/// Whoever gives it back, answers or ends goes from the line. A save that is on its way stays in it until the disk has said something: before that nobody reads what is there no more in a moment, and
+/// nobody hears that the act is over (`Book.close`).
+///
+/// That the file can be read while it is replaced: 4,319 looks in the 8 s in which it was replaced 1,534 times, none failed (opencode 2.6.4, Windows 11, 2027-01-01).
+/// Tests: data_tests.blood and orders_tests.blood.
+namespace pages
+
+@derive(Copy)
+pub enum At { Waits, Has { since: i64 }, Saves, Late }
+
+/// A change by a script. `id`: its process. `call`: which of its changes, counted there. `again`: so often the data was another one, and no act had changed it. `beaten`: so often somebody was faster.
+pub struct Turn { page: str, run: u64, id: u64, call: u64, at: At = .Waits, again: u64 = 0, beaten: u64 = 0 }
+
+/// To change something in memory takes a few ms. Whoever takes longer hangs, or has much to do [choice].
+const TURN_MS: i64 = 1_000
+/// A file that changes each time while it is saved, and by no act, is written by a program without a pause, such as the page itself [choice].
+const AGAIN: u64 = 5
+/// 17 minutes. So no number of them makes the time too large to count [choice].
+priv const DOUBLED: u64 = 10
+
+/// So long it keeps its turn while others wait.
+fn Turn.lasts(t: Turn) -> i64 {
+    let ms = TURN_MS
+    for _ in 0..std.num.min(t.beaten, DOUBLED) { ms *= 2 }
+    ms
+}
+
+/// A script says something of its change `l.call`.
+fn Book.changes(mut b: Book, ix: u64, id: u64, l: Line) {
+    let (run, page) = (b.runs[ix].n, b.runs[ix].page.clone())
+    let at = b.turns.find_index(|t| t.run == run && t.call == l.call)
+    // Only an act changes something. The script's side says so to a question before it comes here.
+    if l.turn { if at is .None && b.runs[ix].act { b.turns.push(Turn { page, run, id, call: l.call }) }; return }
+    let t = at ?? return
+    if b.turns[t].at is .Saves || b.turns[t].at is .Waits { return }
+    if l.free { let _ = b.turns.remove(t) ?? return; return }
+    let .Some(text) = l.save else { return }
+    // What is being saved now makes this one old. It keeps its place in the line.
+    if b.saves(page) { b.turns[t].at = .Waits; b.turns[t].beaten += 1; return }
+    b.turns[t].at = .Saves
+    b.orders.push(.Save { page, run, call: l.call, seen: l.seen.clone(), text: text.clone() })
+}
+
+priv fn Book.saves(b: Book, page: str) -> bool { b.turns.any(|t| t.page == page && t.at is .Saves) }
+
+/// A change of this act is on its way to the disk.
+fn Book.saves_for(b: Book, run: u64) -> bool { b.turns.any(|t| t.run == run && t.at is .Saves) }
+
+/// Why this data may not be saved: a password stands in it, such as ||hunter2||, and everybody can read the file (docs/design/secrets.md). "": it may. `plain` takes the values of secrets out, as for
+/// `Want.listed`. Each text and each name by itself, for whether something is one depends on the signs beside it. Whoever hears the no sees the words before the value, and never the value.
+pub fn held_back(data: str, plain: |str| -> str) -> str {
+    if !data.contains("||") { return "" }
+    let b = std.bytes.of_str(data)
+    let at = 0u64
+    while at < b.len() {
+        // JSON has a quote only where a text begins, and `get_str` goes behind its end.
+        if b[at] != '"' { at += 1; continue }
+        let one = try { std.json.get_str(b, mut at)? } catch { std.json.Bad { .. } => return "What the page remembers was not saved: nobody can see whether a password stands in it, for a text in it is broken." }
+        let words = plain(one)
+        if words != one { return "What the page remembers was not saved, for a password would stand in it for everybody to read: “${short(words.split("\n")[words.split("\n").len() - 1], VALUE_MOST)}”. Keep it in Secrets, and here only the name that it has there. If it is none, write a space behind each ||." }
+    }
+    ""
+}
+
+/// What the disk says of a save.
+fn Book.saved(mut b: Book, run: u64, call: u64, why: str, moved: bool, now: i64) {
+    let ix = b.turns.find_index(|t| t.run == run && t.call == call) ?? return
+    let t = b.turns[ix].clone()
+    // An act has changed it, so what the others find changed is no program that writes without a pause.
+    if !moved && why == "" { for o in 0..b.turns.len() { if b.turns[o].page == t.page { b.turns[o].again = 0 } } }
+    if !b.hands.any(|h| h.id == t.id) {
+        // Its act was stopped meanwhile, or has died. Now it is over.
+        let _ = b.turns.remove(ix) ?? return
+        if b.find(run) is .Some(r) { b.close(r, now) }
+        return
+    }
+    if moved && t.again < AGAIN { b.turns[ix].again += 1; b.turns[ix].beaten += 1; b.turns[ix].at = .Waits; return }
+    let _ = b.turns.remove(ix) ?? return
+    let no = if moved { "What the page remembers was not saved: something else writes its data.json all the time." } else { why }
+    b.answer(t, if no == "" { "\"saved\":true" } else { "\"no\":${std.json.encode(no)}" })
+}
+
+/// The next ones get their turn.
+fn Book.lend(mut b: Book, now: i64) {
+    for ix in 0..b.turns.len() {
+        let t = b.turns[ix].clone()
+        if t.at is .Has { since } && now - since >= t.lasts() && b.turns.any(|o| o.page == t.page && o.run != t.run && o.at is .Waits) { b.turns[ix].at = .Late }
+    }
+    for ix in 0..b.turns.len() {
+        let t = b.turns[ix].clone()
+        if !(t.at is .Waits) || b.saves(t.page) || b.turns.any(|o| o.page == t.page && (o.at is .Has { .. } || o.run == t.run && o.at is .Late)) { continue }
+        b.turns[ix].at = .Has { since: now }
+        b.answer(t, "\"turn\":true")
+    }
+}
+
+priv fn Book.answer(mut b: Book, t: Turn, what: str) { b.orders.push(.Work(.Give { id: t.id, line: "{\"call\":${t.call},${what}}" })) }
+
+/// A process is no more.
+fn Book.leave(mut b: Book, id: u64) { b.turns.retain(|t| t.id != id || t.at is .Saves) }
