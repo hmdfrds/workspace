@@ -1,6 +1,6 @@
-# A custom page in the finished program (#1057, #1076, #1089, #1182, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
+# A custom page in the finished program (#1057, #1076, #1089, #1181, #1182, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
 # of the parts stop before the pipe and the built programs. Red when an answer is another one, when the door is closed to "stop" because questions that hang have taken all its
-# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, when what the page remembers is not whole then (#1089), or when a page that asks Workspace for the tasks hears something else than a terminal (#1182). It opens a real
+# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, when what the page remembers is not whole then (#1089), when an answer of 12 MB is not whole or holds the window (#1181), or when a page that asks Workspace for the tasks hears something else than a terminal (#1182). It opens a real
 # window, so GitHub runs it.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 5)
 $ErrorActionPreference = 'Stop'
@@ -37,6 +37,7 @@ export default {
     },
     hangs: { about: 'Never answers', run: () => new Promise(() => {}) },
     next: { about: 'The first task', run: async (_, ws) => { const { tasks, missing } = await ws.ask('tasks'); return tasks.length + ' ' + (tasks[0]?.title ?? 'nothing') + ' ' + missing.length } },
+    long: { about: 'So many MB', takes: { mb: 'number' }, run: ({ mb }: { mb: number }) => 'Begin\n' + 'A "row" x\n'.repeat(mb * 100_000) },
     counted: { about: 'How often', run: async (_, ws) => String((await ws.read()).n ?? 0) },
   },
   acts: {
@@ -104,8 +105,28 @@ try {
     if (-not [IO.File]::ReadAllText("$folder/Tasks/bank.md").Contains('done: yes')) { throw 'The page says that it is done, and the file does not' }
     $null = Ask @('pages', 'ask', 'shop', 'next') 0 '0 nothing 0'
 
-    # Six agents ask what hangs. The door has four places, and still somebody can end it at once.
+    # A long answer comes whole, letter for letter, and the window goes on meanwhile. Three others ask at the same time, as agents do. 12 MB with their JSON are just below the 16 MB that a page may say at once.
     $null = New-Item -ItemType Directory "$top/said"
+    $pauses = @{}
+    foreach ($mb in 0, 5, 12) {
+        $want = "Begin`n" + ("A `"row`" x`n" * ($mb * 100000))
+        # Three times, and the shortest counts: what the answer itself holds up comes every time, and what the machine does beside it does not.
+        $pauses[$mb] = (1..3 | ForEach-Object {
+            [Workspace.Screen]::WatchPauses($window)
+            $begun = @(Start-Process $ws 'pages', 'ask', 'shop', 'long', "mb=$mb" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$top/said/long" -RedirectStandardError "$top/said/long.err")
+            $begun += 1..3 | ForEach-Object { Start-Process $ws 'tasks' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$top/said/tasks$_" -RedirectStandardError "$top/said/tasks$_.err" }
+            foreach ($p in $begun) { $null = $p.Handle }    # Else its exit code is lost.
+            foreach ($p in $begun) { if (-not $p.WaitForExit(60000)) { throw "An answer of $mb MB, or what was asked beside it, is not there after a minute" } }
+            [Workspace.Screen]::LongestPause()
+            if (@($begun | Where-Object { $_.ExitCode -ne 0 }).Count) { throw "Beside an answer of $mb MB somebody heard no: $(Get-Content "$top/said/*.err" -Raw)" }
+            if ([IO.File]::ReadAllText("$top/said/long").Replace("`r", '').TrimEnd() -cne $want.TrimEnd()) { throw "The answer of $mb MB came as another one" }
+        } | Measure-Object -Minimum).Minimum
+        Write-Host ('{0,5:n0} ms  the longest pause of the window, with an answer of {1} MB' -f $pauses[$mb], $mb)
+        # [choice] A tenth of a second more than without one: what somebody types stays fluent (#1181).
+        if ($pauses[$mb] - $pauses[0] -gt 100) { throw "An answer of $mb MB held the window for $($pauses[$mb]) ms, and a short one for $($pauses[0]) ms" }
+    }
+
+    # Six agents ask what hangs. The door has four places, and still somebody can end it at once.
     $callers = 1..6 | ForEach-Object { Start-Process $ws 'pages', 'ask', 'shop', 'hangs' -PassThru -WindowStyle Hidden -RedirectStandardError "$top/said/$_" -RedirectStandardOutput "$top/said/$_.out" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {

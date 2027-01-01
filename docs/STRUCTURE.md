@@ -14,7 +14,8 @@ pkg/
   settings/     the projects, the theme, settings.json       |
   sent/         the lines the AI was given, in the menu      |
   aside/        the small window beside a sentence           |
-  card/         what is known of a place in the code        /
+  card/         what is known of a place in the code         |
+  brainstorm/   a problem and its solution, worked out with an agent: so far its record and rules /
   vcs/          asks the installed git about projects       \
   publish/      sends a new branch with permission for one project |
   calls/        who asks which server for what, from the code |
@@ -54,6 +55,9 @@ of a file with `vcs` in its own `do_job`. On the map `calls` supplies who asks w
 
 `pages` is built like `talk` and is not the pages of the wiki: its `Book` hears what happened and says what is to be done, `script` does it, and `app/custom.blood` owns both
 ([design/pages.md](design/pages.md)). Only its `keeper.blood` touches the disk, which a test holds (`app/borders_tests.blood`).
+
+`brainstorm` decides everything in files without a right, and only its `keeper.blood` touches the disk; the same test holds it
+([design/brainstorming.md](design/brainstorming.md)).
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
 data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `vcs` does it; who

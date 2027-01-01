@@ -1,7 +1,7 @@
 /// The tool with which the leading AI asks the open window, shows something in it and changes a task (issue #528, step 3; docs/design/architecture.md, "The door"). It is one
 /// file that opencode loads from the folder of the workspace, `.opencode/plugins/` (opencode v2.6.4, packages/core/src/plugin/source-directory.ts:7), beside the rules of the lead.
 ///
-///     lead ──workspace {what, …}──▶ this file, inside of opencode ──▶ ws.exe ──▶ the door of the open window ──▶ the answer, word for word
+///     lead ──workspace {what, …}──▶ this file, inside of opencode ──▶ ws.exe ──▶ the door of the open window ──▶ the answer, word for word, and a long one as a file (#1181)
 ///
 /// - The command table supplies every name, argument and description. The answer is data, even on refusal.
 /// - One array on standard input, no shell and no user text on the process command line.
@@ -40,7 +40,9 @@ fn State.texts(s: State, connected: bool) -> Vec<opencode.Paper> {
 
 priv const TOOL_JS: str = "// Written by the program Workspace at each start: what is changed here is gone then.
 import { execFile } from 'node:child_process'
-import { win32 } from 'node:path'
+import { lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, win32 } from 'node:path'
 
 const PROGRAM = process.platform === 'win32' ? @WINDOWS@ : @LINUX@
 const FOLDER = @FOLDER@
@@ -107,7 +109,7 @@ const say = (command, words, signal) => new Promise((done) => {
   // From inside of a Linux in Windows a variable gets through only when WSLENV names it.
   const env = { ...process.env, WORKSPACE_FOLDER: FOLDER, WSLENV: [process.env.WSLENV, 'WORKSPACE_FOLDER'].filter(Boolean).join(':') }
   // ws.exe waits for 30 s itself.
-  const child = execFile(PROGRAM, ['--tool', PROTOCOL, '--stdin'], { env, signal, timeout: 40000, windowsHide: true, maxBuffer: 1 << 20 }, (error, out, err) => {
+  const child = execFile(PROGRAM, ['--tool', PROTOCOL, '--stdin'], { env, signal, timeout: 40000, windowsHide: true, maxBuffer: 1 << 26 }, (error, out, err) => {
     if (error && ['ENOENT', 'EACCES'].includes(error.code)) return done({ status: 'Unavailable', text: 'ws.exe did not start. Nothing was sent.' })
     if (error && typeof error.code !== 'number') return done(unknown)
     try {
@@ -132,6 +134,48 @@ const inside = (command, result) => {
   const linux = process.env.WSL_DISTRO_NAME
   if (!linux || command.versioned) return result
   return { ...result, text: result.text.replaceAll('//wsl.localhost/' + linux + '/', '/') }
+}
+
+// Lead reads 32,000 bytes at once, below the 50 KiB where OpenCode cuts out the middle. What is longer goes into a file, and Lead gets its first 4,000 signs and the place [choice].
+// The file is where OpenCode runs, so inside of a Linux it has a path of that Linux. read shows no more than 2,000 signs of a line, so a longer one is broken at a blank, and the next begins with a sign that says so.
+// Without its version: only who has read a whole task may change it.
+const OWN = 'workspace-answer-'
+const GOES_ON = '↪ '
+const sized = result => {
+  if (Buffer.byteLength(JSON.stringify(result)) <= 32000) return result
+  const pieces = result.text.split('\\n').map(line => line.match(/.{1,999}(?:\\s|$$)|.{1,1000}/gsu) ?? [''])
+  const broken = pieces.some(p => p.length > 1)
+  const text = pieces.map(p => p.join('\\n' + GOES_ON)).join('\\n')
+  // What Workspace could not find out mostly stands at the end of its answer, and there Lead would not look.
+  const half = result.status === 'Partial'
+  let rest, folder
+  try {
+    tidy()
+    folder = mkdtempSync(join(tmpdir(), OWN))
+    const file = join(folder, 'answer.txt')
+    writeFileSync(file, text)
+    const size = ' (' + Math.ceil(Buffer.byteLength(text) / 1024) + ' KB, ' + text.split('\\n').length + ' lines) is in ' + (process.platform === 'win32' ? file.replaceAll('\\\\', '/') : file) + '. '
+    rest = (half ? 'All that Workspace could find out' + size + 'That is not everything: what Workspace could not read or has no room for is named in the text, often at its end. ' : 'The whole answer' + size) + 'Search it with grep or read it with offset. '
+      + (broken ? 'A line that begins with ' + GOES_ON.trim() + ' goes on the one before it: search for single words, and join such lines when you copy them. ' : '') + 'Do not call this tool again for the rest of it.'
+  } catch (error) {
+    // Half a file would only take the room that is missing.
+    try { if (folder) rmSync(folder, { recursive: true }) } catch {}
+    rest = 'The rest could not be saved: ' + (error.code ?? error.message) + '.'
+  }
+  // Not half of a sign at either end.
+  const first = text.slice(0, 4000).replace(/[\\ud800-\\udbff]$$/, '')
+  const last = half ? '\\n\\n[...]\\n\\n' + text.slice(-1000).replace(/^[\\udc00-\\udfff]/, '') : ''
+  return { status: result.status === 'Read' ? 'Partial' : result.status, text: 'This is only the beginning. ' + rest + '\\n\\n' + first + last }
+}
+// After seven days nobody looks for one any more, as with OpenCode's own files. Looked at when OpenCode starts, and before each new one. Those of other people on this computer stay, for they cannot be deleted.
+const tidy = () => {
+  try {
+    for (const name of readdirSync(tmpdir())) {
+      if (!name.startsWith(OWN)) continue
+      const old = join(tmpdir(), name)
+      try { if (Date.now() - lstatSync(old).mtimeMs > 604800000) rmSync(old, { recursive: true }) } catch {}
+    }
+  } catch {}
 }
 
 // A page takes its values as words, name=value, and a list as the same name again and again.
@@ -172,6 +216,7 @@ const protectPages = event => {
 export default {
   id: 'workspace',
   async setup(context) {
+    tidy()
     await context.session.hook('context', checkDelivery)
     await context.session.hook('context', addNotes(context.session))
     await context.session.hook('compaction', checkDelivery)
@@ -211,7 +256,7 @@ export default {
           if (!valid(field.shape, value)) throw new Error('Give a valid ' + field.name + '. ' + field.help)
           words.push(value)
         }
-        return { content: JSON.stringify(inside(command, await say(command, words, call.signal))) }
+        return { content: JSON.stringify(sized(inside(command, await say(command, words, call.signal)))) }
       },
     }))
   },
