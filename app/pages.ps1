@@ -54,6 +54,11 @@ function Ask([string[]]$Words, [int]$Code, [string]$Has) {
     Write-Host ('{0,5:n2} s  ws {1}' -f $took, ($Words -join ' '))
     [pscustomobject]@{ said = $said; took = $took }
 }
+# While a page may be writing to it: one that is only shared for reading would make its write fail.
+function Read-Notes {
+    $file = [IO.File]::Open("$page/notes.txt", 'OpenOrCreate', 'Read', 'ReadWrite')
+    try { [IO.StreamReader]::new($file).ReadToEnd() } finally { $file.Dispose() }
+}
 function Get-Hands { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*hand.mjs*' -and $_.CommandLine -like "*$name*" }) }
 
 # Until the projects are known, which are looked for after the window is there.
@@ -116,7 +121,7 @@ try {
     $caller = Start-Process $ws 'pages', 'do', 'shop', '1', 'half' -PassThru -WindowStyle Hidden -RedirectStandardError "$top/said/half" -RedirectStandardOutput "$top/said/half.out"
     $null = $caller.Handle    # Else its exit code is lost.
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    while ([IO.File]::ReadAllText("$page/notes.txt") -ne 'a;half;') { if ($clock.Elapsed.TotalSeconds -gt 20) { throw 'The act does not begin' }; Start-Sleep -Milliseconds 50 }
+    while ((Read-Notes) -ne 'a;half;') { if ($clock.Elapsed.TotalSeconds -gt 20) { throw 'The act does not begin' }; Start-Sleep -Milliseconds 50 }
     $process.Kill()
     if (-not $caller.WaitForExit(10000) -or $caller.ExitCode -ne 3) { throw "Its caller heard $($caller.ExitCode) and not 3, unknown" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -126,7 +131,7 @@ try {
     Wait-Projects
     $null = Ask @('pages', 'about', 'shop') 0 'shop 1 half, by a terminal: nobody knows how it ended'
     $null = Ask @('pages', 'do', 'shop', '1', 'note', 'text=b') 0 'Wrote b'
-    $notes = [IO.File]::ReadAllText("$page/notes.txt")
+    $notes = Read-Notes
     if ($notes -ne 'a;half;b;') { throw "Something was done twice or not at all: $notes" }
     'killed in the middle of an act: unknown, and done once'
 } finally {

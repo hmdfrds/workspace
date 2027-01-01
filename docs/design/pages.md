@@ -131,10 +131,10 @@ stateDiagram-v2
     Begins --> NothingDone: the disk refuses the line
     Works --> Done: it says so
     Works --> Failed: it throws
-    Works --> Unknown: stopped, died, closed, no power
+    Works --> Unknown: stopped, died, Workspace closed, no power
 ```
 
-**First the list, then the deed.** Before an act begins, a line in `Pages/NAME/acts.jsonl` says who wants what, and when it has ended a second one says how. So nothing was ever done that does not stand there. A line without its second one means: nobody
+**First the list, then the deed.** Before an act begins, a line in `Pages/NAME/acts.jsonl` says who wants what, and when it has ended a second one says how. A line without its second one means: nobody
 knows how far it came. That is what the caller hears too, with a status of its own (`Unknown`, `ws.exe` ends with 3), and **nothing is done a second time by itself**. Only whoever looks at the thing itself can say what is there.
 [Stripe](https://docs.stripe.com/error-low-level) treats a payment whose end is unknown the same way.
 
@@ -147,14 +147,17 @@ What was done with it last:
 | Rule | Why |
 |---|---|
 | An act names the version in which it was read | Somebody can put another one to use meanwhile, in which `delete` does something else. Then nothing is done, and the answer says what it does now |
-| Nobody breaks off an act that has begun, except with `ws pages stop` | Half a deed is worse than one that takes long. It stands in the list with its number as long as it runs |
+| No time limit breaks off an act that has begun. Only `ws pages stop` does, a fault of its own that it does not catch, and the end of Workspace | Half a deed is worse than one that takes long. `ws pages about` shows it with its number as long as it runs |
+| Whoever stops it hears that nobody knows how far it came | They have most likely stopped to wait for it, and would hear it nowhere else |
+| Each act has a new process, which ends with its answer | What an act has left behind can fail later, and the engine cannot say whose fault it was: it would break off the next one. So an act has to `await` everything |
 | One that still waits for its turn when nobody waits for it any more does not begin | After five minutes nobody expects it |
-| Acts have processes of their own: four for a page, eight for all | One may take an hour. At least four places stay for questions |
+| Acts have places of their own: four for a page, eight for all | One may take an hour. At least four places stay for questions. Whoever waits hears behind which runs |
 | One that throws is told as "could not do all of it" | It may have done a part before |
 | The list does not wait for the disk to flush | A flush takes up to seconds on a busy disk ([saving.md](saving.md)), a line without one [0.3 ms](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/began/README.md). It survives that the program is killed. A loss of the power can take the last seconds of the list along |
 | When only the second line cannot be written, the caller hears the answer and that | The deed is done |
-| Values and answers are short in the list, and a hidden value (`\|\|…\|\|`) is not in it | It is for finding out what happened, and everybody can read the file |
-| At 1 MB the list moves to `acts.old.jsonl` | That is more than a thousand acts |
+| Values and answers are short in the list, and [hidden values](secrets.md) (`\|\|…\|\|`) are not in it | It is for finding out what happened, and everybody can read the file |
+| A list that cannot be read is told as that, and a broken line spoils only itself | Whoever looks whether something was done must not think that nothing was |
+| At 1 MB the list moves to `acts.old.jsonl`, and the one that was there goes | That is more than a thousand acts |
 
 **Who it was** says the caller: `ws.exe` tells `Lead` for Lead's tool, the name in `AI_AGENT` for an AI in a terminal (Claude Code and opencode set it), and else "a terminal". It is for the reader and gives no right to anything, for everybody may do
 everything here.
