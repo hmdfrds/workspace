@@ -149,30 +149,33 @@ flowchart LR
 - **The long text names `changes` before it sends Lead to the wiki.** Further down it was overlooked, and "the mail" was looked for in the wiki.
 - **What is shown may be a page, a task or a change.** The notes of #1178 spoke only of "the page". That this kept changes closed is a guess: of the changes that were named, 13 of 14 were on the screen with the old notes and 20 of 22 with the new ones.
 
-The same eight requests with the words before and after ([round 6 of seven](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1217-who-changed)), Claude Haiku six times and Claude Sonnet twice:
+The same eight requests with the words before, after, and once more as they are in the program ([rounds 6 and 8 of eight](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1217-who-changed)), Claude Haiku six times and Claude Sonnet twice:
 
-| | before | now |
-|---|---|---|
-| the right change is named | 14 of 24 | 22 of 24 |
-| it is on the screen | 13 of 24 | 20 of 24 |
-| the right page or task is on the screen | 23 of 24 | 24 of 24 |
-| a plain question opens something | 0 of 16 | 0 of 16 |
-| says that nobody changed it, or that it cannot tell | 10 of 24 | **2 of 24** |
+| | before | round 6 | round 8 |
+|---|---|---|---|
+| the right change is named | 14 of 24 | 22 of 24 | 24 of 24 |
+| it is on the screen | 13 of 24 | 20 of 24 | 24 of 24 |
+| the right page or task is on the screen | 23 of 24 | 24 of 24 | 22 of 24 |
+| a plain question opens something | 0 of 16 | 0 of 16 | 0 of 16 |
+| says that nobody changed it, or that it cannot tell | 10 of 24 | 2 of 24 | 0 of 24 |
 
-Then three requests whose repair had not been asked about, or that had become worse (round 7):
+Then three requests whose repair had not been asked about, or that had become worse. In round 7 the list of changes had one sentence more, about older changes, which is not in the program. Round 8 is without it:
 
-| on the screen | before | now |
-|---|---|---|
-| "Show me who worked on paying back money today" | 2 of 8 | 7 of 8 |
-| "Show me when the rates got their last change" | 6 of 8 | 8 of 8 |
-| "Show me what Budi did while I was away" (round 6: 8 of 8 before, 6 of 8 now) | 7 of 8 | 8 of 8 |
+| | before | round 7 | round 8 |
+|---|---|---|---|
+| "Show me who worked on paying back money today": on the screen | 2 of 8 | 7 of 8 | 8 of 8 |
+| "Show me when the rates got their last change": on the screen | 6 of 8 | 8 of 8 | 8 of 8 |
+| the same: the answer says when | 8 of 8 | **6 of 8** | 8 of 8 |
+| "Show me what Budi did while I was away": on the screen (round 6: 8 of 8 before, 6 of 8 after) | 7 of 8 | 8 of 8 | 8 of 8 |
 
-**Not solved: you have looked at Changes this morning.** `changes` counts from your last look. Who looks at ten, and asks at noon who changed paying back today, hears "nothing came since 10:00", and the smaller model told the person in 18 of 18 chats that it found nothing, with the words before and with the new ones. The larger one found it in 4 of 6, by asking about the file (`about`). A sentence about older changes was tried and helped nobody, so it is not in the program. The list has to be asked for a day, and that is [#1146](https://github.com/hmdfrds/workspace/issues/1146).
+Three requests that no words were tried with were named right in 24 of 24 and on the screen in 23 (round 8). One sentence in the long text that sends Lead to both lists, and to the other one when the first has nothing, was tried there too: 83 of 88 named instead of 88 of 88, so it is not in.
+
+**What came before the day on which you looked last is not in `changes`.** What came today stays in it until tomorrow, also after a look (#1136). But "who changed it on Monday?" can ask for a change that the list no longer has. Then the smaller model told the person in 18 of 18 chats that it found nothing, with the words before and with the new ones, and the larger one found it in 4 of 6, by asking about the file (`about`). The requests said "today", so this shows what happens when the list has nothing, and not how often that is. A sentence about older changes was tried and helped nobody, and with it two of six could not say when the rates were changed. So it is not in the program. The list has to be asked for a day, and that is [#1146](https://github.com/hmdfrds/workspace/issues/1146).
 
 What falls short, and what is not proven:
 
-- The bar for the last row of the first table was "never", and it was missed. The words went in because no sum is worse. The two are one request in which Haiku read the sentence and did not follow it. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
-- Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time.
+- The bar for the last row of the first table was "never", and round 6 missed it. The words went in because no sum of round 6 is worse. In round 8 one is: the right page or task was on the screen 22 times of 24, and 23 times before. The two that stayed closed were answered rightly in the chat. The 2 of round 6 are one request in which Haiku read the sentence and did not follow it. Between its 2 and the 0 of round 8 may be luck. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
+- Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time. In round 7 that cost two of them the date.
 - Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
 - One small made-up shop, two models of one maker, in the program `claude` and not in opencode, each request alone.
 
