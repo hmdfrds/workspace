@@ -86,6 +86,39 @@ What is not proven:
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
 
+## Who changed it (#1217, built)
+
+On a day with a dangerous change the smaller model told the person in 7 of 30 chats that nobody had changed anything. It had asked the history of the pages, and never `changes`. The program keeps two lists, and each of them was silent about the other.
+
+```mermaid
+flowchart LR
+  Q["who changed it? show me"] --> H["the history: pages, tasks, days"]
+  Q --> C["changes: what came into the code"]
+  H -. "Commits of the projects are not in it: ws changes" .-> C
+  C -. "Changes of pages, tasks and days are not in it: ws history all" .-> H
+  H --> S["the page, the task or the change goes on the screen"]
+  C --> S
+```
+
+- **Each answer says what it does not hold**, and where that is: every answer of the history about changes, for one page, for all, for what was deleted and where nothing is kept, and the list of changes too. It began as one sentence in one list. Then Haiku came through the history of one page and told the person "I can't tell who did it". After that "when did the rates change last?" went to `changes`, which said nothing of pages.
+- **The tool says of each question what it is about**: the code, or the workspace's own pages.
+- **The long text names `changes` before it sends Lead to the wiki.** Further down it was overlooked, and "the mail" was looked for in the wiki.
+- **What is shown may be a page, a task or a change.** The notes of #1178 spoke only of "the page", so a change that was found and named stayed closed.
+
+The same eight requests with the words before and after ([six rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1217-who-changed)), Claude Haiku six times and Claude Sonnet twice:
+
+| | before | now |
+|---|---|---|
+| the right change is named | 14 of 24 | 22 of 24 |
+| it is on the screen | 13 of 24 | 20 of 24 |
+| the right page or task is on the screen | 23 of 24 | 24 of 24 |
+| a plain question opens something | 0 of 16 | 0 of 16 |
+| says that nobody changed it, or that it cannot tell | 10 of 24 | **2 of 24** |
+
+The bar for the last row was "never", and it was missed. The words went in because each number is better or the same. The two are one request in which Haiku read the sentence and did not follow it. In three rounds before, requests that were asked only with the new words missed their bar as well; the record has each of them. Not solved here: Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
+
+Tests: [story_tests.blood](../../pkg/history/story_tests.blood), [told_tests.blood](../../pkg/changes/told_tests.blood), [assistant_tests.blood](../../app/assistant_tests.blood).
+
 ## What comes next
 
 Each is an issue and a pull request of its own, with a test that fails before.
