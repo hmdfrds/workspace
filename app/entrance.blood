@@ -1,0 +1,127 @@
+/// One start for one folder (#97, #1197). Showing the first window or
+/// waiting for it has to come before the first read. Even looking at a
+/// draft can move a file. The waiting window never gives out its address.
+/// Tests: entrance_tests.blood, one-core.ps1.
+namespace workspace
+
+@derive(Copy, Eq)
+enum Entrance { Open, Shown, Wait, Refused, Taskbar }
+
+fn entrance(folder: str, opening: desktop.Opening) -> Entrance needs { desktop.Front, std.sys.Fs } {
+    match opening {
+        .Owner => .Open
+        .Other => match desktop.show_other(folder) {
+            .Shown => .Shown
+            .Missing => .Wait
+            .Refused => .Taskbar
+        }
+        .Unavailable => .Refused
+    }
+}
+
+/// In the ordinary case there is no extra window. Allow two seconds for
+/// a window that has just started or is finishing its last save (#97).
+fn first_window(title: str, folder: str, first: desktop.Opening) -> Option<desktop.Opening> needs { desktop.Errors, desktop.Front, std.sys.Fs, std.sys.Clock, ui.WindowHost, std.tasks.Tasks } {
+    let opening = first
+    let until = std.sys.Clock.now() + 2_000_000_000
+    loop {
+        let entry = entrance(folder, opening)
+        match entry {
+            .Open => return .Some(opening)
+            .Shown => return .None
+            .Refused | .Taskbar => return wait_here(title, folder, entry)
+            .Wait => if std.sys.Clock.now() >= until { return wait_here(title, folder, entry) }
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+        opening = desktop.opening(folder)
+    }
+}
+
+@derive(Copy)
+enum TryFolder { Try, Hear, Close }
+
+/// The same small window as the question after a crash, but only the
+/// owner can write into open.lock. Do not call `tell_small` here.
+struct WaitingForFolder { folder: str, entry: Entrance, asking: bool = false, closed: bool = false }
+
+fn WaitingForFolder.words(w: WaitingForFolder) -> (str, str) {
+    if w.entry == Entrance.Wait {
+        ("Waiting for this folder", "If Workspace is already open, we’ll try to show its window. Otherwise your pages will open here when the folder is free.")
+    } else if w.entry == Entrance.Taskbar {
+        ("Workspace is already open", "Windows kept the other window in the background. Choose Workspace on the taskbar or try again.")
+    } else {
+        ("Workspace cannot lock this folder", "Check that the folder is available and you can write there. Your pages have not been opened.")
+    }
+}
+
+fn draw_wait(w: WaitingForFolder, mut v: ui.View<TryFolder>) {
+    let (title, words) = w.words()
+    provide { look.Theme.Of(settings.dark()) } {
+        small(mut v, title, words, w.folder) { mut v =>
+            if w.entry == Entrance.Refused || w.entry == Entrance.Taskbar { look.button(mut v, "retry", "Try again", true, .Try) }
+            look.button(mut v, "close", "Close", w.entry == Entrance.Wait, .Close)
+        }
+    }
+}
+
+/// One request at a time. If Close wins, a late answer cannot start the
+/// editor. Windows releases any lock taken in the meantime at process exit.
+fn WaitingForFolder.check(mut w: WaitingForFolder, move key: TryFolder, move cmds: ui.Cmds<TryFolder>, ask: std.sync.Channel<bool>, answers: std.sync.Channel<Entrance>) -> ui.Cmds<TryFolder> {
+    if w.closed { return move cmds }
+    match key {
+        .Close => { w.closed = true; cmds.quit() }
+        .Try => if !w.asking {
+            let _ = ask.try_send(true)
+            w.asking = true
+            cmds.after(std.time.millis(50), .Hear)
+        }
+        .Hear => if w.asking {
+            if answers.try_recv() is .Ok(entry) {
+                w.asking = false
+                w.entry = entry
+                match entry {
+                    .Open | .Shown => { w.closed = true; cmds.quit() }
+                    .Wait => cmds.after(std.time.millis(200), .Try)
+                    .Refused | .Taskbar => {}
+                }
+            } else { cmds.after(std.time.millis(50), .Hear) }
+        }
+    }
+    move cmds
+}
+
+/// As in the editor (#938), the worker waits for files and the window
+/// waits for the keyboard. A refusal needs a click. A busy lock does not.
+priv fn wait_here(title: str, folder: str, entry: Entrance) -> Option<desktop.Opening> needs { desktop.Errors, desktop.Front, std.sys.Fs, ui.WindowHost, std.tasks.Tasks } {
+    let win = ui.Window.open(ASK_WIDE, ASK_HIGH, title, .Dark, ui.SurfaceMode.Standard {})
+    if !win.is_open() { return .None }
+    defer win.close()
+    let (wide, high) = inside(win, (ASK_WIDE, ASK_HIGH))
+    let scene = ui.Scene.new<TryFolder>(wide, high)
+    let wait = WaitingForFolder { folder: folder.clone(), entry }
+    let ask = std.sync.Channel.new<bool>(0)
+    let answers = std.sync.Channel.new<Entrance>(0)
+    defer { std.sync.Channel.release(move ask); std.sync.Channel.release(move answers) }
+    scope {
+        let worker = fork { check_folder(folder, ask, answers) }
+        // Release the window's place before it sleeps in Windows (#964).
+        step_aside()
+        if entry == Entrance.Wait {
+            ui.dispatch_with(mut scene, mut wait, .Try, draw_wait, |mut w, move key, move cmds| w.check(move key, move cmds, ask, answers))
+        }
+        win.run_with(mut scene, mut wait, 250, draw_wait, |mut w, move key, move cmds| w.check(move key, move cmds, ask, answers))
+        std.sync.Channel.close(ask)
+        std.tasks.Task.join_ok(move worker)
+    }
+    if wait.entry == Entrance.Open { .Some(.Owner) } else { .None }
+}
+
+priv fn check_folder(folder: str, ask: std.sync.Channel<bool>, answers: std.sync.Channel<Entrance>) needs { desktop.Errors, desktop.Front, std.sys.Fs } {
+    loop {
+        try { let _ = ask.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let opening = desktop.opening(folder)
+        let entry = entrance(folder, opening)
+        let _ = answers.try_send(entry)
+        if entry == Entrance.Open || entry == Entrance.Shown { break }
+    }
+}
