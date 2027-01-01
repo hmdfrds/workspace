@@ -1,7 +1,7 @@
 /// How the text of a page gets its place on the disk: the new file is made beside it and flushed, then the page is looked at once more, and only then the new one
 /// takes its name (#938). The flush is what takes seconds on a busy disk (84 to 89 % of the time of slow saves, workspace-evidence, trials/938-disk). What another
 /// program wrote meanwhile was written over without a word, for the page was looked at before it. Now only the look itself and the renaming lie between (5 ms):
-/// no system has a "rename only if nobody changed it" for programs that share no lock.
+/// a change by another program can still fall between the last read and a rename or removal. The copy is checked too, byte for byte (#1075).
 ///
 ///     read ──▶ what to write ──▶ made beside, flushed ──▶ still as it was read? ──yes──▶ renamed
 ///      ▲                                                       │ no
@@ -17,49 +17,56 @@ priv const TRIES: u64 = 5
 /// leave the page without its name until the new words are written, and for good when the disk is full or the power goes in between.
 /// `wrote`: what the page may hold even when this fails.
 fn place(path: str, known: str, text: str, join: bool, mut acts: Vec<Act>, mut wrote: Vec<str>) -> Kept needs { std.sys.Fs } fails { std.sys.IoError } {
-    let aside = ""
     for _ in 0..TRIES {
         let was = raw(path)?
         let there: Option<str> = match was { .Some(bytes) => text_in(bytes), .None => .None }
         let both: Option<str> = if join && there is .Some(t) { joined(known, t, text) } else { .None }
         let fits = both is .Some(_)
         let all: str = match both { .Some(t) => t.clone(), .None => text.clone() }
-        // The same words are not written again.
-        let same = there is .Some(t) && t == all
-        if same || fits || was is .None || there is .Some(t) && t == known {
-            // Made in a try before this one, and nobody needs it any more.
-            if aside != "" && !same { std.sys.Fs.remove(aside)?; aside = "" }
-        } else {
-            if aside == "" { aside = free_beside(path)? }
-            put_bytes(aside, was ?? [])?
-        }
-        if !same { wrote.push(all.clone()) }
-        let now = std.bytes.of_str(all)
-        let done = same || try { swap(path, was, now)? } catch { std.sys.IoError { kind, path: at } => if holds(path, now) { true } else {
-            // That version still stands under its own name then, and the next try makes this copy again. When nobody can see that, the copy stays: it can be the only one.
-            if aside != "" && holds(path, was ?? []) { let _ = try std.sys.Fs.remove(aside) }
-            fail std.sys.IoError { kind, path: at }
-        } }
-        if !done { continue }
         let again = join && known != "" && was is .None
-        if !same { acts.push(Act { path: path.clone(), was, now: .Some(now) }) }
+        if there is .Some(t) && t == all { return Kept { text: all, aside: "", again } }
+
+        // Only the copy made in this try can still be ours. A name found free can already be taken.
+        let aside = ""
+        if !fits && was is .Some(old) && there != .Some(known.clone()) {
+            aside = free_beside(path)?
+            let named = false
+            try { publish(aside, old, mut named)? } catch { e => {
+                if !named && e.kind is .Exists { continue }
+                if named && holds(path, old) { let _ = try discard(aside, was) }
+                fail std.sys.io(e.kind, path)
+            } }
+        }
+        wrote.push(all.clone())
+        let now = std.bytes.of_str(all)
+        let done = try { swap(path, was, now, aside)? } catch { e => if holds(path, now) { true } else {
+            // The original may be gone. Keep its copy unless we can see both.
+            if aside != "" && holds(path, was ?? []) { let _ = try discard(aside, was) }
+            fail e
+        } }
+        if !done { discard(aside, was)?; continue }
+        acts.push(Act { path: path.clone(), was, now: .Some(now) })
         return Kept { text: all, aside, again }
     }
-    // Who wrote all the time has the page, and this copy is one of its older versions.
-    if aside != "" { let _ = try std.sys.Fs.remove(aside) }
     fail std.sys.io(std.sys.IoKind.WouldBlock, path)
+}
+
+/// Another editor may have taken this name even when the page itself has not changed.
+priv fn discard(aside: str, was: Option<Vec<u8>>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if aside != "" && was is .Some(old) && holds(aside, old) { std.sys.Fs.remove(aside)? }
 }
 
 /// Gives a page these bytes, whole and flushed, if it still holds `seen` (none: there is no file) when they are ready. False: it holds something else, and nothing was changed.
 /// A disk can do that and fail at the last step, the name in the folder (`put_bytes`): after a no the page may hold them all the same, and only who looks knows.
 /// Shortcut: on Linux the new page can be read by its owner only, whatever could read it before. The program does not run there yet (#121).
-fn swap(path: str, seen: Option<Vec<u8>>, bytes: Vec<u8>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+fn swap(path: str, seen: Option<Vec<u8>>, bytes: Vec<u8>, aside: str = "") -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let new = beside_for_now(path)
     let named = false
     // Also when another one was faster, and when the disk says no.
     defer { if !named { let _ = try std.sys.Fs.remove(new) } }
     try {
         put_bytes(new, bytes)?
+        if aside != "" && raw(aside)? != seen { return false }
         if raw(path)? != seen { return false }
         std.sys.Fs.rename(new, path)?
         named = true
@@ -70,8 +77,8 @@ fn swap(path: str, seen: Option<Vec<u8>>, bytes: Vec<u8>) -> bool needs { std.sy
 
 /// A name that no other program and no other window takes, and that is no page. It is made like those of Blood itself (`std.os.replace_file`), so whoever passes over
 /// those passes over this one too (pkg/backup/pack.blood). One that is left behind when the power goes does no harm.
-priv fn beside_for_now(path: str) -> str needs { std.sys.Fs } {
+fn beside_for_now(path: str, attempt: u64 = 0) -> str needs { std.sys.Fs } {
     let from = try { std.text.rfind(path, "/")? + 1 } catch { std.NotFound => 0u64 }
     let (own, once) = std.sys.Fs.temp_seed(path[from..].clone())
-    "${path[0..from]}.${path[from..]}.blood-tmp-${own}-${once}"
+    std.os.temp_name_bytes_in(.Posix, path[0..from], path[from..], own, std.u64.wrapping_add(once, attempt)).to_str_lossy()
 }

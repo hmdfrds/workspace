@@ -71,6 +71,10 @@ flowchart LR
 
 **An old version that goes back** goes over whatever the file holds by then, also when an AI wrote it a second ago and the window has not read that yet. The history keeps both, so no copy is put beside it. **Put words back** on a task is different: it changes the page that is open, so it is saved like typed words, and what another program wrote in the same line meanwhile is kept beside it.
 
+**Two edits to the same line.** The other version gets a name such as `24 (2).md` before the page changes. If another program got there first, Workspace takes the next name. After the slow part of the save it checks both files again. It starts over if either changed, and removes a spare copy only while it still holds exactly the bytes put there. A writer can still come between the last check and a rename or removal ([#1075](../../pkg/files/place_tests.blood)).
+
+A new task and a copy both get their names as complete files. On Windows a hard link gives the finished file its name. When the volume cannot make links, the program asks for a copy that refuses an occupied name. On the [Windows share of a Linux](../../pkg/shares/copies_tests.blood), `pkg/shares` does this with `MoveFileExW` on a file in the same folder. It leaves out `MOVEFILE_REPLACE_EXISTING`. The page waits for the copy to be flushed.
+
 An old day, an old task or old notes of the map go back in the same line (`write_again` in `app/past.blood`), and every area reads its files again when the answer is there. Before that a look would still find the new text.
 
 **The end.** The window stays until the disk has every word (`app/leaving.blood`). On a disk that works nobody sees it: a save takes 3 to 5 ms in the middle.
