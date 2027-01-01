@@ -1,5 +1,6 @@
 /// Who gets a process, and when. Each question has one for itself while it is answered: a script that hangs holds up nobody else, and Stop ends just that one (#970, measured on the day-one
-/// trial: workspace-evidence, docs/design/trials/970-custom-pages/day-one).
+/// trial: workspace-evidence, docs/design/trials/970-custom-pages/day-one). Acts have processes of their own: one may take an hour, and nobody breaks it off, so it must not take the place
+/// of a question.
 ///
 ///     Starts ──it says "ready"──▶ Rests ──a question──▶ Has ──it answers──▶ Rests ──IDLE_MS, its place is needed, or it is spent──▶ ended
 ///        └── it dies, or START_MS ──▶ gone, and the first question that waits for it fails
@@ -11,13 +12,15 @@ namespace pages
 @derive(Copy)
 pub enum Does { Starts { since: i64 }, Rests { since: i64 }, Has { run: u64 } }
 
-/// A process of a page. `sum`: of the script that it has loaded (`Used.sum`). "": it seals.
-pub struct Hand { id: u64, page: str, sum: str, does: Does }
+/// A process of a page. `sum`: of the script that it has loaded (`Used.sum`). "": it seals. `act`: it does what changes something, and answers no questions.
+pub struct Hand { id: u64, page: str, sum: str, act: bool = false, does: Does }
 
-/// So many questions to one page are answered at once. The others wait [choice]: one process takes about 60 MB.
+/// So many questions to one page are answered at once, and as many acts done. The others wait [choice]: one process takes about 60 MB.
 const MOST: u64 = 4
 /// And so many to all pages together [choice].
 const MOST_ALL: u64 = 12
+/// So many acts of all pages together. The other places stay for questions, also when each of these takes for ever [choice].
+const MOST_ACTS: u64 = 8
 /// Most answers are there sooner, so the next question takes the process that is free then. Before that a further one would start for nothing, and a start takes longer.
 const BUSY_MS: i64 = 60
 /// A person or an AI asks the same page again within this time, or much later [choice].
@@ -26,14 +29,20 @@ const IDLE_MS: i64 = 30_000
 const START_MS: i64 = 20_000
 
 /// Whether this question is answered by such a process.
-fn Run.needs(r: Run, h: Hand) -> bool { r.page == h.page && r.sum != "" && r.sum == h.sum }
+fn Run.needs(r: Run, h: Hand) -> bool { r.page == h.page && r.sum != "" && r.sum == h.sum && r.act == h.act }
 
 fn Book.end(mut b: Book, id: u64) { b.hands.retain(|h| h.id != id); b.orders.push(.Work(.End { id })) }
 
-priv fn Book.start(mut b: Book, page: str, sum: str, move does: Does) -> u64 {
+priv fn Book.start(mut b: Book, page: str, sum: str, act: bool, move does: Does) -> u64 {
     b.ids += 1
-    b.hands.push(Hand { id: b.ids, page: page.clone(), sum: sum.clone(), does })
+    b.hands.push(Hand { id: b.ids, page: page.clone(), sum: sum.clone(), act, does })
     b.ids
+}
+
+/// The question or the act goes to its process.
+fn Book.give(mut b: Book, ix: u64, id: u64) {
+    let .Call { name, values, folders, .. } = b.runs[ix].what else { return }
+    b.orders.push(.Work(.Give { id, line: "{\"run\":${b.runs[ix].n},\"of\":\"${if b.runs[ix].act { "acts" } else { "asks" }}\",\"name\":\"${name}\",\"values\":${values},\"folders\":${folders}}" }))
 }
 
 /// In the order in which they came.
@@ -46,22 +55,22 @@ fn Book.hand_out(mut b: Book, now: i64) {
         let (n, page) = (b.runs[ix].n, b.runs[ix].page.clone())
         match b.runs[ix].what {
             .Use { .. } => {
-                if !b.has_room("") { continue }
-                let id = b.start(page, "", .Has { run: n })
+                if !b.has_room("", false) { continue }
+                let id = b.start(page, "", false, .Has { run: n })
                 b.orders.push(.Work(.Seal { id, page }))
                 b.runs[ix].stage = .Works { id, since: now }
             }
-            .Ask { ask, values, folders, used } => {
+            .Call { deed, used, .. } => {
                 if b.hands.find_index(|h| h.does is .Rests { .. } && b.runs[ix].needs(h)) is .Some(at) {
                     let id = b.hands[at].id
                     b.hands[at].does = .Has { run: n }
-                    b.orders.push(.Work(.Give { id, line: "{\"run\":${n},\"ask\":\"${ask}\",\"values\":${values},\"folders\":${folders}}" }))
-                    b.runs[ix].stage = .Works { id, since: now }
+                    if deed is .Some(d) { b.orders.push(.Note { page, deed: d.clone() }); b.runs[ix].stage = .Begins { id, lost: .None } }
+                    else { b.give(ix, id); b.runs[ix].stage = .Works { id, since: now } }
                     continue
                 }
                 if coming.find_index(|id| b.hands.any(|h| h.id == id && b.runs[ix].needs(h))) is .Some(at) { let _ = coming.remove(at) ?? 0; continue }
-                if (now - b.runs[ix].asked < BUSY_MS && b.hands.any(|h| b.runs[ix].needs(h))) || !b.has_room(page) { continue }
-                let id = b.start(page, b.runs[ix].sum.clone(), .Starts { since: now })
+                if (now - b.runs[ix].asked < BUSY_MS && b.hands.any(|h| b.runs[ix].needs(h))) || !b.has_room(page, b.runs[ix].act) { continue }
+                let id = b.start(page, b.runs[ix].sum.clone(), b.runs[ix].act, .Starts { since: now })
                 b.orders.push(.Work(.Begin { id, page, script: used.script.clone() }))
             }
             .Told => {}
@@ -69,13 +78,14 @@ fn Book.hand_out(mut b: Book, now: i64) {
     }
 }
 
-/// Room for one more that answers for this page, or that seals (""). When all places are taken, the process that rests longest gives its own up: what rests has another script or is of another
-/// page, or it would have been given the question. So after a page is put to use again, those with the old script hold up nobody.
-priv fn Book.has_room(mut b: Book, page: str) -> bool {
-    let full = page != "" && b.hands.count(|h| h.page == page && h.sum != "") >= MOST
-    if !full && b.hands.len() < MOST_ALL { return true }
+/// Room for one more that answers for this page or acts for it, or that seals (""). When all places are taken, the process that rests longest gives its own up: what rests has another script or
+/// is of another page, or it would have been given the question. So after a page is put to use again, those with the old script hold up nobody.
+priv fn Book.has_room(mut b: Book, page: str, act: bool) -> bool {
+    let full = page != "" && b.hands.count(|h| h.page == page && h.sum != "" && h.act == act) >= MOST
+    let acts = act && b.hands.count(|h| h.act) >= MOST_ACTS
+    if !full && !acts && b.hands.len() < MOST_ALL { return true }
     let (oldest, id) = (i64.MAX, 0u64)
-    for h in b.hands { if h.does is .Rests { since } && since < oldest && (!full || h.page == page) { oldest = since; id = h.id } }
+    for h in b.hands { if h.does is .Rests { since } && since < oldest && (!full || h.page == page) && (!(full || acts) || h.act == act) { oldest = since; id = h.id } }
     if id == 0 { return false }
     b.end(id)
     true

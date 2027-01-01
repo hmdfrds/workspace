@@ -1,25 +1,34 @@
-/// One question to a page, from the first word to its end. To put a page to use is one too: so it has a number, somebody can wait for it again, and stop it.
+/// One question to a page or one act of it, from the first word to its end. To put a page to use is one too: so it has a number, somebody can wait for it again, and stop it.
 ///
 ///     Waits ──a process is free──▶ Works ──it answers, fails, dies, is stopped──────────────▶ Over ──KEPT_MS──▶ forgotten
 ///       │                            └──use: it is sealed──▶ Saves ──the disk says yes or no──▶ Over
 ///       └──stopped, or its page cannot be started─────────────────────────────────────────────▶ Over
 ///
-/// **Every run ends, whatever happens** (orders_tests.blood): a process that dies is told, one that hangs goes when nobody waited for it for LEFT_MS, and to seal has SEAL_MS.
+/// An act has a line in the list of who did what before it begins, and another one when it ends (acts.blood):
+///
+///     Waits ──a process is free──▶ Begins ──the line is there──▶ Works ──▶ Ends ──the line is there, or cannot be──▶ Over
+///                                    └──it cannot be written──▶ Over, and nothing was done
+///
+/// **Every question ends, whatever happens** (orders_tests.blood): a process that dies is told, one that hangs goes when nobody waited for it for LEFT_MS, and to seal has SEAL_MS.
+/// **An act that has begun is broken off by nobody but a person or an AI that says stop.** Half a deed is worse than one that takes long, and it stands in the list as long as it runs.
 /// **Nobody at the door waits for long**: after WAIT_MS they hear the number and can ask again.
 /// Tests: pages_tests.blood and orders_tests.blood.
 namespace pages
 
 /// `before`: the version in use when it began. `values` and `folders`: JSON. `used`: the version that answers, also when another one is put to use meanwhile.
-pub enum What { Use { why: str, at: i64, before: Option<Used> }, Ask { ask: str, values: str, folders: str, used: Used }, Told }
+/// `deed`: what the list says of an act before it begins. None: a question.
+pub enum What { Use { why: str, at: i64, before: Option<Used> }, Call { deed: Option<Deed>, name: str, values: str, folders: str, used: Used }, Told }
 
-pub enum Stage { Waits, Works { id: u64, since: i64 }, Saves { used: Used }, Over { reply: Reply, at: i64 } }
+/// `lost`: it came to its end while its first line was being written. That line stands there then, so the end is written too.
+pub enum Stage { Waits, Begins { id: u64, lost: Option<Reply> }, Works { id: u64, since: i64 }, Saves { used: Used }, Ends { reply: Reply }, Over { reply: Reply, at: i64 } }
 
 /// Somebody at the door.
 @derive(Copy)
 pub struct Wait { from: u64, since: i64 }
 
-/// `left`: when somebody waited for it last. `sum`: of the script that answers (`Used.sum`), also when it is over. "": it puts the page to use.
-pub struct Run { n: u64, page: str, sum: str = "", what: What, stage: Stage = .Waits, asked: i64, left: i64, waits: Vec<Wait> = [] }
+/// `left`: when somebody waited for it last. `sum`: of the script that answers (`Used.sum`), also when it is over. "": it puts the page to use. `act`: it changes something.
+/// `listed`: its first line is in the list, and its end is not.
+pub struct Run { n: u64, page: str, sum: str = "", act: bool = false, listed: bool = false, what: What, stage: Stage = .Waits, asked: i64, left: i64, waits: Vec<Wait> = [] }
 
 /// A caller gives up after 30 s (pkg/door/ask.blood). The rest is for the way back [choice].
 const WAIT_MS: i64 = 20_000
@@ -36,29 +45,61 @@ pub const KEPT_MS: i64 = 600_000
 const KEPT_RUNS: u64 = 200
 /// Of each of them so much. The door takes 64 KiB and says by itself when something did not fit (pkg/door/message.blood), so a little more than that is enough to be cut there.
 const KEPT_TEXT: u64 = 70_000
+/// For an act that was broken off.
+priv const HOW_FAR: str = "Nobody knows how far it came: look what is there before you try again."
 
 fn Book.find(b: Book, n: u64) -> Option<u64> { b.runs.find_index(|r| r.n == n) }
 
 fn Book.begin(mut b: Book, from: u64, page: str, move what: What, now: i64) {
-    let sum = if what is .Ask { used, .. } { used.sum() } else { "" }
-    b.runs.push(Run { n: b.next, page: page.clone(), sum, what: move what, asked: now, left: now, waits: [Wait { from, since: now }] })
+    let (sum, act) = if what is .Call { used, deed, .. } { (used.sum(), deed is .Some(_)) } else { ("", false) }
+    b.runs.push(Run { n: b.next, page: page.clone(), sum, act, what: move what, asked: now, left: now, waits: [Wait { from, since: now }] })
     b.next += 1
 }
 
-/// It is over, and everybody who waits hears it.
+/// It came to its end. An act that is in the list gets its second line first.
 fn Book.finish(mut b: Book, ix: u64, status: Status, text: str, now: i64) {
     let reply = Reply { status, text: text[0..text.floor_char_boundary(KEPT_TEXT)].clone() }
+    if b.runs[ix].stage is .Begins { id, lost } { if lost is .None { b.runs[ix].stage = .Begins { id, lost: .Some(reply) } }; return }
+    if !b.runs[ix].listed { b.over(ix, reply, now); return }
+    let how = match status { .Done => "done", .Unknown => "unknown", _ => "failed" }
+    b.orders.push(.Note { page: b.runs[ix].page.clone(), deed: Deed { run: b.runs[ix].n, how, said: short(text, SAID_MOST) } })
+    b.runs[ix].stage = .Ends { reply }
+}
+
+/// Everybody who waits hears it.
+priv fn Book.over(mut b: Book, ix: u64, reply: Reply, now: i64) {
     for w in b.runs[ix].waits { b.orders.push(.Tell { from: w.from, reply: reply.clone() }) }
     b.runs[ix].waits = []
-    b.runs[ix].stage = .Over { reply, at: now }
+    b.runs[ix].stage = .Over { reply: reply.clone(), at: now }
     // The script and the values can be long, and nobody needs them any more.
     b.runs[ix].what = .Told
 }
 
+/// A line of the list is written, or cannot be.
+fn Book.noted(mut b: Book, run: u64, why: str, now: i64) {
+    let ix = b.find(run) ?? return
+    let stage = b.runs[ix].stage.clone()
+    match stage {
+        .Begins { id, lost } => {
+            if why != "" {
+                if lost is .None && b.hands.find_index(|h| h.id == id) is .Some(at) { b.hands[at].does = .Rests { since: now } }
+                b.over(ix, lost ?? Reply { status: .Refused, text: "Nothing was done: ${why} Before an act begins, the list of who did what has to say so." }, now)
+                return
+            }
+            b.runs[ix].listed = true
+            b.runs[ix].stage = .Works { id, since: now }
+            if lost is .Some(r) { b.finish(ix, r.status, r.text, now) } else { b.give(ix, id) }
+        }
+        .Ends { reply } => b.over(ix, if why == "" { reply } else { Reply { status: reply.status, text: "${reply.text}\nThe list of who did what does not say how it ended: ${why}" } }, now)
+        .Waits | .Works { .. } | .Saves { .. } | .Over { .. } => {}
+    }
+}
+
 /// Its process goes with it: nobody else can say what a script that hangs is in the middle of.
 fn Book.stop(mut b: Book, ix: u64, why: str, now: i64) {
-    if b.runs[ix].stage is .Works { id, .. } { b.end(id) }
-    b.finish(ix, .Refused, why, now)
+    let begun = b.runs[ix].act && b.runs[ix].stage is .Works { .. }
+    match b.runs[ix].stage { .Works { id, .. } | .Begins { id, .. } => b.end(id), .Waits | .Saves { .. } | .Ends { .. } | .Over { .. } => {} }
+    if begun { b.finish(ix, .Unknown, "${why} ${HOW_FAR}", now) } else { b.finish(ix, .Refused, if b.runs[ix].act { "${why} Nothing was done." } else { why }, now) }
 }
 
 /// A process said a line. `spent`: something in it went on after its question and failed, so it is not used again: nobody knows what else goes on there (pkg/script/hand.blood).
@@ -76,8 +117,9 @@ fn Book.said(mut b: Book, id: u64, line: str, printed: str, now: i64) {
     if l.sealed is .Some(offer) { if b.runs[ix].what is .Use { .. } { b.end(id); b.sealed(ix, offer, now) }; return }
     if l.run != run { return }
     b.hands[at].does = .Rests { since: now }
-    if l.well is .Some(text) { b.finish(ix, .Read, if text == "" { "The answer is empty." } else { text }, now) }
-    else { b.finish(ix, .Unavailable, "${b.runs[ix].page} could not answer: ${l.failed ?? "it did not say why."}${beside(printed)}", now) }
+    let (page, act) = (b.runs[ix].page.clone(), b.runs[ix].act)
+    if l.well is .Some(text) { b.finish(ix, if act { .Done } else { .Read }, if text != "" { text } else if act { "Done." } else { "The answer is empty." }, now) }
+    else { let why = l.failed ?? "it did not say why."; b.finish(ix, .Unavailable, if act { "${page} could not do all of it: ${why} Look what is there before you try again.${beside(printed)}" } else { "${page} could not answer: ${why}${beside(printed)}" }, now) }
     if l.spent { b.end(id) }
 }
 
@@ -95,6 +137,7 @@ fn Book.gone(mut b: Book, id: u64, why: str, now: i64) {
     }
     let ix = run ?? return
     if b.runs[ix].what is .Use { .. } { b.finish(ix, .Refused, "${b.runs[ix].page} is not in use: ${why}", now) }
+    else if b.runs[ix].act { if b.runs[ix].stage is .Works { .. } { b.finish(ix, .Unknown, "${b.runs[ix].page} was broken off. ${HOW_FAR} ${why}", now) } else { b.finish(ix, .Unavailable, "${b.runs[ix].page} did nothing: ${why}", now) } }
     else { b.finish(ix, .Unavailable, "${b.runs[ix].page} did not answer: ${why}", now) }
 }
 
@@ -104,7 +147,7 @@ priv fn Book.sealed(mut b: Book, ix: u64, move offer: Offer, now: i64) {
     let page = b.runs[ix].page.clone()
     let wrong = offer.wrong()
     if wrong != "" { b.finish(ix, .Refused, "${page} is not in use: ${wrong}", now); return }
-    if before is .Some(old) && old.same(offer) { b.finish(ix, .Already, "${page} is in use like this already, as version ${old.number}.\n${lines_of(page, old.asks)}", now); return }
+    if before is .Some(old) && old.same(offer) { b.finish(ix, .Already, "${page} is in use like this already, as version ${old.number}.\n${old.lines(page)}", now); return }
     let .Some(used) = offer.used(match before { .Some(old) => old.number, .None => 0 }, why, at) else { b.finish(ix, .Refused, "Its used.json is damaged. Remove that file and try again.", now); return }
     b.orders.push(.Keep { page, used: used.clone() })
     b.runs[ix].stage = .Saves { used }
@@ -113,9 +156,8 @@ priv fn Book.sealed(mut b: Book, ix: u64, move offer: Offer, now: i64) {
 fn Book.kept(mut b: Book, k: Kept, now: i64) {
     let ix = b.runs.find_index(|r| r.page == k.page && r.stage is .Saves { used } && used.number == k.number) ?? return
     let .Saves { used } = b.runs[ix].stage else { return }
-    let asks = lines_of(k.page, used.asks)
     if k.why != "" { b.finish(ix, .Unavailable, "${k.page} is not in use: ${k.why} Try again.", now) }
-    else { b.finish(ix, .Done, "${k.page} is in use as version ${k.number}. Try each of these now, for nobody else has:\n${asks}", now) }
+    else { b.finish(ix, .Done, "${k.page} is in use as version ${k.number}. Try each of these now, for nobody else has${if used.acts.len() > 0 { ". A \"do\" really does it" } else { "" }}:\n${used.lines(k.page)}", now) }
 }
 
 /// Whoever has waited long enough hears where it stands, and what hangs is ended.
@@ -124,7 +166,9 @@ fn Book.hurry(mut b: Book, now: i64) {
         if b.runs[ix].stage is .Over { .. } { continue }
         if b.runs[ix].waits.len() > 0 { b.runs[ix].left = now }
         if b.runs[ix].what is .Use { .. } && b.runs[ix].stage is .Works { since, .. } && now - since >= SEAL_MS { b.stop(ix, "${b.runs[ix].page} is not in use: it did not load within ${SEAL_MS / 1000} seconds.", now); continue }
-        if !(b.runs[ix].stage is .Saves { .. }) && now - b.runs[ix].left >= LEFT_MS { b.stop(ix, "It was stopped, because nobody waited for it any more.", now); continue }
+        // What the disk has to say comes, and an act that has begun goes on.
+        let stays = match b.runs[ix].stage { .Saves { .. } | .Begins { .. } | .Ends { .. } => true, .Works { .. } => b.runs[ix].act, .Waits | .Over { .. } => false }
+        if !stays && now - b.runs[ix].left >= LEFT_MS { b.stop(ix, "It was stopped, because nobody waited for it any more.", now); continue }
         while b.runs[ix].waits.len() > 0 && now - b.runs[ix].waits[0].since >= WAIT_MS { b.put_off(ix) }
     }
     loop {
@@ -143,8 +187,8 @@ priv fn Book.put_off(mut b: Book, ix: u64) {
 
 fn Book.where_it_stands(b: Book, ix: u64) -> str {
     let r = b.runs[ix]
-    let what = match r.what { .Use { .. } => "putting ${r.page} to use", .Ask { ask, .. } => "${r.page} ${ask}", .Told => r.page.clone() }
-    let works = std.text.join(["${x.n}" for x in b.runs if x.page == r.page && x.stage is .Works { .. }], ", ")
+    let what = match r.what { .Use { .. } => "putting ${r.page} to use", .Call { name, .. } => "${r.page} ${name}", .Told => r.page.clone() }
+    let works = std.text.join(["${x.n}" for x in b.runs if x.page == r.page && x.act == r.act && x.stage is .Works { .. }], ", ")
     let state = if r.stage is .Waits && works != "" { "waits for its turn behind run ${works}" } else { "still runs" }
     "Run ${r.n} (${what}) ${state}. Get its answer with ws pages run ${r.n}, or end it with ws pages stop ${r.n}."
 }
