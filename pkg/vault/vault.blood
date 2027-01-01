@@ -1,7 +1,7 @@
 /// Keeps passwords and keys: `secrets.json` in the folder of the workspace holds their names and details as plain text and their values encrypted (issue #169).
 /// It is read anew each time, so nothing here holds a value longer than it takes to hand it on. seal.blood encrypts, and turn.blood lets one at a time change it.
 /// Not the Credential Manager of Windows: that takes 2,560 bytes at most (learn.microsoft.com, "CREDENTIALW", CRED_MAX_CREDENTIAL_BLOB_SIZE), and an SSH key can be longer.
-/// Tests: vault_tests.blood, read_tests.blood.
+/// Tests: vault_tests.blood, read_tests.blood, odd_tests.blood.
 namespace vault
 
 /// One secret as it stands in the file. `value` is encrypted, in Base64. `was`: the names it had before. Whoever asks for one of them gets the same value, for a
@@ -20,12 +20,29 @@ pub struct Sealed {
 @std.Json(deny_unknown_fields)
 pub struct Detail { name: str, value: str }
 
-/// One secret without its value: what the person and the AI may read.
+/// The entry selected in the list. Only the name and details leave
+/// the program. Equality includes the sealed value, so a new entry
+/// with the same visible words does not inherit a click or Undo.
 @derive(Eq)
-pub struct Entry { name: str, was: Vec<str> = [], details: Vec<Detail> = [] }
+pub struct Entry { name: str, was: Vec<str> = [], details: Vec<Detail> = [], priv sealed: str = "" }
+
+pub fn Sealed.entry(x: Sealed) -> Entry {
+    Entry { name: x.name.clone(), was: x.was.clone(), details: x.details.clone(), sealed: x.value.clone() }
+}
+
+pub fn Entry.same_secret(x: Entry, other: Entry) -> bool {
+    x.name == other.name && x.was == other.was && x.sealed == other.sealed
+}
+
+/// Read the value that belongs to the selected details.
+pub fn Entry.open(x: Entry) -> str needs { Vault } fails { NotKept } { unseal(x.sealed)? }
 
 /// What becomes of a secret. None: that part stays.
-pub struct Change { value: Option<str> = .None, details: Option<Vec<Detail>> = .None }
+pub struct Change { name: Option<str> = .None, value: Option<str> = .None, details: Option<Vec<Detail>> = .None }
+
+/// The two sides of one confirmed edit. A later listing can already
+/// belong to a different edit.
+pub struct Changed { before: Sealed, after: Entry }
 
 /// It could not be kept, or not be read. `why` is a sentence for the person.
 pub struct NotKept { why: str }
@@ -50,9 +67,29 @@ pub fn keep(folder: str, wanted: str, value: str) -> str needs { std.sys.Fs, Vau
     name
 }
 
+/// A person choosing a name must hear if it was taken in the meantime.
+pub fn add(folder: str, name: str, value: str) -> Entry needs { std.sys.Fs, Vault } fails { NotKept } {
+    let turn = taken_turn()?
+    defer turn.let_go()
+    let shelf = read(folder)?
+    if shelf.at(name) is .Some(ix) { fail NotKept { why: why_taken(name, shelf.all[ix].name) } }
+    let one = Sealed { name: name.clone(), value: seal(value)? }
+    shelf.all.push(one.clone())
+    shelf.write(turn)?
+    one.entry()
+}
+
+/// By the current name or a former one. Every write is by the
+/// canonical name and the exact version this returned.
+pub fn selected(folder: str, name: str) -> Entry needs { std.sys.Fs } fails { NotKept } {
+    let shelf = read(folder)?
+    let ix = shelf.at(name) ?? fail NotKept { why: "There is no secret with the name ${name}." }
+    shelf.all[ix].entry()
+}
+
 /// All of them, from a to z.
 pub fn entries(folder: str) -> Vec<Entry> needs { std.sys.Fs } fails { NotKept } {
-    let all = [Entry { name: x.name.clone(), was: x.was.clone(), details: x.details.clone() } for x in read(folder)?.all]
+    let all = [x.entry() for x in read(folder)?.all]
     all.sort_by(|a, b| a.name.cmp(b.name))
     all
 }
@@ -71,20 +108,6 @@ pub fn detail(folder: str, name: str, which: str) -> str needs { std.sys.Fs } fa
 /// Whether `value` finds something under this name.
 pub fn holds(folder: str, name: str) -> bool needs { std.sys.Fs } fails { NotKept } { read(folder)?.at(name) is .Some(_) }
 
-/// Gives a secret another name. The value is not opened for it.
-pub fn rename(folder: str, old: str, new: str) needs { std.sys.Fs, Vault } fails { NotKept } {
-    let turn = taken_turn()?
-    defer turn.let_go()
-    let shelf = read(folder)?
-    let .Some(ix) = shelf.at(old) else { fail NotKept { why: "There is no secret with the name ${old}." } }
-    if shelf.at(new) is .Some(other) && other != ix { fail NotKept { why: why_taken(new, shelf.all[other].name) } }
-    let was = [w.clone() for w in shelf.all[ix].was if w != new]
-    if shelf.all[ix].name != new { was.push(shelf.all[ix].name.clone()) }
-    shelf.all[ix].was = was
-    shelf.all[ix].name = new.clone()
-    shelf.write(turn)?
-}
-
 /// Why a new secret cannot have this name. `now`: how the one is called that has it.
 pub fn why_taken(name: str, now: str) -> str { if name == now { "There is a secret with the name ${name} already" } else { "${now} was called ${name} before, and old notes still find it under that name" } }
 
@@ -94,40 +117,60 @@ pub fn value(folder: str, name: str) -> str needs { std.sys.Fs, Vault } fails { 
     unseal(shelf.all[ix].value)?
 }
 
-/// Gives a secret another value or other details, and gives it back as it stood in the file, so that this can be undone with `put_back`: no other copy is left (issue #412).
-pub fn change(folder: str, name: str, to: Change) -> Sealed needs { std.sys.Fs, Vault } fails { NotKept } {
+/// Look under the writer's turn. If another entry changed, its latest
+/// bytes belong to this reading. If this one changed, the edit is stale.
+priv fn Shelf.checked(s: Shelf, expected: Entry) -> u64 fails { NotKept } {
+    if s.at(expected.name) is .Some(ix) && s.all[ix].entry() == expected { return ix }
+    fail NotKept { why: "${expected.name} changed. Check it before trying again." }
+}
+
+/// Name, value and details use the same entry and one move.
+pub fn change(folder: str, expected: Entry, to: Change) -> Changed needs { std.sys.Fs, Vault } fails { NotKept } {
     let turn = taken_turn()?
     defer turn.let_go()
     let shelf = read(folder)?
-    let .Some(ix) = shelf.at(name) else { fail NotKept { why: "There is no secret with the name ${name}." } }
-    let was = shelf.all[ix].clone()
+    let ix = shelf.checked(expected)?
+    let before = shelf.all[ix].clone()
+    if to.name is .Some(new) && new != before.name {
+        if shelf.at(new) is .Some(other) && other != ix { fail NotKept { why: why_taken(new, shelf.all[other].name) } }
+        let was = [w.clone() for w in before.was if w != new]
+        was.push(before.name.clone())
+        shelf.all[ix].was = was
+        shelf.all[ix].name = new.clone()
+    }
     if to.value is .Some(value) { shelf.all[ix].value = seal(value)? }
     if to.details is .Some(details) { shelf.all[ix].details = details.clone() }
     shelf.write(turn)?
-    was
+    Changed { before, after: shelf.all[ix].entry() }
 }
 
 /// Takes one out, and gives it back so that this can be undone with `put_back`.
-pub fn drop(folder: str, name: str) -> Option<Sealed> needs { std.sys.Fs, Vault } fails { NotKept } {
+pub fn drop(folder: str, expected: Entry) -> Sealed needs { std.sys.Fs, Vault } fails { NotKept } {
     let turn = taken_turn()?
     defer turn.let_go()
     let shelf = read(folder)?
-    let .Some(ix) = shelf.at(name) else { return .None }
+    let ix = shelf.checked(expected)?
     let gone = shelf.all[ix].clone()
-    shelf.all.retain(|x| x.name != gone.name)
+    let _ = shelf.all.remove(ix)
     shelf.write(turn)?
-    .Some(gone)
+    gone
 }
 
-/// `over`: in the place of what the name has now.
-pub fn put_back(folder: str, one: Sealed, over: bool = false) needs { std.sys.Fs, Vault } fails { NotKept } {
+/// Undo an edit in place, keeping the name and aliases of a later
+/// rename by this window. Undo a deletion only under a free name.
+pub fn put_back(folder: str, one: Sealed, after: Option<Entry> = .None) needs { std.sys.Fs, Vault } fails { NotKept } {
     let turn = taken_turn()?
     defer turn.let_go()
     let shelf = read(folder)?
-    if over { shelf.all.retain(|x| x.name != one.name) }
-    if shelf.at(one.name) is .Some(_) { fail NotKept { why: "There is a new secret with the name ${one.name} by now." } }
-    // Another one can have a former name of it by now.
-    shelf.all.push(Sealed { was: [w.clone() for w in one.was if shelf.at(w) is .None], ..one.clone() })
+    if after is .Some(expected) {
+        let ix = shelf.checked(expected)?
+        shelf.all[ix].value = one.value.clone()
+        shelf.all[ix].details = one.details.clone()
+    } else {
+        if shelf.at(one.name) is .Some(_) { fail NotKept { why: "There is a new secret with the name ${one.name} by now." } }
+        // Another one can have a former name of it by now (#807).
+        shelf.all.push(Sealed { was: [w.clone() for w in one.was if shelf.at(w) is .None], ..one.clone() })
+    }
     shelf.write(turn)?
 }
 

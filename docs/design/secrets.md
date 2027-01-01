@@ -64,11 +64,19 @@ And two kinds of password are not seen: `--` and `..` alone, and one that is wri
 
 The same description writes the file. Each change compares the bytes that were read, including the difference between a missing file and an empty one. As for a page, an outside writer can still act between the last comparison and the move. If the disk says no, only the exact new bytes count as saved. If the result cannot be checked, the person hears that.
 
+The person and the command both edit the entry they saw. The comparison includes the name, former names, the sealed value and the details in their order. It lives in memory. An identical entry written again is indistinguishable. A different entry may change without getting in the way.
+
+A later reading for the screen cannot change what a click meant. Add still needs a free name when the clipboard answers. Replace needs the chosen entry. If only the details changed, the form shows what the file holds and a second Save is a new decision. A rename can go through with those details intact ([#925](https://github.com/hmdfrds/workspace/issues/925)). An address is taken apart only on the entry from which it came.
+
+Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
+
 ## What has to hold
 
 | | Test |
 |---|---|
-| No change can discard an entry, another writer's edit or a former name | `pkg/vault/read_tests.blood` |
+| A damaged entry or a change during a save leaves the file alone | `pkg/vault/read_tests.blood` |
+| An edit, a clipboard answer and Undo still belong to the entry that was chosen | `pkg/secrets/version_tests.blood` and `pkg/command/command_tests.blood` |
+| Read damaged files and keep a complete detail, including unusual letters | `pkg/vault/odd_tests.blood` |
 | A refused save and a lost answer after saving are told apart | `pkg/secrets/keeper_tests.blood` |
 | In a small window nothing in the form is cut: "Cancel" and "Save" have a row of their own, the other buttons go on in the next one, and the name of a detail takes at most 30 % of its row (#1060) | `pkg/secrets/edit_tests.blood` |
 | Nothing is written before Save, and nothing at all by Escape or by going elsewhere | `pkg/secrets/edit_tests.blood` |
