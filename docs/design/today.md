@@ -125,7 +125,7 @@ stateDiagram-v2
   out --> file: only clicks, and another program wrote in that line. The click gives way
 ```
 
-- **A day that cannot be saved can be left.** Its words wait with it. They are also in `unsaved-Today.json`, so a restart keeps them.
+- **A day that cannot be saved can be left.** The [keeper](saving.md) also tries to leave its words in an `unsaved-…-Today.json` file for the next start. If even that fails, they are still on screen.
 - **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
 - **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one. The open day is read before the first picture, all others by a worker.
 - **A click on a card counts when the disk has it.** Until then the card waits, and nobody clicks twice (`pkg/today/linked.blood`).

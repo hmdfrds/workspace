@@ -47,15 +47,19 @@ test "a password that somebody is typing at this moment is in no answer" {
         std.sys.Fs.make_dir_all("${dir.path()}/Tasks")?
         let s = on_folder(dir.path())
         let k = Keeper {}
-        for (n, title) in [("1", "Login ||marker"), ("2", "Shop ||marker||"), ("3", "Key ||•••• shop-key|| of ||marker|| x"), ("4", "||marker")] {
+        for (n, title) in [("1", "Login ||marker"), ("2", "Shop ||marker||"), ("3", "Key ||•••• shop-key|| of ||marker|| x"), ("4", "||marker"), ("5", "Pay ||x #marker"), ("6", "Ship @blocked(ask ||marker||)")] {
             let t = Task.of("${n}.md", "# ${title}")
             t.unsaved = true
             s.tasks.push(t)
         }
         s.know([Box { day: "2024-10-01", when: "1 October", line: "- [ ] Bank ||marker" }], [], std.time.Date { year: 2024, month: 10, day: 4 })
         let text = text_of(s.asked_for(mut k, false))
-        assert !text.contains("marker") && text.starts_with("5 open")
+        assert !text.contains("marker") && text.starts_with("7 open")
         for title in ["[Login ||…]", "[Shop ||…]", "shop-key", "[Bank ||…]"] { std.test.assert_msg(text.contains(title), "${title} in ${text}") }
+        // And in nothing that a page gets beside the words (#1182).
+        let .Lines { missing, rows, .. } = s.asked_for(mut k, false) else { assert false; return }
+        let given = "${std.json.encode(rows)}${std.json.encode(missing)}"
+        std.test.assert_msg(rows.len() == 7 && missing.len() == 7 && !given.contains("marker"), given)
     }
 }
 
@@ -65,19 +69,48 @@ test "a partial read never claims there are no tasks (#669)" {
         defer std.test.TempDir.close_quiet(move dir)
         let s = on_folder(dir.path())
         let k = Keeper {}
-        let .Lines { text, partial } = s.asked_for(mut k, false, true) else { assert false; return }
+        let .Lines { text, partial, .. } = s.asked_for(mut k, false, true) else { assert false; return }
         assert partial && text.contains("unknown") && !text.contains("No open tasks")
         let folder = "${dir.path()}/Tasks"
         std.sys.Fs.make_dir_all(folder)?
         std.sys.Fs.write("${folder}/one.md", [0xFFu8])?
         for due in [true, false] {
-            let .Lines { text, partial } = s.asked_for(mut k, due) else { assert false; return }
+            let .Lines { text, partial, .. } = s.asked_for(mut k, due) else { assert false; return }
             assert partial && text.contains("one.md") && text.contains("unknown")
         }
         std.sys.Fs.write("${folder}/two.md", std.bytes.of_str("# Pack the boxes"))?
-        let .Lines { text, partial } = s.asked_for(mut k, false) else { assert false; return }
+        let .Lines { text, partial, missing, rows } = s.asked_for(mut k, false) else { assert false; return }
+        // A page for which a list is data hears the same.
+        assert missing == ["This task is not plain text and is left out: one.md"] && rows.len() == 1 && rows[0].address == "Tasks/two.md"
         assert partial && text.contains("In the part read: 1 open") && text.contains("Tasks/two.md")
         std.sys.Fs.remove("${folder}/one.md")?
         assert s.asked_for(mut k, false) is .Lines { partial: false, .. }
+    }
+}
+
+priv fn row_at(rows: Vec<OpenTask>, address: str) -> OpenTask { rows[rows.find_index(|r| r.address == address) ?? 0].clone() }
+
+test "as rows a task has all that somebody wrote, and where a hidden value cuts it off its address is named (#1182)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path()
+        std.sys.Fs.make_dir_all("${folder}/Tasks")?
+        for (file, text) in [("20241001-090000.md", "# Call **Ana** @2024-10-03 #shop\n\nAbout fix/login"), ("b.md", "# Bank\n\nThe code is ||marker|| and more")] { std.sys.Fs.write("${folder}/Tasks/${file}", std.bytes.of_str(text))? }
+        let s = on_folder(folder)
+        let k = Keeper {}
+        s.know([Box { day: "2024-10-02", when: "2 October", line: "- [ ] Pack [the] boxes" }], [], std.time.Date { year: 2024, month: 10, day: 4 })
+        let .Lines { text, partial, missing, rows } = s.asked_for(mut k, false) else { assert false; return }
+        let one = row_at(rows, "Tasks/20241001-090000.md")
+        std.test.assert_msg(rows.len() == 3 && one == OpenTask { address: "Tasks/20241001-090000.md", title: "Call Ana", text: "# Call **Ana** @2024-10-03 #shop\n\nAbout fix/login", day: "2024-10-01", due: "2024-10-03", tags: ["#shop"], blocked: [], note: "" }, std.json.encode(one))
+        std.test.assert_eq_str("a box", "${row_at(rows, "Today/2024-10-02.md").title} / ${row_at(rows, "Today/2024-10-02.md").text} / ${row_at(rows, "Today/2024-10-02.md").day}", "Pack [the] boxes / Pack [the] boxes / 2024-10-02")
+        assert row_at(rows, "Tasks/b.md").text == "# Bank\n\nThe code is ||…" && missing == ["Tasks/b.md can hold a hidden value. Its text and its tags end before it."]
+        // For somebody at the door nothing is missing in the list: it has only the titles.
+        assert !partial && !text.contains("marker") && text.contains("- [Call Ana](Tasks/20241001-090000.md), for 3 October")
+        // Of those that are due there are only the rows of the words.
+        assert s.asked_for(mut k, true) is .Lines { rows: due, .. } && due.len() == 1 && due[0].due == "2024-10-03"
+        // The words for the terminal, letter for letter as they were before there were rows.
+        std.sys.Fs.write("${folder}/Tasks/20241001-090000.md", std.bytes.of_str("# Ship [it] @blocked(ask [QA]) @2024-10-03 #shop"))?
+        std.test.assert_eq_str("as before", text_of(s.asked_for(mut k, true)), "1 due\n- [Ship (it)](Tasks/20241001-090000.md), for 3 October, Blocked · ask (QA)")
     }
 }

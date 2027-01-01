@@ -1,0 +1,189 @@
+/// A renamed file can be waiting at either end of a refused move. Both names
+/// and the last attempted text count until the keeper has looked at the file.
+namespace files
+
+priv layer Obscured: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.Denied, dir) }
+    ..
+}
+
+priv layer Vanishing: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let old = std.sys.Fs.list(dir)?
+        if std.sys.Fs.exists("/w/unsaved-Tasks.json")? { std.sys.Fs.rename("/w/unsaved-Tasks.json", "/w/unsaved-other-Tasks.json")? }
+        old
+    }
+    ..
+}
+
+test "waiting pages are read together, and a failed or moving list cannot say none (#1101)" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        let a = one("Tasks/a.md", "", "first")
+        let b = one("Tasks/b.md", "", "second")
+        std.sys.Fs.write("/w/unsaved-Tasks.json", packet([a.clone()]))?
+        std.sys.Fs.write("/w/unsaved (2).json", [0xffu8])?
+        std.sys.Fs.write("/w/unsaved-Wiki.json", [0xffu8])?
+        std.sys.Fs.write("/w/unsaved.json", packet([a.clone(), b.clone(), one("Wiki/order.md", "", "other")]))?
+        let unread = provide { Obscured } { waiting_in("/w", "Tasks") }
+        let gone = provide { Vanishing } { waiting_in("/w", "Tasks") }
+        assert unread is .None && gone is .None && waiting_in("/w", "Wiki") is .None
+        let known = waiting_in("/w", "Tasks") ?? []
+        assert known.len() == 2 && known.contains(a.path) && known.contains(b.path)
+        let acts: Vec<Act> = []
+        let note = provide { Obscured } { save_waiting("/w", mut acts) }
+        assert note == "Workspace could not check for unsaved words at startup. Reopen this folder to try again." && acts.len() == 0
+    }
+}
+
+/// Let either the move or the publication fail. For the latter a new version
+/// is at the temporary name. A failed connection can hide the result too.
+priv layer GoneAway(on_move: bool, done: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if !to.ends_with("-Wiki.json") || from.contains(".blood-tmp-") == on_move { return std.sys.Fs.rename(from, to)? }
+        if done { std.sys.Fs.rename(from, to)? }
+        std.sys.Fs.write("/w/refused", [])?
+        fail std.sys.io(std.sys.IoKind.TimedOut, to)
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if std.sys.Fs.exists("/w/refused")? { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+test "A listed, B refused before or after the call, then a save or another refusal (#864, #1101)" {
+    for on_move in [true, false] { for done in [true, false] { for save in [true, false] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/w")?
+            let w = Stuck {}
+            let name = "Wiki/order.md"
+            let a = one(name, "base", "A")
+            let b = one(name, "base", "B")
+            b.ours.push(Tried { typed: "B", wrote: "B\nother" })
+            w.hold("/w", a.clone(), "busy")
+            assert !w.nowhere()
+            provide { GoneAway(on_move, done) } { w.hold("/w", b.clone(), "still busy") }
+            assert std.sys.Fs.exists("/w/refused")? && w.nowhere()
+            std.sys.Fs.remove("/w/refused")?
+            let still = all_waiting("/w")?
+            assert still == [if done && !on_move { b.clone() } else { a.clone() }]
+            if !save {
+                w.hold("/w", a.clone(), "again")
+                assert all_waiting("/w")? == [a.clone()] && !w.nowhere()
+            }
+            std.sys.Fs.make_dir_all("/w/Wiki")?
+            std.sys.Fs.write("/w/${name}", std.bytes.of_str("C"))?
+            w.free("/w", name)
+            assert !w.owes() && lists_in("/w")?.len() == 0
+            let acts: Vec<Act> = []
+            assert save_waiting("/w", mut acts) == "" && acts.len() == 0
+            assert held("/w/${name}")? == .Some("C")
+        }
+    } } }
+}
+
+test "a refused cleanup remembers its own entry through a later edit of another writer (#1101)" {
+    provide { std.sys.MemFs } {
+        let w = Stuck {}
+        std.sys.Fs.make_dir_all("/w")?
+        w.hold("/w", one("Wiki/page.md", "was", "mine"), "busy")
+        provide { refused.Disk("-Wiki.json", .Not) } {
+            w.free("/w", "Wiki/page.md")
+            for _ in 0..100 { w.clear("/w") }
+        }
+        let names = lists_in("/w")?
+        assert w.owes() && names.len() == 1
+        let late = one("Wiki/page.md", "mine", "later")
+        std.sys.Fs.write(names[0], packet([late.clone()]))?
+        w.clear("/w")
+        assert !w.owes() && all_waiting("/w")? == [late]
+    }
+}
+
+test "an unchanged edit still needs its file after a later edit or damage (#1101)" {
+    for later in [packet([one("Wiki/a.md", "base", "theirs")]), [0xffu8, 0u8]] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/w")?
+            let w = Stuck {}
+            let page = one("Wiki/a.md", "base", "still typing")
+            w.hold("/w", page.clone(), "busy")
+            let first = lists_in("/w")?[0].clone()
+            std.sys.Fs.write(first, later)?
+            w.hold("/w", page.clone(), "busy")
+            let names = lists_in("/w")?
+            assert !w.nowhere() && names.len() == 2
+            let bytes = [std.sys.Fs.read(name)? for name in names]
+            assert bytes.contains(later) && bytes.contains(packet([page.clone()]))
+        }
+    }
+}
+
+test "a refused page keeps its own attempts in a partial list while a new list arrives (#1101)" {
+    provide { std.sys.MemFs } {
+        let list = "/w/unsaved-Today.json"
+        let a = one("Today/monday.md", "start", "first")
+        let refused = one("Today/tuesday.md", "last", "mine")
+        refused.ours.push(Tried { wrote: "not sure", typed: "previous" })
+        let other = one("Today/friday.md", "", "more")
+        std.sys.Fs.make_dir_all("/w/Today/tuesday.md")?
+        std.sys.Fs.write("/w/Today/monday.md", std.bytes.of_str("start"))?
+        std.sys.Fs.write(list, packet([a.clone(), refused.clone()]))?
+        std.sys.Fs.write("/w/later", packet([other.clone()]))?
+        let acts: Vec<Act> = []
+        let note = provide { Arrives(list, false, false) } { save_waiting("/w", mut acts) }
+        let all = all_waiting("/w")?
+        assert all.len() == 2 && all.contains(refused) && all.contains(other)
+        assert std.sys.Fs.read(list)? == packet([other.clone()]) && acts.len() == 1
+        assert note.contains("Saved now") && note.contains("Still not possible")
+        std.sys.Fs.remove_tree("/w/Today/tuesday.md")?
+        let _ = save_waiting("/w", mut acts)
+        assert save_waiting("/w", mut acts) == "" && lists_in("/w")?.len() == 0
+        assert held("/w/Today/tuesday.md")? == .Some("mine") && held("/w/Today/friday.md")? == .Some("more")
+    }
+}
+
+test "a hundred failed reads during cleanup do not fill the folder with empty files (#1101)" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        let w = Stuck {}
+        w.hold("/w", one("Wiki/a.md", "", "mine"), "busy")
+        provide { refused.Held("-Wiki.json", true, true) } {
+            w.free("/w", "Wiki/a.md")
+            for _ in 0..100 { w.clear("/w") }
+        }
+        assert w.owes() && lists_in("/w")?.len() <= 2
+        w.clear("/w")
+        assert !w.owes() && lists_in("/w")?.len() == 0
+    }
+}
+
+/// A power cut at each mutation during the claim, page save and cleanup.
+/// Recover twice. The second restart must do nothing.
+test "recovery interrupted before and after each disk change (#1101)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let step = 1u64
+        let tried = true
+        while tried {
+            for before in [false, true] { for seed in 0u64..2 {
+                let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+                std.sys.Fs.make_dir_all("/w/Tasks")?
+                let path = "/w/Tasks/a.md"
+                let entries: Vec<Unsaved> = [one("Tasks/a.md", "", "mine"), one("Tasks/b.md", "", "also mine")]
+                std.sys.Fs.write("/w/unsaved-Tasks.json", packet(entries))?
+                let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: step, before })?
+                let acts: Vec<Act> = []
+                let _ = save_waiting("/w", mut acts)
+                tried = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
+                let _ = std.sim.Disk.run(if tried { std.sim.SimOp.CutCrash { seed } } else { std.sim.SimOp.Cut { at: 0, before: false } })?
+                let again: Vec<Act> = []
+                let note = save_waiting("/w", mut again)
+                let at = "step ${step}, before ${before}, disk ${seed}, ${note}"
+                std.test.assert_msg(held(path)? == .Some("mine") && held("/w/Tasks/b.md")? == .Some("also mine"), at)
+                std.test.assert_msg(lists_in("/w")?.len() == 0 && save_waiting("/w", mut again) == "", at)
+            } }
+            step += 1
+        }
+        assert step > 5
+    }
+}
