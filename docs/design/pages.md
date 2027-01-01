@@ -63,7 +63,7 @@ stateDiagram-v2
     [*] --> Written: an agent writes the files
     Written --> Sealed: ws pages use
     Sealed --> InUse: the disk has it
-    Sealed --> Written: it does not load, or offers nothing, and it says why with the line
+    Sealed --> Written: it does not load, offers nothing, or a password stands in it, and it says why
     InUse --> Sealed: ws pages use, again
 ```
 
@@ -71,6 +71,16 @@ stateDiagram-v2
 written changes nothing, a version never has the code of one and the questions of another, and the version before stays in use when something is wrong.
 
 What a page imports from the internet is refused: it would be another thing tomorrow.
+
+**A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. The engine hands over the texts that stand in the code, as somebody reads them, and each
+is asked by itself. The code is not asked: there `||` is an "or".
+
+| Rule | Why |
+|---|---|
+| A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none (1 January 2027) |
+| It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
+| The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the 26 MB of code of those packages the walk found the same texts as acorn, each of them |
+| Comments, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source |
 
 ## The way of a question
 
@@ -205,7 +215,6 @@ sequenceDiagram
 | Data that is no JSON object in UTF-8 is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word. Where the disk knows no second names for a file (exFAT is one), there is no such file |
 | Between the last look at the file and the new name lie some ms. Who replaces the file by hand just then is written over | No system replaces a file only if it is still the same. Whoever writes *into* the file then finds it in `data.before.json` |
 | A password between `\|\|` is held back, in any text or name of the data, and nothing is saved. The [name that it has in Secrets](secrets.md) is kept | Everybody and every copy of the day can read the file. The rule is that of Tasks for words from outside, so a value counts in code too, and outside of code also when nobody has closed it. That can be one too many, such as `x \|\|y` in a command: the no shows the words before it, and a space behind the sign says that it is none. What a script writes itself, into a database or another file, nobody sees: there the guide says it, and the agent answers for it |
-| The code of a page passes the same rule when it is put to use (#1171). With a password in a text of it the page is not in use, and the version before goes on | `used.json` holds all the code. The engine writes each "or" with a space on both sides when it seals, so code that is only written closely is taken. Comments and what the code does not use are not looked at: they stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source |
 | It is refused, and not put into Secrets by itself as on a page that somebody writes ([the study](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/study/13-gap.md), 9) | Of a value in the data of a script nobody knows what it belongs to, so nobody could find it there by its name. And as no change lets one in, the search for old passwords does not read it (the study, 8) |
 | 4 MB at most | It is written whole each time. What is more has a better place, below |
 
