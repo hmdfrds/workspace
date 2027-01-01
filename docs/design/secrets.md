@@ -49,6 +49,8 @@ stateDiagram-v2
 
 **Code inside.** A backtick behind a space, with a word right behind it, begins a piece of code also in a password that is open; strokes in it close nothing. Any other backtick is a letter of the password.
 
+**A link is no part of the line.** The wiki quotes code in the title of a link, and `"if (user == null ||"` begins no password there. So the walk goes over a link as the page does, and over a web address and a reason (`@blocked(…)`) too: no backtick in them begins code. Two things end that: a whole password in the link, which then is none (#422), and strokes in its words, which can begin one that ends behind it. The AI gets such a line only up to the strokes, as before.
+
 **What a page keeps, or says to be open, others do not get.** They are cut off at it or before it. A test holds this for every line of up to five of the signs that matter, more than 60,000 lines. Whatever touches a name goes with it: it can be the rest of the same password.
 
 Any sign may stand before a password. Only these say that it is none, and in doubt it is one, as #406 decided:
@@ -78,7 +80,7 @@ Until #1175 it was a list of signs that may stand before it, and each sign that 
 | an empty cell behind a sign in a table | `\|5%\|\|6%\|\|` |
 | a relation of Mermaid with a name on one side only, or with `_` before it | `CAR }o--\|\|DRIVER`, `ORDER_\|\|--\|\|ITEM` |
 
-And two kinds of password are not seen: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`.
+Not every password is seen. What stands right before the strokes decides, and where that is the end of code it is read as code. Two that will stay so: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`. So look at the page: what was put away has its dots.
 
 ## What has to hold
 

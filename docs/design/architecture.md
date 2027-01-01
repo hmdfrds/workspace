@@ -333,7 +333,7 @@ stateDiagram-v2
 - **Nobody loses more than two seconds** when the power goes, also who writes without a pause (#729). One rule for Today, Wiki and Tasks (`pkg/editor/pace.blood`). The field of the chat keeps the same times (`pkg/chat/kept.blood`), looks every 0.3 s and can take 0.3 s longer.
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
-- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
+- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it. One that ends with a sign, `||Zk1a!||`, counts as half typed until the next letter comes or the caret leaves the page or the word (#1201, [secrets.md](secrets.md)). So here a power cut takes more than two seconds: all that was typed on that page since. Taken earlier, a wrong piece of the line could go into Secrets and the password stay in the file.
 - The history has only the first of the two until now, a minute of quiet (`pkg/history/history.blood`): whoever writes without a pause gets no version meanwhile. The longest wait comes with #1135.
 
 ## Who waits, and for what

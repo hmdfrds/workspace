@@ -49,7 +49,7 @@ fn Reading.first_value(r: Reading) -> Option<u64> {
 }
 
 /// The letters at which the walk stops.
-priv const STOPS: std.bytes.ByteSet = std.bytes.ByteSet.of(b"|\\`")
+priv const STOPS: std.bytes.ByteSet = std.bytes.ByteSet.of(b"|\\`[h@")
 
 /// What is known in the middle of the walk.
 priv struct Walk {
@@ -65,19 +65,32 @@ priv struct Walk {
     code: Option<u64> = .None
 }
 
-/// Reads the line `from..to`. `others`: for somebody else than the person at the screen. Code hides nothing from them, and nobody writes there.
-fn read_line(b: [u8], from: u64, to: u64, caret: Option<u64> = .None, others: bool = false) -> Reading {
+/// Reads the line `from..to`. `others`: for somebody else than the person at the screen. Code and links hide nothing from them, and nobody writes there.
+/// `linked`: the line is the inside of a link, which has no links of its own.
+fn read_line(b: [u8], from: u64, to: u64, caret: Option<u64> = .None, others: bool = false, linked: bool = false) -> Reading {
     let w = Walk { out: Reading { from, to }, caret }
     // Nearly every line ends here.
     if !strokes_in(b, from, to) || relation_in(b, from, to) { return w.out }
     let quotes = Before { at: from }
     // `behind`: where the last name ends. `named`: the same, while no space came between it and `looked`.
     let (i, behind, named, looked, no_code) = (from, u64.MAX, Option<u64>.None, from, false)
+    // `web`: where the web address ends that the walk is in. `links`: behind this place no link begins, and for others none at all: what is in it goes to them as words.
+    let (web, links) = (from, if others || linked { from } else { last_link(b, from, to) })
     while i < to {
         i = STOPS.find_first(b[0..to], i) ?? break
-        if b[i] == '\\' { i += if w.at is .None { 2 } else { 1 }; continue }
+        if b[i] == '\\' { i += if w.at is .None { past_backslash(b, i, to) } else { 1 }; continue }
+        // What the page reads as one piece begins no code and no password. In a password that is open these are letters.
+        if b[i] == '[' || b[i] == 'h' || b[i] == '@' {
+            if w.at is .None {
+                if b[i] == '[' && i < links && w.over_link(b, i, to) is .Some(end) { i = end; continue }
+                if b[i] == 'h' && i >= web && web_at(b, from, i, to) { web = web_end(b, i, to) }
+                if b[i] == '@' && field_place(b, i, to) is .Some(field) { i = field.0; continue }
+            }
+            i += 1
+            continue
+        }
         if b[i] == '`' {
-            if !others && i + 1 < to && b[i + 1] != '`' {
+            if !others && i >= web && i + 1 < to && b[i + 1] != '`' {
                 if w.at is .None {
                     if !no_code { if sign_at(b, i + 1, to, 1, '`') is .Some(end) { i = end + 1; continue } else { no_code = true } }
                 } else if fresh_code(b, i, from, to) {
@@ -110,9 +123,11 @@ fn read_line(b: [u8], from: u64, to: u64, caret: Option<u64> = .None, others: bo
         let spaced = i > from && b[i - 1] == ' '
         let begins = long == 2 && (last || b[j] != ' ') && (i == from || quotes.opens(b, i))
         if named is .Some(_) && i > looked { if std.bytes.find_byte(b, looked, i, ' ') < i { named = .None }; looked = i }
+        // A whole one in code counts also when something stands open before it: these words end at the first of both.
+        let code = others && !begins && long == 2 && in_code(b, i)
+        if code && w.at is .Some(at) { w.out.pieces.push(Piece { from: at, to: at, held: .Value }); w.drop(); i = j; continue }
         match w.at {
             .None => {
-                let code = others && !begins && long == 2 && in_code(b, i)
                 // What touches the name can be a rest of the same password. On the page it is said to be open, so others do not get it either.
                 if others && (begins || code) && named is .Some(f) { w.open_at(f) }
                 if begins { w.begin(i) }
@@ -150,6 +165,30 @@ fn read_line(b: [u8], from: u64, to: u64, caret: Option<u64> = .None, others: bo
     if caret is .Some(c) && w.out.pieces.any(|p| p.held == Held.Open && p.from < c) { w.out.half = true }
     move w.out
 }
+
+/// Where the link that begins at `at` ends, when it is one on the page: its words, its address and its title are then no words of this line. Our wiki quotes code in the title, and `"if (user == null ||"`
+/// begins no password there. One with a password in it is no link (#422), and strokes in its words can begin one that ends behind it.
+priv fn Walk.over_link(mut w: Walk, b: [u8], at: u64, to: u64) -> Option<u64> {
+    let l = link_place(b, at, to) ?? return .None
+    if l.words == at + 1 || l.from == l.to { return .None }
+    if strokes_in(b, at, l.end) {
+        let own = read_line(b, at + 1, l.end, if w.caret is .Some(c) && at < c && c < l.end { .Some(c) } else { .None }, false, true)
+        if own.pieces.any(|p| p.held != Held.Open || p.from < l.words) { return .None }
+        // Who writes in the title can be at a password all the same.
+        if own.half { w.out.half = true }
+    }
+    .Some(l.end)
+}
+
+/// Behind the last `](` of the line. Without it each `[` would look for its end through the whole rest.
+priv fn last_link(b: [u8], from: u64, to: u64) -> u64 {
+    let at = to
+    while at > from + 1 { if b[at - 2] == ']' && b[at - 1] == '(' { return at }; at -= 1 }
+    from
+}
+
+/// How much a backslash takes with it: the next sign, but no stroke of a name.
+fn past_backslash(b: [u8], at: u64, to: u64) -> u64 { if at + 3 < to && b[at + 1] == '|' && b[at + 2] == '|' && has_dots(b, at + 3, to) { 1 } else { 2 } }
 
 priv fn Walk.open_at(mut w: Walk, at: u64) { if w.out.first is .None { w.out.first = .Some(at) } }
 priv fn Walk.begin(mut w: Walk, at: u64) { w.open_at(at); w.at = .Some(at); w.end = .None; w.loose = false; w.code = .None }
