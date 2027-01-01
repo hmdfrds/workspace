@@ -123,6 +123,17 @@ Two menus, first the older version, then the newer one, as now. The answer is th
   > 41 changes by 9 people. The rules found nothing in them.
 ```
 
+### A small window
+
+No word in the bar breaks. What has no room goes, one after the other, into a menu "…" at its end ([#1046](https://github.com/hmdfrds/workspace/issues/1046)):
+
+1. further away and closer (they have keys, `-` and `+`), then how old the last fetch is
+2. whose work, Compare, what is older, the branches, the project, Now
+3. "Ask the AI to fetch" and "Ask", then the word "Changes"; in a comparison the way out of it
+4. at last what is new, "3 to read" and "More came, show"
+
+The menu has exactly what the bar left out, and above its rows what only tells something. This is how the command bar of Windows does it: "add commands in order of their importance so that the most important commands are always visible" ([Command bar](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/command-bar), 14 October 2026). The bar above the Map keeps all its parts and shortens them (#1041), for it has fewer. In a small room every menu of Changes and of the Map takes the width that is there.
+
 ### The other states
 
 | State | Words |

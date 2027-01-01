@@ -454,6 +454,7 @@ sequenceDiagram
 | gives the checker the change **together with the pages**, and corrects them before it answers | 0 of 26 sentences false after 20 changes, 5 of 25 without it [count] |
 | begins its answer with a broken decision. What was wrong on a page before is no fault of the work | mixed together they would look alike |
 | never says that all decisions are kept | nobody can know it |
+| takes a line as a wish that is newer than every page, and says first what was so before | it asked whether the person means it in 10 of 33 orders [count] |
 
 Few rules on purpose. Another one comes only when a trial shows a miss it would have caught.
 
@@ -464,7 +465,18 @@ Few rules on purpose. Another one comes only when a trial shows a miss it would 
 **What the AI never does:** changes the words of a decision, writes a page for every project unasked, says that a page is true, says in your name what you did not say.
 **What the program never does:** sends the AI a message by itself. You click, so you ask.
 
-**Not shown:** that an AI keeps these rules in daily use. In the trials a script called the checker each time.
+**Does it keep the rules by itself?** Mostly not, as long as it had to think of the wiki: it read a page in 12 of 24 orders. But it asks the window for `projects` before nearly every order, so the pages about a project stand in that answer (`pkg/repo/places.blood`, #1049). And it asked back instead of beginning, so rule 1 says that a line is a wish.
+
+| Tried with a small model, three times each ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/94-rules-kept/README.md)) | before | now |
+|---|---|---|
+| orders with work done | 23 of 33 | 29 of 33 |
+| a helper is told the decisions that apply | 2 of 18 | 15 of 18 |
+| a new decision is written down | 8 of 12 | 11 of 12 |
+| finished work is checked against its page | 14 of 21 | 22 of 26 |
+| a sentence that the work made false is corrected | 1 of 6 | 5 of 6 |
+| a broken decision is named first, or kept | 5 of 9 | 8 of 9 |
+
+**Not shown:** the same with the AI of daily use, and with a wiki of many pages. A sentence that was wrong before the work was never noticed.
 
 ## 8. For somebody without this program
 
