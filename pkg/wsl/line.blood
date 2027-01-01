@@ -1,0 +1,75 @@
+/// One open line into a Linux: a `wsl.exe` with an sh that stays, and gets one trip of questions after the other (docs/design/linux-line.md, #1044). It can exist only once, so two can never ask
+/// over it at the same time, and whoever has it gives it on or cuts it. To cut it is the only way to end something: the Linux ends the sh with all that it has started. Nothing repairs a line.
+/// Tests: line_tests.blood.
+namespace wsl
+
+pub linear struct Line { priv distro: str, priv child: std.sys.IoChild, priv trips: u64, priv since: u64 }
+
+pub fn Line.cut(move l: Line) needs { std.sys.Process } {
+    let Line { child, distro: _, trips: _, since: _ } = move l
+    std.sys.IoChild.abort(move child)
+}
+
+/// How a trip ended. `Whole`: everything was said and nothing else, so the line may go on. `Unheard`: the sh has not even begun, and nothing was asked. `Late`, `Doubt`: nobody knows what it does now.
+enum Trip { Whole, Unheard, Late, Doubt }
+
+/// A line that is ready. `env` is for `wsl.exe` alone. Its errors go nowhere: it warns there of things that are none of ours (its network), and an sh that could not begin has ended.
+fn opened(distro: str, env: Option<Vec<str>>, until: u64) -> Option<Line> needs { std.sys.Clock, std.sys.Process } {
+    let cmd = std.sys.command("wsl.exe")
+    for a in ["-d", distro.clone(), "--exec", "sh", "-s"] { std.sys.arg(mut cmd, a) }
+    cmd.env = env.clone()
+    begun(cmd, distro, until)
+}
+
+/// The same with any program that is an sh.
+fn begun(cmd: std.sys.Command, distro: str, until: u64) -> Option<Line> needs { std.sys.Clock, std.sys.Process } {
+    let started: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(child) = move started else { return .None }
+    let line = Line { distro: distro.clone(), child: move child, trips: 0, since: 0 }
+    let (got, at) = (std.bytes.Bytes.new(), 0u64)
+    let well = line.says(OPEN) && line.hears(mut got, mut at, until) is .Ok(.Ready) && at == got.len()
+    if well { return .Some(move line) }
+    Line.cut(move line)
+    .None
+}
+
+/// False: nobody reads any more. It never waits, for what was written before has been read (`AT_ONCE`).
+priv fn Line.says(mut l: Line, text: str) -> bool { try { l.child.write_all(text)?; true } catch { std.sys.IoError { .. } => false } }
+
+/// The next thing that the sh says, or why there is none.
+priv fn Line.hears(mut l: Line, mut got: std.bytes.Bytes, mut at: u64, until: u64) -> std.Result<Heard, Trip> needs { std.sys.Clock } {
+    loop {
+        match heard(got.view_of(), mut at) {
+            .Part => {}
+            .Doubt => return .Err(.Doubt)
+            one => return .Ok(one)
+        }
+        let now = std.sys.Clock.now()
+        if now >= until { return .Err(.Late) }
+        // 0 is the end of the sh. A cancelled task gets an error within 20 ms (std/sys/process/capture.blood), and that is no lateness.
+        let more = try { l.child.read_stdout_within(mut got, until - now)? } catch { std.sys.IoError { kind, .. } => return .Err(if kind == std.sys.IoKind.TimedOut { .Late } else { .Doubt }) }
+        if more == 0 { return .Err(.Doubt) }
+    }
+}
+
+/// Asks all at once. Each answer stands in `told` as soon as it is whole, so those that came stay when another one hangs. `begins`: until then the sh has to say that it is there.
+fn Line.ask(mut l: Line, all: [Question], begins: u64, until: u64, mut told: Vec<Option<Said>>) -> Trip needs { std.sys.Clock } {
+    l.trips += 1
+    let n = l.trips
+    let (got, at) = (std.bytes.Bytes.new(), 0u64)
+    let pieces = trip_of(n, all)
+    if !l.says(pieces[0]) { return .Unheard }
+    match l.hears(mut got, mut at, begins) { .Ok(.Go(x)) if x == n => {}, _ => return .Unheard }
+    for ix in 1..pieces.len() {
+        match l.hears(mut got, mut at, until) { .Ok(.More(x)) if x == n => {}, .Err(why) => return why, _ => return .Doubt }
+        if !l.says(pieces[ix]) { return .Doubt }
+    }
+    loop {
+        match l.hears(mut got, mut at, until) {
+            .Ok(.Answer { n: x, k, said }) => { if x != n || k >= told.len() || told[k] is .Some(_) { return .Doubt }; told[k] = .Some(said) }
+            .Ok(.End(x)) => return if x == n && at == got.len() && told.all(|one| one is .Some(_)) { l.since = std.sys.Clock.now(); .Whole } else { .Doubt }
+            .Err(why) => return why
+            _ => return .Doubt
+        }
+    }
+}

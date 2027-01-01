@@ -1,0 +1,139 @@
+/// What goes over a line into a Linux, and what comes back (docs/design/linux-line.md, #1044). Only texts: nothing here starts or reads anything, so every cut and every wrong word is tried
+/// without a Linux. Tests: frame_tests.blood; line_tests.blood with a real sh.
+namespace wsl
+
+/// `words`: the program and its arguments, as the program gets them. `input`: what it reads. `most`: after so many bytes its answer is cut off, 0 never; a file that it writes itself cannot
+/// grow longer either, so whoever writes files asks with 0.
+pub struct Question { words: Vec<str>, input: str = "", most: u64 = 0 }
+
+/// How the program ended, and what it wrote. `cut`: there was more than `most`.
+pub struct Said { code: u8, cut: bool, out: Vec<u8>, err: Vec<u8> }
+
+/// Once for each line. `w` is a name that nothing has: each file made with it loses it at once, and is then reached only through the sh that holds it. 9 holds one letter, and whoever has it may
+/// speak: so two answers never mix. When `wsl.exe` has ended, the Linux sends HUP to this sh alone, which ends its whole group, also those that refuse a HUP. `set -C`: nothing that is there already is opened. An sh that could not make these files ends, and then there is no line.
+const OPEN: str = "trap 'kill -9 0' HUP
+cd /
+m=$$(umask); umask 077; set -C
+for u in /dev/shm \"$${TMPDIR:-/tmp}\"; do [ -d \"$$u\" ] && [ -w \"$$u\" ] && break; done
+w=$$(mktemp -u \"$$u/workspace-XXXXXXXXXX\") || exit
+mkfifo \"$$w\" && exec 9<>\"$$w\" && rm -f \"$${w:?}\" && echo >&9 || exit
+tell() {
+  set -- \"$$@\" $$(wc -c /proc/self/fd/3 /proc/self/fd/4)
+  c=$$3 o=$$5
+  [ \"$$4\" != 0 ] && [ \"$$o\" -gt \"$$4\" ] && c=$$c+ o=$$4
+  echo \"a $$1 $$2 $$c $$o $$7\"
+  [ \"$$o\" = 0 ] || head -c \"$$o\" /proc/self/fd/3
+  [ \"$$7\" = 0 ] || head -c \"$$7\" /proc/self/fd/4
+  echo \"z $$1 $$2\"
+}
+one() {
+  n=$$1 k=$$2 l=$$3; shift 3
+  exec 3>\"$$w.$$k.3\" 4>\"$$w.$$k.4\"; rm -f \"$${w:?}.$$k.3\" \"$${w:?}.$$k.4\" || exit
+  ( umask \"$$m\"; trap '' XFSZ; [ \"$$l\" = 0 ] || ulimit -f $$((l / 512 + 1)); exec \"$$@\" ) >&3 2>&4 3>&- 4>&- 9>&-
+  e=$$?; read -r t <&9; tell \"$$n\" \"$$k\" \"$$e\" \"$$l\"; echo >&9
+}
+echo ready
+"
+
+/// So much is written before the sh has said that it read the last of it. A pipe of Windows holds 65,536 bytes (std/sys/process/capture.blood), so a write never waits for an sh that is stuck.
+priv const AT_ONCE: u64 = 32_000
+
+/// What is written for trip `n`, piece by piece: behind each piece but the last one the sh says `more`, and only then it gets the next.
+fn trip_of(n: u64, all: [Question]) -> Vec<str> {
+    let text = asks(n, all)
+    if text.len <= AT_ONCE { return ["echo \"go ${n}\"\n${text}echo \"end ${n} $$?\"\n"] }
+    // A long one goes into a file first and is read from there, for bash reads what comes through a pipe letter by letter.
+    let pieces: Vec<str> = ["echo \"go ${n}\"; exec 5>\"$$w.5\" && rm -f \"$${w:?}.5\" || exit; echo \"more ${n}\"\n"]
+    let from = 0u64
+    while from < text.len {
+        let to = piece_end(text, from)
+        pieces.push("printf %s ${quoted(text[from..to])} >&5; echo \"more ${n}\"\n")
+        from = to
+    }
+    pieces.push("[ $$(wc -c </proc/self/fd/5) = ${text.len} ] || exit; . /proc/self/fd/5; echo \"end ${n} $$?\"; exec 5>&-\n")
+    pieces
+}
+
+/// So far that the piece, as it is written, is not too long, and no letter is cut in two.
+priv fn piece_end(text: str, from: u64) -> u64 {
+    let b: [u8] = text
+    let (at, long) = (from, 0u64)
+    while at < b.len && long < AT_ONCE { long += if b[at] == '\'' { 4 } else { 1 }; at += 1 }
+    while at < b.len && b[at] & 0xC0 == 0x80 { at += 1 }
+    at
+}
+
+/// They run side by side, each in an sh of its own. None reads from the line, for there stand the orders of the sh. Nothing may stand around them: the sh hears a HUP while it is in `wait`, and not
+/// while it waits for another sh.
+priv fn asks(n: u64, all: [Question]) -> str {
+    let s = ""
+    for k in 0..all.len {
+        let q = all[k]
+        let line = "one ${n} ${k} ${q.most} ${std.text.join([quoted(w) for w in q.words], " ")}"
+        s.push(if q.input == "" { "${line} </dev/null &\n" } else { "printf %b '${escaped(q.input)}' | ${line} &\n" })
+    }
+    s.push("wait\n")
+    s
+}
+
+/// For sh everything between two `'` is what it is.
+pub fn quoted(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
+
+/// For `printf %b`: what is no plain letter is written as digits. An sh loses a zero byte, and `%b` reads a backslash in its own way (POSIX, "printf").
+priv fn escaped(input: str) -> str {
+    let all: Vec<u8> = []
+    for c in std.bytes.of_str(input) {
+        if c == '\'' { for x in std.bytes.of_str("'\\''") { all.push(x) } }
+        else if c < 32 || c == '\\' || c > 126 { all.push('\\'); all.push('0'); all.push('0' + c / 64); all.push('0' + c / 8 % 8); all.push('0' + c % 8) }
+        else { all.push(c) }
+    }
+    std.text.from_utf8_lossy(all)
+}
+
+/// One thing that the sh said. `Part`: the rest of it is still on the way. `Doubt`: it is none of those that it can say, and then nothing behind it counts.
+enum Heard { Part, Ready, Go(u64), More(u64), Answer { n: u64, k: u64, said: Said }, End(u64), Doubt }
+
+/// The longest line that is none of an answer: two numbers of a trip, and the two lengths.
+priv const LONGEST: u64 = 100
+
+/// What stands at `at`, which then stands behind it.
+fn heard(all: [u8], mut at: u64) -> Heard {
+    let end = at
+    while end < all.len && all[end] != '\n' { end += 1; if end - at > LONGEST { return .Doubt } }
+    if end == all.len { return .Part }
+    let words = std.text.from_utf8_lossy(all[at..end]).split(" ")
+    let first = words[0].clone()
+    if first == "a" && words.len() == 6 { return answer_at(all, mut at, end + 1, words) }
+    at = end + 1
+    if first == "ready" && words.len() == 1 { return .Ready }
+    let n = if words.len() > 1 { number(words[1]) } else { Option<u64>.None }
+    match n {
+        .Some(n) => if first == "go" && words.len() == 2 { .Go(n) } else if first == "more" && words.len() == 2 { .More(n) } else if first == "end" && words.len() == 3 && words[2] == "0" { .End(n) } else { .Doubt }
+        .None => .Doubt
+    }
+}
+
+/// `a 7 0 128 0 57`, then the bytes, then `z 7 0`.
+priv fn answer_at(all: [u8], mut at: u64, from: u64, words: Vec<str>) -> Heard {
+    let cut = words[3].ends_with("+")
+    let code = if cut { words[3][0..words[3].len - 1].clone() } else { words[3].clone() }
+    let (.Some(n), .Some(k), .Some(code), .Some(out), .Some(err)) = (number(words[1]), number(words[2]), number(code), number(words[4]), number(words[5])) else { return .Doubt }
+    if code > 255 || out + err > MOST { return .Doubt }
+    let last = std.bytes.of_str("z ${n} ${k}\n")
+    let (mid, end) = (from + out, from + out + err)
+    if all.len < end + last.len() { return .Part }
+    if all[end..end + last.len()] != last { return .Doubt }
+    at = end + last.len()
+    .Answer { n, k, said: Said { code: code.to_u8(), cut, out: [b for b in all[from..mid]], err: [b for b in all[mid..end]] } }
+}
+
+/// A length above this is none: the program asks for 128 MB at most (`MOST_SAID`, pkg/vcs/run.blood), and a complaint comes on top [choice: twice as much].
+priv const MOST: u64 = 256 * 1024 * 1024
+
+/// Only digits, and not more of them than a length has.
+priv fn number(word: str) -> Option<u64> {
+    if word.len == 0 || word.len > 12 { return .None }
+    let n = 0u64
+    for c in std.bytes.of_str(word) { if c < '0' || c > '9' { return .None }; n = n * 10 + (c - '0').to_u64() }
+    .Some(n)
+}
