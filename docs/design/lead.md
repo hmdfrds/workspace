@@ -1,0 +1,57 @@
+# Lead shows, says and points
+
+Lead opens a page over yours and says in one sentence why. Later it also marks what it means, takes you through several places, and floats in a corner instead of taking a column (#516).
+
+![The sentence above the page](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/1168-after.png?raw=true)
+
+How it was decided: [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/lead-overlay/round-1.md), ten seats, 28 proposals, a debate and a critic. It follows #35 ("the ai can play around the visualization and highlight it in realtime") and #528, which made the visit with its way back ([architecture.md](architecture.md), "Show, and back").
+
+## The rules of all of it
+
+- **Lead never draws.** It names a page, words on it, and one sentence. The page finds the words and marks them while it draws them. So there are no coordinates that are wrong after the next letter, and a new page or a new form costs one answer in one place.
+- **Nothing of yours is touched.** What Lead shows lies over your page. Back, Esc or the first letter brings yours back.
+- **Exactly once, or no mark.** A mark at a wrong place is worse than none. Lead hears which words were not found, and you see it in the bar.
+- **You lead.** Lead goes on by itself and asks for nothing, and it stops as soon as you take over.
+
+## The sentence (#1168, built)
+
+`show` takes an address and, if Lead has something to say, `say`: one line of at most 120 letters.
+
+```mermaid
+flowchart LR
+  L["Lead, or ws show ADDRESS SENTENCE"] --> A{"more than 120 letters?"}
+  A -->|yes| R["Refused, with its length. Nothing is opened"]
+  A -->|no| V["the page is looked for, and comes when the hands rest"]
+  V --> B["Back | Lead: the sentence | Open"]
+```
+
+- **It stands in the bar above the page**, always at the same place. There it covers nothing and works on every page. Notion and Gemini in Chrome also keep the answer apart from the mark.
+- **All of it is readable.** The bar gets as many rows as the sentence needs, in the letters that you chose for reading, and the page begins below. A word that is too long is broken between two letters, never cut. 120 is a [choice]: about two rows in a large window.
+- **"Lead" stands before it**, in the colour of the program's links. So nobody takes the words of an AI for those of the program. Without a sentence the bar says "Shown by Lead".
+- **It is about one page.** Follow a link from there, and the sentence is away. Come back, and it is there again. Nothing is remembered for that: the bar compares what Lead opened with what is on the screen (`Trip.is_there`, `app/shown.blood`).
+- **What is too long is refused, not cut.** Lead can say it again shorter. A cut sentence says something else, and Lead would never know.
+- **Lead learns of it only from the description of the tool**, one sentence long. The long text for Lead stays as it was ([how such sentences are tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials)).
+
+Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](../../app/commands_tests.blood), [lead_tool_tests.blood](../../app/lead_tool_tests.blood).
+
+## What comes next
+
+Each is an issue and a pull request of its own, with a test that fails before.
+
+| | What | |
+|---|---|---|
+| 1 | the sentence in the bar | built, #1168 |
+| 2 | a finder for words, in a package of its own, which the proofs of the Wiki use too | |
+| 3, 4, 5 | marks on pages, in the code of Changes and the Map; an outline for a thing or a number; 1, 2, 3 from two marks on | |
+| 6, 7 | a page belongs to the message that it answers; several places after one another | |
+| 8 to 11 | the chat gets its size from outside, pages give way, then Lead floats and the column goes | |
+| 12 to 14 | what is said aloud; the sentence beside the mark, only if pictures show that it is better; you point and Lead sees it | |
+
+### How Lead will name a place
+
+Measured before anything is built: [240 questions to two models](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/lead-marks-words/README.md) about 40 places in text, tables, code and changes.
+
+- **The exact words, and the words directly before and after them where they stand several times.** Right in the end 71 of 80 times, and always where the words stand once. Two other forms had 66 and 73, which is no clear difference.
+- **Exactly once stays.** In none of the nine cases that were refused would the first match have been the right one.
+- **The finder needs four answers and not three:** once, several times, not there, and *there, but not beside what you named*. All 21 times that Lead was told "these words are not on the page" they did stand there.
+- **The line for wrong marks holds only just.** At most 2 of 80 were allowed. It was 2, and 4 when the same was asked again. All six come from the smaller of the two models, and four of them lie in the right row or within three lines. Half of the wrong marks cannot be seen from the number of a line. So the answer to Lead will quote the row with the mark in it, `Ubi | [18]`, and not only count lines.
