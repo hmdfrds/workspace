@@ -1,7 +1,9 @@
 /// Whether words stand in a text, where, and whether exactly once. A proof in the Wiki ("these words stand in this file") and a mark by Lead ("these words, on this
 /// page") ask the same, so there is one answer for both (#1170; docs/design/lead.md, "One finder").
 ///
-/// Who knows a text says which of its letters count: `Letters.of` for code, `markdown.letters_copied` for a page, `repo.BothSides` for a change. Everything else stands here once.
+/// Words are always taken as they are. What can be read in several ways is the text: who knows it says how (`markdown.readings`, `repo.readings`), and the words have to stand in one of these ways.
+/// Once the words were read as if they were a page of their own. Then "2026. The rate is fixed." was found where 2025 stands, for its beginning looked like the number of an entry.
+///
 /// The search of a person (Ctrl+F and Search) is another question: it finds as much as possible, without capitals and accents (pkg/markdown/letters.blood), and this one exactly one place.
 /// Tests: passage_tests.blood.
 namespace passage
@@ -9,8 +11,9 @@ namespace passage
 /// The letters of a text that count, one after the other, each with the place where it stands.
 pub struct Letters {
     all: Vec<u8> = []
-    /// From and to in the text.
-    at: Vec<(u64, u64)> = []
+    from: Vec<u64> = []
+    /// How many bytes it has in the text: 1, more for a sign that stands for another one, and 0 where the text has none (`stop`, `sign`).
+    long: Vec<u8> = []
     /// Something that does not count stands before it: a space, the end of a line, a bar of a table.
     apart: Vec<bool> = []
     gap: bool = false
@@ -20,23 +23,28 @@ pub struct Letters {
 
 /// All of a text, as code is read.
 pub fn Letters.of(text: str) -> Letters {
-    let l = Letters {}
+    // A file has up to 1 MB, and is asked in every version that it had (pkg/vcs/lost.blood).
+    let l = Letters { all: Vec.with_capacity(text.len), from: Vec.with_capacity(text.len), long: Vec.with_capacity(text.len), apart: Vec.with_capacity(text.len) }
     l.push(text, 0, text.len)
     l
 }
 
 /// This piece of the text as well. How much space there is does not count, where a line ends neither, for code is broken into lines anew all the time, and in a page a backslash
-/// stands before a quote. All kinds of quote signs are one: a model writes “ where " stands. `from` is where the piece stands, also when `text` is only a line: then `base` is the place of the line.
+/// stands before a quote. A slanted quote sign is the straight one: a model writes “where”. `'` and `"` stay two, for in code they are two things.
+/// `from` is where the piece stands, also when `text` is only a line: then `base` is the place of the line.
 pub fn Letters.push(mut l: Letters, text: str, from: u64, to: u64, base: u64 = 0) {
     let b: [u8] = text
     let ix = from
     while ix < to {
         let c = b[ix]
-        if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\\' { l.skip(); ix += 1; continue }
-        if c == '\'' { l.one('"', base + ix, base + ix + 1); ix += 1; continue }
+        // A zero byte is the sign of `stop`, and nobody reads one.
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\\' || c == 0 { l.skip(); ix += 1; continue }
         let long = if c < 128 { 1u64 } else { std.text.decode_char(text, ix).len }
-        if c >= 128 && ix + long <= to && QUOTES.contains(text[ix..ix + long]) { l.one('"', base + ix, base + ix + long); ix += long; continue }
-        for n in ix..std.num.min(ix + long, to) { l.one(b[n], base + n, base + n + 1) }
+        if c >= 128 && ix + long <= to {
+            let straight: u8 = if DOUBLE.contains(text[ix..ix + long]) { '"' } else if SINGLE.contains(text[ix..ix + long]) { '\'' } else { 0 }
+            if straight != 0 { l.one(straight, base + ix, long); ix += long; continue }
+        }
+        for n in ix..std.num.min(ix + long, to) { l.one(b[n], base + n, 1) }
         ix += long
     }
 }
@@ -44,22 +52,43 @@ pub fn Letters.push(mut l: Letters, text: str, from: u64, to: u64, base: u64 = 0
 /// Something stands here that does not count, and what comes next is no part of the word before it.
 pub fn Letters.skip(mut l: Letters) { l.gap = true }
 
-/// Part of the text is missing here. No words go over this place, and nothing is beside anything over it: no letter is this one.
-pub fn Letters.stop(mut l: Letters, at: u64) { l.one(0, at, at) }
+/// Part of the text is missing here. No words go over this place, and nothing is beside anything over it.
+pub fn Letters.stop(mut l: Letters, at: u64) { l.one(0, at, 0) }
 
-priv const QUOTES: str = "“”„‟‘’‚‛«»‹›"
+/// A sign that is drawn here and is no part of the text: the `+` of a line that came in.
+pub fn Letters.sign(mut l: Letters, c: u8, at: u64) { l.one(c, at, 0) }
 
-priv fn Letters.one(mut l: Letters, c: u8, from: u64, to: u64) {
+priv const DOUBLE: str = "“”„‟«»"
+priv const SINGLE: str = "‘’‚‛‹›"
+
+priv fn Letters.one(mut l: Letters, c: u8, at: u64, long: u64) {
     l.all.push(c)
-    l.at.push((from, to))
+    l.from.push(at)
+    l.long.push(long.to_u8())
     l.apart.push(l.gap)
     l.gap = false
 }
 
-/// Words, and what stands directly before and behind them when the words alone stand there several times. Beside them, nothing else is between but what does not count.
-pub struct Sought { words: Letters, before: Letters = Letters {}, after: Letters = Letters {} }
+priv fn Letters.end(l: Letters, ix: u64) -> u64 { l.from[ix] + l.long[ix].to_u64() }
 
-/// From and to in the text, from the first place to the last one. Places may lie over one another: `205 205` stands twice in `205 205 205`.
+/// Every place where these words stand, from and to, from the first to the last one. Places may lie over one another: `205 205` stands twice in `205 205 205`, and nobody can say which is meant.
+pub fn Letters.places(l: Letters, words: Letters) -> Vec<(u64, u64)> {
+    let all: Vec<(u64, u64)> = []
+    let long = words.all.len()
+    if long == 0 { return all }
+    for at in 0..l.all.len() { if l.stand(at, words) { all.push((l.from[at], l.end(at + long - 1))) } }
+    all
+}
+
+/// The ways in which one text can be read.
+pub struct Readings {
+    /// As somebody has it before their eyes. A change has two, the old version and the new one. Only what stands here can be a place, and what is beside something is decided here.
+    seen: Vec<Letters> = []
+    /// As it is written, for words that somebody copied with its signs. Each is asked only when the words stand in none before it. Those of one group count together.
+    written: Vec<Vec<Letters>> = []
+}
+
+/// From and to in the text, from the first letter that is read to the last one.
 @derive(Eq)
 pub enum Found {
     Once { from: u64, to: u64 }
@@ -69,19 +98,58 @@ pub enum Found {
     Gone
 }
 
-pub fn Letters.find(l: Letters, s: Sought) -> Found {
-    let (all, beside): (Vec<(u64, u64)>, Vec<(u64, u64)>) = ([], [])
-    let (long, before, after) = (s.words.all.len(), s.before.all.len(), s.after.all.len())
-    if long == 0 { return .Gone }
-    for at in 0..l.all.len() {
-        if at + long > l.all.len() { break }
-        if !l.stand(at, s.words) { continue }
-        let place = (l.at[at].0, l.at[at + long - 1].1)
-        all.push(place)
-        if at >= before && (before == 0 || l.stand(at - before, s.before)) && (after == 0 || l.stand(at + long, s.after)) { beside.push(place) }
+/// `before`, `after`: what stands directly before and behind the words, when the words alone stand there several times.
+pub fn Readings.find(r: Readings, words: str, before: str = "", after: str = "") -> Found {
+    let all = r.places(Letters.of(words))
+    if all.len() == 0 { return .Gone }
+    let (front, back) = (Letters.of(before), Letters.of(after))
+    let beside = all.clone()
+    if front.all.len() > 0 { let given = r.places(front); beside = [p for p in beside if given.any(|g| r.touch(g, p))] }
+    if back.all.len() > 0 { let given = r.places(back); beside = [p for p in beside if given.any(|g| r.touch(p, g))] }
+    if beside.len() == 0 { .Apart(all) } else if beside.len() == 1 { .Once { from: beside[0].0, to: beside[0].1 } } else { .Often(beside) }
+}
+
+priv fn Readings.places(r: Readings, words: Letters) -> Vec<(u64, u64)> {
+    let all = r.places_in(r.seen, words)
+    for group in r.written { if all.len() > 0 { break }; all = r.places_in(group, words) }
+    all
+}
+
+/// In two versions the same line is one place.
+priv fn Readings.places_in(r: Readings, group: Vec<Letters>, words: Letters) -> Vec<(u64, u64)> {
+    let all: Vec<(u64, u64)> = []
+    for l in group { for p in l.places(words) { if r.read(p) is .Some(own) { all.push(own) } } }
+    all.sort_by(|a, b| a.0.cmp(b.0))
+    all.dedup()
+    all
+}
+
+/// What is read of this place. None: nothing of it, as the address of a link. It never begins or ends where something is missing: that is at the same place in every reading, and no words go over it.
+priv fn Readings.read(r: Readings, p: (u64, u64)) -> Option<(u64, u64)> {
+    let own: Option<(u64, u64)> = .None
+    for l in r.seen {
+        let (first, behind) = (l.begins(p.0), l.begins(p.1))
+        if first < behind { own = .Some(match own { .Some(o) => (std.num.min(o.0, l.from[first]), std.num.max(o.1, l.end(behind - 1))), .None => (l.from[first], l.end(behind - 1)) }) }
     }
-    if beside.len() == 1 { return .Once { from: beside[0].0, to: beside[0].1 } }
-    if beside.len() > 1 { .Often(beside) } else if all.len() > 0 { .Apart(all) } else { .Gone }
+    own
+}
+
+/// The first letter that stands at `at` or behind it.
+priv fn Letters.begins(l: Letters, at: u64) -> u64 {
+    let (low, high) = (0u64, l.from.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if l.from[mid] < at { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// Whether nothing is read between the two, in one of the versions.
+priv fn Readings.touch(r: Readings, first: (u64, u64), second: (u64, u64)) -> bool {
+    r.seen.any(|l| {
+        let at = l.begins(second.0)
+        at > 0 && at < l.from.len() && l.from[at] == second.0 && l.long[at - 1] > 0 && l.end(at - 1) == first.1
+    })
 }
 
 /// Whether these letters begin at `at`. A space counts only between two letters or digits, where it makes two words: `if (card` is `if(card`, and "a in" is not "again".
@@ -91,9 +159,17 @@ priv fn Letters.stand(l: Letters, at: u64, w: Letters) -> bool {
     if at + w.all.len() > l.all.len() || l.all[at] != w.all[0] { return false }
     for ix in 1..w.all.len() {
         if l.all[at + ix] != w.all[ix] { return false }
-        if l.apart[at + ix] != w.apart[ix] && std.text.is_ascii_alnum(w.all[ix - 1]) && std.text.is_ascii_alnum(w.all[ix]) { return false }
+        if l.apart[at + ix] != w.apart[ix] && w.in_word(ix - 1) && w.in_word(ix) { return false }
     }
     !l.number_before(at) && !l.number_goes_on(at, at + w.all.len())
+}
+
+/// A letter or a digit of a writing that puts spaces between its words: of two bytes are those of Europe and the Near East. Chinese and Japanese have three, and there a line ends within a word.
+priv fn Letters.in_word(l: Letters, at: u64) -> bool {
+    if l.all[at] < 128 { return std.text.is_ascii_alnum(l.all[at]) }
+    let first = at
+    while first > 0 && l.all[first] >= 128 && l.all[first] < 192 { first -= 1 }
+    l.all[first] >= 195 && l.all[first] < 224
 }
 
 priv fn Letters.digit(l: Letters, at: u64) -> bool { at < l.all.len() && l.all[at] >= '0' && l.all[at] <= '9' }

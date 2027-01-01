@@ -389,7 +389,7 @@ Plain Markdown, which GitHub shows too. The head has the places, and the commit 
 
 | Title | Compared |
 |---|---|
-| any words | they stand in the file, exactly once. Spaces, line breaks and backslashes do not count, but a space between two letters makes two words (`pkg/passage`, the same rule as for a mark by Lead) |
+| any words | they stand in the file, exactly once. Spaces, line breaks and backslashes do not count, but a space between two letters makes two words, and a slanted quote sign is the straight one. `'x'` and `"x"` are two things (`pkg/passage`, the same rules as for a mark by Lead) |
 | `key = value` under "Decided", in a `.yml`, `.yaml` or `.properties` file | the value of the key |
 | none | nothing. A plain link: it opens the small card of that place ([map.md](map.md), section 5) |
 

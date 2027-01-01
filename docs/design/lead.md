@@ -110,19 +110,42 @@ Measured before anything is built: [240 questions to two models](https://github.
 
 ### One finder (#1170, built)
 
-A proof in the Wiki and a mark by Lead ask the same: do these words stand here, where, and exactly once? `pkg/passage` answers it for both, so the two can never disagree.
+A proof in the Wiki and a mark by Lead ask the same: do these words stand here, where, and exactly once? `pkg/passage` answers it for both.
 
-| It gets | from |
-|---|---|
-| the letters of a file, as code is read | `passage.Letters.of` |
-| the letters of a page, without the stars and bars of Markdown | `markdown.letters_copied`, with the footnotes of the page |
-| the letters of a change, once as the old version has them and once as the new one | `repo.BothSides` |
+**Words are taken as they are. The text is what can be read in several ways.** Lead copies "the price comes from the table", and the page has `**from the table**`. So who knows a text says how it can be read, and the words have to stand in one of these ways, letter for letter.
+
+```mermaid
+flowchart LR
+  W["the words, as they are"] --> S{"as one sees it?"}
+  S -->|yes| P["the places, without signs at their ends"]
+  S -->|no| L{"with the signs of its lines?"}
+  L -->|yes| P
+  L -->|no| R{"as it is written?"}
+  R -->|yes| P
+  R -->|no| G["Gone"]
+  P --> B{"beside what was given with them?"}
+  B -->|one| O["Once"]
+  B -->|several| M["Often"]
+  B -->|none| A["Apart"]
+```
+
+| A text | is read | by |
+|---|---|---|
+| a file of code, for a proof | as it is written | `passage.Letters.of` |
+| a page | without the signs of Markdown; with those of its lines (`- [ ]`, the bars of a table); as it is written | `markdown.readings` |
+| a change | the old version and the new one; then as git prints it, with `+` and `-` | `repo.BothSides` |
+
+The first form did it the other way round: it read the **words** as if they were a page. The review of [#1219](https://github.com/hmdfrds/workspace/pull/1219) showed what that does. "2026. The rate is fixed." was found where 2025 stands, for its beginning looks like the number of an entry. `load[0](second)` was found at `load[0](first)`, for it looks like a link. Each could have been mended by itself. Taking the words as they are leaves no place for such a fault.
 
 - **Four answers.** *Once*, with the place. *Often*, with all places. *Apart*: the words stand here, but not beside what was given with them. *Gone*.
-- **A space counts only between two letters or digits**, where it makes two words. `if (card` is `if(card`, and "a in" is not "again". The proofs counted no space and the finder of the trial counted each. This one rule gives both the answers that they had ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1170-one-finder): 3,009 of 3,009 and 1,260 of 1,260 pieces of code, 4,541 of 4,560 phrases).
+- **Only what somebody reads can be a place.** Not where a link leads, not the line below the head of a table, not the folded head of a page. Later Lead has to hear "it is there, and nobody sees it" for these. That comes with the marks.
+- **Lead finds no more than it may read.** A line ends for the finder where it ends for every AI, at a password (`read_line`, [secrets.md](secrets.md)). Else Lead could try words until one is found. The price: behind `||x||` in a piece of code no mark is possible in that line.
+- **A space counts only between two letters or digits**, where it makes two words. `if (card` is `if(card`, and "a in" is not "again". Chinese and Japanese are written without spaces, so there it does not count.
 - **A number ends where the text ends it.** `tries > 5` is not in `tries > 50`, and 15 is not in 150.
-- **Words that lie over one another are each a place.** `205 205` stands twice in `205 205 205`, and nobody can say which is meant.
-- **In a change, "beside" means beside in the old or in the new version.** A new line that is drawn below an old one never stood beside it.
+- **Places may lie over one another.** `205 205` stands twice in `205 205 205`, and nobody can say which is meant.
+- **In a change, "beside" means beside in the old or in the new version.** A new line that is drawn below an old one never stood beside it. Words copied with their `-` are found at the line that went, and not at the same line that came: in the trial the sign did not choose.
 - **What is left out stops the words.** Nothing is found over a gap between two parts of a change.
 
-Nobody sees any of this yet. The marks come next, and they use the same answers. Not proven: the numbers are from stand-ins in Python and from the texts of this project.
+**What changes for the proofs of the Wiki.** `return 5` is not found any more in `return 50`. A space between two letters counts, and so does a backslash: `at` is not in `a\tb`, and `1 5` is not 15. Of places that lie over one another each is counted, so "2 times" can become "3 times". A slanted quote sign counts as the straight one. `'x'` and `"x"` stay two things. Both finders were asked for 7,251 pieces out of 1,306 files: 7,174 answers are the same, 77 name another number of places, and no piece is gone. Those pieces were taken out of the files themselves, so they cannot show `return 5` or the quote signs; each of these has a test.
+
+Not proven: a change of a page is read as it is written, so "x bold y" is not found in `x **bold** y` there. Nobody sees any of this yet. The marks come next.

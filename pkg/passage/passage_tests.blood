@@ -12,11 +12,11 @@ fn told(text: str, f: Found) -> str {
 
 priv fn spot(text: str, at: u64) -> str {
     let (line, letter) = (1u64, 1u64)
-    for b in std.bytes.of_str(text[0..at]) { if b == '\n' { line += 1; letter = 1 } else { letter += 1 } }
+    for b in std.bytes.of_str(text)[0..at] { if b == '\n' { line += 1; letter = 1 } else { letter += 1 } }
     "${line}:${letter}"
 }
 
-priv fn asked(text: str, words: str, before: str = "", after: str = "") -> str { told(text, Letters.of(text).find(Sought { words: Letters.of(words), before: Letters.of(before), after: Letters.of(after) })) }
+priv fn asked(text: str, words: str, before: str = "", after: str = "") -> str { told(text, Readings { seen: [Letters.of(text)] }.find(words, before, after)) }
 
 test "words copied out of code are found where they stand" {
     for (name, words, before, after, want) in [
@@ -38,13 +38,17 @@ test "a space makes two words, and nowhere else it counts" {
     for (text, words, want) in [
         ("main again", "a in", "gone"), ("classSignIn", "class SignIn", "gone"), ("class SignIn", "classSignIn", "gone"), ("class\n  SignIn", "class SignIn", "once 1:1-2:8")
         ("if(card.lost())", "if (card .lost( ))", "once 1:1-1:15"), ("f(3,100)", "f( 3, 100 )", "once 1:1-1:8"), ("a * b\na b", "a b", "once 2:1-2:3")
+        // A letter of Europe is two bytes and no less a letter. In Chinese a line ends within a word.
+        ("Maßangabe", "Maß angabe", "gone"), ("über", "ü ber", "gone"), ("你好\n世界", "你好世界", "once 1:1-2:6")
     ] { std.test.assert_eq_str("${words} in ${text}", asked(text, words), want) }
 }
 
-test "places that lie over one another are counted, every kind of quote sign is one, and a backslash before it does not count" {
+test "places that lie over one another are counted, a slanted quote sign is the straight one, and a backslash before it does not count" {
     assert asked("205 205 205", "205 205") == "often 1:1-1:7 1:5-1:11"
     assert asked("say(\\\"lost\\\")", "say(\"lost\")") == "once 1:1-1:13"
-    assert asked("say('lost')", "say(\"lost\")") == "once 1:1-1:11" && asked("say(\"lost\")", "say(“lost”)") == "once 1:1-1:11"
+    assert asked("say(\"lost\")", "say(“lost”)") == "once 1:1-1:11" && asked("it's", "it’s") == "once 1:1-1:4"
+    // In code these are two things: a proof must not stay quiet when one became the other.
+    assert asked("say('lost')", "say(\"lost\")") == "gone"
 }
 
 /// A name that ends with a digit is no value: who copies `login2` may have meant the beginning of `login20`.
@@ -53,6 +57,8 @@ test "a number is found only whole, and a name with a digit also as a part" {
         ("tries > 50", "tries > 5", "gone"), ("15", "5", "gone"), ("1.5", "5", "gone"), ("1_5", "5", "gone"), ("5.5", "5", "gone"), ("5_000", "5", "gone"), ("1.50", "1.5", "gone")
         ("about 5.", "5", "once 1:7-1:7"), ("5 50", "5", "once 1:1-1:1"), ("v5", "5", "once 1:2-1:2")
         ("login20", "login2", "once 1:1-1:6"), ("v1.50", "v1.5", "once 1:1-1:4")
+        // The number is what counts, and not the name before it.
+        ("v2 50", "v2 5", "gone"), ("return 50", "return 5", "gone")
     ] { std.test.assert_eq_str("${words} in ${text}", asked(text, words), want) }
 }
 
@@ -60,16 +66,39 @@ test "a number is found only whole, and a name with a digit also as a part" {
 test "a comma divides a number only in a text for people" {
     let (code, page) = (Letters.of("3,015"), Letters { prose: true })
     page.push("3,015", 0, 5)
-    for words in ["3", "015"] { assert !(code.find(Sought { words: Letters.of(words) }) is .Gone) && page.find(Sought { words: Letters.of(words) }) is .Gone }
+    for words in ["3", "015"] { assert code.places(Letters.of(words)).len() == 1 && page.places(Letters.of(words)).len() == 0 }
     // Three digits make one number of it. `1,2` are two, also for people.
     let list = Letters { prose: true }
     list.push("1,2", 0, 3)
-    assert list.find(Sought { words: Letters.of("2") }) == .Once { from: 2, to: 3 }
+    assert list.places(Letters.of("2")) == [(2, 3)]
+    // So are 3 and 015 7: the next number begins behind a space.
+    let apart = Letters { prose: true }
+    apart.push("3,015 7", 0, 7)
+    assert apart.places(Letters.of("3")) == [] && apart.places(Letters.of("3,015")) == [(0, 5)]
 }
 
 test "no words go over a place where something is missing" {
     let l = Letters.of("a")
     l.stop(1)
     l.push("b", 0, 1, 2)
-    assert l.find(Sought { words: Letters.of("a b") }) is .Gone && l.find(Sought { words: Letters.of("b"), before: Letters.of("a") }) is .Apart(_)
+    let r = Readings { seen: [l] }
+    assert r.find("a b") is .Gone && r.find("b", "a") is .Apart(_)
+    // Nobody reads a zero byte, and JSON can bring one.
+    assert r.find("a\0b") is .Gone && r.find("\0") is .Gone && r.find("b\0") == .Once { from: 2, to: 3 }
+}
+
+test "all that was given behind the words has to stand there" {
+    assert asked("x ab, x ac", "x", "", "ac") == "once 1:7-1:7" && asked("ba x, ca x", "x", "ca") == "once 1:10-1:10"
+}
+
+/// "**a** b": one reads `a b`.
+test "words are looked for as they are read, then as they are written, and a place is what is read of it" {
+    let (read, written) = (Letters {}, Letters.of("**a** b [c](d)"))
+    for p in [(2u64, 3u64), (6, 7), (9, 10)] { read.skip(); read.push("**a** b [c](d)", p.0, p.1) }
+    let r = Readings { seen: [read], written: [[written]] }
+    assert r.find("a b") == .Once { from: 2, to: 7 } && r.find("**a** b") == .Once { from: 2, to: 7 }
+    // Beside one another, each in its own way.
+    assert r.find("b", "**a**", "c") == .Once { from: 6, to: 7 }
+    // Written there, and nobody reads it. And never half in one way and half in the other.
+    assert r.find("d") is .Gone && r.find("**a b") is .Gone
 }
