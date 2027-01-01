@@ -12,7 +12,7 @@
 /// While words are out, `Task.known` is what was sent, not what the file held before: if they arrived, whatever is typed next goes over them. If they did not, the keeper remembers what the
 /// file held, and what was sent and never arrived is joined with the file like the words of another program: so a click that was refused goes, and what was typed since stays.
 /// A pause in typing and a look send nothing while words of that task are out (`files.Why`).
-/// Tests: given_tests.blood, disk_tests.blood, linked_tests.blood, app/linked_box_tests.blood.
+/// Tests: given_tests.blood, act_tests.blood, disk_tests.blood, linked_tests.blood, app/linked_box_tests.blood.
 namespace tasks
 
 const ANEW: str = "This task could not come back, so what you wrote makes it anew. The older one is still in Deleted."
@@ -60,6 +60,14 @@ fn State.save(mut s: State, file: str, why: files.Why, all: Vec<OnDay> = []) {
     let raw = s.tasks[ix].raw()
     if s.out.find_index(|x| x.file == file) is .Some(at) && !why.sends_over(s.out[at].nr == 0, s.out[at].raw == raw) { s.out[at].more = true; return }
     let nr = s.wish(.Save { file: file.clone(), known: s.tasks[ix].known.clone(), raw: raw.clone(), all: all.clone() })
+    // The body ends the file. The head can grow when a card is ticked.
+    if raw.contains("||") {
+        let body = s.tasks[ix].text
+        let observed = markdown.Values {}
+        if s.opened == file { s.page.page.watch(file, mut observed) } else { s.left.pending.watch(file, body, mut observed) }
+        let p = if s.opened == file { s.page.page.pending.clone() } else { s.left.pending.take(file, body) }
+        s.staged.leave("save/${nr}", raw, p.part(0, body.len, raw.len - body.len))
+    }
     s.waits_with(nr, file, .Kept, all)
     s.out.retain(|x| x.file != file)
     s.tasks[ix].known = raw.clone()
@@ -70,22 +78,36 @@ priv fn State.waits_with(mut s: State, nr: u64, file: str, result: SavedAs, all:
     if all.len() > 0 { s.asked.push(Asked { nr, waiting: Waiting { tasks: [After { file: file.clone(), result, mark: "", days: all.clone() }] } }) }
 }
 
-/// A password that was typed gets its name also in the wishes that are still in the window, and in what is remembered of them: `known` and `out` say what the file will hold.
+/// A click can have queued a save and a move before the vault answered.
+/// Change exactly that save and the expectations that refer to its bytes.
 fn State.named_in_jobs(mut s: State, v: markdown.Value, name: str) {
     for ix in 0..s.jobs.len() {
-        match s.jobs[ix].wish.clone() {
-            .Save { file, known, raw, all } => s.jobs[ix].wish = .Save { file, known: without(known, v, name), raw: without(raw, v, name), all }
-            .Drop { file, known, all } => s.jobs[ix].wish = .Drop { file, known: without(known, v, name), all }
-            .Return { file, known, all } => s.jobs[ix].wish = .Return { file, known: without(known, v, name), all }
+        let .Save { file, raw, .. } = s.jobs[ix].wish else { continue }
+        let owner = "save/${s.jobs[ix].nr}"
+        // The on-screen value could already be in this snapshot when
+        // the click queued it. Its id followed it past the header.
+        if v.owner != file && v.owner != owner { continue }
+        let same = markdown.Value { owner: owner.clone(), ..v.clone() }
+        let next = s.staged.named(owner, raw, same, name) ?? continue
+        s.named_save(ix, next)
+    }
+}
+
+priv fn State.named_save(mut s: State, ix: u64, next: str) {
+    let .Save { file, known, raw, all } = s.jobs[ix].wish.clone() else { return }
+    s.jobs[ix].wish = .Save { file: file.clone(), known, raw: next.clone(), all }
+    for i in ix + 1..s.jobs.len() {
+        match s.jobs[i].wish.clone() {
+            .Save { file: f, known: k, raw: r, all: a } if f == file && k == raw => s.jobs[i].wish = .Save { file: f, known: next.clone(), raw: r, all: a }
+            .Drop { file: f, known: k, all: a } if f == file && k == raw => s.jobs[i].wish = .Drop { file: f, known: next.clone(), all: a }
+            .Return { file: f, known: k, all: a } if f == file && k == raw => s.jobs[i].wish = .Return { file: f, known: next.clone(), all: a }
             _ => {}
         }
     }
-    for ix in 0..s.out.len() { s.out[ix].raw = without(s.out[ix].raw, v, name) }
-    for ix in 0..s.tasks.len() { s.tasks[ix].known = without(s.tasks[ix].known, v, name) }
-    for ix in 0..s.dropped.len() { s.dropped[ix].text = without(s.dropped[ix].text, v, name) }
+    if s.out.find_index(|x| x.nr == s.jobs[ix].nr) is .Some(i) { s.out[i].raw = next.clone() }
+    if s.task_at(file) is .Some(i) && s.tasks[i].known == raw { s.tasks[i].known = next.clone() }
+    if s.dropped.find_index(|d| d.task.file == file && d.task.known == raw) is .Some(i) { s.dropped[i].task.known = next.clone() }
 }
-
-priv fn without(text: str, v: markdown.Value, name: str) -> str { match v.again(text) { .Some(now) => markdown.with_name(text, now, name), .None => text.clone() } }
 
 /// Sends every task with words that wait, and what the disk refused once more.
 pub fn State.keep_all(mut s: State, why: files.Why = .Needed) {
@@ -108,19 +130,25 @@ fn State.put_away(mut s: State, file: str, all: Vec<Turned>) -> str {
     s.waits_with(nr, file, .Deleted, days)
     s.moves.retain(|m| m.file != file)
     s.moves.push(Move { file: file.clone(), nr })
-    s.to_dropped(ix)
+    s.to_dropped(ix, if s.tasks[ix].done == "" { .Open } else { .Done }, false)
     ""
 }
 
-priv fn State.to_dropped(mut s: State, ix: u64) {
-    let t = s.tasks.remove(ix) ?? return
-    s.dropped.retain(|x| x.file != t.file)
-    if s.opened == t.file { s.opened = "" }
-    s.dropped.push(t)
+/// The one place for what was deleted, by whoever it was.
+priv fn State.to_dropped(mut s: State, ix: u64, was: Now, by_ai: bool) {
+    let task = s.tasks.remove(ix) ?? return
+    s.dropped.retain(|d| d.task.file != task.file)
+    if s.opened == task.file {
+        // Leave through the editor, as on a page switch. Even identical
+        // words can have different positions waiting for the vault.
+        s.left.put(task.file, s.page.page)
+        s.opened = ""
+    }
+    s.dropped.push(Dropped { task, was, by_ai })
 }
 
 priv fn State.from_dropped(mut s: State, file: str) -> bool {
-    let t = s.dropped.remove(s.dropped.find_index(|t| t.file == file) ?? return false) ?? return false
+    let t = (s.dropped.remove(s.dropped.find_index(|d| d.task.file == file) ?? return false) ?? return false).task
     // Somebody else can have put one there since.
     if s.task_at(file) is .None { s.tasks.push(t); s.sort_tasks() }
     true
@@ -295,7 +323,8 @@ fn State.land(mut s: State, move r: Receipt) -> Option<Out> {
     }
     if s.became(r) { again = true }
     if r.revised is .Some(x) { s.revised(x) }
-    for (file, live) in r.news { if s.hears(file, live, r.nr, r.answer.is_some()) { again = true } }
+    let gone = r.deleted_by_ai()
+    for (file, live) in r.news { if s.hears(file, live, r.nr, gone == file) { again = true } }
     if again { s.show_all() }
     match r.answer { .Some((number, reply)) => .Some(.Answer { number, reply: reply.clone() }), .None => .None }
 }
@@ -340,8 +369,11 @@ priv fn State.became(mut s: State, r: Receipt) -> bool {
                 let _ = s.from_dropped(file)
                 s.kept.retain(|k| k.card.file != file)
             } else {
-                if s.task_at(file) is .Some(ix) { s.to_dropped(ix) }
-                for ix in 0..s.kept.len() { if s.kept[ix].card.key == file { s.kept[ix].card.now = .Deleted } }
+                let ix = s.task_at(file) ?? return true
+                let (was, by_ai) = (if s.tasks[ix].done == "" { Now.Open } else { Now.Done }, false)
+                // The next Undo makes of its card what this one did.
+                for k in 0..s.kept.len() { if s.kept[k].card.key == file { was = s.kept[k].card.now; by_ai = s.kept[k].card.by_ai; s.kept[k].card.now = .Deleted } }
+                s.to_dropped(ix, was, by_ai)
             }
             true
         }
@@ -356,7 +388,7 @@ priv fn State.last_words(mut s: State, file: str, nr: u64) -> Option<Sent> {
 
 /// This is what became of the words `sent`. If something was done since, that goes over it with the next save. True when the task is another one now.
 priv fn State.settles(mut s: State, file: str, sent: str, move now: Task) -> bool {
-    if s.dropped.find_index(|t| t.file == file) is .Some(ix) { if s.dropped[ix].raw() == sent { s.dropped[ix] = now }; return false }
+    if s.dropped.find_index(|d| d.task.file == file) is .Some(ix) { if s.dropped[ix].task.raw() == sent { s.dropped[ix].task = now }; return false }
     let ix = s.task_at(file) ?? return false
     if s.tasks[ix].raw() != sent { return false }
     let other = now.raw() != sent
@@ -366,24 +398,37 @@ priv fn State.settles(mut s: State, file: str, sent: str, move now: Task) -> boo
 }
 
 /// The keeper saw that this file holds something else now, or is gone. What somebody did here since is newer, and goes over it with the next save. True when the cards are other ones.
-fn State.hears(mut s: State, file: str, live: Option<str>, nr: u64, by_ai: bool) -> bool {
+fn State.hears(mut s: State, file: str, live: Option<str>, nr: u64, deleted: bool) -> bool {
     if s.out.any(|x| x.file == file && x.nr > nr) || s.moves.any(|m| m.file == file && m.nr > nr) { return false }
     let at = s.task_at(file)
     if at is .Some(ix) && s.tasks[ix].unsaved { return false }
-    // A card that only stood there because of an earlier click goes.
-    let had = s.kept.len()
-    if by_ai { s.kept.retain(|k| k.card.file != file) }
     match (at, live) {
         (.Some(ix), .Some(raw)) => {
-            if s.tasks[ix].known == raw { return s.kept.len() != had }
+            if s.tasks[ix].known == raw { return false }
             s.tasks[ix] = Task.of(file, raw)
         }
-        (.None, .Some(raw)) => { s.tasks.push(Task.of(file, raw)); s.dropped.retain(|t| t.file != file); s.sort_tasks() }
-        (.Some(_), .None) => { s.tasks.retain(|t| t.file != file); return true }
-        (.None, .None) => return s.kept.len() != had
+        (.None, .Some(raw)) => { s.tasks.push(Task.of(file, raw)); s.dropped.retain(|d| d.task.file != file); s.sort_tasks() }
+        (.Some(ix), .None) => { if deleted { s.stays_deleted(ix); return true }; s.tasks.retain(|t| t.file != file) }
+        (.None, .None) => return false
     }
     s.kept.retain(|k| k.card.file != file)
     true
+}
+
+/// The task that an AI deleted with this answer, or "". Only its own answer says so: the news of an answer can also name a file that another program took away.
+priv fn Receipt.deleted_by_ai(r: Receipt) -> str {
+    if r.answer is .Some((_, .Changed { change: .Set { at, what: .Delete }, answer: .Done { already: false } })) { file_of(at.task) ?? "" } else { "" }
+}
+
+/// An AI deleted it. Its card stays in its place with "Undo", as after a click here: whoever looks at the board sees what went (#1180). Without a card
+/// on the board nothing comes up. A box with the same words is a card of its own, for an AI changes no day.
+priv fn State.stays_deleted(mut s: State, ix: u64) {
+    let file = s.tasks[ix].file.clone()
+    let below = s.over.any(|c| c.key == file)
+    let card = [c.clone() for c in if below { s.over } else { s.cards } if c.key == file]
+    s.to_dropped(ix, if card.len() > 0 { card[0].now } else { .Open }, true)
+    s.kept.retain(|k| k.card.file != file)
+    if card.len() > 0 { s.kept.push(Kept { card: Card { now: .Deleted, by_ai: true, turned: [], ..card[0].clone() }, below }) }
 }
 
 /// An AI changed a passage. On the page here it is one step, so that Ctrl+Z takes it back.

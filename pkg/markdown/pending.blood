@@ -1,0 +1,175 @@
+/// An observed password belongs to one edit, even after the next letter makes
+/// the signs look like a table heading (#1095). Carry positions, never another
+/// copy of the password. Nothing here goes into a file.
+/// Tests: secrets_tests.blood, odd_tests.blood.
+namespace markdown
+
+@derive(Copy)
+pub struct Occurrence { from: u64, to: u64, id: u64 = 0 }
+pub struct Pending { last: u64 = 0, all: Vec<Occurrence> = [] }
+
+/// The two ends stay outside an insertion beside the signs. Words changed
+/// inside them still need keeping, with a new receipt.
+priv fn Occurrence.after(o: Occurrence, s: Swap) -> Option<Occurrence> {
+    if s.at + s.gone <= o.from { return .Some(Occurrence { from: o.from - s.gone + s.put, to: o.to - s.gone + s.put, ..o }) }
+    if s.at >= o.to { return .Some(o) }
+    // An edit of the last bars can still leave two. Carry the surviving
+    // range and check both pairs in there() before using it. Neither a
+    // shortened nor a lengthened word can take the old receipt.
+    if s.at >= o.from + 2 {
+        let end = if s.at + s.gone > o.to { s.at } else { o.to - s.gone + s.put }
+        if end > o.from + 4 { return .Some(Occurrence { from: o.from, to: end }) }
+    }
+    .None
+}
+
+fn Pending.across(mut p: Pending, edits: Vec<Swap>) {
+    if p.all.len() == 0 { return }
+    for e in edits {
+        let next: Vec<Occurrence> = []
+        for o in p.all { if o.after(e) is .Some(x) { next.push(x) } }
+        p.all = move next
+    }
+}
+
+/// A command may rewrite several lines as one Undo. It says which parts
+/// really changed. Undo and Redo exchange just the affected positions. They
+/// stand relative to the change, which can itself move (across.blood).
+fn Pending.step(mut p: Pending, mut c: Change, back: bool, edits: Vec<Swap>) {
+    if p.all.len() == 0 && c.restore.len() == 0 { return }
+    let (gone, put) = if back { (c.put.len, c.gone.len) } else { (c.gone.len, c.put.len) }
+    let touched: Vec<Occurrence> = []
+    for o in p.all { if c.at < o.to && c.at + gone > o.from { touched.push(o) } }
+    if edits.len() > 0 { p.across(edits) }
+    else { p.across([Swap { at: c.at, gone, put }]) }
+    for o in c.restore {
+        if o.from + c.at < c.base { continue }
+        let a = o.from + c.at - c.base
+        let b = o.to + c.at - c.base
+        p.all.retain(|x| x.to <= a || x.from >= b)
+        p.all.push(Occurrence { from: a, to: b })
+    }
+    if c.restore.len() > 0 { p.all.sort_by(|a, b| a.from.cmp(b.from)) }
+    c.base = c.at
+    c.restore = move touched
+    if c.restore.len() > 0 { c.open = false }
+}
+
+/// A field reports its new text. Pages use the individual keystrokes instead.
+pub fn Pending.changed(mut p: Pending, old: str, next: str) {
+    if p.all.len() > 0 && old != next { p.across(moves(old, next).swaps()) }
+}
+
+/// Copy the same words to another place (a task with its head, a trimmed draft).
+pub fn Pending.part(p: Pending, start: u64, end: u64, at: u64) -> Pending {
+    let all: Vec<Occurrence> = []
+    for o in p.all { if o.from >= start && o.to <= end { all.push(Occurrence { from: o.from - start + at, to: o.to - start + at, ..o }) } }
+    Pending { last: p.last, all }
+}
+
+fn Occurrence.there(o: Occurrence, text: str) -> bool {
+    if o.to > text.len || o.to <= o.from + 4 { return false }
+    let b: [u8] = text
+    if b[o.from] != '|' || b[o.from + 1] != '|' || b[o.to - 2] != '|' || b[o.to - 1] != '|' { return false }
+    let words = text[o.from + 2..o.to - 2]
+    !words.starts_with(DOTS) && !words.contains("\n")
+}
+
+/// In a run of bars the final two close the password (secret_end).
+/// An extra bar changes the word even if the name comes before the next look.
+priv fn Occurrence.through_bars(o: Occurrence, text: str) -> Occurrence {
+    let b: [u8] = text
+    let to = o.to
+    while to < b.len() && b[to] == '|' { to += 1 }
+    if to == o.to { o } else { Occurrence { from: o.from, to } }
+}
+
+/// Read new values by Markdown's rule. A recognised one keeps its own place
+/// until its signs or words are taken away. Two equal values get two ids.
+pub fn Pending.watch(mut p: Pending, owner: str, text: str, mut found: Values) {
+    if !text.contains("||") { p.all = []; return }
+    let fresh = Values {}
+    fresh.read(owner, text)
+    p.all.retain(|o| o.there(text))
+    for ix in 0..p.all.len() { p.all[ix] = p.all[ix].through_bars(text) }
+    let next: Vec<Occurrence> = []
+    let i = 0u64
+    let j = 0u64
+    while i < p.all.len() || j < fresh.all.len() {
+        // A further closing bar can extend the value. An edit inside a
+        // protected word can also make a shorter pair look complete.
+        let old = i < p.all.len() && (j == fresh.all.len() || p.all[i].from < fresh.all[j].from || p.all[i].from == fresh.all[j].from && p.all[i].to > fresh.all[j].to)
+        let v = if old {
+            let o = p.all[i]
+            i += 1
+            let before = text[0..o.from]
+            let start = try { before.rfind("\n")? + 1 } catch { std.NotFound { .. } => 0u64 }
+            Value { owner: owner.clone(), from: o.from, to: o.to, before: text[start..o.from].clone(), value: text[o.from + 2..o.to - 2].clone(), id: o.id }
+        } else {
+            let x = fresh.all[j].clone()
+            j += 1
+            if i < p.all.len() && x.from == p.all[i].from && x.to == p.all[i].to { x.id = p.all[i].id; i += 1 }
+            move x
+        }
+        if next.len() > 0 && next[next.len() - 1].to >= v.to { continue }
+        if v.id == 0 { p.last += 1; v.id = p.last }
+        next.push(Occurrence { from: v.from, to: v.to, id: v.id })
+        found.all.push(move v)
+    }
+    p.all = move next
+}
+
+pub fn Page.watch(mut page: Page, owner: str, mut found: Values) { page.pending.watch(owner, page.text, mut found) }
+
+/// A reply belongs only to that occurrence with those exact bytes.
+pub fn Pending.here(p: Pending, owner: str, text: str, v: Value) -> Option<Value> {
+    if v.owner != owner || v.id == 0 { return .None }
+    let ix = p.all.find_index(|o| o.id == v.id) ?? return .None
+    let o = p.all[ix].through_bars(text)
+    if o.id != v.id || !o.there(text) || text[o.from + 2..o.to - 2] != v.value { return .None }
+    .Some(Value { from: o.from, to: o.to, ..v.clone() })
+}
+
+pub fn Page.name(mut page: Page, owner: str, v: Value, name: str) -> bool {
+    let now = page.pending.here(owner, page.text, v) ?? return false
+    page.put_name(now, name)
+    true
+}
+
+pub fn Pending.named(mut p: Pending, v: Value, name: str) {
+    p.across([Swap { at: v.from, gone: v.to - v.from, put: sign_of(name).len }])
+}
+
+/// Positions follow an unsaved text when it leaves its editor. No undo text or
+/// password is kept here. A different version does not inherit the positions.
+pub struct Parked { kept: Vec<(str, str, Pending)> = [] }
+
+priv fn stamp(text: str) -> str { std.enc.base64_str(std.crypto.sha256(text), .Standard) }
+
+pub fn Parked.forget(mut a: Parked, owner: str) { a.kept.retain(|x| x.0 != owner) }
+
+pub fn Parked.leave(mut a: Parked, owner: str, text: str, p: Pending) {
+    a.forget(owner)
+    if p.all.len() > 0 { a.kept.push((owner.clone(), stamp(text), p.clone())) }
+}
+
+pub fn Parked.take(a: Parked, owner: str, text: str) -> Pending {
+    let ix = a.kept.find_index(|x| x.0 == owner) ?? return Pending {}
+    if a.kept[ix].1 == stamp(text) { a.kept[ix].2.clone() } else { Pending {} }
+}
+
+pub fn Parked.watch(mut a: Parked, owner: str, text: str, mut found: Values) {
+    let p = a.take(owner, text)
+    p.watch(owner, text, mut found)
+    a.leave(owner, text, p)
+}
+
+pub fn Parked.named(mut a: Parked, owner: str, text: str, v: Value, name: str) -> Option<str> {
+    if v.owner != owner { return .None }
+    let p = a.take(owner, text)
+    let now = p.here(owner, text, v) ?? return .None
+    let next = with_name(text, now, name)
+    p.named(now, name)
+    a.leave(owner, next, p)
+    .Some(next)
+}
