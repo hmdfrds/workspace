@@ -75,7 +75,7 @@ With this rule 803 of the 812 ports are there, and 790 were "not there" the day 
 
 - A merge that kept the other side of a file: git says that the line has the commit, and we believe it.
 - Code that somebody took out by hand later, without a revert: still "there".
-- Two commits with one title, and the older one is taken back by its title: the younger is meant.
+- Two commits with one title, and the older one is taken back by its title: the younger is meant, so the older one still counts as there.
 
 They stand in the table of [arrival_tests.blood](../../pkg/vcs/arrival_tests.blood), so whoever mends one sees it.
 
