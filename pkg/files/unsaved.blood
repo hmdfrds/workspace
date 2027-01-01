@@ -1,7 +1,7 @@
 /// Words that the disk did not take: another program holds the file, or the disk is full. They stand on the screen, and a line says so as long as that is
 /// true. So that they are not lost with the window either, they are put into a list in the folder of the workspace at once, and the next start saves
-/// them like everything that is typed, with `keep` (#370). Each area has a list of its own, as `unsaved-Wiki.json`: who writes the pages of an area is the only one that writes its
-/// list. With one list for all, of two areas that were refused in the same moment one lost its words (#938).
+/// them like everything that is typed, with `keep` (#370). Two writers once lost a page when sharing a list (#938). Now every keeper has a file per
+/// waiting page. When it changes or retires one it takes that file first. A later writer keeps its own file, even for the same page (#1101, claim.blood).
 ///
 ///     typed ──the disk says no──▶ stuck, and in the file ──the disk takes it later──▶ saved, and out of the file
 ///                                         └──the program ends──▶ the next start saves it, or leaves it in the file and says so
@@ -48,13 +48,13 @@ priv fn Unsaved.settle(mut u: Unsaved, file: str, there: str, mut acts: Vec<Act>
 priv fn bytes_of(text: str) -> Option<Vec<u8>> { if text == "" { .None } else { .Some(std.bytes.of_str(text)) } }
 
 @derive(std.Json)
-priv struct Waiting { pages: Vec<Unsaved> = [] }
+priv struct Waiting { pages: Vec<Unsaved> }
 
-/// `listed`: the list of its area has the words, so the next start saves them.
-priv struct Held { page: Unsaved, said: str, listed: bool = true }
+/// `listed` means the file holds this exact page and its remembered attempts.
+priv struct Held { page: Unsaved, said: str, listed: bool, receipt: Receipt }
 
-/// The pages of one area that are stuck, each with the words that say so. `over`: those that are saved by now and still stand in the file.
-pub struct Stuck { all: Vec<Held> = [], over: Vec<str> = [] }
+/// `over` remembers the last file of a saved page until it too can be retired.
+pub struct Stuck { all: Vec<Held> = [], over: Vec<Receipt> = [] }
 
 /// What is said as long as one of them is. "" for nothing.
 pub fn Stuck.say(w: Stuck) -> str { if w.all.len() > 0 { w.all[0].said.clone() } else { "" } }
@@ -93,61 +93,95 @@ pub fn Stuck.keep(mut w: Stuck, folder: str, path: str, known: str, typed: str, 
     } }
 }
 
+/// An earlier try can be in either place, also after a refused cleanup.
+priv fn Stuck.receipt(mut w: Stuck, path: str) -> Receipt {
+    if w.all.find_index(|x| x.page.path == path) is .Some(ix) {
+        let previous = w.all.remove(ix) ?? return Receipt { path: path.clone() }
+        return previous.receipt
+    }
+    if w.over.find_index(|x| x.path == path) is .Some(ix) {
+        return w.over.remove(ix) ?? Receipt { path: path.clone() }
+    }
+    Receipt { path: path.clone() }
+}
+
 pub fn Stuck.hold(mut w: Stuck, folder: str, move u: Unsaved, said: str) needs { std.sys.Fs } {
-    w.all.retain(|x| x.page.path != u.path)
-    w.all.push(Held { page: u.clone(), said: said.clone() })
-    w.over.retain(|path| path != u.path)
-    // One that cannot be read now may hold words of other pages, so nothing goes over it. The same words are tried again and again.
-    let list = waiting_file(folder, u.path)
-    let last = w.all.len() - 1
-    let all = try { waiting(list)? } catch { std.sys.IoError { .. } => { w.all[last].listed = false; return } }
-    if all.contains(u) { return }
-    all.retain(|x| x.path != u.path)
-    all.push(move u)
-    w.all[last].listed = put_waiting(list, all)
+    if w.all.find_index(|x| x.listed && x.page == u) is .Some(ix) {
+        w.all[ix].said = said.clone()
+        return
+    }
+    let receipt = w.receipt(u.path)
+    let listed = try { receipt.change(folder, waiting_bytes([u.clone()]))? } catch { std.sys.IoError { .. } => false }
+    w.all.push(Held { page: u, said: said.clone(), listed, receipt })
 }
 
 /// The page is on the disk.
 pub fn Stuck.free(mut w: Stuck, folder: str, path: str) needs { std.sys.Fs } {
     if w.all.any(|x| x.page.path == path) {
-        w.all.retain(|x| x.page.path != path)
-        w.over.push(path.clone())
+        let receipt = w.receipt(path)
+        w.over.push(move receipt)
     }
     w.clear(folder)
 }
 
-/// Takes out of the file what is saved. Costs nothing when there is nothing to take out.
+/// A clean save never has to read a recovery file.
 pub fn Stuck.clear(mut w: Stuck, folder: str) needs { std.sys.Fs } {
-    let still: Vec<str> = []
-    for path in w.over {
-        let list = waiting_file(folder, path)
-        let all = try { waiting(list)? } catch { std.sys.IoError { .. } => { still.push(path.clone()); continue } }
-        all.retain(|x| x.path != path)
-        if !put_waiting(list, all) { still.push(path.clone()) }
+    let ix = w.over.len()
+    while ix > 0 {
+        ix -= 1
+        let done = try { w.over[ix].change(folder, [])? } catch { std.sys.IoError { .. } => false }
+        if done { let _ = w.over.remove(ix) ?? continue }
     }
-    w.over = still
 }
 
-/// Saves what waits since the last time, before anything is read. Gives back what there is to say. What is stuck once more stays in the list of its area.
+/// Another window can still own the pages. Look without taking anything.
+pub fn waiting_note(folder: str) -> str needs { std.sys.Fs } {
+    try {
+        for name in lists_in(folder)? {
+            if std.sys.Fs.stat(name)?.len > 0 { return "Some words are still waiting. Reopen this folder when Workspace can use it on its own." }
+        }
+        ""
+    } catch { std.sys.IoError { .. } => "Could not look for words that waited since last time." }
+}
+
+/// Only the first window does this, before reading pages. Read what actually
+/// moved, never the name another writer can have taken while a page was slow.
 pub fn save_waiting(folder: str, mut acts: Vec<Act>) -> str needs { std.sys.Fs } {
     let (say, notes, saved, left): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
-    for list in lists_in(folder) {
-        let aside = ""
-        let pages = try { waiting_or_aside(list, mut aside)? } catch { std.sys.IoError { path, .. } => { say.push("The words that could not be saved last time are still in a file that cannot be read now: ${path}"); continue } }
-        if aside != "" { say.push(damaged_note("The words that could not be saved last time", aside)); continue }
+    let lists = try { lists_in(folder)? } catch { std.sys.IoError { .. } => return "Could not look for words that waited since last time." }
+    for list in lists {
+        let file = Claim { name: list.clone() }
+        let seen = try { file.take(folder, list_area(list))? } catch { std.sys.IoError { .. } => {
+            say.push("Could not read the words that waited since last time in ${file.name}.")
+            continue
+        } }
+        let bytes = seen ?? continue
+        let pages = rows_of(bytes) ?? {
+            try {
+                let aside = set_aside(file.name)?
+                say.push(damaged_note("The words that could not be saved last time", aside))
+            } catch { std.sys.IoError { .. } => {
+                say.push("The file of words that waited is damaged. It stays in ${file.name}.")
+            } }
+            continue
+        }
         let still: Vec<Unsaved> = []
         for page in pages {
             try {
-                if recover(folder, list, page, mut notes, mut acts)? { saved.push(page.path.clone()) }
+                if recover(folder, file.name, page, mut notes, mut acts)? { saved.push(page.path.clone()) }
             } catch { std.sys.IoError { .. } => {
-                // settle changes a working copy. Keep the exact entry that was read,
-                // including any earlier attempt, in this particular list (#1088).
+                // Keep the entry we took, including every earlier attempt (#1088).
                 still.push(page.clone())
                 left.push(page.path.clone())
             } }
         }
-        if still.len() < pages.len() { let _ = put_waiting(list, still) }
+        if pages.len() == 0 || still.len() < pages.len() {
+            let done = try { file.leave(bytes, waiting_bytes(still))? } catch { std.sys.IoError { .. } => false }
+            if !done { say.push("Could not take the saved words out of ${file.name}.") }
+        }
     }
+    saved.sort()
+    left.sort()
     if saved.len() > 0 { say.push("Saved now, for it was not possible last time: ${std.text.join(saved, ", ")}") }
     for n in notes { say.push(n.clone()) }
     if left.len() > 0 { say.push("Still not possible to save, and tried again at the next start: ${std.text.join(left, ", ")}") }
@@ -173,7 +207,7 @@ priv fn recover(folder: str, list: str, page: Unsaved, mut notes: Vec<str>, mut 
         try { beside(path, bytes, mut name)? } catch { e => {
             // The file can have a name already when its last flush fails. Only
             // give it up if the list still has these words and nobody edited it.
-            if name != "" && read_waiting(list)? is .Some(now) && now.contains(page) && withdraw(name, bytes)? { name = "" }
+            if name != "" && rows_of(std.sys.Fs.read(list)?) is .Some(now) && now.contains(page) && withdraw(name, bytes)? { name = "" }
             fail e
         } }
         notes.push("${u.path} was changed since, so the words that waited are in ${name}")
@@ -188,49 +222,50 @@ priv fn thrown_away(folder: str, u: Unsaved) -> bool needs { std.sys.Fs } fails 
     if std.sys.Fs.exists(bin)? { held(bin)? == .Some(u.text.clone()) } else { false }
 }
 
-/// The list of the area that this page belongs to.
-priv fn waiting_file(folder: str, path: str) -> str { "${folder}/unsaved-${path[0..std.text.find(path, "/") ?? path.len]}.json" }
-
-/// Every list that is there. Not those that were damaged and lie aside, as `unsaved-Wiki (2).json`.
-priv fn lists_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
-    let all = [e.name.clone() for e in std.sys.Fs.list(folder) ?? []]
-    ["${folder}/${name}" for name in all if name.starts_with("unsaved") && name.ends_with(".json") && !name.contains(" (")]
+/// The area is the last word before the extension, also after another start
+/// takes the file. A list without an area can hold pages from all of them.
+priv fn list_area(path: str) -> str {
+    let name = path[folder_of(path).len + 1..]
+    let dash = std.text.rfind(name, "-") ?? return "all"
+    name[dash + 1..name.len - 5].clone()
 }
 
-/// One reader for the list. A check during a save must never move a damaged file.
-priv fn read_waiting(path: str) -> Option<Vec<Unsaved>> needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists(path)? { return .Some([]) }
-    let text = held(path)? ?? return .None
+/// Never include a damaged file kept beside a list, or a temporary file.
+priv fn lists_in(folder: str, area: str = "") -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    for e in std.sys.Fs.list(folder)? {
+        let name = e.name.clone()
+        if name != "unsaved.json" && !(name.starts_with("unsaved-") && name.ends_with(".json")) || name.contains(" (") { continue }
+        if area == "" || name == "unsaved.json" || name.ends_with("-all.json") || name.ends_with("-${area}.json") { all.push("${folder}/${name}") }
+    }
+    all.sort()
+    all
+}
+
+priv fn rows_of(bytes: Vec<u8>) -> Option<Vec<Unsaved>> {
+    let text = text_in(bytes) ?? return .None
     if text.trim() == "" { return .Some([]) }
     try { .Some(std.json.decode<Waiting>(text)?.pages) } catch { std.json.Bad { .. } => .None }
 }
 
-/// The pages of an area whose words still wait in its list, as "Today/2024-10-04.md". None: the list cannot be read, so it can be any of them. A second file must wait
-/// for such a page.
+priv fn waiting_bytes(pages: Vec<Unsaved>) -> Vec<u8> {
+    if pages.len() == 0 { return [] }
+    std.bytes.of_str("${std.json.encode(Waiting { pages: pages.clone() })}\n")
+}
+
+/// None when even one file cannot be read, including one that moves while
+/// we look. Never settle a linked box on the strength of a partial answer.
 pub fn waiting_in(folder: str, area: str) -> Option<Vec<str>> needs { std.sys.Fs } {
-    let all = (try { read_waiting(waiting_file(folder, area))? } catch { std.sys.IoError { .. } => .None }) ?? return .None
-    .Some([x.path.clone() for x in all])
-}
-
-pub fn waits_for(folder: str, path: str) -> bool needs { std.sys.Fs } {
-    match waiting_in(folder, path) { .Some(all) => all.contains(path), .None => true }
-}
-
-/// Only recovery can put a damaged list aside. If that fails nobody writes over it.
-priv fn waiting_or_aside(list: str, mut aside: str) -> Vec<Unsaved> needs { std.sys.Fs } fails { std.sys.IoError } {
-    if read_waiting(list)? is .Some(pages) { return pages.clone() }
-    aside = set_aside(list)?
-    []
-}
-
-/// For whoever does not tell it: only the start does.
-priv fn waiting(list: str) -> Vec<Unsaved> needs { std.sys.Fs } fails { std.sys.IoError } { let aside = ""; waiting_or_aside(list, mut aside)? }
-
-/// Without words that wait there is no file. False when the disk did not take it.
-priv fn put_waiting(list: str, all: Vec<Unsaved>) -> bool needs { std.sys.Fs } {
     try {
-        if all.len() > 0 { put(list, "${std.json.encode(Waiting { pages: all.clone() })}\n")? }
-        else if std.sys.Fs.exists(list)? { std.sys.Fs.remove(list)? }
-        true
-    } catch { std.sys.IoError { .. } => false }
+        let names = lists_in(folder, area)?
+        let paths: Vec<str> = []
+        for name in names {
+            let pages = rows_of(std.sys.Fs.read(name)?) ?? return .None
+            for u in pages {
+                if u.path.starts_with("${area}/") && !paths.contains(u.path) { paths.push(u.path.clone()) }
+            }
+        }
+        if lists_in(folder, area)? != names { return .None }
+        .Some(paths)
+    } catch { std.sys.IoError { .. } => .None }
 }
