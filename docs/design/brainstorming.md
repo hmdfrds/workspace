@@ -1,0 +1,156 @@
+# Brainstorming
+
+A person and an agent work out the solution to a software problem together. One sentence is enough to begin, and there can be many brainstorms side by side, each left for weeks (#1083, Firda's yes of 1 January 2027). This page says how it is built and changes with the code.
+
+What the screen shows is decided: [the drawing, and where each part of it comes from](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/drawings/brainstorming/proven-parts).
+Why it is built this way, with everything that was tried and left out: [council 2](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/brainstorming/council-2.md). Where each earlier finding went: [what we know](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/brainstorming/what-we-know.md).
+
+**In one sentence:** a brainstorm is one file that holds only what was said and what was handed in, and everything else is worked out from it at each look.
+
+**Built so far: the record, its rules and its keeper.** Nobody sees it yet. [The order](#the-order) says what comes next.
+
+```mermaid
+flowchart TB
+  P["the person, in the window"] -->|"what a person can do · person.blood"| K
+  A["the agent of this brainstorm"] -->|"what an agent can hand in · hand_in.blood"| K
+  K["keeper.blood<br>the only one that writes"] <--> F[("Brainstorms/20270101-101500.json")]
+  F --> R["record.blood<br>what was said and handed in"]
+  R --> W["rests · table · stand<br>worked out at each look, never kept"]
+  W --> S["what the person sees"]
+  W --> T["told.blood<br>the page as the agent reads it"]
+  T --> A
+```
+
+## The file
+
+`Brainstorms/20270101-101500.json`. Its name is the time at which it was begun, as with a task, and never changes.
+
+- **What the person said is only added to**, never written over: the problem, each answer, each decision with its reason.
+- **Eight kinds of entries:** a question, a word from a larger brainstorm, a cause, a way, a line of the table, an advice, a shown piece, a part. Each line of the AI names in `on` the words of the person that it rests on, and in `free` those that it does not.
+- **Each entry has two numbers:** the change that gave it its words (`made`), and the last change that its author had read (`seen`). Every change of the file has the next number, and a number is never used twice.
+- **The first line is a seal over the text below it.** So a file that another program wrote in, a damaged one and one of a later version are each known for what they are. Nothing is taken from them as the person's word, and nothing is written over them.
+- **A file from last month is always read.** Every key that comes later has a default. `first.json` is never written again, and every later version has to read it.
+
+## What has to be looked at again
+
+*A line is marked when a word of the person that it rests on, or a line directly below it, is no longer as its author knew it.*
+
+```mermaid
+flowchart BT
+  A["a1 advice: take w1"] --> W1["w1 ask the server"]
+  A --> R["r1 a lost card works for …"]
+  R --> W1
+  W1 --> C["c1 a cause"]
+  R -.->|"said by the agent"| Q["q1 how soon? <b>the person's words</b>"]
+  A & R & W1 & C --> P["the problem <b>the person's words</b>"]
+```
+
+- **What its kind says, nobody has to say** (the solid lines): a way stands on the causes, a line of the table on its ways, an advice on its way and on the table, a shown piece on its way, and everything on the problem.
+- **Which answers a line rests on, the agent says** (the dotted one), and it is asked in one way only: behind the finished page, from the side of the answers ("which lines rest on q1?"), for all at once.
+- **What nobody has said yet counts as resting on it,** and stands on the page of the agent like that: each new line rests on every answer until the agent has said on which. So an answer that the agent does not speak of makes a mark too many and never one too few, and a small model takes out of a full list better than it fills an empty one. A line that is missing in the list of an answer it does speak of is another thing: that is a no, and can be a wrong one (the weakest place, below).
+- A later list adds reasons and takes none away. It says nothing of a line or a question that was written after its author had read the page.
+- A line that is written anew has to say all of it anew. When a question is asked otherwise, a line that was free of it has to say that anew, and every other line that was there stands on it and is marked.
+- It goes one step up at a time. When an answer changes, its lines are looked at. Only when one of them is written anew, the lines above that one are.
+- It is worked out from two numbers and never kept. So nobody has to clear a mark, and after a crash there is nothing to repair. Put the answer back, and the mark is gone.
+- A question that waits counts as what the agent said it takes meanwhile. When the person answers otherwise, the lines that were written on that guess are marked.
+- A word of which every line was said not to rest on it marks every line when it changes, for that can hardly be right of something that the person said.
+
+**Where this is another rule than council 2 had, and why**
+
+| Council 2 | Now | What was measured |
+|---|---|---|
+| each line names its reasons in its own hand-in | nobody asks there; all are asked for at once, behind the finished page | Claude Haiku named 70 of 138 the first way, and 177 of 207 the second |
+| a reason that is missing is silent | what nobody has said counts as resting on it | it stays marked until somebody says so |
+| a mark goes through every line down to the words of the person | one step: the line's own answers, and the lines directly below it | of the lines that the change does not touch the long way marked 52 %, one step 29 %. It lost 2 of 117 that are due |
+
+The council refused one step for a good reason: a line then named only some answers and reached the others through the line below it. Now every line is asked about every answer, so nothing has to be reached through another one. When the line below "still holds", it reads as it did, and so does what stands on it; the core of rust-analyzer stops there in the same way ([Salsa, "Backdating"](https://salsa-rs.github.io/salsa/reference/algorithm.html)). When it is written anew, what stands on it is marked. So the box "over several steps" of #1083 holds, one step at a time.
+
+**What a small model makes of it.** The model worked with this very core through a door of the trial, and not yet through opencode as council 2 had asked; that comes with step 2. In 24 conversations of Claude Haiku one answer was changed afterwards: 108 lines were due, 96 were marked by the rule, 7 more were found by the agent that looked at every line, and 5 were missed, in 3 conversations. Claude Sonnet, 8 conversations, missed both bars of the end: of 36 due lines 31 were marked, 1 more was found and 4 were missed, in 3 of the 8. That is a small number of conversations, but it says that a larger model does not make up for a mark that is missing. Sonnet also named too few reasons, 63 of 69 (91 %). The bars were written down before the first run ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/brainstorm-language)):
+
+| Bar | Came out with Haiku |
+|---|---|
+| 19 of 20 reasons named | **missed**: 17 of 20. The other forms that council 2 had named, lists in one call and one flat text, were not built, so whether one of them does better is not known. What was seen: how and when the page asks moved Haiku from 51 to 86 of 100, and Sonnet stayed at about 90 in each way it was tried |
+| no more than 1 in 20 due lines missed at the end | kept: 5 of 108. Without the order to look at every line it is 9, so the order stays, at the end of the page |
+| in no more than 1 of 10 conversations | **missed**: 3 of 24. So step 4 puts the sentence beside the warning that council 2 set for this case: "lines that do not name it may be wrong too" |
+
+**Its weakest place:** a reason that the agent denies, also by leaving the line out of the list. Then the line stays quiet when that answer changes. No rule can find that. So the page tells the agent to look at every line whenever something is new, and shows the person below each line what it rests on.
+
+## Two doors
+
+The person and the agent have two sets of commands that share no word. What the agent can hand in has **no field for an answer or a decision**, so none can speak for the person.
+
+- One call gives one entry. A bad one is refused with a sentence that says what to do, and takes no other one with it.
+- The same call twice is one entry, for a server takes broken work up again by itself. The same press twice is one too, for the disk cannot always say whether it has the first.
+- **Each press of the person says which page stood on the screen.** It counts for that and for nothing that came after it: a way that was written anew meanwhile is not chosen, and "It stands" settles no line that nobody had seen. An answer brings the words of its question along instead, for it can take minutes to type.
+- Every answer carries the number of the page, what is still marked, and what the person said meanwhile.
+- After Stop nothing is taken until the person wants something new.
+- When an old version goes back, no name such as `q3` is ever given to another entry, for a part names the entries of its whole.
+
+## Who writes
+
+One keeper. It reads the newest file, applies one deed of the person or everything that waits from the agent, and writes only while the file is still the one it read (`files.replace_seen`). When somebody was quicker it reads and applies again. No two texts are ever joined. What was handed in together is one write and one line in the history, which hears whether the person or the AI did it.
+
+A part is a file of its own and holds a copy of each word of the person that it is said to rest on. Of a word of which nobody has said it yet it hears nothing: the part is marked in the whole meanwhile. A word that the whole takes back, also because an old version of it went back, is taken back in the part. The keeper compares them after each write of the whole and once at the start, so a loss of power between two files only makes a word arrive later.
+
+## Files
+
+```
+pkg/brainstorm/
+  record.blood     what a brainstorm is, and how it is written and read      \
+  rests.blood      what rests on what, what has to be looked at again         |
+  table.blood      good and bad, musts, causes, the advice, by today's answers|  the core: no disk, no network,
+  stand.blood      where it stands, and whether its agent is wanted           |  no clock. A test holds it to that
+  person.blood     what the person does                                       |  (app/borders_tests.blood)
+  hand_in.blood    what an agent hands in, and every refusal                  |
+  told.blood       the page as the agent reads it, and what it hears back     /
+  keeper.blood     the only file with a right: it reads and writes the files
+```
+
+Arrows go downwards only: `told` stands on the two doors, which do not know each other; these on `stand`, `table`, `rests`; and all on `record`.
+
+| In plain words | Here |
+|---|---|
+| One reason to change for each file (S) | another rule for signs and musts changes `table.blood`, another word to the agent `told.blood`. The marks are in two places: `rests.blood` works them out, `hand_in.blood` keeps what the agent said of its reasons |
+| Something new is added and not squeezed in (O) | a new kind is one more case in `Body`, and the compiler names every place that has to know it |
+| Whoever works with an entry need not ask what it is (L) | every kind answers the same few questions: its letter, who spoke there, which ways and answers it speaks of, its name |
+| Nobody is given more than it needs (I) | the agent's door does not know one deed of the person |
+| The rules stand on nothing, and the outside stands on them (D) | the time comes in as a word, so the rules are tried in thousands of worlds without a disk or a clock |
+
+**Where something new goes**
+
+| New | One more | Who tells you what is missing |
+|---|---|---|
+| a kind of entry | case in `Body` and in `Give` | the compiler |
+| a key in a kind | the key, **with a default** | `first.json`, and the test that takes each key away |
+| something the person can do | case in `Deed` | the compiler |
+| a way to show something | block in `pkg/editor/blocks.blood` | nothing changes here, for a shown piece is Markdown |
+
+## The order
+
+```mermaid
+flowchart LR
+  P1["1 the record<br>and its keeper"] --> P2["2 the agent's side"] --> P3["3 the first screen"]
+  K["the conversation (#516)"] --> P3
+  P3 --> P4["4 ways and decision"] --> P5["5 causes"]
+  P4 --> P6["6 parts"] --> P7["7 the whole design"]
+```
+
+Each is whole by itself. Each tool of the agent comes with its part of the screen, so an agent cannot lead a brainstorm to a place where the person has nothing to press.
+
+- **2** also brings reading for everybody: Lead, other AIs and the terminal read a brainstorm as its own agent does.
+- **2** also keeps every password out of the file, for everybody can read it: what an agent hands in with one in it is refused, with the words before it and never the password (council 2, 3.3). What the person types is emptied of them by the window, in 3.
+- **2** has one tool more than council 2 had: `rests`, with which the agent says on which answers its lines rest.
+- **3** is the first that Firda can use. With it come the menu, the history, a link, Search, and deleting as with a task.
+- **4** brings the warning, and beside it the sentence that other lines may be wrong too ("What has to be looked at again").
+- **The conversation** with the agent is the one of #516. There is no second form of it here.
+- **6** also lets a line rest on an answer in another brainstorm: the entry `taken` then names the address of that answer.
+
+## The seven questions of a design
+
+1. **What kind of problem is it?** Keeping track of what a decision rests on, as requirements tools do with suspect links and build tools with what has to be built anew. It is no chat, and not two people in one document.
+2. **What cannot move?** No AI ever changes a word of the person, whatever changes marks what rests on it, and a small model can do the agent's part.
+3. **What would somebody throw out who did not know how we got here?** A page in Markdown that both write in. It was tried twice, and the agent's second write changed the person's answer without anybody noticing.
+4. **What breaks it on the first day?** A model that does not name what its lines rest on. It was measured, and it did: see "What a small model makes of it".
+5. **What would make it unnecessary?** A chat with one list of what the AI decided alone. One real problem is worked out both ways when the page is there, and that decides.
+6. **Which states are hidden?** None is kept: each is one value that the record answers (`stand.blood`).
+7. **What is the simplest that does it?** One file, two numbers for each entry, two sets of commands, one package. What was simpler failed one of the three things in 2.
