@@ -33,4 +33,3 @@ Café -> pot: fits
 ## Decided
 
 - We take **[this](src/Loans.java:3 "x")**
-  - 3 March 2026: **[that](src/Loans.java:4 "y")** é
