@@ -1,0 +1,98 @@
+# A custom page in the finished program (#1057, docs/design/pages.md): an agent writes one, puts it to use and asks it with ws.exe, and opencode's own engine runs it. The tests
+# of the parts stop before the pipe and the built programs. Red when an answer is another one, when the door is closed to "stop" because questions that hang have taken all its
+# places, or when something of a page is still there after the window was closed. It opens a real window, so GitHub runs it.
+param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 5)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/window.ps1"
+
+$ws = Join-Path (Split-Path $Program) 'ws.exe'
+$name = "pages-$PID"
+$top = Join-Path ([IO.Path]::GetTempPath()) $name
+$folder, $shop, $page = "$top/workspace", "$top/code/shop", "$top/workspace/Pages/shop"
+$null = New-Item -ItemType Directory $page, $shop
+[IO.File]::WriteAllText("$shop/orders.js", "export const VAT = 0.2`n")
+git -C $shop init -q -b main
+git -C $shop add -A
+git -C $shop -c user.name=Ana -c user.email=ana@example.org commit -qm 'The tax'
+if ($LASTEXITCODE -ne 0) { throw 'No project was made' }
+@{ window = Get-Place; projects = @("$top/code") } | ConvertTo-Json | Set-Content "$folder/settings.json"
+$env:WORKSPACE_FOLDER = $folder
+
+$code = @'
+import { first } from './words'
+export default {
+  about: 'What is new in the shop',
+  asks: {
+    newest: {
+      about: 'The newest change of a project',
+      takes: { project: 'text', loud: 'yesno?' },
+      async run({ project, loud }: { project: string, loud?: boolean }, ws) {
+        const r = await ws.run(['git', 'log', '-1', '--format=%s'], { in: project })
+        if (r.code !== 0) throw new Error(r.errors)
+        return first(r.text) + (loud ? '!' : '')
+      },
+    },
+    hangs: { about: 'Never answers', run: () => new Promise(() => {}) },
+  },
+}
+'@
+[IO.File]::WriteAllText("$page/words.ts", "export const first = (text: string) => text.split('\n')[0]`n")
+[IO.File]::WriteAllText("$page/actions.ts", $code)
+
+# Says it, and holds what comes back against what was expected: the exit code, and words that are in it.
+function Ask([string[]]$Words, [int]$Code, [string]$Has) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $said = (& $ws @Words 2>&1 | Out-String).Trim()
+    $took = $clock.Elapsed.TotalSeconds
+    if ($LASTEXITCODE -ne $Code -or -not $said.Contains($Has)) { throw "ws $Words ended with $LASTEXITCODE and not ${Code}: $said" }
+    Write-Host ('{0,5:n2} s  ws {1}' -f $took, ($Words -join ' '))
+    [pscustomobject]@{ said = $said; took = $took }
+}
+function Get-Hands { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*hand.mjs*' -and $_.CommandLine -like "*$name*" }) }
+
+$process = Start-Process $Program -PassThru
+try {
+    $window = Wait-Window $process
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $said = (& $ws projects 2>&1 | Out-String)
+        # The projects are looked for after the window is there.
+        if ($LASTEXITCODE -eq 0 -and $said -like '*shop*') { break }
+        if ($clock.Elapsed.TotalSeconds -gt 60) { throw "Nobody knows the project: $said" }
+        Start-Sleep -Milliseconds 100
+    }
+    $null = Ask @('pages') 0 'nobody has put it to use yet'
+    $null = Ask @('pages', 'use', 'shop', 'I want to see what is new') 0 'shop is in use as version 1.'
+    $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 0 'The tax'
+    $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop', 'loud=yes') 0 'The tax!'
+    $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=none') 1 'There is no project "none"'
+    # A change that does not load names its line, and what is in use stays.
+    [IO.File]::WriteAllText("$page/actions.ts", $code.Replace("about: 'Never answers',", "about: 'Never answers' * ,"))
+    $null = Ask @('pages', 'use', 'shop', 'Better') 1 'actions.ts:14'
+    $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 0 'The tax'
+
+    # Six agents ask what hangs. The door has four places, and still somebody can end it at once.
+    $null = New-Item -ItemType Directory "$top/said"
+    $callers = 1..6 | ForEach-Object { Start-Process $ws 'pages', 'ask', 'shop', 'hangs' -PassThru -WindowStyle Hidden -RedirectStandardError "$top/said/$_" -RedirectStandardOutput "$top/said/$_.out" }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($clock.Elapsed.TotalSeconds -gt 10) { throw 'Six ask, and after 10 s four of them have not heard a number' }
+        Start-Sleep -Milliseconds 50
+        $runs = @(Get-ChildItem "$top/said/?" | ForEach-Object { if ((Get-Content $_ -Raw) -match '^Run (\d+) .* still|^Run (\d+) .* waits') { $Matches[1] ?? $Matches[2] } })
+    } while ($runs.Count -lt 4)
+    $stop = Ask @('pages', 'stop', $runs[0]) 0 'was stopped'
+    if ($stop.took -gt $Most) { throw "To stop a run took $($stop.took) s" }
+    $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 1 'waits for its turn behind run'
+    if ((Get-Hands).Count -ne 4) { throw "There are $((Get-Hands).Count) processes of the page and not four" }
+
+    # Closed as a person closes it, with questions that hang: nothing of the page stays.
+    Send-Message $window 0x10 0 0    # WM_CLOSE
+    if (-not $process.WaitForExit(30000)) { throw 'The program does not close' }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (Get-Hands) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "$((Get-Hands).Count) processes of the page are left" }; Start-Sleep -Milliseconds 100 }
+    'closed: nothing of the page is left'
+} finally {
+    Stop-Program $process
+    # Only the folder that was made above.
+    if ((Split-Path $top -Leaf) -eq $name) { Remove-Trial $top }
+}

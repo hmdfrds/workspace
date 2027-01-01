@@ -1,16 +1,16 @@
 /// The way of a question to a custom page through the program (custom.blood). What the book decides is tested in pkg/pages, and real processes in pkg/script.
 namespace workspace
 
-/// Gives the workers what the window wants done, and the window what they say, until somebody at the door has an answer. A minute at most.
+/// Gives the workers what the window wants done, and the window what they say, until caller 5 at the door has an answer. A minute at most.
 priv fn answer_of(mut d: desk.Desk<State, Msg>, words: Vec<str>, queues: Queues, told: std.sync.Channel<Msg>, around: Around) -> door.Reply needs { std.sys.Clock, ui.WindowHost, desktop.Clipboard, vault.Vault } {
     d.s.answers = []
     d.send(ask_window(5, words))
     let from = std.sys.Clock.now()
-    while d.s.answers.len() == 0 && std.sys.Clock.now() - from < 60_000_000_000 {
+    while !d.s.answers.any(|a| a.0 == 5) && std.sys.Clock.now() - from < 60_000_000_000 {
         d.s.hand_out(around) { move job => queues.give(around, move job) }
         if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(msg) }
     }
-    if d.s.answers.len() == 0 { door.Reply { status: .Unknown, text: "no answer" } } else { d.s.answers[0].1.clone() }
+    match d.s.answers.find_index(|a| a.0 == 5) { .Some(ix) => d.s.answers[ix].1.clone(), .None => door.Reply { status: .Unknown, text: "no answer" } }
 }
 
 /// "Status.Read the answer"
@@ -67,6 +67,7 @@ test "without opencode the pages are listed all the same, and a question says wh
 priv const SUMS: str = "export default { about: 'Small sums', asks: {
   sum: { about: 'Adds', takes: { a: 'number', b: 'number?' }, run: ({ a, b }: { a: number, b?: number }) => String(a + (b ?? 0)) },
   slow: { about: 'Hangs', run: () => new Promise(() => {}) },
+  late: { about: 'Needs a moment', run: () => new Promise(ok => setTimeout(() => ok('late'), 500)) },
   last: { about: 'Ends its process when it has answered', run: () => { setTimeout(() => process.exit(0), 20); return 'bye' } },
 } }"
 
@@ -90,7 +91,7 @@ test "with opencode: an agent writes a page, puts it to use and gets its answers
             let two = fork { work_behind(queues.files, around, tell) }
             std.test.assert_eq_str("not yet", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1"], queues, told, around), "Status.Refused sums: nobody has put it to use yet. ws pages use sums \"why\"")
             let used = heard_back(mut d, ["pages", "use", "sums", "I add a lot"], queues, told, around)
-            std.test.assert_msg(used.starts_with("Status.Done sums is in use as version 1.") && used.ends_with("ws pages ask sums sum a=NUMBER [b=NUMBER]    Adds\nws pages ask sums slow    Hangs\nws pages ask sums last    Ends its process when it has answered"), used)
+            std.test.assert_msg(used.starts_with("Status.Done sums is in use as version 1.") && used.ends_with("ws pages ask sums sum a=NUMBER [b=NUMBER]    Adds\nws pages ask sums slow    Hangs\nws pages ask sums late    Needs a moment\nws pages ask sums last    Ends its process when it has answered"), used)
             std.test.assert_eq_str("first", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1.5", "b=2"], queues, told, around), "Status.Read 3.5")
             std.sys.Fs.write("${folder}/Pages/sums/actions.ts", std.bytes.of_str(SUMS.replace("String(a", "String(100 + a"))) ?? {}
             std.test.assert_eq_str("before use", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1"], queues, told, around), "Status.Read 1")
@@ -101,17 +102,20 @@ test "with opencode: an agent writes a page, puts it to use and gets its answers
             std.test.assert_eq_str("last", heard_back(mut d, ["pages", "ask", "sums", "last"], queues, told, around), "Status.Read bye")
             try { std.tasks.sleep(std.time.millis(200))? } catch { std.tasks.Cancelled { .. } => {} }
             std.test.assert_eq_str("after it", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=2"], queues, told, around), "Status.Read 102")
-            // Two that hang make place for a third caller, who can end them.
-            d.s.answers = []
-            for number in [6u64, 7, 8] { d.send(ask_window(number, ["pages", "ask", "sums", "slow"])) }
-            let from = std.sys.Clock.now()
-            while d.s.answers.len() == 0 && std.sys.Clock.now() - from < 10_000_000_000 {
-                d.s.hand_out(around) { move job => queues.give(around, move job) }
-                if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(msg) }
+            // Two that wait make place for a third caller at once, who can fetch the answer of the first, or end it.
+            for (ask, word, end) in [("late", "run", "Status.Read late"), ("slow", "stop", "was stopped.")] {
+                d.s.answers = []
+                for number in [6u64, 7, 8] { d.send(ask_window(number, ["pages", "ask", "sums", ask.clone()])) }
+                let from = std.sys.Clock.now()
+                while d.s.answers.len() == 0 && std.sys.Clock.now() - from < 10_000_000_000 {
+                    d.s.hand_out(around) { move job => queues.give(around, move job) }
+                    if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(msg) }
+                }
+                assert d.s.answers.len() == 1 && d.s.answers[0].0 == 6 && d.s.answers[0].1.status is .Running
+                let run = d.s.answers[0].1.text.split(" ")[1].clone()
+                let back = heard_back(mut d, ["pages", word.clone(), run], queues, told, around)
+                std.test.assert_msg(back.ends_with(end), back)
             }
-            assert d.s.answers.len() == 1 && d.s.answers[0].0 == 6 && d.s.answers[0].1.status is .Running
-            let run = d.s.answers[0].1.text.split(" ")[1].clone()
-            assert heard_back(mut d, ["pages", "stop", run.clone()], queues, told, around) == "Status.Done Run ${run} was stopped."
             queues.close()
             std.tasks.Task.join_ok(move one)
             std.tasks.Task.join_ok(move two)

@@ -1,5 +1,5 @@
 # What the scripts that measure the built program share: its window, the place they give it, and the page it opens with, and how much a thread has worked
-# (quiet.ps1, quick.ps1, letters.ps1, click.ps1, folder.ps1, one-core.ps1, years.ps1).
+# (quiet.ps1, quick.ps1, letters.ps1, click.ps1, folder.ps1, one-core.ps1, pages.ps1, years.ps1).
 # The input indicator can be a visible window of this process too (#692).
 # Exactly one visible, unminimised window must have a maximise button.
 Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
