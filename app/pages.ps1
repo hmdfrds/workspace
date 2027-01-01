@@ -96,3 +96,5 @@ try {
     # Only the folder that was made above.
     if ((Split-Path $top -Leaf) -eq $name) { Remove-Trial $top }
 }
+# Else this ends with the code of the last call, and some of them are meant to be refused.
+exit 0
