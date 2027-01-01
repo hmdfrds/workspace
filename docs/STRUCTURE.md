@@ -25,12 +25,13 @@ pkg/
   shares/       the files of a Linux: their names, and silence|
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, files and folders, crashes    |
-  script/       runs the scripts of pages, and ends them    /
+  script/       runs the scripts of pages and the processes of custom pages, and ends them /
   editor/       a text on the screen, to read and to write  \
   vault/        keeps passwords, encrypted by Windows        |
   look/         themes, letter sizes, buttons, notices       |
   markdown/     the text of a page, its links and tags       |  what all of these stand on
   talk/         the conversation with the AI, its models and accounts, as data  |
+  pages/        the custom pages, as data: what each offers, and every rule about the questions to it |
   repo/         what is known about a project, as data       |
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
@@ -50,6 +51,9 @@ Dependencies go downwards only, and `package.blood` names them. The program know
 another area, or the world outside. The exceptions: `map` shows what `changes` found in the same frame. Their menu speaks `changes.Filter`.
 Only the window passes those actions to `changes.Msg` (#825, `app/borders_tests.blood`). The map reads the lines
 of a file with `vcs` in its own `do_job`. On the map `calls` supplies who asks whom and itself reads commits with `vcs`.
+
+`pages` is built like `talk` and is not the pages of the wiki: its `Book` hears what happened and says what is to be done, `script` does it, and `app/custom.blood` owns both
+([design/pages.md](design/pages.md)). Only its `keeper.blood` touches the disk, which a test holds (`app/borders_tests.blood`).
 
 `talk` and `repo` are why no area can start a program or reach the network: they say what can be asked and answered, as
 data (`talk` knows `repo`, for a helper works in a project). An area asks with a `Job` of theirs, the program gives it to a worker, and `opencode` or `vcs` does it; who
