@@ -34,3 +34,12 @@ if (-not $runtime) { throw 'vcruntime140.dll was not found in Visual Studio.' }
 Copy-Item -Force $runtime.FullName $to
 # The licence says itself that it goes with every copy (#51).
 Copy-Item -Force (Join-Path $PSScriptRoot '..\LICENSE') (Join-Path $to 'LICENSE.txt')
+# Blood stands in every program that it builds, and it brings its own licence and those of the works in it, as files beside its `bin` (compiler-release.yml:1318 of
+# v0.0.28). They are taken from the Blood that builds, so they are never of another version.
+$parts = Join-Path $to 'Licences of the parts\Blood'
+New-Item -ItemType Directory -Force $parts | Out-Null
+$blood = Split-Path (Split-Path (Get-Command blood).Source)
+foreach ($text in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') { Copy-Item -Force (Join-Path $blood $text) $parts }
+# Every other part is our own. One from somewhere else has a licence too, and whoever adds it says here which file that is.
+$strange = Select-String -Path (Join-Path $PSScriptRoot '..\package.lock') -Pattern '^\s*url: "(?!https://github\.com/(anomalyco/blood|hmdfrds/glideboard)\.git")'
+if ($strange) { throw "A part from somewhere else, and its licence is not in the package: $($strange[0].Line.Trim())" }
