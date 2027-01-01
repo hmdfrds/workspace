@@ -11,11 +11,26 @@
 //   "WATCH <chat id>" in an order   -> GET /requests/<chat id> counts its requests and open slow replies
 //   "LIMIT <message id>"             -> a four-second usage limit, then the number of the request
 //   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
+//   "NOTES"                          -> how many notes of the program this request had: in the words of a message, and as a message of their own (app/lead_tool.blood)
 //   anything else                     -> "Stand-in reply to: …"
 import http from 'node:http'
 
 const words = m => typeof m?.content === 'string' ? m.content : (m?.content || []).map(c => c.text || '').join(' ')
 const assigned = text => text.match(/([^\n]*)(?:\nThe page: Tasks\/[^\n]+)?\n\n\(line (\d+)\)/)
+// What the program adds for Lead is no word of anybody: it is counted, and the rest is answered as if it were not there.
+const NOTE = /<note from="the program, not the person">.*?<\/note>/gs
+function without_notes(messages) {
+  const notes = { beside: 0, alone: 0 }
+  const rest = messages.flatMap(m => {
+    const text = words(m), found = m.role === 'user' ? text.match(NOTE)?.length ?? 0 : 0
+    if (!found) return [m]
+    const own = text.replace(NOTE, '').trim()
+    notes[own ? 'beside' : 'alone'] += found
+    return own ? [{ ...m, content: own }] : []
+  })
+  return { messages: rest, notes }
+}
+
 // The commit that a helper was sent for, on its way or made.
 function work(order, done) {
   const [, line, what, folder] = order
@@ -25,8 +40,9 @@ function work(order, done) {
 
 // The words of a person and the report of a helper are both messages of the user for the AI (packages/core/src/session/runner/to-llm-message.ts:383,
 // v2.6.4), and they can come together. So all that is new since the AI spoke last gets its answer, not only the last of it (issue #671).
-function answer(messages) {
+function answer(messages, notes) {
   const last = messages.at(-1)
+  if (last?.role === 'user' && words(last).trim() === 'NOTES') return { said: [`Notes: ${notes.beside} beside words, ${notes.alone} alone.`], calls: [] }
   if (last?.role === 'user' && assigned(words(last))?.[1] === 'LINES') {
     const lines = messages.filter(m => m.role === 'user').map(m => assigned(words(m))?.[2]).filter(Boolean)
     return { said: [`${lines.at(-1)}: Orders ${lines.join(', ')}.`], calls: [] }
@@ -100,7 +116,7 @@ http.createServer((asked, reply) => {
     const count = asked.method === 'GET' && asked.url.match(/^\/requests\/(ses_\w+)$/)
     if (count) return reply.setHeader('content-type', 'application/json').end(JSON.stringify(watches.get(count[1]) ?? { total: 0, streaming: 0 }))
     if (asked.method === 'GET') return reply.setHeader('content-type', 'application/json').end(JSON.stringify({ object: 'list', data: [{ id: 'stand-in', object: 'model' }] }))
-    const { messages } = JSON.parse(body)
+    const { messages, notes } = without_notes(JSON.parse(body).messages)
     watch(messages, reply)
     const check = limited(messages, reply)
     if (reply.writableEnded) return
@@ -115,7 +131,7 @@ http.createServer((asked, reply) => {
       send({ delta: {}, finish_reason: 'stop' })
       return reply.end('data: [DONE]\n\n')
     }
-    const told = check ? { content: check } : delta(answer(messages))
+    const told = check ? { content: check } : delta(answer(messages, notes))
     send({ delta: { role: 'assistant', ...told } })
     send({ delta: {}, finish_reason: told.tool_calls ? 'tool_calls' : 'stop' })
     reply.end('data: [DONE]\n\n')

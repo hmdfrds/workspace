@@ -160,7 +160,7 @@ sequenceDiagram
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
 | `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
-| `ws show ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page, and can be left out ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
+| `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
@@ -334,7 +334,7 @@ stateDiagram-v2
 - **Nobody loses more than two seconds** when the power goes, also who writes without a pause (#729). One rule for Today, Wiki and Tasks (`pkg/editor/pace.blood`). The field of the chat keeps the same times (`pkg/chat/kept.blood`), looks every 0.3 s and can take 0.3 s longer.
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
-- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
+- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it. One that ends with a sign, `||Zk1a!||`, counts as half typed until the next letter comes or the caret leaves the page or the word (#1201, [secrets.md](secrets.md)). So here a power cut takes more than two seconds: all that was typed on that page since. Taken earlier, a wrong piece of the line could go into Secrets and the password stay in the file.
 - The history has only the first of the two until now, a minute of quiet (`pkg/history/history.blood`): whoever writes without a pause gets no version meanwhile. The longest wait comes with #1135.
 
 ## Who waits, and for what
@@ -569,6 +569,35 @@ The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the windo
 ```sh
 grep -o '+0x[0-9a-f]*' "2026-12-28 09-10-11.log" | tr -d + | llvm-symbolizer --relative-address --obj=workspace.exe
 ```
+
+## Whose folder it is
+
+The program writes only into a folder that is its own. Before #1133 it took whatever was called `Workspace` in the home folder, put its files between those of a project, and deleted what was called `.changed` there.
+
+```mermaid
+flowchart TD
+  N{"WORKSPACE_FOLDER<br/>names one?"} -- yes --> T["that one"]
+  N -- no --> H{"does the home folder<br/>answer?"}
+  H -- no --> W["a small window says it,<br/>nothing is written"]
+  H -- yes --> L["look at Workspace, Workspace 2 … Workspace 9"]
+  L -- "one is its own" --> T
+  L -- "none is" --> F["the first that is<br/>missing or empty"]
+  L -- "one gives no answer,<br/>or all nine are somebody's" --> W
+  F --> S["the sign .workspace-folder,<br/>before anything else"]
+  T --> S
+```
+
+- **Its own** is a folder with the file `.workspace-folder`. One from before that file is known by what the program had written: `History/HEAD`, `Crashes/start`, `Crashes/last.log` (from 0.6.0 on), or a `chat.json` as `pkg/opencode/setup.blood` writes it (at every start from 0.9.0 on, before that only once opencode was connected). None of them is always there: without git there is no history, and a copy that was unpacked has no `Crashes`. A folder of 0.5.0 or older without git has none of them; it stays as it is, and the line above the page says where it lies. Names of pages say nothing; anybody can have a folder `Today`.
+- **Nobody is asked.** "Use it all the same" would be the fault with a yes to it. "Take another folder" would have to be remembered outside of that folder, and when that note is lost the program opens empty. So it takes the next name, says so once above the page, and Settings always says where the pages are, beside their copies. Whoever wants another disk names it in `WORKSPACE_FOLDER`.
+- **No clear answer is no "not there".** The pages can be behind a link to a disk that is away. So the program stops and writes nothing. The home folder is asked first, for Windows says of a share that does not answer that each thing on it is missing, after a wait.
+- **One rule for three programs:** `ws.exe` and `secret.exe` ask the same function and make nothing (`pkg/files/home.blood`).
+- A folder of somebody else that an older version has already taken counts as the program's own.
+
+[SiYuan](https://github.com/siyuan-note/siyuan/blob/v3.9.1/kernel/api/workspace.go#L38-L49) refuses a folder that is not its own too. That a program takes the next name by itself was found nowhere else. How it was decided: `docs/design/rounds/first-start` in workspace-evidence.
+
+**Which Linux:** `~/work` and `/home/ana/work` are in the one that Windows starts by itself. With Docker that can be one in which nobody works, and there the folder was looked for. Now it is the only other one; when there are several, the line says to write the whole path. The list of the Linux systems and this rule ask the same place (`nobodys` in `pkg/wsl/wsl.blood`).
+
+Tests: `pkg/files/home_tests.blood`, `app/home_tests.blood`, and the finished program with a home folder of a trial: `app/first.ps1`.
 
 ## Where the window stands
 
