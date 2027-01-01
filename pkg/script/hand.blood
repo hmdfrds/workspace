@@ -6,11 +6,15 @@
 ///                                        {"run":1,"failed":"…"}. What changes something is of "acts".
 ///                                        With "spent":true something of a question went on and failed, and it wants no further one
 ///
-/// Either says {"broken":"why"} when the page does not load. Tests: process_tests.blood with node in the place of the engine, page_live_tests.blood with the engine itself.
+/// An act that changes what the page remembers says {"run":1,"call":1,"turn":true}, hears {"call":1,"turn":true}, reads the file, says {"run":1,"call":1,"save":"…","seen":"…"} and hears
+/// {"call":1,"saved":true}, {"call":1,"no":"why"}, or that it is its turn once more. With "free":true it gives the turn back and saves nothing.
+///
+/// Either says {"broken":"why"} when the page does not load. Tests: process_tests.blood and data_tests.blood with node in the place of the engine, page_live_tests.blood with the engine itself.
 namespace script
 
 const HAND_JS: str = "import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -66,7 +70,76 @@ const seal = async () => {
   process.exit(0)
 }
 
-const tools = folders => {
+// What the page remembers. It is replaced whole (pkg/files/place.blood), so a look at it never finds a half.
+const held = () => {
+  let bytes, data
+  try { bytes = readFileSync(FOLDER + '/data.json') } catch (e) { if (e.code === 'ENOENT') return { data: {}, seen: '' }; throw e }
+  // The decoder takes the mark away that some editors put at the beginning. Signs in another way of writing than UTF-8 would be lost with the next save.
+  try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) } catch {}
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('What the page remembers cannot be read: its data.json holds no JSON object in UTF-8. Nothing was written over.' + (existsSync(FOLDER + '/data.before.json') ? ' The one before the last change is data.before.json, in the same folder.' : ''))
+  return { data, seen: createHash('sha256').update(bytes).digest('base64') }
+}
+// It goes through a pipe and is written whole each time [choice]. Whoever has more keeps it in files of their own.
+const DATA_MOST = 4194304
+// JSON makes {} of a Set and of a promise that nobody awaited, null of NaN, and says nothing. A Date becomes its text, as everywhere. `this[name]` is the value itself: a Buffer has made a text of itself before.
+const keeps = function (name, value) {
+  const own = this[name], sort = typeof own
+  const what = sort === 'function' || sort === 'symbol' ? 'a ' + sort
+    : sort === 'number' && !Number.isFinite(own) || own === undefined && Array.isArray(this) ? String(own)
+    : own instanceof Date ? Number.isNaN(own.getTime()) ? 'an invalid Date' : ''
+    : own === null || sort !== 'object' || Array.isArray(own) || [Object.prototype, null].includes(Object.getPrototypeOf(own)) ? '' : 'a ' + (own.constructor?.name ?? 'thing')
+  if (what) throw new Error(`\"$${name}\" is $${what}, and a page remembers only text, numbers, yes and no, lists and objects.`)
+  return value
+}
+// Every list and object in the data: 60 ms for 4 MB (opencode 2.6.4, 2027-01-01).
+const things = (own, all = new Set()) => { if (own !== null && typeof own === 'object' && !all.has(own)) { all.add(own); for (const one of Object.values(own)) things(one, all) } return all }
+// The changes that wait, have their turn or are being saved, by their numbers (pkg/pages/data.blood).
+const open = new Map()
+let changes = 0
+const change = (run, make) => {
+  const call = ++changes
+  const done = new Promise((ok, no) => {
+    let back
+    const end = (how, what) => { open.delete(call); how(what) }
+    const hear = said => {
+      if (said.saved) return end(ok, back)
+      if (said.no !== undefined) return end(no, new Error(said.no))
+      // Our turn. It can come again: somebody else was faster.
+      try {
+        const { data, seen } = held()
+        const before = JSON.stringify(data), was = things(data)
+        back = make(data)
+        // What it does after its first await would be lost.
+        if (typeof back?.then === 'function') { Promise.resolve(back).catch(() => {}); throw new Error('What ws.change calls cannot be async. Fetch everything before it.') }
+        const save = JSON.stringify(data, keeps, 1)
+        // One that it has made itself was most likely meant to be saved, and nobody here can know. So that is a fault whatever the data is, and whoever tries the page finds it.
+        if (back !== null && typeof back === 'object' && !was.has(back) && !things(data).has(back)) throw new Error('Nothing was saved: what ws.change calls gave back a list or an object that it has made itself, and only what stands in the object that it gets is saved. Change that one. Give back text, a number, yes or no, nothing, or something out of it.')
+        if (JSON.stringify(data) === before) {
+          say({ run, call, free: true })
+          return end(ok, back)
+        }
+        if (Buffer.byteLength(save) > DATA_MOST) throw new Error(`A page remembers $${DATA_MOST / 1048576} MB at most. Put the rest into files of your own in ws.here.`)
+        say({ run, call, save, seen })
+      } catch (e) { say({ run, call, free: true }); end(no, e) }
+    }
+    open.set(call, { hear })
+  })
+  open.get(call).done = done
+  say({ run, call, turn: true })
+  return done
+}
+
+// Until nothing is open any more: a change that the page does not await is one all the same, and so is one that begins when another ends. When one fails the others still come to their end.
+const settled = async () => {
+  let bad
+  while (open.size) {
+    for (const one of await Promise.allSettled([...open.values()].map(o => o.done))) if (one.status === 'rejected') bad ??= one
+    await new Promise(next => setImmediate(next))
+  }
+  if (bad) throw bad.reason
+}
+
+const tools = (folders, number, act) => {
   const folder = name => {
     if (!Object.hasOwn(folders, name)) throw new Error(`There is no project \"$${name}\". There are: $${Object.keys(folders).join(', ') || 'none'}.`)
     return folders[name]
@@ -79,7 +152,10 @@ const tools = folders => {
     child.on('error', no)
     child.on('close', code => ok({ code: code ?? -1, text: Buffer.concat(text).toString(), errors: Buffer.concat(errors).toString() }))
   })
-  return { folder, run, projects: Object.keys(folders), here: FOLDER }
+  const read = async () => held().data
+  // At once and not as a promise: a question that does not await it would answer as if it were done.
+  const once = make => { if (!act) throw new Error('Only an act changes what the page remembers.'); return change(number, make) }
+  return { folder, run, read, change: once, projects: Object.keys(folders), here: FOLDER }
 }
 
 // `now`: the question that runs. `whose`: the one that started what runs at this moment, also in a timer of it.
@@ -100,9 +176,14 @@ const serve = async () => {
   const work = order => whose.run(order.run, async () => {
     now = order.run
     try {
-      const answer = await page[order.of][order.name].run(order.values, tools(order.folders))
+      const answer = await page[order.of][order.name].run(order.values, tools(order.folders, order.run, order.of === 'acts'))
+      await settled()
       over(order.run, { well: typeof answer === 'string' ? answer : answer === undefined ? '' : JSON.stringify(answer, null, 1) })
-    } catch (e) { over(order.run, { failed: why(e) }) }
+    } catch (e) {
+      // What it began before it failed is no half: whoever hears of the fault can look, and nothing is on its way any more.
+      await settled().catch(() => {})
+      over(order.run, { failed: why(e) })
+    }
   })
   const text = new TextDecoder()
   let rest = ''
@@ -110,7 +191,7 @@ const serve = async () => {
     // Whoever feeds us sends the next piece now, and so never waits at a full pipe.
     say({ got: bytes.length })
     rest += text.decode(bytes, { stream: true })
-    for (let end; (end = rest.indexOf('\\n')) >= 0;) { const line = rest.slice(0, end); rest = rest.slice(end + 1); work(JSON.parse(line)) }
+    for (let end; (end = rest.indexOf('\\n')) >= 0;) { const line = rest.slice(0, end); rest = rest.slice(end + 1); const order = JSON.parse(line); if (order.call) open.get(order.call)?.hear(order); else work(order) }
   }).on('end', () => process.exit(0))
   say({ ready: true })
 }
