@@ -47,7 +47,7 @@ flowchart LR
   N["beside your words, for the AI alone:<br>does this ask to see something?"] --> R
   B["behind what Lead reads for you, until it has called show:<br>did they ask to see something?"] --> R
   R --> S["show: a page that you named"]
-  R --> A["show_answer: the page on which it stands,<br>and the answer above it"]
+  R --> A["show_answer: the page, the task or the change<br>on which it stands, and the answer above it"]
   R --> L["neither: a link is enough"]
 ```
 
@@ -57,7 +57,7 @@ flowchart LR
 - **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
 - **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
 
-[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of the words and notes as they are built (round 11):
+[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of round 11:
 
 | | Claude Haiku | Claude Sonnet |
 |---|---|---|
@@ -69,6 +69,8 @@ flowchart LR
 | a plain question opened a page | 0 of 63 | 0 of 23 |
 | a helper's report opened a page | 0 of 15 | 0 of 5 |
 | an untrue sentence above the page | **1** | 0 |
+
+The notes have changed by a few words since: they say "the page, the task or the change" (#1217, below). The first row was asked again with them: Haiku opened something for 26 of 30, Sonnet for 10 of 10. One of Sonnet's was the change and not the page, so the right page opened 35 times of 40, and 36 was the bar. A plain question opened nothing in 24 of 24. The other rows were not asked again.
 
 What falls short:
 
@@ -100,12 +102,12 @@ flowchart LR
   C --> S
 ```
 
-- **Each answer says what it does not hold**, and where that is: every answer of the history about changes, for one page, for all, for what was deleted and where nothing is kept, and the list of changes too. It began as one sentence in one list. Then Haiku came through the history of one page and told the person "I can't tell who did it". After that "when did the rates change last?" went to `changes`, which said nothing of pages.
+- **Each of the two says what it does not hold**, and where that is: every answer of the history about changes, for one page, for all, for what was deleted, where nothing is kept and where it cannot be read, and the list of changes, also when nothing came or git is late. Not the list of branches: nobody looks for a page there. It began as one sentence in one list. Then Haiku came through the history of one page and told the person "I can't tell who did it". After that "when did the rates change last?" went to `changes`, which said nothing of pages.
 - **The tool says of each question what it is about**: the code, or the workspace's own pages.
 - **The long text names `changes` before it sends Lead to the wiki.** Further down it was overlooked, and "the mail" was looked for in the wiki.
-- **What is shown may be a page, a task or a change.** The notes of #1178 spoke only of "the page", so a change that was found and named stayed closed.
+- **What is shown may be a page, a task or a change.** The notes of #1178 spoke only of "the page". That this kept changes closed is a guess: of the changes that were named, 13 of 14 were on the screen with the old notes and 20 of 22 with the new ones.
 
-The same eight requests with the words before and after ([six rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1217-who-changed)), Claude Haiku six times and Claude Sonnet twice:
+The same eight requests with the words before and after ([round 6 of seven](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1217-who-changed)), Claude Haiku six times and Claude Sonnet twice:
 
 | | before | now |
 |---|---|---|
@@ -115,7 +117,22 @@ The same eight requests with the words before and after ([six rounds](https://gi
 | a plain question opens something | 0 of 16 | 0 of 16 |
 | says that nobody changed it, or that it cannot tell | 10 of 24 | **2 of 24** |
 
-The bar for the last row was "never", and it was missed. The words went in because each number is better or the same. The two are one request in which Haiku read the sentence and did not follow it. In three rounds before, requests that were asked only with the new words missed their bar as well; the record has each of them. Not solved here: Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
+Then three requests whose repair had not been asked about, or that had become worse (round 7):
+
+| on the screen | before | now |
+|---|---|---|
+| "Show me who worked on paying back money today" | 2 of 8 | 7 of 8 |
+| "Show me when the rates got their last change" | 6 of 8 | 8 of 8 |
+| "Show me what Budi did while I was away" (round 6: 8 of 8 before, 6 of 8 now) | 7 of 8 | 8 of 8 |
+
+**Not solved: you have looked at Changes this morning.** `changes` counts from your last look. Who looks at ten, and asks at noon who changed paying back today, hears "nothing came since 10:00", and the smaller model told the person in 18 of 18 chats that it found nothing, with the words before and with the new ones. The larger one found it in 4 of 6, by asking about the file (`about`). A sentence about older changes was tried and helped nobody, so it is not in the program. The list has to be asked for a day, and that is [#1146](https://github.com/hmdfrds/workspace/issues/1146).
+
+What falls short, and what is not proven:
+
+- The bar for the last row of the first table was "never", and it was missed. The words went in because no sum is worse. The two are one request in which Haiku read the sentence and did not follow it. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
+- Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time.
+- Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
+- One small made-up shop, two models of one maker, in the program `claude` and not in opencode, each request alone.
 
 Tests: [story_tests.blood](../../pkg/history/story_tests.blood), [told_tests.blood](../../pkg/changes/told_tests.blood), [assistant_tests.blood](../../app/assistant_tests.blood).
 
