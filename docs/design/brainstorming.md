@@ -83,12 +83,12 @@ The person and the agent have two sets of commands that share no word. What the 
 - The same call twice is one entry, for a server takes broken work up again by itself. The same press twice is one too, for the disk cannot always say whether it has the first.
 - **Each press of the person says which page stood on the screen.** It counts for that and for nothing that came after it: a way that was written anew meanwhile is not chosen, a reason of the AI that the person has not read is not theirs, and "It stands" settles no line that nobody had seen. What it is about it brings along: an answer the words of its question, for it can take minutes to type, a reason and a task their way, and "Put the answer back" what the warning said.
 - Every answer carries the number of the page, what is still marked, and what the person said meanwhile.
-- After Stop nothing is taken until the person wants something new.
+- After Stop nothing is taken until the person wants something new: a word to the agent, or the last answer to what it had asked before. From then on it works until the next Stop, also while a new question of its own waits.
 - When an old version goes back, no name such as `q3` is ever given to another entry, for a part names the entries of its whole.
 
 ## Who writes
 
-One keeper. It reads the newest file, applies one deed of the person or everything that waits from the agent, and writes only while the file is still the one it read (`files.replace_seen`). When somebody was quicker it reads and applies again. No two texts are ever joined. What was handed in together is one write and one line in the history, which hears whether the person or the AI did it.
+One keeper. It reads the newest file, applies one deed of the person or everything that waits from the agent, and writes only while the file is still the one it read (`files.replace_seen`). When somebody was quicker it reads and applies again. No two texts are ever joined. What was handed in together is one write and one line in the history, which hears whether the person or the AI did it. It hears of each change once, also when the disk would not say whether it has it: then the change is kept aside until the next look at the file says it (`files.Unsure`).
 
 A part is a file of its own and holds a copy of each word of the person that it is said to rest on. Of a word of which nobody has said it yet it hears nothing: the part is marked in the whole meanwhile. A word that the whole takes back, also because an old version of it went back, is taken back in the part. The keeper compares them after each write of the whole and once at the start, so a loss of power between two files only makes a word arrive later.
 
