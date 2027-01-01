@@ -31,7 +31,7 @@ A git store in the folder `History` of the workspace folder, without any folder 
 
 - **Not called `.git`, on purpose.** opencode looks above its folder for `.git` and `.hg` and takes what it finds as another project, named after its first commit (opencode 2.6.4, `packages/core/src/project.ts:57`, `:249`, `:377`). The one lasting chat must not come to stand in another project. What would really happen to the chat was not tried; this way the question does not arise.
 - **Made in one step.** `git init` does not wait for the disk: a power cut in the first moment leaves a `HEAD` that is missing or full of zeros, and git never takes such a folder again. So the store is made in `History.new`, put on the disk, and then renamed (`pkg/history/begin.blood`, #867). A lock keeps a second window out meanwhile. Windows has no locks for a folder inside a Linux, so there it goes on without one, as Cargo does (`pkg/files/alone.blood`, #1050).
-- **What is kept:** all `.md` and `.board` files, and the `.json` files of `Map`. Not `secrets.json`, `chat.json` or `settings.json`. Not the pictures: they are never changed, and what is deleted lies in `Deleted`.
+- **What is kept:** all `.md` and `.board` files, and the `.json` files of `Map`. Not `secrets.json`, `chat.json` or `settings.json`. Not the pictures: the daily copy keeps them, also those that were changed or deleted, once a folder for the backup is chosen in Settings. Without one they cannot be brought back.
 - **It never leaves the computer.** There is no server, and the program pushes nothing.
 - **Who made it:**
   - **"You"**: every place where the program writes, moves or removes a page says so, with the bytes before and after (`files.Act`). Whatever is there and was not said is by somebody else. The names of the last minute lie in `written.json`, so a power cut does not lose them (#331).
@@ -97,6 +97,6 @@ For "Old versions": the AI writes a board that is not open while you type on a p
 
 ## Not in it
 
-- Pictures: they are never changed, and what is deleted lies in `Deleted`.
+- Pictures: the daily copy keeps them ([backup.md](backup.md)), and they would make the history large.
 - Getting rid of old versions, a copy on a server. Passwords are taken out before a page is saved (#169).
 - Ctrl+Z for a file that is not open in the wiki. Its version before is one click away in the list.

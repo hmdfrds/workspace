@@ -7,18 +7,20 @@ Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), wit
 | Step | Built | What is left |
 |---|---|---|
 | **1 Today** | A line of the page goes to the AI, and comes back when it is your move (#90). | What only a hand can try, on the work laptop too (#105), and the chat and the menu small in every place (#502). |
-| **2 Tasks** | The new foundation (#91), what the AI may do with finished work, for each project (#134), and an AI that starts on a task (#46). | Nothing that is known. |
-| **3 Changes** | The new foundation: what changed, what must be read, what it touches (#92). | Projects in WSL feel slow (#515), a link that shows the state of its change (#197), your own rules for what stands out (#198). |
+| **2 Tasks** | The new foundation (#91), what the AI may do with finished work, for each project (#134), and an AI that starts on a task (#46). | What you add to a task while the AI works on it (#1137). |
+| **3 Changes** | The new foundation: what changed, what must be read, what it touches (#92). | Two sentences about what the AI really changed (#64), projects in WSL feel slow (#515), a link that shows the state of its change (#197), your own rules for what stands out (#198). |
 | **4 Map** | The code from above, and what belongs together. | The new drawing: what is in work, a change, an answer (#312, #93). |
-| **5 Wiki** | Pages about the projects, written by you and the AI, with every older version. | What only real pages can show (#94), and a place of their own for pages that the AI makes (#970). |
+| **5 Wiki** | Pages about the projects, written by you and the AI, with every older version. | What only real pages can show (#94), and the new drawings of glideboard (#350). |
+| **Custom pages** | Tools that the AI writes: questions and acts, for agents and a terminal (#1057, #1076, [pages.md](design/pages.md)). | Data that stays (#1089), a Linux, the try, and a page that one can see (#970). |
+| **Brainstorming** | Nothing yet. The drawing has a yes (1 January 2027). | The architecture, then the page (#1083). |
 | **6 Search** | One field over pages, tasks, days and tags (#95). | Nothing that is known. |
 | **7 Chat and Agents** | The one conversation with the AI and its helpers, and opencode inside the window (#228). | Both thought through once more from the ground (#516). |
-| **8 Tools of work** | Nothing yet. | Plugins (#50), Bitbucket (#47), Jira (#48), Jenkins (#49), and the AI at the controls of the whole program. |
-| **Architecture** | One package for each area (#68), a window that sleeps until something happens (#644). | The window never waits for the disk (#938), and a workspace after three years (#921). |
+| **8 Tools of work** | Any AI uses the open window through `ws.exe` (#32, #528). | Plugins (#50), Bitbucket (#47), Jira (#48), Jenkins (#49), and what Lead still cannot do in the program (#1141). |
+| **Architecture** | One package for each area (#68), a window that sleeps until something happens (#644). | One open line into a Linux (#1044), words that wait when a vault, a start or a password is not done (#1095, #1101, #1110), and a history that keeps a version also when nobody pauses (#1122). First the causes that many faults share: #1117 to #1123. |
 | **Look and themes** | Five themes, and any other as a file (#243, #385). | One set of buttons, fields and cards for every screen (#969), then one audit of how everything answers the mouse and the keyboard (#509). |
 | **9 Last** | Each version is built and tested by GitHub (#149). | Security and hardening (#106), Linux and macOS (#121), and what is needed before others use it (#51). Last, as Firda decided on 2026-12-24. |
 
-For each module many agents first look for the best idea there is, for up to ten rounds; then it is shown, and what Firda accepts is built at once ("after we get the accepted upgrade for the module. straight away implement it", 2026-12-25). The order is a plan, not a promise. If something from a later step turns out to be missed every day, it moves up.
+For each module many agents first look for the best idea there is, in two rounds with measuring between them; then the agents decide, and it is built at once ("i don't need to see the design. agents should able to think about it. they should able to debate", Firda, 2027-01-01). The order is a plan, not a promise. If something from a later step turns out to be missed every day, it moves up.
 
 ## What is built
 
@@ -52,4 +54,5 @@ Built means that it can be installed and used. For every change the tests talk t
 
 - Versions follow [semantic versioning](https://semver.org): `0.2.0` brings something new, `0.2.1` only fixes. Before `1.0.0` things may still change shape, but your data always survives an update.
 - A version can be used as soon as it is out, while the next one is being built. Things noticed while using it become issues.
-- Before a release one question is asked of each new part (#31): is it really used? What is not gets used, fixed or removed.
+- Before a release it is tested, packed, started and closed once as a real program, and tried with a real AI; its notes say what was tried and what was not.
+- One question is asked of each part now and then (#31): is it really used? What is not gets used, fixed or removed. It was last asked for v0.1.0.

@@ -11,6 +11,14 @@ Chat follows you from page to page on the right. It is one conversation with the
 | A session in the menu | That session in Agents |
 | **Agents** | OpenCode in the current terminal or its start screen |
 
+### Why opencode
+
+Asked on 31 December 2026: stay with opencode, or write our own wrappers around Claude Code, Codex and others? The answer: stay.
+
+- One server over HTTP gives the chat, the helpers and the sessions, with many providers and without a paid API. Each wrapper of our own would speak another language and have to be looked after.
+- Other AIs are not shut out: they read the files and use `ws.exe` (#32).
+- What would change it: opencode blocks something that is needed. Then the common protocol ACP is looked at first, which opencode 2.6.4 has (#32).
+
 ## 2. Chat
 
 Before the first connection Chat says in one sentence what OpenCode is. **What is opencode?** opens its own page, and only **Connect opencode** starts anything. If OpenCode is missing, Chat says where to get it and keeps trying. Each try [looks for it again](../../pkg/opencode/installed.blood), also behind the script that npm installs, so nobody has to restart Workspace after installing it (#920).
