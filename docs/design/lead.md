@@ -1,6 +1,6 @@
 # Lead shows, says and points
 
-Lead opens a page over yours and says in one sentence why. Later it also marks what it means, takes you through several places, and floats in a corner instead of taking a column (#516).
+Lead opens a page over yours, and when you asked a question, its answer stands above the page in one sentence. Later it also marks what it means, takes you through several places, and floats in a corner instead of taking a column (#516).
 
 ![The sentence above the page](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/1168-after.png?raw=true)
 
@@ -30,7 +30,19 @@ flowchart LR
 - **"Lead" stands before it**, in the colour of the program's links. So nobody takes the words of an AI for those of the program. Without a sentence the bar says "Shown by Lead".
 - **It is about one page.** Follow a link from there, and the sentence is away. Come back, and it is there again. Nothing is remembered for that: the bar compares what Lead opened with what is on the screen (`Trip.is_there`, `app/shown.blood`).
 - **What is too long is refused, not cut.** Lead can say it again shorter. A cut sentence says something else, and Lead would never know.
-- **Lead learns of it only from the description of the tool**, one sentence long. The long text for Lead stays as it was ([how such sentences are tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials)).
+- **It answers a question, or it is not there.** Who asks for a page by its name sees the name already. Lead is told so in the description of the tool, and the long text for Lead stays as it was.
+
+These words are the fourth ones. They were [tried with two models](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), the bar written before each round:
+
+| What Lead was told | What came of it |
+|---|---|
+| "why you show it, or what to see there" | half of the smaller model's sentences: "The logins page, as you asked." |
+| "Not which page it is, that they see" | the same, and two sentences that were not true |
+| "Leave it out when they only asked for the page by its name" | right with Claude Sonnet, not with Haiku |
+| an example of a useless sentence | Haiku took it for a model |
+| **"Only when they asked a question: its answer …"** | on ten new requests 12 of 14 questions had a sentence, all of them true and more than the title, and none of 14 pages asked for by name had one |
+
+Not known: Haiku opened a page for only 3 of 21 questions, so little is proven about its sentences there (#1178).
 
 Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](../../app/commands_tests.blood), [lead_tool_tests.blood](../../app/lead_tool_tests.blood).
 
