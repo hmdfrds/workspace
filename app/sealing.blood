@@ -11,14 +11,18 @@
 namespace workspace
 
 /// Where a password was typed.
-@derive(Copy)
+@derive(Copy, Eq)
 priv enum Where { Today, Tasks, Wiki, Map, Chat }
+
+/// Never written to disk. Keep every recognised occurrence, including those
+/// still waiting behind the one password the worker has in hand.
+pub struct Password { at: Where, value: markdown.Value }
 
 /// A retry keeps the reason in sight until the answer comes. The window sets the time at its first look after a refusal.
 pub enum Sealing {
     Ready
     Keeping { at: Where, value: markdown.Value, why: str }
-    Waiting { at: Where, value: markdown.Value, why: str, again: u64 }
+    Waiting { why: str, again: u64 }
 }
 
 fn Sealing.failure(v: Sealing) -> str {
@@ -49,32 +53,39 @@ fn State.ready_to_save(mut s: State, now: u64, give: |move Job| -> ()) -> bool {
 }
 
 fn State.seal(mut s: State, now: u64) -> Option<Job> {
-    if s.sealing is .Keeping { .. } || s.still { return .None }
-    let .Some((at, value)) = s.password() else { s.sealing = .Ready; return .None }
-    if s.sealing is .Waiting { why, again, .. } {
+    if s.still { return .None }
+    s.recognised = s.passwords()
+    if s.sealing is .Keeping { .. } { return .None }
+    if s.recognised.len() == 0 { s.sealing = .Ready; return .None }
+    if s.sealing is .Waiting { why, again } {
         // Keep the password that is there now, even when it was replaced while waiting. Its turn stays the same.
         let due = if again == 0 { now + AGAIN } else { again }
-        if now < due { s.sealing = .Waiting { at, value, why: why.clone(), again: due }; return .None }
+        if now < due { s.sealing = .Waiting { why: why.clone(), again: due }; return .None }
     }
+    let at = s.recognised[0].at
+    let value = s.recognised[0].value.clone()
     let job: Job = .Seal { folder: s.folder.clone(), wanted: value.wanted(), value: value.value.clone() }
     s.sealing = .Keeping { at, value, why: s.sealing.failure() }
     .Some(move job)
 }
 
-fn State.must_seal(s: State) -> bool { !s.still && s.password() is .Some(_) }
+fn State.must_seal(s: State) -> bool { !s.still && s.passwords().len() > 0 }
 
 /// A message refused by the vault goes back to its writer. A later retry saves the draft, without sending it.
 fn State.sealed(mut s: State, r: Sealed) {
     let .Keeping { at, value, .. } = s.sealing.clone() else { return }
     if r.why != "" || r.name == "" {
-        s.sealing = .Waiting { at, value: value.clone(), why: if r.why == "" { "The vault gave back no name." } else { r.why.clone() }, again: 0 }
+        s.sealing = .Waiting { why: if r.why == "" { "The vault gave back no name." } else { r.why.clone() }, again: 0 }
         for w in move std.mem.replace(mut s.wants, []) {
-            if w is .Say { draft, retry, .. } && (markdown.value_in(draft.whole()) is .Some(_) || value.again(draft.words) is .Some(_)) { s.chat.take_back(draft, retry) }
+            if w is .Say { draft, retry, edit, .. } && (markdown.value_in(draft.whole()) is .Some(_) || s.recognised.any(|x| x.at == Where.Chat && x.value.on("${edit}", draft.words) is .Some(_))) {
+                s.chat.take_back(draft, retry, edit)
+            }
             else { s.wants.push(move w) }
         }
         return
     }
     s.sealing = .Ready
+    s.recognised.retain(|x| x.at != at || x.value.owner != value.owner || x.value.value != value.value || x.value.from != value.from)
     match at {
         .Today => s.today.named(value, r.name)
         .Tasks => s.tasks.named(value, r.name)
@@ -88,47 +99,41 @@ fn State.sealed(mut s: State, r: Sealed) {
 
 priv fn State.name_in_messages(mut s: State, v: markdown.Value, name: str) {
     for ix in 0..s.wants.len() {
-        if s.wants[ix] is .Say { draft, source, retry } && v.again(draft.words) is .Some(now) {
+        if s.wants[ix] is .Say { draft, source, retry, edit } && retry == "" && v.on("${edit}", draft.words) is .Some(now) {
             let next = chat.Draft { words: markdown.with_name(draft.words, now, name), ..draft.clone() }
-            s.wants[ix] = .Say { draft: move next, source: source.clone(), retry: retry.clone() }
+            s.wants[ix] = .Say { draft: move next, source: source.clone(), retry: retry.clone(), edit }
         }
     }
 }
 
 /// Why these words cannot go to the AI now: a password stands in them, or did until somebody typed on. "" when they can.
 fn State.holds_password(s: State, words: str) -> str {
-    let pending = match s.sealing {
-        .Ready => false
-        .Keeping { value, .. } => value.again(words) is .Some(_)
-        .Waiting { value, .. } => value.again(words) is .Some(_)
-    }
+    let pending = s.recognised.any(|p| p.value.again(words) is .Some(_))
     if !pending && markdown.value_in(words) is .None { return "" }
     let why = s.sealing.failure()
     "Not sent, for a password stands in it. ${if why == "" { "It is put away now, so press again." } else { why }}"
 }
 
-/// A refused value comes first, even if somebody typed a letter right behind it. If they removed it, let go.
-priv fn State.password(s: State) -> Option<(Where, markdown.Value)> {
-    if s.sealing is .Waiting { at, value, .. } && s.value_at(at, .Some(value.clone())) is .Some(now) { return .Some((at, now)) }
+/// Read each area at every look, including while the worker is busy. An edit
+/// that removes a value lets it go. A letter beside the bars leaves it protected.
+priv fn State.passwords(s: State) -> Vec<Password> {
+    let all: Vec<Password> = []
     for at in [Where.Today, Where.Tasks, Where.Wiki, Where.Map, Where.Chat] {
-        if s.value_at(at, .None) is .Some(v) { return .Some((at, v)) }
-    }
-    .None
-}
-
-/// The chat field and a message waiting to go out can trade places between asking and hearing back.
-priv fn State.value_at(s: State, at: Where, previous: Option<markdown.Value>) -> Option<markdown.Value> {
-    match at {
-        .Today => s.today.value(previous)
-        .Tasks => s.tasks.value(previous)
-        .Wiki => s.wiki.value(previous)
-        .Map => s.map.value(previous)
-        .Chat => {
-            if s.chat.value(previous) is .Some(v) { return .Some(v) }
-            for w in s.wants {
-                if w is .Say { draft, .. } && markdown.value_in(draft.words, previous) is .Some(v) { return .Some(v) }
+        let previous = markdown.Values { all: [x.value.clone() for x in s.recognised if x.at == at] }
+        let found = match at {
+            .Today => s.today.values(previous)
+            .Tasks => s.tasks.values(previous)
+            .Wiki => s.wiki.values(previous)
+            .Map => s.map.values(previous)
+            .Chat => {
+                let drafts = s.chat.values(previous)
+                for w in s.wants {
+                    if w is .Say { draft, retry, edit, .. } && retry == "" { drafts.read("${edit}", draft.words, previous) }
+                }
+                drafts
             }
-            .None
         }
+        for value in move found.all { all.push(Password { at, value }) }
     }
+    all
 }

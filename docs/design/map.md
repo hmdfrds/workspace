@@ -171,7 +171,7 @@ The bottom line names the files of the place that is pointed at. This is the las
 
 **Never more boxes than a picture holds.** Blood 0.0.28 paints 4,096 boxes in one picture on Windows and leaves out the rest without a word (`pkg/ui/win/d3d12_win.c:53`). So the map takes 3,000 at most [choice]: when more would be in sight, the smallest folders stay closed until zooming in makes room for what is in them (`Glass.calmed`, `pkg/map/view.blood`). Counted on 28 December 2026 at 2,560 × 1,400: the rest of the window needs 349 with a chat of 400 messages, the canvas of Changes 1,032 with a thousand boxes on seven lines (issue #508).
 
-**Notes and arrows.** A note is a small mark behind the name; its text stands in the bottom line and in the card. An arrow is drawn when one of its two ends is pointed at or held. Both stay lines in `Map/Notes.md` (`pkg/map/notes.blood:1`). What the AI wrote ends with "(AI)", as now. A password between two `||` becomes its name there as on a page, before the line is written (`State.value`, #173).
+**Notes and arrows.** A note is a small mark behind the name; its text stands in the bottom line and in the card. An arrow is drawn when one of its two ends is pointed at or held. Both stay lines in `Map/Notes.md` (`pkg/map/notes.blood:1`). What the AI wrote ends with "(AI)", as now. A password between two `||` becomes its name there as on a page, before the line is written (`State.values`, #173). A note takes one line. It keeps spaces within the words, including two spaces in a password whose name has yet to come (#1095).
 
 ## 5. The card
 

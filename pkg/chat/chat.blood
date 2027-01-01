@@ -12,6 +12,9 @@ pub struct State {
     home: ui.Id = ui.Id.none()
     talk: talk.State = talk.State {}
     draft: editor.State = editor.State { field: true }
+    /// A local draft can move while the vault answers. Its key never goes to the host or disk.
+    draft_key: u64 = 1
+    last_key: u64 = 1
     /// The line of the page that the next message belongs to ("Reply"), for one message only.
     about: Option<About> = .None
     /// Messages awaiting the host or the save of their line (posted.blood).
@@ -125,7 +128,7 @@ pub enum Out {
     /// Sets the chat up for the first time. Answered with `State.join` or `State.not_joined`.
     Connect
     /// The words and their original target stay together until the send or a refusal.
-    Say { draft: Draft, retry: str }
+    Say { draft: Draft, retry: str, edit: u64 }
     Copy { text: str }
     /// Answered with `State.paste`, when the clipboard was read.
     Paste
@@ -299,10 +302,13 @@ pub fn State.measure<M>(mut s: State, scene: ui.Scene<M>) -> bool { s.models.rol
 /// The field to write in.
 pub fn State.field_id(s: State) -> ui.Id { editor.keys_id(s.home.child("chat").child("write").child("field").child("writing")) }
 
-fn State.send(mut s: State, move draft: Draft, retry: str) -> Option<Out> {
+fn State.fresh_key(mut s: State) -> u64 { s.last_key += 1; s.last_key }
+
+fn State.send(mut s: State, move draft: Draft, retry: str, edit: u64 = 0) -> Option<Out> {
     s.talk.why = ""
     s.models.said()
-    .Some(.Say { draft, retry: retry.clone() })
+    let key = if edit == 0 { s.fresh_key() } else { edit }
+    .Some(.Say { draft, retry: retry.clone(), edit: key })
 }
 
 /// The field is left, or its words go away: a word can be unfinished (editor.State.rest).
@@ -330,8 +336,9 @@ priv fn State.send_draft(mut s: State) -> Option<Out> {
         // Another failed message can fill the field before the worker runs.
         s.posted[ix].stand = .Page
     }
+    let edit = s.draft_key
     s.clear_field()
-    s.send(move draft, retry)
+    s.send(move draft, retry, edit)
 }
 
 priv fn State.hear(mut s: State, move told: talk.Told) {
@@ -404,14 +411,17 @@ priv fn State.reply(mut s: State, session: str, question: str, yes: bool) {
 pub fn State.know_found(mut s: State, move all: Vec<talk.Found>) { s.talk.found = all; s.talk.lay_found() }
 
 /// The program did not send it.
-pub fn State.take_back(mut s: State, draft: Draft, retry: str = "") {
+pub fn State.take_back(mut s: State, draft: Draft, retry: str = "", edit: u64 = 0) {
     // A retry may have left the field or the row above it. Keep its id on the original draft.
     if retry != "" {
         let ix = s.posted.find_index(|p| (p.stand == Post.Page || p.stand == Post.Field) && p.id == retry && p.draft == draft) ?? return
         let p = s.posted[ix].clone()
         let _ = try { s.posted.remove(ix)? } catch { std.NotFound { .. } => return }
         s.put_back(p)
-    } else { s.put_back(Posted { id: "", draft: draft.clone(), source: s.talk.origin() }) }
+    } else {
+        let key = if edit == 0 { s.fresh_key() } else { edit }
+        s.put_back(Posted { id: "", draft: draft.clone(), source: s.talk.origin(), stand: .Naming(key) })
+    }
 }
 
 fn State.ask(mut s: State, move what: talk.Ask) {
@@ -494,20 +504,21 @@ pub fn State.paste(mut s: State, move text: str) { s.draft.write(move text); s.d
 
 /// A refused message can come back above a second draft. Until a name has been given it cannot go into the draft file (#1095).
 /// The field has its own editor. Never rewrite a message under an id the host may already know (#719).
-priv fn Posted.waits_for_name(p: Posted) -> bool { p.stand == Post.Above && p.id == "" && !p.given && !p.unsure }
-
-pub fn State.value(s: State, previous: Option<markdown.Value> = .None) -> Option<markdown.Value> {
-    if markdown.value_in(s.draft.page.text, previous) is .Some(v) { return .Some(v) }
-    for p in s.posted { if p.waits_for_name() && markdown.value_in(p.draft.words, previous) is .Some(v) { return .Some(v) } }
-    .None
+pub fn State.values(s: State, previous: markdown.Values = markdown.Values {}) -> markdown.Values {
+    let found = markdown.Values {}
+    if s.draft.page.text.contains("||") { found.read("${s.draft_key}", s.draft.page.text, previous) }
+    for p in s.posted {
+        if p.stand is .Naming(edit) { found.read("${edit}", p.draft.words, previous) }
+    }
+    found
 }
 
-/// The name comes a moment after `value` found the password (#938), so it is looked for again.
+/// The name comes a moment after `values` found the password (#938), so it is looked for again.
 pub fn State.named(mut s: State, v: markdown.Value, name: str) {
-    if v.again(s.draft.page.text) is .Some(now) { s.draft.page.put_name(now, name); s.due = true }
+    if v.on("${s.draft_key}", s.draft.page.text) is .Some(now) { s.draft.page.put_name(now, name); s.due = true }
     for ix in 0..s.posted.len() {
-        if !s.posted[ix].waits_for_name() { continue }
-        let now = v.again(s.posted[ix].draft.words) ?? continue
+        let .Naming(edit) = s.posted[ix].stand else { continue }
+        let now = v.on("${edit}", s.posted[ix].draft.words) ?? continue
         s.posted[ix].draft.words = markdown.with_name(s.posted[ix].draft.words, now, name)
         s.due = true
     }
