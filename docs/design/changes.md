@@ -403,6 +403,8 @@ The person asked for it with this line, word for word: export as CSV too, both r
 Fixed rules found: endpoint changed or gone (OrderController.java). They miss most things.
 ```
 
+**Why it was made** stands in every explanation, with "they wrote" and a link to the place where it is written (#33). The AI looks at five places before it says that no reason is written: the message of the commit, for a merge those of the commits it brought, the comments beside the code, the task, and "Decided" in the wiki. With the places named, 30 of 30 answers had the true reason and its link; before, 12 of 18 did when "Ask" was clicked. In 30 answers about changes without a written reason none was made up ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/33-why/README.md), one small model).
+
 **What changed since your message is in no commit**, and `git diff HEAD` also shows the lines that were there before. So the program writes the exact difference, the one it shows, into `.changed/<sha>.diff` in the folder of the chat and names that file (#110, 28 December 2026, `pkg/vcs/exact.blood`): "what was changed since 14:05 in C:/work/ui, committed or not; exactly the lines in `.changed/5d1c0e88c1a2.diff`". Files like `.env` keep only their names in it. A short path, because the chat stands in that folder on Windows and in a Linux alike.
 
 A second AI only here, because only here is there a wish to hold the work against. The line with the wish stands there only when there is one.
