@@ -42,7 +42,7 @@ The line below the map ([#1127](https://github.com/hmdfrds/workspace/issues/1127
 1. **While Changes asks anything, nothing is final.** And whoever opens a page while git still answers for another one gets a look of its own at once, when that round does not bring what the page needs. One function knows that for the Map, for Changes and for a visit (`State.comes`, `pkg/changes/guest.blood`).
 2. **While the files of a project are asked for, the old ones do not count.**
 3. It goes over the projects it is about, not over those that came.
-4. A history that could not be read is a gap.
+4. A history that could not be read is a gap. One is none yet: in a comparison of two versions a git that gave no answer is taken for "has no such version" (`pkg/vcs/story.blood`), and the line says "Nothing" beside it. That comes with [#1124](https://github.com/hmdfrds/workspace/issues/1124), which writes that reading anew.
 5. Every commit that was asked and has no answer is lost. Nobody waits for it for ever.
 6. A commit that is never asked for is a gap by rule: behind the newest 1,000, behind the 5,000 of Changes, and where a clone is cut off.
 7. The files of commits are asked for with every list of projects. A history that came while another page was open is not asked for again, so nothing else would do it.
