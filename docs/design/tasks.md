@@ -8,7 +8,7 @@ You can also start with a task page. Its first line is its title. Boxes inside a
 
 ## 2. The screen
 
-The title field comes first. Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion.
+The title field comes first. Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion. Taking a tick away opens the boxes that this tick closed, whatever happened to its card in between and also where a box has moved on its day or got a date or a reason. A box whose words are others by now, or that several pages share, stays as it is. Was the task ticked elsewhere or before Workspace started, its newest box opens, for an older one with the same words can be older work (#1186).
 
 Cards run left to right. Those you can work on come first, then those with a reason to wait. Each group starts with undated tasks, newest day first. On the same day, pages precede boxes. Boxes follow their order on the day. Future tasks follow, nearest date first.
 
@@ -63,7 +63,7 @@ Press **Block** on an open card. Type one line and press Enter. **Esc** leaves i
 - [ ] Check the table #orders @blocked(Waiting for test data) @friday
 ```
 
-The mark `@blocked(reason)` holds the entire state. `#blocked` is an ordinary tag. A date inside the reason is text. The Friday outside it still brings the task back. Ticking hides the reason. Unticking shows it again.
+The mark `@blocked(reason)` holds the entire state. `#blocked` is an ordinary tag. A date inside the reason is text. The Friday outside it still brings the task back. Ticking hides the reason. Unticking shows it again. A card that you tick, delete or give away stays in its place at the end until you leave Tasks (#1186).
 
 - Leave a space on either side, or end the line there. Parentheses can be nested. Write `\)` for a lone closing parenthesis, `\(` for a lone opening one and `\\` for a backslash. The card writes those signs for you. Keep passwords in Secrets.
 - Code, links and words under the title cannot block the task. A blank or unfinished field, two fields on one line or a field with no task name needs a correction on the page. Go on cannot guess which words to erase.
