@@ -156,7 +156,9 @@ A menu click starts a new route. Search keeps its query and chosen result. In it
 
 ## 6. Where each fact comes from
 
-**One window for one folder.** The first window holds `open.lock`. A second start on the same folder brings that window to the front ([window trial](https://github.com/hmdfrds/workspace/pull/542)). Windows releases the handle on exit or a crash (`pkg/desktop/alone.blood`).
+**One window for one folder.** The first start holds `open.lock` until Windows ends the process, also after a crash. Only that start can open the pages, save them or put its window and the door for `ws` into the file. Windows can grant the handle even when there is no room to write the address ([full disk trial](https://github.com/hmdfrds/workspace-evidence/blob/6f6da8f7808ba278ba7220f8817c004aa32a8ecc/docs/design/trials/105-saving/1197.md)).
+
+A second start brings that window to the front ([first trial](https://github.com/hmdfrds/workspace/pull/542)). While there is none to show, [the next start](../../app/entrance.blood) tries the lock again. After two seconds it says what it is waiting for and offers **Close**. If the first window closes, the second opens the pages as soon as it gets the lock. If no lock can be made, it offers **Try again** and **Close**. In either case the pages stay untouched until then. This is for one folder on this computer. A copy on another computer has its own lock.
 
 **Messages.** Workspace reserves a number in [the lines file](../../pkg/sent/kept.blood) before sending. [A pending first request](../../pkg/sent/delivery.blood) has a recipient and a message ID. Until the host confirms it, it cannot take an answer, own work or appear in the open list for the AI. Neither opening Workspace nor connecting to the chat sends it again.
 

@@ -37,7 +37,8 @@ priv fn try_second(board: bool) needs { std.test.Asserts, std.sys.Env, std.sys.F
         std.test.assert_eq_str("first day after second click", std.sys.Fs.read_text(old)?, line)
         std.test.assert_eq_str("second day after second click", std.sys.Fs.read_text(here)?, "- [ ] Other")
         assert std.sys.Fs.read(list)? == bytes && std.sys.Fs.read_text("${root}/Tasks/second.md")? == "# Other"
-        assert entry == Entrance.Wait
+        if opening == desktop.Opening.Other { assert entry == Entrance.Wait }
+        else { assert entry == Entrance.Refused }
         // It is still the first window, with its own answer and the same keeper.
         d.s.keep_all()
         done_by(mut d, mut keepers)
@@ -64,27 +65,90 @@ test "a picture reads the pages and leaves the drafts and the list of visits alo
         std.sys.Fs.make_dir_all("${folder}/Wiki")?
         std.sys.Fs.write("${folder}/Wiki/a.md", std.bytes.of_str("# Read this page"))?
         let count = std.sys.Fs.list(folder)?.len()
-        let s = State.of(folder, std.time.civil_from_days(20_000))
-        s.wants.push(.Look)
-        let jobs = std.sync.Channel.new<Job>(0)
-        let told = std.sync.Channel.new<Msg>(0)
-        let sink = told.sink()
-        let around = Around { env: vcs.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
-        scope {
-            let worker = fork { work_behind(jobs, around, sink) }
-            s.settle(.Wiki, 0, told, "", around) { move job => let _ = jobs.try_send(move job) }
-            std.sync.Channel.close(jobs)
-            std.tasks.Task.join_ok(move worker)
-        }
-        std.sync.Sink.release(move sink)
-        std.sync.Channel.release(move jobs)
-        std.sync.Channel.release(move told)
-        assert s.still && s.wiki.pages.len() == 1
+        read_wiki_picture(folder)
         for (file, words) in files {
             let path = "${folder}/${file}"
             std.test.assert_msg(std.sys.Fs.exists(path)?, file)
             std.test.assert_eq_str(file, std.sys.Fs.read_text(path)?, words)
         }
         assert std.sys.Fs.list(folder)?.len() == count
+    }
+}
+
+/// A real file worker and the same wait for its replies as in a picture.
+fn read_wiki_picture(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.Tasks, http.Tls, http.HostLookup, http.Client, wsl.Programs, std.sys.Net, std.sys.Poll } {
+    let s = State.of(folder, std.time.civil_from_days(20_000))
+    s.wants.push(.Look)
+    let jobs = std.sync.Channel.new<Job>(0)
+    let told = std.sync.Channel.new<Msg>(0)
+    let sink = told.sink()
+    let around = Around { picture: true, env: vcs.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+    scope {
+        let worker = fork { files_behind(jobs, around, sink) }
+        s.settle(.Wiki, 0, told, "", around) { move job => let _ = jobs.try_send(move job) }
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move worker)
+    }
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move told)
+    assert s.still && s.wiki.pages.len() == 1
+}
+
+test "the notice shows which folder and lets the person close it, also during a retry (#1197)" {
+    let ask = std.sync.Channel.new<bool>(0)
+    let answers = std.sync.Channel.new<Entrance>(0)
+    defer { std.sync.Channel.release(move ask); std.sync.Channel.release(move answers) }
+    let folder = "Work/${"a long path/".repeat(50)}notes"
+    for entry in [Entrance.Wait, Entrance.Refused] {
+        let w = WaitingForFolder { folder: folder.clone(), entry }
+        let scene = ui.Scene.new<TryFolder>(ASK_WIDE, ASK_HIGH)
+        let _ = scene.step_with(w, mut ui.FakeShell {}, ui.OutlineText {}, draw_wait)
+        let root = ui.key("ask")
+        assert scene.rect_of(root.child("folder")).is_some()
+        let buttons = root.child("b")
+        let retry = scene.rect_of(buttons.child("retry"))
+        assert retry.is_some() == (entry == Entrance.Refused)
+        let at = scene.rect_of(buttons.child("close")) ?? { assert false; continue }
+        assert at.x >= 0.0 && at.y >= 0.0 && at.x + at.w <= ASK_WIDE && at.y + at.h <= ASK_HIGH
+        let start = w.check(.Try, ui.Cmds.new<TryFolder>(), ask, answers)
+        assert start.pop() is .Some(.After { msg: .Hear, .. })
+        let _ = w.check(.Try, ui.Cmds.new<TryFolder>(), ask, answers)
+        assert w.asking && ask.try_recv() is .Ok(true) && ask.len() == 0
+        let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+        for e in [ui.Input.Down { x, y }, .Up { x, y }] {
+            scene.input_with(mut w, e, draw_wait, |mut w, move msg, move cmds| w.check(move msg, move cmds, ask, answers))
+        }
+        assert w.closed
+        let _ = answers.try_send(Entrance.Open)
+        let _ = w.check(.Hear, ui.Cmds.new<TryFolder>(), ask, answers)
+        assert w.entry == entry && answers.try_recv() is .Ok(.Open)
+    }
+}
+
+test "busy tries again, a refusal waits for a click, only ownership can start the editor (#1197)" {
+    let ask = std.sync.Channel.new<bool>(0)
+    let answers = std.sync.Channel.new<Entrance>(0)
+    defer { std.sync.Channel.release(move ask); std.sync.Channel.release(move answers) }
+    provide { std.sys.Host, desktop.Front } {
+        assert entrance("folder", .Owner) == Entrance.Open
+        assert entrance("folder", .Unavailable) == Entrance.Refused
+    }
+    for end in [Entrance.Shown, Entrance.Open] {
+        let w = WaitingForFolder { folder: "my pages", entry: .Wait }
+        for result in [Entrance.Wait, Entrance.Refused, end] {
+            let _ = w.check(.Try, ui.Cmds.new<TryFolder>(), ask, answers)
+            assert ask.try_recv() is .Ok(true)
+            let pause = w.check(.Hear, ui.Cmds.new<TryFolder>(), ask, answers)
+            assert pause.pop() is .Some(.After { msg: .Hear, .. }) && w.asking
+            let _ = answers.try_send(result)
+            let next = w.check(.Hear, ui.Cmds.new<TryFolder>(), ask, answers)
+            assert w.entry == result && !w.asking && w.closed == (result == end)
+            match result {
+                .Wait => { assert next.pop() is .Some(.After { msg: .Try, .. }) }
+                .Refused => { assert next.is_empty() }
+                .Shown | .Open => { assert next.pop() is .Some(.Quit) }
+            }
+        }
     }
 }
