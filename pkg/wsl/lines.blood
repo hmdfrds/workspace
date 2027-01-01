@@ -1,0 +1,112 @@
+/// The lines that rest until somebody asks again, and the one way to ask programs inside a Linux (docs/design/linux-line.md, #1044):
+///
+///     opened ──▶ lent ──everything fitted──▶ resting ──▶ lent, or cut after a minute
+///                 └──any doubt, too late, cancelled──▶ cut
+///
+/// `main` has them and cuts them at its end. A test that gives `Once` opens a line for each trip. Tests: lines_tests.blood.
+namespace wsl
+
+/// Lends a line to one asker at a time.
+pub shareable service Lines {
+    /// One that rests, and has to be given back or cut.
+    fn take(distro: str) -> Option<Line>;
+    fn give(move line: Line);
+    /// Cuts those that nobody needed for a minute.
+    fn sweep();
+}
+
+/// What a function needs that starts programs, wherever they are: one on this computer, or one inside a Linux over a line.
+pub layer Programs = { std.sys.Process, Lines }
+
+/// None rests.
+pub layer Once: Lines needs { std.sys.Process } {
+    fn take(distro: str) -> Option<Line> { .None }
+    fn give(move line: Line) { Line.cut(move line) }
+    fn sweep() {}
+}
+
+/// Those of the whole program.
+pub struct Resting { priv lines: Vec<Line> }
+
+pub fn rest() -> std.sync.Shared<std.sync.Mutex<Resting>> { std.sync.Shared.new_mutex<Resting>(Resting { lines: Vec.new_linear<Line>() }) }
+
+/// So many of one Linux: as many as the projects that are asked side by side (`PROJECTS_AT_ONCE`, pkg/vcs/ask.blood). Those that only a busy moment needed go after a minute.
+priv const MOST_REST: u64 = 4
+priv const RESTS: u64 = 60_000_000_000
+
+pub layer Kept(rest: std.sync.Shared<std.sync.Mutex<Resting>>): Lines needs { std.sys.Clock, std.sys.Process } {
+    fn take(distro: str) -> Option<Line> { std.sync.Shared.with_mutex<Resting, Option<Line>>(rest, |mut r: Resting| -> Option<Line> { r.pick(distro) }) }
+    fn give(move line: Line) {
+        let over = std.sync.Shared.with_mutex<Resting, Option<Line>>(rest, |mut r: Resting| -> Option<Line> { r.put(move line) })
+        if move over is .Some(one) { Line.cut(move one) }
+    }
+    fn sweep() {
+        let now = std.sys.Clock.now()
+        let old = std.sync.Shared.with_mutex<Resting, Vec<Line>>(rest, |mut r: Resting| -> Vec<Line> { r.without(|l: Line| -> bool { now > l.since + RESTS }) })
+        for one in move old { Line.cut(move one) }
+    }
+}
+
+/// At the end of the program, when no worker asks any more.
+pub fn cut_all(move rest: std.sync.Shared<std.sync.Mutex<Resting>>) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with<Resting>(move rest, |move r: Resting| { let Resting { lines } = move r; for one in move lines { Line.cut(move one) } })
+}
+
+/// The one that was used last, so that the others grow old.
+priv fn Resting.pick(mut r: Resting, distro: str) -> Option<Line> {
+    let last = 0u64
+    for ix in 0..r.lines.len_linear() { if r.lines[ix].distro == distro { last = std.num.max(last, r.lines[ix].since) } }
+    let fit = r.without(|l: Line| -> bool { l.distro == distro && l.since == last })
+    let one = last_of(mut fit)
+    for line in move fit { r.lines.push_linear(move line) }
+    one
+}
+
+/// What does not fit comes back.
+priv fn Resting.put(mut r: Resting, move line: Line) -> Option<Line> {
+    let same = 0u64
+    for ix in 0..r.lines.len_linear() { if r.lines[ix].distro == line.distro { same += 1 } }
+    if same >= MOST_REST { return .Some(move line) }
+    r.lines.push_linear(move line)
+    .None
+}
+
+/// Takes those out of it. A list of what exists only once gives away nothing but its last one (std/vec.blood, `pop_linear`).
+priv fn Resting.without(mut r: Resting, goes: |Line| -> bool) -> Vec<Line> {
+    let (out, stay) = (Vec.new_linear<Line>(), Vec.new_linear<Line>())
+    while last_of(mut r.lines) is .Some(line) { if goes(line) { out.push_linear(move line) } else { stay.push_linear(move line) } }
+    for line in move stay { r.lines.push_linear(move line) }
+    out
+}
+
+priv fn last_of(mut lines: Vec<Line>) -> Option<Line> { try { .Some(lines.pop_linear()?) } catch { std.NotFound { .. } => .None } }
+
+/// What came of one question. `Late`: its time is over. `Lost`: the line ended, or nobody can be sure of it. `Closed`: no line could be opened.
+pub enum Told { Said(Said), Late, Lost, Closed }
+
+/// So many questions run side by side on one line: a laptop on which an AI works too has not more cores to spare [choice].
+pub const ASKED_AT_ONCE: u64 = 4
+
+/// So soon a line that rested has to say that it is still there, or a new one is opened [choice: on a busy computer it takes some ms]. Its Linux may have been ended since.
+priv const ANSWERS: u64 = 2_000_000_000
+
+/// Asks programs inside `distro`, up to `ASKED_AT_ONCE` of them, and waits until `until` by `std.sys.Clock.now`, opening a line included. `env` is for `wsl.exe`. One answer for each, in their order.
+pub fn ask(distro: str, env: Option<Vec<str>>, all: [Question], until: u64) -> Vec<Told> needs { Programs, std.sys.Clock } {
+    if Lines.take(distro) is .Some(line) {
+        let told = [Option<Said>.None for _ in 0..all.len]
+        let went = line.ask(all, std.num.min(std.sys.Clock.now() + ANSWERS, until), until, mut told)
+        // Only this once: nobody has asked anything yet.
+        if !(went is .Unheard) { return back(move line, went, move told) }
+        Line.cut(move line)
+        if std.tasks.scope_cancelled() { return [Told.Lost for _ in 0..all.len] }
+    }
+    let .Some(line) = opened(distro, env, until) else { return [if std.sys.Clock.now() >= until { Told.Late } else { Told.Closed } for _ in 0..all.len] }
+    let told = [Option<Said>.None for _ in 0..all.len]
+    let went = line.ask(all, until, until, mut told)
+    back(move line, went, move told)
+}
+
+priv fn back(move line: Line, went: Trip, move told: Vec<Option<Said>>) -> Vec<Told> needs { Programs } {
+    if went is .Whole { Lines.give(move line) } else { Line.cut(move line) }
+    [match one { .Some(said) => Told.Said(said), .None => if went is .Late { Told.Late } else { Told.Lost } } for one in move told]
+}

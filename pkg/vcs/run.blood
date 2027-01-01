@@ -3,51 +3,102 @@
 namespace vcs
 
 /// What git is told every time, whatever a person or a project has set, stands in settings.blood.
-/// A project inside a Linux is read by the git in there (package `wsl` has the measurement). `own`: more of the environment, for this
-/// one time, with paths as this git sees them.
-fn worded(env: repo.Env, path: str, args: [str], own: Vec<str>) -> std.sys.Command {
+/// A project inside a Linux is read by the git in there (package `wsl` has the measurement), over an open line (docs/design/linux-line.md, #1044). These are all the words of it, the program
+/// first. `own`: more of the environment, for this one time, with paths as this git sees them.
+fn worded(env: repo.Env, path: str, args: [str], own: Vec<str>) -> Vec<str> {
     let place = wsl.place_of(path)
     let here = match place { .Some(p) => p.path.clone(), .None => path.clone() }
-    let more = own.clone()
-    // Every project is asked in its own folder. When its repository is damaged, git would go up and answer for the project around it (git(1),
-    // GIT_CEILING_DIRECTORIES; #670, have_tests.blood).
-    more.push("GIT_CEILING_DIRECTORIES=${std.path.parent(here) ?? ""}")
-    let all = env.with(more).all
-    let cmd = match place {
-        .Some(p) => {
-            // Of all this only what git needs reaches the Linux.
-            let some: Vec<str> = [w.clone() for w in OWN]
-            let cache = cache_of(env)
-            if cache != "" { some.push("${BORROWED}${near(path, cache)}") }
-            for x in more { some.push(x.clone()) }
-            some.push("git")
-            wsl.command(p.distro, "env", some)
-        }
-        .None => std.sys.command("git")
-    }
+    let cache = cache_of(env)
+    let words: Vec<str> = []
     // Names of files are no patterns; only `grep` below has some of its own.
-    if args.len == 0 || args[0] != "grep" { std.sys.arg(mut cmd, "--literal-pathspecs") }
-    for a in ["--no-pager", "--no-optional-locks"] { std.sys.arg(mut cmd, a) }
-    for s in FOR_ALL { std.sys.arg(mut cmd, "-c"); std.sys.arg(mut cmd, s) }
-    for a in ["-C", here] { std.sys.arg(mut cmd, a) }
+    if args.len == 0 || args[0] != "grep" { words.push("--literal-pathspecs") }
+    for a in ["--no-pager", "--no-optional-locks"] { words.push(a.clone()) }
+    for s in FOR_ALL { words.push("-c"); words.push(s.clone()) }
+    for a in ["-C", here] { words.push(a.clone()) }
     // Git for Windows starts git-lfs by itself, and that one keeps a copy of every file it compares, in the project unless it is told
     // another place (git-lfs-config(5)). `git write-tree` compares too.
-    let cache = cache_of(env)
-    if cache != "" { for a in ["-c", "lfs.storage=${near(path, std.path.parent(cache) ?? cache)}/lfs"] { std.sys.arg(mut cmd, a) } }
-    if env.stuck != "" && env.stuck == path { for a in ["-c", "alias.stuck=!sleep 60", "stuck"] { std.sys.arg(mut cmd, a) } } else { for a in in_order(args) { std.sys.arg(mut cmd, a) } }
-    if env.mute != "" && env.mute == std.text.join(cmd.args, " ") { cmd.program = "no-git" }
-    cmd.env = .Some(all)
-    cmd
+    if cache != "" { for a in ["-c", "lfs.storage=${near(path, std.path.parent(cache) ?? cache)}/lfs"] { words.push(a.clone()) } }
+    if env.stuck != "" && env.stuck == path { for a in ["-c", "alias.stuck=!sleep 60", "stuck"] { words.push(a.clone()) } } else { for a in in_order(args) { words.push(a.clone()) } }
+    let all: Vec<str> = []
+    if place is .Some(_) {
+        // Nothing of the environment reaches the Linux by itself.
+        all.push("env")
+        for w in OWN { all.push(w.clone()) }
+        if cache != "" { all.push("${BORROWED}${near(path, cache)}") }
+        for x in its_own(path, own) { all.push(x.clone()) }
+    }
+    all.push(if env.mute != "" && env.mute == std.text.join(words, " ") { "no-git" } else { "git" })
+    for w in words { all.push(w.clone()) }
+    all
 }
 
-/// The same, with so much time as it may take: a minute, or what is left until whoever asked gives up. Then none is started any more, as if it had taken too long (#912).
+/// Every project is asked in its own folder. When its repository is damaged, git would go up and answer for the project around it (git(1),
+/// GIT_CEILING_DIRECTORIES; #670, have_tests.blood).
+priv fn its_own(path: str, own: Vec<str>) -> Vec<str> {
+    let all = own.clone()
+    all.push("GIT_CEILING_DIRECTORIES=${std.path.parent(match wsl.place_of(path) { .Some(p) => p.path.clone(), .None => path.clone() }) ?? ""}")
+    all
+}
+
+/// Git on this computer, with so much time as it may take: a minute, or what is left until whoever asked gives up. Then none is started any more, as if it had taken too long (#912).
 priv fn command(env: repo.Env, path: str, args: [str], own: Vec<str>) -> std.sys.Command needs { std.sys.Clock } fails { std.sys.IoError } {
-    let most = env.left(ANSWERS_IN * 1_000_000_000)
+    let most = env.left(ANSWERS_IN)
     if most == 0 { fail std.sys.IoError { path: "git", kind: .TimedOut } }
-    let cmd = worded(env, path, args, own)
+    let words = worded(env, path, args, own)
+    let cmd = std.sys.command(words[0])
+    for w in words[1..words.len()] { std.sys.arg(mut cmd, w) }
+    cmd.env = .Some(env.with(its_own(path, own)).all)
     std.sys.timeout(mut cmd, most)
     cmd
 }
+
+/// How git ended and what it wrote. `cut`: there was more than it was asked for.
+struct Ran { status: std.sys.Exit, out: Vec<u8>, said: str, cut: bool = false }
+
+/// The one way in which a git is asked alone, wherever the project lies. It ends after `limit` bytes; 0 is no limit, and whoever compares files of the folder asks so, for a filter of
+/// somebody's settings may write a copy of a file that is longer (git-lfs).
+fn told_one(env: repo.Env, path: str, q: Question, limit: u64 = 0) -> Ran needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
+    if wsl.place_of(path) is .Some(p) {
+        for one in move told_inside(env, path, p.distro, [q.clone()], limit) { return match move one { .Ok(r) => r, .Err(none) => fail none.error() } }
+    }
+    try {
+        if q.input == "" && q.own.len() == 0 {
+            let out = std.sys.run_bytes(command(env, path, q.args, [])?, limit)?
+            return Ran { status: out.status, out: out.stdout.clone(), said: std.text.from_utf8_lossy(out.stderr), cut: out.truncated }
+        }
+        let child = std.sys.spawn_stdin(command(env, path, q.args, q.own)?)?
+        // Git stops reading when it has something to complain about. What it says comes with `close`.
+        try { child.write_all(q.input)? } catch { std.sys.IoError { .. } => {} }
+        let out = std.sys.PipeChild.close(move child)?
+        Ran { status: out.status, out: [b for b in std.bytes.of_str(out.stdout)], said: out.stderr.clone() }
+    } catch { std.sys.IoError { kind, .. } => fail no_answer(env, kind).error() }
+}
+
+/// The same for up to `wsl.ASKED_AT_ONCE` questions in a Linux, side by side. One that hangs takes nothing from the others.
+fn told_inside(env: repo.Env, path: str, distro: str, all: [Question], limit: u64 = 0) -> Vec<std.Result<Ran, Reply>> needs { std.sys.Clock, wsl.Programs } {
+    let most = env.left(ANSWERS_IN)
+    // Each says so for itself, as on this computer.
+    if most == 0 { return [std.Result<Ran, Reply>.Err(no_answer(env, .TimedOut)) for _ in all] }
+    let told = wsl.ask(distro, .Some(env.all.clone()), for_line(env, path, all, limit), std.sys.Clock.now() + most)
+    [match one {
+        .Said(s) => if s.cut && limit == 0 { .Err(no_answer(env, .Other(std.os.EFBIG))) } else { .Ok(Ran { status: .Code(s.code), out: s.out.clone(), said: std.text.from_utf8_lossy(s.err), cut: s.cut }) }
+        .Late => .Err(no_answer(env, .TimedOut))
+        .Lost => { env.miss(); .Err(Reply { why: UNSAID.clone() }) }
+        .Closed => { env.miss(); .Err(Reply { why: "${distro} could not be started" }) }
+    } for one in told]
+}
+
+/// These only say something, so git may be ended as soon as an answer is larger than can be told. It would else fill the memory of the Linux, where the answer lies. All others may write files:
+/// objects, or the copy of a file by a filter.
+priv const ONLY_SAY: [str; 7] = ["cat-file", "diff-tree", "grep", "log", "ls-tree", "rev-list", "show"]
+
+fn for_line(env: repo.Env, path: str, all: [Question], limit: u64) -> Vec<wsl.Question> {
+    let only = [x.clone() for x in ONLY_SAY]
+    [wsl.Question { words: worded(env, path, q.args, q.own), input: q.input.clone(), most: if limit == 0 && q.args.len() > 0 && only.contains(q.args[0]) { wsl.MOST_TOLD } else { limit } } for q in all]
+}
+
+/// So many nanoseconds git may take for one answer.
+priv const ANSWERS_IN: u64 = 60_000_000_000
 
 /// Where git finds more objects than the project has: what is not committed (draft.blood).
 priv const BORROWED: str = "GIT_ALTERNATE_OBJECT_DIRECTORIES="
@@ -63,12 +114,12 @@ priv fn near(project: str, folder: str) -> str {
     match wsl.place_of(folder) { .Some(p) => p.path.clone(), .None => if wsl.place_of(project) is .None { folder.clone() } else { wsl.drive(folder) } }
 }
 
-/// What git answers in the folder `path`, and whether it was cut off at `limit` bytes; 0 is no limit.
-pub fn run(env: repo.Env, path: str, args: [str], limit: u64) -> (str, bool) needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
-    let out = try { std.sys.run_bytes(command(env, path, args, [])?, limit)? } catch { std.sys.IoError { kind, .. } => fail no_answer(env, kind).error() }
-    let wrong = if out.truncated { "" } else { wrong_in(env, path, args, out.status, std.text.from_utf8_lossy(out.stderr)) }
+/// What git answers in the folder `path`, and whether it was cut off at `limit` bytes (`told_one`).
+pub fn run(env: repo.Env, path: str, args: [str], limit: u64) -> (str, bool) needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
+    let r = told_one(env, path, Question { args: [a.clone() for a in args] }, limit)?
+    let wrong = if r.cut { "" } else { wrong_in(env, path, args, r.status, r.said) }
     if wrong != "" { fail repo.Error { why: wrong } }
-    (std.text.from_utf8_lossy(out.stdout), out.truncated)
+    (std.text.from_utf8_lossy(r.out), r.cut)
 }
 
 /// Why the answer of git does not count, or nothing. `git grep` stops with 1 when it finds nothing. When it cannot read a file of a commit it goes on, ends as if all had been read, and says
@@ -88,16 +139,16 @@ priv fn refused(env: repo.Env, path: str, status: std.sys.Exit, said: str) -> st
 }
 
 /// The same as bytes, for what is no text.
-pub fn run_raw(env: repo.Env, path: str, args: [str]) -> Vec<u8> needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
-    let out = try { std.sys.run_bytes(command(env, path, args, [])?, 0)? } catch { std.sys.IoError { kind, .. } => fail no_answer(env, kind).error() }
-    if !(out.status is .Code(0)) { fail repo.Error { why: refused(env, path, out.status, std.text.from_utf8_lossy(out.stderr)) } }
-    out.stdout
+pub fn run_raw(env: repo.Env, path: str, args: [str]) -> Vec<u8> needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
+    let r = told_one(env, path, Question { args: [a.clone() for a in args] })?
+    if !(r.status is .Code(0)) { fail repo.Error { why: refused(env, path, r.status, r.said) } }
+    r.out.clone()
 }
 
 /// The lines of all files that fit one of `patterns`, or only the pieces that fit (`pieces`): for each the file, a zero byte,
 /// the text and a new line. `ends` are the kinds of files, like `.ts`; none means all. Files that are not committed count
 /// too, because an AI has just written them. The settings of the person at this computer do not change the answer. `files`: only these, as in `grep_at`.
-pub fn grep(env: repo.Env, path: str, pieces: bool, patterns: [str], ends: [str], files: Vec<str> = []) -> str needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+pub fn grep(env: repo.Env, path: str, pieces: bool, patterns: [str], ends: [str], files: Vec<str> = []) -> str needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
     run(env, path, searching("", pieces, patterns, files, ends).args, 0)?.0
 }
 
@@ -128,7 +179,7 @@ priv fn look_among(mut args: Vec<str>, files: Vec<str>, ends: [str]) {
 }
 
 /// The same for the lines as they were in a commit, in files that are named exactly.
-pub fn grep_at(env: repo.Env, path: str, sha: str, patterns: [str], files: Vec<str>, ends: [str]) -> str needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
+pub fn grep_at(env: repo.Env, path: str, sha: str, patterns: [str], files: Vec<str>, ends: [str]) -> str needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
     without_commit(run(env, path, searching(sha, false, patterns, files, ends).args, 0)?.0, sha)
 }
 
@@ -145,20 +196,14 @@ priv fn without_commit(found: str, sha: str) -> str {
 }
 
 /// What git works on goes in through the input, the commits to start from for example: a command line on Windows ends at 32,767
-/// letters. `own` as in `command`.
-priv fn feed(env: repo.Env, path: str, args: [str], input: str, own: Vec<str> = []) -> str needs { std.sys.Clock, std.sys.Process } fails { repo.Error } {
-    let out = try {
-        let child = std.sys.spawn_stdin(command(env, path, args, own)?)?
-        // Git stops reading when it has something to complain about. What it says comes with `close`.
-        try { child.write_all(input)? } catch { std.sys.IoError { .. } => {} }
-        std.sys.PipeChild.close(move child)?
-    } catch { std.sys.IoError { kind, .. } => fail no_answer(env, kind).error() }
-    if !(out.status is .Code(0)) { fail repo.Error { why: refused(env, path, out.status, out.stderr) } }
-    out.stdout
+/// letters. `own` as in `worded`.
+priv fn feed(env: repo.Env, path: str, args: [str], input: str, own: Vec<str> = []) -> str needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
+    let r = told_one(env, path, Question { args: [a.clone() for a in args], input: input.clone(), own: own.clone() })?
+    if !(r.status is .Code(0)) { fail repo.Error { why: refused(env, path, r.status, r.said) } }
+    std.text.from_utf8_lossy(r.out)
 }
 
-/// Blood keeps so many bytes of what a program says.
-priv const MOST_SAID: u64 = 128 * 1024 * 1024
+/// Blood keeps so many bytes of what a program says, and a line tells as many (`tell`, pkg/wsl/frame.blood).
 priv const TOO_BIG: str = "the answer of git is larger than 128 MB"
 
 /// Git was not started, or was cut off. An answer that is too large is one.
@@ -179,14 +224,12 @@ priv fn no_start(kind: std.sys.IoKind) -> str {
     }
 }
 
+priv const UNSAID: str = "git stopped without saying why"
+
 priv fn complaint(path: str, text: str) -> str {
-    if wsl.place_of(path) is .Some(p) {
-        // wsl.exe complains where the answer would stand, `env` where git complains.
-        if text.trim() == "" { return "${p.distro} could not be started" }
-        if text.starts_with("env: ") { return "git is not installed in ${p.distro}" }
-    }
+    if wsl.place_of(path) is .Some(p) && text.starts_with("env: ") { return "git is not installed in ${p.distro}" }
     let line = first_said(text)
-    if line == "" { "git stopped without saying why" } else { "git says: ${line.replace("fatal: ", "")}" }
+    if line == "" { UNSAID.clone() } else { "git says: ${line.replace("fatal: ", "")}" }
 }
 
 /// The first line of what git complains about.

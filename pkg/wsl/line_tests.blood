@@ -1,0 +1,289 @@
+/// Questions over a line, with the real sh of a Linux.
+namespace wsl
+
+priv fn linux() -> str needs { std.sys.Env, std.test.Asserts } {
+    let name = std.sys.Env.var("WORKSPACE_WSL") ?? ""
+    if name == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
+    name
+}
+
+priv fn sh(script: str) -> Question { Question { words: ["sh", "-c", script.clone()] } }
+
+priv fn in_seconds(n: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + n * 1_000_000_000 }
+
+/// What came, in short words.
+priv fn words_of(one: Told) -> str {
+    match one {
+        .Said(s) => "${s.code}${if s.cut { "+" } else { "" }} [${std.text.from_utf8_lossy(s.out)}|${std.text.from_utf8_lossy(s.err)}]"
+        .Late => "late"
+        .Lost => "lost"
+        .Closed => "closed"
+    }
+}
+
+/// How many programs in there have this in their words, and which files of ours have a name.
+priv fn left(linux: str, mark: str) -> str needs { std.sys.Process } {
+    answer(linux, "sh", ["-c", "grep -lsz '${mark[0..mark.len - 1]}[${mark[mark.len - 1..mark.len]}]' /proc/[0-9]*/cmdline | wc -l; find /dev/shm /tmp -maxdepth 1 -name 'workspace-*' 2>/dev/null"]) ?? "no answer"
+}
+
+test "linux: an answer over a line is to the letter that of a program alone (#1044)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let linux = linux()
+        let rest = rest()
+        defer cut_all(move rest)
+        let (wrong, seen): (Vec<str>, u64) = ([], 0)
+        let odd = "it's $$HOME & `ü` \\n %s\n\"two\""
+        let all: Vec<Question> = [
+            Question { words: ["printf", "%s|", odd.clone(), "", "*", "a\tb"] }
+            Question { words: ["od", "-An", "-c"], input: "${odd}\0\r\n\\0101 é\u{7f}" }
+            sh("echo out; echo bad >&2; exit 3")
+            sh("printf 'z 1 0\\nend 1 0\\n'; printf 'a 1 1 0 0 0\\n' >&2")
+            Question { words: ["env", "A=1", "no-such-program"] }
+            sh("kill -9 $$$$")
+            sh("umask; pwd; ulimit -f; cat; ls -l /proc/self/fd | grep -c ' [3-9] -> .*workspace'")
+            Question { words: ["head", "-c", "3000000", "/dev/zero"] }
+        ]
+        provide { Kept(rest) } {
+            // Two rounds, so that the second one goes over the same lines.
+            for round in 0..2u64 {
+                let from = 0u64
+                while from < all.len() {
+                    let some = [all[ix].clone() for ix in from..std.num.min(from + ASKED_AT_ONCE, all.len())]
+                    let there = ask(linux, .None, some, in_seconds(30))
+                    for ix in 0..some.len() {
+                        let cmd = command(linux, some[ix].words[0], [w.clone() for w in some[ix].words[1..some[ix].words.len()]])
+                        cmd.cwd = "C:/"
+                        let child = std.sys.spawn_stdin(cmd)?
+                        try { child.write_all(some[ix].input)? } catch { std.sys.IoError { .. } => {} }
+                        let alone = std.sys.PipeChild.close(move child)?
+                        // A program that a signal ended has 128 more for an sh, and for WSL only the number of the signal.
+                        let want = if alone.status is .Code(c) { "${if c == 9 { 137 } else { c }} [${alone.stdout}|${alone.stderr}]" } else { "ended" }
+                        // It stands in another folder there, for a drive of Windows is none of a question.
+                        let got = words_of(there[ix]).replace("\n/\n", "\n/mnt/c\n")
+                        if got != want { wrong.push("round ${round}, question ${from + ix}: ${got[0..std.num.min(got.len, 300)]} and alone ${want[0..std.num.min(want.len, 300)]}") }
+                        seen += 1
+                    }
+                    from += ASKED_AT_ONCE
+                }
+            }
+        }
+        std.test.assert_eq_str("all the same", std.text.join(wrong, "\n"), "")
+        assert seen == 16
+    }
+}
+
+test "linux: one that hangs takes nothing from the others, and the cut ends it (#1044)" {
+    provide { std.sys.Host, Once } {
+        let linux = linux()
+        let begun = std.sys.Clock.now()
+        // It takes no signal but the one that nobody can refuse, and has one of its own beside it.
+        let there = ask(linux, .None, [sh("echo one"), sh("trap '' TERM HUP INT PIPE; sleep 7741 & echo half; sleep 7741; sleep 7741"), sh("echo three")], in_seconds(4))
+        let took = (std.sys.Clock.now() - begun) / 1_000_000
+        std.test.assert_eq_str("all three", "${words_of(there[0])}, ${words_of(there[1])}, ${words_of(there[2])}", "0 [one\n|], late, 0 [three\n|]")
+        std.test.assert_msg(took >= 3_900 && took < 6_000, "${took} ms")
+        std.sys.Clock.sleep(std.time.millis(1000))
+        std.test.assert_eq_str("who still works, and what lies there", left(linux, "7741"), "0")
+    }
+}
+
+test "linux: whoever writes late, and too much, harms nobody (#1044)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let linux = linux()
+        let rest = rest()
+        defer cut_all(move rest)
+        let said: Vec<str> = []
+        provide { Kept(rest) } {
+            let first = ask(linux, .None, [sh("(sleep 0.3; echo late; echo late >&2) & echo now"), Question { most: 1000, ..sh("yes") }, Question { words: ["head", "-c", "1000", "/dev/zero"], most: 1000 }], in_seconds(30))
+            said.push(words_of(first[0]))
+            for ix in 1..3u64 { if first[ix] is .Said(s) { said.push("${s.out.len()}${if s.cut { " and more" } else { "" }}") } }
+            std.sys.Clock.sleep(std.time.millis(600))
+            said.push(words_of(ask(linux, .None, [sh("echo next")], in_seconds(30))[0]))
+            if move Lines.take(linux) is .Some(line) { said.push("trip ${line.trips} of the same line"); Line.cut(move line) }
+        }
+        std.test.assert_eq_str("all", std.text.join(said, ", "), "0 [now\n|], 1000 and more, 1000, 0 [next\n|], trip 2 of the same line")
+    }
+}
+
+/// Somebody can have set how long a file may be, and only an administrator may allow more.
+test "linux: where a file may not grow as long as a question wants, nothing is said about it (#1044)" {
+    provide { std.sys.Host, Once } {
+        let linux = linux()
+        let cmd = command(linux, "sh", ["-c", "ulimit -f 8; exec sh -s"])
+        cmd.timeout_ns = 0
+        let .Some(line) = begun(cmd, linux, in_seconds(30)) else { assert false; return }
+        let told: Vec<Option<Said>> = [Option<Said>.None]
+        let went = line.ask([Question { most: 1_000_000, ..sh("echo fits") }], in_seconds(30), in_seconds(30), mut told)
+        Line.cut(move line)
+        assert went is .Whole && told[0] is .Some(s) && s.code == 0 && s.out == std.bytes.of_str("fits\n") && s.err.len() == 0
+    }
+}
+
+test "linux: a question of any length arrives (#1044)" {
+    provide { std.sys.Host, Once } {
+        let linux = linux()
+        for one in ["a", "'", "ü", "\\", "\n", "\0"] {
+            let input = std.text.repeat(one, 390_000 / one.len)
+            let there = ask(linux, .None, [Question { words: ["wc", "-c"], input: input.clone() }, Question { words: ["cat"], input: input.clone() }], in_seconds(60))
+            std.test.assert_eq_str("its length", words_of(there[0]), "0 [${input.len}\n|]")
+            assert there[1] is .Said(s) && s.out == std.bytes.of_str(input)
+        }
+        let long = [std.text.repeat("it's ", 400) for _ in 0..30u64]
+        let words: Vec<str> = ["printf", "%s"]
+        for l in long { words.push(l.clone()) }
+        assert ask(linux, .None, [Question { words }], in_seconds(30))[0] is .Said(s) && s.out == std.bytes.of_str(std.text.join(long, ""))
+    }
+}
+
+/// The disk is one of its own, 100 KB large, which only this line sees. What did not fit still stands in the line then, and an sh that went on would take it for orders.
+test "linux: on a full disk a program gets no half of its input, no order is read out of it, and no answer passes for whole (#1044)" {
+    provide { std.sys.Host, Once } {
+        let linux = linux()
+        let note = answer(linux, "mktemp", []) ?? ""
+        assert note != ""
+        let said: Vec<str> = []
+        let all: Vec<Question> = [Question { words: ["wc", "-c"], input: std.text.repeat("\necho obeyed >${note}\n", 12_000) }, Question { words: ["head", "-c", "390000", "/dev/zero"] }, sh("head -c 390000 /dev/zero; echo lost >&2; exit 1"), sh("echo fits")]
+        for ix in 0..all.len() {
+            let cmd = command(linux, "unshare", ["-rm", "sh", "-c", "mount -t tmpfs -o size=100k none /dev/shm && exec sh -s"])
+            cmd.timeout_ns = 0
+            let .Some(line) = begun(cmd, linux, in_seconds(30)) else { said.push("no line"); continue }
+            let told: Vec<Option<Said>> = [Option<Said>.None]
+            let went = line.ask(all[ix..ix + 1], in_seconds(30), in_seconds(30), mut told)
+            Line.cut(move line)
+            said.push("${if went is .Whole { "whole" } else if went is .Doubt { "doubt" } else { "late" }}, ${if told[0] is .Some(s) { "${s.code}" } else { "no answer" }}")
+        }
+        std.test.assert_eq_str("all", std.text.join(said, "; "), "doubt, no answer; doubt, no answer; doubt, no answer; whole, 0")
+        std.test.assert_eq_str("what the input did", answer(linux, "sh", ["-c", "cat ${note}; unlink ${note}"]) ?? "", "")
+    }
+}
+
+/// What may happen to a line while it rests: its `wsl.exe` is gone, its sh is gone, and its sh stands still.
+test "linux: a line that died while it rested is replaced, and the question is asked once (#1044)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let linux = linux()
+        let rest = rest()
+        defer cut_all(move rest)
+        let said: Vec<str> = []
+        provide { Kept(rest) } {
+            for how in 0..3u64 {
+                let _ = ask(linux, .None, [sh("true")], in_seconds(30))
+                let .Some(line) = move Lines.take(linux) else { said.push("none rests"); continue }
+                let id = line.child.pid()
+                if how == 0 { let _: u64 = try { std.sys.Process.kill(id.to_u64(), 9)?; 0 } catch { std.os.Errno { .. } => 1 } }
+                // The sh of the line is the parent of the one that started this one.
+                if how > 0 {
+                    let told: Vec<Option<Said>> = [Option<Said>.None]
+                    let _ = line.ask([sh("p=$$(ps -o ppid= -p $$PPID); (sleep 0.3; kill -${if how == 1 { "9" } else { "STOP" }} $$p) >/dev/null 2>&1 &")], in_seconds(5), in_seconds(5), mut told)
+                    std.sys.Clock.sleep(std.time.millis(700))
+                }
+                std.sys.Clock.sleep(std.time.millis(300))
+                Lines.give(move line)
+                let begun = std.sys.Clock.now()
+                let got = words_of(ask(linux, .None, [sh("echo ${how}")], in_seconds(30))[0])
+                let took = (std.sys.Clock.now() - begun) / 1_000_000
+                // Only the one that stands still is waited for.
+                said.push("${got.replace("\n", "")} ${if took < 1_500 { "soon" } else if took < 4_000 { "after 2 s" } else { "${took} ms" }}")
+            }
+        }
+        std.test.assert_eq_str("all", std.text.join(said, ", "), "0 [0|] soon, 0 [1|] soon, 0 [2|] after 2 s")
+    }
+}
+
+test "linux: a line that breaks in the middle of a question is not asked again (#1044)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let linux = linux()
+        let rest = rest()
+        defer cut_all(move rest)
+        let note = answer(linux, "mktemp", []) ?? ""
+        assert note != ""
+        provide { Kept(rest) } {
+            let _ = ask(linux, .None, [sh("true")], in_seconds(30))
+            // The sh of the line, as in the test above.
+            std.test.assert_eq_str("told", words_of(ask(linux, .None, [sh("echo asked >> ${note}; kill -9 $$(ps -o ppid= -p $$PPID); sleep 5")], in_seconds(30))[0]), "lost")
+        }
+        std.test.assert_eq_str("how often", answer(linux, "sh", ["-c", "cat ${note}; unlink ${note}"]) ?? "", "asked")
+    }
+}
+
+/// It gets no question before it has said that it is there, so whoever asks somebody else then asks nothing twice.
+test "linux: a line that never begins has not been asked (#1044)" {
+    provide { std.sys.Host } {
+        let linux = linux()
+        let note = answer(linux, "mktemp", []) ?? ""
+        assert note != ""
+        let said: Vec<str> = []
+        // A line that rested has 2 s, and a new one all the time there is.
+        for (begins, until) in [(1u64, 9u64), (1, 1)] {
+            let cmd = command(linux, "sh", ["-c", "echo ready; exec cat >${note}"])
+            cmd.timeout_ns = 0
+            let .Some(line) = begun(cmd, linux, in_seconds(30)) else { said.push("no line"); continue }
+            let told: Vec<Option<Said>> = [Option<Said>.None]
+            let (from, all) = (std.sys.Clock.now(), [sh("echo 0")])
+            let went = line.ask(all, from + begins * 1_000_000_000, from + until * 1_000_000_000, mut told)
+            Line.cut(move line)
+            said.push("${if went is .Unheard { "unheard" } else if went is .Late { "late" } else { "else" }} after ${answer(linux, "tail", ["-n", "1", note.clone()]) ?? ""}")
+        }
+        let _ = answer(linux, "unlink", [note])
+        std.test.assert_eq_str("all", std.text.join(said, "; "), "unheard after echo \"go 1\"; late after echo \"go 1\"")
+    }
+}
+
+/// An sh that hears all orders, obeys none, and says `words` when it is asked.
+priv fn parrot(linux: str, words: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let cmd = command(linux, "sh", ["-c", "echo ready; while read -r x; do [ \"$$x\" = 'echo \"go 1\"' ] && break; done; printf '${words}'; sleep 1"])
+    cmd.timeout_ns = 0
+    let .Some(line) = begun(cmd, linux, in_seconds(30)) else { return "no line" }
+    let told: Vec<Option<Said>> = [Option<Said>.None, Option<Said>.None]
+    let went = line.ask([sh("echo 0"), sh("echo 1")], in_seconds(30), in_seconds(30), mut told)
+    Line.cut(move line)
+    "${if went is .Whole { "whole" } else if went is .Doubt { "doubt" } else if went is .Unheard { "unheard" } else { "late" }}, ${told.filter(|t| t is .Some(_)).len()}"
+}
+
+test "linux: a line that says anything else than the two answers is in doubt (#1044)" {
+    provide { std.sys.Host } {
+        let linux = linux()
+        let (one, two) = ("a 1 0 0 1 0\\n0z 1 0\\n", "a 1 1 0 1 0\\n1z 1 1\\n")
+        for (words, want) in [
+            ("go 1\\n${two}${one}end 1 0\\n", "whole, 2"),
+            ("go 2\\n${one}${two}end 1 0\\n", "unheard, 0"),
+            ("go 1\\n${one}end 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}${one}end 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}a 2 1 0 1 0\\n1z 2 1\\nend 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}a 1 2 0 1 0\\n1z 1 2\\nend 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}${two}end 2 0\\n", "doubt, 2"),
+            ("go 1\\n${one}${two}end 1 0\\nlate", "doubt, 2"),
+        ] { std.test.assert_eq_str(words, parrot(linux, words), want) }
+    }
+}
+
+test "linux: a cancelled question comes back at once, and its line is cut (#1044)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let linux = linux()
+        let rest = rest()
+        defer cut_all(move rest)
+        let (took, got) = (0u64, "")
+        // So that the Linux is awake.
+        let _ = answer(linux, "true", [])
+        provide { Kept(rest) } {
+            scope {
+                let t = fork { words_of(ask(linux, .None, [sh("echo half; sleep 7742")], in_seconds(60))[0]) }
+                std.sys.Clock.sleep(std.time.millis(1000))
+                let begun = std.sys.Clock.now()
+                std.tasks.scope_token().cancel()
+                got = std.tasks.Task.join_ok(move t)
+                took = (std.sys.Clock.now() - begun) / 1_000_000
+            }
+            if Lines.take(linux) is .Some(line) { Line.cut(move line); got = "it rests" }
+        }
+        std.test.assert_eq_str("the cancelled one", got, "lost")
+        std.test.assert_msg(took < 200, "${took} ms")
+        std.sys.Clock.sleep(std.time.millis(1000))
+        std.test.assert_eq_str("who still works, and what lies there", left(linux, "7742"), "0")
+    }
+}
+
+test "linux: no line into a Linux that is not there (#1044)" {
+    provide { std.sys.Host, Once } {
+        let _ = linux()
+        std.test.assert_eq_str("closed", words_of(ask("no such Linux", .None, [sh("true")], in_seconds(30))[0]), "closed")
+    }
+}
