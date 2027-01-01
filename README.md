@@ -35,6 +35,10 @@ GitHub runs every test and builds the program for each pull request and for `mai
 
 The logo is drawn in `pkg/logo`. After a change there, `blood run logo.main` makes the icon of the program, `app/workspace.ico`, again.
 
+## Licence
+
+[MIT](LICENSE).
+
 ## On another computer
 
 Windows 10 or 11, nothing to install first. Unpack `Workspace.zip` anywhere and start `workspace.exe`. Windows does not know who
@@ -46,7 +50,8 @@ and [opencode](https://opencode.ai) for the chat.
 ## Your files
 
 Everything is a plain file in the folder `Workspace` of your home folder (or the one named in `WORKSPACE_FOLDER`), so any
-other program may read and change it. The program reads it again every 20 seconds; when both changed the same file, it
+other program may read and change it. If you already have a folder `Workspace` with other things in it, that one stays as it is and
+your pages are in `Workspace 2`; Settings says where they are. The program reads it again every 20 seconds; when both changed the same file, it
 keeps both versions. One folder belongs to one computer: `History` in it is a git store, and two computers that share it through
 OneDrive, Dropbox or the like can [damage it](https://git-scm.com/docs/gitfaq). For a copy somewhere else there is "Backup" in Settings. Nothing is ever erased: what is deleted lies in a folder `Deleted`, and
 "Old versions" below the wiki shows every change of every page, day, task and board and brings the old words

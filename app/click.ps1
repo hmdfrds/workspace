@@ -21,31 +21,72 @@ function Send-Click([IntPtr]$Window, [int]$At, [int]$Held) {
     Send-Message $Window 0x202 0 $At    # WM_LBUTTONUP
 }
 
+# Each task that is there, by its name, with its text. Read so that the program can put a new file in its place meanwhile.
+function Read-Tasks {
+    $all = [ordered]@{}
+    foreach ($file in Get-ChildItem "$folder/Tasks/*.md") {
+        $reader = [IO.StreamReader]::new([IO.FileStream]::new($file, 'Open', 'Read', 'ReadWrite, Delete'))
+        try { $all[$file.Name] = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
+    $all
+}
+
+# Types until the letters stand in a task, and gives back in which ones. The window can need a while to open it and the disk can take seconds to keep it, so a fixed wait
+# cannot tell late from lost (#1207). Letters that come before the task is open go nowhere, so they are typed again: every 3 s, as long as one slow write takes in the trial of #1207.
+function Send-Typed([IntPtr]$Window, [string]$Letters, [int]$Seconds) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        foreach ($letter in $Letters.ToCharArray()) { Send-Letter $Window $letter }
+        $again = $clock.Elapsed.TotalSeconds + 3
+        do {
+            Start-Sleep -Milliseconds 100
+            $tasks = Read-Tasks
+            $found = $tasks.Keys | Where-Object { $tasks[$_].Contains($Letters) }
+        } while (-not $found -and $clock.Elapsed.TotalSeconds -lt $again)
+    } while (-not $found -and $clock.Elapsed.TotalSeconds -lt $Seconds)
+    $found -join ', '
+}
+
+# What a red round says: how long it waited, where the letters stand, and what every file holds.
+function Stop-Round([int]$Round, [string]$What, [Diagnostics.Stopwatch]$Clock, [string]$Found) {
+    $held = ((Read-Tasks).GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join "`n"
+    throw "Round ${Round}: $What. After $([int]$Clock.Elapsed.TotalSeconds) s what was typed stands in: '$Found'`n$held"
+}
+
 $process = Start-Process $Program -PassThru
 try {
     $window = Wait-Window $process
-    Start-Sleep 3
-    # "Tasks" in the menu, and the second task of the list.
-    $menu, $second = (Get-Point $window 55 94), (Get-Point $window 330 313)
+    # "Tasks" in the menu, and the first two tasks of the list. The newest stands first.
+    $menu, $first, $second = (Get-Point $window 55 94), (Get-Point $window 330 165), (Get-Point $window 330 313)
+    $opened = 0
     foreach ($round in 1..$Rounds) {
+        $newest, $pressed = Get-ChildItem "$folder/Tasks/*.md" | Sort-Object Name -Descending | Select-Object -First 2
+        # The window has read the newest one when it can be opened and written in. This click may miss: the task of the round before can still be coming into the list.
+        # So it is tried again, and the last line says how often. It is not the click that is tested.
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $found = ''
+        while ($found -notmatch [regex]::Escape($newest.Name)) {    # a try that missed can have left the letters in another task as well
+            if ($clock.Elapsed.TotalSeconds -gt 60) { Stop-Round $round "$($newest.Name) was not opened from the top of the list" $clock $found }
+            $opened++
+            Send-Click $window $menu 30
+            Start-Sleep 1    # for the list to stand there; when that is too short, the click is tried again
+            Send-Click $window $first 100
+            $found = Send-Typed $window "seen$([char](96 + $round))" 6    # two times the letters, then the click itself is tried again
+        }
         Send-Click $window $menu 30
-        Start-Sleep 1
-        # The newest stands first.
-        $pressed = (Get-ChildItem "$folder/Tasks/*.md" | Sort-Object Name -Descending)[1]
         Send-Message $window 8 0 0      # WM_KILLFOCUS
-        # The window looks at the files when it comes back, but not twice within two seconds.
+        # The window looks at the files when it comes back, but not twice within two seconds. The list has to stand there again by then too: on a machine that stands still
+        # for longer, the press meets the page that is still open, and "typed" stands right behind "seen" in the newest file. It looks the same when the program opens the wrong row, so try it again before you believe either.
         Start-Sleep -Milliseconds 2200
         New-Task "2026070$round-100000" "New one $round"
         # So long a finger holds the button.
         Send-Click $window $second 100
-        Start-Sleep 1
         $typed = "typed$([char](96 + $round))"
-        foreach ($letter in $typed.ToCharArray()) { Send-Letter $window $letter }
-        Start-Sleep 2
-        $found = @(Get-ChildItem "$folder/Tasks/*.md" | Where-Object { [IO.File]::ReadAllText($_).Contains($typed) } | ForEach-Object Name) -join ', '
-        if ($found -ne $pressed.Name) { throw "Round ${round}: $($pressed.Name) was pressed, and what was typed then stands in: '$found'" }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $found = Send-Typed $window $typed 30
+        if ($found -ne $pressed.Name) { Stop-Round $round "$($pressed.Name) was pressed" $clock $found }
     }
-    '{0} times a new task came above the one that was pressed, and each time that one was opened' -f $Rounds
+    '{0} times a new task came above the one that was pressed, and each time that one was opened. To see the newest one first took {1} clicks' -f $Rounds, $opened
 } finally {
     Stop-Program $process
     # Only the folder that was made above.
