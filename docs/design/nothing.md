@@ -62,6 +62,7 @@ With the mouse on a box its own text takes the place of the line, so its number 
 - A sentence by hand on a page that has no such test.
 - A number that is too high (rule 10).
 - Two projects of one name that cannot be read are one gap. The number still says "At least".
+- Two clones of one project are asked once for a commit that both have. When the one that was asked is damaged, the other has no answer either, and the line names both.
 
 ## The other pages
 
