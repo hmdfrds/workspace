@@ -30,6 +30,15 @@ Middle values, without the window. On Windows nothing changed. In the built prog
 
 What is left there is the work of git and of the program, no start.
 
+**What it costs.** The look goes over a line every 20 seconds, so one line for each Linux with projects stands as long as the window is open, beside the one that listens: 5.4 MB on Windows (two `wsl.exe` and one `wslhost.exe`, private) and about 4 in the Linux. After a busy moment there are as many as were used at once, four at most for a minute. Three minutes at rest with ten projects, old and new program one after the other:
+
+| Processor time in three minutes | Before | Now |
+|---|---|---|
+| the program | 0.47 s | 0.53 s |
+| the whole Linux, with the work of others in it (without the program it took 5.0 and 4.6 s) | 8.1 s | 8.0 s |
+
+One run each, so the small differences say nothing. The readings: [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/rounds/linux-line/measured).
+
 ## How it works
 
 ```mermaid
@@ -109,6 +118,8 @@ A function that asks says `needs { wsl.Programs }` where it said `needs { std.sy
 | VS Code, Zed, JetBrains | a program of their own inside the Linux | not possible: nothing is installed on the computers of a company |
 | Emacs (TRAMP 2.8.2) | an `sh` that stays, a mark behind each answer, a file for the complaint, a new connection at a fault | **the standard way, and the base.** Two things failed when it was tried: a quick question waited 3 s behind one that hung, and the words of a late program stood in the next answer with exit code 0. And its way to write long inputs as text took 211 ms in a bash for 339 KB, in place of 19 |
 | HTTP/1.1, and the connections of a database | one question at a time on a connection, which rests, is used again and is dropped at the first doubt | the rules for the life of a line |
+
+**An earlier council had refused this.** The one about many projects ([round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/many-projects/round-1.md), section on how a trip gets into the Linux) allowed an open `sh` only if the Map with ten projects took more than 7.4 s and the open `sh` were 1.5 times as quick in the program. It had looked at the Map, whose questions do not wait for each other and travel together in one trip, so a start counts once. In a click each question needs the answer of the one before, so nothing can be joined and every start is waited for: there it is 3 to 11 times as quick.
 
 | Turned down | Why |
 |---|---|
