@@ -108,6 +108,8 @@ stateDiagram-v2
 
 The keeper remembers the bytes it published and the last attempt the disk may have taken. It leaves other bytes for the next start. A cut can leave an empty reservation. A taken file still has a recovery name, so a later start finds it. A list with several pages keeps the rows that failed, including every earlier attempt. A linked box waits when the list of files moves or cannot be read.
 
+If a completed list cannot be removed, the keeper tries to leave it empty. This prevents a second copy at the next start. If the disk refuses both changes, the old list stays and a conflict can leave an extra copy. Two lists for the same page do not tell who wrote last. The [same rules as for the wiki](wiki.md) keep the words of both. An insertion repeated with more lines at the same place appears once.
+
 The fresh name is private during the move and cleanup. A program that finds it and edits it between a final check and the system call can still win that race. Blood’s directory sync does nothing on Windows. The simulated power cuts in [claim_tests](../../pkg/files/claim_tests.blood) cannot prove what survives a real power cut on Windows.
 
 **A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders each for the wiki, the days and the tasks, and now no page is put beside another in any of them.
