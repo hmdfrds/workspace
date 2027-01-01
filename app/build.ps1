@@ -1,6 +1,11 @@
 # Builds the finished program into `target\Workspace`: everything a computer needs to run it.
 # Needs `blood` and `rust-objcopy` (or `llvm-objcopy`) in PATH, and Visual Studio 2022 or newer, whose linker `blood` uses anyway.
 $ErrorActionPreference = 'Stop'
+# Before the long work: a library from somewhere else has a licence too, and whoever adds one names it in parts.txt and its address here. One without an address is caught as well.
+$lock = Join-Path $PSScriptRoot '..\package.lock'
+$all = (Select-String $lock -Pattern '^\s*LockedDep \{').Count
+$known = (Select-String $lock -Pattern '^\s*url: "https://github\.com/(anomalyco/blood|hmdfrds/glideboard)\.git"').Count
+if ($all -eq 0 -or $all -ne $known) { throw "$($all - $known) of $all libraries in package.lock have no licence in the package (app/parts.txt)." }
 # Built from the root, where workspace.blood names all parts. `/target` is not kept by git.
 $target = Join-Path $PSScriptRoot '..\target'
 $to = Join-Path $target 'Workspace'
@@ -34,12 +39,10 @@ if (-not $runtime) { throw 'vcruntime140.dll was not found in Visual Studio.' }
 Copy-Item -Force $runtime.FullName $to
 # The licence says itself that it goes with every copy (#51).
 Copy-Item -Force (Join-Path $PSScriptRoot '..\LICENSE') (Join-Path $to 'LICENSE.txt')
-# Blood stands in every program that it builds, and it brings its own licence and those of the works in it, as files beside its `bin` (compiler-release.yml:1318 of
-# v0.0.28). They are taken from the Blood that builds, so they are never of another version.
-$parts = Join-Path $to 'Licences of the parts\Blood'
-New-Item -ItemType Directory -Force $parts | Out-Null
+# What belongs to others, in words and with their texts. Blood packs its three beside its `bin` (tools/install/package-windows.ps1:340 of v0.0.28). They are those of the Blood in PATH:
+# when that one hands over to the version that workspace.blood names, they are of the other one. On GitHub, where the releases are built, both are the same (.github/actions/setup).
+$texts = Join-Path $to 'Licences of the parts'
+New-Item -ItemType Directory -Force (Join-Path $texts 'Blood') | Out-Null
+Copy-Item -Force (Join-Path $PSScriptRoot 'parts.txt') (Join-Path $texts 'README.txt')
 $blood = Split-Path (Split-Path (Get-Command blood).Source)
-foreach ($text in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') { Copy-Item -Force (Join-Path $blood $text) $parts }
-# Every other part is our own. One from somewhere else has a licence too, and whoever adds it says here which file that is.
-$strange = Select-String -Path (Join-Path $PSScriptRoot '..\package.lock') -Pattern '^\s*url: "(?!https://github\.com/(anomalyco/blood|hmdfrds/glideboard)\.git")'
-if ($strange) { throw "A part from somewhere else, and its licence is not in the package: $($strange[0].Line.Trim())" }
+foreach ($text in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') { Copy-Item -Force (Join-Path $blood $text) (Join-Path $texts 'Blood') }
