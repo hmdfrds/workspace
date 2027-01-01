@@ -87,13 +87,15 @@ An old day, an old task or old notes of the map go back in the same line (`write
 
 ```mermaid
 stateDiagram-v2
-  open --> leaving: the cross. The last wishes are given, no key and no click counts any more
+  open --> checking: the cross
+  checking --> open: Keep editing
+  checking --> leaving: all passwords have names
   leaving --> gone: the last flag is back
   leaving --> gone: "Close anyway"
   gone --> [*]: the workers finish without a window
 ```
 
-- After 1.2 seconds it says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
+- Once the passwords have names, a save still waiting after 1.2 seconds says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
 - **Somebody signs out or switches the computer off.** Windows asks each window first. Workspace says no, with the reason "Saving your pages", and closes as after the cross; Windows then goes on by itself (`pkg/desktop/session.blood`). When it takes about a second or longer, Windows shows the reason with "Sign out anyway" and "Cancel". Before, the window said yes and was ended at once: in a real sign-out 3 of 20 letters were lost on a quick disk and all 20 on a slow one, and now none (workspace-evidence, `docs/design/trials/938-session-end`). To say yes and to hold the next answer until all is saved, as Chromium does (`BrowserProcessImpl::EndSession`), was tried too: the thread of the window stands still meanwhile, and ours is the one that gives the last words away. Whoever ends the session by force still loses what was typed since the last save.
 - It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
 - Words that the disk refused hold nobody up when they stand in the list: the next start saves them. When the disk refused the list too, as a full one does, the window says that they are not saved, stays, and tries again every two seconds.
@@ -156,19 +158,23 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 - What was typed into the form of a secret is there again when the disk refuses it.
 - Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
 
-**A password that is typed between bars** goes into the vault before the page is saved and before the AI gets a word (`app/sealing.blood`). The vault is a file too, and `secret.exe` can hold it for some seconds. So the worker does it:
+**A password between bars** must have a name before a page, a recovery file, a history entry or a message can leave the window ([#1095](https://github.com/hmdfrds/workspace/issues/1095)). The [file worker](../../app/sealing.blood) takes one value at a time. Between two pictures and at the cross the window asks the same question.
 
 ```mermaid
 stateDiagram-v2
-  nothing --> away: a value stands in a text
-  away --> nothing: the vault has it, and its name stands in the text
-  away --> refused: the vault does not take it. That is said, and the value stays in the text
-  refused --> away: the next look at the files
+  ready --> keeping: a password stands in the text
+  keeping --> ready: replace the value with its name
+  keeping --> waiting: the vault refused it
+  waiting --> keeping: two seconds have passed
+  waiting --> ready: the value was removed
 ```
 
-- While it is away the window draws and takes keys. It saves nothing and sends nothing, not even what was clicked before. So no wish and no message can have the password in it.
-- Whoever types on finds the name in the right place: the text is looked through for the value once more (`Value.again`). Ctrl+Z takes back what was typed since, then the name, and never shows the password.
-- A window that closes puts the password away first, then it gives the last words away. "Close anyway" saves them as they are.
+- The window still draws, takes keys and hears the workers. Saves and messages wait. A message that the vault refused goes back to the chat, above the field if a later draft has taken its place. A retry never sends it.
+- A letter typed next to the closing bars can change what Markdown sees. Both a retry and a late answer look for the value already recognised (`Value.again`). If the person replaced it, the answer leaves the new words alone. Ctrl+Z takes back what was typed since and then the name.
+- **Keep editing** takes back the close while the vault is busy or has refused the value. The connection and the terminals stay open. If the vault accepts all the passwords while the window is still closing, the last saves go out. Only then can **Close anyway** appear.
+- Until the vault accepts the value the newest words can be in memory alone. A crash or a forced shutdown can lose them.
+
+[Tests of the editor](../../app/secrets_tests.blood) · [closing and cancelling](../../app/leaving_tests.blood) · [the second draft](../../pkg/chat/kept_tests.blood).
 
 **What was allowed.** Which scripts may run (`app/scripts.blood`) and which projects may push (`app/branches.blood`) are two files that only this person can open. Each is written by the worker, one version after the other.
 

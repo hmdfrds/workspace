@@ -1,21 +1,29 @@
-/// Passwords that are typed between bars (issue #169). Before anything is saved, and before the AI gets a word, the value goes into the vault and its name into the text. The worker for
-/// files does it, for the vault is a file too, and another program can hold it for seconds (#938, pkg/vault/turn.blood).
+/// A password leaves this window only for the vault. A refusal leaves the save pending (#169, #938, #1095).
 ///
-///     nothing ──a value stands in a text──▶ on its way ──the vault has it──▶ its name stands there; the next one is looked for
-///        ▲                                     └──the vault does not take it──▶ said, and it stays in the text, for it may be nowhere else
-///        └──the next look tries again (`State.look`)──────────────────────────────┘
+///     Ready ──first value found──▶ Keeping ──name received──▶ Ready
+///       ▲                            │  ▲
+///       │                     refused│  │after two seconds
+///       └──no value left────────── Waiting
 ///
-/// While one is on its way the window draws, takes keys and hears answers, but it saves nothing and sends nothing: `State.pass` and `State.may_go` do no other work until `sealing` is empty. So no wish for
-/// the disk and no message can have the value in it, whatever is clicked meanwhile. One at a time, for the name of the first can be what the second is called after.
-/// Whoever typed on finds the name in the right place: the areas look for the value again (`markdown.Value.again`).
-/// Tests: secrets_tests.blood, leaving_tests.blood.
+/// The same rule holds between frames and at the cross. The editors still take keys while the window is open. When a name comes,
+/// its owner finds the same value again (`markdown.Value.again`). The next password can take its name from the first.
+/// Tests in secrets_tests.blood and leaving_tests.blood.
 namespace workspace
 
 /// Where a password was typed.
-priv enum Where { Today, Tasks, Wiki, Map, Chat, Message }
+@derive(Copy)
+priv enum Where { Today, Tasks, Wiki, Map, Chat }
 
-/// The value that is on its way.
-pub struct Sealing { at: Where, value: markdown.Value }
+/// A retry keeps the reason in sight until the answer comes. The window sets the time at its first look after a refusal.
+pub enum Sealing {
+    Ready
+    Keeping { at: Where, value: markdown.Value, why: str }
+    Waiting { at: Where, value: markdown.Value, why: str, again: u64 }
+}
+
+fn Sealing.failure(v: Sealing) -> str {
+    match v { .Ready => "", .Keeping { why, .. } => why.clone(), .Waiting { why, .. } => why.clone() }
+}
 
 /// What the vault said: the name, or `why` it has none.
 pub struct Sealed { name: str = "", why: str = "" }
@@ -25,32 +33,45 @@ fn sealed_by(folder: str, wanted: str, value: str) -> Sealed needs { std.sys.Fs,
     try { Sealed { name: vault.keep(folder, wanted, value)? } } catch { vault.NotKept { why } => Sealed { why } }
 }
 
-/// What the loop of the window does between two pictures: the waiting work, and whatever takes long is given away. Of both nothing while a password is on its way. True when something on the
-/// screen may have changed.
+/// Between two pictures. A value pasted during `work` is for the next pass.
 fn State.pass(mut s: State, window: u64, around: Around, give: |move Job| -> ()) -> bool needs { std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard } {
-    if s.seal() is .Some(job) { give(move job) }
-    if s.sealing is .Some(_) { return false }
+    if !s.ready_to_save(std.sys.Clock.now(), give) { return false }
     let some = s.work(window)
-    s.hand_out(around, give)
+    if !some || !s.must_seal() { s.hand_out(around, give) }
     some
 }
 
-/// The next value for the vault. After this nothing may be saved or sent until `sealing` is empty.
-fn State.seal(mut s: State) -> Option<Job> {
-    if s.sealing is .Some(_) || !s.must_seal() { return .None }
-    let (at, value) = s.password() ?? return .None
+fn State.ready_to_save(mut s: State, now: u64, give: |move Job| -> ()) -> bool {
+    if s.seal(now) is .Some(job) { give(move job) }
+    s.sealing is .Ready
+}
+
+fn State.seal(mut s: State, now: u64) -> Option<Job> {
+    if s.sealing is .Keeping { .. } || s.still { return .None }
+    let .Some((at, value)) = s.password() else { s.sealing = .Ready; return .None }
+    if s.sealing is .Waiting { why, again, .. } {
+        if again == 0 { s.sealing = .Waiting { at, value, why: why.clone(), again: now + AGAIN }; return .None }
+        if now < again { return .None }
+    }
     let job: Job = .Seal { folder: s.folder.clone(), wanted: value.wanted(), value: value.value.clone() }
-    s.sealing = .Some(Sealing { at, value })
+    s.sealing = .Keeping { at, value, why: s.sealing.failure() }
     .Some(move job)
 }
 
-/// A value stands in a text, and the vault has not refused it since the last look.
-fn State.must_seal(s: State) -> bool { !s.still && s.unkept == "" && s.password() is .Some(_) }
+fn State.must_seal(s: State) -> bool { !s.still && s.password() is .Some(_) }
 
-/// The vault has it, or not.
+/// A message refused by the vault goes back to its writer. A later retry saves the draft, without sending it.
 fn State.sealed(mut s: State, r: Sealed) {
-    let .Some(Sealing { at, value }) = std.mem.replace(mut s.sealing, .None) else { return }
-    if r.why != "" { s.unkept = r.why.clone(); s.note = "The password stays in the text. ${r.why}"; return }
+    let .Keeping { at, value, .. } = s.sealing.clone() else { return }
+    if r.why != "" || r.name == "" {
+        s.sealing = .Waiting { at, value: value.clone(), why: if r.why == "" { "The vault gave back no name." } else { r.why.clone() }, again: 0 }
+        for w in move std.mem.replace(mut s.wants, []) {
+            if w is .Say { draft, retry, .. } && (markdown.value_in(draft.whole()) is .Some(_) || value.again(draft.words) is .Some(_)) { s.chat.take_back(draft, retry) }
+            else { s.wants.push(move w) }
+        }
+        return
+    }
+    s.sealing = .Ready
     match at {
         .Today => s.today.named(value, r.name)
         .Tasks => s.tasks.named(value, r.name)
@@ -58,7 +79,6 @@ fn State.sealed(mut s: State, r: Sealed) {
         .Map => s.map.named(value, r.name)
         // Enter can have come since, and then the words are on their way.
         .Chat => { s.chat.named(value, r.name); s.name_in_messages(value, r.name) }
-        .Message => s.name_in_messages(value, r.name)
     }
     s.secrets.look()
 }
@@ -74,18 +94,38 @@ priv fn State.name_in_messages(mut s: State, v: markdown.Value, name: str) {
 
 /// Why these words cannot go to the AI now: a password stands in them, or did until somebody typed on. "" when they can.
 fn State.holds_password(s: State, words: str) -> str {
-    let on_its_way = s.sealing is .Some(x) && x.value.again(words) is .Some(_)
-    if !on_its_way && markdown.value_in(words) is .None { return "" }
-    "Not sent, for a password stands in it. ${if s.unkept == "" { "It is put away now, so press again." } else { s.unkept.clone() }}"
+    let pending = match s.sealing {
+        .Ready => false
+        .Keeping { value, .. } => value.again(words) is .Some(_)
+        .Waiting { value, .. } => value.again(words) is .Some(_)
+    }
+    if !pending && markdown.value_in(words) is .None { return "" }
+    let why = s.sealing.failure()
+    "Not sent, for a password stands in it. ${if why == "" { "It is put away now, so press again." } else { why }}"
 }
 
-/// The first password that stands in a text as it is.
+/// A refused value comes first, even if somebody typed a letter right behind it. If they removed it, let go.
 priv fn State.password(s: State) -> Option<(Where, markdown.Value)> {
-    if s.today.value() is .Some(v) { return .Some((.Today, v)) }
-    if s.tasks.value() is .Some(v) { return .Some((.Tasks, v)) }
-    if s.wiki.value() is .Some(v) { return .Some((.Wiki, v)) }
-    if s.map.value() is .Some(v) { return .Some((.Map, v)) }
-    if s.chat.value() is .Some(v) { return .Some((.Chat, v)) }
-    for w in s.wants { if w is .Say { draft, .. } && markdown.value_in(draft.words) is .Some(v) { return .Some((.Message, v)) } }
+    if s.sealing is .Waiting { at, value, .. } && s.value_at(at, .Some(value.clone())) is .Some(now) { return .Some((at, now)) }
+    for at in [Where.Today, Where.Tasks, Where.Wiki, Where.Map, Where.Chat] {
+        if s.value_at(at, .None) is .Some(v) { return .Some((at, v)) }
+    }
     .None
+}
+
+/// The chat field and a message waiting to go out can trade places between asking and hearing back.
+priv fn State.value_at(s: State, at: Where, previous: Option<markdown.Value>) -> Option<markdown.Value> {
+    match at {
+        .Today => s.today.value(previous)
+        .Tasks => s.tasks.value(previous)
+        .Wiki => s.wiki.value(previous)
+        .Map => s.map.value(previous)
+        .Chat => {
+            if s.chat.value(previous) is .Some(v) { return .Some(v) }
+            for w in s.wants {
+                if w is .Say { draft, .. } && markdown.value_in(draft.words, previous) is .Some(v) { return .Some(v) }
+            }
+            .None
+        }
+    }
 }
