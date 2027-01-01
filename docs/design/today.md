@@ -8,7 +8,7 @@ Write on the day. Give a line to the AI with Ctrl+Enter. Keep writing while it w
 
 The newest day comes first. Only the day with the caret takes keys. [The menu](menu.md) can fold to a strip. Open **Waiting for you** to see what needs a decision and expand the quieter rows to check work in progress.
 
-A dot marks a row that needs your attention. The words explain why. Moving over a row shows **Reply** and **×**. The rows stay put under the mouse. Take one away and it says “taken away” until the pointer leaves.
+A dot marks a row that needs your attention. The words explain why. Moving over a row shows **Reply** and **×**, and so does **Tab**, which goes on to them. The rows stay put under the mouse and under the keys. Take one away and it says “taken away” until the pointer and the keys have left; after **×** with the keys they are on **Undo**.
 
 ### A row was clicked, and there are commits
 
