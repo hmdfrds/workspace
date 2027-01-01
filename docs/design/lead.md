@@ -15,11 +15,11 @@ How it was decided: [round 1](https://github.com/hmdfrds/workspace-evidence/blob
 
 ## The sentence (#1168, built)
 
-`show` takes an address and, if Lead has something to say, `say`: one line of at most 120 letters.
+`show_answer` takes an address and `answer`: one line of at most 120 letters. `show` takes an address alone.
 
 ```mermaid
 flowchart LR
-  L["Lead, or ws show ADDRESS SENTENCE"] --> A{"more than 120 letters?"}
+  L["Lead, or ws show answer ADDRESS SENTENCE"] --> A{"more than 120 letters?"}
   A -->|yes| R["Refused, with its length. Nothing is opened"]
   A -->|no| V["the page is looked for, and comes when the hands rest"]
   V --> B["Back | Lead: the sentence | Open"]
@@ -31,28 +31,60 @@ flowchart LR
 - **It is about one page.** Follow a link from there, and the sentence is away. Come back, and it is there again. When the page has come the window remembers where it stands, and compares the screen only with that (`State.stands_at`, `app/pages.blood`). It does not compare it with the address that Lead wrote, for one place has several: a file can be named by a worktree, and a commit by its first letters. A branch and its last commit have the same sha and are two places. Moving about on the Map is no other place, and another file or folder is one.
 - **It may have `||` in it.** On a page that marks a password. This sentence goes to no page, and an answer about code can need it: "canPay() is admin || support."
 - **What is too long is refused, not cut.** Lead can say it again shorter. A cut sentence says something else, and Lead would never know.
-- **It answers a question, or it is not there.** Who asks for a page by its name sees the name already. Lead is told so in the description of the tool, and the long text for Lead stays as it was.
+- **It answers a question, or it is not there.** Who asks for a page by its name sees the name already. So these are two commands, and the one for a named page has no place for a sentence.
 
-These words are the fifth ones. They were [tried with two models](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), the bar written before each round:
+Not proven: the first picture of a long sentence in a window can have a row more than the next one. Blood guesses the width of words that it has not seen, and measures them for the next picture. No test sees that, for without a window nothing is measured.
 
-| What Lead was told | What came of it |
-|---|---|
-| "why you show it, or what to see there" | half of the smaller model's sentences: "The logins page, as you asked." |
-| "Not which page it is, that they see" | the same, and two sentences that were not true |
-| "Leave it out when they only asked for the page by its name" | right with Claude Sonnet, not with Haiku |
-| an example of a useless sentence | Haiku took it for a model |
-| **"Only when they asked a question: its answer …"** | on ten new requests 35 questions opened 14 pages, and 12 of these had a sentence. None was untrue, and 11 said more than the title. None of 14 pages asked for by name had one |
+Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](../../app/commands_tests.blood), [lead_tool_tests.blood](../../app/lead_tool_tests.blood).
 
-In these rounds the models got the rules for Lead without `AGENTS.md`, which opencode gives to every agent too. Asked again with both, on all 22 requests and 8 plain questions: all 11 pages for a question had a sentence, none of 20 asked for by name, the longest had 109 letters, and no plain question (0 of 24) opened a page.
+## Show me (#1178, built)
+
+"Show me what a parcel to Ubi costs" names no page. Lead found the table, answered in the chat and left it closed: the smaller model opened none of 30 pages that were asked for like this (round 4). Now the page opens, and mostly the answer stands above it.
+
+```mermaid
+flowchart LR
+  W["your words"] --> R["each request to the AI"]
+  N["beside your words, for the AI alone:<br>does this ask to see something?"] --> R
+  B["behind what Lead reads for you, until it has called show:<br>did they ask to see something?"] --> R
+  R --> S["show: a page that you named"]
+  R --> A["show_answer: the page on which it stands,<br>and the answer above it"]
+  R --> L["neither: a link is enough"]
+```
+
+- **The rule stands where it is needed, and not in the long text.** `lead_tool.blood` puts it beside each of your messages and behind what Lead has read for you. In the long text it was forgotten: after some reading the wish lies far behind.
+- **Nothing is asked for twice.** When Lead has called `show` or `show_answer` for your message, nothing asks for it again, also when nothing was opened: the window's answer says why, and what Lead does then. A helper's report is no message of yours: nothing stands behind it, nor behind what Lead reads because of it. So the page that you read by then stays.
+- **You never see it, and it is not kept.** It is made for each request from what is in the chat. It stands always at the same places, so a request begins as the one before did, and the provider does not read everything anew.
+- **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
+- **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
+
+[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of the words and notes as they are built (round 11):
+
+| | Claude Haiku | Claude Sonnet |
+|---|---|---|
+| asked about something, and the right page opened | 27 of 30 | 10 of 10 |
+| the same in the middle of a chat | 30 of 30 | 10 of 10 |
+| asked about a task or a change, and something opened | 24 of 24 | 12 of 12 |
+| of these, the task or the change itself | **21** | 12 |
+| a page asked for by its name opened | 6 of 6 | 2 of 2 |
+| a plain question opened a page | 0 of 63 | 0 of 23 |
+| a helper's report opened a page | 0 of 15 | 0 of 5 |
+| an untrue sentence above the page | **1** | 0 |
+
+What falls short:
+
+- **In three of 36 cases about a task or a change the wrong place opened**, all with the smaller model: a page of the wiki about the same thing. One sentence above them was untrue: that there is no change today, and there was one. The issue asks that each place is the right one.
+- With harder requests the smaller model opened 60 of 76 (round 10, with the notes as they were then), and the issue asks for 9 in 10.
+- Not every sentence is an answer. In the last trial of round 10's words 7 of Haiku's 27 only repeat what was asked: "Who may press the button for paying back."
+- The length of the answers in the chat was compared for Haiku alone, with few requests: 54 words in place of 61.5 for "show me" (one of the six became longer, 68 in place of 54), and 39.5 in place of 15 for a page asked for by its name.
 
 What is not proven:
 
-- Haiku opens hardly any page for a question (3 of 21, #1178), so almost all that is known about a sentence above an answer is known from Sonnet.
-- Two of Sonnet's sentences say that the code does not do what the page above which they stand says. Both are right, and useful.
-- All of it is one small made-up shop.
-- The first picture of a long sentence in a window can have a row more than the next one: Blood guesses the width of words that it has not seen, and measures them for the next picture. No test sees that, for without a window nothing is measured.
+- All of it is one small made-up shop and two models of one maker, in the program `claude`. With opencode only the way of the two notes is tested, not what a model does with them.
+- The chats had at most five messages.
+- For the notes the program reads the chat once more with each request (`session.context`). What that costs in a long chat is not measured.
+- "Can cheese be sent back?" Asked as a plain question, twice of three times Haiku answered in the chat that the wiki has nothing about it, and once of these added "usually yes". The page says no. It looked for the word and not for what cheese is.
 
-Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](../../app/commands_tests.blood), [lead_tool_tests.blood](../../app/lead_tool_tests.blood).
+Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
 
 ## What comes next
 
@@ -60,7 +92,7 @@ Each is an issue and a pull request of its own, with a test that fails before.
 
 | | What | |
 |---|---|---|
-| 1 | the sentence in the bar | built, #1168 |
+| 1 | the sentence in the bar, and "show me" opens the page | built, #1168 and #1178 |
 | 2 | a finder for words, in a package of its own, which the proofs of the Wiki use too | built, #1170 |
 | 3, 4, 5 | marks on pages, in the code of Changes and the Map; an outline for a thing or a number; 1, 2, 3 from two marks on | |
 | 6, 7 | a page belongs to the message that it answers; several places after one another | |
