@@ -35,6 +35,10 @@ GitHub runs every test and builds the program for each pull request and for `mai
 
 The logo is drawn in `pkg/logo`. After a change there, `blood run logo.main` makes the icon of the program, `app/workspace.ico`, again.
 
+## Licence
+
+[MIT](LICENSE).
+
 ## On another computer
 
 Windows 10 or 11, nothing to install first. Unpack `Workspace.zip` anywhere and start `workspace.exe`. Windows does not know who
