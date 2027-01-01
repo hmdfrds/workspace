@@ -4,7 +4,7 @@
 ///     start ──`opening`: nobody holds `open.lock`──▶ first ──`tell_window`──▶ first, and says which window it is
 ///       │                                                        └── ends, also by a crash: Windows gives the file free and deletes it
 ///       └── somebody holds it ──▶ `show_other`: its window comes to the front, and this start ends
-///                                   └── no window for two seconds ──▶ goes on as before: rather two windows than none
+///                                   └── no window yet ──▶ try for the lock again (app/entrance.blood, #1197)
 ///
 /// Windows only, for the program runs nowhere else yet (#121). Tests: alone_tests.blood.
 namespace desktop
@@ -22,6 +22,8 @@ pub shareable extern service Front {
     @target(os = "windows")
     priv fn put(window: u64, how: i32) -> i32 = "ShowWindow";
     @target(os = "windows")
+    priv fn request(window: u64, how: i32) -> i32 = "ShowWindowAsync";
+    @target(os = "windows")
     priv fn to_front(window: u64) -> i32 = "SetForegroundWindow";
     @target(os = "windows")
     priv fn next(parent: u64, after: u64, class: u64, @ptr title: [u16]) -> u64 = "FindWindowExW";
@@ -38,13 +40,10 @@ pub shareable extern service Front {
 }
 
 priv const LOCK: str = "open.lock"
-/// INVALID_HANDLE_VALUE
-priv const NONE: u64 = 0xFFFF_FFFF_FFFF_FFFF
-/// How often, 50 ms apart, the number of a window is asked for that is only just opening [choice].
-priv const TRIES: u64 = 40
-
-/// Opening a fallback window is fine for reading. Only a window that holds
-/// open.lock can use the project's permission (#134).
+/// Sharing violation (alone_win.c).
+priv const BUSY: u64 = 0xFFFF_FFFF_FFFF_FFFF
+/// Only the owner may open the editor or its door, restore work or use
+/// a project's permission (#97, #1197, #134). A picture never asks.
 @derive(Copy, Eq)
 pub enum Opening { Owner, Other, Unavailable }
 
@@ -63,11 +62,8 @@ priv fn hold(folder: str) -> Option<u64> needs { Errors, std.sys.Fs } {
     if !on_windows() { return .Some(0) }
     try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => {} }
     let path = "${folder}/${LOCK}"
-    // DELETE is what is asked for, and what others are not granted: so a second one fails, and still all can read and write the number in it.
-    // FILE_SHARE_READ | FILE_SHARE_WRITE; OPEN_ALWAYS; FILE_FLAG_DELETE_ON_CLOSE.
-    let file = Errors.file(std.sys.utf8_to_utf16_nul(path.replace("/", "\\")), 0x1_0000, 0x1 | 0x2, 0, 4, 0x400_0000, 0)
-    if file != NONE { return .Some(file) }
-    if std.sys.Fs.exists(path) ?? false { .None } else { .Some(0) }
+    let file = Errors.lock_folder(std.sys.utf8_to_utf16_nul(path.replace("/", "\\")))
+    if file == BUSY { .None } else { .Some(file) }
 }
 
 /// For whoever starts the program once more: its window, from `window_named`. And in the second line for ws.exe the name of its door (pkg/ws).
@@ -95,18 +91,29 @@ pub fn window_named(title: str) -> u64 needs { Clipboard, Front } {
     0
 }
 
-/// Brings the window of the other one to the front. False when it has none.
-pub fn show_other(folder: str) -> bool needs { Front, std.sys.Fs, std.sys.Clock } {
-    for _ in 0..TRIES {
-        if other_window(folder) is .Some(window) {
-            // SW_RESTORE, only when it is folded away: else a large window would lose its size.
-            if Front.is_small(window) != 0 { let _ = Front.put(window, 9) }
-            let _ = Front.to_front(window)
-            return true
-        }
-        std.sys.Clock.sleep(std.time.millis(50))
-    }
-    false
+/// A visible window can be there and Windows can still keep somebody
+/// else's window in front. Only a click should ask it again.
+@derive(Copy, Eq)
+pub enum Raised { Shown, Missing, Refused }
+
+/// Try once. A window with no picture yet and one that is already gone
+/// have the same answer. Try the lock again in either case.
+pub fn show_other(folder: str) -> Raised needs { Front, std.sys.Fs } {
+    let window = other_window(folder) ?? return .Missing
+    if !shown(window) { return .Missing }
+    // SW_RESTORE only when folded away. Never wait for the owner to paint.
+    if Front.is_small(window) != 0 { let _ = Front.request(window, 9) }
+    let came = Front.to_front(window) != 0
+    raised(came, shown(window))
+}
+
+priv fn raised(came: bool, there: bool) -> Raised {
+    if !there { .Missing } else if came { .Shown } else { .Refused }
+}
+
+/// GWL_STYLE, WS_VISIBLE. A window can be on a different desktop.
+priv fn shown(window: u64) -> bool needs { Front } {
+    Front.is_there(window) != 0 && Front.about(window, -16) & 0x1000_0000 != 0
 }
 
 priv fn other_window(folder: str) -> Option<u64> needs { Front, std.sys.Fs } {
