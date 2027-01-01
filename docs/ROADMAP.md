@@ -55,4 +55,4 @@ Built means that it can be installed and used. For every change the tests talk t
 - Versions follow [semantic versioning](https://semver.org): `0.2.0` brings something new, `0.2.1` only fixes. Before `1.0.0` things may still change shape, but your data always survives an update.
 - A version can be used as soon as it is out, while the next one is being built. Things noticed while using it become issues.
 - Before a release it is tested, packed, started and closed once as a real program, and tried with a real AI; its notes say what was tried and what was not.
-- One question is asked of each part now and then (#31): is it really used? What is not gets used, fixed or removed. It was last asked for v0.1.0.
+- Before a release one question is asked of each new part (#31): is it really used? What is not gets used, fixed or removed. The notes of the releases after v0.1.0 do not show it, so it is asked of every part before the next one.
