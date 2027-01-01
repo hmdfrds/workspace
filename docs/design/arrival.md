@@ -47,7 +47,7 @@ Code: [known.blood](../../pkg/repo/known.blood) (names), [arrival.blood](../../p
 ## Compare
 
 - Both histories are read whole. In DSpace 733 of 738 copies lie in the history that both versions have, because its releases are merged back. `git log new ^old` cannot see them, and names 1,373 commits; 432 are really not there.
-- The rows come at once. Then 50 at a time are looked at, the newest first, by one worker, only while somebody looks at the page. A row that is still open is never counted as missing.
+- The rows come at once. Then 50 at a time are looked at, the newest first, by one worker, only while somebody looks at the page, or at the Map, which counts the same rows. A row that is still open is never counted as missing, and until the last one the Map says "Reading what changed …".
 - The list shows what the older version lacks. What it has already is one click away, each row with its commit there.
 - "Ask" gives the AI both halves with the same words.
 
