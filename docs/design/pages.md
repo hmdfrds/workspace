@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057). A page is code without a face, and everybody asks it through `ws pages`. Acts that change something, data that stays, the face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057) **and acts** (#1076). A page is code without a face, and everybody calls it through `ws pages`. Data that stays, the face in a window and the trial of each button come next, in this order (#970).
 
 ## A page
 
@@ -25,23 +25,36 @@ export default {
       },
     },
   },
+  acts: {
+    delete: {
+      about: 'Deletes a branch that is in the main line',
+      takes: { project: 'text', name: 'text' },
+      async run({ project, name }, ws) {
+        const r = await ws.run(['git', 'branch', '-d', name], { in: project })
+        if (r.code !== 0) throw new Error(r.errors)
+        return `Deleted ${name}`
+      },
+    },
+  },
 }
 ```
 
 - **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page.
+- **An ask only looks, and an act changes something.** Both are written the same way. The page says which is which, and whoever wrote it answers for that too.
 - **Nobody is asked for permission** (Firda, 31 December 2026). A page may do whatever you may do. Whoever wrote it tries it and answers for it.
 - **How one is written stands in the answer to `ws pages`**, where somebody looks who wants one. So no AI reads it in every conversation.
 
 | You say | It does |
 |---|---|
 | `ws pages` | every page, how to ask it, and how to write one |
-| `ws pages about branches` | the same for one |
+| `ws pages about branches` | the same for one, and who did what with it last |
 | `ws pages ask branches merged project=shop` | the answer |
+| `ws pages do branches 4 delete project=shop name=old` | does it, when the page is still version 4 |
 | `ws pages use branches "list what can go"` | puts it to use as its files are now |
 | `ws pages run 482113` | the answer of a run that took longer |
 | `ws pages stop 482113` | ends it |
 
-Lead has the same six in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
+Lead has the same seven in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
 
 ## What runs is what was put to use
 
@@ -95,9 +108,9 @@ disk refuses, and holds after each step that every caller hears one answer, from
 | After a fault that nobody caught a process is not used again | Something of an earlier question still went on there, and nobody knows what else does. [Node says the same](https://nodejs.org/api/process.html#warning-using-uncaughtexception-correctly) |
 | Two at most wait at the door for pages | The door has four places. With all of them taken nobody could say `stop`: [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/full-door/README.md). With a third one the oldest hears its number at once |
 | After 20 seconds a caller hears the number | Whoever asks through the door gives up after 30 |
-| What nobody waited for in 5 minutes is ended | An AI that went on does not come back |
+| What nobody waited for in 5 minutes is ended | An AI that went on does not come back. An act that has begun goes on |
 | An answer is kept for 10 minutes | It can be fetched again, and more than once |
-| Nothing is written in the loop that runs the calls | A flush can take four seconds ([saving.md](saving.md)), and every other question would wait for it |
+| Nothing is flushed in the loop that runs the calls | A flush can take four seconds ([saving.md](saving.md)), and every other question would wait for it |
 | A long question goes in pieces of 16 KB, the next one when the last was read | Blood has no time limit for writing to a process, and a full pipe would hold up everybody |
 
 What a page prints with `console.log` is no answer. It is told beside the fault when a question fails, for whoever looks for the mistake. A fault names the line of the agent's own file: `no luck (actions.ts:6)`.
@@ -108,11 +121,49 @@ opencode 2.6.4 (Bun 1.4.4) cannot say whose it was, and then the question that r
 
 Git is started so that it takes no lock only to look, and asks for no password in a window that nobody expects.
 
+## An act
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waits: ws pages do branches 4 delete
+    Waits --> Begins: a process is free
+    Begins --> Works: the list has the first line
+    Begins --> NothingDone: the disk refuses the line
+    Works --> Done: it says so
+    Works --> Failed: it throws
+    Works --> Unknown: stopped, died, closed, no power
+```
+
+**First the list, then the deed.** Before an act begins, a line in `Pages/NAME/acts.jsonl` says who wants what, and when it has ended a second one says how. So nothing was ever done that does not stand there. A line without its second one means: nobody
+knows how far it came. That is what the caller hears too, with a status of its own (`Unknown`, `ws.exe` ends with 3), and **nothing is done a second time by itself**. Only whoever looks at the thing itself can say what is there.
+[Stripe](https://docs.stripe.com/error-low-level) treats a payment whose end is unknown the same way.
+
+```
+What was done with it last:
+2027-01-01 10:14  branches 4 delete project=shop name=pay, by Lead: it runs, as run 482115.
+2027-01-01 10:12  branches 4 delete project=shop name=old, by claude-code: done. Deleted old
+```
+
+| Rule | Why |
+|---|---|
+| An act names the version in which it was read | Somebody can put another one to use meanwhile, in which `delete` does something else. Then nothing is done, and the answer says what it does now |
+| Nobody breaks off an act that has begun, except with `ws pages stop` | Half a deed is worse than one that takes long. It stands in the list with its number as long as it runs |
+| One that still waits for its turn when nobody waits for it any more does not begin | After five minutes nobody expects it |
+| Acts have processes of their own: four for a page, eight for all | One may take an hour. At least four places stay for questions |
+| One that throws is told as "could not do all of it" | It may have done a part before |
+| The list does not wait for the disk to flush | A flush takes up to seconds on a busy disk ([saving.md](saving.md)), a line without one [0.3 ms](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/began/README.md). It survives that the program is killed. A loss of the power can take the last seconds of the list along |
+| When only the second line cannot be written, the caller hears the answer and that | The deed is done |
+| Values and answers are short in the list, and a hidden value (`\|\|…\|\|`) is not in it | It is for finding out what happened, and everybody can read the file |
+| At 1 MB the list moves to `acts.old.jsonl` | That is more than a thousand acts |
+
+**Who it was** says the caller: `ws.exe` tells `Lead` for Lead's tool, the name in `AI_AGENT` for an AI in a terminal (Claude Code and opencode set it), and else "a terminal". It is for the reader and gives no right to anything, for everybody may do
+everything here.
+
 ## Where it is in the code
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about the questions. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `hand.blood` is the script's side |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back |
 
@@ -122,4 +173,4 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 - Pages run with the opencode of Windows. In a Linux they need a line of their own into it (#970, #1044).
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
-- The history of the workspace does not show the versions yet. That comes with the acts, for then it also says who did what.
+- The history of the workspace does not show the versions of a page, nor what acts did. It comes when a page can change things of Workspace itself (#970).
