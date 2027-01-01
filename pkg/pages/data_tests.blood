@@ -53,9 +53,10 @@ test "whoever hangs with the turn costs the others one second, and is taken all 
     std.test.assert_eq_str("nor now", says(mut b, 2, "\"save\":\"{}\",\"seen\":\"s\"", from + TURN_MS + 3), "")
     std.test.assert_eq_str("the first goes on", disk(mut b, 1, from + TURN_MS + 4), "give 1 {\"call\":1,\"saved\":true} / give 1 {\"call\":2,\"turn\":true}")
     std.test.assert_eq_str("then the second", says(mut b, 1, "\"free\":true", from + TURN_MS + 5, 2), "give 2 {\"call\":1,\"turn\":true}")
-    // One that is late and fails is done with it.
-    let _ = b.turn(from + 2 * TURN_MS + 5)
-    std.test.assert_eq_str("free", says(mut b, 2, "\"free\":true", from + 2 * TURN_MS + 6), "")
+    // Somebody was faster, so it has twice the time now. One that is late and fails is done with it.
+    std.test.assert_eq_str("twice the time", one(told(b.turn(from + 3 * TURN_MS + 4))), "")
+    std.test.assert_eq_str("and not more", one(told(b.turn(from + 3 * TURN_MS + 5))), "give 3 {\"call\":1,\"turn\":true}")
+    std.test.assert_eq_str("free", says(mut b, 2, "\"free\":true", from + 3 * TURN_MS + 6), "")
     assert b.turns.len() == 1 && b.turns[0].id == 3 && b.turns[0].at is .Has { .. }
 }
 
@@ -106,6 +107,63 @@ test "changed by hand meanwhile it is done again with the newest, and not for ev
     std.test.assert_eq_str("enough", disk(mut b, 1, 23, "", true), "give 1 {\"call\":1,\"no\":\"What the page remembers was not saved: something else writes its data.json all the time.\"}")
 }
 
+test "when an act has changed it meanwhile, that counts as no program that writes without a pause (#1089)" {
+    let b = working(2)
+    let _ = says(mut b, 1, "\"turn\":true", 10)
+    for _ in 0..AGAIN {
+        let _ = says(mut b, 1, "\"save\":\"{}\",\"seen\":\"\"", 20)
+        let _ = disk(mut b, 1, 21, "", true)
+    }
+    let _ = says(mut b, 2, "\"turn\":true", 22)
+    let late = 21 + b.turns[0].lasts()
+    // Meanwhile whoever waits at the door has got a number, so there is more than this.
+    let next = told(b.turn(late))
+    std.test.assert_msg(next.contains("give 2 {\"call\":1,\"turn\":true}"), one(next))
+    let _ = says(mut b, 2, "\"save\":\"{}\",\"seen\":\"\"", late + 1)
+    std.test.assert_eq_str("the other one is done", disk(mut b, 2, late + 2), "give 2 {\"call\":1,\"saved\":true}")
+    let _ = says(mut b, 1, "\"save\":\"{}\",\"seen\":\"\"", late + 3)
+    std.test.assert_eq_str("once more", disk(mut b, 1, late + 4, "", true), "give 1 {\"call\":1,\"turn\":true}")
+}
+
+test "a slow one comes to its end while another one changes it without a pause (#1089)" {
+    let b = working(2)
+    // The first takes 3.5 s. The second takes 0.3 s and begins the next one as soon as one is saved.
+    let takes = [3 * TURN_MS + 500, 300i64]
+    let (version, now, done, call, work) = (0u64, 10i64, false, 1u64, 0u64)
+    let at: Vec<Option<(i64, u64)>> = [.None, .None]
+    let orders = Vec.new<Order>()
+    for id in 1u64..3 { for o in move b.on(line(id, "{\"run\":${99_999 + id},\"call\":1,\"turn\":true}"), now) { orders.push(move o) } }
+    while !done && now < 100 * TURN_MS {
+        let next: Vec<Order> = []
+        for o in move std.mem.replace(mut orders, []) {
+            match o {
+                .Work(.Give { id, line: l }) => {
+                    if l.contains("\"turn\"") { if id == 1 { work += 1 }; at[id - 1] = .Some((now + takes[id - 1], version)) }
+                    else if l.contains("\"saved\"") && id == 1 { done = true }
+                    else if l.contains("\"saved\"") { call += 1; for x in move b.on(line(2, "{\"run\":100001,\"call\":${call},\"turn\":true}"), now) { next.push(move x) } }
+                }
+                .Save { run, call: c, seen, .. } => {
+                    let moved = seen != "${version}"
+                    if !moved { version += 1 }
+                    for x in move b.on(.Kept(.Data { run, call: c, moved }), now) { next.push(move x) }
+                }
+                _ => {}
+            }
+        }
+        now += 10
+        for id in 1u64..3 {
+            if at[id - 1] is .Some((when, seen)) && when <= now {
+                at[id - 1] = .None
+                for x in move b.on(line(id, "{\"run\":${99_999 + id},\"call\":${if id == 1 { 1 } else { call }},\"save\":\"{}\",\"seen\":\"${seen}\"}"), now) { next.push(move x) }
+            }
+        }
+        for x in move b.turn(now) { next.push(move x) }
+        orders = move next
+    }
+    // A turn of 1 s, of 2 s and of 4 s: the third is long enough.
+    std.test.assert_msg(done && work == 3 && call > 3, "${if done { "done" } else { "never done" }}, ${work} times calculated, ${call} changes of the other one, after ${now} ms")
+}
+
 test "what the disk refuses is said to the act, and the next one has its turn (#1089)" {
     let b = working(2)
     for id in 1u64..3 { let _ = says(mut b, id, "\"turn\":true", 10) }
@@ -135,6 +193,8 @@ test "an act that is stopped or dies while the disk writes is over when that is 
         // The door has two places (PLACES), so the first of three goes away with its number.
         let asks = one(told(b.on(want(8, .Run { run: 100_000 }), 13)))
         std.test.assert_msg(asks.starts_with("tell 0 Running") && asks.contains("has ended, and the disk is still at it"), asks)
+        // Who stops it once more hears the same, and not that it is over.
+        std.test.assert_eq_str("not over", one(told(b.on(want(7, .Stop { run: 100_000 }), 13))), "tell 7 Refused Run 100000 has ended, and what the page remembers is just being saved. See ws pages run 100000.")
         let then = told(b.on(.Kept(.Data { run: 100_000, call: 1 }), 14))
         std.test.assert_msg(then.len() == 2 && then[0].starts_with("tell 8 Unknown") && then[1] == "give 2 {\"call\":1,\"turn\":true}", one(then))
     }
@@ -152,6 +212,9 @@ test "one act can change it twice at once, and nonsense about a change does noth
     assert says(mut b, 1, "\"turn\":true", 11, 2) == "" && b.turns.len() == 2
     // The same one again, a save without a turn, one that is not there, and nothing at all.
     assert says(mut b, 1, "\"turn\":true", 12) == "" && says(mut b, 1, "\"save\":\"{}\"", 12, 2) == "" && says(mut b, 1, "\"save\":\"{}\"", 12, 7) == "" && says(mut b, 1, "\"spent\":false", 12) == ""
+    // What is on its way to the disk is not called back, and not sent twice.
+    assert says(mut b, 1, "\"save\":\"{}\",\"seen\":\"s\"", 12) == "save notes 100000 1 s {}"
+    assert says(mut b, 1, "\"save\":\"{}\"", 12) == "" && says(mut b, 1, "\"free\":true", 12) == "" && b.turns[0].at is .Saves
     assert b.turns.len() == 2 && disk(mut b, 1, 12, "", false) == "give 1 {\"call\":1,\"saved\":true} / give 1 {\"call\":2,\"turn\":true}"
 }
 

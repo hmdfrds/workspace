@@ -193,15 +193,17 @@ sequenceDiagram
 |---|---|
 | One after the other, in the order in which they came | The saves of a page wait for the disk one after the other anyway. To calculate at once would win nothing |
 | Whoever has the turn for a second while another act waits gives it up. What it sends later is taken all the same when nobody has changed the data meanwhile | An act that hangs costs the others one second, once. One that is only slow is not sent away for it: two slow ones would send each other away for ever |
+| Whoever was beaten by a faster one gets twice the time at the next turn | So a slow change comes to its end also while others change the data without a pause, and holds them up for about twice as long as it needs |
 | When somebody has changed the file meanwhile, nothing is written over and the function runs again. When that was no act, five times at most | So it has to do nothing but change the data. [Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions) says the same of its own: it "might run more than once" |
 | `ws.change` is back when the disk has it | Then "done" is true after a loss of the power too, as [PostgreSQL](https://www.postgresql.org/docs/current/runtime-config-wal.html) does it unless somebody tells it not to. The worker of the files does it, so no question waits for it |
 | Only acts change it | A question that changes something would stand in no list |
 | The function cannot be `async`, and has to change the object that it gets | What it does after its first `await` would be lost, and so would a new object that it only gives back. Both are told as a fault |
-| A `Set`, a `Map` or `NaN` in it is a fault | JSON makes `{}` and `null` of them without a word |
-| An act ends when none of its changes is open, also when it does not await them | Else the answer would say "done", and the change would be gone with the process |
+| A `Set`, a `Map`, a `Buffer`, `NaN`, a promise that nobody awaited, or an object of a class of your own is a fault | JSON makes `{}` or `null` of them, or another thing, without a word. A `Date` becomes its text |
+| An act ends when none of its changes is open, also when it does not await them, or has failed | Else the answer would say "done", and the change would be gone with the process |
 | One that is stopped or dies while it saves is over when the disk has said something | Whoever hears that it is over looks what is there. Before that they would see the old, do it again, and have it twice |
 | When nobody can see whether the disk has it, the act says that | "Not saved" would make somebody do it twice |
-| Data that is no JSON object in UTF-8 is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word |
+| Data that is no JSON object in UTF-8 is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word. Where the disk knows no second names for a file (exFAT is one), there is no such file |
+| Between the last look at the file and the new name lie some ms. Who replaces the file by hand just then is written over | No system replaces a file only if it is still the same. Whoever writes *into* the file then finds it in `data.before.json` |
 | 4 MB at most | It is written whole each time. What is more has a better place, below |
 
 The script reads the file itself, so the data goes through the pipe once. The file is replaced whole: 4,319 looks in the 8 seconds in which it was replaced 1,534 times, and none failed or found a half
@@ -212,7 +214,7 @@ The script reads the file itself, so the data goes through the pipe once. The fi
 | What | Where | Why there |
 |---|---|---|
 | Choices, a list, up to some thousand things | `data.json`, with `ws.change` | A person and every AI can read it, and two at once lose nothing |
-| Many rows, or rows to search in | `data.db`, a SQLite file. The engine brings `bun:sqlite`, so nothing is installed | With 100,000 rows one is found in 0.5 ms, in a JSON file in 23 ms. A new one takes 8 ms, and 55 ms there |
+| Many rows, or rows to search in | `data.db`, a SQLite file. The engine brings `node:sqlite`, so nothing is installed, and it is a part of Node and not of one engine | With 100,000 rows one is found in 0.4 ms, in a JSON file in 23 ms. A new one takes 7 ms, and 55 ms there |
 | A CSV, pictures, reports | any file in `ws.here` | They are what other programs want |
 
 SQLite needs nothing from us: eight processes that wrote at once lost none of 800 changes, and of 20 that were killed while they wrote each file was whole. SQLite says itself that
