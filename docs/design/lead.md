@@ -113,6 +113,19 @@ flowchart LR
 - **A wash and a line.** The wash alone is hardly seen in some of the themes.
 - **It goes with the visit**: Back, Open, Esc or the first letter. Clicks, keys and the selection do the same as without it.
 
+**Does Lead use it, and rightly?** [Two rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1238-lead-marks), the bar written down before each. The numbers of the second one, Claude Haiku and Claude Sonnet together:
+
+| | both notes of "Show me" name `show_words` | only the help of the tool does |
+|---|---|---|
+| asked about a page or a task, and something opened | 84 of 88 | 83 of 88 |
+| of these with a mark | **80** | 15 |
+| marked, and not the words that say it | 1, and 1 half | 0 |
+| a plain question opened something | 0 of 24 | 0 of 24 |
+
+In the first round each first try of the smaller model was refused, 62 of 62. It had left out the words beside, for it needed none, and the program asked for them. Then it made some up. And `before` was a word of `edit` too, so Lead read the description of that one. Now they can be left out, they have names of their own, and a test says that a name means the same in every command.
+
+Not proven: a long page, and words that stand on it several times. The made-up pages of this trial are short. All of it ran in the program `claude`, and not in opencode.
+
 One mark for each page in this step. Several, with their numbers, and the outline for a cell or a picture are step 5: the draft showed that a number above the first letter cannot be read on an outline.
 
 Tests: [named_tests.blood](../../pkg/passage/named_tests.blood), [pointed_tests.blood](../../pkg/markdown/pointed_tests.blood), [marks_tests.blood](../../pkg/editor/marks_tests.blood), [marked_tests.blood](../../app/marked_tests.blood).
