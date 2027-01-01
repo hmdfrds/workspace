@@ -18,13 +18,36 @@ priv fn put_all(folder: str, all: Vec<(str, str)>) needs { std.sys.Fs } fails { 
     }
 }
 
+test "a window without the lock leaves pages and linked boxes for their owner at startup (#1101)" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        let w = files.Stuck {}
+        let text = "Still in the first window"
+        w.hold("/w", files.Unsaved { path: "Tasks/a.md", known: "", text: text.clone() }, "busy")
+        let day = std.time.civil_from_days(20_000)
+        let before = std.sys.Fs.list("/w")?
+        assert before.len() == 1 && before[0].name.ends_with("-Tasks.json")
+        let name = "/w/${before[0].name}"
+        let bytes = std.sys.Fs.read(name)?
+        for opening in [desktop.Opening.Other, desktop.Opening.Unavailable] {
+            let other = State.of("/w", day)
+            other.recover_waiting(opening)
+            assert other.note.contains("still waiting") && !other.tasks.owner && other.acts.len() == 0
+            assert std.sys.Fs.list("/w")?.len() == 1 && std.sys.Fs.read(name)? == bytes
+        }
+        let first = State.of("/w", day)
+        first.recover_waiting(.Owner)
+        assert first.tasks.owner && first.note.contains("Tasks/a.md") && files.held("/w/Tasks/a.md")? == .Some(text)
+        assert files.waiting_note("/w") == ""
+    }
+}
+
 /// Opens the window as `main` does, with what an earlier one left behind, and with the keeper of its files.
 priv fn opened_again(folder: str) -> (desk.Desk<State, Msg>, Keepers) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
     let s = State.of(folder.clone(), today.day_at(std.sys.Clock.wall()) ?? std.time.civil_from_days(20_000))
     s.settings.refresh()
     s.settings.families.arial = true
-    s.note = files.save_waiting(folder, mut s.acts)
-    s.tasks.recover_boxes()
+    s.recover_waiting(.Owner)
     s.today.begin()
     s.look()
     let d = desk.of(move s)
@@ -223,4 +246,51 @@ test "whenever the power goes, every note still finds its secret, and a tag that
         steps += at - 2
         std.test.assert_msg(steps >= 9, "only ${steps} steps")
     } }
+}
+
+/// Publish a different day at the old name as the first page is read.
+priv layer AnotherDay(list: str, later: str): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if path.ends_with("/Today/2024-10-01.md") && std.sys.Fs.exists(later)? { std.sys.Fs.rename(later, list)? }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+test "linux: a later day stays in the recovery file through both share layers (#1101)" {
+    provide { std.sys.Host, shares.Threads } {
+        let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
+        if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
+        let dir = std.test.TempDir.new_in("//wsl.localhost/${linux}/tmp", "recover")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().replace("\\", "/")
+        let quiet = shares.Silence.new()
+        defer shares.Silence.release(move quiet)
+        provide { shares.Named } { provide { shares.Patient(quiet) } {
+            let first = "Today/2024-10-01.md"
+            let other = "Today/2024-10-02.md"
+            let (a, b) = (files.Stuck {}, files.Stuck {})
+            std.sys.Fs.make_dir_all("${root}/Today")?
+            std.sys.Fs.write("${root}/${first}", std.bytes.of_str("before"))?
+            a.hold(root, files.Unsaved { path: first.clone(), known: "before", text: "saved first" }, "busy")
+            let names = [e.name.clone() for e in std.sys.Fs.list(root)? if e.name.ends_with("-Today.json")]
+            assert !a.nowhere() && names.len() == 1
+            let list = "${root}/${names[0]}"
+            b.hold(root, files.Unsaved { path: other.clone(), known: "", text: "saved later" }, "busy")
+            let arrived = [e.name.clone() for e in std.sys.Fs.list(root)? if e.name.ends_with("-Today.json") && e.name != names[0]]
+            assert !b.nowhere() && arrived.len() == 1
+            let later = "${root}/later"
+            std.sys.Fs.rename("${root}/${arrived[0]}", later)?
+            let bytes = std.sys.Fs.read(later)?
+            let s = State.of(root.clone(), std.time.civil_from_days(20_000))
+            provide { AnotherDay(list, later) } { s.recover_waiting(.Owner) }
+            assert files.held("${root}/${first}")? == .Some("saved first") && s.acts.len() == 1
+            assert !std.sys.Fs.exists(later)? && std.sys.Fs.read(list)? == bytes
+            assert files.waiting_in(root, "Today") == .Some([other.clone()])
+            s.recover_waiting(.Owner)
+            assert files.held("${root}/${other}")? == .Some("saved later") && s.acts.len() == 2
+            s.recover_waiting(.Owner)
+            assert s.note == "" && s.acts.len() == 2 && files.waiting_in(root, "Today") == .Some([])
+        } }
+    }
 }

@@ -63,7 +63,7 @@ back, also of what the AI took away.
 | `round.json` | the start of the last comparison, with the store, chat, first and latest message IDs, time and Git marks |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
 | `written.json` | what the program wrote into the pages in the last minute, by check sums, so that your words stay yours when the power goes; most of the time it is not there |
-| `unsaved-Wiki.json`, `-Today`, `-Tasks` | words that could not be saved because another program held the file; the next start saves them and takes this file away. A full disk can refuse this one too: then Workspace says so when you close it, and stays until the words of the wiki are saved or you click "Close anyway" |
+| `unsaved-…-Wiki.json`, `-Today`, `-Tasks`, `-Map` | Each file keeps one writer’s words for one page. Keep these files with the folder. The next start saves what it can. If even the copy does not fit, Workspace tells you when you close it. |
 | `Tasks/20261224-163012.md` | a task with a page of its own, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
 | `Pictures/…` | the pictures on all pages: `![](../Pictures/name.png)` in a line of its own |
