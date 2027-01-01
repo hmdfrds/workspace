@@ -20,7 +20,15 @@ A click on a change asks 3 to 7 questions, one after the other, and each waits f
 | a small change | 0.48 s | **0.07 s** | 0.16 s |
 | a change with Java | 0.85 s | **0.25 s** | 0.40 s |
 
-Middle values, without the window. On Windows nothing changed.
+Middle values, without the window. On Windows nothing changed. In the built program, with two such projects, until everything stood (twice each, in turn):
+
+| | Before | Now |
+|---|---|---|
+| an opened change | 5.7 and 5.6 s | **4.0 and 4.1 s** |
+| Changes | 4.0 and 3.9 s | **3.4 and 3.3 s** |
+| the Map | 2.3 and 2.7 s | **1.8 and 1.7 s** |
+
+What is left there is the work of git and of the program, no start.
 
 ## How it works
 
@@ -61,7 +69,7 @@ Up to four lines of one Linux rest, as many as the projects that are asked side 
 | The Linux is frozen | the question ends when its time is over, and the page says that git gave no answer, as before |
 | The line ends in the middle of an answer | it is not asked again; what is missing is said, as before |
 | The window closes | whoever still reads is cancelled, and every line is cut |
-| The program is killed | Windows ends `wsl.exe` with it (job object), the Linux ends the rest |
+| The program is killed | Windows ends `wsl.exe` with it (job object), the Linux ends the rest. Tried with the built program, killed 1.5, 2.5 and 3.5 s after its start while up to three gits ran: a second later nothing of it was left |
 
 ## The rules of the text between both
 
