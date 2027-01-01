@@ -134,6 +134,19 @@ No word in the bar breaks. What has no room goes, one after the other, into a me
 
 The menu has exactly what the bar left out, and above its rows what only tells something. This is how the command bar of Windows does it: "add commands in order of their importance so that the most important commands are always visible" ([Command bar](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/command-bar), 14 October 2026). The bar above the Map keeps all its parts and shortens them (#1041), for it has fewer. In a small room every menu of Changes and of the Map takes the width that is there.
 
+In the picture below it **the title of a change gives way last** ([#1058](https://github.com/hmdfrds/workspace/issues/1058)). A box needs 260 points [choice]. Where it has less:
+
+1. The upright lines come closer, but never so close that two dots touch: 16 points. Their names then stand side by side above, in their colours, and a click still chooses the version to compare. What has no room there is in the menu "Compare", and the mouse on a dot names its line. VS Code draws its lines 11 points apart without names, and the title has the rest (`SWIMLANE_WIDTH`, `src/vs/workbench/contrib/scm/browser/scmHistory.ts:22`, 1.151.1).
+2. Then the days lose the weekday, and the robots their number: "1 Jan".
+
+Where there is room for one half only, "Landed" and "Not landed yet" have a row of their own, at the same place in both halves. In a box of one row a title has all it needs up to 180 points [choice], and a longer one at least half of the box. Behind it stands what still fits, in this order: what must be read, the lines of a port, the project, who it was. The sign that something must be read always stands there.
+
+The bar of an opened change loses first the word behind the arrow, then the copy and the two arrows, which have keys, then "Write" and "Map". "Ask" and "Read latest" stay.
+
+This holds down to 355 points, which the middle has in a window of 900 with the menu and the chat beside it. Drawn by the program on 1 January 2027, with four lines, from far, with one line, an opened change, and the search:
+
+![Changes in a room of 355 points](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/changes-small-window-after.png?raw=true)
+
 ### The other states
 
 | State | Words |
