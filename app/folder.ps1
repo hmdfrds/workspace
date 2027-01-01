@@ -1,5 +1,6 @@
 # "Show in folder" chooses the file, also the first time after signing in (#1043; pkg/desktop/choose_win.c). Windows opens the folder then and says "done", and nothing is chosen in
-# it. A machine of GitHub has never shown a folder before, so each run is a first time. Afterwards the window is closed while somebody still looks after it, and has to stay closed.
+# it. A machine of GitHub has never shown a folder before, so each run is a first time. Afterwards the window is closed while somebody still looks after it, at ten moments, and has to
+# stay closed (#1071).
 # Red when the file is not chosen, when there are two windows, or when a closed one comes back. It opens real windows, so GitHub runs it, before anything else opens a folder.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 15)
 $ErrorActionPreference = 'Stop'
@@ -48,17 +49,22 @@ try {
         if (@(Get-Folder).Count -ne 1 -or $chosen[0] -notlike 'orders*') { throw "${time}: $(@(Get-Folder).Count) windows, and chosen is '$chosen'" }
         '{0}: {1} is chosen after {2:n1} s' -f $time, $chosen[0], $clock.Elapsed.TotalSeconds
     }
-    # Closed as soon as it is there: nobody opens it again.
+    # Closed as soon as it is there, and each time a little later: nobody opens it again. Somebody looks after it every 250 ms.
     Get-Folder | ForEach-Object { $_.Quit() }
     Start-Sleep 1
-    Send-Click 459 218
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    while (-not (Get-Folder)) { if ($clock.Elapsed.TotalSeconds -gt $Most) { throw 'The folder did not come a third time' }; Start-Sleep -Milliseconds 20 }
-    Get-Folder | ForEach-Object { $_.Quit() }
-    # As long as somebody looks after it.
-    Start-Sleep 11
+    foreach ($later in 0..9 | ForEach-Object { 30 * $_ }) {
+        Send-Click 459 218
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Get-Folder)) { if ($clock.Elapsed.TotalSeconds -gt $Most) { throw "The folder did not come, before it was closed $later ms later" }; Start-Sleep -Milliseconds 20 }
+        Start-Sleep -Milliseconds $later
+        Get-Folder | ForEach-Object { $_.Quit() }
+        Start-Sleep -Milliseconds 1500
+        if (Get-Folder) { throw "A folder that was closed after $later ms came back" }
+    }
+    # As long as somebody looks after the last one.
+    Start-Sleep 9
     if (Get-Folder) { throw 'A folder that was closed came back' }
-    'closed at once: it stays closed'
+    'closed ten times, at once and up to 270 ms later: it stays closed'
 } finally {
     Stop-Program $process
     Get-Folder | ForEach-Object { $_.Quit() }
