@@ -72,7 +72,7 @@ chat, and for a picture or a board seen large. What stands in a text and is draw
 `pkg/editor/blocks.blood` has the one list of them, and only this file asks which one something is
 (`app/blocks_tests.blood`). Another kind of block is one more word in that list, and then every place shows it.
 
-A page is written, moved and removed only through `files.write`, `files.move_to` and `files.remove`. They say what was there
+`files` creates, writes, moves and removes pages. Its calls `create`, `write`, `move_to` and `remove` record what was there
 before and after (`files.Act`), and `history` keeps it in a git store of its own, `History` in the folder of the workspace,
 by a worker. Whatever that store finds on the disk and nobody said is by somebody else: by the AI when one of its steps shows it
 (`opencode.wrote_since`, `history.by_ai`), or else by another program (#94, #17). `history` also shows the versions of a page, and the

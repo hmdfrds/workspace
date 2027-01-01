@@ -127,6 +127,10 @@ One order, from below: the page with the menu and the chat, the small window bes
   button of the mouse is up again and the keys did not come back.
 - **The keys go back to the control that had them**, and the caret in a field of one line to its letter. Nothing is opened, read or scrolled again.
   With the mouse it is what had them before the button went down, for the sign that is pressed takes them. A sign in the chat gives them to its field.
+- **When the control with the keys is gone, Tab goes on from there** (#1100): a secret is deleted, a folder is taken out. Tab leads behind the last control before it
+  that is still there, Shift+Tab before the first one behind it, as browsers do it
+  ([Chrome](https://developer.chrome.com/blog/focus-start-point)). Nothing gets the keys by itself: whoever holds Enter would delete the next one too. `Trail` in
+  `app/front.blood`, for the whole window, so no list has to care.
 
 Another window is one more word in `Front`, between the small window and Search, and one line in each of the functions that ask for it. What the AI
 shows is none: it covers the middle ([architecture.md](architecture.md), "Show, and back").

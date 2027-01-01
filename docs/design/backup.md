@@ -59,7 +59,7 @@ This needs no lock and no word between the two workers. The first idea was that 
 
 - **7 days and 3 months** (`stays.blood`). They are counted by what is there, so after a holiday the seven from before it are still there. A copy with a date that has not come yet, from a
   clock that ran ahead, stays and counts for nothing.
-- **Pictures lie once beside the days**, and none is ever taken away. The name has the picture that the pages show now; the one before becomes "plan (2).png". So this folder only grows.
+- **Pictures lie once beside the days.** The name has the picture the pages show now. Before it changes, the older picture gets [a free name](../../pkg/backup/pictures.blood) such as "plan (2).png". The old one stays in place until that copy is safe.
 - **The zip has no times of files** (`pkg/zip` of Blood writes the same one for all). After a restore every page says it was changed then. The history still has the real times.
 - **A file over 64 MB is not in it**, and Settings names it. The copy is made in memory. The history stays below that by itself: git makes one pack out of more than 50, and is told
   to cut it at 32 MB (`pack.packSizeLimit`). Without it 54 packs became one of 109 MB, and no copy would have had the old versions any more (#914).
