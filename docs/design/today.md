@@ -143,7 +143,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Enter | Next line |
 | Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. Use Reply on a sent line. |
 | F6 | Switch between the page and the chat field. Both selections and the unsent draft stay. |
-| Esc | Back out of a change in stages. On Today reveal the caret. |
+| Esc | Back out of a change in stages. On Today reveal the caret, and the next Tab leads on to the next part of the window, also out of a list (#1096). |
 | Alt+Left | Return from a link or a result with the selection and scroll in place. Skip pages that are gone. |
 | Ctrl+F | [Find in the days](find-in-page.md) |
 | Ctrl+L | Add or remove a box |
