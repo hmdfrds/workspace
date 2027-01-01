@@ -100,7 +100,7 @@ just asks for them ([design/search.md](design/search.md)).
 What the window asks every page (draw yourself, take the keys again, which text is open, where do pasted words go, what is wrong with you) stands in
 `app/pages.blood`, one function for each question, without a `_`. So a page that lacks an answer does not build.
 
-The operations in `app/commands.blood` supply the terminal help, Lead's tool and the reads allowed on a page. The window dispatches
+The operations in `app/commands.blood` supply the terminal help, Lead's tool, the reads allowed on a page and what a custom page can ask and do (`app/page_calls.blood`). The window dispatches
 a checked request in `app/asked.blood`. Only the owning area decides what happened. The terminal prints words and Lead reads the outcome as data.
 
 What the AI shows is a second window state with the same pages, made for that one look (`app/shown.blood`), so no area has to know that it is shown.
@@ -135,8 +135,9 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    `app/outs.blood` what it wants from the others, and an answer to every
    question of `app/pages.blood`, with its place in `PAGES`. The compiler names every arm and every answer that is missing, for no `match` on a
    page has a `_`; a test holds that, and names a page that `PAGES` lacks. `Place.written` says whether somebody writes a text on it, and what is about a text
-   asks only that. Nobody names these: if the area works on the disk, a line in `State.work`, `look`, `keep_all` and `end_writing` of
-   `app/work.blood` and in the lists of `app/kept.blood` and `app/leaving.blood`; if it writes pages, one in `State.gather_acts`, and its folder in `files.PAGES`; if it has slow work, one in `State.hand_out` and a `Job`.
+   asks only that. A new folder of the workspace stands in `files.PAGES`, which tags, the history and the search for old passwords read, or with its reason in
+   `app/folders_tests.blood`; a test names one that stands in neither. Nobody names these: if the area works on the disk, a line in `State.work`, `look`, `keep_all` and `end_writing` of
+   `app/work.blood` and in the lists of `app/kept.blood` and `app/leaving.blood`; if it writes pages, one in `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.

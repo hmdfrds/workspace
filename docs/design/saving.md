@@ -87,20 +87,30 @@ An old day, an old task or old notes of the map go back in the same line (`write
 
 ```mermaid
 stateDiagram-v2
-  open --> leaving: the cross. The last wishes are given, no key and no click counts any more
+  open --> checking: the cross
+  checking --> open: Keep editing
+  checking --> leaving: all passwords have names
   leaving --> gone: the last flag is back
   leaving --> gone: "Close anyway"
   gone --> [*]: the workers finish without a window
 ```
 
-- After 1.2 seconds it says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
+- Once the passwords have names, a save still waiting after 1.2 seconds says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
 - **Somebody signs out or switches the computer off.** Windows asks each window first. Workspace says no, with the reason "Saving your pages", and closes as after the cross; Windows then goes on by itself (`pkg/desktop/session.blood`). When it takes about a second or longer, Windows shows the reason with "Sign out anyway" and "Cancel". Before, the window said yes and was ended at once: in a real sign-out 3 of 20 letters were lost on a quick disk and all 20 on a slow one, and now none (workspace-evidence, `docs/design/trials/938-session-end`). To say yes and to hold the next answer until all is saved, as Chromium does (`BrowserProcessImpl::EndSession`), was tried too: the thread of the window stands still meanwhile, and ours is the one that gives the last words away. Whoever ends the session by force still loses what was typed since the last save.
 - It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
 - Words that the disk refused hold nobody up when they stand in the list: the next start saves them. When the disk refused the list too, as a full one does, the window says that they are not saved, stays, and tries again every two seconds.
 - What was confirmed in the same moment as the cross is done too: a note for Today, the reason of a task, a new name for a tag, an old version that goes back. A turn of the window and its end call the same two functions for it (`State.take_in` and `State.change_files` in `app/work.blood`). With a list of its own the end forgot the note: Enter and the cross in one picture lost it, 3 times of 3. A note that its day cannot take, for a password stands in it, holds the window and says why.
 - After "Close anyway" the workers go on with what they were given. An old version that still waited to go back does not go back; it stays in the history.
 
-**Words that the disk refused** stand on the screen and in a list, and the next start saves them. Each area has a list of its own (`unsaved-Wiki.json`), for each has another writer. With one list for all, one of two areas that were refused in the same moment lost its words, 200 times of 200. An old version does not go over such words: they are in no file, so the history could not give them back.
+**Words that the disk refused** stay on screen. Each keeper tries to put its words for each page in a separate file such as `unsaved-…-Wiki.json`. Two writers can have different words for the same page. History cannot recover what has never reached a page, so putting back an old version must wait.
+
+**Who takes the file** ([#1101](https://github.com/hmdfrds/workspace/issues/1101)). Only the window holding `open.lock` recovers pages and linked boxes at startup. Another window only looks for waiting pages at startup. A [later click](https://github.com/hmdfrds/workspace/issues/1197) can still resume pending boxes. If the folder cannot be read at startup, the window says to reopen it. A later look cannot safely replay recovery over an open editor. Each time a keeper changes or retires a recovery file, and before startup reads the first page, [one move](../../pkg/files/unsaved.blood) takes the file under a fresh name beside it. Another writer can use the old name immediately. Even a second file with the same bytes must stay. Reading again just before removal [lost all five replacements](https://github.com/hmdfrds/workspace-evidence/blob/506d2b68d199a7cf6e1a629d67c249c1a39b7659/docs/design/trials/1101-recovery/comparison.md).
+
+The keeper remembers the bytes it published and the last attempt the disk may have taken. It leaves other bytes for the next start. A cut can leave an empty reservation. A taken file still has a recovery name, so a later start finds it. A list with several pages keeps the rows that failed, including every earlier attempt. A linked box waits when the list of files moves or cannot be read.
+
+If a completed list cannot be removed, the keeper tries to leave it empty. This prevents a second copy at the next start. If the disk refuses both changes, the old list stays and a conflict can leave an extra copy. Two lists for the same page do not tell who wrote last. The [same rules as for the wiki](wiki.md) keep the words of both. An insertion repeated with more lines at the same place appears once.
+
+The fresh name is private during the move and cleanup. A program that finds it and edits it between a final check and the system call can still win that race. Blood’s directory sync does nothing on Windows. The simulated power cuts in [claim_tests](../../pkg/files/claim_tests.blood) cannot prove what survives a real power cut on Windows.
 
 **A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders each for the wiki, the days and the tasks, and now no page is put beside another in any of them.
 
@@ -112,7 +122,7 @@ stateDiagram-v2
 
 **A click on a card** changes a task and the box on its day. The card shows it at once. The keeper first writes down which boxes wait, then it changes the task, then the day gets the click (`pkg/tasks/linked.blood`, `pkg/today/linked.blood`). If the list cannot be written, the click goes and what was typed since stays.
 
-**A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses waits in `unsaved-Map.json` for the next start; before, it was lost when the program ended.
+**A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses can wait in `unsaved-…-Map.json` for the next start.
 
 **The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). One draft waits for a slow disk, the newest.
 
@@ -156,19 +166,26 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 - What was typed into the form of a secret is there again when the disk refuses it.
 - Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
 
-**A password that is typed between bars** goes into the vault before the page is saved and before the AI gets a word (`app/sealing.blood`). The vault is a file too, and `secret.exe` can hold it for some seconds. So the worker does it:
+**A password between bars** must have a name before a page, a recovery file, a history entry or a message can leave the window ([#1095](https://github.com/hmdfrds/workspace/issues/1095)). The [file worker](../../app/sealing.blood) takes one value at a time. Between two pictures and at the cross the window asks the same question.
 
 ```mermaid
 stateDiagram-v2
-  nothing --> away: a value stands in a text
-  away --> nothing: the vault has it, and its name stands in the text
-  away --> refused: the vault does not take it. That is said, and the value stays in the text
-  refused --> away: the next look at the files
+  ready --> keeping: a password stands in the text
+  keeping --> ready: replace the value with its name
+  keeping --> waiting: the vault refused it
+  waiting --> keeping: two seconds have passed
+  waiting --> ready: the value was removed
 ```
 
-- While it is away the window draws and takes keys. It saves nothing and sends nothing, not even what was clicked before. So no wish and no message can have the password in it.
-- Whoever types on finds the name in the right place: the text is looked through for the value once more (`Value.again`). Ctrl+Z takes back what was typed since, then the name, and never shows the password.
-- A window that closes puts the password away first, then it gives the last words away. "Close anyway" saves them as they are.
+- The window still draws, takes keys and hears the workers. Copy and Paste use the clipboard in the turn of the key, even while the vault refuses. Saves and messages wait. A message that the vault refused goes back to the chat, above the field if a later draft has taken its place. A retry never sends it. A [copied password](../../app/clipboard.blood) still expires after 90 seconds, also while the window waits to close.
+- At the first reading, including a paste, each recognised password gets [its own place](../../pkg/markdown/pending.blood). Keystrokes, Undo and Redo carry that place with the words. A letter beside the bars leaves the value protected. Removing it releases the wait. A delayed answer needs the same place and the same words. A replacement keeps the retry time. A new wiki page and a new task get the name in the title before it becomes a page. Editing a title during the wait takes back that Enter. Each field keeps the positions through the edit, including the title of a part of a task. A late answer has no place in the next title. The Wiki gives the keys to the new page and Ctrl+N gives them back to the previous page only while the title still has them. F6 to the chat keeps the next letter there. In a run of bars, the last two close the word. A new bar can make a name that arrives a moment later belong to the wrong word, so the answer checks the end again.
+- **Copy** checks the places the editor still knows before it takes a copy of a wiki page, also on a card the AI showed. If one still needs a name, the person can copy again once it has one. Waiting with the old text would send the value.
+- The positions stay with unsaved pages even after the editor forgets their undo steps. Leaving a task and deleting it both retire the previous editor, even if it had the same words. The positions stay with the file through Delete and Undo, including between two replies. Each queued save has its own positions after the task header. In a Map note, Enter waits for the names before the words can become a single line.
+- A [draft](../../pkg/chat/posted.blood) keeps its own number in memory as it moves from the field to the queue and back. A name goes only to that draft. A table heading with the same letters in another draft stays as it was. Nothing changes the words of a post that may already have reached the host.
+- **Keep editing** takes back the close while the vault is busy or has refused the value. The connection and the terminals stay open. The button has the keys. Enter or Esc returns to the editor at the same place. The [timers for saving](../../app/front.blood) still run while the panel is up. If the vault accepts all the passwords while the window is still closing, the last saves go out. Only then can **Close anyway** appear.
+- Until the vault accepts the value the newest words can be in memory alone. A crash or a forced shutdown can lose them.
+
+[Tests of the editor](../../app/secrets_tests.blood) · [closing and cancelling](../../app/leaving_tests.blood) · [the second draft](../../pkg/chat/kept_tests.blood).
 
 **What was allowed.** Which scripts may run (`app/scripts.blood`) and which projects may push (`app/branches.blood`) are two files that only this person can open. Each is written by the worker, one version after the other.
 

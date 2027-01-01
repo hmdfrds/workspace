@@ -1,6 +1,6 @@
-# A custom page in the finished program (#1057, #1076, #1089, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
+# A custom page in the finished program (#1057, #1076, #1089, #1182, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
 # of the parts stop before the pipe and the built programs. Red when an answer is another one, when the door is closed to "stop" because questions that hang have taken all its
-# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, or when what the page remembers is not whole then (#1089). It opens a real
+# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, when what the page remembers is not whole then (#1089), or when a page that asks Workspace for the tasks hears something else than a terminal (#1182). It opens a real
 # window, so GitHub runs it.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 5)
 $ErrorActionPreference = 'Stop'
@@ -9,8 +9,9 @@ $ErrorActionPreference = 'Stop'
 $ws = Join-Path (Split-Path $Program) 'ws.exe'
 $name = "pages-$PID"
 $top = Join-Path ([IO.Path]::GetTempPath()) $name
-$folder, $shop, $page = "$top/workspace", "$top/code/shop", "$top/workspace/Pages/shop"
-$null = New-Item -ItemType Directory $page, $shop
+$folder, $shop, $page = "$top/workspace", "$top/code/shop", "$top/workspace/Custom/shop"
+$null = New-Item -ItemType Directory $page, $shop, "$folder/Tasks"
+[IO.File]::WriteAllText("$folder/Tasks/bank.md", "# Call the bank`n`nBefore noon`n")
 [IO.File]::WriteAllText("$shop/orders.js", "export const VAT = 0.2`n")
 git -C $shop init -q -b main
 git -C $shop add -A
@@ -35,10 +36,12 @@ export default {
       },
     },
     hangs: { about: 'Never answers', run: () => new Promise(() => {}) },
+    next: { about: 'The first task', run: async (_, ws) => { const { tasks, missing } = await ws.ask('tasks'); return tasks.length + ' ' + (tasks[0]?.title ?? 'nothing') + ' ' + missing.length } },
     counted: { about: 'How often', run: async (_, ws) => String((await ws.read()).n ?? 0) },
   },
   acts: {
     note: { about: 'Writes it down', takes: { text: 'text' }, run({ text }: { text: string }, ws) { appendFileSync(ws.here + '/notes.txt', text + ';'); return 'Wrote ' + text } },
+    finish: { about: 'Ticks it', takes: { address: 'text' }, async run({ address }: { address: string }, ws) { const { version } = await ws.ask('tasks inspect', { address }); return (await ws.do('tasks tick', { address, version })).text } },
     count: { about: 'Counts', run: (_, ws) => ws.change(d => String(d.n = (d.n ?? 0) + 1)) },
     half: { about: 'Begins, and saves without end', async run(_, ws) { appendFileSync(ws.here + '/notes.txt', 'half;'); for (;;) await ws.change(d => { d.n = (d.n ?? 0) + 1; d.all = Array(50000).fill(d.n) }) } },
   },
@@ -94,6 +97,12 @@ try {
     $null = Ask @('pages', 'do', 'shop', '1', 'note', 'text=a') 0 'Wrote a'
     $env:AI_AGENT = ''
     $null = Ask @('pages', 'about', 'shop') 0 'shop 1 note text=a, by claude-code: done. Wrote a'
+
+    # It asks Workspace as the terminal does, and the terminal sees what it has changed.
+    $null = Ask @('pages', 'ask', 'shop', 'next') 0 '1 Call the bank 0'
+    $null = Ask @('pages', 'do', 'shop', '1', 'finish', 'address=Tasks/bank.md') 0 'Done.'
+    if (-not [IO.File]::ReadAllText("$folder/Tasks/bank.md").Contains('done: yes')) { throw 'The page says that it is done, and the file does not' }
+    $null = Ask @('pages', 'ask', 'shop', 'next') 0 '0 nothing 0'
 
     # Six agents ask what hangs. The door has four places, and still somebody can end it at once.
     $null = New-Item -ItemType Directory "$top/said"
