@@ -75,6 +75,12 @@ flowchart LR
 
 A new task and a copy both get their names as complete files. On Windows a hard link gives the finished file its name. When the volume cannot make links, the program asks for a copy that refuses an occupied name. On the [Windows share of a Linux](../../pkg/shares/copies_tests.blood), `pkg/shares` does this with `MoveFileExW` on a file in the same folder. It leaves out `MOVEFILE_REPLACE_EXISTING`. The page waits for the copy to be flushed.
 
+**Who gets a spare name.** [The same rule](../../pkg/files/spare.blood) gives a name to a recovered page, a damaged file, an older deleted task and an older picture. If another writer got `plan (2).png` first, even for an empty file, Workspace tries `plan (3).png`. A notice or a history entry names the file that was made.
+
+[Deleting a second task with the same name](../../pkg/tasks/deleted_tests.blood) leaves the older task in place until its copy is safe. The new one then takes its place in one move. A refusal can leave an extra copy. There is no step that moves the older task back over a new arrival. When putting a damaged file aside, the original moves over its own checked copy, so even a last write to the original goes with it. The same short gap between checking and renaming applies here.
+
+[Recovery](../../pkg/files/spare_tests.blood) keeps each refused entry in its own list, including the last attempt. A spare whose final flush failed can go only if the list still holds the entry and the spare still holds exactly those words.
+
 An old day, an old task or old notes of the map go back in the same line (`write_again` in `app/past.blood`), and every area reads its files again when the answer is there. Before that a look would still find the new text.
 
 **The end.** The window stays until the disk has every word (`app/leaving.blood`). On a disk that works nobody sees it: a save takes 3 to 5 ms in the middle.
