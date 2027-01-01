@@ -77,7 +77,7 @@ Up to four lines of one Linux rest, as many as the projects that are asked side 
 |---|---|
 | The Linux slept, or the resting line died | the question goes once more, over a new line: one start, as before. Only a line that had rested gets this second chance, and only before it has said `go`. The question is written after that, so nobody has asked it yet |
 | The Linux is frozen | the question ends when its time is over, and the page says that git gave no answer, as before |
-| A question without a line gets no answer (`wsl.answer`: where opencode keeps its address, how a folder is called in there) | it fails with the reason, and the reason says whether the program said no or nobody knows. Nobody goes on with the path of Windows, or says that the settings hide its drives (#1231) |
+| A question without a line gets no answer (`wsl.answer`: where opencode keeps its address, how a folder is called in there) | it fails with the reason, and nobody takes that for a "no": not with the path of Windows in place of its own, not with "its settings hide the drives". Where no place is chosen and WSL names no Linux, the chat says that beside "opencode is not installed in Windows". `wsl.exe` ends with 1 too when the Linux goes away in the middle, so a program that may say "no" says it as a word (#1231) |
 | The line ends in the middle of an answer | it is not asked again; what is missing is said, as before |
 | The window closes | whoever still reads is cancelled, and every line is cut |
 | The program is killed | Windows ends `wsl.exe` with it (job object), the Linux ends the rest. Tried with the built program, killed 1.5, 2.5 and 3.5 s after its start while up to three gits ran: a second later nothing of it was left |
