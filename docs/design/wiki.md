@@ -64,7 +64,7 @@ The menu left, then the tree of the pages, the page, and the chat right.
 
 - The small grey line is the page's origin. A click opens the small window with its places.
 - The faint `2` behind a sentence is a proof with two places in the code.
-- "1 earlier" shall unfold the decision that was replaced. Not built (#1147): today it stands open below the new one, in the same look.
+- "1 earlier" is all that is seen of a decision that was replaced (#1147, `pkg/editor/earlier.blood`). A click or the arrows open it below that line, in grey, and it closes when the caret leaves. Ctrl+F opens it too. In the chat, in an old version and in a comparison it stands open, in the same grey, for there nothing could open it. An entry counts as replaced when it is moved in and has its date in front. Without a date it is a point of the decision above it, which holds.
 - Nothing says "verified".
 
 **Without a page:** `No pages yet. Tell the AI in the chat what you decide: it keeps it here.`, with "Write the first page" and "New page". The first gives the chat a question that makes **one** page. It is there only when the AI is connected and not at work.
@@ -394,7 +394,7 @@ Plain Markdown, which GitHub shows too. The head has the places, and the commit 
 | none | nothing. A plain link: it opens the small card of that place ([map.md](map.md), section 5) |
 
 - **The words are quoted on until they stand once.** For a right this means: with the head of its method. 813 of 844 rights in ThingsBoard's controllers have the same words elsewhere in their file; with the head of the method 815 of 817 stand once [count]. So nothing has to find a method in Java or TypeScript, and a line of HTML works the same way.
-- **Only entries that are not indented are compared.** An indented one was replaced.
+- **Only what holds is compared.** An entry that is moved in and begins with a date was replaced.
 
 | Fact | From |
 |---|---|
