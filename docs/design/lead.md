@@ -83,7 +83,7 @@ A proof in the Wiki and a mark by Lead ask the same: do these words stand here, 
 | It gets | from |
 |---|---|
 | the letters of a file, as code is read | `passage.Letters.of` |
-| the letters of a page, without the stars and bars of Markdown | `markdown.letters_copied` |
+| the letters of a page, without the stars and bars of Markdown | `markdown.letters_copied`, with the footnotes of the page |
 | the letters of a change, once as the old version has them and once as the new one | `repo.BothSides` |
 
 - **Four answers.** *Once*, with the place. *Often*, with all places. *Apart*: the words stand here, but not beside what was given with them. *Gone*.
