@@ -12,9 +12,9 @@ While the next version loads, the last difference stays visible. The restore but
 
 ### Old versions
 
-**Old versions** below the tree of the wiki is one list of everything that was changed, newest first: pages, days, tasks, boards, the map and the order of the wiki (`pkg/history/every.blood`, #17). Each row says the name, when, who, and whether the file was deleted or moved. Beside it stands what was different.
+**Old versions** below the tree of the wiki is one list of everything that was changed, newest first: pages, days, tasks, boards, the map and the order of the wiki (`pkg/history/every.blood`, #17). Each row says the name and when, and below it who, and whether the file was deleted or moved. Beside it stands what was different.
 
-![Old versions](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/old-versions.png?raw=true)
+![Old versions](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/1055-after.png?raw=true)
 
 - **All versions** opens the history of that one file, the same view as above. "Back" leads to the list again. A task opens on its own page, for only there its words come back without its tick.
 - **Deleted only** leaves what is gone and did not come back (#340). A page is shown as it was last. **Put it back** makes the file again. A page of the wiki stands in the tree where it was (#1010): the worker brings the last `SUMMARY.md` that named it along with the version (`order_with`, `pkg/history/versions.blood`), and only this one line goes back, under the same page and behind the nearest one above it that is still there (`Order.put_back`, `pkg/wiki/order.blood`). What was moved since stays. When nothing around it is left it stands last. Git looks for that order for 1.1 s in a made-up store with 20,000 changes and a tree of 800 pages (2027-01-01, `trials/wiki-history/where-it-was.py` in workspace-evidence), in the worker and only for a page that is not there.
