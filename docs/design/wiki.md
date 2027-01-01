@@ -64,7 +64,7 @@ The menu left, then the tree of the pages, the page, and the chat right.
 
 - The small grey line is the page's origin. A click opens the small window with its places.
 - The faint `2` behind a sentence is a proof with two places in the code.
-- "1 earlier" unfolds the decision that was replaced.
+- "1 earlier" shall unfold the decision that was replaced. Not built (#1147): today it stands open below the new one, in the same look.
 - Nothing says "verified".
 
 **Without a page:** `No pages yet. Tell the AI in the chat what you decide: it keeps it here.`, with "Write the first page" and "New page". The first gives the chat a question that makes **one** page. It is there only when the AI is connected and not at work.
@@ -312,6 +312,7 @@ stateDiagram-v2
 | Esc | closes the window, the difference or the board that is open, else puts the light out. One thing at a time |
 | Ctrl+F | searches the open page ([find-in-page.md](find-in-page.md)) |
 | Ctrl+N, Ctrl+L, Ctrl+Z, Ctrl+V | new page, box, undo, picture |
+| Ctrl+Enter | nothing. It gives a line to the AI, and only Today and Tasks have lines to give; it never writes (#1114) |
 | Tab, Shift+Tab in a list | moves the entry in or out, with everything that belongs to it ([page-blocks.md](page-blocks.md)) |
 | Ctrl+Shift+O | the outline gets the keys (section 2) |
 
@@ -476,7 +477,7 @@ Few rules on purpose. Another one comes only when a trial shows a miss it would 
 | a sentence that the work made false is corrected | 1 of 6 | 5 of 6 |
 | a broken decision is named first, or kept | 5 of 9 | 8 of 9 |
 
-**Not shown:** the same with the AI of daily use, and with a wiki of many pages. A sentence that was wrong before the work was never noticed.
+**With a wiki of 62 pages** a helper was told the decisions in 8 of 15 orders with the list that is installed, and the line set before was 70 in 100, so that was missed (with two pages it had been 15 of 18). Two other lists, tried in the same rounds, reached 7 and 6 of 12. The check after the work held, 42 of 49 over all three lists ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/94-rules-kept/README.md)). **Not shown:** the same with the AI of daily use. A sentence that was wrong before the work was never noticed.
 
 ## 8. For somebody without this program
 
@@ -505,7 +506,7 @@ Few rules on purpose. Another one comes only when a trial shows a miss it would 
 | a reason beside a setting in the code | it would write into files that belong to a whole team |
 | boxes that light up when the mouse rests on a commit | a box names no files, so most could not answer |
 | old versions with a password in them, thrown away one by one | a password goes into the vault before a page is saved |
-| pictures in the history | the daily copy keeps them, also those that were changed or thrown away |
+| pictures in the history | the daily copy keeps them once a folder for it is chosen in Settings, and what it has copied stays when the picture is changed or thrown away. What came and went between two copies is lost |
 | changes told for a board outside of the folder `Wiki` | boards lie in `Wiki`, and every AI is told so |
 | "the words of a proof are gone" on older days and in the chat | a day says what was so on that day; the window says it when one looks |
 | "2026. " at the start of a line as plain words | it is a numbered list in every Markdown (CommonMark, "List items") |

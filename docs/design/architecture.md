@@ -509,6 +509,8 @@ stateDiagram-v2
 
 Blood lets as many workers run at once as there are cores, and the thread that starts workers keeps one of these places until it has waited for one. The window starts all of them and then sleeps in Windows. On one core most workers never started, and `ws` hung for 20 to 30 s. So the window waits once for an empty task when all are started, and has no place from then on (`step_aside`, `app/crew.blood`, #964, [tried](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/one-core)).
 
+The same holds for every worker and any number of cores: Blood does not see that a worker sleeps inside a call to Windows, so the worker keeps its place until the call is back. On two cores two such workers held up twelve other tasks for 8 s in that trial. So a call that can wait for long gets a thread of its own in C, and the worker asks for the answer with `std.tasks.sleep` in between, as the window for a folder does (`pkg/desktop/folder.blood`).
+
 ## When the program ends by itself
 
 A fault in Blood cannot be caught: the whole program ends, whichever worker had it. So every function that reads a text from outside is tried with damaged texts at every pull request ([STRUCTURE.md](../STRUCTURE.md), rule 7). For the fault that nobody knows yet there is a question at the next start (#794). Without it a text that is read at the start ended the program within a second, at every start and without a word.
@@ -616,4 +618,4 @@ Everything the program offers, through the same three doors, and it stands in th
 | | "What came in, and why" (`pkg/changes/told.blood`, `app/came.blood`, #202) | built |
 | 4 | Pages that the AI makes: text, answers and buttons that ask the AI ([pages-by-ai.md](pages-by-ai.md)) | built |
 | | Scripts of their own, on Windows and Linux (`pkg/script`, `app/scripts.blood`) | built |
-| 5 | The other areas, one at a time, what is really used first: the history of a page (`pkg/history/story.blood`, #902), and a page thrown away and brought back (`pkg/wiki/act.blood`, #905) are built | begun |
+| 5 | The other areas, one at a time, what is really used first: the history of a page (`pkg/history/story.blood`, #902), and a page thrown away and brought back (`pkg/wiki/act.blood`, #905) are built, and which branches have landed (#908). Another one comes when something that was really wanted could not be done without it. Missing, among others (#1141): settings and the theme, adding a project | begun |
