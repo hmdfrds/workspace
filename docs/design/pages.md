@@ -170,7 +170,8 @@ acts: { add: { about: 'Adds a note', takes: { text: 'text' },
   run: ({ text }, ws) => ws.change(d => { (d.notes ??= []).push(text); return `${d.notes.length} notes` }) } },
 ```
 
-It lies in `Pages/NAME/data.json`, as text that a person can read. Two acts that change it at once take turns:
+It lies in `Pages/NAME/data.json`, as text that a person can read. **The fingerprint decides**: a change is saved only over what it was made from, else it is done again with the newest. So nothing is lost,
+whoever wrote meanwhile. The turns only spare work, for of two that calculate at once one would do it for nothing:
 
 ```mermaid
 sequenceDiagram
@@ -190,18 +191,32 @@ sequenceDiagram
 
 | Rule | Why |
 |---|---|
-| One after the other, in the order in which they came | The saves of a page wait for the disk one after the other anyway. To calculate at once and to do it again when somebody was faster would win nothing |
-| Whoever has the turn for a second while another one waits loses it. What it sends later is not taken, and it does it again with the newest | A function that hangs costs the others one second, once. Alone it has all the time it wants |
-| When somebody has changed the file by hand meanwhile, nothing is written over and the function runs again, five times at most | So it has to do nothing but change the data. [Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions) says the same of its own: it "might run more than once" |
+| One after the other, in the order in which they came | The saves of a page wait for the disk one after the other anyway. To calculate at once would win nothing |
+| Whoever has the turn for a second while another act waits gives it up. What it sends later is taken all the same when nobody has changed the data meanwhile | An act that hangs costs the others one second, once. One that is only slow is not sent away for it: two slow ones would send each other away for ever |
+| When somebody has changed the file meanwhile, nothing is written over and the function runs again. When that was no act, five times at most | So it has to do nothing but change the data. [Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions) says the same of its own: it "might run more than once" |
 | `ws.change` is back when the disk has it | Then "done" is true after a loss of the power too, as [PostgreSQL](https://www.postgresql.org/docs/current/runtime-config-wal.html) does it unless somebody tells it not to. The worker of the files does it, so no question waits for it |
 | Only acts change it | A question that changes something would stand in no list |
-| The function cannot be `async` | What it does after its first `await` would be lost. Who returns a promise hears that |
-| A change that the act does not await is waited for all the same | Else the answer would say "done", and the change would be gone with the process |
-| Data that is no JSON object is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word |
-| 4 MB at most | It is written whole each time. Whoever has more keeps it in files of their own in `ws.here` |
+| The function cannot be `async`, and has to change the object that it gets | What it does after its first `await` would be lost, and so would a new object that it only gives back. Both are told as a fault |
+| A `Set`, a `Map` or `NaN` in it is a fault | JSON makes `{}` and `null` of them without a word |
+| An act ends when none of its changes is open, also when it does not await them | Else the answer would say "done", and the change would be gone with the process |
+| One that is stopped or dies while it saves is over when the disk has said something | Whoever hears that it is over looks what is there. Before that they would see the old, do it again, and have it twice |
+| When nobody can see whether the disk has it, the act says that | "Not saved" would make somebody do it twice |
+| Data that is no JSON object in UTF-8 is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word |
+| 4 MB at most | It is written whole each time. What is more has a better place, below |
 
-The script reads the file itself, so the data goes through the pipe once. The file is replaced whole: it was read 180,672 times while it was replaced 1,579 times, and no look failed or found a half
+The script reads the file itself, so the data goes through the pipe once. The file is replaced whole: 4,319 looks in the 8 seconds in which it was replaced 1,534 times, and none failed or found a half
 (opencode 2.6.4, Windows 11, 1 January 2027).
+
+**Everything of a page lies in its folder**, and it picks what suits it:
+
+| What | Where | Why there |
+|---|---|---|
+| Choices, a list, up to some thousand things | `data.json`, with `ws.change` | A person and every AI can read it, and two at once lose nothing |
+| Many rows, or rows to search in | `data.db`, a SQLite file. The engine brings `bun:sqlite`, so nothing is installed | With 100,000 rows one is found in 0.5 ms, in a JSON file in 23 ms. A new one takes 8 ms, and 55 ms there |
+| A CSV, pictures, reports | any file in `ws.here` | They are what other programs want |
+
+SQLite needs nothing from us: eight processes that wrote at once lost none of 800 changes, and of 20 that were killed while they wrote each file was whole. SQLite says itself that
+[it is made for this](https://www.sqlite.org/whentouse.html). Measured with opencode 2.6.4 on Windows 11, 1 January 2027: [the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/store/README.md).
 
 ## Where it is in the code
 
@@ -215,6 +230,7 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 ## Not yet
 
+- The copy of the day reads a file as it lies there. Of a database of 38 MB that was written all the time 2 of 15 such copies were damaged. It has to ask SQLite for a copy instead (#970).
 - Pages run with the opencode of Windows. In a Linux they need a line of their own into it (#970, #1044).
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
 - The history of the workspace does not show the versions of a page, nor what acts did. It comes when a page can change things of Workspace itself (#970).

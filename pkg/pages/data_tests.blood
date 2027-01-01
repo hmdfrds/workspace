@@ -35,22 +35,63 @@ test "the data of one page holds up no other page (#1089)" {
     for id in 1u64..3 { std.test.assert_eq_str("at once", says(mut b, id, "\"turn\":true", 10), "give ${id} {\"call\":1,\"turn\":true}") }
 }
 
-test "whoever hangs with the turn costs the others one second, and what comes back later is not taken (#1089)" {
+test "whoever hangs with the turn costs the others one second, and is taken all the same when nobody was faster (#1089)" {
     let b = working(3)
     let _ = says(mut b, 1, "\"turn\":true", 10)
-    // Alone it can take as long as it likes.
+    // Alone it can take as long as it likes, also when the same act wants to change more.
+    let _ = says(mut b, 1, "\"turn\":true", 10, 2)
     assert b.turn(10 + 5 * TURN_MS).len() == 0 && b.turns[0].at is .Has { .. }
     std.test.assert_eq_str("another one", says(mut b, 2, "\"turn\":true", 11 + 5 * TURN_MS), "give 2 {\"call\":1,\"turn\":true}")
     let from = 11 + 5 * TURN_MS
     let _ = says(mut b, 3, "\"turn\":true", from + 1)
     assert b.turn(from + TURN_MS - 1).len() == 0
+    // And not the second one of an act that hangs: its process does nothing.
     std.test.assert_eq_str("the third", one(told(b.turn(from + TURN_MS))), "give 3 {\"call\":1,\"turn\":true}")
-    // It read what was there before. It does it again, behind those who wait.
-    std.test.assert_eq_str("too late", says(mut b, 1, "\"save\":\"{}\",\"seen\":\"\"", from + TURN_MS + 1), "")
-    std.test.assert_eq_str("again", says(mut b, 3, "\"free\":true", from + TURN_MS + 2), "give 1 {\"call\":1,\"turn\":true}")
-    // One that fails too late is done with it.
-    std.test.assert_eq_str("free", says(mut b, 2, "\"free\":true", from + TURN_MS + 3), "")
-    assert b.turns.len() == 1 && b.turns[0].id == 1
+    std.test.assert_eq_str("late, and saved", says(mut b, 1, "\"save\":\"{}\",\"seen\":\"s\"", from + TURN_MS + 1), "save notes 100000 1 s {}")
+    // The third has read what is there no more in a moment, and the second too. They do it again when the disk is done, each in its place.
+    std.test.assert_eq_str("not now", says(mut b, 3, "\"save\":\"{}\",\"seen\":\"s\"", from + TURN_MS + 2), "")
+    std.test.assert_eq_str("nor now", says(mut b, 2, "\"save\":\"{}\",\"seen\":\"s\"", from + TURN_MS + 3), "")
+    std.test.assert_eq_str("the first goes on", disk(mut b, 1, from + TURN_MS + 4), "give 1 {\"call\":1,\"saved\":true} / give 1 {\"call\":2,\"turn\":true}")
+    std.test.assert_eq_str("then the second", says(mut b, 1, "\"free\":true", from + TURN_MS + 5, 2), "give 2 {\"call\":1,\"turn\":true}")
+    // One that is late and fails is done with it.
+    let _ = b.turn(from + 2 * TURN_MS + 5)
+    std.test.assert_eq_str("free", says(mut b, 2, "\"free\":true", from + 2 * TURN_MS + 6), "")
+    assert b.turns.len() == 1 && b.turns[0].id == 3 && b.turns[0].at is .Has { .. }
+}
+
+test "slow ones do not send each other away for ever, whatever they take (#1089)" {
+    for (many, takes) in [(2u64, TURN_MS + 500), (4, TURN_MS + 500), (4, 3 * TURN_MS), (4, TURN_MS / 2)] {
+        let b = working(many)
+        // The file as its version, and for each act when it sends what it makes, and of which version. None: it has no turn.
+        let (version, now) = (0u64, 10i64)
+        let at: Vec<Option<(i64, u64)>> = [.None for _ in 0..many]
+        let (done, work, orders) = (0u64, 0u64, Vec.new<Order>())
+        for n in 0..many { for o in move b.on(line(n + 1, "{\"run\":${100_000 + n},\"call\":1,\"turn\":true}"), now) { orders.push(move o) } }
+        while done < many && now < 200 * TURN_MS {
+            let next: Vec<Order> = []
+            for o in move std.mem.replace(mut orders, []) {
+                match o {
+                    .Work(.Give { id, line: l }) => if l.contains("\"turn\"") { work += 1; at[id - 1] = .Some((now + takes, version)) } else if l.contains("\"saved\"") { done += 1 }
+                    .Save { run, call, seen, .. } => {
+                        let moved = seen != "${version}"
+                        if !moved { version += 1 }
+                        now += 50
+                        for x in move b.on(.Kept(.Data { run, call, moved }), now) { next.push(move x) }
+                    }
+                    _ => {}
+                }
+            }
+            now += 10
+            for n in 0..many {
+                if at[n] is .Some((when, seen)) && when <= now { at[n] = .None; for x in move b.on(line(n + 1, "{\"run\":${100_000 + n},\"call\":1,\"save\":\"{}\",\"seen\":\"${seen}\"}"), now) { next.push(move x) } }
+            }
+            for x in move b.turn(now) { next.push(move x) }
+            orders = move next
+        }
+        // Each is in it once. Who is done makes the others do it again once at most.
+        std.test.assert_msg(done == many && version == many && work <= many * (many + 1) / 2 + many, "${many} that take ${takes} ms: ${done} done, ${version} saved, ${work} times calculated, after ${now} ms")
+        if takes < TURN_MS { std.test.assert_msg(work == many, "${work} times for ${many}") }
+    }
 }
 
 test "changed by hand meanwhile it is done again with the newest, and not for ever (#1089)" {
@@ -61,6 +102,7 @@ test "changed by hand meanwhile it is done again with the newest, and not for ev
         std.test.assert_eq_str("moved", disk(mut b, 1, 21, "", true), "give 1 {\"call\":1,\"turn\":true}")
     }
     let _ = says(mut b, 1, "\"save\":\"{}\",\"seen\":\"\"", 22)
+    assert b.turns[0].again == AGAIN
     std.test.assert_eq_str("enough", disk(mut b, 1, 23, "", true), "give 1 {\"call\":1,\"no\":\"What the page remembers was not saved: something else writes its data.json all the time.\"}")
 }
 
@@ -68,7 +110,7 @@ test "what the disk refuses is said to the act, and the next one has its turn (#
     let b = working(2)
     for id in 1u64..3 { let _ = says(mut b, id, "\"turn\":true", 10) }
     let _ = says(mut b, 1, "\"save\":\"{}\",\"seen\":\"\"", 11)
-    std.test.assert_eq_str("no", disk(mut b, 1, 12, "the \"disk\" is full."), "give 1 {\"call\":1,\"no\":\"What the page remembers was not saved: the \\\"disk\\\" is full.\"} / give 2 {\"call\":1,\"turn\":true}")
+    std.test.assert_eq_str("no", disk(mut b, 1, 12, "Not saved: the \"disk\" is full."), "give 1 {\"call\":1,\"no\":\"Not saved: the \\\"disk\\\" is full.\"} / give 2 {\"call\":1,\"turn\":true}")
 }
 
 test "an act that ends, dies or is stopped gives the turn to the next one (#1089)" {
@@ -80,13 +122,28 @@ test "an act that ends, dies or is stopped gives the turn to the next one (#1089
     }
 }
 
-test "an act that is stopped while the disk writes keeps the others away until that is over (#1089)" {
-    let b = working(2)
-    for id in 1u64..3 { let _ = says(mut b, id, "\"turn\":true", 10) }
+test "an act that is stopped or dies while the disk writes is over when that is over, and keeps the others away until then (#1089)" {
+    for stops in [true, false] {
+        let b = working(2)
+        for id in 1u64..3 { let _ = says(mut b, id, "\"turn\":true", 10) }
+        let _ = says(mut b, 1, "\"save\":\"{}\",\"seen\":\"\"", 11)
+        let orders = told(b.on(if stops { want(9, .Stop { run: 100_000 }) } else { .Gone { id: 1, why: "It died.", printed: "" } }, 12))
+        std.test.assert_msg(!orders.any(|o| o.starts_with("give") || o.starts_with("tell 0")), one(orders))
+        if stops { assert orders.any(|o| o.starts_with("tell 9 Done") && o.ends_with("What the page remembers is just being saved, and ws pages run 100000 is back when that is over.")) }
+        // Whoever heard "over" now would look, see the old, and do it again.
+        std.test.assert_eq_str("noted", one(told(b.on(.Noted { run: 100_000, why: "" }, 13))), "")
+        // The door has two places (PLACES), so the first of three goes away with its number.
+        let asks = one(told(b.on(want(8, .Run { run: 100_000 }), 13)))
+        std.test.assert_msg(asks.starts_with("tell 0 Running") && asks.contains("has ended, and the disk is still at it"), asks)
+        let then = told(b.on(.Kept(.Data { run: 100_000, call: 1 }), 14))
+        std.test.assert_msg(then.len() == 2 && then[0].starts_with("tell 8 Unknown") && then[1] == "give 2 {\"call\":1,\"turn\":true}", one(then))
+    }
+    // The disk can be faster than the list.
+    let b = working(1)
+    let _ = says(mut b, 1, "\"turn\":true", 10)
     let _ = says(mut b, 1, "\"save\":\"{}\",\"seen\":\"\"", 11)
-    let orders = told(b.on(want(9, .Stop { run: 100_000 }), 12))
-    std.test.assert_msg(!orders.any(|o| o.starts_with("give")), one(orders))
-    std.test.assert_eq_str("then the next", disk(mut b, 1, 13), "give 2 {\"call\":1,\"turn\":true}")
+    let _ = b.on(.Gone { id: 1, why: "It died.", printed: "" }, 12)
+    assert disk(mut b, 1, 13) == "" && one(told(b.on(.Noted { run: 100_000, why: "" }, 14))).starts_with("tell 0 Unknown")
 }
 
 test "one act can change it twice at once, and nonsense about a change does nothing (#1089)" {
