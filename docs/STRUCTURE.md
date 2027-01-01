@@ -18,7 +18,7 @@ pkg/
   vcs/          asks the installed git about projects       \
   publish/      sends a new branch with permission for one project |
   calls/        who asks which server for what, from the code |
-  listen/       whether something moved in a project, from Windows |
+  listen/       whether something moved in a project         |
   opencode/     the server that runs the AI                  |  the world outside: only the program uses them,
   history/      keeps every change of a page, and by whom    |  and `map` reads files with `vcs`
   backup/       copies the whole workspace once a day        |
