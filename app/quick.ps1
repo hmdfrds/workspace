@@ -59,13 +59,23 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
     }
 }
 
+# A start that took too long is measured once more, and the lower one counts: whatever else runs on the machine only adds to it. In 33 runs of GitHub the start with 1,000 tasks took
+# 0.4 s in the middle and once 2.05 s (#1077). A program that is too slow is so both times.
+function Measure-Twice([int]$Lines, [int]$Tasks, [switch]$Typing) {
+    $one = Measure-Program $Lines $Tasks -Typing:$Typing
+    if ($one.Written -le $MostStart) { return $one }
+    Write-Host ('{0:n0} lines and {1:n0} tasks: a letter in the file after {2:n2} s, so once more' -f $Lines, $Tasks, $one.Written)
+    $two = Measure-Program $Lines $Tasks -Typing:$Typing
+    if ($two.Written -lt $one.Written) { $two } else { $one }
+}
+
 $page = New-Page 10000
 $before = [Workspace.Work]::Yardstick($page)
 # The first start of a new file does not count: Windows loads and scans it then, which took 2.7 s once in 15 (#837).
 $null = Measure-Program 100 0
-$short = Measure-Program 100 0 -Typing
-$tasks = Measure-Program 100 1000
-$long = Measure-Program 10000 0 -Typing
+$short = Measure-Twice 100 0 -Typing
+$tasks = Measure-Twice 100 1000
+$long = Measure-Twice 10000 0 -Typing
 # Whatever else runs on the machine only adds to it, so the lower one is nearer to the truth.
 $yard = [Math]::Min($before, [Workspace.Work]::Yardstick($page))
 # The first thread draws a part of each picture too, on a short page as on a long one. So the limit is for what the length adds.
