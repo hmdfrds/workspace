@@ -1,6 +1,6 @@
 # Lead shows, says and points
 
-Lead opens a page over yours, and when you asked a question, its answer stands above the page in one sentence. Later it also marks what it means, takes you through several places, and floats in a corner instead of taking a column (#516).
+Lead opens a page over yours, and when you asked a question, its answer stands above the page in one sentence. On a written page it marks the words that say it. Later it takes you through several places, and floats in a corner instead of taking a column (#516).
 
 ![The sentence above the page](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/1168-after.png?raw=true)
 
@@ -10,12 +10,12 @@ How it was decided: [round 1](https://github.com/hmdfrds/workspace-evidence/blob
 
 - **Lead never draws.** It names a page, words on it, and one sentence. The page finds the words and marks them while it draws them. So there are no coordinates that are wrong after the next letter, and a new page or a new form costs one answer in one place.
 - **Nothing of yours is touched.** What Lead shows lies over your page. Back, Esc or the first letter brings yours back.
-- **Exactly once, or no mark.** A mark at a wrong place is worse than none. Lead hears which words were not found, and you see it in the bar.
+- **Exactly once, or no mark.** A mark at a wrong place is worse than none. Lead hears why words cannot be marked, and nothing opens until it has better ones, or asks without.
 - **You lead.** Lead goes on by itself and asks for nothing, and it stops as soon as you take over.
 
 ## The sentence (#1168, built)
 
-`show_answer` takes an address and `answer`: one line of at most 120 letters. `show` takes an address alone.
+`show_answer` takes an address and `answer`: one line of at most 120 letters. `show` takes an address alone. `show_words` marks words as well (["Marks"](#marks-1238-built)).
 
 ```mermaid
 flowchart LR
@@ -48,11 +48,12 @@ flowchart LR
   B["behind what Lead reads for you, until it has called show:<br>did they ask to see something?"] --> R
   R --> S["show: a page that you named"]
   R --> A["show_answer: the page, the task or the change<br>on which it stands, and the answer above it"]
+  R --> M["show_words: the same, and the words of a page<br>that say it are marked"]
   R --> L["neither: a link is enough"]
 ```
 
 - **The rule stands where it is needed, and not in the long text.** `lead_tool.blood` puts it beside each of your messages and behind what Lead has read for you. In the long text it was forgotten: after some reading the wish lies far behind.
-- **Nothing is asked for twice.** When Lead has called `show` or `show_answer` for your message, nothing asks for it again, also when nothing was opened: the window's answer says why, and what Lead does then. A helper's report is no message of yours: nothing stands behind it, nor behind what Lead reads because of it. So the page that you read by then stays.
+- **Nothing is asked for twice.** When Lead has called one of the three for your message, nothing asks for it again, also when nothing was opened: the window's answer says why, and what Lead does then. A helper's report is no message of yours: nothing stands behind it, nor behind what Lead reads because of it. So the page that you read by then stays.
 - **You never see it, and it is not kept.** It is made for each request from what is in the chat. It stands always at the same places, so a request begins as the one before did, and the provider does not read everything anew.
 - **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
 - **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
@@ -87,6 +88,34 @@ What is not proven:
 - "Can cheese be sent back?" Asked as a plain question, twice of three times Haiku answered in the chat that the wiki has nothing about it, and once of these added "usually yes". The page says no. It looked for the word and not for what cheese is.
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
+
+## Marks (#1238, built)
+
+"An order of more than thirty kilos goes into two parcels", and the page is open. Now the words that say it are marked there, as somebody does with a finger.
+
+```mermaid
+flowchart LR
+  L["Lead: this page, this answer, these words"] --> W["the file is read, and the words are looked for"]
+  W -->|"cannot be marked"| A["nothing opens. Lead hears which of four it is, and the lines"]
+  W -->|"there, once"| P["the page opens when the hands rest,<br>with the words in the picture"]
+  P --> R["the row that draws the words draws the mark below them"]
+  R --> H["Lead hears the row: Ubi | [18] | 7"]
+  P -->|"the page is changed"| F["looked for again"] --> R
+  F -->|"not there any more"| B["the bar says it"]
+```
+
+- **The state holds words, never a place.** Where they stand is looked up once for each text (`pkg/editor/marks.blood`), and the row that draws the words draws the mark, at the same call as the places of Ctrl+F. So scrolling, another width and larger letters cannot move it. The finder is the one of #1170 (`pkg/passage`).
+- **Words, and the words directly beside them.** That was [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/lead-marks-words/README.md): right in 71 of 80, and the program never marked anything else than the words.
+- **Four things can be wrong**, and each has its own sentence: the words are not there, they are there several times, they are not beside what was given, or they are in the file and nobody sees them (the address of a link, the head of a page). The words are not said again in it, for a password can be among them. What is behind a password is not found and not quoted.
+- **Words that cannot be marked open nothing.** Round 1 wanted the page to open and the bar to say what is missing. But Lead tries again at once, with better words, and then the page would jump under your eyes. The file is read before the page opens anyway, so Lead can hear it first. The price: when Lead gives up after that, the page stays closed.
+- **Lead hears the row.** "Marked in line 7" hides half of the wrong marks, for the wrong cell stood in the right row.
+- **A third command**, and no words that may be left out in the second one, for the reason under "Show me". It is for Today, Tasks and the Wiki. For a change or a place on the Map it says that words cannot be marked there yet.
+- **A wash and a line.** The wash alone is hardly seen in some of the themes.
+- **It goes with the visit**: Back, Open, Esc or the first letter. Clicks, keys and the selection do the same as without it.
+
+One mark for each page in this step. Several, with their numbers, and the outline for a cell or a picture are step 5: the draft showed that a number above the first letter cannot be read on an outline.
+
+Tests: [named_tests.blood](../../pkg/passage/named_tests.blood), [pointed_tests.blood](../../pkg/markdown/pointed_tests.blood), [marks_tests.blood](../../pkg/editor/marks_tests.blood), [marked_tests.blood](../../app/marked_tests.blood).
 
 ## Who changed it (#1217, built)
 
