@@ -43,7 +43,20 @@ pub struct Marks {
     /// What the caret and the selection cover. Nothing, when the text is only read.
     first: u64 = 1
     last: u64 = 0
+    /// What the line that is being cut holds, so that its words, its links and its cells all go by the same answer. All pieces here are of one text.
+    line: Reading = Reading {}
 }
+
+/// Reads the line around `at`, if it is not that one already. Most lines have no stroke and nobody asks.
+fn Marks.line_of(mut m: Marks, b: [u8], at: u64) {
+    if m.line.to > 0 && at >= m.line.from && at <= m.line.to { return }
+    let from = at
+    while from > 0 && b[from - 1] != '\n' { from -= 1 }
+    m.line = read_line(b, from, end_of_line(b, at))
+}
+
+/// A password or a name that begins at `at`.
+fn Marks.held_at(mut m: Marks, b: [u8], at: u64) -> Option<Piece> { m.line_of(b, at); m.line.whole(at) }
 
 /// Whether the caret or the selection touches `from..to`.
 pub fn Marks.touched(m: Marks, from: u64, to: u64) -> bool { m.first <= m.last && m.first <= to && m.last >= from }
@@ -114,7 +127,7 @@ pub fn Marks.cut(mut m: Marks, text: str, from: u64, to: u64, how: How = How {},
                 continue
             }
         }
-        if pair_at(b, at, to, how) is .Some((long, end, inner)) {
+        if m.pair_at(b, at, to, how) is .Some((long, end, inner)) {
             let hidden = !m.touched(at, end + long)
             m.add(plain, at, .Plain, how)
             m.add(at, at + long, .Sign, How {}, hidden)
@@ -124,9 +137,10 @@ pub fn Marks.cut(mut m: Marks, text: str, from: u64, to: u64, how: How = How {},
             plain = at
             continue
         }
-        if c == '|' && secret_end(b, at, to) is .Some(end) {
+        if c == '|' && m.held_at(b, at) is .Some(held) && held.to <= to {
+            let end = held.to - 2
             m.add(plain, at, .Plain, how)
-            if name_of(text[at + 2..end]) != "" {
+            if held.held == Held.Name {
                 let hidden = !m.touched(at, end + 2)
                 m.add(at, at + 2, .Sign, How {}, hidden)
                 m.add(at + 2, end, .Secret, how, false, hidden)
@@ -150,7 +164,7 @@ pub fn Marks.cut(mut m: Marks, text: str, from: u64, to: u64, how: How = How {},
             continue
         }
         // One with a password in it is no link: as a link it would be taken as a whole, and the password would go to the disk and to the AI (#422).
-        if c == '[' && link_at(text[from..to], at - from) is .Some(l) && l.words != "" && l.address != "" && !hides(b, at, from + l.end) {
+        if c == '[' && link_at(text[from..to], at - from) is .Some(l) && l.words != "" && l.address != "" && !m.holds(b, at, from + l.end) {
             let end = from + l.end
             let words = at + 1 + l.words.len
             if is_button(l.address) && !m.touched(at, end) {
@@ -184,7 +198,7 @@ pub fn Marks.cut(mut m: Marks, text: str, from: u64, to: u64, how: How = How {},
             let end = at
             // A bracket that was opened inside of the address belongs to it, as in GFM ("extended autolinks", #431). A password ends it: `https://ana:||x||@git.test`.
             let deep = 0u64
-            while end < to && b[end] != ' ' && b[end] != '>' && (b[end] != ')' || deep > 0) && !opens(b, end, to) {
+            while end < to && b[end] != ' ' && b[end] != '>' && (b[end] != ')' || deep > 0) && !(b[end] == '|' && m.begins_at(b, end)) {
                 if b[end] == '(' { deep += 1 }
                 if b[end] == ')' { deep -= 1 }
                 end += 1
@@ -217,7 +231,7 @@ pub fn Marks.cut(mut m: Marks, text: str, from: u64, to: u64, how: How = How {},
 /// A pair of signs that begins at `at`: how long each is, where the second stands, and how the words between them look.
 /// `***a***`, `**a**` and `__a__`, `~~a~~`, `*a*` and `_a_` (https://spec.commonmark.org/0.31.2/#emphasis-and-strong-emphasis,
 /// and https://github.github.com/gfm/#strikethrough-extension-). `_` is a sign only at the edge of a word, for names like `a_b_c`.
-priv fn pair_at(b: [u8], at: u64, to: u64, how: How) -> Option<(u64, u64, How)> {
+priv fn Marks.pair_at(mut m: Marks, b: [u8], at: u64, to: u64, how: How) -> Option<(u64, u64, How)> {
     let c = b[at]
     if c != '*' && c != '_' && c != '~' { return .None }
     let long = at
@@ -238,7 +252,7 @@ priv fn pair_at(b: [u8], at: u64, to: u64, how: How) -> Option<(u64, u64, How)> 
         // Code keeps its signs: they close nothing.
         if b[end] == '`' && sign_at(b, end + 1, to, 1, '`') is .Some(over) { end = over + 1; continue }
         // And so does a password: `*.test ||a*b||` is no slanted piece that cuts it in two.
-        if b[end] == '|' && secret_end(b, end, to) is .Some(over) { end = over + 2; continue }
+        if b[end] == '|' && m.held_at(b, end) is .Some(held) { end = held.to; continue }
         if b[end] != c { end += 1; continue }
         let run = end
         while run < to && b[run] == c { run += 1 }
@@ -250,11 +264,16 @@ priv fn pair_at(b: [u8], at: u64, to: u64, how: How) -> Option<(u64, u64, How)> 
     .None
 }
 
-/// Whether something between `||` stands in `from..to`.
-priv fn hides(b: [u8], from: u64, to: u64) -> bool {
-    for at in from..to { if b[at] == '|' && secret_end(b, at, to) is .Some(_) { return true } }
+/// Whether a password or a name stands in `from..to`.
+priv fn Marks.holds(mut m: Marks, b: [u8], from: u64, to: u64) -> bool {
+    m.line_of(b, from)
+    let ix = m.line.behind(from)
+    while ix < m.line.pieces.len() && m.line.pieces[ix].from < to { if m.line.pieces[ix].held != Held.Open { return true }; ix += 1 }
     false
 }
+
+/// Also one that stands open: a web address ends before it.
+priv fn Marks.begins_at(mut m: Marks, b: [u8], at: u64) -> bool { m.line_of(b, at); m.line.at(at) is .Some(_) }
 
 fn in_word(b: u8) -> bool { b >= 128 || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
 

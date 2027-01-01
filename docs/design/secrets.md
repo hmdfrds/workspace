@@ -30,7 +30,26 @@ flowchart LR
 
 ## When `||words||` in a text is a password
 
-Any sign may stand before it. Only these say that it is none, and in doubt it is one, as #406 decided (`pkg/markdown/secrets.blood`):
+A line is read **once**, from left to right, and everybody who asks about a place of it looks into that one answer (`read_line`, [reader.blood](../../pkg/markdown/reader.blood), #1201): the page that draws it, the cells of a table, the vault, and whoever gives words to the AI. Until then five places asked at each `||` anew. They did not say the same, and a line of 100 KB was walked through for each sign again.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Nothing
+  Nothing --> Open: two strokes that can begin
+  Open --> Password: strokes that can only end
+  Open --> Doubt: strokes that could begin one too
+  Doubt --> Password: a name, a letter behind the next strokes, or the end of the line
+  Doubt --> Doubt: later strokes of the same kind
+  Open --> Said: a name or the end of the line, and nothing closed it
+  Password --> Nothing
+  Said --> Nothing: the page says it, the AI does not get it
+```
+
+**Nothing is taken from what is open where the caret stands.** The next letter can make another password of it: of `||||` with the caret between, the first letter went into Secrets and the rest stayed on the page. So such a page counts as half typed and is not saved, until the next letter decides or the caret leaves.
+
+**Code inside.** A backtick behind a space, with a word right behind it, begins a piece of code also in a password that is open; strokes in it close nothing. Any other backtick is a letter of the password.
+
+Any sign may stand before a password. Only these say that it is none, and in doubt it is one, as #406 decided:
 
 | | Example |
 |---|---|
@@ -38,7 +57,7 @@ Any sign may stand before it. Only these say that it is none, and in doubt it is
 | a space inside, next to one of the strokes | `a \|\| b` |
 | the end of code before it: `)`, `]`, `}`, a quote that ends, a backslash, a third stroke | `f(a)\|\|b\|\|` |
 | only signs between quotes | `first \|\|' '\|\| last` |
-| a relation in Mermaid's diagram of tables, between spaces or two names and with no other `\|\|` in its line | `loan \|\|--o{ item` |
+| the whole line has one relation of Mermaid's diagram of tables, between spaces or two names, and no other `\|\|` | `loan \|\|--o{ item` |
 | it stands in code on a page. In words from outside it is one there too | `` `\|\|x\|\|` `` |
 
 Chinese, Japanese, Korean, Thai and others put no space between a word and a password, so their letters beside it say nothing against it.
@@ -55,6 +74,7 @@ Until #1175 it was a list of signs that may stand before it, and each sign that 
 | one in a script without spaces, or in Georgian and a few others that have them | `\|\|名前\|\|役割\|\|` |
 | the operator `%\|\|%` of R twice in a line, and a norm in mathematics | `a %\|\|% b %\|\|% c`, `$\|\|p-c\|\|$` |
 | an empty cell behind a sign in a table | `\|5%\|\|6%\|\|` |
+| a relation of Mermaid with a name on one side only, or with `_` before it | `CAR }o--\|\|DRIVER`, `ORDER_\|\|--\|\|ITEM` |
 
 And two kinds of password are not seen: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`.
 

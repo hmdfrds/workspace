@@ -1,0 +1,309 @@
+/// Which two strokes of a line hold a password, decided once for the whole line (docs/design/secrets.md, #1201). Everybody who asks about a place of the line looks into this one answer: who draws
+/// it, who divides it into cells, who keeps what is in it, and who gives it to others. Asked at every place anew, they did not say the same, and a long line was walked through again for each `||`.
+///
+/// One walk from left to right. What stands open has a beginning, and perhaps an end that is not sure: two strokes that something could also begin with. What comes behind them decides.
+/// Tests: reader_tests.blood, secrets_tests.blood.
+namespace markdown
+
+/// `Name`: one that stands in place of a password. `Open`: something begins here and has no end. It reaches as far as somebody can still close it: not over a name or a piece of code.
+@derive(Copy, Eq, Show)
+pub enum Held { Value, Name, Open }
+
+/// From `from` to `to`, with the strokes. `waits`: somebody is at it, so it is not taken yet.
+@derive(Copy, Eq, Show)
+pub struct Piece { from: u64, to: u64, held: Held, waits: bool = false }
+
+/// What stands between strokes in the line `from..to`, in order.
+pub struct Reading {
+    from: u64 = 0
+    to: u64 = 0
+    pieces: Vec<Piece> = []
+    /// Somebody is in the middle of a password, so the page is not saved.
+    half: bool = false
+    /// The first place at which anything ever stood open. Words for others end here.
+    first: Option<u64> = .None
+}
+
+/// The piece that begins at `at`. By halves: a line can have as many links as passwords.
+fn Reading.at(r: Reading, at: u64) -> Option<Piece> {
+    let ix = r.behind(at)
+    if ix < r.pieces.len() && r.pieces[ix].from == at { .Some(r.pieces[ix]) } else { .None }
+}
+
+/// How many pieces begin before `at`.
+fn Reading.behind(r: Reading, at: u64) -> u64 {
+    let (low, high) = (0u64, r.pieces.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if r.pieces[mid].from < at { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// A password or a name begins at `at`: what is in it means nothing else.
+fn Reading.whole(r: Reading, at: u64) -> Option<Piece> { match r.at(at) { .Some(p) if p.held != Held.Open => .Some(p), _ => .None } }
+
+fn Reading.first_value(r: Reading) -> Option<u64> {
+    for p in r.pieces { if p.held == Held.Value { return .Some(p.from) } }
+    .None
+}
+
+/// The letters at which the walk stops.
+priv const STOPS: std.bytes.ByteSet = std.bytes.ByteSet.of(b"|\\`")
+
+/// What is known in the middle of the walk.
+priv struct Walk {
+    out: Reading
+    /// Where somebody writes. Nothing is taken from what is open there, for the next letter can make another password of it.
+    caret: Option<u64>
+    /// Where the open one begins, and its end that is not sure.
+    at: Option<u64> = .None
+    end: Option<u64> = .None
+    /// A piece of code began in the open one and has no end: ends behind it are not sure.
+    loose: bool = false
+    /// The first whole piece of code in it.
+    code: Option<u64> = .None
+}
+
+/// Reads the line `from..to`. `others`: for somebody else than the person at the screen. Code hides nothing from them, and nobody writes there.
+fn read_line(b: [u8], from: u64, to: u64, caret: Option<u64> = .None, others: bool = false) -> Reading {
+    let w = Walk { out: Reading { from, to }, caret }
+    // Nearly every line ends here.
+    if !strokes_in(b, from, to) || relation_in(b, from, to) { return w.out }
+    let quotes = Before { at: from }
+    // `behind`: where the last name ends. `named`: the same, while no space came between it and `looked`.
+    let (i, behind, named, looked, no_code) = (from, u64.MAX, Option<u64>.None, from, false)
+    while i < to {
+        i = STOPS.find_first(b[0..to], i) ?? break
+        if b[i] == '\\' { i += if w.at is .None && !others { 2 } else { 1 }; continue }
+        if b[i] == '`' {
+            if !others && i + 1 < to && b[i + 1] != '`' {
+                if w.at is .None {
+                    if !no_code { if sign_at(b, i + 1, to, 1, '`') is .Some(end) { i = end + 1; continue } else { no_code = true } }
+                } else if fresh_code(b, i, from, to) {
+                    let end = std.bytes.find_byte(b, i + 1, to, '`')
+                    // Strokes in the code say nothing about the password before it.
+                    if end == to { w.loose = true } else if b[end - 1] != ' ' { if w.code is .None { w.code = .Some(i) }; i = end + 1; continue }
+                }
+            }
+            i += 1
+            continue
+        }
+        let j = i
+        while j < to && b[j] == '|' { j += 1 }
+        let long = j - i
+        if long < 2 { i = j; continue }
+        if has_dots(b, j, to) {
+            w.before_name(b, i, j)
+            let end = end_of_name(b, j + DOTS.len, to)
+            if end is .Some(e) { w.out.pieces.push(Piece { from: j - 2, to: e + 2, held: .Name }) } else { w.open_at(j - 2) }
+            i = match end { .Some(e) => e + 2, .None => j + DOTS.len }
+            behind = i
+            named = if end is .Some(_) { .Some(i) } else { .None }
+            looked = i
+            continue
+        }
+        // Behind the last strokes stands nothing yet, and behind those that are just typed neither.
+        let typed = caret is .Some(c) && c == j
+        let last = j == to || typed
+        let word = !last && in_word_at(b, j, to)
+        let spaced = i > from && b[i - 1] == ' '
+        let begins = long == 2 && (last || b[j] != ' ') && (i == behind || i == from || quotes.opens(b, i))
+        if named is .Some(_) && i > looked { if std.bytes.find_byte(b, looked, i, ' ') < i { named = .None }; looked = i }
+        match w.at {
+            .None => {
+                if begins { w.begin(i) }
+                else if others && long == 2 && in_code(b, i) { w.open_at(i); w.out.pieces.push(Piece { from: i, to: i, held: .Value }) }
+                // The end of a password whose beginning the name before it has taken along.
+                else if named is .Some(f) && !spaced && !word && i != behind { w.open_at(f); w.out.pieces.push(Piece { from: f, to: j, held: .Open }); named = .None }
+            }
+            .Some(at) => {
+                if long >= 4 && word {
+                    // Two that touch: `||a||||b||`.
+                    w.near(at, i)
+                    if !spaced { w.take(b, j - 4, j, w.loose) }
+                    w.begin(j - 2)
+                } else if long == 2 && spaced {
+                    if begins && w.end is .Some(end) { w.take(b, end, i, true); w.begin(i) }
+                } else if word {
+                    if !w.loose || w.end is .Some(_) {
+                        w.near(at, j)
+                        if w.end is .Some(end) { w.take(b, end, j, true) }
+                        w.drop()
+                        if begins { w.begin(i) }
+                    }
+                } else if begins || w.loose || (long >= 4 && !last && b[j] != ' ') || (long > 2 && typed) { w.end = .Some(j - 2) }
+                else { w.take(b, j - 2, j, false) }
+            }
+        }
+        i = j
+    }
+    if w.at is .Some(_) { if w.end is .Some(end) { w.take(b, end, to, true) } else { w.leave(b, to) } }
+    if caret is .Some(c) && w.out.pieces.any(|p| p.held == Held.Open && p.from < c) { w.out.half = true }
+    move w.out
+}
+
+priv fn Walk.open_at(mut w: Walk, at: u64) { if w.out.first is .None { w.out.first = .Some(at) } }
+priv fn Walk.begin(mut w: Walk, at: u64) { w.open_at(at); w.at = .Some(at); w.end = .None; w.loose = false; w.code = .None }
+priv fn Walk.drop(mut w: Walk) { w.at = .None; w.end = .None; w.loose = false; w.code = .None }
+
+/// Somebody writes between `from` and `to`.
+priv fn Walk.near(mut w: Walk, from: u64, to: u64) -> bool {
+    let here = w.caret is .Some(c) && from < c && c < to
+    if here { w.out.half = true }
+    here
+}
+
+/// The open one ends with the strokes at `end`. `read`: so far the line was looked at to say so. `doubt`: what stands in front of `read` said it, and not the strokes alone.
+priv fn Walk.take(mut w: Walk, b: [u8], end: u64, read: u64, doubt: bool) {
+    let at = w.at ?? return
+    let inside = w.near(at, end + 2)
+    if !only_signs(b, at + 2, end) {
+        let waits = inside || doubt && w.caret is .Some(c) && at < c && c <= read
+        w.out.half = w.out.half || waits
+        w.out.pieces.push(Piece { from: at, to: end + 2, held: .Value, waits })
+    }
+    w.drop()
+}
+
+/// Nothing ends the open one before `to`.
+priv fn Walk.leave(mut w: Walk, b: [u8], to: u64) {
+    let at = w.at ?? return
+    let end = w.code ?? to
+    while end > at + 2 && b[end - 1] == ' ' { end -= 1 }
+    w.out.pieces.push(Piece { from: at, to: end, held: .Open })
+    w.drop()
+}
+
+/// A name begins with the last two of the strokes `i..j`. It is never a part of a password (#1175).
+priv fn Walk.before_name(mut w: Walk, b: [u8], i: u64, j: u64) {
+    if w.at is .None { return }
+    if j - i >= 4 && b[j - 5] != ' ' { w.take(b, j - 4, j, false) }
+    else if w.end is .Some(end) { w.take(b, end, j, true) }
+    else { w.leave(b, i) }
+}
+
+/// The first password of a text that somebody began and did not end: from its two strokes to the last place in its line where two more can end it.
+pub fn unfinished(text: str) -> Option<(u64, u64)> {
+    let b: [u8] = text
+    let fence = Fence {}
+    let from = 0u64
+    for line in text.split("\n") {
+        if fence.next(line) == Place.Outside && line.contains("||") {
+            for p in read_line(b, from, from + line.len).pieces { if p.held == Held.Open && b[p.from] == '|' { return .Some((p.from, p.to)) } }
+        }
+        from += line.len + 1
+    }
+    .None
+}
+
+/// A "`" that begins code and is no letter of a password: behind a space or a bracket, and with a word right behind it.
+priv fn fresh_code(b: [u8], at: u64, from: u64, to: u64) -> bool { (at == from || b[at - 1] == ' ' || b[at - 1] == '(') && at + 1 < to && b[at + 1] != ' ' && b[at + 1] != '`' }
+
+/// `loan ||--o{ item`, `a }|..|| b`: in Mermaid's diagram of tables `||` says "exactly one", at either end of a line between two tables (packages/diagram-er/src/parser/lexer.ts:195-224, 13.0.0). A task
+/// with such a diagram was refused, and the AI did not get these lines. In doubt it is a password: so no other `||` is in the line, and the relation stands between
+/// spaces or, as in the documents of Mermaid, between two names: `id1||--||id2`. Behind `-p` stands no name of a table.
+priv fn relation_in(b: [u8], from: u64, to: u64) -> bool {
+    let at = from
+    while at + 6 <= to && !(a_line(b, at + 2) && one_end(b[at..at + 2], b"}|", b"}o", b"|o") && one_end(b[at + 4..at + 6], b"|{", b"o{", b"o|")) { at += 1 }
+    if at + 6 > to { return false }
+    let end = at + 6
+    let named = at > from && in_word_before(b, at) && !is_option(b, at)
+    if (at > from && !named && !is_space(b[at - 1])) || (end < to && !is_space(b[end]) && !(named && in_word_at(b, end, to))) { return false }
+    strokes_in(b, at, end) && !strokes_in(b, from, at) && !strokes_in(b, end, to)
+}
+
+priv fn strokes_in(b: [u8], from: u64, to: u64) -> bool {
+    let at = from
+    while at + 1 < to { if b[at] == '|' && b[at + 1] == '|' { return true }; at += 1 }
+    false
+}
+
+priv fn has_dots(b: [u8], at: u64, to: u64) -> bool { at + DOTS.len <= to && b[at] == 226 && std.text.from_utf8_lossy(b[at..at + DOTS.len]) == DOTS }
+
+/// What a name is made of (`small_words`). So one that somebody did not finish, or that has nothing behind it, never reaches as far as the signs of the next value.
+priv fn in_name(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' }
+
+/// Where a name ends that begins at `from`.
+priv fn end_of_name(b: [u8], from: u64, to: u64) -> Option<u64> {
+    let end = from
+    while end < to && in_name(b[end]) { end += 1 }
+    if end > from && end + 1 < to && b[end] == '|' && b[end + 1] == '|' { .Some(end) } else { .None }
+}
+
+/// Whether a letter or a digit of any script begins at `at`. Quotes, dashes, arrows, small pictures and `。` are none.
+priv fn letter_at(b: [u8], at: u64, to: u64) -> bool {
+    at < to && if b[at] < 128 { std.text.is_ascii_alnum(b[at]) } else { std.text.is_alphanumeric(first_char(b[at..std.num.min(at + 4, to)])) }
+}
+
+/// A letter or a digit right beside `||` says that it joins two words, `a||b||c`. Only in a script that puts spaces between its words: Chinese, Japanese, Korean, Thai and others write a password
+/// right behind the word for it, and go on right behind the password. Up to U+0DFF and from U+1E00 to U+1FFF all scripts have spaces. A few of the others have them too, Georgian for one: there it
+/// stays a password, as in every doubt. And of the digits only the ordinary ones, for behind a password `¹` is the mark of a footnote.
+priv fn joins_words(c: std.text.Char) -> bool { (c < 0x0E00 || (c >= 0x1E00 && c < 0x2000)) && (std.text.is_alphabetic(c) || (c >= '0' && c <= '9')) }
+
+fn in_word_at(b: [u8], at: u64, to: u64) -> bool { at < to && joins_words(first_char(b[at..std.num.min(at + 4, to)])) }
+
+/// The same for the letter that ends before `at`.
+priv fn in_word_before(b: [u8], at: u64) -> bool {
+    let from = at - 1
+    while from > 0 && b[from] >= 128 && b[from] < 192 { from -= 1 }
+    joins_words(first_char(b[from..at]))
+}
+
+priv fn first_char(b: [u8]) -> std.text.Char { std.text.decode_char(std.text.from_utf8_lossy(b), 0).c }
+
+/// `' '` and `", "`: a text between quotes in which no letter and no digit stands.
+priv fn only_signs(b: [u8], from: u64, to: u64) -> bool {
+    if to - from < 2 || (b[from] != '\'' && b[from] != '"') || b[to - 1] != b[from] { return false }
+    for at in from..to { if letter_at(b, at, to) { return false } }
+    true
+}
+
+priv fn is_quote(c: u8) -> bool { c == '\'' || c == '"' }
+
+priv fn one_end(x: [u8], many: [u8], some: [u8], perhaps: [u8]) -> bool { x == b"||" || x == many || x == some || x == perhaps }
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+/// `--`, `..`, `.-` and `-.`.
+priv fn a_line(b: [u8], at: u64) -> bool { (b[at] == '-' || b[at] == '.') && (b[at + 1] == '-' || b[at + 1] == '.') }
+
+/// Whether a text in `'` and one in `"` is open at `at`, which stands in this line. Whoever goes through a long text takes it along, for a walk back to the beginning of the line for each `||` is a
+/// second walk (#1089).
+priv struct Before { at: u64, one: bool = false, two: bool = false }
+
+priv fn Before.go(mut l: Before, b: [u8], to: u64) {
+    while l.at < to {
+        let c = b[l.at]
+        if c == '\n' { l.one = false; l.two = false }
+        // One between two letters is an apostrophe: "don't".
+        else if is_quote(c) && !(l.at > 0 && in_word(b[l.at - 1]) && in_word(b[l.at + 1])) { if c == '\'' { l.one = !l.one } else { l.two = !l.two } }
+        l.at += 1
+    }
+}
+
+/// Which signs before a `||` say that nothing begins there. All others say nothing against it: behind `;` and `+` a password stands as well as behind a space.
+priv fn Before.opens(mut l: Before, b: [u8], at: u64) -> bool {
+    match b[at - 1] {
+        // A sign that is none, and the end of a call, `f(a)||b||')'`. What is behind "`" and "{" is looked at by `in_code`.
+        '\\' | ')' | ']' | '}' | '`' | '{' => false
+        // Behind a text that ends, `'%'||:term`, it joins; behind a quote that begins one a password can stand.
+        '\'' => { l.go(b, at - 1); !l.one }
+        '"' => { l.go(b, at - 1); !l.two }
+        _ => !in_word_before(b, at) || is_option(b, at)
+    }
+}
+
+/// An option of one letter, behind which a command has its password: `mysql -u app -p||x||`.
+priv fn is_option(b: [u8], at: u64) -> bool { at > 1 && std.text.is_ascii_alpha(b[at - 1]) && b[at - 2] == '-' && (at == 2 || b[at - 3] == ' ' || b[at - 3] == '\n') }
+
+/// A whole value right behind a sign of code: `||hunter2||` and {||hunter2||}. On a page that is code, and the person sees it. In words from outside it is a password all the same (#1089). `||` alone
+/// is the sign that somebody writes about, and a name is none. It looks as far as the next `||` and no further: a page can keep 4 MB of code in one text, and all pages wait meanwhile.
+priv fn in_code(b: [u8], at: u64) -> bool {
+    if at == 0 || at + 1 >= b.len || b[at] != '|' || b[at + 1] != '|' || (b[at - 1] != '`' && b[at - 1] != '{') { return false }
+    if has_dots(b, at + 2, b.len) { return false }
+    let close: u8 = if b[at - 1] == '{' { '}' } else { '`' }
+    let to = at + 2
+    while to + 1 < b.len && b[to] != close && b[to] != '\n' && !(b[to] == '|' && b[to + 1] == '|') { to += 1 }
+    to + 1 < b.len && b[to] == '|' && b[to + 1] == '|' && read_line(b[at..to + 2], 0, to + 2 - at).pieces.any(|p| p.held == Held.Value)
+}
