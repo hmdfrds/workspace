@@ -169,8 +169,8 @@ stateDiagram-v2
   waiting --> ready: the value was removed
 ```
 
-- The window still draws, takes keys and hears the workers. Saves and messages wait. A message that the vault refused goes back to the chat, above the field if a later draft has taken its place. A retry never sends it.
-- A letter typed next to the closing bars can change what Markdown sees. Both a retry and a late answer look for the value already recognised (`Value.again`). If the person replaced it, the answer leaves the new words alone. Ctrl+Z takes back what was typed since and then the name.
+- The window still draws, takes keys and hears the workers. Saves and messages wait. A message that the vault refused goes back to the chat, above the field if a later draft has taken its place. A retry never sends it. A [copied password](../../app/clipboard.blood) still expires after 90 seconds, also while the window waits to close.
+- A letter typed next to the closing bars can change what Markdown sees. Both a retry and a late answer look for the value already recognised (`Value.again`). If the person replaced it, the answer leaves the new words alone. A replacement during the wait keeps the same retry time. Ctrl+Z takes back what was typed since and then the name.
 - **Keep editing** takes back the close while the vault is busy or has refused the value. The connection and the terminals stay open. If the vault accepts all the passwords while the window is still closing, the last saves go out. Only then can **Close anyway** appear.
 - Until the vault accepts the value the newest words can be in memory alone. A crash or a forced shutdown can lose them.
 
