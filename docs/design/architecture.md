@@ -391,6 +391,7 @@ flowchart LR
   L["one list, before every command<br/>(pkg/vcs/settings.blood)"] -->|goes before them| G[git] --> A["the same answer<br/>on every computer"]
 ```
 
+- **No program of a project is started.** Git lets a project name programs that turn its files into text, and starts them also when it shows nothing and only searches (`git log -S`). Five questions lacked the switch against it, for it was written at each question (#1174). Now the same place adds it to every `log`, `diff` and `show`.
 - **One list for every git**, and not a switch at each question, for the next question would lack it. Each of 71 settings was tried alone against 34 questions of all kinds: 12 changed answers. What is on the list has a test that fails without it.
 - **Of the environment only `GIT_CONFIG…`, `GIT_EXEC_PATH` and `GIT_DEFAULT_…` are let in.** `GIT_DIFF_OPTS` would even go before the switches of the program.
 - **Nothing is fetched**, by an old git neither: `GIT_NO_LAZY_FETCH` is known since 2.45, so `GIT_ALLOW_PROTOCOL=none` stands beside it. Tried with 2.54 on Windows and with 2.43 in a Linux.
