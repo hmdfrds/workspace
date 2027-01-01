@@ -47,7 +47,7 @@ The name of a secret, `||•••• orders-db||`, is made of small letters, di
 
 Until #1175 it was a list of signs that may stand before it, and each sign that was missing left a password in plain text.
 
-**What it costs:** some words are taken for a password that are none. They go into Secrets, and Ctrl+Z brings them back.
+**What it costs:** some words are taken for a password that are none. They go into Secrets, where they can be shown and copied. Ctrl+Z does not bring them back, for no step of it holds a password (`Page.put_name`). That is still the smaller harm: words in Secrets are found again, and a password that was missed stays in the history and is with the provider of the AI. Backticks around such words keep them as they are.
 
 | | Example |
 |---|---|
