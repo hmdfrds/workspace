@@ -1,0 +1,179 @@
+/// The second launch must stop before a click can take the first one's
+/// list, even when the click names a different task (#1197).
+namespace workspace
+
+priv fn try_second(board: bool) needs { std.test.Asserts, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, desktop.Front, vault.Vault } fails { std.sys.IoError, std.Malformed } {
+    for opening in [desktop.Opening.Other, desktop.Opening.Unavailable] {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let old = "${root}/Today/2024-10-01.md"
+        let list = "${root}/Tasks/pending-boxes.json"
+        let line = "- [ ] Ship"
+        let d = on_day(root, "- [ ] Other", [("Tasks/ship.md", "# Ship"), ("Tasks/second.md", "# Other"), ("Today/2024-10-01.md", line.clone())])?
+        let here = "${root}/Today/${std.time.format_date(d.s.today.day)}.md"
+        d.send(.Go(.Tasks))
+        let keepers = Keepers {}
+        provide { refused.Held("/Today/2024-10-01.md", false, true) } {
+            d.send(.Tasks(.Tick { key: "ship.md" }))
+            done_by(mut d, mut keepers)
+        }
+        assert d.s.tasks.ready_boxes().len() == 1
+        let bytes = std.sys.Fs.read(list)?
+        let entry = entrance(root, opening)
+        if entry == Entrance.Open {
+            let other = desk.of(State.of(root.clone(), d.s.today.day))
+            let second = Keepers {}
+            other.s.recover_waiting(opening)
+            other.s.today.begin()
+            other.s.look()
+            other.send(.Go(if board { .Tasks } else { .Today }))
+            done_by(mut other, mut second)
+            assert std.sys.Fs.read_text(old)? == line && std.sys.Fs.read(list)? == bytes
+            if board { other.send(.Tasks(.Tick { key: "second.md" })) }
+            else { on_page(mut other, .Page { top: 0.0, stroke: .Tick { line: 0 } }); other.s.keep_all() }
+            done_by(mut other, mut second)
+        }
+        std.test.assert_eq_str("first day after second click", std.sys.Fs.read_text(old)?, line)
+        std.test.assert_eq_str("second day after second click", std.sys.Fs.read_text(here)?, "- [ ] Other")
+        assert std.sys.Fs.read(list)? == bytes && std.sys.Fs.read_text("${root}/Tasks/second.md")? == "# Other"
+        if opening == desktop.Opening.Other { assert entry == Entrance.Wait }
+        else { assert entry == Entrance.Refused }
+        // It is still the first window, with its own answer and the same keeper.
+        d.s.keep_all()
+        done_by(mut d, mut keepers)
+        std.test.assert_eq_str("the first window finished", std.sys.Fs.read_text(old)?, "- [x] Ship")
+        assert d.s.tasks.ready_boxes().len() == 0
+    }
+}
+
+test "a click in Tasks cannot finish another window's waiting click (#1197)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Front, vault.Vault } { try_second(true)? }
+}
+
+test "a click in Today cannot finish another window's waiting click (#1197)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Front, vault.Vault } { try_second(false)? }
+}
+
+test "a picture reads the pages and leaves the drafts and the list of visits alone (#1197)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let files = [("draft.json", "unfinished draft"), ("draft-recovery.json", "unfinished recovery"), ("seen.json", "unfinished list"), ("open-today.json", "still being written")]
+        for (file, words) in files { std.sys.Fs.write("${folder}/${file}", std.bytes.of_str(words))? }
+        std.sys.Fs.make_dir_all("${folder}/Wiki")?
+        std.sys.Fs.write("${folder}/Wiki/a.md", std.bytes.of_str("# Read this page"))?
+        let count = std.sys.Fs.list(folder)?.len()
+        read_wiki_picture(folder)
+        for (file, words) in files {
+            let path = "${folder}/${file}"
+            std.test.assert_msg(std.sys.Fs.exists(path)?, file)
+            std.test.assert_eq_str(file, std.sys.Fs.read_text(path)?, words)
+        }
+        assert std.sys.Fs.list(folder)?.len() == count
+    }
+}
+
+/// A real file worker and the same wait for its replies as in a picture.
+fn read_wiki_picture(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.Tasks, http.Tls, http.HostLookup, http.Client, wsl.Programs, std.sys.Net, std.sys.Poll } {
+    let s = State.of(folder, std.time.civil_from_days(20_000))
+    s.wants.push(.Look)
+    let jobs = std.sync.Channel.new<Job>(0)
+    let told = std.sync.Channel.new<Msg>(0)
+    let sink = told.sink()
+    let around = Around { picture: true, env: vcs.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+    scope {
+        let worker = fork { files_behind(jobs, around, sink) }
+        s.settle(.Wiki, 0, told, "", around) { move job => let _ = jobs.try_send(move job) }
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move worker)
+    }
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move told)
+    assert s.still && s.wiki.pages.len() == 1
+}
+
+test "the notice shows which folder and lets the person close it, also during a retry (#1197)" {
+    let ask = std.sync.Channel.new<bool>(0)
+    let answers = std.sync.Channel.new<Entrance>(0)
+    defer { std.sync.Channel.release(move ask); std.sync.Channel.release(move answers) }
+    let folder = "Work/${"a long path/".repeat(50)}notes"
+    for entry in [Entrance.Wait, Entrance.Refused, Entrance.Taskbar] {
+        let w = WaitingForFolder { folder: folder.clone(), entry }
+        let scene = ui.Scene.new<TryFolder>(ASK_WIDE, ASK_HIGH)
+        let _ = scene.step_with(w, mut ui.FakeShell {}, desk.letters(), draw_wait)
+        let root = ui.key("ask")
+        assert scene.rect_of(root.child("folder")).is_some()
+        let buttons = root.child("b")
+        let retry = scene.rect_of(buttons.child("retry"))
+        assert retry.is_some() == (entry != Entrance.Wait)
+        let at = scene.rect_of(buttons.child("close")) ?? { assert false; continue }
+        assert at.x >= 0.0 && at.y >= 0.0 && at.x + at.w <= ASK_WIDE && at.y + at.h <= ASK_HIGH
+        let start = w.check(.Try, ui.Cmds.new<TryFolder>(), ask, answers)
+        assert start.pop() is .Some(.After { msg: .Hear, .. })
+        let _ = w.check(.Try, ui.Cmds.new<TryFolder>(), ask, answers)
+        assert w.asking && ask.try_recv() is .Ok(true) && ask.len() == 0
+        let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+        for e in [ui.Input.Down { x, y }, .Up { x, y }] {
+            scene.input_with(mut w, e, draw_wait, |mut w, move msg, move cmds| w.check(move msg, move cmds, ask, answers))
+        }
+        assert w.closed
+        let _ = answers.try_send(Entrance.Open)
+        let _ = w.check(.Hear, ui.Cmds.new<TryFolder>(), ask, answers)
+        assert w.entry == entry && answers.try_recv() is .Ok(.Open)
+    }
+}
+
+test "busy tries again, a refusal waits for a click, only ownership can start the editor (#1197)" {
+    let ask = std.sync.Channel.new<bool>(0)
+    let answers = std.sync.Channel.new<Entrance>(0)
+    defer { std.sync.Channel.release(move ask); std.sync.Channel.release(move answers) }
+    provide { std.sys.Host, desktop.Front } {
+        assert entrance("folder", .Owner) == Entrance.Open
+        assert entrance("folder", .Unavailable) == Entrance.Refused
+    }
+    for end in [Entrance.Shown, Entrance.Open] {
+        let w = WaitingForFolder { folder: "my pages", entry: .Wait }
+        for result in [Entrance.Wait, Entrance.Taskbar, Entrance.Refused, end] {
+            let _ = w.check(.Try, ui.Cmds.new<TryFolder>(), ask, answers)
+            assert ask.try_recv() is .Ok(true)
+            let pause = w.check(.Hear, ui.Cmds.new<TryFolder>(), ask, answers)
+            assert pause.pop() is .Some(.After { msg: .Hear, .. }) && w.asking
+            let _ = answers.try_send(result)
+            let next = w.check(.Hear, ui.Cmds.new<TryFolder>(), ask, answers)
+            assert w.entry == result && !w.asking && w.closed == (result == end)
+            match result {
+                .Wait => { assert next.pop() is .Some(.After { msg: .Try, .. }) }
+                .Refused | .Taskbar => { assert next.is_empty() }
+                .Shown | .Open => { assert next.pop() is .Some(.Quit) }
+            }
+        }
+    }
+}
+
+test "the whole notice fits on one and on two pixels to a point (#1197)" {
+    provide { ui.WindowHost } {
+        for scale in [ui.BackingScale.Scale1x, .Retina2x] {
+            let win = ui.Window.open(ASK_WIDE, ASK_HIGH, "Waiting", .Dark, .Headless { scale })
+            defer win.close()
+            assert win.is_open()
+            let (wide, high) = inside(win, (ASK_WIDE, ASK_HIGH))
+            for entry in [Entrance.Wait, Entrance.Refused, Entrance.Taskbar] {
+                let w = WaitingForFolder { folder: "Packing notes", entry }
+                let scene = ui.Scene.new<TryFolder>(wide, high)
+                let _ = scene.step_host_with_deferred(w, mut win, draw_wait)
+                let root = ui.key("ask")
+                let ids: Vec<ui.Id> = [root.child("title"), root.child("words"), root.child("folder"), root.child("b").child("close")]
+                if entry != Entrance.Wait { ids.push(root.child("b").child("retry")) }
+                for id in ids {
+                    let r = scene.rect_of(id) ?? { assert false; continue }
+                    assert r.x >= 0.0 && r.y >= 0.0 && r.w > 0.0 && r.h > 0.0
+                    assert r.x + r.w <= ASK_WIDE && r.y + r.h <= ASK_HIGH
+                }
+            }
+            assert wide == ASK_WIDE && high == ASK_HIGH
+        }
+    }
+}
