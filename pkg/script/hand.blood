@@ -9,6 +9,8 @@
 /// An act that changes what the page remembers says {"run":1,"call":1,"turn":true}, hears {"call":1,"turn":true}, reads the file, says {"run":1,"call":1,"save":"…","seen":"…"} and hears
 /// {"call":1,"saved":true}, {"call":1,"no":"why"}, or that it is its turn once more. With "free":true it gives the turn back and saves nothing.
 ///
+/// What wants something of Workspace says {"run":1,"call":2,"of":"asks","name":"tasks inspect","words":["address=Tasks/a.md"]} and hears {"call":2,"gave":{…}} or {"call":2,"no":"why","status":"Refused"}.
+///
 /// Either first says {"pid":4711} and reads one sign, before anything of the page runs. Either says {"broken":"why"} when the page does not load. Tests: process_tests.blood and data_tests.blood with node in the place of the engine, page_live_tests.blood with the engine itself.
 namespace script
 
@@ -144,7 +146,7 @@ const keeps = function (name, value) {
 }
 // Every list and object in the data: 60 ms for 4 MB (opencode 2.6.4, 2027-01-01).
 const things = (own, all = new Set()) => { if (own !== null && typeof own === 'object' && !all.has(own)) { all.add(own); for (const one of Object.values(own)) things(one, all) } return all }
-// The changes that wait, have their turn or are being saved, by their numbers (pkg/pages/data.blood).
+// What is not over, by its number: the changes that wait, have their turn or are being saved (pkg/pages/data.blood), and what Workspace is asked (pkg/pages/calls.blood).
 const open = new Map()
 let changes = 0
 const change = (run, make) => {
@@ -173,18 +175,44 @@ const change = (run, make) => {
         say({ run, call, save, seen })
       } catch (e) { say({ run, call, free: true }); end(no, e) }
     }
-    open.set(call, { hear })
+    open.set(call, { hear, run })
   })
   open.get(call).done = done
   say({ run, call, turn: true })
   return done
 }
 
-// Until nothing is open any more: a change that the page does not await is one all the same, and so is one that begins when another ends. When one fails the others still come to their end.
-const settled = async () => {
+// Values as the words of a command: \"address=Tasks/a.md\". What is left out may be undefined, for that is how a page hands on what it was not given.
+const wordsOf = values => {
+  if (values === null || typeof values !== 'object' || Array.isArray(values)) throw new Error('The values go into an object, as in { address }.')
+  const word = (name, v) => {
+    if (typeof v === 'string' || typeof v === 'number' && Number.isFinite(v)) return name + '=' + v
+    if (typeof v === 'boolean') return name + '=' + (v ? 'yes' : 'no')
+    throw new Error(`\"$${name}\" is $${v === null ? 'null' : typeof v === 'number' ? v : 'of the kind ' + typeof v}. A value is text, a number, yes or no, or a list of these.`)
+  }
+  return Object.entries(values).filter(([, v]) => v !== undefined).flatMap(([name, v]) => Array.isArray(v) ? v.map(one => word(name, one)) : [word(name, v)])
+}
+// The next one is said when the one before is over, so the other side never has two of a run.
+let before = Promise.resolve()
+const reach = (run, of, name, values) => {
+  if (now !== run) throw new Error('This comes too late: the answer was given already.')
+  if (typeof name !== 'string' || !name) throw new Error(`Say what you want, as in ws.ask('tasks due').`)
+  const call = ++changes, words = wordsOf(values)
+  const one = { run, hear: () => {} }
+  open.set(call, one)
+  one.done = before.then(() => new Promise((ok, no) => {
+    one.hear = said => { open.delete(call); said.no === undefined ? ok(said.gave) : no(Object.assign(new Error(said.no), { status: said.status })) }
+    say({ run, call, of, name, words })
+  }))
+  before = one.done.catch(() => {})
+  return one.done
+}
+
+// Until nothing of this run is open any more: a change that the page does not await is one all the same, and so is one that begins when another ends. When one fails the others still come to their end.
+const settled = async run => {
   let bad
-  while (open.size) {
-    for (const one of await Promise.allSettled([...open.values()].map(o => o.done))) if (one.status === 'rejected') bad ??= one
+  for (let left; (left = [...open.values()].filter(o => o.run === run)).length;) {
+    for (const one of await Promise.allSettled(left.map(o => o.done))) if (one.status === 'rejected') bad ??= one
     await new Promise(next => setImmediate(next))
   }
   if (bad) throw bad.reason
@@ -206,7 +234,9 @@ const tools = (folders, number, act) => {
   const read = async () => held().data
   // At once and not as a promise: a question that does not await it would answer as if it were done.
   const once = make => { if (!act) throw new Error('Only an act changes what the page remembers.'); return change(number, make) }
-  return { folder, run, read, change: once, projects: Object.keys(folders), here: FOLDER }
+  const ask = (name, values = {}) => reach(number, 'asks', name, values)
+  const does = (name, values = {}) => { if (!act) throw new Error('Only an act changes something. To ask there is ws.ask.'); return reach(number, 'acts', name, values) }
+  return { folder, run, read, change: once, ask, do: does, projects: Object.keys(folders), here: FOLDER }
 }
 
 // `now`: the question that runs. `whose`: the one that started what runs at this moment, also in a timer of it.
@@ -228,11 +258,11 @@ const serve = async () => {
     now = order.run
     try {
       const answer = await page[order.of][order.name].run(order.values, tools(order.folders, order.run, order.of === 'acts'))
-      await settled()
+      await settled(order.run)
       over(order.run, { well: typeof answer === 'string' ? answer : answer === undefined ? '' : JSON.stringify(answer, null, 1) })
     } catch (e) {
       // What it began before it failed is no half: whoever hears of the fault can look, and nothing is on its way any more.
-      await settled().catch(() => {})
+      await settled(order.run).catch(() => {})
       over(order.run, { failed: why(e) })
     }
   })
