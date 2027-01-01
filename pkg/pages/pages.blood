@@ -4,10 +4,11 @@
 ///     Heard ──▶ Book.on ──▶ Order
 ///     somebody asks          start, feed or end a process (pkg/script)
 ///     a process speaks       answer somebody at the door
-///     the disk has it        save a version (keeper.blood)
+///     the disk has it        save a version, or a line of who did what (keeper.blood)
 ///
-/// One question is a `Run` (run.blood). Who gets a process, and when, is in turns.blood. What a page offers is in about.blood, and what runs of it in version.blood.
-/// Tests: pages_tests.blood, and every order of a small world in orders_tests.blood.
+/// One question or act is a `Run` (run.blood). Who gets a process, and when, is in turns.blood. What a page offers is in about.blood, what runs of it in version.blood, and who did what with it
+/// in acts.blood.
+/// Tests: pages_tests.blood, for acts book_acts_tests.blood, and every order of a small world in orders_tests.blood.
 namespace pages
 
 /// What somebody wants. `values`: words as "project=shop".
@@ -16,12 +17,15 @@ pub enum Want {
     About { page: str }
     Use { page: str, why: str }
     Ask { page: str, ask: str, values: Vec<str> }
+    /// `number`: the version whose act is meant.
+    Do { page: str, number: u64, act: str, values: Vec<str> }
     Run { run: u64 }
     Stop { run: u64 }
 }
 
-/// `from`: whom to answer. `seen`: what the disk says of the pages that it is about (`Want.look`). `folders`: the projects, by their names. `wall`: ms since 1970.
-pub struct Asked { from: u64, want: Want, seen: Vec<Page> = [], folders: Vec<(str, str)> = [], wall: i64 = 0 }
+/// `from`: whom to answer. `by` and `listed`: who it is and the values of an act, for the list of who did what (`Want.listed`). `seen`: what the disk says of the pages that it is about
+/// (`Want.look`). `folders`: the projects, by their names. `wall`: ms since 1970.
+pub struct Asked { from: u64, by: str = "", listed: str = "", want: Want, seen: Vec<Page> = [], folders: Vec<(str, str)> = [], wall: i64 = 0 }
 
 pub enum Heard {
     Asked(Asked)
@@ -31,6 +35,8 @@ pub enum Heard {
     Gone { id: u64, why: str, printed: str }
     /// What became of a version that was to be saved.
     Kept(Kept)
+    /// The line about an act is written (`Order.Note`). `why`: why not. "": it is there.
+    Noted { run: u64, why: str }
 }
 
 /// For pkg/script, which does it without waiting. `id`: the process.
@@ -55,6 +61,7 @@ pub enum Status {
     Absent       // there is no such page, ask or run
     Refused      // nothing was done
     Unavailable  // the page, its script or the disk failed
+    Unknown      // an act was broken off, and nobody knows how far it came
 }
 
 @derive(Eq)
@@ -65,6 +72,8 @@ pub enum Order {
     Tell { from: u64, reply: Reply }
     /// Save this version. `Heard.Kept` has to come back.
     Keep { page: str, used: Used }
+    /// Write this line into the list of who did what. `Heard.Noted` has to come back.
+    Note { page: str, deed: Deed }
 }
 
 /// `next`: the number of the next run. `ids`: how many processes there were.
@@ -80,6 +89,7 @@ pub fn Book.on(mut b: Book, heard: Heard, now: i64) -> Vec<Order> {
         .Said { id, line, printed } => b.said(id, line, printed, now)
         .Gone { id, why, printed } => b.gone(id, "${why}${beside(printed)}", now)
         .Kept(k) => b.kept(k, now)
+        .Noted { run, why } => b.noted(run, why, now)
     }
     b.turn(now)
 }
@@ -105,7 +115,7 @@ priv fn Book.asked(mut b: Book, a: Asked, now: i64) {
         .List => b.tell(a.from, .Read, list_of(a.seen))
         .About { page } => match found(a.seen, page) {
             .Err(why) => b.tell(a.from, .Absent, why)
-            .Ok(p) => b.tell(a.from, if p.wrong == "" { .Read } else { .Unavailable }, p.say())
+            .Ok(p) => b.tell(a.from, if p.wrong == "" { .Read } else { .Unavailable }, "${p.say()}${b.deeds_of(p)}")
         }
         .Use { page, why } => match found(a.seen, page) {
             .Err(no) => b.tell(a.from, .Absent, no)
@@ -115,15 +125,8 @@ priv fn Book.asked(mut b: Book, a: Asked, now: i64) {
                 b.begin(a.from, page, .Use { why: why.trim().clone(), at: a.wall, before: p.used }, now)
             }
         }
-        .Ask { page, ask, values } => {
-            let p = match found(a.seen, page) { .Ok(p) => p, .Err(why) => { b.tell(a.from, .Absent, why); return } }
-            let .Some(used) = p.used else { b.tell(a.from, if p.wrong == "" { .Refused } else { .Unavailable }, p.say()); return }
-            let .Some(one) = used.asks.find_index(|x| x.name == ask) else { b.tell(a.from, .Absent, "${page} has no ask \"${ask}\".\n${lines_of(page, used.asks)}"); return }
-            match used.asks[one].values(values) {
-                .Err(why) => b.tell(a.from, .Refused, why)
-                .Ok(json) => b.begin(a.from, page, .Ask { ask: ask.clone(), values: json, folders: folders_of(a.folders), used: used.clone() }, now)
-            }
-        }
+        .Ask { page, ask, values } => b.call(a, page, .None, ask, values, now)
+        .Do { page, number, act, values } => b.call(a, page, .Some(number), act, values, now)
         .Run { run } => {
             let ix = b.find(run) ?? { b.tell(a.from, .Absent, no_run(run)); return }
             if b.runs[ix].stage is .Over { reply, .. } { b.orders.push(.Tell { from: a.from, reply: reply.clone() }); return }
@@ -132,15 +135,48 @@ priv fn Book.asked(mut b: Book, a: Asked, now: i64) {
         .Stop { run } => {
             let ix = b.find(run) ?? { b.tell(a.from, .Absent, no_run(run)); return }
             match b.runs[ix].stage {
-                .Over { .. } => b.tell(a.from, .Already, "Run ${run} was over already.")
+                .Over { .. } | .Ends { .. } | .Begins { lost: .Some(_), .. } => b.tell(a.from, .Already, "Run ${run} was over already.")
                 .Saves { .. } => b.tell(a.from, .Refused, "Run ${run} is being saved, and that cannot be stopped. See ws pages run ${run}.")
-                .Waits | .Works { .. } => { b.stop(ix, "It was stopped.", now); b.tell(a.from, .Done, "Run ${run} was stopped.") }
+                .Waits | .Begins { .. } | .Works { .. } => {
+                    // Whoever stops an act has most likely stopped to wait for it, and hears it here or nowhere.
+                    let begun = b.runs[ix].begun()
+                    b.stop(ix, "It was stopped.", now)
+                    b.tell(a.from, .Done, if begun { "Run ${run} was stopped. ${HOW_FAR}" } else { "Run ${run} was stopped." })
+                }
             }
         }
     }
 }
 
-priv fn no_run(run: u64) -> str { "There is no run ${run}. Answers are kept for ${KEPT_MS / 60_000} minutes, and not when Workspace was closed meanwhile." }
+/// Somebody asks a page, or wants it to do something. `number`: the version that an act was read in. None: a question, which the version answers that is in use now.
+priv fn Book.call(mut b: Book, a: Asked, page: str, number: Option<u64>, name: str, words: Vec<str>, now: i64) {
+    let p = match found(a.seen, page) { .Ok(p) => p, .Err(why) => { b.tell(a.from, .Absent, why); return } }
+    let .Some(used) = p.used else { b.tell(a.from, if p.wrong == "" { .Refused } else { .Unavailable }, p.say()); return }
+    let act = number is .Some(_)
+    let all = if act { used.acts.clone() } else { used.asks.clone() }
+    let .Some(one) = all.find_index(|x| x.name == name) else { b.tell(a.from, .Absent, "${page} has no ${if act { "act" } else { "ask" }} \"${name}\".\n${used.lines(page)}"); return }
+    if number is .Some(n) && n != used.number { b.tell(a.from, .Refused, "Nothing was done: ${page} is version ${used.number} now, and not ${n}. Read what it does now:\n${used.lines(page)}"); return }
+    let json = match all[one].values(words) { .Ok(json) => json, .Err(why) => { b.tell(a.from, .Refused, why); return } }
+    let deed: Option<Deed> = if act { .Some(Deed { run: b.next, by: a.by.clone(), version: used.number, act: name.clone(), values: a.listed.clone() }) } else { .None }
+    b.begin(a.from, page, .Call { deed, name: name.clone(), values: json, folders: folders_of(a.folders), used: used.clone() }, now)
+}
+
+/// What is being done just now, and who did what last. What runs is known here and comes first, however much was done since it began: its number is the only way to stop it.
+priv fn Book.deeds_of(b: Book, p: Page) -> str {
+    let lines: Vec<str> = []
+    let now = [r.n for r in b.runs if r.page == p.name && r.act && !(r.stage is .Over { .. })]
+    for r in b.runs {
+        if !now.contains(r.n) { continue }
+        let .Call { deed: .Some(own), .. } = r.what else { continue }
+        let d = match p.deeds.find_index(|x| x.run == r.n) { .Some(ix) => p.deeds[ix].clone(), .None => own.clone() }
+        lines.push(d.say(p.name, if r.stage is .Waits { "it waits" } else { "it runs" }))
+    }
+    for d in p.deeds { if !now.contains(d.run) { lines.push(d.say(p.name)) } }
+    if p.blind { lines.push("What was done before cannot be read now: ${FOLDER}/${p.name}/acts.jsonl.") }
+    if lines.len() == 0 { "" } else { "\nWhat was done with it last:\n${std.text.join(lines, "\n")}" }
+}
+
+priv fn no_run(run: u64) -> str { "There is no run ${run}. Answers are kept for ${KEPT_MS / 60_000} minutes, and not when Workspace was closed meanwhile. What a page did stands in ws pages about NAME." }
 
 priv fn found(seen: Vec<Page>, page: str) -> std.Result<Page, str> {
     match seen.find_index(|p| p.name == page) { .Some(ix) => .Ok(seen[ix].clone()), .None => .Err("There is no page \"${page}\". See ws pages.") }
@@ -168,9 +204,16 @@ export default {
       },
     },
   },
+  acts: {
+    delete: {
+      about: 'What this changes',
+      takes: { project: 'text', name: 'text' },
+      async run({ project, name }, ws) { /* as above */ return 'Deleted ' + name },
+    },
+  },
 }
-takes: text, number, yesno or list, with a ? when it may be left out. ws.run(words, { in: PROJECT }) gives code, text and errors. ws.folder(PROJECT) is where it lies, ws.projects are their names, ws.here is the folder of the page. All of Node is there. An ask only reads and changes nothing.
-Then: ws pages use NAME \"why\", and try each ask."
+takes: text, number, yesno or list, with a ? when it may be left out. ws.run(words, { in: PROJECT }) gives code, text and errors. ws.folder(PROJECT) is where it lies, ws.projects are their names, ws.here is the folder of the page. All of Node is there. An ask only reads. Whatever changes something is an act: who did it stands in a list, and it is never done twice by itself. Throw when it did not work, and await everything: what still goes on after the answer is ended.
+Then: ws pages use NAME \"why\", and try each ask and each act. An act really does it."
 
 priv fn list_of(seen: Vec<Page>) -> str {
     let lines: Vec<str> = []
@@ -182,7 +225,7 @@ priv fn list_of(seen: Vec<Page>) -> str {
 
 priv fn Page.say(p: Page) -> str {
     match p.used {
-        .Some(u) => "${p.name}, version ${u.number}: ${u.about.trim()}\n${lines_of(p.name, u.asks)}"
+        .Some(u) => "${p.name}, version ${u.number}: ${u.about.trim()}\n${u.lines(p.name)}"
         .None => "${p.name}: ${if p.wrong == "" { "nobody has put it to use yet." } else { p.wrong }} ws pages use ${p.name} \"why\""
     }
 }

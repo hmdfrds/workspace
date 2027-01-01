@@ -23,9 +23,9 @@ test "a question brings the projects along, and a version goes to the worker of 
         let d = window("")
         d.s.folder = "C:/Workspace"
         d.s.changes.facts.found = [repo.Found { folder: "C:/src", projects: [project("shop", "C:/src/shop", true), project("shop", "C:/src/tree", false), project("shop", "C:/other/shop", true), project("api", "C:/src/api", true)] }]
-        d.send(ask_window(5, ["pages", "ask", "branches", "merged", "project=shop"]))
+        d.send(.Asked(Asked { number: 5, command: command(["pages", "ask", "branches", "merged", "project=shop"]), by: "opencode" }))
         let .Page(.Ask { asked, folder }) = d.s.jobs.pop()? else { assert false; return }
-        assert folder == "C:/Workspace" && asked.from == 5 && asked.want is .Ask { page: "branches", .. }
+        assert folder == "C:/Workspace" && asked.from == 5 && asked.by == "opencode" && asked.want is .Ask { page: "branches", .. }
         assert asked.folders == [("shop", "C:/src/shop"), ("api", "C:/src/api")]
         d.send(.PageNews(.Keep(pages.Keep { folder: "C:/Workspace", page: "branches", number: 2, text: "{}" })))
         assert d.s.jobs.pop()? is .KeepPage(k) && k.number == 2 && Job.KeepPage(k).queue() == Queue.Files
@@ -64,11 +64,15 @@ test "without opencode the pages are listed all the same, and a question says wh
     }
 }
 
-priv const SUMS: str = "export default { about: 'Small sums', asks: {
+priv const SUMS: str = "import { appendFileSync } from 'node:fs'
+export default { about: 'Small sums', asks: {
   sum: { about: 'Adds', takes: { a: 'number', b: 'number?' }, run: ({ a, b }: { a: number, b?: number }) => String(a + (b ?? 0)) },
   slow: { about: 'Hangs', run: () => new Promise(() => {}) },
   late: { about: 'Needs a moment', run: () => new Promise(ok => setTimeout(() => ok('late'), 500)) },
   last: { about: 'Ends its process when it has answered', run: () => { setTimeout(() => process.exit(0), 20); return 'bye' } },
+}, acts: {
+  keep: { about: 'Writes it down', takes: { text: 'text' }, run({ text }: { text: string }, ws) { appendFileSync(ws.here + '/kept.txt', text + ';'); return 'Kept ' + text } },
+  half: { about: 'Begins, and never ends', run(_, ws) { appendFileSync(ws.here + '/kept.txt', 'half;'); return new Promise(() => {}) } },
 } }"
 
 test "with opencode: an agent writes a page, puts it to use and gets its answers, and a change counts from the next use on (#1057)" {
@@ -91,7 +95,7 @@ test "with opencode: an agent writes a page, puts it to use and gets its answers
             let two = fork { work_behind(queues.files, around, tell) }
             std.test.assert_eq_str("not yet", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1"], queues, told, around), "Status.Refused sums: nobody has put it to use yet. ws pages use sums \"why\"")
             let used = heard_back(mut d, ["pages", "use", "sums", "I add a lot"], queues, told, around)
-            std.test.assert_msg(used.starts_with("Status.Done sums is in use as version 1.") && used.ends_with("ws pages ask sums sum a=NUMBER [b=NUMBER]    Adds\nws pages ask sums slow    Hangs\nws pages ask sums late    Needs a moment\nws pages ask sums last    Ends its process when it has answered"), used)
+            std.test.assert_msg(used.starts_with("Status.Done sums is in use as version 1.") && used.ends_with("ws pages ask sums sum a=NUMBER [b=NUMBER]    Adds\nws pages ask sums slow    Hangs\nws pages ask sums late    Needs a moment\nws pages ask sums last    Ends its process when it has answered\nws pages do sums 1 keep text=TEXT    Writes it down\nws pages do sums 1 half    Begins, and never ends"), used)
             std.test.assert_eq_str("first", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1.5", "b=2"], queues, told, around), "Status.Read 3.5")
             std.sys.Fs.write("${folder}/Pages/sums/actions.ts", std.bytes.of_str(SUMS.replace("String(a", "String(100 + a"))) ?? {}
             std.test.assert_eq_str("before use", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1"], queues, told, around), "Status.Read 1")
@@ -102,6 +106,25 @@ test "with opencode: an agent writes a page, puts it to use and gets its answers
             std.test.assert_eq_str("last", heard_back(mut d, ["pages", "ask", "sums", "last"], queues, told, around), "Status.Read bye")
             try { std.tasks.sleep(std.time.millis(200))? } catch { std.tasks.Cancelled { .. } => {} }
             std.test.assert_eq_str("after it", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=2"], queues, told, around), "Status.Read 102")
+            // An act is for the version that was read, happens once, and stands in the list.
+            assert heard_back(mut d, ["pages", "do", "sums", "1", "keep", "text=a"], queues, told, around).starts_with("Status.Refused Nothing was done: sums is version 2 now, and not 1.")
+            std.test.assert_eq_str("act", heard_back(mut d, ["pages", "do", "sums", "2", "keep", "text=||hidden||"], queues, told, around), "Status.Done Kept ||hidden||")
+            // One that is broken off in the middle is told as unknown, and not done again.
+            d.s.answers = []
+            d.send(ask_window(40, ["pages", "do", "sums", "2", "half"]))
+            let begun = std.sys.Clock.now()
+            while !(std.sys.Fs.read_text("${folder}/Pages/sums/kept.txt") ?? "").ends_with("half;") && std.sys.Clock.now() - begun < 20_000_000_000 {
+                d.s.hand_out(around) { move job => queues.give(around, move job) }
+                if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(msg) }
+            }
+            let about = heard_back(mut d, ["pages", "about", "sums"], queues, told, around)
+            let lines = about.split("\n")
+            std.test.assert_msg(lines[lines.len() - 2].contains("  sums 2 half, by somebody: it runs, as run ") && lines[lines.len() - 1].contains("  sums 2 keep text=||…, by somebody: done. Kept ||…"), about)
+            let half = lines[lines.len() - 2].split(" as run ")[1].replace(".", "")
+            assert heard_back(mut d, ["pages", "stop", half.clone()], queues, told, around).starts_with("Status.Done")
+            let end = heard_back(mut d, ["pages", "run", half], queues, told, around)
+            std.test.assert_msg(end.starts_with("Status.Unknown It was stopped. Nobody knows how far it came"), end)
+            std.test.assert_eq_str("once", std.sys.Fs.read_text("${folder}/Pages/sums/kept.txt") ?? "", "||hidden||;half;")
             // Two that wait make place for a third caller at once, who can fetch the answer of the first, or end it.
             for (first, ask, word, end) in [(10u64, "late", "run", "Status.Read late"), (20, "slow", "stop", "was stopped.")] {
                 d.s.answers = []
