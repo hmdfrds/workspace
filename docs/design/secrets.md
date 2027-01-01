@@ -49,7 +49,7 @@ stateDiagram-v2
 
 **Code inside.** A backtick behind a space, with a word right behind it, begins a piece of code also in a password that is open; strokes in it close nothing. Any other backtick is a letter of the password.
 
-**A link is no part of the line.** The wiki quotes code in the title of a link, and `"if (user == null ||"` begins no password there. So the walk goes over a link as the page does, and over a web address and a reason (`@blocked(…)`) too: no backtick in them begins code. Two things end that: a whole password in the link, which then is none (#422), and strokes in its words or its address, which can begin one that has no end yet or ends behind it: the debate for #1110 asks for this. Only the title is left out. The AI gets such a line only up to the strokes, as before.
+**A link is no part of the line.** The wiki quotes code in the title of a link, and `"if (user == null ||"` begins no password there. So the walk goes over a link as the page does, and over a web address and a reason (`@blocked(…)`) too: no backtick in them begins code. Two things end that: a whole password in the link, which then is none (#422), and strokes in its words or its address, which can begin one that has no end yet or ends behind it: the debate for #1110 asks for this. The title is left out, and so are words that are only signs: `[||](ops.md#or)` names a sign of a language. The AI gets such a line only up to the strokes, as before.
 
 **What a page keeps, or says to be open, others do not get.** They are cut off at it or before it. A test holds this for every line of up to five of the signs that matter, more than 60,000 lines. Whatever touches a name goes with it: it can be the rest of the same password.
 
