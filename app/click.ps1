@@ -47,7 +47,7 @@ function Send-Typed([IntPtr]$Window, [string]$Letters, [int]$Seconds) {
     $found -join ', '
 }
 
-# What a red round says: how long it waited, where the letters stand, and what every file holds. That tells late, lost and the wrong row from each other.
+# What a red round says: how long it waited, where the letters stand, and what every file holds.
 function Stop-Round([int]$Round, [string]$What, [Diagnostics.Stopwatch]$Clock, [string]$Found) {
     $held = ((Read-Tasks).GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join "`n"
     throw "Round ${Round}: $What. After $([int]$Clock.Elapsed.TotalSeconds) s what was typed stands in: '$Found'`n$held"
@@ -76,7 +76,7 @@ try {
         Send-Click $window $menu 30
         Send-Message $window 8 0 0      # WM_KILLFOCUS
         # The window looks at the files when it comes back, but not twice within two seconds. The list has to stand there again by then too: on a machine that stands still
-        # for longer, the press meets the page that is still open, and "typed" stands right behind "seen" in the newest file. That red is not #990.
+        # for longer, the press meets the page that is still open, and "typed" stands right behind "seen" in the newest file. It looks the same when the program opens the wrong row, so try it again before you believe either.
         Start-Sleep -Milliseconds 2200
         New-Task "2026070$round-100000" "New one $round"
         # So long a finger holds the button.
