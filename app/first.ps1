@@ -1,7 +1,7 @@
 # The first start, when the home folder has a folder Workspace already (#1133; pkg/files/home.blood): nothing in it is changed, the pages get a folder of their own beside it, and
 # ws.exe and secret.exe find that one too. Then a home folder in which the program can have none: it says so and ends, and nothing is written. The finished program, with the home folder
 # of the trial in USERPROFILE. It opens a window, so GitHub runs it.
-# Red when a file of the other project has other bytes, is gone or is new, when one of the three programs takes another folder, or when the program opens with pages it cannot keep.
+# Red when a file of the other project has other bytes, is gone or is new, when one of the three programs takes another folder, when the first start does not say so or the second says it again, or when the program opens with pages it cannot keep.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe")
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
@@ -43,6 +43,14 @@ function Test-Small([string]$HomeFolder, [string]$What) {
     "${What}: it says so and ends"
 }
 
+# What stands in the window, as a screen reader gets it (pkg/ui/win/uia_win.c, Blood 0.0.28).
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Get-Words([IntPtr]$Window) {
+    $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
+    ($root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join "`n"
+}
+$said = 'Your folder Workspace has other things in it, so it stays as it is.'
+
 $own = $env:USERPROFILE
 $env:WORKSPACE_FOLDER = ''
 $process = $null
@@ -52,6 +60,7 @@ try {
     $process = Start-Process $Program -PassThru
     $window = Wait-Window $process
     Wait-For 'no pages in Workspace 2' { Test-Path "$top/ana/Workspace 2/chat.json" }
+    Wait-For 'the window does not say where the pages are' { (Get-Words $window).Contains($said) }
     # A name for the small program that only reads, and another one in the folder of somebody else would show that it looks there.
     [IO.File]::WriteAllText("$top/ana/Workspace 2/secrets.json", '{"secrets": [{"name": "shop-key", "value": ""}]}')
     $names = (& "$beside/secret.exe" names 2>&1 | Out-String).Trim()
@@ -68,8 +77,12 @@ try {
 
     # The second start takes the same one and makes no third.
     $process = Start-Process $Program -PassThru
-    $null = Wait-Window $process
+    $window = Wait-Window $process
     Start-Sleep 5
+    $words = Get-Words $window
+    # Without the words of the page this would say nothing about the line.
+    if (-not $words.Contains('Today')) { throw "The window cannot be read: $words" }
+    if ($words.Contains($said)) { throw 'The second start says it again' }
     Stop-Program $process
     $there = (Get-ChildItem "$top/ana" -Directory | Sort-Object Name | ForEach-Object Name) -join ', '
     if ($there -ne 'Workspace, Workspace 2') { throw "After the second start there are: $there" }

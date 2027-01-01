@@ -581,7 +581,7 @@ flowchart TD
   T --> S
 ```
 
-- **Its own** is a folder with the file `.workspace-folder`. One from before that file is known by what the program had written: `History/HEAD`, `Crashes/start`, or a `chat.json` as `pkg/opencode/setup.blood` writes it. None of the three is always there: without git there is no history, and a copy that was unpacked has no `Crashes`. Names of pages say nothing; anybody can have a folder `Today`.
+- **Its own** is a folder with the file `.workspace-folder`. One from before that file is known by what the program had written: `History/HEAD`, `Crashes/start`, `Crashes/last.log` (from 0.6.0 on), or a `chat.json` as `pkg/opencode/setup.blood` writes it (from 0.9.0 on). None of them is always there: without git there is no history, and a copy that was unpacked has no `Crashes`. A folder of 0.5.0 or older without git has none of them; it stays as it is, and the line above the page says where it lies. Names of pages say nothing; anybody can have a folder `Today`.
 - **Nobody is asked.** "Use it all the same" would be the fault with a yes to it. "Take another folder" would have to be remembered outside of that folder, and when that note is lost the program opens empty. So it takes the next name, says so once above the page, and Settings always says where the pages are. Whoever wants another disk names it in `WORKSPACE_FOLDER`.
 - **No clear answer is no "not there".** The pages can be behind a link to a disk that is away. So the program stops and writes nothing. The home folder is asked first, for Windows says of a share that does not answer that each thing on it is missing, after a wait.
 - **One rule for three programs:** `ws.exe` and `secret.exe` ask the same function and make nothing (`pkg/files/home.blood`).
