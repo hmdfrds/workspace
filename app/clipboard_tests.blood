@@ -51,7 +51,70 @@ test "on the clipboard itself: a password goes after 90 seconds (#828), and whil
         if (std.sys.Env.var("WORKSPACE_OWN_CLIPBOARD") ?? "") == "" { std.test.skip("needs a clipboard that belongs to nobody: WORKSPACE_OWN_CLIPBOARD is not set") }
         password_goes()?
         held_by_another()?
+        pasted_before_close()?
     }
+}
+
+/// The next key can arrive after the paste and before the next trip to the vault.
+priv fn pasted_before_close() needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.test.Asserts, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let window = ui.Window.open(200.0, 200.0, "trial of #1095", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    assert window.is_open()
+    let d = on_disk(dir.path(), [])?
+    let handle = window.host_handle()
+    assert put_words(handle, "db ||samplepaste||", "it") != NOT_COPIED
+    d.s.wants = [.Paste { chat: false }]
+    let jobs: Vec<Job> = []
+    let _ = d.s.pass(handle, Around { env: repo.Env {}, out: opencode.Outside {} }) { move job => jobs.push(move job) }
+    assert d.s.today.page.page.text == "db ||samplepaste||" && jobs.len() == 0
+    d.type("s")
+    d.s.leave(0)
+    assert !(d.s.last_wishes(0) { move job => jobs.push(move job) })
+    assert jobs.len() == 1 && jobs[0] is .Seal { value, .. } && value == "samplepaste"
+    d.s.sealed(Sealed { name: "db" })
+    assert d.s.today.page.page.text == "db ||•••• db||s"
+
+    pasted_during_wait(handle)?
+}
+
+/// The first test is still closing. Use another editor for a paste after a
+/// cancelled close. A later change of clipboard must not change those words.
+priv fn pasted_during_wait(handle: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.test.Asserts, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let d = on_disk(dir.path(), [])?
+    let jobs: Vec<Job> = []
+    d.type("new ||sampletwo||")
+    looked(mut d)
+    assert d.s.today.page.page.text == "new ||sampletwo||"
+    d.s.leave(10)
+    assert !(d.s.last_wishes(10) { move job => jobs.push(move job) })
+    d.s.sealed(Sealed { why: "In use" })
+    let now = std.sys.Clock.now() + 30_000_000_000
+    assert !(d.s.last_wishes(now) { move job => jobs.push(move job) })
+    // The real loop invalidates the scene on the change to Refused (main.blood).
+    d.scene.invalidate()
+    d.show()
+    click_on(mut d, "Keep editing")
+    assert d.s.leaving is .None
+    assert put_words(handle, " before", "it") != NOT_COPIED
+    d.s.wants.push(.Paste { chat: false })
+    let _ = d.s.pass(handle, Around { env: repo.Env {}, out: opencode.Outside {} }) { move job => jobs.push(move job) }
+    assert put_words(handle, "other", "it") != NOT_COPIED
+    d.type("!")
+    assert d.s.today.page.page.text == "new ||sampletwo|| before!" && jobs.len() == 1
+    // One more paste and the cross can be in the same group of keys.
+    assert put_words(handle, " last", "it") != NOT_COPIED
+    d.s.wants.push(.Paste { chat: false })
+    let took = d.s.take_edits(handle)
+    assert took && d.s.today.page.page.text.ends_with(" before! last")
+    d.s.leave(now + 2_000_000_000)
+    assert !(d.s.last_wishes(now + 2_000_000_000) { move job => jobs.push(move job) })
+    assert jobs.len() == 2 && jobs[1] is .Seal { value, .. } && value == "sampletwo"
+    d.s.sealed(Sealed { name: "new" })
+    assert (d.s.last_wishes(now + 2_000_000_001) { move job => jobs.push(move job) })
+    assert d.s.today.page.page.text.ends_with("||•••• new|| before! last")
 }
 
 /// A password that was copied is there for 90 seconds and not longer, and goes with the program.
@@ -64,7 +127,7 @@ priv fn password_goes() needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.
     d.s.lent.window = desktop.window_named("trial of #828")
     assert d.s.lent.window != 0
     vault.keep(dir.path(), "orders-db", "hunter2")?
-    for end in ["time", "program", "others"] {
+    for end in ["time", "program", "others", "vault"] {
         let before = std.sys.Clock.now()
         d.s.wants = [.CopySecret { name: "orders-db" }]
         through(mut d, 0)
@@ -75,8 +138,15 @@ priv fn password_goes() needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.
         assert take_words(window.host_handle()) is .Some(there) && there == "hunter2"
         if end == "others" { std.test.assert_eq_str(end, put_words(window.host_handle(), "a shopping list", "it"), "Copied: it") }
         if end == "program" { d.s.lent.end_now() } else {
+            // Expiry is due even if the vault has yet to answer and the page cannot be saved (#1095).
+            if end == "vault" { d.type("db ||samplepending||") }
             d.s.lent.until = std.sys.Clock.now()
-            for _ in 0..50 { if d.s.lent.number != 0 { let _ = d.s.work(0); std.time.sleep(std.time.millis(20)) } }
+            for _ in 0..50 {
+                if d.s.lent.number == 0 { break }
+                let _ = d.s.pass(0, Around { env: repo.Env {}, out: opencode.Outside {} }) { move _job => () }
+                std.time.sleep(std.time.millis(20))
+            }
+            if end == "vault" { assert d.s.sealing is .Keeping { .. } }
         }
         assert d.s.lent.number == 0
         assert take_words(window.host_handle()) is .Some(left) && left == (if end == "others" { "a shopping list" } else { "" })
