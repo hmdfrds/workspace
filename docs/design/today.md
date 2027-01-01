@@ -85,7 +85,7 @@ The normal quiet checks can show **no answer** before the hour. After two quiet 
 
 ## 4. The page
 
-A day goes from midnight to midnight, local time. `Today/2026-12-28.md` holds one page. Typing is saved after a pause of a third of a second, and at the latest two seconds after the first letter that is not saved yet (`pkg/editor/pace.blood`, #729). A failed save keeps the draft and shows the error.
+A day goes from midnight to midnight, local time. Nobody is torn out of a sentence by it: the page stays over midnight, and the new day is open after ten minutes without a touch, or when you choose Today in the menu (#1134; [architecture.md](architecture.md), "Who waits, and for what"). `@tomorrow` counts from the day that the page shows. `Today/2026-12-28.md` holds one page. Typing is saved after a pause of a third of a second, and at the latest two seconds after the first letter that is not saved yet (`pkg/editor/pace.blood`, #729). A failed save keeps the draft and shows the error.
 
 Another version of a day, `2026-12-28 (2).md` from here or `2026-12-28-LAPTOP.md` from a program that syncs the folder, is no page. A line at the top names the file as long as it is there (`is_beside`, `pkg/today/boxes.blood`).
 
