@@ -25,7 +25,7 @@ wants to look something up without leaving the page.
 | without marked words | the last words, the list and the chosen row are there again (#398). The words are marked, so the next letter begins anew |
 | a click on a tag, "Find" in Secrets | opens it with these words |
 | Enter, or a click on a result | closes it and opens the result at its line. Alt+Left leads back |
-| the last row, `Look for "paid" in Changes` | looks for the same words in the changes of the projects ([find-in-changes.md](find-in-changes.md)). It is not counted, and Enter takes it by itself only when nothing was found |
+| the last row, `Look for "paid" in Changes` | looks for the same words in the changes of the projects ([find-in-changes.md](find-in-changes.md)). It is not counted, and Enter takes it by itself only when nothing was found. Changes looks for the words as they stand, so one phrase goes there without its quotes, and `key="12"` with them (#1129) |
 | Esc, or a click beside it | closes it. Below nothing has moved: words, caret, marked words, scrolling and keys |
 | Ctrl+K | nothing. Ctrl+F alone is for the open page |
 
@@ -38,6 +38,8 @@ first heading among the lines with the most of the words, and without one the fi
 "Session timeout" does not take the page there (#95). It decides within a page only: in the list an old page with a fitting heading does not stand
 above the day of this week.
 
+- On the right stands where the page is: "Shop", or "Shop / Api" for the topmost page and the nearest one, for "Api" alone can be of two projects (#397, #1129). It is cut when
+  it is too long, and the title keeps its room.
 - A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
   looked for as it is written.
 - When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
