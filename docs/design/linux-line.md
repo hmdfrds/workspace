@@ -97,7 +97,7 @@ end 7 0               nothing of trip 7 is left
 
 - `go` is asked for alone, and the question is written when it has come. So a line that had died while it rested was never asked, and the second try cannot do something twice. That costs 0.36 ms for each trip (3.6 in place of 3.2 ms, 1,000 trips, both in turn and twice, on one core: [readings](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/linux-line/measured/go-alone.txt); the tables above are from before it).
 - What a question reads goes in first, as it is: the `sh` is told the length, and says `more 7` before each piece of 32,000 bytes. So a write never waits for an `sh` that does not read, for the pipe holds 64 KB, and no byte of an input is taken for an order. A text of orders that is longer than that goes the same way.
-- A full disk ends the line before the question begins, so no program gets half of its input. When it is full behind the complaint of a program, a part of that may be missing, and the question gets no answer: a `git grep` that could not read a file would else look like one that found nothing. One case stays open: when the place comes back between the lost complaint and the end of the program, nobody sees that it was lost.
+- A full disk ends the line before the question begins, so no program gets half of its input. When it is full behind the complaint of a program, a part of that may be missing, and the question gets no answer: a `git grep` that could not read a file would else look like one that found nothing. One case stays open: when the place comes back between the lost complaint and the telling of the answer, nobody sees that it was lost.
 - The text knows only what POSIX has, and `mktemp`, `head -c` and `/proc`. It was tried in dash, `bash --posix` and busybox, and by the council with the coreutils in Rust.
 
 ## Where it stands in the code
@@ -106,7 +106,7 @@ end 7 0               nothing of trip 7 is left
 |---|---|
 | `pkg/wsl/frame.blood` | the text of a trip, and the reader of what comes back; no process, so every cut and every mistake can be tried without a Linux |
 | `pkg/wsl/line.blood` | one line: open, ask, cut |
-| `pkg/wsl/lines.blood` | the lines that rest, behind a service; `main` has them, and they end with it |
+| `pkg/wsl/lines.blood` | the lines that rest, behind a service; `main` has them, and they end with it. The same service says what is done with a program on this computer (`way`): it is always started, but for the tests that let a git say nothing (`pkg/trial/replay.blood`, #1189). It stands here and not in a layer over `std.sys.Process`, because such a layer cannot answer for a program in Blood 0.0.28: `run_bytes` asks it only whether anything may be started (std/sys/process/spawn.blood:71), and nobody outside can make the `PipeChild` that `spawn_stdin` gives back (process/capture.blood:14) |
 | `pkg/vcs/run.blood`, `ask.blood` | every question to git passes here, and goes over a line when its project lies in a Linux |
 | `app/listening.blood` | wakes every second anyway, and ends the lines that nobody needed for a minute |
 
