@@ -101,6 +101,7 @@ priv fn State.change(mut s: State, edits: Vec<Edit>) {
 
 fn State.take_page(mut s: State, page: str) {
     if page == s.page { return }
+    s.version_of_notes += 1
     s.page = page.clone()
     s.notes = notes_of(page)
     s.settle_notes()
@@ -150,26 +151,46 @@ fn State.land(mut s: State, move r: Noted) {
     s.take_page(page)
 }
 
-/// A password that stands in a note, with the words before it. In a visit nothing is kept. All areas have these two for `State.seal` (app/sealing.blood, #173).
-pub fn State.value(s: State) -> Option<markdown.Value> {
-    if s.guest { return .None }
-    // While it is written, so that nobody beside the person reads it longer than on a page.
-    if s.tool is .Write { text, .. } && markdown.value_in(text) is .Some(v) { return .Some(v) }
-    if !s.page.contains("||") { return .None }
-    for n in s.notes { if markdown.value_in(n.raw) is .Some(v) { return .Some(v) } }
-    .None
+/// Many notes can share an address. The words in the field stay there
+/// until they have names. `finish` remembers Enter or leaving the field.
+struct Writing { nr: u64 = 0, pending: markdown.Pending = markdown.Pending {}, finish: bool = false }
+
+fn State.end_note(mut s: State) {
+    s.tool = .Hand
+    s.writing = Writing { nr: s.writing.nr + 1 }
 }
 
-/// Puts a name in place of that password, a moment after `value` found it (#938), so it is looked for again. One that came into the file from outside goes out of it with
-/// the next `work`.
+/// A visit makes no changes. A line read from disk belongs to this one
+/// reading of the notes. It can never be the field (#173, #1095).
+pub fn State.values(mut s: State) -> markdown.Values {
+    let found = markdown.Values {}
+    if s.guest { return found }
+    if s.tool is .Write { text, .. } { s.writing.pending.watch("edit/${s.writing.nr}", text, mut found) }
+    if s.page.contains("||") {
+        for ix in 0..s.notes.len() { found.read("line/${s.version_of_notes}/${ix}", s.notes[ix].raw) }
+    }
+    found
+}
+
 pub fn State.named(mut s: State, v: markdown.Value, name: str) {
-    if s.tool.clone() is .Write { from, to, was, text, ai } && v.again(text) is .Some(now) { s.tool = .Write { from, to, was, text: markdown.with_name(text, now, name), ai }; return }
-    for n in s.notes.clone() { if v.again(n.raw) is .Some(now) { s.edit(Edit { was: n.raw.clone(), line: markdown.with_name(n.raw, now, name) }); return } }
+    if s.tool.clone() is .Write { from, to, was, text, ai } && s.writing.pending.here("edit/${s.writing.nr}", text, v) is .Some(now) {
+        s.writing.pending.named(now, name)
+        s.tool = .Write { from, to, was, text: markdown.with_name(text, now, name), ai }
+        if s.writing.finish { s.put() }
+        return
+    }
+    for ix in 0..s.notes.len() {
+        let raw = s.notes[ix].raw
+        let now = v.on("line/${s.version_of_notes}/${ix}", raw) ?? continue
+        s.edit(Edit { was: raw.clone(), line: markdown.with_name(raw, now, name) })
+        return
+    }
 }
 
 /// Takes a tool into the hand, or the words of an old note. What was being written is kept first.
 fn State.take(mut s: State, move tool: Tool, mut cmds: ui.Cmds<Msg>) {
     s.put()
+    if s.writing.finish { cmds.focus(s.field_id()); return }
     s.tool = tool
     if s.tool is .Write { .. } { cmds.after(std.time.millis(20), .Writing) } else { cmds.focus(s.ground_id()) }
 }
@@ -192,7 +213,10 @@ fn State.mark_here(mut s: State, spot: Option<Spot>, mut cmds: ui.Cmds<Msg>) -> 
 /// Keeps the words that are being written. Without any, an old note goes; an arrow may stand without words.
 pub fn State.put(mut s: State) {
     let .Write { from, to, was, text, ai } = s.tool.clone() else { return }
-    s.tool = .Hand
+    let found = markdown.Values {}
+    s.writing.pending.watch("edit/${s.writing.nr}", text, mut found)
+    if !s.guest && found.all.len() > 0 { s.writing.finish = true; return }
+    s.end_note()
     let line = line_of(from, to, text, ai)
     // Without a new word the line stays as it was written, whoever did that.
     let same = if note_in(was) is .Some(n) { line_of(n.from, n.to, n.text, n.ai) == line } else { line == "" }
@@ -202,7 +226,7 @@ pub fn State.put(mut s: State) {
 /// Takes the note away that is being written.
 fn State.drop_note(mut s: State) {
     let .Write { was, .. } = s.tool.clone() else { return }
-    s.tool = .Hand
+    s.end_note()
     if was != "" { s.edit(Edit { was }) }
 }
 
