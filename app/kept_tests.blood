@@ -279,16 +279,17 @@ priv layer Page_time(w: Late_disk): std.sys.Clock needs { std.sys.Clock } {
     ..
 }
 
-/// Each page takes more than half of the wait. In a `defer`, for a cancel does not reach it there.
+/// By then the end has heard of what was done before and has begun to count anew.
+priv fn Late_disk.heard(w: Late_disk) needs { std.sys.Clock, std.tasks.Tasks } {
+    let from = w.looks() ?? 0
+    while w.looks() is .Some(n) && n < from + 3 { std.time.sleep(std.time.millis(2)) }
+}
+
+/// Each page takes more than half of the wait. In a `defer`, for a cancel does not reach it there. A new page also brings its line into SUMMARY.md, and that is no second page (#1205).
 priv layer Lazy_wiki(w: Late_disk): std.sys.Fs needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
         if path.contains("/Wiki/") {
-            defer {
-                // Three times: by then the end has heard of the page before this one and has begun to count anew.
-                let from = w.looks() ?? 0
-                while w.looks() is .Some(n) && n < from + 3 { std.time.sleep(std.time.millis(2)) }
-                w.pass(700_000_000)
-            }
+            defer { w.heard(); if !path.contains("SUMMARY.md") { w.pass(700_000_000) } }
         }
         std.sys.Fs.write(path, bytes)?
     }
@@ -334,6 +335,50 @@ test "a slow disk that works is not cut off at the end, however long all pages t
         // Else no time went by, and nothing was tried.
         std.test.assert_msg(passed >= 8 * 700_000_000, "${passed / 1_000_000} ms for 8 pages")
         for n in 0u64..8 { std.test.assert_eq_str("p${n}", std.sys.Fs.read_text("${folder}/Wiki/p${n}.md")?, "# Page ${n}\n") }
+    }
+}
+
+/// The workers of the scripts and of the pages hold the end from their own start, and that can come late on a busy computer.
+test "what is done counts at the end also when something else begins to hold it in the same moment (#1205)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(.empty()) } {
+        for together in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let around = Around { env: vcs.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+            let d = window("")
+            d.s.history = history.State { folder: dir.path().replace("\\", "/") }
+            let told = std.sync.Channel.new<Msg>(0)
+            let stop = std.sync.Channel.new<bool>(0)
+            let gone = std.sync.Channel.new<bool>(0)
+            let w = Late_disk { turn: std.sync.Shared.new_mutex<Passed>(Passed {}) }
+            let all = false
+            for _ in 0..4 { around.hold() }
+            scope {
+                let worker = fork {
+                    w.heard()
+                    if !together { around.hold(); w.heard() }
+                    for _ in 0..4 {
+                        w.pass(700_000_000)
+                        if together { around.hold() }
+                        around.free()
+                        w.heard()
+                    }
+                    for _ in 0..(if together { 4u64 } else { 1 }) { around.free() }
+                    std.sync.Channel.close(gone)
+                }
+                all = provide { Page_time(w) } { d.s.part(told, stop, gone, around, 1_200_000_000) }
+                w.end()
+                std.tasks.Task.join_ok(move worker)
+            }
+            std.sync.Channel.release(move stop)
+            std.sync.Channel.release(move gone)
+            std.sync.Channel.release(move told)
+            let passed = w.look()
+            let Late_disk { turn } = move w
+            std.sync.Shared.release_mutex<Passed>(move turn)
+            std.test.assert_msg(all && passed == 4 * 700_000_000, "together: ${together}, all: ${all}, ${passed / 1_000_000} ms")
+            assert around.owed.load(.Acquire) == 0
+        }
     }
 }
 
