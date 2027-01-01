@@ -10,7 +10,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 ## A page
 
 ```ts
-// Pages/branches/actions.ts
+// Custom/branches/actions.ts
 import { rows } from './rows'
 export default {
   about: 'Which branches can go',
@@ -112,6 +112,8 @@ disk refuses, and holds after each step that every caller hears one answer, from
 |---|---|
 | Each question has a process for itself while it is answered | A script that hangs holds up nobody else, and `stop` ends just that one with all that it has started |
 | Four at once for a page, twelve for all | One process takes about 60 MB |
+| A script gets 1 GB of memory. A program that it starts may take more | One that grew without an end had 20 GB within a minute, and a script takes 1 GB in 0.3 s. So a thread looks 40 times a second and ends it, and the caller hears that it was the memory. It is a guard against a fault in a loop and no wall: one that asks for 6 GB in one piece had 5.7 GB for a moment. The process of the script says itself which one it is, for the program on the PATH can be a small one of Scoop or Chocolatey that only starts the engine. Then it waits for one sign, so nothing of a page runs before somebody looks. A job object of Windows holds the started programs too, for node and Bun put all that they start into one of their own: [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/memory-limit) |
+| In the process of a question git goes by [the settings of the program's own questions](../../pkg/vcs/settings.blood), from its start, and writes the rest as git does by itself. What a person has decided about the work stays theirs: which files and submodules are ignored, whose name is which, which commits `blame` passes over, and which branches `log` does not name. `diff.external` and `textconv` no setting can switch off, so the guide names the two words for it. And it says to ask `git status --porcelain` for the files that are changed: as nothing is written down, `git diff --name-only` names a file too that only has another time (#571). What an act does with git is done as the person has set it | `git diff` writes `.git/index` when a file only has another time, also with `GIT_OPTIONAL_LOCKS=0`, and a question leaves nothing behind. With `grep.lineNumber` of the person an answer would be read wrongly. It has to be there from the start: Bun 1.4.4 does not hand on to `Bun.spawn` what is put into the environment later (measured 1 January 2027). A git in a Linux that a page asks through `wsl` does not hear of it (#1151) |
 | A further process starts only after 60 ms | Most answers are there by then, and the next question takes the free process |
 | A free process stays for 30 seconds, or until its place is needed | The next question needs no start, and after a new version those with the old one hold up nobody |
 | A process belongs to a script, not to a number | Numbers begin anew when somebody deletes `used.json`, and then version 1 would be answered by the version 1 of before |
@@ -144,7 +146,7 @@ stateDiagram-v2
     Works --> Unknown: stopped, died, Workspace closed, no power
 ```
 
-**First the list, then the deed.** Before an act begins, a line in `Pages/NAME/acts.jsonl` says who wants what, and when it has ended a second one says how. A line without its second one means: nobody
+**First the list, then the deed.** Before an act begins, a line in `Custom/NAME/acts.jsonl` says who wants what, and when it has ended a second one says how. A line without its second one means: nobody
 knows how far it came. That is what the caller hears too, with a status of its own (`Unknown`, `ws.exe` ends with 3), and **nothing is done a second time by itself**. Only whoever looks at the thing itself can say what is there.
 [Stripe](https://docs.stripe.com/error-low-level) treats a payment whose end is unknown the same way.
 
@@ -161,6 +163,7 @@ What was done with it last:
 | Whoever stops it hears that nobody knows how far it came | They have most likely stopped to wait for it, and would hear it nowhere else |
 | Each act has a new process, which ends with its answer | What an act has left behind can fail later, and the engine cannot say whose fault it was: it would break off the next one. So an act has to `await` everything |
 | One that still waits for its turn when nobody waits for it any more does not begin | After five minutes nobody expects it |
+| The same act of a page is done by one at a time, in the order of the calls | Two presses on "start the server" would start two. Other acts and all questions go on beside it. Whoever waits hears behind which run, and can stop that one. The values make no difference: two that delete different branches of one project would still meet at the same lock of git. So an act that goes on for ever keeps the next one out, and that one is ended after five minutes as above. What has to keep running gets a way of its own (#970, servers) |
 | Acts have places of their own: four for a page, eight for all | One may take an hour. At least four places stay for questions. Whoever waits hears behind which runs |
 | One that throws is told as "could not do all of it" | It may have done a part before |
 | The list does not wait for the disk to flush | A flush takes up to seconds on a busy disk ([saving.md](saving.md)), a line without one [0.3 ms](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/began/README.md). It survives that the program is killed. A loss of the power can take the last seconds of the list along |
@@ -180,7 +183,7 @@ acts: { add: { about: 'Adds a note', takes: { text: 'text' },
   run: ({ text }, ws) => ws.change(d => { (d.notes ??= []).push(text); return `${d.notes.length} notes` }) } },
 ```
 
-It lies in `Pages/NAME/data.json`, as text that a person can read. **The fingerprint decides**: a change is saved only over what it was made from, else it is done again with the newest. So nothing is lost,
+It lies in `Custom/NAME/data.json`, as text that a person can read. **The fingerprint decides**: a change is saved only over what it was made from, else it is done again with the newest. So nothing is lost,
 whoever wrote meanwhile. The turns only spare work, for of two that calculate at once one would do it for nothing:
 
 ```mermaid
@@ -248,4 +251,5 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
-- The history of the workspace does not show the versions of a page, nor what acts did. It comes when a page can change things of Workspace itself (#970).
+- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the source of its files byte for byte. That is why `Custom` is no folder with pages for
+  tags and the history (`app/folders_tests.blood`, [the round](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/folders/README.md), #1123).

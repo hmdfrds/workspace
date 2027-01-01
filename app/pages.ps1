@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $ws = Join-Path (Split-Path $Program) 'ws.exe'
 $name = "pages-$PID"
 $top = Join-Path ([IO.Path]::GetTempPath()) $name
-$folder, $shop, $page = "$top/workspace", "$top/code/shop", "$top/workspace/Pages/shop"
+$folder, $shop, $page = "$top/workspace", "$top/code/shop", "$top/workspace/Custom/shop"
 $null = New-Item -ItemType Directory $page, $shop
 [IO.File]::WriteAllText("$shop/orders.js", "export const VAT = 0.2`n")
 git -C $shop init -q -b main

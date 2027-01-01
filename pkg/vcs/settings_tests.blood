@@ -68,6 +68,34 @@ test "no question starts a program that a project names" {
     }
 }
 
+test "a question of a custom page has our settings behind those of the person, and git leaves nothing behind (#1113)" {
+    let n = FOR_ALL.len + AS_GIT.len
+    let all = for_scripts(["A=1", "GIT_SSH_COMMAND=ssh -v", "git_external_diff=no", "GIT_DIFF_OPTS=-u0", "GIT_LITERAL_PATHSPECS=1", "git_config_count=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Ana", "GIT_CONFIG_KEY_1=old", "GIT_CONFIG_PARAMETERS='grep.linenumber=true'"])
+    assert all[0..5] == ["A=1", "GIT_SSH_COMMAND=ssh -v", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Ana", "GIT_CONFIG_COUNT=${n + 1}"]
+    assert all.len() == 5 + 2 * n && all[5] == "GIT_CONFIG_KEY_1=core.fsmonitor" && all[6] == "GIT_CONFIG_VALUE_1=false"
+    for (said, want) in [("", n), ("x", n), ("18446744073709551615", n + 2_147_483_647)] { std.test.assert_msg(for_scripts(["GIT_CONFIG_COUNT=${said}"])[0] == "GIT_CONFIG_COUNT=${want}", said) }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        t.write("shop/a.txt", "one\n")?
+        let _ = t.commit("shop", "Start", "b.txt")?
+        // As in the file of the person, and one more that only the environment knows.
+        t.write("no-settings", "[grep]\n\tlineNumber = true\n")?
+        let own = t.env.with(["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=alias.found", "GIT_CONFIG_VALUE_0=grep one", "GIT_OPTIONAL_LOCKS=0"])
+        for (env, found, still) in [(own.all.clone(), "a.txt:1:one", false), (for_scripts(own.all), "a.txt:one", true)] {
+            let asks = trial.Trial { folder: t.folder.clone(), env: repo.Env { all: env.clone() } }
+            std.test.assert_eq_str("found", asks.run("shop", ["found"]), found)
+            // Takes the times of all files out of the index, as in lies_tests.blood: git looks at each again, and writes down what it finds out.
+            let _ = t.run("shop", ["read-tree", "HEAD"])
+            let index = std.sys.Fs.read("${t.folder}/shop/.git/index")?
+            std.test.assert_eq_str("a change", asks.run("shop", ["diff"]), "")
+            assert (std.sys.Fs.read("${t.folder}/shop/.git/index")? == index) == still
+        }
+    }
+}
+
 /// Everything of a project, and with a question mark what is not here.
 priv fn all_of(t: trial.Trial, name: str) -> str needs { std.sys.Process } { t.run(name, ["rev-list", "--objects", "--all", "--missing=print"]) }
 
@@ -117,5 +145,60 @@ test "linux: nothing is fetched into a clone in there that left out contents (#9
         let made = wsl.answer(linux, "sh", ["-c", "cd \"$$(mktemp -d)\" && pwd"]) ?? ""
         assert made.starts_with("/tmp/")
         nothing_fetched(begin(wsl.Place { distro: linux.clone(), path: made }.outside())?, false)?
+    }
+}
+
+/// What pages ask git. `show` has no file that is changed now, or its time would be in the answer.
+priv const ASKED: [str; 25] = [
+    "branch", "branch -a -v", "branch --merged main", "tag", "status", "status -s", "status --porcelain", "log", "log --oneline", "log -p", "log --name-status", "diff --no-ext-diff --no-textconv",
+    "diff --no-ext-diff --name-status old main", "show --no-ext-diff", "stash list", "for-each-ref", "rev-parse --short HEAD", "grep -n one",
+    "grep -n on[e]", "grep -n (one|line)", "blame HEAD -- a.txt", "blame -s HEAD -- a.txt", "show-branch old main", "status --porcelain=v2", "stash show",
+]
+
+test "a page gets the same answers from git whatever the person has set (#1113)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        // With an empty line beside a change.
+        let long: Vec<str> = [if n == 21 { "" } else { "line ${n}" } for n in 0u64..40]
+        t.write("shop/a.txt", "${std.text.join(long, "\n")}\none\n")?
+        let _ = t.commit("shop", "Start", "b.sql")?
+        let _ = t.run("shop", ["branch", "old"])
+        let _ = t.run("shop", ["tag", "v1"])
+        let _ = t.run("shop", ["mv", "b.sql", "c.ts"])
+        t.write("shop/a.txt", "${std.text.join(long, "\n").replace("line 20", "LINE 20").replace("line 30", "LINE 30")}\none\n")?
+        let _ = t.commit("shop", "Change", "d.txt")?
+        t.write("shop/a.txt", "put away\none\n")?
+        let _ = t.run("shop", ["stash", "-q"])
+        t.write("shop/a.txt", "changed\none\n")?
+        t.write("shop/new.txt", "new\n")?
+        let _ = t.run("shop", ["mv", "c.ts", "moved.ts"])
+        let plain = trial.Trial { folder: t.folder.clone(), env: repo.Env { all: for_scripts(t.env.all) } }
+        // Alone each of them was tried in the trial (`AS_GIT`); that takes minutes.
+        for set in [[x.clone() for x in ODD], [x.clone() for x in ODDER]] {
+            // For eyes, and the order of files: no setting of git takes that back before 2.41.
+            let settings = [s.clone() for s in set if !s.starts_with("diff.stat") && !s.starts_with("diff.orderFile")]
+            for s in ["blame.coloring=repeatedLines", "blame.date=relative", "blame.showEmail=true", "blame.showRoot=true", "color.showBranch=always", "grep.extendedRegexp=true", "stash.showPatch=true", "stash.showStat=false", "status.displayCommentPrefix=true", "column.branch=always", "column.status=always", "column.tag=always", "log.decorate=short", "status.showStash=true"] { settings.push(s.clone()) }
+            let own: Vec<str> = ["GIT_CONFIG_COUNT=${settings.len()}"]
+            for ix in 0..settings.len() {
+                let cut = settings[ix].find("=") ?? 0
+                own.push("GIT_CONFIG_KEY_${ix}=${settings[ix][0..cut]}")
+                own.push("GIT_CONFIG_VALUE_${ix}=${settings[ix][cut + 1..settings[ix].len]}")
+            }
+            let asks = trial.Trial { folder: t.folder.clone(), env: repo.Env { all: for_scripts(t.env.with(own).all) } }
+            for asked in ASKED {
+                let words: Vec<str> = [w.clone() for w in asked.split(" ")]
+                std.test.assert_eq_str(asked, asks.run("shop", words), plain.run("shop", words))
+            }
+        }
+        // What the guide for pages says of a file that only has another time (pkg/pages/pages.blood, #571).
+        std.sys.Fs.set_times("${t.folder}/shop/d.txt", .Omit, .At { value: std.time.Timestamp { ns: 1_700_000_000_000_000_000 } })?
+        // Its process has this too (pkg/script/process.blood). Else `status` would write down the time, and nothing would be left to see.
+        let page = trial.Trial { folder: t.folder.clone(), env: plain.env.with(["GIT_OPTIONAL_LOCKS=0"]) }
+        let status = page.run("shop", ["status", "--porcelain"])
+        assert status.contains("a.txt") && !status.contains("d.txt")
+        assert page.run("shop", ["diff", "--name-only"]).contains("d.txt")
     }
 }

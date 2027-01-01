@@ -46,6 +46,43 @@ test "a refused way out gives the card back, but not when somebody clicked once 
     assert s.tasks.len() == 1 && s.dropped.len() == 1 && s.cards.any(|c| c.key == "a.md" && c.now == Now.Deleted)
 }
 
+test "an Undo that the disk refuses still says that an AI deleted it (#1180)" {
+    let s = two()
+    s.ask_change(1, .Set { at: Observed { task: "Tasks/a.md", version: "v" }, what: .Delete })
+    let answer = Reply.Changed { change: .Set { at: Observed { task: "Tasks/a.md", version: "v" }, what: .Delete }, answer: .Done { already: false } }
+    told(mut s, Receipt { nr: last(s), answer: .Some((1, answer)), news: [("a.md", Option<str>.None)] })
+    say(mut s, .Undo { key: "a.md" })
+    assert s.cards.all(|c| c.now == Now.Open && !c.by_ai) && s.cards.len() == 2
+    told(mut s, Receipt { nr: last(s), became: .Moved { file: "a.md", away: false, why: "This task could not come back: a.md" } })
+    assert s.cards.any(|c| c.key == "a.md" && c.now == Now.Deleted && c.by_ai)
+}
+
+test "after an Undo that the disk refused, the next one still knows that the task was with the AI, and its line stays (#1180)" {
+    let s = two()
+    s.gave("a.md")
+    tell(mut s, [], [Given { day: "Tasks/a.md", words: "Parcel", say: "answered", menu: true, number: 4 }])
+    let what = Change.Set { at: Observed { task: "Tasks/a.md", version: "v" }, what: .Delete }
+    s.ask_change(1, what.clone())
+    told(mut s, Receipt { nr: last(s), answer: .Some((1, Reply.Changed { change: what, answer: .Done { already: false } })), news: [("a.md", Option<str>.None)] })
+    say(mut s, .Undo { key: "a.md" })
+    told(mut s, Receipt { nr: last(s), became: .Moved { file: "a.md", away: false, why: "This task could not come back: a.md" } })
+    assert s.cards.any(|c| c.key == "a.md" && c.now == Now.Deleted && c.by_ai) && s.ended.len() == 0
+    say(mut s, .Undo { key: "a.md" })
+    assert s.cards.any(|c| c.key == "a.md" && c.now == Now.Given) && s.ended.len() == 0
+}
+
+test "a card that was clicked goes with its file when another program takes that (#1180)" {
+    // With an answer to an AI, and with an ordinary look.
+    for answer in [Option<(u64, Reply)>.Some((1, .Listed { due: false, wrong: false })), .None] {
+        let s = two()
+        say(mut s, .Tick { key: "a.md" })
+        told(mut s, Receipt { nr: last(s), became: .Saved { file: "a.md", raw: s.tasks[0].raw() } })
+        assert keys(s.cards).contains("a.md Done")
+        told(mut s, Receipt { nr: last(s), answer: answer.clone(), news: [("a.md", Option<str>.None)] })
+        assert keys(s.cards) == "b.md" && s.over.len() == 0
+    }
+}
+
 test "words that were written on a task which could not come back stay on the board and get a file (#938)" {
     let s = two()
     say(mut s, .Delete { key: "a.md" })
@@ -133,21 +170,106 @@ test "what the AI shows is a copy that hears of the files and gives no wishes (#
     assert c.tasks[0].text == "# Parcel one\nTheirs" && c.report().trouble == "" && r.to_show().answer is .None
 }
 
+test "a password waiting in one task never names a literal in another task or its saves (#1095)" {
+    let s = two()
+    s.add("a.md", "\ndb ||Name||")
+    let v = s.values().first() ?? fail std.NotFound {}
+    s.add("b.md", "\n||Name||Role||")
+    say(mut s, .Tick { key: "b.md" })
+    s.named(v, "db")
+    assert s.tasks[0].text.ends_with("db ||•••• db||")
+    assert s.tasks[1].text.ends_with("||Name||Role||")
+    assert s.page.page.text.ends_with("||Name||Role||")
+    assert s.jobs.any(|j| j.wish is .Save { file, raw, .. } && file == "b.md" && raw.contains("||Name||Role||"))
+}
+
+test "a tick and delete while the vault waits keep both shifted values in their saved version (#1095)" {
+    let s = two()
+    s.add("a.md", "\n||Name||Role||\ndb ||Name|| or ||Name||")
+    assert s.values().all.len() == 2
+    s.add("a.md", "s")
+    say(mut s, .Tick { key: "a.md" })
+    say(mut s, .Delete { key: "a.md" })
+    for word in ["first", "second"] {
+        let v = s.values().first() ?? fail std.NotFound {}
+        s.named(v, word)
+    }
+    assert s.values().first() is .None
+    let last = "---\ndone: yes\n---\n# Parcel\n||Name||Role||\ndb ||•••• first|| or ||•••• second||s"
+    assert s.jobs[0].wish is .Save { raw, .. } && raw == last
+    assert s.jobs[1].wish is .Drop { known, .. } && known == last
+    assert s.dropped[0].task.raw() == last && s.dropped[0].task.known == last
+    assert s.dropped[0].was == Now.Done && !s.dropped[0].by_ai
+    say(mut s, .Undo { key: "a.md" })
+    assert s.dropped.len() == 0 && s.jobs[2].wish is .Return { known, .. } && known == last
+    assert s.tasks.any(|t| t.file == "a.md" && t.raw() == last)
+}
+
+test "Undo before or between the names keeps both passwords out of the restored task and the next save (#1095)" {
+    for early in [true, false] {
+        let s = two()
+        s.add("a.md", "\n||Name||Role||\ndb ||Name|| or ||Name||")
+        assert s.values().all.len() == 2
+        s.add("a.md", "s")
+        say(mut s, .Tick { key: "a.md" })
+        say(mut s, .Delete { key: "a.md" })
+        if early { say(mut s, .Undo { key: "a.md" }) }
+        let first = s.values().first() ?? fail std.NotFound {}
+        s.named(first, "first")
+        if !early { say(mut s, .Undo { key: "a.md" }) }
+        let second = s.values().first() ?? fail std.NotFound {}
+        s.named(second, "second")
+        assert s.values().first() is .None
+        let expected = "---\ndone: yes\n---\n# Parcel\n||Name||Role||\ndb ||•••• first|| or ||•••• second||s"
+        assert s.tasks.any(|t| t.file == "a.md" && t.raw() == expected && t.known == expected)
+        assert s.jobs[0].wish is .Save { raw, .. } && raw == expected
+        assert s.jobs[1].wish is .Drop { known, .. } && known == expected
+        assert s.jobs[2].wish is .Return { known, .. } && known == expected
+        s.add("a.md", " again")
+        s.keep_all()
+        assert s.jobs[3].wish is .Save { raw, known, .. } && raw == "${expected} again" && known == expected
+    }
+}
+
+test "the old editor of the same words cannot take a password out of the reopened task (#1095)" {
+    let s = two()
+    // A literal, left behind in one edit. There is no value yet.
+    s.add("a.md", "\ndb ||Name||s")
+    assert s.values().first() is .None
+    say(mut s, .Open { file: "b.md" })
+    say(mut s, .Open { file: "a.md" })
+    let end = s.page.page.text.len
+    s.page.page.put(end, end - 1)
+    say(mut s, .Page(.Page { top: 0.0, stroke: .Cut }))
+    let v = s.values().first() ?? fail std.NotFound {}
+    s.add("a.md", "s")
+    assert s.page.page.text == "# Parcel\ndb ||Name||s"
+    say(mut s, .Delete { key: "a.md" })
+    say(mut s, .Undo { key: "a.md" })
+    say(mut s, .Open { file: "a.md" })
+    s.named(v, "db")
+    let expected = "# Parcel\ndb ||•••• db||s"
+    assert s.page.page.text == expected && s.values().first() is .None
+    s.add("a.md", " more")
+    s.keep_all()
+    assert s.jobs[3].wish is .Save { known, raw, .. } && known == expected && raw == "${expected} more"
+}
+
 test "a password that was typed before a click leaves the window in no wish (#938)" {
     let s = two()
     s.add("a.md", "\ndb ||hunter2||")
     say(mut s, .Tick { key: "a.md" })
     say(mut s, .Delete { key: "a.md" })
     // Nothing on the board has it any more, and the wishes do.
-    let .Some(v) = s.value() else { assert false; return }
+    let .Some(v) = s.values().first() else { assert false; return }
     assert v.value == "hunter2" && s.jobs.any(|j| j.wish is .Save { raw, .. } && raw.contains("hunter2"))
     s.named(v, "db")
-    assert s.value() is .None && s.jobs.len() == 2
+    assert s.values().first() is .None && s.jobs.len() == 2
     for j in s.jobs { match j.wish { .Save { known, raw, .. } => { assert !known.contains("hunter2") && raw.contains("db ||•••• db||") }, .Drop { known, .. } => { assert known.contains("db ||•••• db||") }, _ => { assert false } } }
     // The answers find what they belong to.
     let first = match s.jobs[0].wish { .Save { raw, .. } => raw.clone(), _ => "" }
     told(mut s, Receipt { nr: s.jobs[0].nr, became: .Saved { file: "a.md", raw: first.clone() }, news: [("a.md", .Some(first.clone()))] })
-    assert s.out.len() == 0 && s.dropped[0].raw() == first && !s.dropped[0].unsaved
+    assert s.out.len() == 0 && s.dropped[0].task.raw() == first && !s.dropped[0].task.unsaved
 }
 
 test "one look at a time, and one more for whoever asked meanwhile (#938)" {
