@@ -106,7 +106,7 @@ end 7 0               nothing of trip 7 is left
 |---|---|
 | `pkg/wsl/frame.blood` | the text of a trip, and the reader of what comes back; no process, so every cut and every mistake can be tried without a Linux |
 | `pkg/wsl/line.blood` | one line: open, ask, cut |
-| `pkg/wsl/lines.blood` | the lines that rest, behind a service; `main` has them, and they end with it. The same service says what is done with a program on this computer (`way`): it is always started, but for the tests that let a git say nothing (`pkg/trial/replay.blood`, #1189) |
+| `pkg/wsl/lines.blood` | the lines that rest, behind a service; `main` has them, and they end with it. The same service says what is done with a program on this computer (`way`): it is always started, but for the tests that let a git say nothing (`pkg/trial/replay.blood`, #1189). It stands here and not in a layer over `std.sys.Process`, because such a layer cannot answer for a program in Blood 0.0.28: `run_bytes` asks no method of it (std/sys/process/spawn.blood:70), and nobody outside can make the `PipeChild` that `spawn_stdin` gives back (process/capture.blood:14) |
 | `pkg/vcs/run.blood`, `ask.blood` | every question to git passes here, and goes over a line when its project lies in a Linux |
 | `app/listening.blood` | wakes every second anyway, and ends the lines that nobody needed for a minute |
 

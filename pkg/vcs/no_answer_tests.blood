@@ -175,7 +175,7 @@ priv fn silent_in(names: [str]) needs { std.sys.Fs, wsl.Programs, std.sys.Clock,
     let dir = std.test.TempDir.new()?
     defer std.test.TempDir.close_quiet(move dir)
     let b = busy(begin(dir.path())?)?
-    let (quiet, silenced) = ("", 0u64)
+    let (quiet, silenced, again) = ("", 0u64, 0u64)
     let jobs = every_job(b)
     for name in names {
         let ix = jobs.find_index(|j| j.0 == name) ?? 0
@@ -190,8 +190,11 @@ priv fn silent_in(names: [str]) needs { std.sys.Fs, wsl.Programs, std.sys.Clock,
         let gits = trial.begun(b.folder)?
         silenced += gits.len()
         quiet.push(std.text.join(std.tasks.for_n_bounded<str>(gits.len(), PROJECTS_AT_ONCE, |nth| without(b, name, job, right, gits[nth], "try ${nth}", tape)), ""))
+        again += tape.told()
     }
     assert silenced >= 20
+    // Else every try starts all its gits again, which is right too and takes minutes.
+    std.test.assert_msg(again >= silenced, "only ${again} answers from the tape for ${silenced} tries")
     std.test.assert_eq_str("silent", quiet, "")
 }
 
@@ -202,9 +205,39 @@ test "a no is an answer, and the end of a git that was stopped is none" {
         let _ = refused(env, "a/b", status, "")
         std.test.assert_msg(env.lacks() == lacks, "${status}")
     }
-    let env = repo.Env {}
-    let big = no_answer(env, .Other(std.os.EFBIG))
-    assert big.big && !env.lacks()
+    // Git did answer, only more than fits.
+    for (kind, lacks) in [(std.sys.IoKind.NotFound, true), (.TimedOut, true), (.Denied, true), (.Other(std.os.EFBIG), false)] {
+        let env = repo.Env {}
+        let none = no_answer(env, kind)
+        std.test.assert_msg(env.lacks() == lacks && none.big == !lacks && none.why != "", "${kind}: ${none.why}")
+    }
+}
+
+/// The others above only hear that a git said nothing. Here the computer really refuses to start one.
+test "a git that cannot be started is a silence, asked alone and in a row (#893)" {
+    provide { std.sys.Host, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = begin(dir.path())?
+        t.start("shop")?
+        let sha = t.commit("shop", "One")?
+        let path = "${t.folder}/shop"
+        // Windows writes it "Path".
+        let none = repo.Env { all: [x.clone() for x in t.env.all if !x.lower().starts_with("path=")] }.with(["PATH=${t.folder}/none"])
+        for input in ["", "HEAD\n"] {
+            let env = none.apart()
+            let why = try { let _ = told_one(env, path, Question { args: ["rev-parse", "HEAD"], input: input.clone() })?; "" } catch { repo.Error { why, .. } => why }
+            assert env.lacks()
+            std.test.assert_eq_str("alone", why, "git is not installed, or not on the PATH")
+        }
+        let env = none.apart()
+        let all = ask_all(env, path, [Question { args: ["rev-parse", "HEAD"] }, Question { args: ["rev-parse", "HEAD"] }])
+        assert env.lacks()
+        for one in all { std.test.assert_eq_str("in a row", one.why, "git is not installed, or not on the PATH") }
+        // The same project with git.
+        let there = ask_all(t.env, path, [Question { args: ["rev-parse", "HEAD"] }])
+        assert !t.env.lacks() && there[0].said.trim() == sha
+    }
 }
 
 /// What is checked out is asked in another way when the first question gave nothing (`heads`), so then the answer is the right one.

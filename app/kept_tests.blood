@@ -262,10 +262,34 @@ test "a message waits for no page that the disk refuses, and that is said on the
     }
 }
 
-/// Each page takes 0.3 s to be written. In a `defer`, for a cancel does not reach it there.
-priv layer Lazy_wiki: std.sys.Fs needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+/// The time at the end of a window whose disk is slow, without waiting for it: it goes on only when a page of the wiki is written. On a slow machine the steps took longer than the wait that the
+/// test gave (job 164566468313), and a longer one would only have moved that limit.
+priv struct Late_disk { turn: std.sync.Shared<std.sync.Mutex<Passed>> }
+/// `looks`: how often the end has asked for the time. `over`: it does not ask any more.
+priv struct Passed { time: u64 = 0, looks: u64 = 0, over: bool = false }
+
+priv fn Late_disk.look(w: Late_disk) -> u64 { std.sync.Shared.with_mutex<Passed, u64>(w.turn, |mut t: Passed| -> u64 { t.looks += 1; t.time }) }
+priv fn Late_disk.end(w: Late_disk) { std.sync.Shared.with_mutex<Passed, ()>(w.turn, |mut t: Passed| -> () { t.over = true }) }
+priv fn Late_disk.pass(w: Late_disk, most: u64) { std.sync.Shared.with_mutex<Passed, ()>(w.turn, |mut t: Passed| -> () { t.time += most }) }
+/// How often it has asked, and nothing when it is over.
+priv fn Late_disk.looks(w: Late_disk) -> Option<u64> { std.sync.Shared.with_mutex<Passed, Option<u64>>(w.turn, |mut t: Passed| -> Option<u64> { if t.over { .None } else { .Some(t.looks) } }) }
+
+priv layer Page_time(w: Late_disk): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { w.look() }
+    ..
+}
+
+/// Each page takes more than half of the wait. In a `defer`, for a cancel does not reach it there.
+priv layer Lazy_wiki(w: Late_disk): std.sys.Fs needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
-        if path.contains("/Wiki/") { defer { std.time.sleep(std.time.millis(300)) } }
+        if path.contains("/Wiki/") {
+            defer {
+                // Three times: by then the end has heard of the page before this one and has begun to count anew.
+                let from = w.looks() ?? 0
+                while w.looks() is .Some(n) && n < from + 3 { std.time.sleep(std.time.millis(2)) }
+                w.pass(700_000_000)
+            }
+        }
         std.sys.Fs.write(path, bytes)?
     }
     ..
@@ -287,12 +311,14 @@ test "a slow disk that works is not cut off at the end, however long all pages t
         d.s.folder = folder.clone()
         d.s.history = history.State { folder: folder.clone() }
         let all = false
-        provide { Lazy_wiki } {
+        let w = Late_disk { turn: std.sync.Shared.new_mutex<Passed>(Passed {}) }
+        provide { Lazy_wiki(w) } {
             scope {
                 let workers = fork { crew(queues, around, tell, stop, gone) }
                 for n in 0u64..8 { queues.give(around, .Wiki(.Do { folder: folder.clone(), nr: n + 1, wish: .Save { path: "p${n}.md", known: .Some(""), text: "# Page ${n}\n" }, pages: [] })) }
                 // Less than all of them need, and more than one.
-                all = d.s.part(told, stop, gone, around, 1_200_000_000)
+                all = provide { Page_time(w) } { d.s.part(told, stop, gone, around, 1_200_000_000) }
+                w.end()
                 std.tasks.Task.join_ok(move workers)
             }
         }
@@ -301,6 +327,8 @@ test "a slow disk that works is not cut off at the end, however long all pages t
         std.sync.Sink.release(move tell)
         Queues.release(move queues)
         std.sync.Channel.release(move told)
+        let Late_disk { turn } = move w
+        std.sync.Shared.release_mutex<Passed>(move turn)
         assert all
         for n in 0u64..8 { std.test.assert_eq_str("p${n}", std.sys.Fs.read_text("${folder}/Wiki/p${n}.md")?, "# Page ${n}\n") }
     }
