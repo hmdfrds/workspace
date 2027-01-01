@@ -204,6 +204,7 @@ sequenceDiagram
 | When nobody can see whether the disk has it, the act says that | "Not saved" would make somebody do it twice |
 | Data that is no JSON object in UTF-8 is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word. Where the disk knows no second names for a file (exFAT is one), there is no such file |
 | Between the last look at the file and the new name lie some ms. Who replaces the file by hand just then is written over | No system replaces a file only if it is still the same. Whoever writes *into* the file then finds it in `data.before.json` |
+| A password between `\|\|` is held back, in any text or name of the data, and nothing is saved. The [name that it has in Secrets](secrets.md) is kept | Everybody and every copy of the day can read the file. The rule is that of Tasks for words from outside. What a script writes itself, into a database or another file, nobody sees: there the guide says it, and the agent answers for it |
 | 4 MB at most | It is written whole each time. What is more has a better place, below |
 
 The script reads the file itself, so the data goes through the pipe once. The file is replaced whole: 4,319 looks in the 8 seconds in which it was replaced 1,534 times, and none failed or found a half
@@ -233,6 +234,7 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 ## Not yet
 
 - The copy of the day reads a file as it lies there. Of a database of 38 MB that was written all the time 2 of 15 such copies were damaged. It has to ask SQLite for a copy instead (#970).
+- A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need a line of their own into it (#970, #1044).
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
 - The history of the workspace does not show the versions of a page, nor what acts did. It comes when a page can change things of Workspace itself (#970).
