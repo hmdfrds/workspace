@@ -451,7 +451,7 @@ What came since Fri 18 Dec 17:30, the newest first:
 - [Wider order table](Changes/backend/09ab3f5e6d7c), Ben
 Nothing came since Fri 18 Dec 17:30 in ui.
 What fixed rules found stands behind a change. They miss most things: read the change itself.
-The rules have not looked at these yet: 09ab3f5e6d7c.
+In backend the rules have not looked at these yet: 09ab3f5e6d7c.
 ```
 
 - Only the program knows what the person has seen. In the trial an AI without this asked back in 4 of 8 orders, and with it in none; it then named 49 of 164 things that one must know, and 16 without
@@ -475,7 +475,11 @@ What fixed rules found stands behind a branch. They miss most things: read all o
 
 - Without it an AI let a helper look with git: 4 of 4 answers called the landed branch open, and none saw the lost rule ([open-branches](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/908-open-branches/README.md)).
 - A branch without a commit for 90 days is only named, and those of robots are only counted. Nobody looks into them, and the answer says so.
-- Where git gave no answer, or the time was up, it says "Whether these landed as one commit is not known". `ws changes` says it too.
+- Where git gave no answer, or the time was up, it says "In shop nobody knows whether these landed as one commit". `ws changes` says it too.
+- Two branches at the same commit share a line. The same change for two releases has a line for each branch, here and in `ws changes`: one of them can have lost what the other kept, so the rules look at both (#1182).
+- A branch that only has main merged into it again has no place in the picture. It is named: "With only merges of their own, and nobody looked whether they landed". The question for one that was merged as one commit does not fit here: when its work then comes with a merge, such a branch has several commits in common with main, and in a trial the answer was the commit of somebody else. A wrong "landed" is worse than a missing one (#294).
+- What could not be found out is said at the end for each project, with up to 20 names and how many more: what no rule has looked at, what the rules could not look into, where the clone ends, and what may have landed as one commit.
+- A custom page gets the same two answers as rows, one for each branch and each change, and all of them, not only a hundred ([pages.md](pages.md#what-a-page-asks-of-workspace), #1182). The sentences, and what they call missing, are made from these rows alone (`pkg/changes/data.blood`).
 
 **New part of `lead.md`:**
 
