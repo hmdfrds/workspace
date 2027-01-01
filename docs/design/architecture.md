@@ -79,6 +79,7 @@ stateDiagram-v2
     Waiting --> [*]: Refused, the person was busy for 20 s
     Looking --> [*]: Absent, there is no such page, commit or file
     Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
+    Looking --> [*]: Refused, the notes of the map are seen at their places
     Arriving --> Drawing: the area has answered
     Arriving --> [*]: Refused, the person went on
     Arriving --> [*]: Unavailable, the time is up
