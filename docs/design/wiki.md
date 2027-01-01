@@ -342,7 +342,7 @@ stateDiagram-v2
 | What happened | What becomes of it |
 |---|---|
 | changed lines that are different ones, also neighbours | both changes |
-| lines put in at the same place, or both wrote in the same empty line | both, first those of the file, then those that were typed. The same lines only once |
+| lines put in at the same place, or both wrote in the same empty line | both, first those of the file, then those that were typed. The same lines only once. When one insertion starts with all the lines of the other, keep the longer one, even for different writers. An empty separator alone is no match ([#1101](https://github.com/hmdfrds/workspace/issues/1101)) |
 | both took the same lines away | they are gone |
 | both changed the same line, or one changed what the other took away | not joined. The other version goes beside the page |
 | the file is empty, or only the beginning of what it was | not joined, for a program may be in the middle of writing it |
