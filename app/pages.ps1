@@ -1,6 +1,7 @@
-# A custom page in the finished program (#1057, docs/design/pages.md): an agent writes one, puts it to use and asks it with ws.exe, and opencode's own engine runs it. The tests
+# A custom page in the finished program (#1057, #1076, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
 # of the parts stop before the pipe and the built programs. Red when an answer is another one, when the door is closed to "stop" because questions that hang have taken all its
-# places, or when something of a page is still there after the window was closed. It opens a real window, so GitHub runs it.
+# places, when something of a page is still there after the window was closed, or when an act in whose middle the program was killed happens twice or is not told as unknown. It opens a real
+# window, so GitHub runs it.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 5)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
@@ -19,6 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw 'No project was made' }
 $env:WORKSPACE_FOLDER = $folder
 
 $code = @'
+import { appendFileSync } from 'node:fs'
 import { first } from './words'
 export default {
   about: 'What is new in the shop',
@@ -34,6 +36,10 @@ export default {
     },
     hangs: { about: 'Never answers', run: () => new Promise(() => {}) },
   },
+  acts: {
+    note: { about: 'Writes it down', takes: { text: 'text' }, run({ text }: { text: string }, ws) { appendFileSync(ws.here + '/notes.txt', text + ';'); return 'Wrote ' + text } },
+    half: { about: 'Begins and never ends', run(_, ws) { appendFileSync(ws.here + '/notes.txt', 'half;'); return new Promise(() => {}) } },
+  },
 }
 '@
 [IO.File]::WriteAllText("$page/words.ts", "export const first = (text: string) => text.split('\n')[0]`n")
@@ -48,19 +54,28 @@ function Ask([string[]]$Words, [int]$Code, [string]$Has) {
     Write-Host ('{0,5:n2} s  ws {1}' -f $took, ($Words -join ' '))
     [pscustomobject]@{ said = $said; took = $took }
 }
+# While a page may be writing to it: one that is only shared for reading would make its write fail.
+function Read-Notes {
+    $file = [IO.File]::Open("$page/notes.txt", 'OpenOrCreate', 'Read', 'ReadWrite')
+    try { [IO.StreamReader]::new($file).ReadToEnd() } finally { $file.Dispose() }
+}
 function Get-Hands { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*hand.mjs*' -and $_.CommandLine -like "*$name*" }) }
 
-$process = Start-Process $Program -PassThru
-try {
-    $window = Wait-Window $process
+# Until the projects are known, which are looked for after the window is there.
+function Wait-Projects {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         $said = (& $ws projects 2>&1 | Out-String)
-        # The projects are looked for after the window is there.
         if ($LASTEXITCODE -eq 0 -and $said -like '*shop*') { break }
         if ($clock.Elapsed.TotalSeconds -gt 60) { throw "Nobody knows the project: $said" }
         Start-Sleep -Milliseconds 100
     }
+}
+
+$process = Start-Process $Program -PassThru
+try {
+    $window = Wait-Window $process
+    Wait-Projects
     $null = Ask @('pages') 0 'nobody has put it to use yet'
     $null = Ask @('pages', 'use', 'shop', 'I want to see what is new') 0 'shop is in use as version 1.'
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 0 'The tax'
@@ -68,8 +83,15 @@ try {
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=none') 1 'There is no project "none"'
     # A change that does not load names its line, and what is in use stays.
     [IO.File]::WriteAllText("$page/actions.ts", $code.Replace("about: 'Never answers',", "about: 'Never answers' * ,"))
-    $null = Ask @('pages', 'use', 'shop', 'Better') 1 'actions.ts:14'
+    $null = Ask @('pages', 'use', 'shop', 'Better') 1 'actions.ts:15'
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 0 'The tax'
+
+    # An act is for the version that was read, and stands in the list with who it was.
+    $null = Ask @('pages', 'do', 'shop', '7', 'note', 'text=a') 1 'shop is version 1 now, and not 7'
+    $env:AI_AGENT = 'claude-code_2-1-358_agent'
+    $null = Ask @('pages', 'do', 'shop', '1', 'note', 'text=a') 0 'Wrote a'
+    $env:AI_AGENT = ''
+    $null = Ask @('pages', 'about', 'shop') 0 'shop 1 note text=a, by claude-code: done. Wrote a'
 
     # Six agents ask what hangs. The door has four places, and still somebody can end it at once.
     $null = New-Item -ItemType Directory "$top/said"
@@ -78,7 +100,7 @@ try {
     do {
         if ($clock.Elapsed.TotalSeconds -gt 10) { throw 'Six ask, and after 10 s four of them have not heard a number' }
         Start-Sleep -Milliseconds 50
-        $runs = @(Get-ChildItem "$top/said/?" | ForEach-Object { if ((Get-Content $_ -Raw) -match '^Run (\d+) .* still|^Run (\d+) .* waits') { $Matches[1] ?? $Matches[2] } })
+        $runs = @(Get-ChildItem "$top/said/?" | ForEach-Object { if ((Get-Content $_ -Raw) -match '^Run (\d+) \(shop hangs\)') { $Matches[1] } })
     } while ($runs.Count -lt 4)
     $stop = Ask @('pages', 'stop', $runs[0]) 0 'was stopped'
     if ($stop.took -gt $Most) { throw "To stop a run took $($stop.took) s" }
@@ -91,6 +113,27 @@ try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (Get-Hands) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "$((Get-Hands).Count) processes of the page are left" }; Start-Sleep -Milliseconds 100 }
     'closed: nothing of the page is left'
+
+    # The program is killed in the middle of an act, as when Windows ends it. Afterwards the act is unknown, and nobody does it a second time.
+    $process = Start-Process $Program -PassThru
+    $null = Wait-Window $process
+    Wait-Projects
+    $caller = Start-Process $ws 'pages', 'do', 'shop', '1', 'half' -PassThru -WindowStyle Hidden -RedirectStandardError "$top/said/half" -RedirectStandardOutput "$top/said/half.out"
+    $null = $caller.Handle    # Else its exit code is lost.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ((Read-Notes) -ne 'a;half;') { if ($clock.Elapsed.TotalSeconds -gt 20) { throw 'The act does not begin' }; Start-Sleep -Milliseconds 50 }
+    $process.Kill()
+    if (-not $caller.WaitForExit(10000) -or $caller.ExitCode -ne 3) { throw "Its caller heard $($caller.ExitCode) and not 3, unknown" }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (Get-Hands) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "$((Get-Hands).Count) processes of the page are left after the program was killed" }; Start-Sleep -Milliseconds 100 }
+    $process = Start-Process $Program -PassThru
+    $null = Wait-Window $process
+    Wait-Projects
+    $null = Ask @('pages', 'about', 'shop') 0 'shop 1 half, by a terminal: nobody knows how it ended'
+    $null = Ask @('pages', 'do', 'shop', '1', 'note', 'text=b') 0 'Wrote b'
+    $notes = Read-Notes
+    if ($notes -ne 'a;half;b;') { throw "Something was done twice or not at all: $notes" }
+    'killed in the middle of an act: unknown, and done once'
 } finally {
     Stop-Program $process
     # Only the folder that was made above.
