@@ -100,7 +100,7 @@ just asks for them ([design/search.md](design/search.md)).
 What the window asks every page (draw yourself, take the keys again, which text is open, where do pasted words go, what is wrong with you) stands in
 `app/pages.blood`, one function for each question, without a `_`. So a page that lacks an answer does not build.
 
-The operations in `app/commands.blood` supply the terminal help, Lead's tool and the reads allowed on a page. The window dispatches
+The operations in `app/commands.blood` supply the terminal help, Lead's tool, the reads allowed on a page and what a custom page can ask and do (`app/page_calls.blood`). The window dispatches
 a checked request in `app/asked.blood`. Only the owning area decides what happened. The terminal prints words and Lead reads the outcome as data.
 
 What the AI shows is a second window state with the same pages, made for that one look (`app/shown.blood`), so no area has to know that it is shown.
