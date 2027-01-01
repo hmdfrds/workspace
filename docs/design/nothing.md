@@ -43,13 +43,15 @@ The line below the map ([#1127](https://github.com/hmdfrds/workspace/issues/1127
 2. **While the files of a project are asked for, the old ones do not count.**
 3. It goes over the projects it is about, not over those that came.
 4. A history that could not be read is a gap. One is none yet: in a comparison of two versions a git that gave no answer is taken for "has no such version" (`pkg/vcs/story.blood`), and the line says "Nothing" beside it. That comes with [#1124](https://github.com/hmdfrds/workspace/issues/1124), which writes that reading anew.
-5. Every commit that was asked and has no answer is lost. Nobody waits for it for ever.
+5. Every commit that was asked and has no answer is a gap, and nobody waits for it for ever. **A git that said nothing** is asked again at the next look, and then less and less often, at most 21 minutes apart. **What git refused** is asked again when something moved in that project. Whoever opens the Map asks for both at once. It is the rule of the [architecture](architecture.md) ("What is not known takes nothing else with it"), and the line names which of the two it is.
 6. A commit that is never asked for is a gap by rule: behind the newest 1,000, behind the 5,000 of Changes, and where a clone is cut off.
-7. The files of commits are asked for with every list of projects. A history that came while another page was open is not asked for again, so nothing else would do it.
-8. A visit takes over only what was answered, and asks for the rest itself.
+7. The files of commits are asked for with every list of projects. A history that came while another page was open is not asked for again, so nothing else would do it. The same when somebody opens the Map while a round still goes on: a history that came before is told to nobody.
+8. A visit asks for nothing that is on its way: the answer comes to the page and to the visit. What was lost it asks for itself.
 9. A project whose repository is damaged is a gap.
 10. Git is asked without the counts of lines, which the map never shows. What it refuses is asked once more with exact moves only, for a clone without the contents of its files can answer that. **The price:** there a file that was moved and edited at once counts as two.
 11. When git does not say what is not committed, that is a gap of that project. When its own settings name a program for its files, it is a gap by rule. Both had a note that took the place of the whole line.
+12. With one person chosen, what others did for the same issue counts too, in whatever project. So each history that comes can change the number of every project.
+13. What is not committed in a worktree is shown in its project. When that project is in none of the chosen folders, it is a gap.
 
 With the mouse on a box its own text takes the place of the line, so its number says itself how far it reaches: "3 changed so far", "at least 3 changed".
 
@@ -58,7 +60,7 @@ With the mouse on a box its own text takes the place of the line, so its number 
 ## What nobody catches
 
 - The wrong word: a failure that is called a rule is quiet beside a number.
-- A list that was made shorter before anybody counted, or an empty list after a caught error.
+- A list that was made shorter before anybody counted, or an empty list after a caught error. One such is known: a change of several projects goes to the Map without the parts that a cut clone cannot show, and the line does not say "at least".
 - A sentence by hand on a page that has no such test.
 - A number that is too high (rule 10).
 - Two projects of one name that cannot be read are one gap. The number still says "At least".
