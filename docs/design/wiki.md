@@ -417,12 +417,13 @@ Plain Markdown, which GitHub shows too. The head has the places, and the commit 
 flowchart LR
   P[all pages] -->|25 at a time| G[git: one look at each project] --> J[each page judged by itself]
   J --> A["says something that is gone: what the open page says in yellow"]
+  J --> N["quotes words that never stood there: written down wrong"]
   J --> B["all is there, but the code of its places is another one: the two commits to compare"]
   J --> C[not known, and why]
 ```
 
 - **One rule.** The open page and this answer use the same questions (`claims_in`) and the same judgement (`vcs.held_of`, `other_value`), so they cannot differ. Work that is on its way is not called out of date.
-- **It never says that a page is true.** For the second group a sentence can be wrong all the same, so its places are named to be read.
+- **It never says that a page is true.** Where only the code has moved on a sentence can be wrong all the same, so its places are named to be read.
 - **Time.** 50 pages with 150 quotes in a project with 30,826 commits: 1.0 s when 2 had something gone, 6.5 s when 21 had. One page after the other took 14.9 s. It has 24 s, and a project that hangs at most half of what is left (#912): then the answer says from which page on nobody looked.
 - **No AI is told to begin with it.** Claude's smallest model, 40 made-up pages with 6 false ones, five runs each: without it, it mended 6 of 6 each time. Told to use it, it either read a quarter less and once overlooked two false pages, or found all and read no less ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/755-wiki-check/README.md)). So it is there for whoever asks, with one line in the list of commands. Not tried: a wiki with more code than a model can read through.
 
