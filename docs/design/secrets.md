@@ -28,6 +28,36 @@ flowchart LR
 
 (Sources read on 31 December 2026.)
 
+## When `||words||` in a text is a password
+
+Any sign may stand before it. Only these say that it is none, and in doubt it is one, as #406 decided (`pkg/markdown/secrets.blood`):
+
+| | Example |
+|---|---|
+| a letter or a digit right before or behind it, except behind an option such as `-p` | `a\|\|b\|\|c`, `\|\|Name\|\|Role\|\|` |
+| a space inside, next to one of the strokes | `a \|\| b` |
+| the end of code before it: `)`, `]`, `}`, a quote that ends, a backslash, a third stroke | `f(a)\|\|b\|\|` |
+| only signs between quotes | `first \|\|' '\|\| last` |
+| a relation in Mermaid's diagram of tables, between spaces or two names and with no other `\|\|` in its line | `loan \|\|--o{ item` |
+| it stands in code on a page. In words from outside it is one there too | `` `\|\|x\|\|` `` |
+
+Chinese, Japanese, Korean, Thai and others put no space between a word and a password, so their letters beside it say nothing against it.
+
+The name of a secret, `||•••• orders-db||`, is made of small letters, digits and `-`, and ends at anything else. So a name that is not finished never covers the password behind it. And no password reaches into a name: in `||Name:||x1||` only `x1` goes into Secrets, and the page says that the first `||` stands open: what is behind it stays on the page and in its file until somebody closes it, and the AI does not get it. Otherwise `Name:` took the sign of the new name away, and nobody got at `x1` from the page any more.
+
+Until #1175 it was a list of signs that may stand before it, and each sign that was missing left a password in plain text.
+
+**What it costs:** some words are taken for a password that are none. They go into Secrets, where they can be shown and copied. Ctrl+Z does not bring them back, for no step of it holds a password (`Page.put_name`). That is still the smaller harm: words in Secrets are found again, and a password that was missed stays in the history and is with the provider of the AI. Backticks around such words keep them as they are.
+
+| | Example |
+|---|---|
+| a heading of Jira whose words end with a sign: `\|\|Name:\|\|x1\|\|` looks just the same and holds a password | `\|\|Done?\|\|Who?\|\|` |
+| one in a script without spaces, or in Georgian and a few others that have them | `\|\|名前\|\|役割\|\|` |
+| the operator `%\|\|%` of R twice in a line, and a norm in mathematics | `a %\|\|% b %\|\|% c`, `$\|\|p-c\|\|$` |
+| an empty cell behind a sign in a table | `\|5%\|\|6%\|\|` |
+
+And two kinds of password are not seen: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`.
+
 ## What has to hold
 
 | | Test |
