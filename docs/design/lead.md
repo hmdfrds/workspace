@@ -99,12 +99,12 @@ flowchart LR
   W -->|"cannot be marked"| A["nothing opens. Lead hears which of four it is, and the lines"]
   W -->|"there, once"| P["the page opens when the hands rest,<br>with the words in the picture"]
   P --> R["the row that draws the words draws the mark below them"]
-  R --> H["Lead hears the row: Ubi | [18] | 7"]
+  R --> H["Lead hears the row: | Ubi | [18] | 7 |"]
   P -->|"the page is changed"| F["looked for again"] --> R
   F -->|"not there any more"| B["the bar says it"]
 ```
 
-- **The state holds words, never a place.** Where they stand is looked up once for each text (`pkg/editor/marks.blood`), and the row that draws the words draws the mark, at the same call as the places of Ctrl+F. So scrolling, another width and larger letters cannot move it. The finder is the one of #1170 (`pkg/passage`).
+- **The state holds words, never a place.** Where they stand is looked up once for each text (`pkg/editor/marks.blood`), and the row that draws the words draws the mark, at the same call as the places of Ctrl+F. So scrolling, another width and larger letters cannot move it. The finder is the one of #1170 (`pkg/passage`). In a page of 10,000 lines (720 KB) it takes 20 ms, once for each text, and 16 µs before each other picture (built as the program is). While somebody writes there is no mark that could be looked for: it is gone with their first letter.
 - **Words, and the words directly beside them.** That was [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/lead-marks-words/README.md): right in 71 of 80, and the program never marked anything else than the words.
 - **Four things can be wrong**, and each has its own sentence: the words are not there, they are there several times, they are not beside what was given, or they are in the file and nobody sees them (the address of a link, the head of a page). The words are not said again in it, for a password can be among them. What is behind a password is not found and not quoted.
 - **Words that cannot be marked open nothing.** Round 1 wanted the page to open and the bar to say what is missing. But Lead tries again at once, with better words, and then the page would jump under your eyes. The file is read before the page opens anyway, so Lead can hear it first. The price: when Lead gives up after that, the page stays closed.
