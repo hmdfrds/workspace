@@ -1,20 +1,50 @@
-/// Publish a new page without taking a name another writer got first (#42).
-/// A normal save merges edits or moves a file aside. Neither is right here.
-/// Tests: create_tests.blood and pkg/tasks/from_day_tests.blood.
+/// Give a complete file a new name without taking one another writer got first.
+/// A new task and the copy of a changed page need the same rule (#42, #1075).
+/// Tests: create_tests.blood, place_tests.blood and pkg/tasks/from_day_tests.blood.
 namespace files
 
 pub fn create(path: str, text: str, mut acts: Vec<Act>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let staged = std.sys.AtomicFile.create(path, 0o644)?
-    let (tmp, fd) = std.sys.AtomicFile.into_parts(move staged)
-    defer { let _ = try std.sys.Fs.remove_os(tmp) }
     let bytes = std.bytes.of_str(text)
+    let named = false
+    defer { if named { acts.push(Act { path: path.clone(), now: .Some(bytes) }) } }
+    publish(path, bytes, mut named)?
+}
+
+/// A private file beside the page. Keep "/" between folders, also on Windows.
+/// AtomicFile uses "\" here, which is a letter in a name inside a Linux (#827).
+pub fn stage(path: str) -> (str, std.os.Fd) from {} needs { std.sys.Fs } fails { std.sys.IoError } {
+    for attempt in 0u64..64 {
+        let tmp = beside_for_now(path, attempt)
+        let fd = try { std.sys.Fs.open(tmp, .CreateNew)? } catch { e => {
+            if e.kind is .Exists { continue }
+            fail std.sys.io(e.kind, path)
+        } }
+        return (tmp, move fd)
+    }
+    fail std.sys.io(std.sys.IoKind.WouldBlock, path)
+}
+
+/// `named` becomes true as soon as these bytes have the name. A flush can still fail then.
+fn publish(path: str, bytes: Vec<u8>, mut named: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (tmp, fd) = stage(path)?
+    defer { let _ = try std.sys.Fs.remove(tmp) }
     try {
         std.sys.Fs.write_all(fd, bytes)?
         std.sys.Fs.sync(fd, .Stable)?
     } catch { e => { std.sys.close_quiet(move fd); fail e } }
     std.sys.Fs.close(move fd)?
-    // A link either gives these complete bytes their name or leaves that name alone.
-    std.sys.Fs.link_os(tmp, std.path.OsPath.from_str(path))?
-    acts.push(Act { path: path.clone(), now: .Some(bytes) })
+    let linked = try { std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path))?; true } catch { e => {
+        // A folder in a Linux seen from Windows has no hard links. Blood can name a copy
+        // there without replacing anything. That copy needs a flush of its own.
+        if e.kind != std.sys.io_of(std.os.ENOTSUP, "").kind { fail e }
+        let _ = std.sys.Fs.copy_file_with(tmp, path, std.sys.CopyOptions { overwrite: .FailIfExists, mode: .Default })?
+        false
+    } }
+    named = true
+    if !linked {
+        let copy = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+        try { std.sys.Fs.sync(copy, .Stable)? } catch { e => { std.sys.close_quiet(move copy); fail e } }
+        std.sys.Fs.close(move copy)?
+    }
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder_of(path)))?
 }
