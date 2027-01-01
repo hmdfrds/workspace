@@ -132,7 +132,7 @@ Three requests that no words were tried with were named right in 24 of 24 and on
 
 What falls short, and what is not proven:
 
-- The bar for the last row of the first table was "never", and round 6 missed it. The words went in because no sum of round 6 is worse. In round 8 one is: the right page or task was on the screen 22 times of 24, and 23 times before. The two that stayed closed were answered rightly in the chat. The two are one request in which Haiku read the sentence and did not follow it. Between its 2 and the 0 of round 8 may be luck. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
+- The bar for the last row of the first table was "never", and round 6 missed it. The words went in because no sum of round 6 is worse. In round 8 one is: the right page or task was on the screen 22 times of 24, and 23 times before. The two that stayed closed were answered rightly in the chat. The 2 of round 6 are one request in which Haiku read the sentence and did not follow it. Between its 2 and the 0 of round 8 may be luck. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
 - Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time. In round 7 that cost two of them the date.
 - Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
 - One small made-up shop, two models of one maker, in the program `claude` and not in opencode, each request alone.
