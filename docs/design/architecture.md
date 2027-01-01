@@ -180,10 +180,18 @@ For multiline text, `ws --stdin` takes one UTF-8 JSON array on a single line fol
 
 The shipped plugin checks OpenCode's edit permission for each destination. It refuses direct edits in Tasks and Today by Lead and helpers, even with an old grant in a custom profile. Other programs and commands run by a helper can still write files.
 
-[The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
-The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
+[The wire format](../../pkg/door/message.blood) is one JSON value per pipe message. A question has at most 65,536 bytes after encoding, and an answer 32 MB. Use the matching window, client and tool.
+The window rejects a different protocol before acting. An answer above 32 MB keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
 
-For Lead, `ws.exe` fits the reply into 8 KiB, including the status and JSON escapes. The smaller limit keeps a [hundred-change example](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/agents-516/architecture-incoming.json) in one answer. A shorter list changes the exit code too.
+**A long answer reaches an AI whole** (#1181). The door cuts nothing, and how much an AI reads at once is the business of its own tool. Lead gets up to 32,000 bytes as they are. Of a longer one the [plugin](../../app/lead_tool.blood) gives it the first 4,000 signs and the place of a file with all of it, which it searches with `grep` and `read`. When Workspace itself could not find out everything, Lead hears that the file is not everything either, and sees the end, where it mostly stands what is missing. A long line is broken at a blank, and the next one begins with ↪. The status is then `Partial` for an answer, and stays what it was for a change. The files lie in the temporary folder of whoever runs OpenCode, inside of a Linux too, and go after seven days, when OpenCode starts or the next one is written. Until then tasks and pages lie in them as plain text, as they do in OpenCode's own list of what was said. Whoever sets a limit below 32,000 bytes in OpenCode (`tool_output.max_bytes`) gets `Unknown` for an answer between the two. Claude Code does the same with what a command prints, by itself.
+
+| Refused | Why |
+|---|---|
+| Lead asks again for the next part | 21 turns instead of 3 for 200 KB, and 35 times the cost ([240 runs with a model](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/long-answers), 1 January 2027) |
+| The window writes the file | It would need a store, a worker and the paths of each Linux. The plugin is already where OpenCode reads |
+| OpenCode's own file for what it cuts | The answer is one line of JSON, and `read` shows 2,000 signs of a line |
+| A task of more than 32,000 bytes with its `version` | Only who has read all of it may change it (#680) |
+
 OpenCode can still cut out the middle after the tool returns. Before a request or summary, the [plugin](../../app/lead_tool.blood) checks the Workspace results going to Lead. It replaces an unreadable result with `Unknown` in that request alone. The saved conversation, the output limit and other tools stay as they were.
 
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
