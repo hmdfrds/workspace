@@ -56,13 +56,15 @@ priv fn bytes_of(text: str) -> Option<Vec<u8>> { if text == "" { .None } else { 
 /// that finds and changes even the new private file between a comparison and
 /// its rename or removal can still get in. Directory sync does nothing on Windows.
 ///
-/// `into` is kept when even the outcome of the move cannot be read.
-priv struct Claim { name: str = "", into: str = "" }
+/// A failed read can leave us waiting to see whether we reserved an empty
+/// file or already moved the original onto it. Resolve that one first so
+/// a hundred retries do not leave a hundred reservations.
+priv enum Step { Clear, Reserved { name: str }, Moving { name: str } }
+priv struct Claim { name: str = "", step: Step = .Clear }
 
-/// Reserve beside the original. Never reuse a name because a look says it is free.
-/// Both a cut before the move and a failed first write can leave an empty slot.
-/// It holds no page. The next start takes it like any other list.
-priv fn reserve(folder: str, area: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Both a cut before the move and a failed first write can leave an empty
+/// slot. It holds no page. The next start takes it like any other list.
+priv fn Claim.reserve(mut c: Claim, folder: str, area: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let (pid, first) = std.sys.Fs.temp_seed(area)
     for attempt in 0u64..256 {
         let name = "${folder}/unsaved-${pid}-${std.u64.wrapping_add(first, attempt)}-${area}.json"
@@ -70,32 +72,38 @@ priv fn reserve(folder: str, area: str) -> str needs { std.sys.Fs } fails { std.
             if e.kind is .Exists { continue }
             fail e
         } }
-        try { std.sys.Fs.close(move fd)? } catch { e => { let _ = try withdraw(name, []); fail e } }
+        c.step = .Reserved { name: name.clone() }
+        std.sys.Fs.close(move fd)?
         return name
     }
     fail std.sys.io(std.sys.IoKind.WouldBlock, folder)
 }
 
-/// A move may have happened despite a refusal. We reserved an empty file.
-/// If the destination has words, never use the original name again. Someone
-/// else can already have put something there, including the very same words.
+/// A refused move can have happened. When the destination has words,
+/// stop using the original name. A later writer can already have taken it.
 priv fn Claim.moved(mut c: Claim) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if withdraw(c.into, [])? { c.into = ""; return false }
-    c.name = c.into.clone()
-    c.into = ""
-    true
+    let arrived = match c.step {
+        .Clear => return false
+        .Reserved { name } => { let _ = withdraw(name, [])?; false }
+        .Moving { name } => {
+            if withdraw(name, [])? { false }
+            else { c.name = name.clone(); true }
+        }
+    }
+    c.step = .Clear
+    arrived
 }
 
 priv fn Claim.take(mut c: Claim, folder: str, area: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
-    if c.into != "" { let _ = c.moved()? }
+    let _ = c.moved()?
     if c.name == "" || !std.sys.Fs.exists(c.name)? { c.name = ""; return .None }
-    let name = reserve(folder, area)?
-    if !holds(name, []) { let _ = try withdraw(name, []); fail std.sys.io(std.sys.IoKind.WouldBlock, name) }
-    c.into = name.clone()
+    let name = c.reserve(folder, area)?
+    if std.sys.Fs.read(name)?.len() != 0 { fail std.sys.io(std.sys.IoKind.WouldBlock, name) }
+    c.step = .Moving { name: name.clone() }
     try {
         std.sys.Fs.rename(c.name, name)?
         c.name = name.clone()
-        c.into = ""
+        c.step = .Clear
     } catch { e => if !c.moved()? { fail e } }
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?
     .Some(std.sys.Fs.read(c.name)?)
@@ -134,7 +142,8 @@ priv fn Receipt.change(mut r: Receipt, folder: str, after: Vec<u8>) -> bool need
     }
     if now is .None {
         if after.len() == 0 { return true }
-        r.file.name = reserve(folder, area)?
+        let name = r.file.reserve(folder, area)?
+        r.file = Claim { name }
     }
     r.saved = now ?? []
     r.tried = after.clone()
@@ -204,8 +213,11 @@ priv fn Stuck.receipt(mut w: Stuck, path: str) -> Receipt {
 
 pub fn Stuck.hold(mut w: Stuck, folder: str, move u: Unsaved, said: str) needs { std.sys.Fs } {
     if w.all.find_index(|x| x.listed && x.page == u) is .Some(ix) {
-        w.all[ix].said = said.clone()
-        return
+        // The page can be refused again after somebody replaced the file.
+        if holds(w.all[ix].receipt.file.name, w.all[ix].receipt.saved) {
+            w.all[ix].said = said.clone()
+            return
+        }
     }
     let receipt = w.receipt(u.path)
     let listed = try { receipt.change(folder, waiting_bytes([u.clone()]))? } catch { std.sys.IoError { .. } => false }
@@ -238,14 +250,14 @@ pub fn waiting_note(folder: str) -> str needs { std.sys.Fs } {
             if std.sys.Fs.stat(name)?.len > 0 { return "Some words are still waiting. Reopen this folder when Workspace can use it on its own." }
         }
         ""
-    } catch { std.sys.IoError { .. } => "Could not look for words that waited since last time." }
+    } catch { std.sys.IoError { .. } => "Workspace could not check for unsaved words at startup. Reopen this folder to try again." }
 }
 
 /// Only the first window does this, before reading pages. Read what actually
 /// moved, never the name another writer can have taken while a page was slow.
 pub fn save_waiting(folder: str, mut acts: Vec<Act>) -> str needs { std.sys.Fs } {
     let (say, notes, saved, left): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
-    let lists = try { lists_in(folder)? } catch { std.sys.IoError { .. } => return "Could not look for words that waited since last time." }
+    let lists = try { lists_in(folder)? } catch { std.sys.IoError { .. } => return "Workspace could not check for unsaved words at startup. Reopen this folder to try again." }
     for list in lists {
         let file = Claim { name: list.clone() }
         let seen = try { file.take(folder, list_area(list))? } catch { std.sys.IoError { .. } => {
@@ -356,10 +368,11 @@ pub fn waiting_in(folder: str, area: str) -> Option<Vec<str>> needs { std.sys.Fs
     try {
         let names = lists_in(folder, area)?
         let paths: Vec<str> = []
+        let seen = std.Set.new<str>()
         for name in names {
             let pages = rows_of(std.sys.Fs.read(name)?) ?? return .None
             for u in pages {
-                if u.path.starts_with("${area}/") && !paths.contains(u.path) { paths.push(u.path.clone()) }
+                if u.path.starts_with("${area}/") && seen.insert(u.path.clone()) { paths.push(u.path.clone()) }
             }
         }
         if lists_in(folder, area)? != names { return .None }
