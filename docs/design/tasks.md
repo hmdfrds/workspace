@@ -8,7 +8,7 @@ You can also start with a task page. Its first line is its title. Boxes inside a
 
 ## 2. The screen
 
-The title field comes first. Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion.
+The title field comes first. Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion. Taking a tick away opens the boxes that this tick closed, also with Delete and Undo in between. Was the task done before you came to Tasks, its newest box opens, for an older one with the same words can be older work (#1186).
 
 Cards run left to right. Those you can work on come first, then those with a reason to wait. Each group starts with undated tasks, newest day first. On the same day, pages precede boxes. Boxes follow their order on the day. Future tasks follow, nearest date first.
 
