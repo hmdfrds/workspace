@@ -114,8 +114,18 @@ test "a damaged file, and words that are begun already, change nothing in the fi
     }
 }
 
-/// The file cannot be reached for a moment, at the `at`-th read or change. Then somebody types, and the program ends. Gives back whether anything was refused.
-priv fn held_for_a_moment(kind: str, at: u64, there: str) -> bool needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+/// Counting the actual reads includes the checks that put a damaged file back
+/// in order after a refusal. The next fault must come after those checks (#1088).
+priv layer DraftReads(count: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex<u64, ()>(count, |mut n: u64| { n += 1 })
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+/// The file cannot be reached for a moment, at the `at`-th read or change. Then somebody types, and the program ends. Gives back whether the disk saw that step, and whether the reader had to stop.
+priv fn held_for_a_moment(kind: str, at: u64, there: str) -> (bool, bool) needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
     let what = "${kind} ${at}: ${there}"
     let none = std.sim.SimFsFaults { eio_at: 0, space: 0 }
     let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
@@ -125,13 +135,19 @@ priv fn held_for_a_moment(kind: str, at: u64, there: str) -> bool needs { std.sy
     std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: if kind == "read" { at } else { 0 } })
     if kind == "change" { let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: true })? }
     let s = of_folder("/w")
-    s.restore()
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    provide { DraftReads(calls) } { s.restore() }
+    let reads = std.sync.Shared.with_mutex<u64, u64>(calls, |mut n: u64| -> u64 { n })
+    std.sync.Shared.release_mutex<u64>(move calls)
+    let hit = if kind == "read" { reads >= at } else {
+        match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
+    }
     let refused = s.keeper.last == Last.Unread
     if refused { assert s.chat.note.starts_with("The words that were not sent last time cannot be read now: /w/draft.json") }
     s.chat.paste("new")
     if refused && kind == "read" {
         // The next read is refused too, and a write would work.
-        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: at + 1 })
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: reads + 1 })
         s.keep()
         assert s.keeper.last == Last.Unread
     }
@@ -142,14 +158,20 @@ priv fn held_for_a_moment(kind: str, at: u64, there: str) -> bool needs { std.sy
     let whole = there.ends_with("}")
     std.test.assert_eq_str(what, again("/w", []), if !whole { "new | " } else if refused { "old\n\nnew | " } else { "oldnew | " })
     if !whole { std.test.assert_eq_str(what, std.sys.Fs.read_text("/w/draft (2).json")?, there) }
-    refused
+    (hit, refused)
 }
 
 test "a file that cannot be read for a moment loses neither the old words nor the new ones (#655)" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         for (kind, there) in [("read", "{\"field\": {\"words\": \"old\"}}"), ("read", "{\"field\": {\"words\": \"ol"), ("change", "{\"field\": {\"words\": \"ol")] {
             let refused = 0u64
-            for at in 1u64..5 { if held_for_a_moment(kind, at, there)? { refused += 1 } }
+            let at = 1u64
+            loop {
+                let (hit, stopped) = held_for_a_moment(kind, at, there)?
+                if !hit { break }
+                if stopped { refused += 1 }
+                at += 1
+            }
             std.test.assert_eq_str("${kind} ${there}", "${refused > 0}", "true")
         }
     }
