@@ -52,6 +52,8 @@ pub struct State {
     left: editor.Left = editor.Left {}
     /// What is typed in the line on top, and whether one came there with Ctrl+N and goes back after it.
     draft: str = ""
+    title_edits: Vec<TitleEdit> = []
+    after_title: bool = false
     adding: bool = false
 
     /// What someone is typing on a card, what awaits a write, and the last saved change for Undo.
@@ -62,7 +64,7 @@ pub struct State {
     /// What was done with a task in the menu, for the way back.
     menu: Vec<Settled> = []
     /// The tasks that were deleted since the start and can come back.
-    dropped: Vec<Task> = []
+    dropped: Vec<Dropped> = []
     said: look.Notice = look.Notice {}
     /// What the last look could not take in, the known pages that could not be checked for changes, and whether every page was read.
     unread: look.Notice = look.Notice {}
@@ -71,6 +73,7 @@ pub struct State {
     /// Work that needs the clock, for `State.work`, and what goes to the keeper.
     wants: Vec<Want> = []
     jobs: Vec<Job> = []
+    staged: markdown.Parked = markdown.Parked {}
     /// How many wishes were given, the last one that was answered, and what is on its way (given.blood).
     sent: u64 = 0
     answered: u64 = 0
@@ -243,30 +246,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Done(r) => return s.land(move r)
         .Page(m) => return s.write(move m, mut cmds)
         .Keep { file, change } => if s.pace.due(change, s.page.page.changes) || s.opened != file { s.wants.push(.Keep { file }) }
-        .Draft { title } => {
-            if s.selection is .Some(at) { s.drafts.insert(at.source.draft_key(), title) } else { s.draft = title }
-            s.at = ""
-        }
-        .Create => {
-            if s.selection is .Some(at) {
-                let draft = s.drafting()
-                if draft.trim() == "" { return .None }
-                let _ = s.drafts.remove(at.source.draft_key())
-                s.wants.push(.New { title: markdown.settled(draft, s.now), open: false, part: .Some(at.source.clone()) })
-                s.selection = .Some(Selection { source: at.source.clone(), which: .All })
-                s.top = 0.0
-                return .None
-            }
-            if s.draft.trim() != "" {
-                s.wants.push(.New { title: markdown.settled(s.draft, s.now), open: false })
-                // The new card has to be seen.
-                if s.tag != "" && !markdown.tags_in(s.draft).contains(s.tag) { s.tag = "" }
-                s.top = 0.0
-            }
-            s.draft = ""
-            if s.adding { s.adding = false; return .Some(.Back) }
-        }
+        .Draft { title } => { s.edit_title(move title); s.at = "" }
+        .Create => return s.enter_title()
         .Leave => {
+            s.cancel_title()
             if s.reason is .Some(_) { s.reason = .None; cmds.focus(s.list_id()); return .None }
             if s.adding { s.adding = false; return .Some(.Back) }
             if s.opened == "" && s.selection is .Some(_) {
@@ -396,33 +379,43 @@ pub fn State.paste(mut s: State, move text: str) {
 /// last sign of a password and opens another task at once has left it before the program looks (#938). And in what was given to the keeper and has not left the window yet: a click on a
 /// card sends the words as they are at that moment. Tests: "a password on a page that is left in the same moment ..." and "while a password is on its way ..." in app/secrets_tests.blood,
 /// given_tests.blood.
-pub fn State.value(s: State) -> Option<markdown.Value> {
-    for w in s.wants { if w is .New { title, .. } && markdown.value_in(title) is .Some(v) { return .Some(v.clone()) } }
-    if s.opened != "" && markdown.value_in(s.page.page.text) is .Some(v) { return .Some(v) }
-    for t in s.tasks { if t.unsaved && markdown.value_in(t.text) is .Some(v) { return .Some(v) } }
-    for j in s.jobs { if j.wish is .Save { raw, .. } && markdown.value_in(raw) is .Some(v) { return .Some(v) } }
-    .None
+pub fn State.values(mut s: State) -> markdown.Values {
+    let found = markdown.Values {}
+    s.title_values(mut found)
+    for ix in 0..s.wants.len() { if s.wants[ix] is .New { title, .. } { found.read("new/${ix}", title) } }
+    if s.opened != "" { s.page.page.watch(s.opened, mut found) }
+    for t in s.tasks { if t.unsaved && t.file != s.opened { s.left.pending.watch(t.file, t.text, mut found) } }
+    // The file owns a pending name even while the card is in Deleted.
+    for d in s.dropped { if d.task.unsaved { s.left.pending.watch(d.task.file, d.task.text, mut found) } }
+    for j in s.jobs { if j.wish is .Save { raw, .. } { s.staged.watch("save/${j.nr}", raw, mut found) } }
+    found
 }
 
-/// The name comes a moment after `value` found the password (#938), so it is looked for again.
+/// The name comes a moment after `values` found the password (#938), so it is looked for again.
 pub fn State.named(mut s: State, v: markdown.Value, name: str) {
+    if s.name_title(v, name) { return }
     s.named_in_jobs(v, name)
     for ix in 0..s.wants.len() {
-        if s.wants[ix] is .New { title, open, day, part } && v.again(title) is .Some(now) { s.wants[ix] = .New { title: markdown.with_name(title, now, name), open, day: day.clone(), part: part.clone() }; return }
+        if s.wants[ix] is .New { title, open, day, part } && v.on("new/${ix}", title) is .Some(now) { s.wants[ix] = .New { title: markdown.with_name(title, now, name), open, day: day.clone(), part: part.clone() }; return }
     }
-    if s.opened != "" && v.again(s.page.page.text) is .Some(now) {
+    if s.opened != "" && v.owner == s.opened {
         let before = s.page.page.changes
-        s.page.page.put_name(now, name)
+        if !s.page.page.name(s.opened, v, name) { return }
         if s.typed(before) { s.wants.push(.Keep { file: s.opened.clone() }) }
         return
     }
-    for ix in 0..s.tasks.len() {
-        if !s.tasks[ix].unsaved { continue }
-        let now = v.again(s.tasks[ix].text) ?? continue
-        s.tasks[ix].text = markdown.with_name(s.tasks[ix].text, now, name)
-        s.wants.push(.Keep { file: s.tasks[ix].file.clone() })
-        return
+    if s.task_at(v.owner) is .Some(ix) {
+        if s.tasks[ix].name_left(mut s.left.pending, v, name) { s.wants.push(.Keep { file: v.owner.clone() }) }
+    } else if s.dropped.find_index(|d| d.task.file == v.owner) is .Some(i) {
+        let _ = s.dropped[i].task.name_left(mut s.left.pending, v, name)
     }
+}
+
+priv fn Task.name_left(mut t: Task, mut places: markdown.Parked, v: markdown.Value, name: str) -> bool {
+    if !t.unsaved { return false }
+    let next = places.named(t.file, t.text, v, name) ?? return false
+    t.text = move next
+    true
 }
 
 /// Takes the text of the open page over into the list, when it is not the one of change `before` any more.
