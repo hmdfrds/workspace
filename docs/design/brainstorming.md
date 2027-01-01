@@ -81,7 +81,7 @@ The person and the agent have two sets of commands that share no word. What the 
 
 - One call gives one entry. A bad one is refused with a sentence that says what to do, and takes no other one with it.
 - The same call twice is one entry, for a server takes broken work up again by itself. The same press twice is one too, for the disk cannot always say whether it has the first.
-- **Each press of the person says which page stood on the screen.** It counts for that and for nothing that came after it: a way that was written anew meanwhile is not chosen, a reason of the AI that the person has not read is not theirs, and "It stands" settles no line that nobody had seen. An answer brings the words of its question along instead, for it can take minutes to type.
+- **Each press of the person says which page stood on the screen.** It counts for that and for nothing that came after it: a way that was written anew meanwhile is not chosen, a reason of the AI that the person has not read is not theirs, and "It stands" settles no line that nobody had seen. What it is about it brings along: an answer the words of its question, for it can take minutes to type, a reason and a task their way, and "Put the answer back" what the warning said.
 - Every answer carries the number of the page, what is still marked, and what the person said meanwhile.
 - After Stop nothing is taken until the person wants something new.
 - When an old version goes back, no name such as `q3` is ever given to another entry, for a part names the entries of its whole.
