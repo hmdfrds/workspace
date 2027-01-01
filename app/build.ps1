@@ -32,3 +32,5 @@ $runtime = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redis
     Sort-Object { $_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
 if (-not $runtime) { throw 'vcruntime140.dll was not found in Visual Studio.' }
 Copy-Item -Force $runtime.FullName $to
+# The licence says itself that it goes with every copy (#51).
+Copy-Item -Force (Join-Path $PSScriptRoot '..\LICENSE') (Join-Path $to 'LICENSE.txt')
