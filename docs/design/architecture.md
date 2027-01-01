@@ -157,7 +157,7 @@ sequenceDiagram
 | `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
 | `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
-| `ws changes` | what came in since the person looked last, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
+| `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers |
 | `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
@@ -335,7 +335,36 @@ stateDiagram-v2
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
 - **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
-- The history has the same two moments, a minute of quiet and ten minutes at most (`pkg/history/history.blood`).
+- The history has only the first of the two until now, a minute of quiet (`pkg/history/history.blood`): whoever writes without a pause gets no version meanwhile. The longest wait comes with #1135.
+
+## Who waits, and for what
+
+Three faults had one look: something waited for a pause, and waited wrongly (#1122). They are three kinds of waiting, and each needs its own rule.
+
+| What waits | Rule | Why not the other one |
+|---|---|---|
+| what brings words to safety: the disk, and with #1135 the history | a pause **and** a longest wait; it never asks about the person | without the second one, who never pauses has nothing |
+| what would move the screen because of the date: the page of the new day, "new" in Changes | until nobody is at it. **No longest wait** | after that time it would turn the page under whoever writes, and that is the fault (#1134) |
+| what belongs to a date and is not on the screen: a line from Ctrl+Shift+N, the copy of the day | the calendar, at once | |
+
+**The window shows one day** (`app/day.blood`):
+
+```mermaid
+stateDiagram-v2
+  today: shows today
+  before: shows the day before
+  [*] --> today: start
+  today --> before: midnight
+  before --> today: ten minutes without a key, a click or the wheel
+  before --> today: a page is chosen in the menu
+```
+
+- **Everything on the screen follows that one day:** the page that is written on, its large heading, what is due, and what is new in Changes. Two things beside each other never speak of two days.
+- **Left alone is ten minutes** [choice]. Too short breaks a sentence in two, too long shows the day before a little longer. Slack uses the same ([help](https://slack.com/help/articles/201864558)). A move of the mouse does not count, a button that is down and a word of an input method that is not finished do. The time goes on while the computer sleeps, so after a night the new day is there before the first key.
+- **A record of a visit to Changes knows its day** (`repo.Seen`). Seen counts from the next day on, never after some minutes away (#1136). It is written only while somebody is at the window: what came on Saturday and stood on the screen all Sunday is still new on Monday. Whoever works past midnight and closes the program finds the next morning as new.
+- **The price:** whoever reads for ten minutes over midnight without touching anything is led to the new day.
+
+Refused: one clock with two numbers for everybody (wrong for the page, not needed for the history), a shared type for waits (only one would use it), a day for each page (two days on one screen), the new day as soon as the window gets the focus (a glance at the browser at 0:01 would split the sentence), a button "New day". The round: [1122-waits](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/rounds/1122-waits).
 
 ## When the power goes in the middle of a click
 
