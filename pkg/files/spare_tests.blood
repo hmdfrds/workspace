@@ -1,0 +1,161 @@
+/// A second writer takes a spare name after it was seen free (#1088).
+namespace files
+
+priv layer FirstAt(name: str, other: Vec<u8>): std.sys.Fs needs { std.sys.Fs } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        let taken = std.sys.Fs.exists(path)?
+        if !taken && path == name { std.sys.Fs.write(path, other)? }
+        taken
+    }
+    ..
+}
+
+test "putting aside a damaged file never takes a name that another writer got first (#1088)" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        let old: Vec<u8> = [0xffu8, 0u8, 13u8, 10u8]
+        std.sys.Fs.write("/w/chat.json", old)?
+        std.sys.Fs.write("/w/chat (2).json", [1u8])?
+        let path = provide { FirstAt("/w/chat (3).json", [2u8]) } { set_aside("/w/chat.json")? }
+        assert std.sys.Fs.read("/w/chat (3).json")? == [2u8]
+        assert path == "/w/chat (4).json" && std.sys.Fs.read(path)? == old
+        assert !std.sys.Fs.exists("/w/chat.json")? && std.sys.Fs.read("/w/chat (2).json")? == [1u8]
+    }
+}
+
+test "recovery keeps even an empty page in place and gives the actual spare name to history (#1088)" {
+    provide { std.sys.MemFs } {
+        let w = Stuck {}
+        let acts: Vec<Act> = []
+        std.sys.Fs.make_dir_all("/w/Wiki")?
+        std.sys.Fs.write("/w/Wiki/day.md", std.bytes.of_str("theirs"))?
+        w.hold("/w", Unsaved { path: "Wiki/day.md", known: "before", text: "mine" }, "no room")
+        let said = provide { FirstAt("/w/Wiki/day (2).md", []) } { save_waiting("/w", mut acts) }
+        let saved = "/w/Wiki/day (3).md"
+        assert std.sys.Fs.read("/w/Wiki/day (2).md")? == []
+        assert said.contains(saved) && std.sys.Fs.read_text(saved)? == "mine"
+        assert std.sys.Fs.read_text("/w/Wiki/day.md")? == "theirs" && lists_in("/w").len() == 0
+        assert acts.len() == 1 && acts[0].path == saved && acts[0].was is .None && acts[0].now == .Some(std.bytes.of_str("mine"))
+    }
+}
+
+test "a spare name belongs to the file even under a folder with a dot (#1088)" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/v1.2")?
+        std.sys.Fs.write("/w/v1.2/sketch", [0u8])?
+        let kept = set_aside("/w/v1.2/sketch")?
+        assert kept == "/w/v1.2/sketch (2)" && std.sys.Fs.read(kept)? == [0u8]
+    }
+}
+
+/// The source might be a draft that another window is still saving.
+priv layer LastWrite(when: str): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if when == "change" { std.sys.Fs.write(from, [3u8])? }
+        if when != "before" { std.sys.Fs.rename(from, to)? }
+        if when != "change" { fail std.sys.io_of(std.os.EIO, from) }
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if when == "change" && path == "/w/chat.json" { std.sys.Fs.write(path, [3u8])? }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+test "putting a draft aside moves the last write and checks a move the disk refused (#1088)" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        let path = "/w/chat.json"
+        let aside = "/w/chat (2).json"
+        for when in ["change", "before", "after"] {
+            std.sys.Fs.write(path, [1u8])?
+            let answer = provide { LastWrite(when.clone()) } { try { set_aside(path)? } catch { std.sys.IoError { .. } => "" } }
+            if when == "before" {
+                assert answer == "" && std.sys.Fs.read(path)? == [1u8] && !std.sys.Fs.exists(aside)?
+            } else {
+                assert answer == aside && !std.sys.Fs.exists(path)?
+                let expected: Vec<u8> = if when == "change" { [3u8] } else { [1u8] }
+                assert std.sys.Fs.read(aside)? == expected
+                std.sys.Fs.remove(aside)?
+            }
+        }
+    }
+}
+
+test "a move to an occupied name stops unless the caller asks to keep both (#1088)" {
+    provide { std.sys.MemFs } {
+        let acts: Vec<Act> = []
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write("/w/a.md", [1u8])?
+        std.sys.Fs.write("/w/b.md", [2u8])?
+        let said = try { move_to("/w/a.md", "/w/b.md", mut acts)?; false } catch { e => e.kind is .Exists }
+        assert said && acts.len() == 0 && std.sys.Fs.read("/w/a.md")? == [1u8] && std.sys.Fs.read("/w/b.md")? == [2u8]
+    }
+}
+
+/// The first save reaches the rename. The next start cannot even create a spare.
+priv layer NoPlace: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if to == "/w/Wiki/day.md" || to == "/w/Wiki/day (2).md" { fail std.sys.io_of(std.os.ENOSPC, to) }
+        std.sys.Fs.rename(from, to)?
+    }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if to.to_str_lossy() == "/w/Wiki/day (2).md" { fail std.sys.io_of(std.os.ENOSPC, to.to_str_lossy()) }
+        std.sys.Fs.link_os(from, to)?
+    }
+    ..
+}
+
+test "a refused spare leaves the exact waiting entry including the previous attempt (#1088)" {
+    provide { std.sys.MemFs } {
+        let w = Stuck {}
+        let acts: Vec<Act> = []
+        std.sys.Fs.make_dir_all("/w/Wiki")?
+        std.sys.Fs.write("/w/Wiki/day.md", std.bytes.of_str("before"))?
+        let first = provide { NoPlace } { w.keep("/w", "Wiki/day.md", "before", "mine", "Page", mut acts) }
+        assert first is .None && !w.nowhere() && lists_in("/w").len() == 1
+        let list = lists_in("/w")[0].clone()
+        let waiting = std.sys.Fs.read(list)?
+        std.sys.Fs.write("/w/Wiki/day.md", std.bytes.of_str("theirs"))?
+        let refused = provide { NoPlace } { save_waiting("/w", mut acts) }
+        assert refused.contains("Still not possible") && acts.len() == 0
+        assert std.sys.Fs.exists(list)?
+        assert std.sys.Fs.read(list)? == waiting
+        let saved = save_waiting("/w", mut acts)
+        assert saved.contains("day (2).md") && std.sys.Fs.read_text("/w/Wiki/day (2).md")? == "mine"
+        assert std.sys.Fs.read_text("/w/Wiki/day.md")? == "theirs" && lists_in("/w").len() == 0
+    }
+}
+
+/// A refused save after the spare already has a name. A change in between
+/// must survive when the spare is given up.
+priv layer Full(changed: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if dir.to_str_lossy() == "/w/Wiki" {
+            if changed { std.sys.Fs.write("/w/Wiki/day (2).md", std.bytes.of_str("later"))? }
+            fail std.sys.io_of(std.os.ENOSPC, "/w/Wiki")
+        }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+test "a spare refused at the last flush can be saved again without a duplicate or a lost edit (#1088)" {
+    for changed in [false, true] {
+        provide { std.sys.MemFs } {
+            let w = Stuck {}
+            let acts: Vec<Act> = []
+            std.sys.Fs.make_dir_all("/w/Wiki")?
+            std.sys.Fs.write("/w/Wiki/day.md", std.bytes.of_str("theirs"))?
+            w.hold("/w", Unsaved { path: "Wiki/day.md", known: "before", text: "mine" }, "no room")
+            let note = provide { Full(changed) } { save_waiting("/w", mut acts) }
+            assert note.contains("Still not possible") && lists_in("/w").len() == 1
+            let saved = save_waiting("/w", mut acts)
+            let name = if changed { "/w/Wiki/day (3).md" } else { "/w/Wiki/day (2).md" }
+            assert saved.contains(name) && std.sys.Fs.read_text(name)? == "mine"
+            assert std.sys.Fs.read_text("/w/Wiki/day.md")? == "theirs" && lists_in("/w").len() == 0
+            if changed { assert std.sys.Fs.read_text("/w/Wiki/day (2).md")? == "later" }
+            else { assert std.sys.Fs.list("/w/Wiki")?.len() == 2 && acts.len() == 1 }
+        }
+    }
+}

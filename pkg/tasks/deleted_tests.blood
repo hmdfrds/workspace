@@ -1,0 +1,104 @@
+/// A deleted task can have the same name as one already in the bin (#1088).
+namespace tasks
+
+priv const BIN: str = "/w/Tasks/Deleted/1.md"
+priv const OLDER: str = "/w/Tasks/Deleted/1 (2).md"
+
+priv fn with_older() -> Keeper needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/w/Tasks/Deleted")?
+    std.sys.Fs.write("/w/Tasks/1.md", std.bytes.of_str("# One"))?
+    std.sys.Fs.write(BIN, std.bytes.of_str("# Older"))?
+    let k = keeper_on("/w")
+    let _ = k.look()
+    move k
+}
+
+priv layer IntoBin(when: str): std.sys.Fs needs { std.sys.Fs } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        let taken = std.sys.Fs.exists(path)?
+        if when == "spare" && !taken && path == OLDER { std.sys.Fs.write(path, std.bytes.of_str("# New"))? }
+        taken
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if from == "/w/Tasks/1.md" && when != "spare" {
+            if when == "back" { std.sys.Fs.write(to, std.bytes.of_str("# New"))? }
+            if when == "moved" { std.sys.Fs.rename(from, to)? }
+            fail std.sys.io(std.sys.IoKind.Denied, from)
+        }
+        std.sys.Fs.rename(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path == OLDER && when == "stays" { fail std.sys.io_of(std.os.EIO, path) }
+        std.sys.Fs.remove(path)?
+        if path == OLDER && when == "gone" { fail std.sys.io_of(std.os.EIO, path) }
+    }
+    ..
+}
+
+test "a second writer gets the spare name before the older deleted task (#1088)" {
+    provide { std.sys.MemFs } {
+        let k = with_older()?
+        let why = provide { IntoBin("spare") } { k.drop("1.md", "# One") }
+        assert why == "" && std.sys.Fs.read_text(BIN)? == "# One"
+        assert std.sys.Fs.read_text(OLDER)? == "# New"
+        let third = "/w/Tasks/Deleted/1 (3).md"
+        assert std.sys.Fs.read_text(third)? == "# Older"
+        assert k.acts.len() == 4 && k.acts[0].path == BIN && k.acts[0].to == third && k.acts[1].path == third
+    }
+}
+
+test "undoing a refused delete keeps a new arrival and the history of the older task (#1088)" {
+    provide { std.sys.MemFs } {
+        let k = with_older()?
+        let why = provide { IntoBin("back") } { k.drop("1.md", "# One") }
+        assert why.starts_with("This task could not be deleted") && std.sys.Fs.read_text("/w/Tasks/1.md")? == "# One"
+        assert std.sys.Fs.read_text(BIN)? == "# New" && std.sys.Fs.read_text(OLDER)? == "# Older"
+        // We saved a copy. It was the other writer who changed the original.
+        assert k.acts.len() == 1 && k.acts[0].path == OLDER && k.acts[0].now == .Some(std.bytes.of_str("# Older"))
+    }
+}
+
+test "a refusal before or after the move or its cleanup tells history just what stayed (#1088)" {
+    for when in ["moved", "stays", "gone"] {
+        provide { std.sys.MemFs } {
+            let k = with_older()?
+            let why = provide { IntoBin(when.clone()) } { k.drop("1.md", "# One") }
+            let moved = when == "moved"
+            assert (why == "") == moved && std.sys.Fs.exists("/w/Tasks/1.md")? != moved
+            assert std.sys.Fs.read_text(BIN)? == (if moved { "# One" } else { "# Older" })
+            assert std.sys.Fs.exists(OLDER)? == (when != "gone")
+            if moved { assert k.acts.len() == 4 }
+            else if when == "stays" { assert k.acts.len() == 1 && k.acts[0].path == OLDER }
+            else { assert k.acts.len() == 0 }
+        }
+    }
+}
+
+/// Test both sides of every write, with and without a name that was not flushed.
+test "a power cut while deleting a second task of the same name never leaves the bin empty (#1088)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let steps = 0u64
+        for seed in 0u64..2 {
+            for before in [true, false] {
+                let at = 1u64
+                loop {
+                    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+                    let k = with_older()?
+                    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before })?
+                    let _ = k.drop("1.md", "# One")
+                    let hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
+                    let _ = std.sim.Disk.run(if hit { std.sim.SimOp.CutCrash { seed } } else { std.sim.SimOp.Cut { at: 0, before: false } })?
+                    let live = std.sys.Fs.exists("/w/Tasks/1.md")?
+                    let bin = if std.sys.Fs.exists(BIN)? { std.sys.Fs.read_text(BIN)? } else { "missing" }
+                    std.test.assert_eq_str("cut ${at}, before ${before}, disk ${seed}", bin, if live { "# Older" } else { "# One" })
+                    if live { assert std.sys.Fs.read_text("/w/Tasks/1.md")? == "# One" }
+                    if !live || std.sys.Fs.exists(OLDER)? { assert std.sys.Fs.read_text(OLDER)? == "# Older" }
+                    if !hit { assert !live; break }
+                    at += 1
+                    steps += 1
+                }
+            }
+        }
+        assert steps >= 8
+    }
+}
