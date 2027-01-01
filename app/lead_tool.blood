@@ -8,6 +8,9 @@
 /// - The shipped rules reserve task files for the owner, also when the person kept an older lead.md.
 /// - Only `lead` is answered. The agents that opencode brings along do not even see the tool: a denied one is not offered (packages/core/src/tool.ts:635), and
 ///   theirs are there before a plugin is set up (packages/core/src/plugin/supervisor.ts:95). An agent that the person made sees it and is refused.
+/// - Whoever asks to see something gets the page. That rule stands beside each of their messages and behind what Lead has read, and not in the long text for Lead, where half of
+///   the wishes of the smaller model were forgotten (#1178; docs/design/lead.md, "Show me"). It is made anew for each request from what is in the chat, always in the same places, so
+///   nothing of it is stored or shown, and the cache of the provider still fits. opencode stores no change of this hook (v2.6.4, packages/core/src/session/model-request.ts:497).
 /// - It is code, so nothing is joined with what somebody changed in it (`opencode.Paper.code`): half of two versions would not run.
 /// Tests: lead_tool_tests.blood. With the real opencode: docs/design/trials/lead-tool in workspace-evidence.
 namespace workspace
@@ -20,6 +23,7 @@ fn lead_tool(ws: str, folder: str) -> Vec<opencode.Paper> {
     // As JSON, which is how JavaScript writes a text too.
     let text = TOOL_JS.replace("@PROTOCOL@", std.json.encode(door.PROTOCOL)).replace("@CALLS@", std.json.encode(tool_calls()))
         .replace("@WINDOWS@", std.json.encode(ws)).replace("@LINUX@", std.json.encode(wsl.drive(ws))).replace("@FOLDER@", std.json.encode(folder))
+        .replace("@BESIDE@", std.json.encode(BESIDE_MESSAGE)).replace("@BEHIND@", std.json.encode(BEHIND_READING))
     [opencode.Paper { path: TOOL, text, code: true }]
 }
 
@@ -39,6 +43,8 @@ const PROGRAM = process.platform === 'win32' ? @WINDOWS@ : @LINUX@
 const FOLDER = @FOLDER@
 const PROTOCOL = @PROTOCOL@
 const CALLS = @CALLS@
+const BESIDE = @BESIDE@
+const BEHIND = @BEHIND@
 const inputs = Object.fromEntries(CALLS.flatMap(c => c.fields.map(f => [f.name, f.shape === 'Values' ? {type:'object', description:'What the ask or the act takes, by name. A list for a value that takes many.', additionalProperties:true} : {type:'string', description:f.help}])))
 const unknown = { status: 'Unknown', text: 'No confirmed result. Check the current state and ask the person before repeating a change.' }
 
@@ -66,6 +72,28 @@ const checkDelivery = event => {
     }
     if (copy) event.messages[index] = { ...message, content: copy }
   }
+}
+
+// The notes for Lead. What the person wrote is known from the chat itself: a report of a helper is a user message for the model too.
+const reading = new Set(['read', 'grep', 'glob'])
+const text = words => ({ type: 'text', text: words })
+const addNotes = session => async event => {
+  if (event.agent !== 'lead') return
+  // Without the list there is no note beside a message. The chat goes on.
+  const reply = await session.context({ sessionID: event.sessionID }).catch(() => [])
+  const person = new Set((reply?.data ?? reply).filter(m => m.type === 'user').map(m => m.id))
+  const all = []
+  let read = false
+  for (const [index, message] of event.messages.entries()) {
+    all.push(message.role === 'user' && person.has(message.id) ? { ...message, content: [...message.content, text(BESIDE)] } : message)
+    if (message.role !== 'tool') continue
+    read ||= message.content.some(part => part.type === 'tool-result' && reading.has(part.name))
+    // Nothing may stand between the results of one step.
+    if (event.messages[index + 1]?.role === 'tool') continue
+    if (read) all.push({ role: 'user', content: [text(BEHIND)] })
+    read = false
+  }
+  event.messages = all
 }
 
 const say = (command, words, signal) => new Promise((done) => {
@@ -138,6 +166,7 @@ export default {
   id: 'workspace',
   async setup(context) {
     await context.session.hook('context', checkDelivery)
+    await context.session.hook('context', addNotes(context.session))
     await context.session.hook('compaction', checkDelivery)
     await context.permission.hook('evaluate', protectPages)
     await context.agent.transform((agents) => {
@@ -147,7 +176,7 @@ export default {
     })
     await context.tool.transform((tools) => tools.add({
       name: 'workspace',
-      description: 'The open Workspace window. Change a task only when asked. ' + CALLS.map(c => c.name + (c.fields.length ? ' (' + c.fields.map(f => f.name + (f.optional ? '?' : '')).join(', ') + ')' : '') + ' — ' + c.help).join('. '),
+      description: 'The open Workspace window. Change a task only when asked. ' + CALLS.map(c => c.name + (c.fields.length ? ' (' + c.fields.map(f => f.name).join(', ') + ')' : '') + ' — ' + c.help).join('. '),
       input: {
         type: 'object',
         properties: {
@@ -172,8 +201,6 @@ export default {
             words.push(...all)
             continue
           }
-          // Models write an empty text for what they leave out.
-          if (field.optional && (value === undefined || value === null || value === '')) continue
           if (!valid(field.shape, value)) throw new Error('Give a valid ' + field.name + '. ' + field.help)
           words.push(value)
         }
