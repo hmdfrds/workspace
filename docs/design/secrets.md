@@ -58,10 +58,18 @@ Until #1175 it was a list of signs that may stand before it, and each sign that 
 
 And two kinds of password are not seen: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`.
 
+## Keeping the whole list
+
+[One reader](../../pkg/vault/file.blood) serves the list, each change and Undo ([#1212](https://github.com/hmdfrds/workspace/issues/1212)). Only the lists of former names and details may be absent. A name, including a former one, belongs to one secret. A detail has its own name within that secret. If a field cannot be kept, the file stays as it is. Renaming a secret does not require opening its value.
+
+The same description writes the file. Each change compares the bytes that were read, including the difference between a missing file and an empty one. As for a page, an outside writer can still act between the last comparison and the move. If the disk says no, only the exact new bytes count as saved. If the result cannot be checked, the person hears that.
+
 ## What has to hold
 
 | | Test |
 |---|---|
+| No change can discard an entry, another writer's edit or a former name | `pkg/vault/read_tests.blood` |
+| A refused save and a lost answer after saving are told apart | `pkg/secrets/keeper_tests.blood` |
 | In a small window nothing in the form is cut: "Cancel" and "Save" have a row of their own, the other buttons go on in the next one, and the name of a detail takes at most 30 % of its row (#1060) | `pkg/secrets/edit_tests.blood` |
 | Nothing is written before Save, and nothing at all by Escape or by going elsewhere | `pkg/secrets/edit_tests.blood` |
 | Undo brings back what the file held, also after the secret got another name | `pkg/secrets/edit_tests.blood` |

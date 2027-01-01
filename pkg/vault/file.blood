@@ -1,0 +1,75 @@
+/// A single reading for listing and for every change (#1212). A writer
+/// must be able to put back every field that was there. The ciphertext
+/// is opaque here, including a value sealed by another computer.
+namespace vault
+
+struct Shelf { path: str, raw: Option<Vec<u8>>, all: Vec<Sealed> }
+
+fn read(folder: str) -> Shelf needs { std.sys.Fs } fails { NotKept } {
+    let path = "${folder}/secrets.json"
+    let raw = try { files.raw(path)? } catch { std.sys.IoError { .. } => fail NotKept { why: "The secrets could not be read: ${path}" } }
+    let all = if raw is .Some(bytes) {
+        understood(bytes) ?? { fail NotKept { why: "The file of the secrets is damaged, and is left as it is: ${path}" } }
+    } else { [] }
+    Shelf { path, raw, all }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Contents { secrets: Vec<Sealed> }
+
+/// The decoder rejects a repeated key even when the spelling differs
+/// by a JSON escape. Only the two lists on a secret may be absent.
+priv fn understood(bytes: Vec<u8>) -> Option<Vec<Sealed>> {
+    let text = files.text_in(bytes) ?? return .None
+    let data = try { std.json.decode<Contents>(text)? } catch { std.json.Bad { .. } => return .None }
+    if !valid(data.secrets) { return .None }
+    .Some(move data.secrets)
+}
+
+/// Read and write agree about the names. A detail belongs to one secret.
+priv fn valid(all: Vec<Sealed>) -> bool {
+    let names = std.Map.new<str, bool>()
+    for x in all {
+        if x.value == "" || !claim(mut names, x.name) { return false }
+        for alias in x.was { if !claim(mut names, alias) { return false } }
+        let keys = std.Map.new<str, bool>()
+        for detail in x.details { if !claim(mut keys, detail.name) { return false } }
+    }
+    true
+}
+
+priv fn claim(mut names: std.Map<str, bool>, name: str) -> bool {
+    if name.trim() == "" || names.lookup(name) is .Some(_) { return false }
+    names.insert(name.clone(), true)
+    true
+}
+
+priv fn Shelf.bytes(s: Shelf) -> Vec<u8> {
+    let text = "${std.json.encode_pretty(Contents { secrets: s.all.clone() })}\n"
+    if s.raw is .Some(bytes) {
+        let original = std.text.from_utf8_lossy(bytes)
+        if original.starts_with(files.MARK) { text = "${files.MARK}${text}" }
+        if original.contains("\r\n") { text = text.replace("\n", "\r\n") }
+    }
+    std.bytes.of_str(text)
+}
+
+/// The caller keeps its turn until we know what the disk took. An outside
+/// writer can still change the file between the last check and the rename.
+fn Shelf.write(s: Shelf, _turn: Turn) needs { std.sys.Fs } fails { NotKept } {
+    if !valid(s.all) { fail NotKept { why: "Each secret and detail needs a name of its own." } }
+    let next = s.bytes()
+    try {
+        std.sys.Fs.make_dir_all(files.folder_of(s.path))?
+        if files.swap(s.path, s.raw, next)? { return }
+    } catch { std.sys.IoError { kind, .. } => {
+        let after = try { files.raw(s.path)? } catch { std.sys.IoError { .. } => fail unsure() }
+        if after == .Some(next) { return }
+        if after != s.raw { fail unsure() }
+        fail NotKept { why: "The secrets could not be saved: ${files.reason(kind, s.path)}" }
+    } }
+    fail NotKept { why: "The secrets changed while saving. Check the list and try again." }
+}
+
+priv fn unsure() -> NotKept { NotKept { why: "Could not check whether the secret was saved. Check the list before trying again." } }
