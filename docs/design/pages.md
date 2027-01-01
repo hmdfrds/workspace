@@ -10,7 +10,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 ## A page
 
 ```ts
-// Pages/branches/actions.ts
+// Custom/branches/actions.ts
 import { rows } from './rows'
 export default {
   about: 'Which branches can go',
@@ -144,7 +144,7 @@ stateDiagram-v2
     Works --> Unknown: stopped, died, Workspace closed, no power
 ```
 
-**First the list, then the deed.** Before an act begins, a line in `Pages/NAME/acts.jsonl` says who wants what, and when it has ended a second one says how. A line without its second one means: nobody
+**First the list, then the deed.** Before an act begins, a line in `Custom/NAME/acts.jsonl` says who wants what, and when it has ended a second one says how. A line without its second one means: nobody
 knows how far it came. That is what the caller hears too, with a status of its own (`Unknown`, `ws.exe` ends with 3), and **nothing is done a second time by itself**. Only whoever looks at the thing itself can say what is there.
 [Stripe](https://docs.stripe.com/error-low-level) treats a payment whose end is unknown the same way.
 
@@ -180,7 +180,7 @@ acts: { add: { about: 'Adds a note', takes: { text: 'text' },
   run: ({ text }, ws) => ws.change(d => { (d.notes ??= []).push(text); return `${d.notes.length} notes` }) } },
 ```
 
-It lies in `Pages/NAME/data.json`, as text that a person can read. **The fingerprint decides**: a change is saved only over what it was made from, else it is done again with the newest. So nothing is lost,
+It lies in `Custom/NAME/data.json`, as text that a person can read. **The fingerprint decides**: a change is saved only over what it was made from, else it is done again with the newest. So nothing is lost,
 whoever wrote meanwhile. The turns only spare work, for of two that calculate at once one would do it for nothing:
 
 ```mermaid
@@ -248,4 +248,5 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
-- The history of the workspace does not show the versions of a page, nor what acts did. It comes when a page can change things of Workspace itself (#970).
+- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the source of its files byte for byte. That is why `Custom` is no folder with pages for
+  tags and the history (`app/folders_tests.blood`, [the round](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/folders/README.md), #1123).
