@@ -43,7 +43,7 @@ Any sign may stand before it. Only these say that it is none, and in doubt it is
 
 Chinese, Japanese, Korean, Thai and others put no space between a word and a password, so their letters beside it say nothing against it.
 
-The name of a secret, `||•••• orders-db||`, is made of small letters, digits and `-`, and ends at anything else. So a name that is not finished never covers the password behind it.
+The name of a secret, `||•••• orders-db||`, is made of small letters, digits and `-`, and ends at anything else. So a name that is not finished never covers the password behind it. And no password reaches into a name: in `||Name:||x1||` only `x1` goes into Secrets, and the page says that the first `||` stands open. Otherwise `Name:` took the sign of the new name away, and nobody got at `x1` from the page any more.
 
 Until #1175 it was a list of signs that may stand before it, and each sign that was missing left a password in plain text.
 
