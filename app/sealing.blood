@@ -6,7 +6,7 @@
 ///       └──no value left────────── Waiting
 ///
 /// The same rule holds between frames and at the cross. The editors still take keys while the window is open. When a name comes,
-/// its owner finds the same value again (`markdown.Value.again`). The next password can take its name from the first.
+/// its owner checks the position carried by each edit (`markdown.Pending`). The next password can take its name from the first.
 /// Tests in secrets_tests.blood and leaving_tests.blood.
 namespace workspace
 
@@ -54,9 +54,9 @@ fn State.ready_to_save(mut s: State, now: u64, give: |move Job| -> ()) -> bool {
 
 fn State.seal(mut s: State, now: u64) -> Option<Job> {
     if s.still { return .None }
-    s.recognised = s.passwords()
+    let must = s.must_seal()
     if s.sealing is .Keeping { .. } { return .None }
-    if s.recognised.len() == 0 { s.sealing = .Ready; return .None }
+    if !must { s.sealing = .Ready; return .None }
     if s.sealing is .Waiting { why, again } {
         // Keep the password that is there now, even when it was replaced while waiting. Its turn stays the same.
         let due = if again == 0 { now + AGAIN } else { again }
@@ -69,7 +69,13 @@ fn State.seal(mut s: State, now: u64) -> Option<Job> {
     .Some(move job)
 }
 
-fn State.must_seal(s: State) -> bool { !s.still && s.passwords().len() > 0 }
+/// This is also the first observation after Paste. The next key can
+/// arrive before another pass, so the observation must count right now.
+fn State.must_seal(mut s: State) -> bool {
+    if s.still { return false }
+    s.recognised = s.passwords()
+    s.recognised.len() > 0
+}
 
 /// A message refused by the vault goes back to its writer. A later retry saves the draft, without sending it.
 fn State.sealed(mut s: State, r: Sealed) {
@@ -77,7 +83,7 @@ fn State.sealed(mut s: State, r: Sealed) {
     if r.why != "" || r.name == "" {
         s.sealing = .Waiting { why: if r.why == "" { "The vault gave back no name." } else { r.why.clone() }, again: 0 }
         for w in move std.mem.replace(mut s.wants, []) {
-            if w is .Say { draft, retry, edit, .. } && (markdown.value_in(draft.whole()) is .Some(_) || s.recognised.any(|x| x.at == Where.Chat && x.value.on("${edit}", draft.words) is .Some(_))) {
+            if w is .Say { draft, retry, edit, .. } && (markdown.value_in(draft.whole()) is .Some(_) || s.recognised.any(|x| x.at == Where.Chat && x.value.owner == "${edit}")) {
                 s.chat.take_back(draft, retry, edit)
             }
             else { s.wants.push(move w) }
@@ -85,7 +91,7 @@ fn State.sealed(mut s: State, r: Sealed) {
         return
     }
     s.sealing = .Ready
-    s.recognised.retain(|x| x.at != at || x.value.owner != value.owner || x.value.value != value.value || x.value.from != value.from)
+    s.recognised.retain(|x| x.at != at || x.value.owner != value.owner || x.value.id != value.id || x.value.id == 0 && x.value.from != value.from)
     match at {
         .Today => s.today.named(value, r.name)
         .Tasks => s.tasks.named(value, r.name)
@@ -99,8 +105,8 @@ fn State.sealed(mut s: State, r: Sealed) {
 
 priv fn State.name_in_messages(mut s: State, v: markdown.Value, name: str) {
     for ix in 0..s.wants.len() {
-        if s.wants[ix] is .Say { draft, source, retry, edit } && retry == "" && v.on("${edit}", draft.words) is .Some(now) {
-            let next = chat.Draft { words: markdown.with_name(draft.words, now, name), ..draft.clone() }
+        if s.wants[ix] is .Say { draft, source, retry, edit } && retry == "" && s.chat.parked.named("${edit}", draft.words, v, name) is .Some(words) {
+            let next = chat.Draft { words, ..draft.clone() }
             s.wants[ix] = .Say { draft: move next, source: source.clone(), retry: retry.clone(), edit }
         }
     }
@@ -108,7 +114,7 @@ priv fn State.name_in_messages(mut s: State, v: markdown.Value, name: str) {
 
 /// Why these words cannot go to the AI now: a password stands in them, or did until somebody typed on. "" when they can.
 fn State.holds_password(s: State, words: str) -> str {
-    let pending = s.recognised.any(|p| p.value.again(words) is .Some(_))
+    let pending = s.recognised.any(|p| words.contains("||${p.value.value}||"))
     if !pending && markdown.value_in(words) is .None { return "" }
     let why = s.sealing.failure()
     "Not sent, for a password stands in it. ${if why == "" { "It is put away now, so press again." } else { why }}"
@@ -116,19 +122,18 @@ fn State.holds_password(s: State, words: str) -> str {
 
 /// Read each area at every look, including while the worker is busy. An edit
 /// that removes a value lets it go. A letter beside the bars leaves it protected.
-priv fn State.passwords(s: State) -> Vec<Password> {
+priv fn State.passwords(mut s: State) -> Vec<Password> {
     let all: Vec<Password> = []
     for at in [Where.Today, Where.Tasks, Where.Wiki, Where.Map, Where.Chat] {
-        let previous = markdown.Values { all: [x.value.clone() for x in s.recognised if x.at == at] }
         let found = match at {
-            .Today => s.today.values(previous)
-            .Tasks => s.tasks.values(previous)
-            .Wiki => s.wiki.values(previous)
-            .Map => s.map.values(previous)
+            .Today => s.today.values()
+            .Tasks => s.tasks.values()
+            .Wiki => s.wiki.values()
+            .Map => s.map.values()
             .Chat => {
-                let drafts = s.chat.values(previous)
+                let drafts = s.chat.values()
                 for w in s.wants {
-                    if w is .Say { draft, retry, edit, .. } && retry == "" { drafts.read("${edit}", draft.words, previous) }
+                    if w is .Say { draft, retry, edit, .. } && retry == "" { s.chat.parked.watch("${edit}", draft.words, mut drafts) }
                 }
                 drafts
             }
