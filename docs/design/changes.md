@@ -113,14 +113,15 @@ A chart shows its lines like any other file. What Helm makes of it was shown unt
 
 ### Compare
 
-Two menus, first the older version, then the newer one, as now. The answer is the same list with another heading:
+Two menus, first the older version, then the newer one. The answer is a list of what the older version lacks. What it has already, also as a copy with another number, is one click away ([arrival.md](arrival.md), #1124):
 
 ```
   release-2.4  ->  develop                                    Ask    x
 
+  Of 41 changes in develop: 12 are not in release-2.4, 2 only in part      Show the 27 that are there
+
     Keep drafts for 30 days    backend    Ana
-      migration
-  > 41 changes by 9 people. The rules found nothing in them.
+      migration                not in release-2.4, 0 of 40 lines are there
 ```
 
 ### A small window
@@ -420,7 +421,7 @@ What came from others since Friday, and what should I know?
 Fixed rules found: migration in 74c0e88c1a2b. They miss most things.
 ```
 
-At most 100 changes are named (`NAMED`, `pkg/changes/entry.blood:116`), then "and 20 more that are not named here". Bots are left out and counted. After Compare the first line is "What is different between release-2.4 and develop, and what should I know?"
+At most 100 changes are named (`NAMED`, `pkg/changes/entry.blood:116`), then "and 20 more that are not named here". Bots are left out and counted. After Compare the first line is "What is different between release-2.4 and develop, and what should I know?" Then come the numbers of both halves, and behind each change what the older version has of it. What is there already stands last.
 
 **"Ask the AI to fetch":**
 
