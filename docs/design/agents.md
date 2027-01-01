@@ -13,7 +13,7 @@ Chat follows you from page to page on the right. It is one conversation with the
 
 ### Why opencode
 
-Asked on 31 December 2026: stay with opencode, or write our own wrappers around Claude Code, Codex and others? The answer: stay.
+Asked on 31 December 2026: stay with opencode, or write our own wrappers around Claude Code, Codex and others? No word of Firda decided it since. An agent recommended to stay, and the design of #516 is built on that, for these reasons:
 
 - One server over HTTP gives the chat, the helpers and the sessions, with many providers and without a paid API. Each wrapper of our own would speak another language and have to be looked after.
 - Other AIs are not shut out: they read the files and use `ws.exe` (#32).

@@ -2,7 +2,7 @@
 
 ## What comes, in this order
 
-Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), with a bar that fills as its issues close, and every open issue stands in one.
+Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), with a bar that fills as its issues close, and every open issue stands in one. Custom pages are counted in **5 Wiki**, brainstorming in **7 Chat and Agents**.
 
 | Step | Built | What is left |
 |---|---|---|
@@ -13,10 +13,10 @@ Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), wit
 | **5 Wiki** | Pages about the projects, written by you and the AI, with every older version. | What only real pages can show (#94), and the new drawings of glideboard (#350). |
 | **Custom pages** | Tools that the AI writes: questions and acts, for agents and a terminal (#1057, #1076, [pages.md](design/pages.md)). | Data that stays (#1089), a Linux, the try, and a page that one can see (#970). |
 | **Brainstorming** | Nothing yet. The drawing has a yes (1 January 2027). | The architecture, then the page (#1083). |
-| **6 Search** | One field over pages, tasks, days and tags (#95). | Nothing that is known. |
+| **6 Search** | One field over pages, tasks, days and tags (#95). | Three answers that are not quite true (#1129), and its entry in the menu, which was agreed to go (#1154). |
 | **7 Chat and Agents** | The one conversation with the AI and its helpers, and opencode inside the window (#228). | Both thought through once more from the ground (#516). |
 | **8 Tools of work** | Any AI uses the open window through `ws.exe` (#32, #528). | Plugins (#50), Bitbucket (#47), Jira (#48), Jenkins (#49), and what Lead still cannot do in the program (#1141). |
-| **Architecture** | One package for each area (#68), a window that sleeps until something happens (#644). | One open line into a Linux (#1044), words that wait when a vault, a start or a password is not done (#1095, #1101, #1110), and a history that keeps a version also when nobody pauses (#1122). First the causes that many faults share: #1117 to #1123. |
+| **Architecture** | One package for each area (#68), a window that sleeps until something happens (#644). | One open line into a Linux (#1044), words that wait when a vault, a start or a password is not done (#1095, #1101, #1110), and a history that keeps a version also when nobody pauses (#1122). First the causes that many faults share: [the table in #1105](https://github.com/hmdfrds/workspace/issues/1105). |
 | **Look and themes** | Five themes, and any other as a file (#243, #385). | One set of buttons, fields and cards for every screen (#969), then one audit of how everything answers the mouse and the keyboard (#509). |
 | **9 Last** | Each version is built and tested by GitHub (#149). | Security and hardening (#106), Linux and macOS (#121), and what is needed before others use it (#51). Last, as Firda decided on 2026-12-24. |
 
@@ -54,5 +54,5 @@ Built means that it can be installed and used. For every change the tests talk t
 
 - Versions follow [semantic versioning](https://semver.org): `0.2.0` brings something new, `0.2.1` only fixes. Before `1.0.0` things may still change shape, but your data always survives an update.
 - A version can be used as soon as it is out, while the next one is being built. Things noticed while using it become issues.
-- Before a release it is tested, packed, started and closed once as a real program, and tried with a real AI; its notes say what was tried and what was not.
+- Before a release it is tested, packed, started and closed once as a real program. It shall be tried with a real AI too (*proposed by an agent, 2027-01-01*; v0.7.0 was not, the free model had reached its limit). Its notes say what was tried and what was not.
 - Before a release one question is asked of each new part (#31): is it really used? What is not gets used, fixed or removed. The notes of the releases after v0.1.0 do not show it, so it is asked of every part before the next one.
