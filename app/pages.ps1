@@ -1,6 +1,6 @@
-# A custom page in the finished program (#1057, #1076, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
+# A custom page in the finished program (#1057, #1076, #1089, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
 # of the parts stop before the pipe and the built programs. Red when an answer is another one, when the door is closed to "stop" because questions that hang have taken all its
-# places, when something of a page is still there after the window was closed, or when an act in whose middle the program was killed happens twice or is not told as unknown. It opens a real
+# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, or when what the page remembers is not whole then (#1089). It opens a real
 # window, so GitHub runs it.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 5)
 $ErrorActionPreference = 'Stop'
@@ -35,10 +35,12 @@ export default {
       },
     },
     hangs: { about: 'Never answers', run: () => new Promise(() => {}) },
+    counted: { about: 'How often', run: async (_, ws) => String((await ws.read()).n ?? 0) },
   },
   acts: {
     note: { about: 'Writes it down', takes: { text: 'text' }, run({ text }: { text: string }, ws) { appendFileSync(ws.here + '/notes.txt', text + ';'); return 'Wrote ' + text } },
-    half: { about: 'Begins and never ends', run(_, ws) { appendFileSync(ws.here + '/notes.txt', 'half;'); return new Promise(() => {}) } },
+    count: { about: 'Counts', run: (_, ws) => ws.change(d => String(d.n = (d.n ?? 0) + 1)) },
+    half: { about: 'Begins, and saves without end', async run(_, ws) { appendFileSync(ws.here + '/notes.txt', 'half;'); for (;;) await ws.change(d => { d.n = (d.n ?? 0) + 1; d.all = Array(50000).fill(d.n) }) } },
   },
 }
 '@
@@ -122,13 +124,21 @@ try {
     $null = $caller.Handle    # Else its exit code is lost.
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ((Read-Notes) -ne 'a;half;') { if ($clock.Elapsed.TotalSeconds -gt 20) { throw 'The act does not begin' }; Start-Sleep -Milliseconds 50 }
+    # It has saved a few times, and is most likely doing it now.
+    while (-not (Test-Path "$page/data.before.json")) { if ($clock.Elapsed.TotalSeconds -gt 30) { throw 'The act does not save' }; Start-Sleep -Milliseconds 50 }
+    Start-Sleep -Milliseconds 300
     $process.Kill()
     if (-not $caller.WaitForExit(10000) -or $caller.ExitCode -ne 3) { throw "Its caller heard $($caller.ExitCode) and not 3, unknown" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (Get-Hands) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "$((Get-Hands).Count) processes of the page are left after the program was killed" }; Start-Sleep -Milliseconds 100 }
+    $data = [IO.File]::ReadAllText("$page/data.json") | ConvertFrom-Json
+    if ($data.all.Count -ne 50000 -or @($data.all | Where-Object { $_ -ne $data.n }).Count) { throw "What the page remembers is not whole after save $($data.n)" }
+    "killed after save $($data.n): the data is whole"
     $process = Start-Process $Program -PassThru
     $null = Wait-Window $process
     Wait-Projects
+    $null = Ask @('pages', 'ask', 'shop', 'counted') 0 "$($data.n)"
+    $null = Ask @('pages', 'do', 'shop', '1', 'count') 0 "$($data.n + 1)"
     $null = Ask @('pages', 'about', 'shop') 0 'shop 1 half, by a terminal: nobody knows how it ended'
     $null = Ask @('pages', 'do', 'shop', '1', 'note', 'text=b') 0 'Wrote b'
     $notes = Read-Notes
