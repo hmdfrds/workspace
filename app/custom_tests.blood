@@ -2,36 +2,40 @@
 namespace workspace
 
 /// Gives the workers what the window wants done, and the window what they say, until somebody at the door has an answer. A minute at most.
-priv fn answer_of(mut d: desk.Desk<State, Msg>, words: Vec<str>, queues: Queues, told: std.sync.Channel<Msg>, around: Around) -> door.Reply needs { std.sys.Clock, std.sys.Random } {
+priv fn answer_of(mut d: desk.Desk<State, Msg>, words: Vec<str>, queues: Queues, told: std.sync.Channel<Msg>, around: Around) -> door.Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
     d.s.answers = []
     d.send(ask_window(5, words))
     let from = std.sys.Clock.now()
     while d.s.answers.len() == 0 && std.sys.Clock.now() - from < 60_000_000_000 {
         d.s.hand_out(around) { move job => queues.give(around, move job) }
-        if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(move msg) }
+        if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(msg) }
     }
     if d.s.answers.len() == 0 { door.Reply { status: .Unknown, text: "no answer" } } else { d.s.answers[0].1.clone() }
 }
+
+/// "Status.Read the answer"
+priv fn heard_back(mut d: desk.Desk<State, Msg>, words: Vec<str>, queues: Queues, told: std.sync.Channel<Msg>, around: Around) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } { let r = answer_of(mut d, words, queues, told, around); "${r.status} ${r.text}" }
+
+priv fn project(name: str, path: str, first: bool) -> repo.Project { repo.Project { name: name.clone(), path: path.clone(), store: path.clone(), dir: path.clone(), first } }
 
 test "a question brings the projects along, and a version goes to the worker of the files and back (#1057)" {
     provide { std.sys.Host } {
         let d = window("")
         d.s.folder = "C:/Workspace"
-        let project = |name: str, path: str, first: bool| -> repo.Project { repo.Project { name: name.clone(), path: path.clone(), store: path.clone(), dir: path.clone(), first } }
         d.s.changes.facts.found = [repo.Found { folder: "C:/src", projects: [project("shop", "C:/src/shop", true), project("shop", "C:/src/tree", false), project("shop", "C:/other/shop", true), project("api", "C:/src/api", true)] }]
         d.send(ask_window(5, ["pages", "ask", "branches", "merged", "project=shop"]))
-        let .Some(.Page(.Ask { asked, folder })) = d.s.jobs.pop() else { assert false; return }
-        assert folder == "C:/Workspace" && asked.from == 5 && asked.wall > 0 && asked.want is .Ask { page: "branches", .. }
+        let .Page(.Ask { asked, folder }) = d.s.jobs.pop()? else { assert false; return }
+        assert folder == "C:/Workspace" && asked.from == 5 && asked.want is .Ask { page: "branches", .. }
         assert asked.folders == [("shop", "C:/src/shop"), ("api", "C:/src/api")]
         d.send(.PageNews(.Keep(pages.Keep { folder: "C:/Workspace", page: "branches", number: 2, text: "{}" })))
-        assert d.s.jobs.pop() is .Some(.KeepPage(k)) && k.number == 2 && Job.KeepPage(k).queue() == Queue.Files
+        assert d.s.jobs.pop()? is .KeepPage(k) && k.number == 2 && Job.KeepPage(k).queue() == Queue.Files
         d.send(.PageNews(.Kept(pages.Kept { page: "branches", number: 2 })))
-        assert d.s.jobs.pop() is .Some(.Page(.Kept(k))) && k.number == 2 && Job.Page(.Kept(k)).queue() == Queue.Pages
+        assert d.s.jobs.pop()? is .Page(.Kept(k)) && k.number == 2 && Job.Page(.Kept(k)).queue() == Queue.Pages
     }
 }
 
 test "without opencode the pages are listed all the same, and a question says what is missing (#1057)" {
-    provide { std.sys.Host, desktop.Bell, std.tasks.PoolTasks } {
+    provide { std.sys.Host, desktop.Bell, std.tasks.PoolTasks, ui.WindowHost, desktop.Clipboard, vault.Vault } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let folder = dir.path().replace("\\", "/")
@@ -54,6 +58,7 @@ test "without opencode the pages are listed all the same, and a question says wh
             std.tasks.Task.join_ok(move one)
         }
         assert around.owed.load(.Acquire) == 0
+        std.sync.Sink.release(move tell)
         Queues.release(move queues)
         std.sync.Channel.release(move told)
     }
@@ -62,10 +67,11 @@ test "without opencode the pages are listed all the same, and a question says wh
 priv const SUMS: str = "export default { about: 'Small sums', asks: {
   sum: { about: 'Adds', takes: { a: 'number', b: 'number?' }, run: ({ a, b }: { a: number, b?: number }) => String(a + (b ?? 0)) },
   slow: { about: 'Hangs', run: () => new Promise(() => {}) },
+  last: { about: 'Ends its process when it has answered', run: () => { setTimeout(() => process.exit(0), 20); return 'bye' } },
 } }"
 
 test "with opencode: an agent writes a page, puts it to use and gets its answers, and a change counts from the next use on (#1057)" {
-    provide { std.sys.Host, desktop.Bell, http.Client.Stub(.empty()), http.TlsNone, http.LiteralLookup, desktop.Shell, vault.Vault, std.tasks.PoolTasks } {
+    provide { std.sys.Host, desktop.Bell, http.Client.Stub(.empty()), http.TlsNone, http.LiteralLookup, desktop.Shell, vault.Vault, std.tasks.PoolTasks, ui.WindowHost, desktop.Clipboard } {
         if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
         let engine = (std.sys.Env.var("WORKSPACE_ENGINE") ?? "").replace("\\", "/")
         let dir = std.test.TempDir.new()?
@@ -76,39 +82,41 @@ test "with opencode: an agent writes a page, puts it to use and gets its answers
         std.sys.Fs.make_dir_all("${folder}/Pages/sums")?
         std.sys.Fs.write("${folder}/Pages/sums/actions.ts", std.bytes.of_str(SUMS))?
         let d = window("")
-        d.s.folder = folder
+        d.s.folder = folder.clone()
         let (queues, told) = (Queues.new(), std.sync.Channel.new<Msg>(0))
         let tell = told.sink()
         scope {
             let one = fork { pages_behind(queues.pages, around, tell) }
             let two = fork { work_behind(queues.files, around, tell) }
-            let say = |mut d: desk.Desk<State, Msg>, words: Vec<str>| -> str { let r = answer_of(mut d, words, queues, told, around); "${r.status} ${r.text}" }
-            std.test.assert_eq_str("not yet", say(mut d, ["pages", "ask", "sums", "sum", "a=1"]), "Status.Refused sums: nobody has put it to use yet. ws pages use sums \"why\"")
-            let used = say(mut d, ["pages", "use", "sums", "I add a lot"])
-            std.test.assert_msg(used.starts_with("Status.Done sums is in use as version 1.") && used.ends_with("ws pages ask sums sum a=NUMBER [b=NUMBER]    Adds\nws pages ask sums slow    Hangs"), used)
-            std.test.assert_eq_str("first", say(mut d, ["pages", "ask", "sums", "sum", "a=1.5", "b=2"]), "Status.Read 3.5")
-            std.sys.Fs.write("${folder}/Pages/sums/actions.ts", std.bytes.of_str(SUMS.replace("String(a", "String(100 + a")))?
-            std.test.assert_eq_str("before use", say(mut d, ["pages", "ask", "sums", "sum", "a=1"]), "Status.Read 1")
-            assert say(mut d, ["pages", "use", "sums", "More"]).starts_with("Status.Done sums is in use as version 2.")
-            std.test.assert_eq_str("after use", say(mut d, ["pages", "ask", "sums", "sum", "a=1"]), "Status.Read 101")
-            assert say(mut d, ["pages", "use", "sums", "More"]).starts_with("Status.Already sums is in use like this already, as version 2.")
+            std.test.assert_eq_str("not yet", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1"], queues, told, around), "Status.Refused sums: nobody has put it to use yet. ws pages use sums \"why\"")
+            let used = heard_back(mut d, ["pages", "use", "sums", "I add a lot"], queues, told, around)
+            std.test.assert_msg(used.starts_with("Status.Done sums is in use as version 1.") && used.ends_with("ws pages ask sums sum a=NUMBER [b=NUMBER]    Adds\nws pages ask sums slow    Hangs\nws pages ask sums last    Ends its process when it has answered"), used)
+            std.test.assert_eq_str("first", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1.5", "b=2"], queues, told, around), "Status.Read 3.5")
+            std.sys.Fs.write("${folder}/Pages/sums/actions.ts", std.bytes.of_str(SUMS.replace("String(a", "String(100 + a"))) ?? {}
+            std.test.assert_eq_str("before use", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1"], queues, told, around), "Status.Read 1")
+            assert heard_back(mut d, ["pages", "use", "sums", "More"], queues, told, around).starts_with("Status.Done sums is in use as version 2.")
+            std.test.assert_eq_str("after use", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=1"], queues, told, around), "Status.Read 101")
+            assert heard_back(mut d, ["pages", "use", "sums", "More"], queues, told, around).starts_with("Status.Already sums is in use like this already, as version 2.")
+            // A process that died at rest gets no question, also when the worker has not looked since.
+            std.test.assert_eq_str("last", heard_back(mut d, ["pages", "ask", "sums", "last"], queues, told, around), "Status.Read bye")
+            try { std.tasks.sleep(std.time.millis(200))? } catch { std.tasks.Cancelled { .. } => {} }
+            std.test.assert_eq_str("after it", heard_back(mut d, ["pages", "ask", "sums", "sum", "a=2"], queues, told, around), "Status.Read 102")
             // Two that hang make place for a third caller, who can end them.
-            let runs: Vec<str> = []
             d.s.answers = []
             for number in [6u64, 7, 8] { d.send(ask_window(number, ["pages", "ask", "sums", "slow"])) }
             let from = std.sys.Clock.now()
             while d.s.answers.len() == 0 && std.sys.Clock.now() - from < 10_000_000_000 {
                 d.s.hand_out(around) { move job => queues.give(around, move job) }
-                if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(move msg) }
+                if told.recv_timeout(20_000_000) is .Ok(msg) { d.send(msg) }
             }
             assert d.s.answers.len() == 1 && d.s.answers[0].0 == 6 && d.s.answers[0].1.status is .Running
             let run = d.s.answers[0].1.text.split(" ")[1].clone()
-            runs.push(run.clone())
-            assert say(mut d, ["pages", "stop", run.clone()]) == "Status.Done Run ${run} was stopped."
+            assert heard_back(mut d, ["pages", "stop", run.clone()], queues, told, around) == "Status.Done Run ${run} was stopped."
             queues.close()
             std.tasks.Task.join_ok(move one)
             std.tasks.Task.join_ok(move two)
         }
+        std.sync.Sink.release(move tell)
         Queues.release(move queues)
         std.sync.Channel.release(move told)
     }

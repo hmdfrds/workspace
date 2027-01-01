@@ -3,6 +3,7 @@ namespace script
 
 /// What a page looks like after it was sealed.
 priv const PAGE: str = "import { spawn, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 const beat = f => \"const fs=require('fs');setInterval(()=>fs.writeFileSync('\" + f + \"',String(Date.now())),50)\"
 export default { about: 'A page', asks: {
   echo: { run: v => v.text },
@@ -10,7 +11,10 @@ export default { about: 'A page', asks: {
   noisy: { run: () => { console.log('from the page'); spawnSync(process.execPath, ['-e', \"process.stdout.write('no end of a line')\"], { stdio: 'inherit' }); return 'fine' } },
   bad: { run: () => { console.log('just before'); throw new Error('no luck') } },
   later: { run: () => { setTimeout(() => { throw new Error('in a timer') }, 20); return new Promise(() => {}) } },
-  dies: { run: v => { spawn(process.execPath, ['-e', beat(v.file)], { stdio: 'ignore' }).unref(); setTimeout(() => { console.error('bye'); process.exit(3) }, 300); return new Promise(() => {}) } },
+  leaves: { run: () => { setTimeout(() => { throw new Error('left behind') }, 100); return 'ok' } },
+  slowly: { run: () => new Promise(ok => setTimeout(() => ok('fine'), 400)) },
+  prints: { run: () => { spawn(process.execPath, ['-e', \"for (;;) process.stdout.write('x'.repeat(99) + String.fromCharCode(10))\"], { stdio: 'inherit' }); return new Promise(() => {}) } },
+  dies: { run: v => { spawn(process.execPath, ['-e', beat(v.file)], { stdio: 'ignore' }).unref(); setInterval(() => { if (existsSync(v.file)) { console.error('bye'); process.exit(3) } }, 20); return new Promise(() => {}) } },
   hangs: { run: v => { spawn(process.execPath, ['-e', beat(v.file)], { stdio: 'ignore' }); return new Promise(() => {}) } },
   talks: { run: () => { const more = Buffer.alloc(1 << 20, 120); const fs = process.getBuiltinModule('node:fs'); for (;;) try { fs.writeSync(1, more) } catch {} } },
   where: { run: async (_, ws) => [ws.here, ws.projects, ws.folder('shop'), (await ws.run([process.execPath, '-p', 'process.cwd()'])).text.trim(), process.env.BUN_BE_BUN ?? 'none', process.env.GIT_OPTIONAL_LOCKS, process.env.GIT_DIR ?? 'none'] },
@@ -40,9 +44,9 @@ priv fn in_words(heard: Vec<pages.Heard>) -> Vec<str> {
 }
 
 /// One question to process 1, and what came back for it.
-priv fn answered(mut ps: Processes, on: Ground, ask: str, values: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+priv fn answered(mut ps: Processes, on: Ground, ask: str, values: str, run: u64 = 7) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let heard: Vec<pages.Heard> = []
-    ps.take(.Give { id: 1, line: "{\"run\":7,\"ask\":\"${ask}\",\"values\":${values},\"folders\":{\"shop\":\"C:/src/shop\"}}" }, on) { move h => heard.push(move h) }
+    ps.take(.Give { id: 1, line: "{\"run\":${run},\"ask\":\"${ask}\",\"values\":${values},\"folders\":{\"shop\":\"C:/src/shop\"}}" }, on) { move h => heard.push(move h) }
     if until_heard(mut ps, mut heard, |all| all.len() > 0) { in_words(heard)[0].clone() } else { "nothing" }
 }
 
@@ -61,7 +65,7 @@ test "a page answers, fails with its line, and what it prints is no answer" {
         // A program of the page writes to the same place, and does not end its line.
         std.test.assert_eq_str("noisy", answered(mut ps, on, "noisy", "{}"), "said 1 {\"run\":7,\"well\":\"fine\"} (from the page\nno end of a line)")
         let bad = answered(mut ps, on, "bad", "{}")
-        std.test.assert_msg(bad.starts_with("said 1 {\"run\":7,\"failed\":\"no luck (") && bad.contains(".mjs:7)\"}") && bad.ends_with("(just before)"), bad)
+        std.test.assert_msg(bad.starts_with("said 1 {\"run\":7,\"failed\":\"no luck (") && bad.contains(".mjs:8)\"}") && bad.ends_with("(just before)"), bad)
         assert answered(mut ps, on, "later", "{}").contains("\"failed\":\"in a timer (")
         // In the folder of the page, with the settings for git and without what would lead git elsewhere.
         let at = answered(mut ps, on, "where", "{}")
@@ -69,6 +73,48 @@ test "a page answers, fails with its line, and what it prints is no answer" {
         (move ps).end()
         // Only the side of ours is left.
         assert std.sys.Fs.list("${dir}/room")?.count(|e| e.name.ends_with(".mjs")) == 1
+    }
+}
+
+test "what a question leaves behind fails no other one, and its process wants no further question" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let dir = room.path().replace("\\", "/")
+        let on = ground(dir)
+        let (ps, heard) = (Processes { seed: "a" }, Vec.new<pages.Heard>())
+        for id in 1u64..3 { ps.take(.Begin { id, page: "shop", script: PAGE }, on) { move h => heard.push(move h) } }
+        assert until_heard(mut ps, mut heard, |all| all.len() == 2)
+        std.test.assert_eq_str("leaves", answered(mut ps, on, "leaves", "{}", 1), "said 1 {\"run\":1,\"well\":\"ok\"} ()")
+        let next = answered(mut ps, on, "slowly", "{}", 2)
+        std.test.assert_msg(next.starts_with("said 1 {\"run\":2,\"well\":\"fine\",\"spent\":true} (") && next.contains("left behind"), next)
+        // And while nobody asks.
+        heard = []
+        ps.take(.Give { id: 2, line: "{\"run\":3,\"ask\":\"leaves\",\"values\":{},\"folders\":{}}" }, on) { move h => heard.push(move h) }
+        assert until_heard(mut ps, mut heard, |all| all.len() == 2)
+        std.test.assert_msg(in_words(heard)[1].starts_with("said 2 {\"spent\":true} ("), in_words(heard)[1])
+        (move ps).end()
+    }
+}
+
+test "a page whose program prints for ever does not fill the memory" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let dir = room.path().replace("\\", "/")
+        let on = ground(dir)
+        let (ps, heard) = (Processes { seed: "a" }, Vec.new<pages.Heard>())
+        ps.take(.Begin { id: 1, page: "shop", script: PAGE }, on) { move h => heard.push(move h) }
+        assert until_heard(mut ps, mut heard, |all| all.len() == 1)
+        ps.take(.Give { id: 1, line: "{\"run\":1,\"ask\":\"prints\",\"values\":{},\"folders\":{}}" }, on) { move h => heard.push(move h) }
+        let (most, looks, from) = (0u64, 0u64, now())
+        while now() - from < 30_000 && looks < 100 {
+            if (ps.turn() { move h => heard.push(move h) }) { looks += 1 }
+            most = std.num.max(most, ps.live[0].printed.len())
+            try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => break }
+        }
+        std.test.assert_msg(looks == 100 && most > PRINTED && most <= 2 * PRINTED && heard.len() == 1, "${looks} looks, ${most} bytes")
+        (move ps).end()
     }
 }
 
@@ -114,7 +160,8 @@ test "whatever a page has started ends with its process, whether that dies, is e
         let all = in_words(heard)
         std.test.assert_msg(all.contains("gone 1 It ended with error 3. (bye)"), std.text.join(all, " / "))
         std.test.assert_msg(all.contains("gone 3 It said more than 16 MB at once. ()"), std.text.join(all, " / "))
-        assert silent(dir, "dies")
+        // It was there: the page ended only when it had seen it.
+        assert written(dir, "dies") != "" && silent(dir, "dies")
         let up = false
         for _ in 0..20 { if beats(dir, "hangs") { up = true; break } }
         assert up
