@@ -49,10 +49,12 @@ try {
         if (@(Get-Folder).Count -ne 1 -or $chosen[0] -notlike 'orders*') { throw "${time}: $(@(Get-Folder).Count) windows, and chosen is '$chosen'" }
         '{0}: {1} is chosen after {2:n1} s' -f $time, $chosen[0], $clock.Elapsed.TotalSeconds
     }
-    # Closed as soon as it is there, and each time a little later: nobody opens it again. Somebody looks after it every 250 ms.
+    # Closed soon after it is there, and each time a little later: nobody opens it again. Somebody looks after it every 250 ms. Never while Windows still answers the click, which took
+    # up to 0.25 s: then it says E_FAIL (7 of 561 times), the program tells it in a line, and that line moves what the next click aims at (#1093).
+    Start-Sleep 1
     Get-Folder | ForEach-Object { $_.Quit() }
     Start-Sleep 1
-    foreach ($later in 0..9 | ForEach-Object { 30 * $_ }) {
+    foreach ($later in 0..9 | ForEach-Object { 100 + 30 * $_ }) {
         Send-Click 459 218
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while (-not (Get-Folder)) { if ($clock.Elapsed.TotalSeconds -gt $Most) { throw "The folder did not come, before it was closed $later ms later" }; Start-Sleep -Milliseconds 20 }
@@ -64,7 +66,7 @@ try {
     # As long as somebody looks after the last one.
     Start-Sleep 9
     if (Get-Folder) { throw 'A folder that was closed came back' }
-    'closed ten times, at once and up to 270 ms later: it stays closed'
+    'closed ten times, 100 to 370 ms after it came: it stays closed'
 } finally {
     Stop-Program $process
     Get-Folder | ForEach-Object { $_.Quit() }
