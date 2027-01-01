@@ -30,8 +30,8 @@ The diagrams come from [glideboard](https://github.com/hmdfrds/glideboard).
 GitHub runs every test and builds the program for each pull request and for `main`, on seven computers at once
 ([tests.yml](.github/workflows/tests.yml)). The finished program hangs on each run as `Workspace`, for seven days.
 
-`app/install.ps1` builds it for Windows, puts it into `tools\workspace` of the home folder and makes an entry in the Start menu.
-`app/pack.ps1` makes `target\Workspace.zip` for another computer.
+`app/build.ps1` builds it for Windows into `target\Workspace`, a folder that can lie anywhere. `version.txt` in it says which commit it is.
+`app/pack.ps1` makes `target\Workspace.zip` of it for another computer. Finished ones are on the [page of the releases](https://github.com/hmdfrds/workspace/releases).
 
 The logo is drawn in `pkg/logo`. After a change there, `blood run logo.main` makes the icon of the program, `app/workspace.ico`, again.
 

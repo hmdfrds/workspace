@@ -562,6 +562,12 @@ stateDiagram-v2
 
 The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
 
+**The report says which version it was, and its numbers can become names** (#1159). The build writes its commit and the day of it into `version.txt` beside the program, and each start writes that as the first line of `Crashes/last.log`. A fault of memory leaves only numbers, `workspace.exe+0x33b7`. Their names lie in `workspace.pdb`, which the build makes too: for each release it is kept on the page of the release, as `names.zip`. With `workspace.exe` of that release and the unpacked file in one folder, [LLVM](https://llvm.org/docs/CommandGuide/llvm-symbolizer.html) says them:
+
+```sh
+grep -o '+0x[0-9a-f]*' "2026-12-28 09-10-11.log" | tr -d + | llvm-symbolizer --relative-address --obj=workspace.exe
+```
+
 ## Where the window stands
 
 The window opens where it was closed, maximised when it was (#421).
