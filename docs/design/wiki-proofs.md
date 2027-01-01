@@ -82,7 +82,7 @@ A link under "Decided" with `key = value` as its title ([wiki.md](wiki.md), sect
 
 ## States of a place
 
-There (once) | gone (old line and new line) | never there (no branch has the words, and neither the commit in the head of the page nor any version of the main line had them; said only when all of these could be read) | several times in the file (says how often, picks none) | the file is gone | git cannot say (project not on this computer). For work that is on its way see the seven lines in [wiki.md](wiki.md), section 2.
+There (once) | gone (old line and new line) | never there (no branch has the words, and neither the commit in the head of the page nor any version of the main line had them; said only when all of these could be read, so never in a clone that was made without its old commits) | several times in the file (says how often, picks none) | the file is gone | git cannot say (project not on this computer). For work that is on its way see the seven lines in [wiki.md](wiki.md), section 2.
 
 ## The tests that would break it
 
