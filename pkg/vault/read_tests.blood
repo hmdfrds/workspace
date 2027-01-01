@@ -1,0 +1,134 @@
+/// Malformed data anywhere in the file must prevent every writer from replacing it (#1212).
+namespace vault
+
+priv fn blocked(folder: str, action: str) -> bool needs { std.sys.Fs, Vault } {
+    try {
+        match action {
+            "read" => { let _ = entries(folder)? }
+            "name" => { let _ = keep(folder, "third", "sample")? }
+            "rename" => { let _ = change(folder, Entry { name: "first" }, Change { name: .Some("another") })? }
+            "change" => { let _ = change(folder, Entry { name: "first" }, Change { details: .Some([Detail { name: "host", value: "shop.example" }]) })? }
+            "delete" => { let _ = drop(folder, Entry { name: "first" })? }
+            "restore" => put_back(folder, Sealed { name: "third", value: "BBBB" })?
+            _ => { assert false }
+        }
+    } catch { NotKept { why } => return why.contains("damaged") }
+    false
+}
+
+test "one reader for every secret, its former names and its details (#1212)" {
+    provide { std.sys.MemFs, Vault } {
+        let folder = "/shop"
+        let path = "${folder}/secrets.json"
+        std.sys.Fs.make_dir_all(folder)?
+        let bad: Vec<str> = [
+            "{\"secrets\": {}}", "{\"secrets\":null}", "{\"secrets\":[],\"other\":1}",
+            "{\"secrets\":[],\"secrets\":[]}", "{\"secrets\":[],\"secr\\u0065ts\":[]}"
+        ]
+        let first = "{\"name\":\"first\",\"value\":\"AAAA\",\"was\":[\"before\"]}"
+        let next = "{\"name\":\"next\",\"value\":\"BBBB\"}"
+        let good = "\"name\":\"third\",\"value\":\"CCCC\""
+        let one = "{\"name\":\"host\",\"value\":\"shop.example\"}"
+        for middle in [
+            "null", "1", "[]", "{}", "{\"name\":\"a\"}", "{\"value\":\"b\"}",
+            "{\"name\":4,\"value\":\"A\"}", "{\"name\":\"a\",\"value\":false}",
+            "{\"name\":\"\",\"value\":\"A\"}", "{\"name\":\"first\",\"value\":\"x\"}",
+            "{\"name\":\"before\",\"value\":\"x\"}", "{${good},\"name\":\"m\"}", "{${good},\"other\":3}",
+            "{${good},\"was\":1}", "{${good},\"was\":[\"a\",null]}", "{${good},\"was\":[\"x\",\"x\"]}",
+            "{${good},\"was\":[\"next\"]}", "{${good},\"was\":[\"third\"]}", "{${good},\"was\":[\"before\"]}",
+            "{${good},\"details\":true}", "{${good},\"details\":[null]}", "{${good},\"was\":[],\"was\":[]}",
+            "{${good},\"details\":[${one},${one}]}", "{${good},\"details\":[{\"name\":\"a\"}]}",
+            "{${good},\"details\":[{\"name\":\"a\",\"value\":4}]}",
+            "{${good},\"details\":[{\"name\":\"a\",\"value\":\"s\",\"value\":\"u\"}]}"
+        ] { bad.push("{\"secrets\":[${first},${middle},${next}]}") }
+        for text in bad {
+            std.sys.Fs.write(path, std.bytes.of_str(text))?
+            std.test.assert_msg(blocked(folder, "read"), text)
+        }
+    }
+}
+
+test "a damaged neighbour survives every edit and Undo (#1212)" {
+    provide { std.sys.MemFs, Vault } {
+        let folder = "/shop"
+        let path = "${folder}/secrets.json"
+        std.sys.Fs.make_dir_all(folder)?
+        let first = "{\"name\":\"first\",\"value\":\"AAAA\",\"was\":[\"before\"]}"
+        let next = "{\"name\":\"next\",\"value\":\"BBBB\"}"
+        for action in ["name", "rename", "change", "delete", "restore"] {
+            let text = "{\"secrets\":[${first},{\"name\":\"middle\"},${next}]}"
+            std.sys.Fs.write(path, std.bytes.of_str(text))?
+            std.test.assert_msg(blocked(folder, action), action)
+            assert std.sys.Fs.read_text(path)? == text
+        }
+    }
+}
+
+/// Another writer arrives while the new file is being prepared.
+priv layer Arrived(dir: str, now: str): std.sys.Fs needs { std.sys.Fs } {
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(path)?
+        if path == dir { std.sys.Fs.write("${dir}/secrets.json", std.bytes.of_str(now))? }
+    }
+    ..
+}
+
+test "the same bytes decide the save, including absence and the original encoding (#1212)" {
+    provide { std.sys.MemFs, Vault } {
+        let dir = "/parcel"
+        let path = "${dir}/secrets.json"
+        std.sys.Fs.make_dir_all(dir)?
+        let old = "${files.MARK}{\r\n  \"secrets\": [{\"name\":\"first\",\"value\":\"AAAA\"}]\r\n}\r\n"
+        for exists in [false, true] {
+            if exists { std.sys.Fs.write(path, std.bytes.of_str(old))? }
+            let now = old.replace("\r\n", "\n")
+            provide { Arrived(dir, now) } {
+                let row = Sealed { name: "second", value: "BBBB" }
+                assert try { put_back(dir, row)?; false } catch { NotKept { .. } => true }
+            }
+            assert std.sys.Fs.read_text(path)? == now && std.sys.Fs.list(dir)?.len() == 1
+            std.sys.Fs.remove(path)?
+        }
+        std.sys.Fs.write(path, std.bytes.of_str(old))?
+        rename_selected(dir, "first", "parcels")?
+        let text = std.sys.Fs.read_text(path)?
+        assert text.starts_with("${files.MARK}{\r\n") && !text.replace("\r\n", "").contains("\n")
+        assert text.contains("AAAA") && holds(dir, "first")? && holds(dir, "parcels")?
+    }
+}
+
+test "a new invalid detail cannot make a list that the next read would refuse (#1212)" {
+    provide { std.sys.MemFs, Vault } {
+        let dir = "/shop"
+        let path = "${dir}/secrets.json"
+        std.sys.Fs.make_dir_all(dir)?
+        let text = "{\"secrets\":[{\"name\":\"shop\",\"value\":\"AAAA\"}]}"
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+        let one = Detail { name: "host", value: "shop.example" }
+        let cases: Vec<Vec<Detail>> = [[one.clone(), one.clone()], [Detail { name: " ", value: "shop.example" }]]
+        for items in cases {
+            assert try { let _ = change(dir, selected(dir, "shop")?, Change { details: .Some(items.clone()) })?; false } catch { NotKept { .. } => true }
+            assert std.sys.Fs.read_text(path)? == text
+        }
+    }
+}
+
+test "a change and Undo keep the neighbour, the ordered details and every former name (#1212)" {
+    provide { std.sys.MemFs, Vault } {
+        let dir = "/shop"
+        let path = "${dir}/secrets.json"
+        std.sys.Fs.make_dir_all(dir)?
+        let text = "{\"secrets\":[{\"name\":\"a\",\"value\":\"AAAA\",\"was\":[\"one\",\"uno\"]},{\"name\":\"b\",\"value\":\"BBBB\",\"details\":[{\"name\":\"server\",\"value\":\"\\u00e9\"},{\"name\":\"port\",\"value\":\"456\"}]}]}"
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+        let old = change(dir, selected(dir, "one")?, Change { details: .Some([Detail { name: "host", value: "shop.example" }]) })?
+        assert detail(dir, "uno", "host")? == "shop.example"
+        put_back(dir, old.before, .Some(old.after))?
+        let rows = entries(dir)?
+        assert rows == [
+            Entry { name: "a", sealed: "AAAA", was: ["one", "uno"] },
+            Entry { name: "b", sealed: "BBBB", details: [Detail { name: "server", value: "é" }, Detail { name: "port", value: "456" }] }
+        ]
+        assert drop(dir, rows[0])?.value == "AAAA"
+        assert drop(dir, rows[1])?.value == "BBBB"
+    }
+}
