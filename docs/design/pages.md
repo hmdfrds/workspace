@@ -73,14 +73,14 @@ written changes nothing, a version never has the code of one and the questions o
 What a page imports from the internet is refused: it would be another thing tomorrow.
 
 **A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. The engine hands over the texts that stand in the code, as somebody reads them, and each
-is asked by itself. The code is not asked: there `||` is an "or".
+is asked by itself. The rest of the code is asked as it stands there: the engine writes an "or" with a space on both sides, and that is no password.
 
 | Rule | Why |
 |---|---|
-| A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none (1 January 2027) |
+| A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), 1 January 2027). `a\|\|b\|\|c` is no value either, for letters stand right behind its end. Two signs in one line with words between them look like a password of several words, so `id \|\|x from t where c\|\| y` is refused, and the answer says to write a space behind each |
 | It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
-| The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the 26 MB of code of those packages the walk found the same texts as acorn, each of them |
-| Comments, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source |
+| The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the code of those packages, 26 MB without the maps, the walk found [the same texts as acorn](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), each of them. Where it is wrong once about what a `/` does, a text counts as code and is asked all the same |
+| Comments that the engine takes away, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source. A comment that stays in the code, `/*! … */`, is asked |
 
 ## The way of a question
 
