@@ -45,7 +45,15 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 | Tried out on real projects, and on a fake one | "can we test on any opensource and moving codebase?" and "what if we do fake project" | #14, #15 |
 | Bitbucket, Jira, Jenkins, later | "maybe that's for future" | #47, #48, #49 |
 | Plugins, later | "maybe in future we can have like plugin ecosystem" | #50 |
-| Open source, maybe | First "in future i want to opensource this so other can use", later "this will be private. and i don't make anything from this" | #51 |
+| Public, no licence yet | First "in future i want to opensource this so other can use", then "let's make this go public" (2026-12-28). Everybody can read the repository since that day. | #51 |
+| A wiki about the projects | "god tier wiki about the projects. with organized structure and arrangement" (2026-12-23) | #94 |
+| Git as a picture | "literally can see all branch, remote and local" (2026-12-25) | #208 |
+| Every change kept, with who made it | "this app should store it's own stuff" (2026-12-22) | #17 |
+| Passwords in notes, hidden, and usable by the AI without reading them | not quoted here | #169, #173 |
+| Lead floats over every page and points at things; later a page where many agents are managed | "is lead capable of like highlighting stuff on the workspace?" (2027-01-01) | #516, #1155 |
+| Custom pages, which can do anything and are not wiki | "the custom page should not be part of wiki" (2026-12-31) | #970 |
+| Brainstorming, each with an agent of its own | "each brainstorming session is its own agents and not the lead agent" (2027-01-01) | #1083 |
+| Pictures before words | "for human, visual is more important than text" (2026-12-31) | #1083, #350 |
 
 *Proposed* from what Firda works with, not asked for:
 
@@ -69,7 +77,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 ## Not clear yet
 
-- **May the screen move?** Windows animations are off on Firda's PC. Asked "Did you turn off Windows animations on purpose? They're off on this PC, so should our app stay still too?", Firda said: "i think so. we can turn it on". That can be read both ways, so it is a question in #93. Until then, every design must also work standing still.
+- **May the screen move?** Asked whether the program should stand still because animations are off on that PC, Firda said: "i think so. we can turn it on", which can be read both ways. Since then: "maybe like just simple ... animation, or what ever, to make me know that it's typing" (2026-12-28, #505). Taken from that by an agent: the screen may move where the movement says something. When "Animation effects" are off in Windows, everything shall stand still, and nothing may be lost by that. The Map still glides then, which is open in #93.
 
 ## Where it runs
 
