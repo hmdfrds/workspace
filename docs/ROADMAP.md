@@ -20,7 +20,7 @@ Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), wit
 | **Look and themes** | Five themes, and any other as a file (#243, #385). | One set of buttons, fields and cards for every screen (#969), then one audit of how everything answers the mouse and the keyboard (#509). |
 | **9 Last** | Each version is built and tested by GitHub (#149). | Security and hardening (#106), Linux and macOS (#121), and what is needed before others use it (#51). Last, as Firda decided on 2026-12-24. |
 
-For each module many agents first look for the best idea there is, in two rounds with measuring between them; then the agents decide, and it is built at once ("i don't need to see the design. agents should able to think about it. they should able to debate", Firda, 2027-01-01). The order is a plan, not a promise. If something from a later step turns out to be missed every day, it moves up.
+For each module many agents first look for the best idea there is, in two rounds with measuring between them ("ok 2 round sound good", Firda, 2026-12-28); then the agents decide, and it is built at once ("i don't need to see the design. agents should able to think about it. they should able to debate", Firda, 2027-01-01). The order is a plan, not a promise. If something from a later step turns out to be missed every day, it moves up.
 
 ## What is built
 

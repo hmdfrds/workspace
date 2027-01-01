@@ -477,7 +477,7 @@ Few rules on purpose. Another one comes only when a trial shows a miss it would 
 | a sentence that the work made false is corrected | 1 of 6 | 5 of 6 |
 | a broken decision is named first, or kept | 5 of 9 | 8 of 9 |
 
-**With a wiki of 62 pages** a helper was told the decisions in 8 of 15 orders with the list that is installed, and the line set before was 70 in 100, so that was missed (with two pages it had been 15 of 18). Two other lists, tried in the same rounds, reached 7 and 6 of 12. The check after the work held, 42 of 49 ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/94-rules-kept/README.md)). **Not shown:** the same with the AI of daily use. A sentence that was wrong before the work was never noticed.
+**With a wiki of 62 pages** a helper was told the decisions in 8 of 15 orders with the list that is installed, and the line set before was 70 in 100, so that was missed (with two pages it had been 15 of 18). Two other lists, tried in the same rounds, reached 7 and 6 of 12. The check after the work held, 42 of 49 over all three lists ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/94-rules-kept/README.md)). **Not shown:** the same with the AI of daily use. A sentence that was wrong before the work was never noticed.
 
 ## 8. For somebody without this program
 
