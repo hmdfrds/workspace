@@ -49,8 +49,9 @@ try {
         if (@(Get-Folder).Count -ne 1 -or $chosen[0] -notlike 'orders*') { throw "${time}: $(@(Get-Folder).Count) windows, and chosen is '$chosen'" }
         '{0}: {1} is chosen after {2:n1} s' -f $time, $chosen[0], $clock.Elapsed.TotalSeconds
     }
-    # Closed soon after it is there, and each time a little later: nobody opens it again. Somebody looks after it every 250 ms. Never while Windows still answers the click, which took
-    # up to 0.25 s: then it says E_FAIL (7 of 561 times), the program tells it in a line, and that line moves what the next click aims at (#1093).
+    # Closed soon after it is there, and each time a little later: nobody opens it again. Somebody looks after it every 250 ms. Closed while Windows still
+    # answers the click it says E_FAIL (7 of 561 times), the program tells it in a line, and that line moves what the next click aims at (#1093). A new folder comes about when Windows
+    # answers: 200 of 200 that were closed 100 ms after they came opened again. One that was open already was refused within 0 to 250 ms after the click, so the first one waits 1 s.
     Start-Sleep 1
     Get-Folder | ForEach-Object { $_.Quit() }
     Start-Sleep 1

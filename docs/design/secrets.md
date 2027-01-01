@@ -42,6 +42,8 @@ Any sign may stand before it. These say that it is none (`pkg/markdown/secrets.b
 | a relation in Mermaid's diagram of tables | `loan \|\|--o{ item` |
 | it stands in code on a page. In words from outside it is one there too | `` `\|\|x\|\|` `` |
 
+The name of a secret, `||•••• orders-db||`, ends at its first space or stroke, for none is in one. So a name that is not finished never covers the password behind it.
+
 Chinese, Japanese and Korean put no space before a password, so their letters before it say nothing against it. The price: `||--||` and `||..||` are never passwords.
 
 It was a list of signs that may stand before it until #1175, and each sign that was missing left a password in plain text.
