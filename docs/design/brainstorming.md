@@ -102,11 +102,12 @@ pkg/brainstorm/
   stand.blood      where it stands, and whether its agent is wanted           |  no clock. A test holds it to that
   person.blood     what the person does                                       |  (app/borders_tests.blood)
   hand_in.blood    what an agent hands in, and every refusal                  |
-  told.blood       the page as the agent reads it, and what it hears back     /
+  tools.blood      the tools of the agent, and what one request of it wants    |
+  told.blood       the page for its agent and for others, and what comes back /
   keeper.blood     the only file with a right: it reads and writes the files
 ```
 
-Arrows go downwards only: `told` stands on the two doors, which do not know each other; these on `stand`, `table`, `rests`; and all on `record`.
+Arrows go downwards only: `told` and `tools` stand on the two doors, which do not know each other; these on `stand`, `table`, `rests`; and all on `record`.
 
 | In plain words | Here |
 |---|---|
@@ -137,7 +138,8 @@ flowchart LR
 
 Each is whole by itself. Each tool of the agent comes with its part of the screen, so an agent cannot lead a brainstorm to a place where the person has nothing to press.
 
-- **2** also brings reading for everybody: Lead, other AIs and the terminal read a brainstorm as its own agent does.
+- **2** comes in two pull requests. The first has the tools, what the keeper answers to them, and reading for everybody. The second gives the tools to an agent in opencode, and needs to know whose each conversation is (#1228).
+- **Reading for everybody:** `ws brainstorms` and `ws brainstorms read NAME`, for a terminal, Lead and custom pages. They get every line that the agent gets, and none of what the agent is told to do: behind a Stop its page says "end your turn", and Lead would take that for itself. This is another way than council 2 had, which gave them the page of the agent.
 - **2** also keeps every password out of the file, for everybody can read it: what an agent hands in with one in it is refused, with the words before it and never the password (council 2, 3.3). What the person types is emptied of them by the window, in 3.
 - **2** has one tool more than council 2 had: `rests`, with which the agent says on which answers its lines rest.
 - **3** is the first that Firda can use. With it come the menu, the history, a link, Search, and deleting as with a task.
