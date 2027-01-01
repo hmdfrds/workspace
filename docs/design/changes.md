@@ -373,14 +373,14 @@ Each opening of Person asks Git for names in the current projects. Only its own 
 | Esc, or Left | from the change back to its row |
 | Ctrl+F | finds changes by file, word, person or branch ([find-in-changes.md](find-in-changes.md)) |
 | Ctrl+Enter | Ask, about the chosen row or the opened change. The same key gives a line or a task to the AI (`docs/design/today.md` and `tasks.md`, section 5) |
-| the small sign under the mouse, or "Write about it" | what the person writes next in the chat is about this (issue #179) |
+| the small sign under the mouse or beside what the keys have chosen, or "Write about it". Tab goes from the list into the chosen change, branch or file, and again Tab to its sign | what the person writes next in the chat is about this (issue #179) |
 | Ctrl+Alt+B, with the left Alt | hides the chat beside Changes, and shows it again |
 | Ctrl+C on a row | the link to the change |
 | in the opened change | Up, Down, Enter, Space as now (`entry_key`, `pkg/changes/entry.blood`) |
 
 A click on "Ask" sends at once, as "Explain" does now (`pkg/changes/changes.blood`, `.Explain`). The question and what goes with it can be seen in the chat. Whoever wants something else writes it there.
 
-**In words of one's own** (issue #179). A change or a branch of the picture, a file, a line of code and what the rules found have a small sign where the mouse is; an opened change has "Write about it" beside "Ask". A click sets "About: V42__draft.sql line 12, Keep drafts for 30 days" above the chat field and puts the caret there. So one types "why?" or "put this back". It holds for one message, a cross takes it away, and it is never set because something happens to be selected. The AI gets the folder, the commit, the file and the number of the line behind the words (`pkg/changes/about.blood`); the text of the line is not copied, for the AI can read it there. GitHub starts a comment on a line in the same way: "Hover over the line of code where you'd like to add a comment, and click the blue comment icon" ([docs.github.com, Commenting on a pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/commenting-on-a-pull-request), read on 29 December 2026).
+**In words of one's own** (issue #179). A change or a branch of the picture, a file, a line of code and what the rules found have a small sign where the mouse is. A change, a branch and a file, which the keys can choose, have it there too: Tab goes from the list straight into the chosen one, and again Tab to its sign (#1098, `pkg/look/keys.blood`). The branch under "You are here" has none. An opened change has "Write about it" beside "Ask". A click sets "About: V42__draft.sql line 12, Keep drafts for 30 days" above the chat field and puts the caret there. So one types "why?" or "put this back". It holds for one message, a cross takes it away, and it is never set because something happens to be selected. The AI gets the folder, the commit, the file and the number of the line behind the words (`pkg/changes/about.blood`); the text of the line is not copied, for the AI can read it there. GitHub starts a comment on a line in the same way: "Hover over the line of code where you'd like to add a comment, and click the blue comment icon" ([docs.github.com, Commenting on a pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/commenting-on-a-pull-request), read on 29 December 2026).
 
 ## 8. What the AI is asked, word for word
 
@@ -450,7 +450,7 @@ What came since Fri 18 Dec 17:30, the newest first:
 - [Wider order table](Changes/backend/09ab3f5e6d7c), Ben
 Nothing came since Fri 18 Dec 17:30 in ui.
 What fixed rules found stands behind a change. They miss most things: read the change itself.
-The rules have not looked at these yet: 09ab3f5e6d7c.
+In backend the rules have not looked at these yet: 09ab3f5e6d7c.
 ```
 
 - Only the program knows what the person has seen. In the trial an AI without this asked back in 4 of 8 orders, and with it in none; it then named 49 of 164 things that one must know, and 16 without
@@ -474,7 +474,11 @@ What fixed rules found stands behind a branch. They miss most things: read all o
 
 - Without it an AI let a helper look with git: 4 of 4 answers called the landed branch open, and none saw the lost rule ([open-branches](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/908-open-branches/README.md)).
 - A branch without a commit for 90 days is only named, and those of robots are only counted. Nobody looks into them, and the answer says so.
-- Where git gave no answer, or the time was up, it says "Whether these landed as one commit is not known". `ws changes` says it too.
+- Where git gave no answer, or the time was up, it says "In shop nobody knows whether these landed as one commit". `ws changes` says it too.
+- Two branches at the same commit share a line. The same change for two releases has a line for each branch, here and in `ws changes`: one of them can have lost what the other kept, so the rules look at both (#1182).
+- A branch that only has main merged into it again has no place in the picture. It is named: "With only merges of their own, and nobody looked whether they landed". The question for one that was merged as one commit does not fit here: when its work then comes with a merge, such a branch has several commits in common with main, and in a trial the answer was the commit of somebody else. A wrong "landed" is worse than a missing one (#294).
+- What could not be found out is said at the end for each project, with up to 20 names and how many more: what no rule has looked at, what the rules could not look into, where the clone ends, and what may have landed as one commit.
+- A custom page gets the same two answers as rows, one for each branch and each change, and all of them, not only a hundred ([pages.md](pages.md#what-a-page-asks-of-workspace), #1182). The sentences, and what they call missing, are made from these rows alone (`pkg/changes/data.blood`).
 
 **New part of `lead.md`:**
 
