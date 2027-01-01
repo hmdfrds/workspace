@@ -63,7 +63,7 @@ Press **Block** on an open card. Type one line and press Enter. **Esc** leaves i
 - [ ] Check the table #orders @blocked(Waiting for test data) @friday
 ```
 
-The mark `@blocked(reason)` holds the entire state. `#blocked` is an ordinary tag. A date inside the reason is text. The Friday outside it still brings the task back. Ticking hides the reason. Unticking shows it again.
+The mark `@blocked(reason)` holds the entire state. `#blocked` is an ordinary tag. A date inside the reason is text. The Friday outside it still brings the task back. Ticking hides the reason. Unticking shows it again. A card that you tick, delete or give away stays in its place at the end until you leave Tasks (#1186).
 
 - Leave a space on either side, or end the line there. Parentheses can be nested. Write `\)` for a lone closing parenthesis, `\(` for a lone opening one and `\\` for a backslash. The card writes those signs for you. Keep passwords in Secrets.
 - Code, links and words under the title cannot block the task. A blank or unfinished field, two fields on one line or a field with no task name needs a correction on the page. Go on cannot guess which words to erase.
