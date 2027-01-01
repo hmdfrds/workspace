@@ -8,7 +8,7 @@ Write on the day. Give a line to the AI with Ctrl+Enter. Keep writing while it w
 
 The newest day comes first. Only the day with the caret takes keys. [The menu](menu.md) can fold to a strip. Open **Waiting for you** to see what needs a decision and expand the quieter rows to check work in progress.
 
-A dot marks a row that needs your attention. The words explain why. Moving over a row shows **Reply** and **×**. The rows stay put under the mouse. Take one away and it says “taken away” until the pointer leaves.
+A dot marks a row that needs your attention. The words explain why. Moving over a row shows **Reply** and **×**, and so does **Tab**, which goes on to them. The rows stay put under the mouse and under the keys. Take one away and it says “taken away” until the pointer and the keys have left; after **×** with the keys they are on **Undo**.
 
 ### A row was clicked, and there are commits
 
@@ -143,7 +143,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Enter | Next line |
 | Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. Use Reply on a sent line. |
 | F6 | Switch between the page and the chat field. Both selections and the unsent draft stay. |
-| Esc | Back out of a change in stages. On Today reveal the caret. |
+| Esc | Back out of a change in stages. On Today reveal the caret, and the next Tab leads on to the next part of the window, also out of a list (#1096). |
 | Alt+Left | Return from a link or a result with the selection and scroll in place. Skip pages that are gone. |
 | Ctrl+F | [Find in the days](find-in-page.md) |
 | Ctrl+L | Add or remove a box |
