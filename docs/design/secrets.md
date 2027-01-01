@@ -32,6 +32,7 @@ flowchart LR
 
 | | Test |
 |---|---|
+| In a small window nothing in the form is cut: "Cancel" and "Save" have a row of their own, the other buttons go on in the next one, and the name of a detail takes at most 30 % of its row (#1060) | `pkg/secrets/edit_tests.blood` |
 | Nothing is written before Save, and nothing at all by Escape or by going elsewhere | `pkg/secrets/edit_tests.blood` |
 | Undo brings back what the file held, also after the secret got another name | `pkg/secrets/edit_tests.blood` |
 | Another name takes the details along | `pkg/secrets/edit_tests.blood` |
