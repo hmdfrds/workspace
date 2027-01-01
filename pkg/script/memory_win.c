@@ -8,7 +8,8 @@
 #include <windows.h>
 #include <psapi.h>
 
-// So often it is looked at [choice]: a look took 1 us, and a script took at most 81 MB more before the next one.
+// So often it is looked at [choice]: a look took 1 us, and a script that grows piece by piece took at most 81 MB more before the next one.
+// One that asks for 6 GB in one piece has most of it for a moment: 5.7 GB in the trial (memory-limit/children).
 #define EVERY_MS 25
 
 struct watch { HANDLE process, stop, thread; uint64_t bytes; uint32_t over; };
