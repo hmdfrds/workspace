@@ -360,7 +360,7 @@ stateDiagram-v2
 
 - **Everything on the screen follows that one day:** the page that is written on, its large heading, what is due, and what is new in Changes. Two things beside each other never speak of two days.
 - **Left alone is ten minutes** [choice]. Too short breaks a sentence in two, too long shows the day before a little longer. Slack uses the same ([help](https://slack.com/help/articles/201864558)). A move of the mouse does not count, a button that is down and a word of an input method that is not finished do. The time goes on while the computer sleeps, so after a night the new day is there before the first key.
-- **A record of a visit to Changes knows its day** (`repo.Seen`). Seen counts from the next day on, never after some minutes away (#1136). Whoever works past midnight and closes the program finds the next morning as new.
+- **A record of a visit to Changes knows its day** (`repo.Seen`). Seen counts from the next day on, never after some minutes away (#1136). It is written only while somebody is at the window: what came on Saturday and stood on the screen all Sunday is still new on Monday. Whoever works past midnight and closes the program finds the next morning as new.
 - **The price:** whoever reads for ten minutes over midnight without touching anything is led to the new day.
 
 Refused: one clock with two numbers for everybody (wrong for the page, not needed for the history), a shared type for waits (only one would use it), a day for each page (two days on one screen), the new day as soon as the window gets the focus (a glance at the browser at 0:01 would split the sentence), a button "New day". The round: [1122-waits](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/rounds/1122-waits).
