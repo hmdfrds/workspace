@@ -1,0 +1,191 @@
+/// The book of everything that is asked of the custom pages (#1057, docs/design/pages.md). Read this file first. It decides and touches nothing: it hears what happened (`Heard`) and says what
+/// is to be done (`Order`), so a test can play every order of events, a slow disk and a process that dies, with none of them there. One worker owns it (app/custom.blood).
+///
+///     Heard ──▶ Book.on ──▶ Order
+///     somebody asks          start, feed or end a process (pkg/script)
+///     a process speaks       answer somebody at the door
+///     the disk has it        save a version (keeper.blood)
+///
+/// One question is a `Run` (run.blood). Who gets a process, and when, is in turns.blood. What a page offers is in about.blood, and what runs of it in version.blood.
+/// Tests: pages_tests.blood, and every order of a small world in orders_tests.blood.
+namespace pages
+
+/// What somebody wants. `values`: words as "project=shop".
+pub enum Want {
+    List
+    About { page: str }
+    Use { page: str, why: str }
+    Ask { page: str, ask: str, values: Vec<str> }
+    Run { run: u64 }
+    Stop { run: u64 }
+}
+
+/// `from`: whom to answer. `seen`: what the disk says of the pages that it is about (`Want.look`). `folders`: the projects, by their names. `wall`: ms since 1970.
+pub struct Asked { from: u64, want: Want, seen: Vec<Page> = [], folders: Vec<(str, str)> = [], wall: i64 = 0 }
+
+pub enum Heard {
+    Asked(Asked)
+    /// A process said a line (pkg/script/hand.blood). `printed`: what it printed besides since its last one.
+    Said { id: u64, line: str, printed: str }
+    /// A process is no more, and nobody here ended it.
+    Gone { id: u64, why: str, printed: str }
+    /// What became of a version that was to be saved.
+    Kept(Kept)
+}
+
+/// For pkg/script, which does it without waiting. `id`: the process.
+pub enum Work {
+    /// Put all code of the page in one piece, load it once, and say what it offers.
+    Seal { id: u64, page: str }
+    /// Start a process that has loaded this script and waits.
+    Begin { id: u64, page: str, script: str }
+    /// One line for a process.
+    Give { id: u64, line: str }
+    /// End it, with everything that it has started.
+    End { id: u64 }
+}
+
+/// What became of what somebody wanted. The window says it to them in the words of the door (app/custom.blood).
+@derive(Copy, Eq, Show)
+pub enum Status {
+    Read         // the answer
+    Done         // it is so now
+    Already      // it was so before
+    Running      // it is not over, and the text says how to get the answer later
+    Absent       // there is no such page, ask or run
+    Refused      // nothing was done
+    Unavailable  // the page, its script or the disk failed
+}
+
+@derive(Eq)
+pub struct Reply { status: Status, text: str }
+
+pub enum Order {
+    Work(Work)
+    Tell { from: u64, reply: Reply }
+    /// Save this version. `Heard.Kept` has to come back.
+    Keep { page: str, used: Used }
+}
+
+/// `next`: the number of the next run. `ids`: how many processes there were.
+pub struct Book { runs: Vec<Run> = [], hands: Vec<Hand> = [], next: u64, ids: u64 = 0, orders: Vec<Order> = [] }
+
+/// `chance`: any number. The runs of each start begin somewhere else, so that a number from before the program was closed is most likely no run of now, and nobody reads the answer to another question.
+pub fn Book.new(chance: u64) -> Book { Book { next: 100_000 + chance % 900_000 } }
+
+/// `now`: ms, of a clock that never goes back.
+pub fn Book.on(mut b: Book, heard: Heard, now: i64) -> Vec<Order> {
+    match heard {
+        .Asked(a) => b.asked(a, now)
+        .Said { id, line, printed } => b.said(id, line, printed, now)
+        .Gone { id, why, printed } => b.gone(id, "${why}${beside(printed)}", now)
+        .Kept(k) => b.kept(k, now)
+    }
+    b.turn(now)
+}
+
+/// Time has passed. `Book.on` ends with it too.
+pub fn Book.turn(mut b: Book, now: i64) -> Vec<Order> {
+    b.hurry(now)
+    b.hand_out(now)
+    b.forget(now)
+    std.mem.replace(mut b.orders, [])
+}
+
+/// Somebody waits, so the worker looks often. False: only old processes and answers are left, and a look each second is enough.
+pub fn Book.busy(b: Book) -> bool { b.runs.any(|r| !(r.stage is .Over { .. })) }
+
+/// Nothing at all is left, and the worker can sleep until somebody asks.
+pub fn Book.idle(b: Book) -> bool { b.runs.len() == 0 && b.hands.len() == 0 }
+
+fn Book.tell(mut b: Book, from: u64, status: Status, text: str) { b.orders.push(.Tell { from, reply: Reply { status, text: text.clone() } }) }
+
+priv fn Book.asked(mut b: Book, a: Asked, now: i64) {
+    match a.want {
+        .List => b.tell(a.from, .Read, list_of(a.seen))
+        .About { page } => match found(a.seen, page) {
+            .Err(why) => b.tell(a.from, .Absent, why)
+            .Ok(p) => b.tell(a.from, if p.wrong == "" { .Read } else { .Unavailable }, p.say())
+        }
+        .Use { page, why } => match found(a.seen, page) {
+            .Err(no) => b.tell(a.from, .Absent, no)
+            .Ok(p) => {
+                // Two at once would both become the same version.
+                if b.runs.find_index(|r| r.page == page && r.what is .Use { .. } && !(r.stage is .Over { .. })) is .Some(ix) { b.tell(a.from, .Refused, "${page} is being put to use right now. See ws pages run ${b.runs[ix].n}."); return }
+                b.begin(a.from, page, .Use { why: why.trim().clone(), at: a.wall, before: p.used }, now)
+            }
+        }
+        .Ask { page, ask, values } => {
+            let p = match found(a.seen, page) { .Ok(p) => p, .Err(why) => { b.tell(a.from, .Absent, why); return } }
+            let .Some(used) = p.used else { b.tell(a.from, if p.wrong == "" { .Refused } else { .Unavailable }, p.say()); return }
+            let .Some(one) = used.asks.find_index(|x| x.name == ask) else { b.tell(a.from, .Absent, "${page} has no ask \"${ask}\".\n${lines_of(page, used.asks)}"); return }
+            match used.asks[one].values(values) {
+                .Err(why) => b.tell(a.from, .Refused, why)
+                .Ok(json) => b.begin(a.from, page, .Ask { ask: ask.clone(), values: json, folders: folders_of(a.folders), used: used.clone() }, now)
+            }
+        }
+        .Run { run } => {
+            let ix = b.find(run) ?? { b.tell(a.from, .Absent, no_run(run)); return }
+            if b.runs[ix].stage is .Over { reply, .. } { b.orders.push(.Tell { from: a.from, reply: reply.clone() }); return }
+            b.runs[ix].waits.push(Wait { from: a.from, since: now })
+        }
+        .Stop { run } => {
+            let ix = b.find(run) ?? { b.tell(a.from, .Absent, no_run(run)); return }
+            match b.runs[ix].stage {
+                .Over { .. } => b.tell(a.from, .Already, "Run ${run} was over already.")
+                .Saves { .. } => b.tell(a.from, .Refused, "Run ${run} is being saved, and that cannot be stopped. See ws pages run ${run}.")
+                .Waits | .Works { .. } => { b.stop(ix, "It was stopped.", now); b.tell(a.from, .Done, "Run ${run} was stopped.") }
+            }
+        }
+    }
+}
+
+priv fn no_run(run: u64) -> str { "There is no run ${run}. Answers are kept for ${KEPT_MS / 60_000} minutes, and not when Workspace was closed meanwhile." }
+
+priv fn found(seen: Vec<Page>, page: str) -> std.Result<Page, str> {
+    match seen.find_index(|p| p.name == page) { .Some(ix) => .Ok(seen[ix].clone()), .None => .Err("There is no page \"${page}\". See ws pages.") }
+}
+
+/// {"shop":"C:/src/shop"}
+priv fn folders_of(all: Vec<(str, str)>) -> str {
+    let out = std.bytes.Bytes.new()
+    for ix in 0..all.len() { out.push_str(if ix == 0 { "{" } else { "," }); std.json.push_str(mut out, all[ix].0); out.push_str(":"); std.json.push_str(mut out, all[ix].1) }
+    "${if all.len() == 0 { "{" } else { std.text.from_utf8_lossy(out.view_of()) }}}"
+}
+
+/// How a page is written. It stands in the answer to `ws pages`, where somebody looks who wants to make one, and not among the words that each AI reads each time.
+pub const HOW: str = "To make one, write Pages/NAME/actions.ts in the folder of Workspace (small letters, digits and -):
+export default {
+  about: 'What it is for',
+  asks: {
+    merged: {
+      about: 'What this answers',
+      takes: { project: 'text', most: 'number?' },
+      async run({ project, most }, ws) {
+        const r = await ws.run(['git', 'branch', '--merged'], { in: project })
+        if (r.code !== 0) throw new Error(r.errors)
+        return r.text
+      },
+    },
+  },
+}
+takes: text, number, yesno or list, with a ? when it may be left out. ws.run(words, { in: PROJECT }) gives code, text and errors. ws.folder(PROJECT) is where it lies, ws.projects are their names, ws.here is the folder of the page. All of Node is there. An ask only reads and changes nothing.
+Then: ws pages use NAME \"why\", and try each ask."
+
+priv fn list_of(seen: Vec<Page>) -> str {
+    let lines: Vec<str> = []
+    for p in seen { lines.push(p.say()) }
+    if lines.len() == 0 { lines.push("There are no pages yet.") }
+    lines.push(HOW.clone())
+    std.text.join(lines, "\n\n")
+}
+
+priv fn Page.say(p: Page) -> str {
+    match p.used {
+        .Some(u) => "${p.name}, version ${u.number}: ${u.about.trim()}\n${lines_of(p.name, u.asks)}"
+        .None => "${p.name}: ${if p.wrong == "" { "nobody has put it to use yet." } else { p.wrong }} ws pages use ${p.name} \"why\""
+    }
+}
+
+/// What a script printed besides its answer, for whoever looks for its fault.
+fn beside(printed: str) -> str { if printed.trim() == "" { "" } else { "\nIt printed:\n${printed.trim()}" } }
