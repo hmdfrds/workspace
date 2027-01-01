@@ -1,4 +1,5 @@
-/// What changed in every box: the commits that Changes shows, and what is not committed. Tests: map_tests.blood.
+/// What changed in every box: the commits that Changes shows, and what is not committed. And how far that was read, for the line below the map (docs/design/nothing.md).
+/// Tests: map_tests.blood, far_tests.blood.
 namespace map
 
 /// What changed in a box: how many of its files, and for one file how.
@@ -19,8 +20,9 @@ fn Ground.mark_of(g: Ground, box: u64) -> Mark { if box < g.marks.len() { g.mark
 /// The commits that count now, for one project, the newest first.
 pub fn State.commits(s: State, c: changes.State, g: Ground) -> Vec<str> {
     if s.only.len() > 0 { return [o.sha.clone() for o in s.only if o.path == g.project.path] }
+    let .Some(ix) = c.stories.find_index(|x| x.store == g.project.store) else { return [] }
     let all: Vec<str> = []
-    for r in c.rows { for p in r.parts { if c.stories[p.story].store == g.project.store { all.push(c.stories[p.story].entries[p.entry].sha.clone()) } } }
+    for r in c.rows { for p in r.parts { if p.story == ix { all.push(c.stories[ix].entries[p.entry].sha.clone()) } } }
     all
 }
 
@@ -29,16 +31,76 @@ pub fn State.counts_work(s: State, c: changes.State) -> bool { s.only.len() == 0
 
 /// Writes on every box how many of its files changed. `changes.Out.Person` asks for it too.
 pub fn State.mark(mut s: State, c: changes.State) {
-    let all: Vec<Vec<Mark>> = []
-    for g in s.grounds {
-        let marks: Vec<Mark> = []
-        for _ in 0..g.boxes.len() { marks.push(Mark {}) }
-        let gone = std.Map.new<str, bool>()
-        if s.counts_work(c) { for f in g.work { count_up(mut marks, mut gone, g, f, true) } }
-        for sha in s.commits(c, g) { if s.touched.get_view(sha) is .Some(files) { for ix in 0..files.len() { count_up(mut marks, mut gone, g, files[ix], false) } } }
-        all.push(marks)
+    for n in 0..s.grounds.len() { s.mark_one(c, n) }
+}
+
+/// The same for one project, when only something of that one is new.
+fn State.mark_one(mut s: State, c: changes.State, n: u64) {
+    let (out, marks, gaps) = (0u64, Vec.new<Mark>(), Vec.new<reading.Gap>())
+    let g = s.grounds[n]
+    for _ in 0..g.boxes.len() { marks.push(Mark {}) }
+    let gone = std.Map.new<str, bool>()
+    if s.counts_work(c) {
+        for f in g.work { count_up(mut marks, mut gone, g, f, true) }
+        if g.unknown is .Some(x) { gaps.push(x.clone()) }
     }
-    for n in 0..all.len() { s.grounds[n].marks = all[n].clone() }
+    let unasked: Vec<str> = []
+    for sha in s.commits(c, g) {
+        if s.touched.get_view(sha) is .Some(files) { for ix in 0..files.len() { count_up(mut marks, mut gone, g, files[ix], false) }; continue }
+        match s.asked.lookup(sha) {
+            .Some(true) => out += 1
+            .Some(false) => reading.add(mut gaps, reading.failed("some changes of ${g.project.name}", "git could not read them"))
+            .None => unasked.push(sha.clone())
+        }
+    }
+    if unasked.len() > 0 {
+        // Where a clone is cut off git cannot say what a commit changed, so nobody asks for it (`State.touch`).
+        let ends: Vec<str> = []
+        for x in c.stories { if x.store == g.project.store { for e in x.entries { if e.cut { ends.push(e.sha.clone()) } } } }
+        for sha in unasked { reading.add(mut gaps, if ends.contains(sha) { reading.Gap { what: "the oldest change of ${g.project.name}", why: "its clone ends there", rule: true } } else { oldest(g.project) }) }
+    }
+    s.grounds[n].marks = marks
+    s.grounds[n].out = out
+    s.grounds[n].gaps = gaps
+}
+
+/// Behind the newest ones nobody counts, neither here (`COMMITS`) nor in Changes (`repo.Story.more`).
+priv fn oldest(p: repo.Project) -> reading.Gap { reading.Gap { what: "the oldest changes of ${p.name}", why: "only the newest are counted", rule: true } }
+
+/// How far the map got with these projects: how many answers are still out, and what is missing.
+fn State.far_in(s: State, c: changes.State, mine: Vec<repo.Project>) -> (u64, Vec<reading.Gap>) {
+    // The list of projects or a history is on its way, or git looks whether the old ones still hold.
+    if c.busy() { return (1, []) }
+    let (out, gaps) = (0u64, Vec.new<reading.Gap>())
+    for p in mine {
+        let .Some(ix) = s.grounds.find_index(|g| g.project.store == p.store) else { out += 1; continue }
+        out += s.grounds[ix].out
+        // Its files are asked for, so the old ones do not count.
+        if s.owed.contains(p.path) { out += 1 }
+        for g in s.grounds[ix].gaps { reading.add(mut gaps, g) }
+        // One change alone is known without the history.
+        if s.only.len() > 0 { continue }
+        let .Some(at) = c.stories.find_index(|x| x.store == p.store) else { out += 1; continue }
+        if c.stories[at].wrong != "" { reading.add(mut gaps, reading.failed(p.name, c.stories[at].wrong)) }
+        if c.stories[at].more { reading.add(mut gaps, oldest(p)) }
+    }
+    (out, gaps)
+}
+
+/// The same for the number below the map: over every project that it is about, not over those that came.
+fn State.far(s: State, c: changes.State) -> (u64, Vec<reading.Gap>) {
+    // A visit begins without any (`State.to_show`).
+    if s.guest && s.grounds.len() == 0 { return (1, []) }
+    let (out, gaps) = s.far_in(c, [p.clone() for p in projects_of(c) if s.is_about(p)])
+    // One change alone, and a visit to one project, ask nothing of the others.
+    if s.only.len() == 0 && (!s.guest || s.sought.len() > 0) { for g in repo.unread_of(c.facts.found) { reading.add(mut gaps, g) } }
+    (out, gaps)
+}
+
+/// A visit has only the projects that it asked for; one change alone is in its own ones.
+priv fn State.is_about(s: State, p: repo.Project) -> bool {
+    if s.only.len() > 0 { return s.only.any(|o| o.path == p.path) }
+    !s.guest || s.sought.contains(p.store) || s.grounds.any(|g| g.project.store == p.store)
 }
 
 /// The newest change of a file comes first and says what happened to it. A file that is gone counts for its folder.

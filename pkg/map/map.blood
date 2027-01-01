@@ -168,7 +168,10 @@ pub fn State.ground_id(s: State) -> ui.Id { s.home.child("changes").child("main"
 /// The map of what is shown over the page (app/shown.blood). It has no project yet: the one that is looked for comes with the answer, as it is now (`Msg.Brought`). A copy of all boxes took
 /// 140 ms for 534,266 of them, and that long the window stood still (#670).
 pub fn State.to_show(s: State) -> State {
-    State { guest: true, folder: s.folder.clone(), home: s.home, touched: s.touched.clone(), asked: s.asked.clone(), page: s.page.clone(), notes: s.notes.clone() }
+    // What is on its way comes to the page below. So this one takes over what was answered, and asks for the rest itself (`State.touch`).
+    let asked = std.Map.new<str, bool>()
+    for sha in s.touched.keys() { asked.insert(sha.clone(), true) }
+    State { guest: true, folder: s.folder.clone(), home: s.home, touched: s.touched.clone(), asked, page: s.page.clone(), notes: s.notes.clone() }
 }
 
 /// The projects on the map, in their order.
@@ -186,8 +189,10 @@ priv fn State.seek_rest(mut s: State, c: changes.State) {
     }
 }
 
-/// The projects are known (`changes.Out.Found`): read their ground.
+/// The projects are known (`changes.Out.Found`): read their ground. A history in which nothing moved is not asked for again (#979), and it may have come while another page was open, so what its
+/// commits changed is asked for here too.
 pub fn State.read(mut s: State, c: changes.State) {
+    s.touch(c)
     if s.guest { return }
     let shown = projects_of(c)
     // A project that was taken out of the settings goes, and the others keep their order.
@@ -225,18 +230,21 @@ priv fn moved_spot(now: Vec<str>, before: Vec<str>, spot: Option<Spot>) -> Optio
     match now.find_index(|store| store == before[x.ground]) { .Some(ix) => .Some(Spot { ground: ix, box: x.box }), .None => .None }
 }
 
-/// Changes has one more story (`changes.Out.Story`): asks for the files of its commits, those that are not known yet.
+/// Asks for the files of every commit that can count and was not asked for yet: the newest of each history, by their place in it, so that it stays the same ones however often it is called; and
+/// one change that is shown alone.
 pub fn State.touch(mut s: State, c: changes.State) {
-    for x in c.stories {
-        let shas: Vec<str> = []
-        for e in x.entries {
-            if shas.len() >= COMMITS { break }
-            if !e.cut && !s.asked.contains(e.sha) { shas.push(e.sha.clone()) }
-        }
-        s.ask(x.path, move shas)
-    }
+    for x in c.stories { s.ask_newest(x) }
+    for o in s.only.clone() { if !s.asked.contains(o.sha) { s.ask(o.path, [o.sha.clone()]) } }
     s.mark(c)
 }
+
+/// Changes has one more story (`changes.Out.Story`).
+pub fn State.touch_one(mut s: State, c: changes.State, store: str) {
+    if c.stories.find_index(|x| x.store == store) is .Some(ix) { s.ask_newest(c.stories[ix]) }
+    if s.grounds.find_index(|g| g.project.store == store) is .Some(n) { s.mark_one(c, n) }
+}
+
+priv fn State.ask_newest(mut s: State, x: repo.Story) { s.ask(x.path, [e.sha.clone() for e in x.entries[0..std.num.min(x.entries.len(), COMMITS)] if !e.cut && !s.asked.contains(e.sha)]) }
 
 /// The questions that got an answer, or still wait for one.
 priv fn answered(all: std.Map<str, bool>) -> std.Map<str, bool> {
@@ -296,7 +304,7 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
                 // Nothing moved, but the one it was compared with went meanwhile, with its project.
                 if ground.same && !s.grounds.any(|g| g.project.store == ground.project.store) { s.ask_ground(all[ix], place, c); return .None }
             }
-            if !ground.same { s.take_ground(move ground, c) } else { s.line_up(c) }
+            if !ground.same { s.take_ground(move ground, c) } else { s.line_up(c, .None) }
         }
         .Brought { ground, box } => {
             s.put()
@@ -323,7 +331,11 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
         .Touched { files, lost } => {
             for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }
             for sha in lost { s.asked.insert(sha.clone(), false) }
-            s.mark(c)
+            // Two clones of one project have the same commits, so the answer can be about both.
+            let about = std.Map.new<str, bool>()
+            for f in files { about.insert(f.0.clone(), true) }
+            for sha in lost { about.insert(sha.clone(), true) }
+            for n in 0..s.grounds.len() { if s.commits(c, s.grounds[n]).any(|sha| about.contains(sha)) { s.mark_one(c, n) } }
         }
         .Lines { opening, lines, note } => {
             let .Some(f) = s.file else { return .None }
@@ -337,9 +349,8 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
             s.target = .None
             s.file = .None
             s.view = whole()
-            for o in only { if !s.asked.contains(o.sha) { s.ask(o.path, [o.sha.clone()]) } }
             s.only = only
-            s.mark(c)
+            s.touch(c)
         }
         .Noted(r) => s.land(move r)
         .Grab { x, y } => { s.grab = .Some((x, y)); s.moved = false; s.flight += 1 }
@@ -435,15 +446,16 @@ priv fn State.take_ground(mut s: State, move ground: Ground, c: changes.State) {
             s.grounds[ix].asked = ground.asked.clone()
             s.grounds[ix].blind = ground.blind
             s.grounds[ix].note = ground.note.clone()
+            s.grounds[ix].unknown = ground.unknown.clone()
             s.grounds[ix].wrong = ""
         } else { s.replace(ix, move ground) }
         .None => s.grounds.push(move ground)
     }
-    s.line_up(c)
+    s.line_up(c, .Some(project))
 }
 
-/// The projects in the order that Changes has them in now, and everything on them from what is known.
-priv fn State.line_up(mut s: State, c: changes.State) {
+/// The projects in the order that Changes has them in now, and everything on them from what is known. `new`: the one that was read anew.
+priv fn State.line_up(mut s: State, c: changes.State, new: Option<str>) {
     let found = c.facts.found
     s.trees = repo.folders_of(found).trees.clone()
     if !in_order(found, s.grounds) {
@@ -451,7 +463,7 @@ priv fn State.line_up(mut s: State, c: changes.State) {
         s.grounds.sort_by(|a, b| changes.order(found, a.project.path).cmp(changes.order(found, b.project.path)))
         s.renumber(before)
     }
-    s.mark(c)
+    if new is .Some(store) && s.grounds.find_index(|g| g.project.store == store) is .Some(n) { s.mark_one(c, n) }
     s.settle_notes()
 }
 

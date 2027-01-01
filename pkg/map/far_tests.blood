@@ -1,0 +1,264 @@
+/// The line below the map says a number or "nothing" only when everything was read (#1127; docs/design/nothing.md). Changes and the map are the real ones, and their workers are played: every
+/// question stays out, and the answers come in every order that is possible. After each of them the line is read from outside.
+namespace map
+
+/// What one project is like. `commits`: the newest first, with the files of each. `moved`: how often something happened in it.
+struct Way { name: str, commits: Vec<(str, Vec<str>)> = [], lost: bool = false, wrong: bool = false, cut: bool = false, more: bool = false, unknown: Option<reading.Gap> = .None, damaged: bool = false, moved: u64 = 0 }
+
+priv fn Way.project(w: Way) -> repo.Project { repo.Project { name: w.name.clone(), path: "C:/${w.name}", store: "C:/${w.name}/.git", dir: "" } }
+
+/// What is missing for good, in the order in which the map meets it.
+priv fn Way.gaps(w: Way) -> Vec<reading.Gap> {
+    let all: Vec<reading.Gap> = []
+    if w.unknown is .Some(x) { all.push(x.clone()) }
+    if w.lost && !w.wrong { all.push(reading.Gap { what: "some changes of ${w.name}", why: "git could not read them" }) }
+    if w.cut { all.push(reading.Gap { what: "the oldest change of ${w.name}", why: "its clone ends there", rule: true }) }
+    if w.wrong { all.push(reading.Gap { what: w.name.clone(), why: "git gave no answer" }) }
+    if w.more { all.push(reading.Gap { what: "the oldest changes of ${w.name}", why: "only the newest are counted", rule: true }) }
+    all
+}
+
+priv fn Way.files(w: Way) -> u64 {
+    if w.lost || w.wrong { return 0 }
+    let n = 0u64
+    for ix in 0..w.commits.len() { if !(w.cut && ix + 1 == w.commits.len()) { n += w.commits[ix].1.len() } }
+    n
+}
+
+/// A question that is still out.
+enum Due { Git(repo.Job), Map(Job) }
+
+struct Play { c: changes.State, m: State, ways: Vec<Way>, due: Vec<Due> = [], now: i64 = 1_000_200 }
+
+priv fn playing(ways: Vec<Way>) -> Play {
+    let home = ui.key("root")
+    Play { c: changes.State { home, facts: changes.Facts { roots: repo.Roots { folders: ["C:/work"], left_out: [] } } }, m: State { home }, ways: ways.clone() }
+}
+
+/// As the program hands on what Changes says (app/outs.blood).
+priv fn Play.changes(mut p: Play, move msg: changes.Msg) {
+    match p.c.on(move msg, mut ui.Cmds.new<changes.Msg>()) { .Some(.Found) => p.m.read(p.c), .Some(.Story { store }) => p.m.touch_one(p.c, store), .Some(.Person) => p.m.mark(p.c), _ => {} }
+    p.gather()
+}
+
+priv fn Play.map(mut p: Play, move msg: Msg) { let _ = p.m.on(move msg, p.c, mut ui.Cmds.new<Msg>()); p.gather() }
+
+/// The questions that the map depends on. A round that was thrown away is asked by nobody any more.
+priv fn Play.gather(mut p: Play) {
+    for j in std.mem.replace(mut p.c.jobs, []) { p.due.push(.Git(j.clone())) }
+    for j in std.mem.replace(mut p.m.jobs, []) { p.due.push(.Map(j.clone())) }
+    let turn = p.c.turn
+    p.due.retain(|d| match d { .Git(.Find { turn: of, .. }) | .Git(.Story { turn: of, .. }) => of == turn, .Map(.Ground { .. }) | .Map(.Touched { .. }) => true, _ => false })
+}
+
+/// Git and the disk answer one question.
+priv fn Play.answer(mut p: Play, nth: u64) {
+    let due = p.due.remove(nth) ?? return
+    match due {
+        .Git(.Find { turn, .. }) => {
+            let found = repo.Found { folder: "C:/work" }
+            let heard = repo.Ears {}
+            for w in p.ways {
+                if w.damaged { found.unread.push(repo.Unread { path: "C:/work/${w.name}", why: "Its git repository is damaged", what: .Project }); continue }
+                let it = w.project()
+                found.projects.push(it.clone())
+                heard.projects.push(repo.Heard { path: it.path.clone(), store: "${w.moved}", folder: "${w.moved}" })
+            }
+            p.changes(.Git(.Found { turn, now: .Some(repo.Moment { day: std.time.civil_from_days(20_000), hour: 12, minute: 0 }), last: .None, found: [found], heard }))
+        }
+        .Git(.Story { turn, project, asked, .. }) => {
+            let w = p.ways.find(|w| w.name == project.name) ?? return
+            let story = repo.Story { store: project.store.clone(), name: w.name.clone(), path: project.path.clone(), more: w.more, asked }
+            if w.wrong { story.wrong = "Git gave no answer"; story.asked = "" } else {
+                for ix in 0..w.commits.len() { story.entries.push(repo.Entry { sha: w.commits[ix].0.clone(), title: "Work", who: ["Ana"], at: 900 - ix.to_i64(), cut: w.cut && ix + 1 == w.commits.len() }) }
+            }
+            p.changes(.Git(.Story { turn, story }))
+        }
+        .Map(.Ground { project, area, asked, held, .. }) => {
+            let w = p.ways.find(|w| w.name == project.name) ?? return
+            if asked != "" && asked == held { p.map(.Ground { ground: Ground { project, asked, same: true } }); return }
+            let files = ["${ix}.ts" for ix in 0..9u64]
+            let boxes = boxes_of(w.name, files, [])
+            place(mut boxes, area)
+            let g = Ground { project, raw: "${area.x} ${area.w}", boxes, stamp: "${w.moved}", unknown: w.unknown.clone(), asked: if w.unknown is .Some(_) { "" } else { asked } }
+            for ix in 0..g.boxes.len() { if g.boxes[ix].path != "" { g.at.insert(g.boxes[ix].path.clone(), ix) } }
+            p.map(.Ground { ground: g })
+        }
+        .Map(.Touched { path, shas }) => {
+            let w = p.ways.find(|w| "C:/${w.name}" == path) ?? return
+            if w.lost { p.map(.Touched { files: [], lost: shas }); return }
+            p.map(.Touched { files: [(c.0.clone(), [repo.File { path: f.clone() } for f in c.1]) for c in w.commits if shas.contains(c.0)] })
+        }
+        _ => {}
+    }
+}
+
+priv fn Play.settle(mut p: Play) { while p.due.len() > 0 { p.answer(0) } }
+
+/// Somebody opens the map (`State.show` and `State.look` in the program).
+priv fn Play.open(mut p: Play) { p.changes(.Elsewhere(.Stories)); p.look(); p.map(.Here) }
+priv fn Play.look(mut p: Play) { p.c.refresh(p.now); p.gather() }
+
+/// Somebody works in the first project.
+priv fn Play.works(mut p: Play) { p.ways[0].moved += 1; if !p.ways[0].wrong { let all: Vec<(str, Vec<str>)> = [("new", ["8.ts"])]; for c in p.ways[0].commits { all.push(c.clone()) }; p.ways[0].commits = all } }
+
+/// How it can come that the map is asked what changed.
+const STARTS: [str; 5] = ["the first time", "a look while it is open", "it is opened again", "Changes still reads its picture", "a history came while another page was open"]
+
+priv fn begun(ways: Vec<Way>, start: u64) -> Play {
+    let p = playing(ways)
+    p.open()
+    if start == 0 { return p }
+    if start == 4 {
+        p.answer(0)
+        p.changes(.Elsewhere(.Nothing))
+        p.settle()
+        p.now += 20
+        p.open()
+        return p
+    }
+    p.settle()
+    p.works()
+    p.now += 20
+    if start == 1 { p.look(); return p }
+    if start == 3 {
+        p.changes(.Here)
+        p.look()
+        p.answer(0)
+        p.now += 1
+    }
+    p.open()
+    p
+}
+
+priv fn Play.line(p: Play) -> str { provide { look.Theme.Of(look.DARK.palette()) } { says(p.m, p.c).0 } }
+
+/// What is wrong with what somebody sees now, and with the mouse on each project.
+priv fn Play.faults(mut p: Play) -> str {
+    let (n, gaps) = (0u64, Vec.new<reading.Gap>())
+    for w in p.ways { if !w.damaged { n += w.files(); for g in w.gaps() { reading.add(mut gaps, g) } } }
+    for w in p.ways { if w.damaged { reading.add(mut gaps, reading.Gap { what: w.name.clone(), why: "its git repository is damaged" }) } }
+    let time = "in the last 7 days"
+    let right = reading.say(p.due.len(), gaps, n, "Reading what changed …", "Nothing changed ${time}", "${repo.count(n, "file")} changed ${time}")
+    let bad = if p.line() == right { "" } else { "\"${p.line()}\" and not \"${right}\"\n" }
+    for ix in 0..p.m.grounds.len() {
+        let w = p.ways.find(|w| w.name == p.m.grounds[ix].project.name) ?? continue
+        let path = w.project().path
+        let out = p.c.busy() || p.due.any(|d| match d { .Git(_) => true, .Map(j) => j.path() == path })
+        p.m.over = .Some(Spot { ground: ix, box: 0 })
+        let line = p.line()
+        p.m.over = .None
+        let said = ", ${w.files()} changed"
+        let right = if out { !line.contains(" changed") || line.ends_with(" so far") } else if w.files() == 0 { !line.contains("changed") } else { line.ends_with(if w.gaps().len() > 0 { ", at least ${w.files()} changed" } else { said }) }
+        if !right { bad.push("with the mouse on ${w.name}: \"${line}\"\n") }
+    }
+    bad
+}
+
+/// Which answer comes next, in every order, one after the other.
+struct Orders { picks: Vec<u64> = [], sizes: Vec<u64> = [], at: u64 = 0 }
+
+priv fn Orders.pick(mut o: Orders, n: u64) -> u64 {
+    if o.at == o.picks.len() { o.picks.push(0); o.sizes.push(n) }
+    o.at += 1
+    o.picks[o.at - 1]
+}
+
+priv fn Orders.another(mut o: Orders) -> bool {
+    o.at = 0
+    while o.picks.len() > 0 {
+        let last = o.picks.len() - 1
+        if o.picks[last] + 1 < o.sizes[last] { o.picks[last] += 1; return true }
+        o.picks.truncate(last)
+        o.sizes.truncate(last)
+    }
+    false
+}
+
+priv fn ways() -> Vec<(str, Way)> {
+    let shop = Way { name: "shop", commits: [("a1", ["1.ts", "2.ts"])] }
+    [
+        ("something changed", shop.clone())
+        ("nothing changed", Way { commits: [], ..shop.clone() })
+        ("a commit without files", Way { commits: [("a1", [])], ..shop.clone() })
+        ("git does not read its commits", Way { lost: true, ..shop.clone() })
+        ("git does not read its history", Way { wrong: true, ..shop.clone() })
+        ("the clone ends at its second commit", Way { commits: [("a1", ["1.ts"]), ("a0", ["2.ts"])], cut: true, ..shop.clone() })
+        ("the clone ends at its only commit", Way { cut: true, ..shop.clone() })
+        ("more than Changes reads", Way { more: true, ..shop.clone() })
+        ("git does not say what is not committed", Way { unknown: .Some(reading.Gap { what: "what is not committed in shop", why: "git gave no answer" }), ..shop.clone() })
+        ("it names a program for its files", Way { commits: [], unknown: .Some(reading.Gap { what: "what is not committed in shop", why: "a program", rule: true }), ..shop.clone() })
+        ("its repository is damaged", Way { damaged: true, ..shop.clone() })
+    ]
+}
+
+test "the line below the map is never early and never false, in whatever order the answers come (#1127)" {
+    let (bad, plays) = ("", 0u64)
+    for (name, way) in ways() {
+        for other in [Way { name: "bank", commits: [("b1", ["3.ts"])] }, Way { name: "bank" }, Way { name: "bank", commits: [("b1", ["3.ts"])], lost: true }] {
+            for start in 0..STARTS.len() {
+                let orders = Orders {}
+                loop {
+                    let p = begun([way.clone(), other.clone()], start)
+                    let fault = p.faults()
+                    while p.due.len() > 0 && fault == "" {
+                        p.answer(orders.pick(p.due.len()))
+                        fault = p.faults()
+                    }
+                    plays += 1
+                    // One of each is enough to see it.
+                    if fault != "" { bad.push("${name}, ${STARTS[start]}: ${fault}"); break }
+                    if !orders.another() { break }
+                }
+            }
+        }
+    }
+    std.test.assert_eq_str("faults", bad, "")
+    std.test.assert_msg(plays > 2_000, "only ${plays} plays")
+}
+
+test "one change alone says how far its own files were read, and asks nothing of the others (#1127)" {
+    for (lost, said) in [(false, "1 file changed in this change"), (true, "Not read: some changes of shop (git could not read them). In the rest: Nothing changed in this change")] {
+        let p = playing([Way { name: "shop", commits: [("a1", ["1.ts"])], lost }, Way { name: "bank", wrong: true }, Way { name: "mail", damaged: true }])
+        p.open()
+        p.settle()
+        p.map(.Only { only: [changes.Only { path: "C:/shop", sha: "a1" }], title: "Pay later" })
+        p.settle()
+        std.test.assert_eq_str("the files are known", p.line(), said)
+        // A change that the list does not have is asked for by itself.
+        p.ways[0].commits = [("z9", ["2.ts"])]
+        p.map(.Only { only: [changes.Only { path: "C:/shop", sha: "z9" }], title: "Older" })
+        std.test.assert_eq_str("its files are out", "${p.due.len()} ${p.line()}", "1 Reading what changed …")
+        p.settle()
+        std.test.assert_eq_str("they came", p.line(), said)
+    }
+}
+
+test "a visit asks for what the page below is still waiting for, and reads to its own end (#1127)" {
+    let p = playing([Way { name: "shop", commits: [("a1", ["1.ts", "2.ts"])] }])
+    p.open()
+    while p.due.len() > 0 && !p.due.any(|d| d is .Map(.Touched { .. })) { p.answer(0) }
+    let v = Play { c: p.c.clone(), m: p.m.to_show(), ways: p.ways.clone() }
+    assert v.line() == "Reading what changed …"
+    v.map(.Brought { ground: p.m.grounds[0].clone(), box: 0 })
+    v.m.read(v.c)
+    v.gather()
+    std.test.assert_eq_str("its own question", "${v.due.len()} ${v.line()}", "1 Reading what changed …")
+    v.settle()
+    std.test.assert_eq_str("in the end", v.line(), "2 files changed in the last 7 days")
+}
+
+test "two clones of one project get one answer (#1127)" {
+    let p = playing([Way { name: "shop", commits: [("a1", ["1.ts"])] }, Way { name: "twin", commits: [("a1", ["1.ts"])] }])
+    p.open()
+    p.settle()
+    std.test.assert_eq_str("both", p.line(), "2 files changed in the last 7 days")
+}
+
+test "however often the map asks, it asks for the same newest commits of a history, and says \"at least\" (#1127)" {
+    let long = playing([Way { name: "shop", commits: [("c${n}", ["${n % 9}.ts"]) for n in 0..COMMITS + 5] }])
+    long.open()
+    long.settle()
+    for _ in 0..3 { long.m.touch(long.c); long.gather() }
+    std.test.assert_eq_str("no more of them", "${long.due.len()} ${long.m.touched.len()} ${long.line()}", "0 ${COMMITS} At least 9 files changed in the last 7 days")
+}

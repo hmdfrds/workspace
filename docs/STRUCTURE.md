@@ -36,6 +36,7 @@ pkg/
   files/        saving without losing what others wrote      |
   wsl/          paths and programs of a Linux in Windows    /
   addresses/    where a link leads, and how it is written: below all of them
+  reading/      what an answer does not have, and the one sentence that says so: below all of them too ([design/nothing.md](design/nothing.md))
   door/         the local pipe, request format and outcomes shared by the window and ws.exe
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
