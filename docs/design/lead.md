@@ -42,11 +42,12 @@ These words are the fifth ones. They were [tried with two models](https://github
 | an example of a useless sentence | Haiku took it for a model |
 | **"Only when they asked a question: its answer …"** | on ten new requests 35 questions opened 14 pages, and 12 of these had a sentence. None was untrue, and 11 said more than the title. None of 14 pages asked for by name had one |
 
+In these rounds the models got the rules for Lead without `AGENTS.md`, which opencode gives to every agent too. Asked again with both, on all 22 requests and 8 plain questions: 11 of 12 pages for a question had a sentence, none of 19 asked for by name, the longest had 109 letters, and no plain question (0 of 24) opened a page.
+
 What is not proven:
 
-- Haiku opened a page for only 3 of 21 questions (#1178). Its one sentence there was a guess: it had not read the page, and said so afterwards.
+- Haiku opens no page for a question (#1178), so what is known about a sentence above an answer is known from Sonnet.
 - Two of Sonnet's sentences say that the code does not do what the page above which they stand says. Both are right, and useful.
-- Whether a plain question, without "show me", now opens a page that nobody wanted was not asked again with the last words. With the ones before it was 0 of 60.
 - All of it is one small made-up shop.
 
 Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](../../app/commands_tests.blood), [lead_tool_tests.blood](../../app/lead_tool_tests.blood).
