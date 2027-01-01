@@ -77,7 +77,7 @@ end 7 0               nothing of trip 7 is left
 ```
 
 - What a question reads goes in first, as it is: the `sh` is told the length, and says `more 7` before each piece of 32,000 bytes. So a write never waits for an `sh` that does not read, for the pipe holds 64 KB, and no byte of an input is taken for an order. A text of orders that is longer than that goes the same way.
-- Less than was told ends the line, so a full disk gives no program half of its input.
+- A full disk ends the line before the question begins, so no program gets half of its input.
 - The text knows only what POSIX has, and `mktemp`, `head -c` and `/proc`. It was tried in dash, `bash --posix` and busybox, and by the council with the coreutils in Rust.
 
 ## Where it stands in the code

@@ -120,6 +120,28 @@ test "linux: a question of any length arrives (#1044)" {
     }
 }
 
+/// The disk is one of its own, 100 KB large, which only this line sees. What did not fit still stands in the line then, and an sh that went on would take it for orders.
+test "linux: on a full disk a program gets no half of its input, no order is read out of it, and no answer passes for whole (#1044)" {
+    provide { std.sys.Host, Once } {
+        let linux = linux()
+        let note = answer(linux, "mktemp", []) ?? ""
+        assert note != ""
+        let said: Vec<str> = []
+        let all: Vec<Question> = [Question { words: ["wc", "-c"], input: std.text.repeat("\necho obeyed >${note}\n", 12_000) }, Question { words: ["head", "-c", "390000", "/dev/zero"] }, sh("echo fits")]
+        for ix in 0..all.len() {
+            let cmd = command(linux, "unshare", ["-rm", "sh", "-c", "mount -t tmpfs -o size=100k none /dev/shm && exec sh -s"])
+            cmd.timeout_ns = 0
+            let .Some(line) = begun(cmd, linux, in_seconds(30)) else { said.push("no line"); continue }
+            let told: Vec<Option<Said>> = [Option<Said>.None]
+            let went = line.ask(all[ix..ix + 1], in_seconds(30), in_seconds(30), mut told)
+            Line.cut(move line)
+            said.push("${if went is .Whole { "whole" } else if went is .Doubt { "doubt" } else { "late" }}, ${if told[0] is .Some(s) { "${s.code}" } else { "no answer" }}")
+        }
+        std.test.assert_eq_str("all", std.text.join(said, "; "), "doubt, no answer; whole, 1; whole, 0")
+        std.test.assert_eq_str("what the input did", answer(linux, "sh", ["-c", "cat ${note}; unlink ${note}"]) ?? "", "")
+    }
+}
+
 /// What may happen to a line while it rests: its `wsl.exe` is gone, its sh is gone, and its sh stands still.
 test "linux: a line that died while it rested is replaced, and the question is asked once (#1044)" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -149,6 +171,50 @@ test "linux: a line that died while it rested is replaced, and the question is a
             }
         }
         std.test.assert_eq_str("all", std.text.join(said, ", "), "0 [0|] soon, 0 [1|] soon, 0 [2|] after 2 s")
+    }
+}
+
+test "linux: a line that breaks in the middle of a question is not asked again (#1044)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let linux = linux()
+        let rest = rest()
+        defer cut_all(move rest)
+        let note = answer(linux, "mktemp", []) ?? ""
+        assert note != ""
+        provide { Kept(rest) } {
+            let _ = ask(linux, .None, [sh("true")], in_seconds(30))
+            // The sh of the line, as in the test above.
+            std.test.assert_eq_str("told", words_of(ask(linux, .None, [sh("echo asked >> ${note}; kill -9 $$(ps -o ppid= -p $$PPID); sleep 5")], in_seconds(30))[0]), "lost")
+        }
+        std.test.assert_eq_str("how often", answer(linux, "sh", ["-c", "cat ${note}; unlink ${note}"]) ?? "", "asked")
+    }
+}
+
+/// An sh that hears all orders, obeys none, and says `words` when it is asked.
+priv fn parrot(linux: str, words: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let cmd = command(linux, "sh", ["-c", "echo ready; while read -r x; do [ \"$$x\" = 'echo \"go 1\"' ] && break; done; printf '${words}'; sleep 1"])
+    cmd.timeout_ns = 0
+    let .Some(line) = begun(cmd, linux, in_seconds(30)) else { return "no line" }
+    let told: Vec<Option<Said>> = [Option<Said>.None, Option<Said>.None]
+    let went = line.ask([sh("echo 0"), sh("echo 1")], in_seconds(30), in_seconds(30), mut told)
+    Line.cut(move line)
+    "${if went is .Whole { "whole" } else if went is .Doubt { "doubt" } else if went is .Unheard { "unheard" } else { "late" }}, ${told.filter(|t| t is .Some(_)).len()}"
+}
+
+test "linux: a line that says anything else than the two answers is in doubt (#1044)" {
+    provide { std.sys.Host } {
+        let linux = linux()
+        let (one, two) = ("a 1 0 0 1 0\\n0z 1 0\\n", "a 1 1 0 1 0\\n1z 1 1\\n")
+        for (words, want) in [
+            ("go 1\\n${two}${one}end 1 0\\n", "whole, 2"),
+            ("go 2\\n${one}${two}end 1 0\\n", "unheard, 0"),
+            ("go 1\\n${one}end 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}${one}end 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}a 2 1 0 1 0\\n1z 2 1\\nend 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}a 1 2 0 1 0\\n1z 1 2\\nend 1 0\\n", "doubt, 1"),
+            ("go 1\\n${one}${two}end 2 0\\n", "doubt, 2"),
+            ("go 1\\n${one}${two}end 1 0\\nlate", "doubt, 2"),
+        ] { std.test.assert_eq_str(words, parrot(linux, words), want) }
     }
 }
 
