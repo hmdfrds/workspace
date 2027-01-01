@@ -34,6 +34,7 @@ And one rule for all: **the text is the truth.** With the caret in it, a block s
 | the difference, a block of code named `diff` (`pkg/editor/differences.blood`) | history, "Changed since you last saw it", a proof whose words are gone, an answer |
 | lines of code with colours and numbers, as [Expressive Code](https://expressive-code.com/key-features/text-markers/) writes them (`excerpts.blood`) | code on a page, proof, difference |
 | the small window | proof, more info, a look at a linked page |
+| decisions that were replaced, "1 earlier" (`earlier.blood`) | a page; everywhere else they stand open and grey |
 | an answer of the program, a block named `live` (`live.blood`, [pages-by-ai.md](pages-by-ai.md)) | page, chat |
 
 A new kind of block is one word in `Block`, one arm in each answer, and one file with its tests.
