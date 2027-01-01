@@ -28,7 +28,8 @@ flowchart LR
 - **It stands in the bar above the page**, always at the same place. There it covers nothing and works on every page. Acrobat also keeps the answer apart from the mark ([round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/lead-overlay/round-1.md), "What the person reads").
 - **All of it is readable.** The bar gets as many rows as the sentence needs, in the letters that you chose for reading, and the page begins below. A word that is too long is broken between two letters, never cut. 120 is a [choice]: about two rows in a large window. Round 1 asked for letters at 200 %. Settings has two sizes, 16 and 17, and both are tested in the smallest window. The display scale of Windows is not in the test.
 - **"Lead" stands before it**, in the colour of the program's links. So nobody takes the words of an AI for those of the program. Without a sentence the bar says "Shown by Lead". Who uses `ws show` in a terminal speaks as Lead too: the window knows only the name that they give themselves. Whose answer a page belongs to is step 6.
-- **It is about one page.** Follow a link from there, and the sentence is away. Come back, and it is there again. When the page has come the window remembers where it stands, and compares the screen only with that (`State.stands_at`, `app/pages.blood`). It does not compare it with the address that Lead wrote, for one place has several: a file can be named by a worktree, and a commit by its first letters. Moving about on the Map is no other place, and another file or folder is one.
+- **It is about one page.** Follow a link from there, and the sentence is away. Come back, and it is there again. When the page has come the window remembers where it stands, and compares the screen only with that (`State.stands_at`, `app/pages.blood`). It does not compare it with the address that Lead wrote, for one place has several: a file can be named by a worktree, and a commit by its first letters. A branch and its last commit have the same sha and are two places. Moving about on the Map is no other place, and another file or folder is one.
+- **It may have `||` in it.** On a page that marks a password. This sentence goes to no page, and an answer about code can need it: "canPay() is admin || support."
 - **What is too long is refused, not cut.** Lead can say it again shorter. A cut sentence says something else, and Lead would never know.
 - **It answers a question, or it is not there.** Who asks for a page by its name sees the name already. Lead is told so in the description of the tool, and the long text for Lead stays as it was.
 
@@ -42,13 +43,14 @@ These words are the fifth ones. They were [tried with two models](https://github
 | an example of a useless sentence | Haiku took it for a model |
 | **"Only when they asked a question: its answer …"** | on ten new requests 35 questions opened 14 pages, and 12 of these had a sentence. None was untrue, and 11 said more than the title. None of 14 pages asked for by name had one |
 
-In these rounds the models got the rules for Lead without `AGENTS.md`, which opencode gives to every agent too. Asked again with both, on all 22 requests and 8 plain questions: 11 of 12 pages for a question had a sentence, none of 19 asked for by name, the longest had 109 letters, and no plain question (0 of 24) opened a page.
+In these rounds the models got the rules for Lead without `AGENTS.md`, which opencode gives to every agent too. Asked again with both, on all 22 requests and 8 plain questions: all 11 pages for a question had a sentence, none of 20 asked for by name, the longest had 109 letters, and no plain question (0 of 24) opened a page.
 
 What is not proven:
 
-- Haiku opens no page for a question (#1178), so what is known about a sentence above an answer is known from Sonnet.
+- Haiku opens hardly any page for a question (3 of 21, #1178), so almost all that is known about a sentence above an answer is known from Sonnet.
 - Two of Sonnet's sentences say that the code does not do what the page above which they stand says. Both are right, and useful.
 - All of it is one small made-up shop.
+- The first picture of a long sentence in a window can have a row more than the next one: Blood guesses the width of words that it has not seen, and measures them for the next picture. No test sees that, for without a window nothing is measured.
 
 Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](../../app/commands_tests.blood), [lead_tool_tests.blood](../../app/lead_tool_tests.blood).
 
