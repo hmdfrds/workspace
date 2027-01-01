@@ -334,7 +334,7 @@ stateDiagram-v2
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
 - **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
-- The history has the same two moments, a minute of quiet and ten minutes at most (`pkg/history/history.blood`).
+- The history has only the first of the two until now, a minute of quiet (`pkg/history/history.blood`): whoever writes without a pause gets no version meanwhile. The longest wait comes with #1135.
 
 ## Who waits, and for what
 
@@ -342,7 +342,7 @@ Three faults had one look: something waited for a pause, and waited wrongly (#11
 
 | What waits | Rule | Why not the other one |
 |---|---|---|
-| what brings words to safety: the disk, the history | a pause **and** a longest wait; it never asks about the person | without the second one, who never pauses has nothing |
+| what brings words to safety: the disk, and with #1135 the history | a pause **and** a longest wait; it never asks about the person | without the second one, who never pauses has nothing |
 | what would move the screen because of the date: the page of the new day, "new" in Changes | until nobody is at it. **No longest wait** | after that time it would turn the page under whoever writes, and that is the fault (#1134) |
 | what belongs to a date and is not on the screen: a line from Ctrl+Shift+N, the copy of the day | the calendar, at once | |
 
