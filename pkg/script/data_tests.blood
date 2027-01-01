@@ -1,0 +1,107 @@
+/// What a page remembers, from the side of its script (#1089, hand.blood): really started, with node in the place of the engine, and the test in the place of the book. The book's side is in
+/// pages/data_tests.blood, and both together with the engine itself in app/custom_tests.blood.
+namespace script
+
+priv const REMEMBERS: str = "export default { about: 'Notes', asks: {
+  all: { run: async (_, ws) => (await ws.read()).notes ?? 'none' },
+  tries: { run: (_, ws) => ws.change(d => { d.notes = [] }) },
+}, acts: {
+  add: { run: ({ text }, ws) => ws.change(d => { (d.notes ??= []).push(text); return d.notes.length + ' notes' }) },
+  same: { run: (_, ws) => ws.change(d => d.notes.length) },
+  fails: { run: (_, ws) => ws.change(d => { d.notes = []; throw new Error('no luck') }) },
+  waits: { run: (_, ws) => ws.change(async d => { await null; d.notes = []; throw new Error('later') }) },
+  forgets: { run(_, ws) { ws.change(d => { d.forgotten = true }); return 'ok' } },
+  two: { run: async (_, ws) => (await Promise.all([1, 2].map(n => ws.change(d => { d.n = (d.n ?? 0) + n; return d.n })))).join(' ') },
+  big: { run: (_, ws) => ws.change(d => { d.big = 'x'.repeat(5000000) }) },
+  copes: { run: async (_, ws) => { try { await ws.change(d => { d.n = 1 }) } catch (e) { return 'heard: ' + e.message } } },
+} }
+"
+
+/// A line for process 1, and what it says to it, without the fingerprint. `times`: so many answers.
+priv fn told_by(mut ps: Processes, on: Ground, line: str, times: u64 = 1) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let heard: Vec<pages.Heard> = []
+    ps.take(.Give { id: 1, line: line.clone() }, on) { move h => heard.push(move h) }
+    if !until_heard(mut ps, mut heard, |all| all.len() >= times) { return "nothing" }
+    std.text.join([w.replace("said 1 ", "").replace(" ()", "") for w in in_words(heard)], " / ")
+}
+priv fn begins(name: str, text: str = "", of: str = "acts") -> str { "{\"run\":7,\"of\":\"${of}\",\"name\":\"${name}\",\"values\":{\"text\":\"${text}\"},\"folders\":{}}" }
+
+test "an act reads when it has its turn, sends the whole with the fingerprint of what it read, and answers when it is saved (#1089)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let dir = room.path().replace("\\", "/")
+        std.sys.Fs.make_dir_all("${dir}/Pages/notes")?
+        let (on, data) = (ground(dir), "${dir}/Pages/notes/data.json")
+        let (ps, heard) = (Processes { seed: "a" }, Vec.new<pages.Heard>())
+        ps.take(.Begin { id: 1, page: "notes", script: REMEMBERS }, on) { move h => heard.push(move h) }
+        assert until_heard(mut ps, mut heard, |all| all.len() == 1)
+        std.test.assert_eq_str("none yet", told_by(mut ps, on, begins("all", "", "asks")), "{\"run\":7,\"well\":\"none\"}")
+        std.test.assert_eq_str("asks for its turn", told_by(mut ps, on, begins("add", "a")), "{\"run\":7,\"call\":1,\"turn\":true}")
+        std.test.assert_eq_str("the first", told_by(mut ps, on, "{\"call\":1,\"turn\":true}"), "{\"run\":7,\"call\":1,\"save\":\"{\\n \\\"notes\\\": [\\n  \\\"a\\\"\\n ]\\n}\",\"seen\":\"\"}")
+        // It is its turn again: somebody has written it meanwhile, with an editor that puts a mark at the beginning.
+        let theirs = "\u{feff}{\"notes\":[\"é\"],\"own\":1}"
+        std.sys.Fs.write(data, std.bytes.of_str(theirs)) ?? {}
+        let print = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(theirs)), .Standard)
+        std.test.assert_eq_str("again", told_by(mut ps, on, "{\"call\":1,\"turn\":true}"), "{\"run\":7,\"call\":1,\"save\":\"{\\n \\\"notes\\\": [\\n  \\\"é\\\",\\n  \\\"a\\\"\\n ],\\n \\\"own\\\": 1\\n}\",\"seen\":\"${print}\"}")
+        std.test.assert_eq_str("its answer", told_by(mut ps, on, "{\"call\":1,\"saved\":true}"), "{\"run\":7,\"well\":\"2 notes\"}")
+        // A question sees what the disk has, at any time, and changes nothing.
+        std.test.assert_eq_str("asked", told_by(mut ps, on, begins("all", "", "asks")), "{\"run\":7,\"well\":\"[\\n \\\"é\\\"\\n]\"}")
+        assert told_by(mut ps, on, begins("tries", "", "asks")).starts_with("{\"run\":7,\"failed\":\"Only an act changes what the page remembers.")
+        // Nobody hears him any more.
+        ps.take(.Give { id: 1, line: "{\"call\":1,\"saved\":true}" }, on) { move h => heard.push(move h) }
+        // Nothing has changed: nothing is saved.
+        std.test.assert_eq_str("same", told_by(mut ps, on, begins("same")), "{\"run\":7,\"call\":2,\"turn\":true}")
+        std.test.assert_eq_str("no save", told_by(mut ps, on, "{\"call\":2,\"turn\":true}", 2), "{\"run\":7,\"call\":2,\"free\":true} / {\"run\":7,\"well\":\"1\"}")
+        (move ps).end()
+    }
+}
+
+test "a change that fails gives its turn back and says why, and one that nobody awaits is waited for (#1089)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let dir = room.path().replace("\\", "/")
+        std.sys.Fs.make_dir_all("${dir}/Pages/notes")?
+        let (on, data) = (ground(dir), "${dir}/Pages/notes/data.json")
+        let (ps, heard) = (Processes { seed: "a" }, Vec.new<pages.Heard>())
+        ps.take(.Begin { id: 1, page: "notes", script: REMEMBERS }, on) { move h => heard.push(move h) }
+        assert until_heard(mut ps, mut heard, |all| all.len() == 1)
+        let call = 0u64
+        for (name, why) in [("fails", "no luck ("), ("waits", "What ws.change calls cannot be async. Fetch everything before it."), ("big", "A page remembers 4 MB at most.")] {
+            call += 1
+            std.test.assert_eq_str(name, told_by(mut ps, on, begins(name)), "{\"run\":7,\"call\":${call},\"turn\":true}")
+            let said = told_by(mut ps, on, "{\"call\":${call},\"turn\":true}", 2)
+            std.test.assert_msg(said.starts_with("{\"run\":7,\"call\":${call},\"free\":true} / {\"run\":7,\"failed\":\"${why}") && !said.contains("spent"), said)
+        }
+        // What is in the file is no object, or nothing that anybody can read: it stays as it is, and a question says so too.
+        for text in ["{\"notes\":", "[]", "null", "", "7"] {
+            std.sys.Fs.write(data, std.bytes.of_str(text)) ?? {}
+            call += 1
+            let _ = told_by(mut ps, on, begins("add", "a"))
+            let said = told_by(mut ps, on, "{\"call\":${call},\"turn\":true}", 2)
+            std.test.assert_msg(said.contains("\"free\":true} / {\"run\":7,\"failed\":\"What the page remembers cannot be read: its data.json holds no JSON object. Nothing was written over.") && !said.contains("before the last"), said)
+            assert told_by(mut ps, on, begins("all", "", "asks")).contains("cannot be read")
+            std.test.assert_eq_str("as it was", std.sys.Fs.read_text(data) ?? "gone", text)
+        }
+        std.sys.Fs.write("${dir}/Pages/notes/data.before.json", std.bytes.of_str("{}")) ?? {}
+        assert told_by(mut ps, on, begins("all", "", "asks")).contains("The one before the last change is data.before.json, in the same folder.")
+        std.sys.Fs.write(data, std.bytes.of_str("{}")) ?? {}
+        call += 1
+        // It has answered already, and its change is not over.
+        std.test.assert_eq_str("forgets", told_by(mut ps, on, begins("forgets")), "{\"run\":7,\"call\":${call},\"turn\":true}")
+        assert told_by(mut ps, on, "{\"call\":${call},\"turn\":true}").contains("forgotten")
+        std.test.assert_eq_str("its end", told_by(mut ps, on, "{\"call\":${call},\"no\":\"Not saved.\"}"), "{\"run\":7,\"failed\":\"Not saved.\"}")
+        call += 1
+        let _ = (told_by(mut ps, on, begins("copes")), told_by(mut ps, on, "{\"call\":${call},\"turn\":true}"))
+        std.test.assert_eq_str("the page can catch it", told_by(mut ps, on, "{\"call\":${call},\"no\":\"Not saved.\"}"), "{\"run\":7,\"well\":\"heard: Not saved.\"}")
+        // Two at once in one act.
+        std.test.assert_eq_str("two", told_by(mut ps, on, begins("two"), 2), "{\"run\":7,\"call\":${call + 1},\"turn\":true} / {\"run\":7,\"call\":${call + 2},\"turn\":true}")
+        assert told_by(mut ps, on, "{\"call\":${call + 1},\"turn\":true}").contains("\\\"n\\\": 1")
+        std.sys.Fs.write(data, std.bytes.of_str("{\"n\":1}")) ?? {}
+        ps.take(.Give { id: 1, line: "{\"call\":${call + 1},\"saved\":true}" }, on) { move h => heard.push(move h) }
+        assert told_by(mut ps, on, "{\"call\":${call + 2},\"turn\":true}").contains("\\\"n\\\": 3")
+        std.test.assert_eq_str("both", told_by(mut ps, on, "{\"call\":${call + 2},\"saved\":true}"), "{\"run\":7,\"well\":\"1 3\"}")
+        (move ps).end()
+    }
+}

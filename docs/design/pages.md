@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057) **and acts** (#1076). A page is code without a face, and everybody calls it through `ws pages`. Data that stays, the face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057), **acts** (#1076) **and data that stays** (#1089). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
 
 ## A page
 
@@ -39,7 +39,7 @@ export default {
 }
 ```
 
-- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page.
+- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page. `ws.read` and `ws.change` are [what it remembers](#what-a-page-remembers).
 - **An ask only looks, and an act changes something.** Both are written the same way. The page says which is which, and whoever wrote it answers for that too.
 - **Nobody is asked for permission** (Firda, 31 December 2026). A page may do whatever you may do. Whoever wrote it tries it and answers for it.
 - **How one is written stands in the answer to `ws pages`**, where somebody looks who wants one. So no AI reads it in every conversation.
@@ -162,11 +162,52 @@ What was done with it last:
 **Who it was** says the caller: `ws.exe` tells `Lead` for Lead's tool, the name in `AI_AGENT` for an AI in a terminal (Claude Code and opencode set it), and else "a terminal". It is for the reader and gives no right to anything, for everybody may do
 everything here.
 
+## What a page remembers
+
+```ts
+asks: { all: { about: 'The notes', run: async (_, ws) => (await ws.read()).notes ?? [] } },
+acts: { add: { about: 'Adds a note', takes: { text: 'text' },
+  run: ({ text }, ws) => ws.change(d => { (d.notes ??= []).push(text); return `${d.notes.length} notes` }) } },
+```
+
+It lies in `Pages/NAME/data.json`, as text that a person can read. Two acts that change it at once take turns:
+
+```mermaid
+sequenceDiagram
+    participant A as Act 1
+    participant B as Act 2
+    participant K as Book (pkg/pages)
+    participant D as data.json
+    A->>K: I want to change it
+    B->>K: me too
+    K->>A: your turn
+    D->>A: it reads the newest
+    A->>K: this is what I made of it, and the fingerprint of what I read
+    K->>D: saved and flushed, if it is still that file
+    K->>A: saved
+    K->>B: your turn
+```
+
+| Rule | Why |
+|---|---|
+| One after the other, in the order in which they came | The saves of a page wait for the disk one after the other anyway. To calculate at once and to do it again when somebody was faster would win nothing |
+| Whoever has the turn for a second while another one waits loses it. What it sends later is not taken, and it does it again with the newest | A function that hangs costs the others one second, once. Alone it has all the time it wants |
+| When somebody has changed the file by hand meanwhile, nothing is written over and the function runs again, five times at most | So it has to do nothing but change the data. [Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions) says the same of its own: it "might run more than once" |
+| `ws.change` is back when the disk has it | Then "done" is true after a loss of the power too, as [PostgreSQL](https://www.postgresql.org/docs/current/runtime-config-wal.html) does it unless somebody tells it not to. The worker of the files does it, so no question waits for it |
+| Only acts change it | A question that changes something would stand in no list |
+| The function cannot be `async` | What it does after its first `await` would be lost. Who returns a promise hears that |
+| A change that the act does not await is waited for all the same | Else the answer would say "done", and the change would be gone with the process |
+| Data that is no JSON object is never written over. Questions and acts say so, and name `data.before.json`, which is how it was before the last change | Nothing is put back by itself: that would lose a change without a word |
+| 4 MB at most | It is written whole each time. Whoever has more keeps it in files of their own in `ws.here` |
+
+The script reads the file itself, so the data goes through the pipe once. The file is replaced whole: it was read 180,672 times while it was replaced 1,579 times, and no look failed or found a half
+(opencode 2.6.4, Windows 11, 1 January 2027).
+
 ## Where it is in the code
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `hand.blood` is the script's side |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back |
 
