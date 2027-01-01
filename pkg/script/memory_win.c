@@ -44,7 +44,7 @@ uint32_t workspace_memory_end(uint64_t watch) {
     return over;
 }
 
-// 0: it could not be done, and the process has no limit. Whoever calls holds the process, so its number is still its own.
+// 0: it could not be done, and the process has no limit. The process waits until this is done, so its number is still its own.
 uint64_t workspace_memory_watch(uint32_t pid, uint64_t bytes) {
     struct watch *w = calloc(1, sizeof *w);
     if (!w) return 0;

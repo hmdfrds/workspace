@@ -5,7 +5,8 @@
 /// - **Writing** to a process that does not read would wait for ever once the pipe is full (64 KiB on Windows, `WINP_PIPE_BUF_BYTES`, std/sys/win_process.blood:59, 0.0.28), and Blood has no
 ///   time limit for it. So a piece of PIECE bytes goes out, and the next one when the process says that it has the last.
 ///
-/// **A script gets 1 GB of memory**, and what it starts may take more (memory.blood).
+/// **A script gets 1 GB of memory**, and what it starts may take more (memory.blood). Scoop and Chocolatey put a small program on the PATH that starts the real engine (github.com/ScoopInstaller/Shim;
+/// docs.chocolatey.org, "Executable shimming"), so nobody here knows which process has the script. It says so itself, first of all, and waits: nothing of the page runs before somebody looks.
 ///
 /// **Nothing outlives its process**, as for the scripts of the wiki (run.blood): on Windows it lies in a job object with all that it starts.
 /// Tests: process_tests.blood, with node in the place of the engine; page_live_tests.blood with the engine itself.
@@ -21,12 +22,12 @@ priv const PRINTED: u64 = 4_096
 /// making of a version. In it git leaves nothing behind (`vcs.for_scripts`, #1113). It is there from the start of a process, for Bun 1.4.4 does not hand on what is put into it later (`Bun.spawn`).
 pub struct Ground { from: From, folder: str, looks: Vec<str> }
 
-/// `word`: new for each process, and every line that is meant for us begins with it. `out`: what it has still to get. `away`: bytes that it has not read yet.
-struct Process { child: std.sys.IoChild, id: u64, word: str, file: str, got: std.bytes.Bytes, seen: u64 = 0, printed: std.bytes.Bytes, out: std.bytes.Bytes, away: u64 = 0, dead: str = "", watch: u64 = 0 }
+/// `word`: new for each process, and every line that is meant for us begins with it. `out`: what it has still to get. `away`: bytes that it has not read yet. `begun`: its page may run.
+struct Process { child: std.sys.IoChild, id: u64, word: str, file: str, got: std.bytes.Bytes, seen: u64 = 0, printed: std.bytes.Bytes, out: std.bytes.Bytes, away: u64 = 0, dead: str = "", begun: bool = false, watch: u64 = 0 }
 
 /// `seed`: nobody outside knows it, so no page can know the word of another process. `laid`: our side of a page is in its place.
-/// `most`: so many bytes of memory each script may take. `engine`: where the engine lies that `named` starts (`Processes.engine`).
-pub struct Processes { seed: str, live: Vec<Process> = [], laid: bool = false, most: u64 = MOST_MEMORY, named: str = "", engine: str = "" }
+/// `most`: so many bytes of memory each script may take.
+pub struct Processes { seed: str, live: Vec<Process> = [], laid: bool = false, most: u64 = MOST_MEMORY }
 
 pub fn Processes.none(ps: Processes) -> bool { ps.live.len() == 0 }
 
@@ -56,7 +57,7 @@ pub fn Processes.turn(mut ps: Processes, tell: |move pages.Heard| -> ()) -> bool
         let p = move one
         // First whether it is over, and then what it said: the other way round its last words could come in between.
         let end: Option<str> = try { match p.child.try_wait()? { .Some(exit) => .Some(if exit is .Code(0) { "Its process ended before it answered." } else { "${end_of(exit)}." }), .None => .None } } catch { std.sys.IoError { .. } => .Some("Nobody knows how its process ended.") }
-        if p.read(tell) { some = true }
+        if p.read(ps.most, tell) { some = true }
         if end is .None && p.dead != "" { end = .Some(p.dead.clone()) }
         p.feed()
         let .Some(why) = end else { stay.push(move p); continue }
@@ -87,33 +88,10 @@ priv fn Processes.start(mut ps: Processes, id: u64, page: str, code: Option<str>
             std.sys.Fs.write("${on.from.room}/hand.mjs", std.bytes.of_str(HAND_JS))?
             ps.laid = true
         }
-        let program = ps.engine(on.from)?
-        if program == "" { tell(.Gone { id, why: "The engine for pages does not run here: ${on.from.program}.", printed: "" }); return }
         if code is .Some(text) { std.sys.Fs.write(file, std.bytes.of_str(text))? }
-        let child = std.sys.spawn_io(hand_command(Ground { from: From { program, ..on.from.clone() }, ..on.clone() }, page, word, file, code is .None, act), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })?
-        let watch = watched(child.pid(), ps.most)
-        if watch == 0 && std.os.target_os() == 2 { (move child).abort(); tell(.Gone { id, why: "Its memory could not be watched, so it was not started.", printed: "" }); return }
-        ps.live.push(Process { watch, child: move child, id, word, file, got: std.bytes.Bytes.new(), printed: std.bytes.Bytes.new(), out: std.bytes.Bytes.new() })
+        let child = std.sys.spawn_io(hand_command(on, page, word, file, code is .None, act), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })?
+        ps.live.push(Process { child: move child, id, word, file, got: std.bytes.Bytes.new(), printed: std.bytes.Bytes.new(), out: std.bytes.Bytes.new() })
     } catch { std.sys.IoError { .. } => tell(.Gone { id, why: "Its process could not be started.", printed: "" }) }
-}
-
-/// What the engine itself says of where it lies. Scoop and Chocolatey put a small program of the same name on the PATH that starts the real one, and then the memory of the wrong process would be looked at
-/// (github.com/ScoopInstaller/Shim; docs.chocolatey.org, "Executable shimming"). Asked once for each address, 0.04 s (opencode 2.6.4). "": it does not run.
-fn Processes.engine(mut ps: Processes, from: From) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    if ps.named == from.program && std.sys.Fs.exists(ps.engine)? { return ps.engine.clone() }
-    let cmd = std.sys.command(from.program)
-    for a in from.flags { std.sys.arg(mut cmd, a) }
-    for a in ["-p", "process.execPath"] { std.sys.arg(mut cmd, a) }
-    cmd.cwd = "${from.room}/empty"
-    let env = from.env.clone()
-    for o in OURS { env.push(o.clone()) }
-    cmd.env = .Some(env)
-    // As long as a page may take to load (pkg/pages/turns.blood). The first start after an update is looked at by the scanner of Windows.
-    std.sys.timeout(mut cmd, 20_000_000_000)
-    let said = std.text.from_utf8_lossy(std.sys.run_bytes(cmd, 65_536)?.stdout).trim().clone()
-    ps.named = from.program.clone()
-    ps.engine = if std.sys.Fs.exists(said)? { said } else { "" }
-    ps.engine.clone()
 }
 
 /// What a page must not get from whoever started the program: another repository than the one it names.
@@ -154,7 +132,7 @@ priv fn Process.feed(mut p: Process) {
 }
 
 /// Everything that is there by now.
-priv fn Process.read(mut p: Process, tell: |move pages.Heard| -> ()) -> bool {
+priv fn Process.read(mut p: Process, most: u64, tell: |move pages.Heard| -> ()) -> bool needs { Memory } {
     let some = false
     for _ in 0..256 {
         let got = try { p.child.read_stdout_within(mut p.got, 0)? } catch { std.sys.IoError { .. } => 0 }
@@ -172,7 +150,7 @@ priv fn Process.read(mut p: Process, tell: |move pages.Heard| -> ()) -> bool {
         if p.got.view_of()[at] == '\n' {
             let line = std.text.from_utf8_lossy(p.got.view_range(from, at))
             from = at + 1
-            p.hear(line, tell)
+            p.hear(line, most, tell)
         }
         at += 1
     }
@@ -183,21 +161,32 @@ priv fn Process.read(mut p: Process, tell: |move pages.Heard| -> ()) -> bool {
 }
 
 /// A program that the page has started may write between our lines, also without an end of its own line.
-priv fn Process.hear(mut p: Process, line: str, tell: |move pages.Heard| -> ()) {
+priv fn Process.hear(mut p: Process, line: str, most: u64, tell: |move pages.Heard| -> ()) needs { Memory } {
     let at = line.find(p.word) ?? line.len
     if at > 0 { p.printed.push_str("${line[0..at]}\n"); p.shorten() }
     if at == line.len { return }
     let said = line[at + p.word.len..line.len]
-    if got_in(said) is .Some(n) { p.away = if n > p.away { 0 } else { p.away - n }; return }
+    if !p.begun { if number_in(said, "pid") is .Some(pid) { p.begin(pid, most); return } }
+    if number_in(said, "got") is .Some(n) { p.away = if n > p.away { 0 } else { p.away - n }; return }
     tell(.Said { id: p.id, line: said.clone(), printed: p.take_printed() })
 }
 
 /// The last of it is what counts. A program that prints for ever does not fill the memory.
 priv fn Process.shorten(mut p: Process) { if p.printed.len() > 2 * PRINTED { p.printed.consume(p.printed.len() - PRINTED) } }
 
+/// It waits for this one sign, so its number is still its own. Once: what a page says later is not about that.
+priv fn Process.begin(mut p: Process, pid: u64, most: u64) needs { Memory } {
+    p.begun = true
+    // A number of Windows has 32 bits.
+    p.watch = if pid < 4_294_967_296 { watched(pid.to_u32(), most) } else { 0 }
+    if p.watch == 0 && std.os.target_os() == 2 { p.dead = "Its memory could not be watched, so nothing of it ran."; return }
+    // A process that is no more: `try_wait` tells it.
+    try { p.child.write_all(std.bytes.of_str("\n"))? } catch { std.sys.IoError { .. } => {} }
+}
+
 /// {"got":16384}
-fn got_in(said: str) -> Option<u64> {
-    let begin = "{\"got\":"
+fn number_in(said: str, name: str) -> Option<u64> {
+    let begin = "{\"${name}\":"
     if !said.starts_with(begin) || !said.ends_with("}") { return .None }
     try { .Some(std.num.parse_u64(said[begin.len..said.len - 1])?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
 }
