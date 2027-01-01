@@ -11,6 +11,7 @@ Asked for on 2026-12-25: "sometime the code that prove it is like multiple place
 - At most three places are open; more are folded below as "2 more" [choice].
 - A click on a snippet opens the whole file in the middle of the window, with the words marked, "Back" and "Open on the Map". It is the file as the main line has it, for the words were looked for there.
 - When the words are gone: `These words are gone. Changed on 19 December, 3f2a91c`, with the lines that went in red and what came in their place in green, at most 8. The commit is the one of the main line after which the words are gone, found by halving its commits (`pkg/vcs/lost.blood`).
+- When the words never stood there: `These words never stood in this file` (#1112). The AI wrote them down wrong, and nobody has to look for a change that took them away.
 - A link into the code whose title holds words opens the same window, with one place.
 
 ![Words that are gone](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/wiki-proof-gone.png?raw=true)
@@ -81,7 +82,7 @@ A link under "Decided" with `key = value` as its title ([wiki.md](wiki.md), sect
 
 ## States of a place
 
-There (once) | gone (old line and new line) | several times in the file (says how often, picks none) | the file is gone | git cannot say (project not on this computer). For work that is on its way see the seven lines in [wiki.md](wiki.md), section 2.
+There (once) | gone (old line and new line) | never there (no branch has the words, and neither the commit in the head of the page nor any version of the main line had them; said only when all of these could be read, so never in a clone that was made without its old commits) | several times in the file (says how often, picks none) | the file is gone | git cannot say (project not on this computer). For work that is on its way see the seven lines in [wiki.md](wiki.md), section 2.
 
 ## The tests that would break it
 
