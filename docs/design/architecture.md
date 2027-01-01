@@ -562,6 +562,35 @@ stateDiagram-v2
 
 The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
 
+## Whose folder it is
+
+The program writes only into a folder that is its own. Before #1133 it took whatever was called `Workspace` in the home folder, put its files between those of a project, and deleted what was called `.changed` there.
+
+```mermaid
+flowchart TD
+  N{"WORKSPACE_FOLDER<br/>names one?"} -- yes --> T["that one"]
+  N -- no --> H{"does the home folder<br/>answer?"}
+  H -- no --> W["a small window says it,<br/>nothing is written"]
+  H -- yes --> L["look at Workspace, Workspace 2 … Workspace 9"]
+  L -- "one is its own" --> T
+  L -- "none is" --> F["the first that is<br/>missing or empty"]
+  L -- "one gives no answer,<br/>or all nine are somebody's" --> W
+  F --> S["the sign .workspace-folder,<br/>before anything else"]
+  T --> S
+```
+
+- **Its own** is a folder with the file `.workspace-folder`. One from before that file is known by what the program had written: `History/HEAD`, `Crashes/start`, or a `chat.json` as `pkg/opencode/setup.blood` writes it. None of the three is always there: without git there is no history, and a copy that was unpacked has no `Crashes`. Names of pages say nothing; anybody can have a folder `Today`.
+- **Nobody is asked.** "Use it all the same" would be the fault with a yes to it. "Take another folder" would have to be remembered outside of that folder, and when that note is lost the program opens empty. So it takes the next name, says so once above the page, and Settings always says where the pages are. Whoever wants another disk names it in `WORKSPACE_FOLDER`.
+- **No clear answer is no "not there".** The pages can be behind a link to a disk that is away. So the program stops and writes nothing. The home folder is asked first, for Windows says of a share that does not answer that each thing on it is missing, after a wait.
+- **One rule for three programs:** `ws.exe` and `secret.exe` ask the same function and make nothing (`pkg/files/home.blood`).
+- A folder of somebody else that an older version has already taken counts as the program's own.
+
+[SiYuan](https://github.com/siyuan-note/siyuan/blob/v3.9.1/kernel/api/workspace.go#L38-L49) refuses a folder that is not its own too. That a program takes the next name by itself was found nowhere else. How it was decided: `docs/design/rounds/first-start` in workspace-evidence.
+
+**Which Linux:** `~/work` and `/home/ana/work` are in the one that Windows starts by itself. With Docker that can be one in which nobody works, and there the folder was looked for. Now it is the only other one; when there are several, the line says to write the whole path. The list of the Linux systems and this rule ask the same place (`nobodys` in `pkg/wsl/wsl.blood`).
+
+Tests: `pkg/files/home_tests.blood`, `app/home_tests.blood`, and the finished program with a home folder of a trial: `app/first.ps1`.
+
 ## Where the window stands
 
 The window opens where it was closed, maximised when it was (#421).
