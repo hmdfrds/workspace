@@ -28,6 +28,24 @@ flowchart LR
 
 (Sources read on 31 December 2026.)
 
+## When `||words||` in a text is a password
+
+Any sign may stand before it. These say that it is none (`pkg/markdown/secrets.blood`; the cases of #406, #422 and #1175):
+
+| | Example |
+|---|---|
+| a letter or a digit right before or behind it, except an option such as `-p` | `a\|\|b\|\|c` |
+| a space inside, next to one of the strokes | `a \|\| b` |
+| the end of code before it: `)`, `]`, `}`, a quote that ends, a backslash, a third stroke | `f(a)\|\|b\|\|` |
+| only signs between quotes | `first \|\|' '\|\| last` |
+| a line that begins as Jira heads a table | `\|\|Done?\|\|Who?\|\|` |
+| a relation in Mermaid's diagram of tables | `loan \|\|--o{ item` |
+| it stands in code on a page. In words from outside it is one there too | `` `\|\|x\|\|` `` |
+
+Chinese, Japanese and Korean put no space before a password, so their letters before it say nothing against it. The price: `||--||` and `||..||` are never passwords.
+
+It was a list of signs that may stand before it until #1175, and each sign that was missing left a password in plain text.
+
 ## What has to hold
 
 | | Test |
