@@ -30,25 +30,33 @@ flowchart LR
 
 ## When `||words||` in a text is a password
 
-Any sign may stand before it. These say that it is none (`pkg/markdown/secrets.blood`; the cases of #406, #422 and #1175):
+Any sign may stand before it. Only these say that it is none, and in doubt it is one, as #406 decided (`pkg/markdown/secrets.blood`):
 
 | | Example |
 |---|---|
-| a letter or a digit right before or behind it, except an option such as `-p` | `a\|\|b\|\|c` |
+| a letter or a digit right before or behind it, except behind an option such as `-p` | `a\|\|b\|\|c`, `\|\|Name\|\|Role\|\|` |
 | a space inside, next to one of the strokes | `a \|\| b` |
 | the end of code before it: `)`, `]`, `}`, a quote that ends, a backslash, a third stroke | `f(a)\|\|b\|\|` |
 | only signs between quotes | `first \|\|' '\|\| last` |
-| a line that begins as Jira heads a table | `\|\|Done?\|\|Who?\|\|` |
-| a relation in Mermaid's diagram of tables | `loan \|\|--o{ item` |
+| a relation in Mermaid's diagram of tables, between spaces and with no other `\|\|` in its line | `loan \|\|--o{ item` |
 | it stands in code on a page. In words from outside it is one there too | `` `\|\|x\|\|` `` |
 
-What others get (the AI, a custom page) still ends at the first `||` of such a heading: nobody can tell it from a password that is being typed.
+Chinese, Japanese, Korean, Thai and others put no space between a word and a password, so their letters beside it say nothing against it.
 
-The name of a secret, `||•••• orders-db||`, ends at its first space or stroke, for none is in one. So a name that is not finished never covers the password behind it.
+The name of a secret, `||•••• orders-db||`, is made of small letters, digits and `-`, and ends at anything else. So a name that is not finished never covers the password behind it.
 
-Chinese, Japanese and Korean put no space before a password, so their letters before it say nothing against it. The price: `||--||` and `||..||` are never passwords.
+Until #1175 it was a list of signs that may stand before it, and each sign that was missing left a password in plain text.
 
-It was a list of signs that may stand before it until #1175, and each sign that was missing left a password in plain text.
+**What it costs:** some words are taken for a password that are none. They go into Secrets, and Ctrl+Z brings them back.
+
+| | Example |
+|---|---|
+| a heading of Jira whose words end with a sign: `\|\|Name:\|\|x1\|\|` looks just the same and holds a password | `\|\|Done?\|\|Who?\|\|` |
+| one in a script without spaces | `\|\|名前\|\|役割\|\|` |
+| the operator `%\|\|%` of R twice in a line, and a norm in mathematics | `a %\|\|% b %\|\|% c`, `$\|\|p-c\|\|$` |
+| an empty cell behind a sign in a table | `\|5%\|\|6%\|\|` |
+
+And two kinds of password are not seen: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`.
 
 ## What has to hold
 
