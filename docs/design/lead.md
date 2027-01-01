@@ -25,14 +25,14 @@ flowchart LR
   V --> B["Back | Lead: the sentence | Open"]
 ```
 
-- **It stands in the bar above the page**, always at the same place. There it covers nothing and works on every page. Notion and Gemini in Chrome also keep the answer apart from the mark.
-- **All of it is readable.** The bar gets as many rows as the sentence needs, in the letters that you chose for reading, and the page begins below. A word that is too long is broken between two letters, never cut. 120 is a [choice]: about two rows in a large window.
-- **"Lead" stands before it**, in the colour of the program's links. So nobody takes the words of an AI for those of the program. Without a sentence the bar says "Shown by Lead".
-- **It is about one page.** Follow a link from there, and the sentence is away. Come back, and it is there again. Nothing is remembered for that: the bar compares what Lead opened with what is on the screen (`Trip.is_there`, `app/shown.blood`).
+- **It stands in the bar above the page**, always at the same place. There it covers nothing and works on every page. Acrobat also keeps the answer apart from the mark ([round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/lead-overlay/round-1.md), "What the person reads").
+- **All of it is readable.** The bar gets as many rows as the sentence needs, in the letters that you chose for reading, and the page begins below. A word that is too long is broken between two letters, never cut. 120 is a [choice]: about two rows in a large window. Round 1 asked for letters at 200 %. Settings has two sizes, 16 and 17, and both are tested in the smallest window. The display scale of Windows is not in the test.
+- **"Lead" stands before it**, in the colour of the program's links. So nobody takes the words of an AI for those of the program. Without a sentence the bar says "Shown by Lead". Who uses `ws show` in a terminal speaks as Lead too: the window knows only the name that they give themselves. Whose answer a page belongs to is step 6.
+- **It is about one page.** Follow a link from there, and the sentence is away. Come back, and it is there again. When the page has come the window remembers where it stands, and compares the screen only with that (`State.stands_at`, `app/pages.blood`). It does not compare it with the address that Lead wrote, for one place has several: a file can be named by a worktree, and a commit by its first letters. Moving about on the Map is no other place, and another file or folder is one.
 - **What is too long is refused, not cut.** Lead can say it again shorter. A cut sentence says something else, and Lead would never know.
 - **It answers a question, or it is not there.** Who asks for a page by its name sees the name already. Lead is told so in the description of the tool, and the long text for Lead stays as it was.
 
-These words are the fourth ones. They were [tried with two models](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), the bar written before each round:
+These words are the fifth ones. They were [tried with two models](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), the bar written before each round:
 
 | What Lead was told | What came of it |
 |---|---|
@@ -40,9 +40,14 @@ These words are the fourth ones. They were [tried with two models](https://githu
 | "Not which page it is, that they see" | the same, and two sentences that were not true |
 | "Leave it out when they only asked for the page by its name" | right with Claude Sonnet, not with Haiku |
 | an example of a useless sentence | Haiku took it for a model |
-| **"Only when they asked a question: its answer …"** | on ten new requests 12 of 14 questions had a sentence, all of them true and more than the title, and none of 14 pages asked for by name had one |
+| **"Only when they asked a question: its answer …"** | on ten new requests 35 questions opened 14 pages, and 12 of these had a sentence. None was untrue, and 11 said more than the title. None of 14 pages asked for by name had one |
 
-Not known: Haiku opened a page for only 3 of 21 questions, so little is proven about its sentences there (#1178).
+What is not proven:
+
+- Haiku opened a page for only 3 of 21 questions (#1178). Its one sentence there was a guess: it had not read the page, and said so afterwards.
+- Two of Sonnet's sentences say that the code does not do what the page above which they stand says. Both are right, and useful.
+- Whether a plain question, without "show me", now opens a page that nobody wanted was not asked again with the last words. With the ones before it was 0 of 60.
+- All of it is one small made-up shop.
 
 Tests: [said_tests.blood](../../app/said_tests.blood), [commands_tests.blood](../../app/commands_tests.blood), [lead_tool_tests.blood](../../app/lead_tool_tests.blood).
 
