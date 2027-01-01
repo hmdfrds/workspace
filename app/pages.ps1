@@ -100,7 +100,7 @@ try {
     do {
         if ($clock.Elapsed.TotalSeconds -gt 10) { throw 'Six ask, and after 10 s four of them have not heard a number' }
         Start-Sleep -Milliseconds 50
-        $runs = @(Get-ChildItem "$top/said/?" | ForEach-Object { if ((Get-Content $_ -Raw) -match '^Run (\d+) .* still|^Run (\d+) .* waits') { $Matches[1] ?? $Matches[2] } })
+        $runs = @(Get-ChildItem "$top/said/?" | ForEach-Object { if ((Get-Content $_ -Raw) -match '^Run (\d+) \(shop hangs\)') { $Matches[1] } })
     } while ($runs.Count -lt 4)
     $stop = Ask @('pages', 'stop', $runs[0]) 0 'was stopped'
     if ($stop.took -gt $Most) { throw "To stop a run took $($stop.took) s" }
