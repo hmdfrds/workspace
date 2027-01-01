@@ -47,11 +47,16 @@ pub struct State {
     ended: Vec<u64> = []
     /// The day and the words of those among them that never went and have no number.
     ended_unsent: Vec<(str, str)> = []
-    /// What stands in the menu. It changes only while the mouse is somewhere else (`over`), so that nobody hits another row than they aimed at.
+    /// What stands in the menu. It changes only while the mouse and the keys are somewhere else (`State.held`), so that nobody hits another row than they aimed at.
     waiting: Vec<Row> = []
     others: Vec<Row> = []
+    /// The mouse is in the menu.
     over: bool = false
-    /// The time of the first look after the mouse moved there last, 0 before it.
+    /// The row that the keys are on, or on one of its signs (`State.measure`). None without one, and after a click: only keys that one sees count.
+    keyed: ui.Id = ui.Id.none()
+    /// Where the keys go after what was done with them (`State.next_keys`).
+    goes: Option<ui.Id> = .None
+    /// The time of the first look after something last moved there, 0 before it.
     rests: i64 = 0
     /// More than the first rows, and the lines that wait for nobody, are shown.
     all: bool = false
@@ -140,7 +145,9 @@ priv const AWAY: str = "taken away"
 /// Answers. Nothing here touches the disk or waits.
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     // A click after two quiet looks proves the mouse is still here. Hold the row for a second click too.
-    if s.rests != 0 && !(msg is .Made { .. } || msg is .Matching { .. } || msg is .Kept(_)) { s.over = true; s.rests = 0 }
+    if !(msg is .Made { .. } || msg is .Matching { .. } || msg is .Kept(_)) { s.rests = 0 }
+    // The sign that was pressed goes away, and what takes it back has the keys then (#1087).
+    if !s.keyed.is_none() && msg.takes_back() is .Some(back) { s.goes = .Some(if back { s.keyed } else { s.keyed.child("in").child("say").child("undo") }) }
     match move msg {
         .Kept(r) => return if s.take_receipt(move r) { .Some(.Lines) } else { .None }
         .Matching { turn, all } => return s.found_edits(turn, all)
@@ -183,7 +190,7 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
         }
         .Session { id } => return .Some(.Session { id })
         .Seen { session } => s.see(session)
-        .Over(here) => { if !here { s.unsent = [] }; s.over = here; s.rests = 0; s.show_rows() }
+        .Over(here) => { s.over = here; s.moved() }
         .All => { s.all = !s.all; s.roll = look.Roll {} }
         .Unfold => { s.unfolded = !s.unfolded; s.below = look.Roll {} }
         .Rolled { below, to } => if (if below { s.below.went(to) } else { s.roll.went(to) }) is .Some(id) { return .Some(.Keys { to: id }) }
@@ -192,13 +199,51 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     .None
 }
 
+/// Somebody aims at the rows. Nobody tells when the mouse leaves the window from the menu, and keys can stay on a row for hours: what did not move for two
+/// looks aims at nothing.
+fn State.held(s: State) -> bool { (s.over || !s.keyed.is_none()) && (s.rests == 0 || s.now - s.rests < STILL) }
+
+/// The mouse or the keys came, went or moved.
+priv fn State.moved(mut s: State) {
+    s.rests = 0
+    if !s.held() { s.unsent = [] }
+    s.show_rows()
+}
+
+/// Whether this takes something back (true), or is what can be taken back. None for everything else.
+priv fn Msg.takes_back(m: Msg) -> Option<bool> {
+    match m { .Away { .. } => .Some(false), .Back { .. } => .Some(true), .Task { act, .. } | .Broken { act, .. } => match act { .Open => .None, .Tick | .Away => .Some(false), .Back => .Some(true) }, _ => .None }
+}
+
+/// The part of the menu that has the keys now, after what was done with them. To be asked after each message.
+pub fn State.next_keys(mut s: State) -> Option<ui.Id> { std.mem.replace(mut s.goes, .None) }
+
 pub fn State.holds(s: State) -> bool { s.roll.holds() || s.below.holds() }
 pub fn State.let_go(mut s: State) { s.roll.let_go(); s.below.let_go() }
 
 /// Looks at the picture (`look.Roll.measure`) of the menu that is drawn at `home`. True when it has to be drawn once more.
 pub fn State.measure<M>(mut s: State, scene: ui.Scene<M>, home: ui.Id) -> bool {
+    let keyed = if scene.focus_visible() { s.row_of_keys(scene, home) } else { ui.Id.none() }
+    let other = keyed != s.keyed
+    if other { s.keyed = keyed; s.moved() }
     let first = s.roll.measure(scene, list_of(home, "one"))
-    s.below.measure(scene, list_of(home, "other")) || first
+    s.below.measure(scene, list_of(home, "other")) || first || other
+}
+
+/// The row in the picture that holds what has the keys.
+priv fn State.row_of_keys<M>(s: State, scene: ui.Scene<M>, home: ui.Id) -> ui.Id {
+    let d = scene.slab.v.decl
+    let .Some(at) = d.find(scene.focused()) else { return ui.Id.none() }
+    // First what lies around it, which is little: most of the time a page has the keys, and this is asked with every letter.
+    for node in 0..at.to_u64() + 1 {
+        if d.end[node] <= at { continue }
+        for (key, n) in [("one", s.waiting.len()), ("other", s.others.len())] {
+            for ix in 0..n {
+                for x in [home, look.inside_of(list_of(home, key))] { if d.id[node] == (if key == "one" { s.waiting[ix].id(x, key) } else { s.others[ix].id(x, key) }) { return d.id[node] } }
+            }
+        }
+    }
+    ui.Id.none()
 }
 
 /// Writes into these rows what was done with them, or that nothing was.
@@ -380,7 +425,7 @@ pub fn State.know_titles(mut s: State, move titles: Vec<(u64, str)>) {
 /// Puts everything into the menu. What does not work for everybody comes first; then where somebody stands still until the person answers; then the tasks whose date has come, then what
 /// else waits, the longest wait first. The others: the newest first. Not under the mouse.
 fn State.show_rows(mut s: State) {
-    if s.over { return }
+    if s.held() { return }
     let titles = std.Map.new<u64, str>()
     for (number, words) in s.titles { titles.insert(number, words.clone()) }
     let all = [(l.since, s.row_of(l, titles)) for l in s.here.lines if s.in_menu(l)]
