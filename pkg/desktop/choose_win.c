@@ -1,7 +1,8 @@
 // Sees to it that the file is chosen in the folder that Windows has just opened, for `show` in open.blood (#1043). The first time after signing in, Windows answers "done"
 // before its Explorer can choose anything: 10 of 10 fresh machines, also in the way of Chromium and Firefox, and when it is called twice at once (hmdfrds/workspace-evidence,
-// docs/design/trials/105-real-hands). So a thread of its own looks whether something is chosen there, and asks again while nothing is. How a window of Explorer is asked for what
-// it shows: learn.microsoft.com, "IShellWindows interface" and "IFolderView::ItemCount".
+// docs/design/trials/105-real-hands). So a thread of its own looks whether something is chosen there, and chooses it while nothing is, in the very window that it looked at
+// (`IShellView::SelectItem`). The call that opens the folder would open it again when the person closes it between the look and the call. How a window of Explorer is asked
+// for what it shows: learn.microsoft.com, "IShellWindows interface" and "IFolderView::ItemCount".
 // Test: app/folder.ps1 with the built program, on a machine of GitHub, which is always a fresh one.
 #define UNICODE
 #define COBJMACROS
@@ -18,8 +19,8 @@ enum { EVERY = 250, MOST = 10000 };
 
 typedef enum { ELSEWHERE, NOTHING, SOMETHING } Seen;
 
-// Does this window show the folder, and is anything chosen in it?
-static Seen seen_in(IDispatch *window, IShellItem *folder) {
+// Does this window show the folder, and is anything chosen in it? If nothing is, the file gets chosen.
+static Seen seen_in(IDispatch *window, IShellItem *folder, PCUITEMID_CHILD file) {
     Seen seen = ELSEWHERE;
     IServiceProvider *service = NULL;
     IShellBrowser *browser = NULL;
@@ -35,6 +36,8 @@ static Seen seen_in(IDispatch *window, IShellItem *folder) {
         // Canonical: a folder has a short and a long name.
         && SUCCEEDED(IShellItem_Compare(here, folder, SICHINT_CANONICAL, &order)) && order == 0
         && SUCCEEDED(IFolderView_ItemCount(list, SVGIO_SELECTION, &count))) seen = count > 0 ? SOMETHING : NOTHING;
+    // Whether it worked shows the next look.
+    if (seen == NOTHING) IShellView_SelectItem(view, file, SVSI_SELECT | SVSI_FOCUSED | SVSI_ENSUREVISIBLE | SVSI_DESELECTOTHERS);
     if (here) IShellItem_Release(here);
     if (list) IFolderView_Release(list);
     if (view) IShellView_Release(view);
@@ -43,7 +46,7 @@ static Seen seen_in(IDispatch *window, IShellItem *folder) {
     return seen;
 }
 
-static Seen seen_in_all(IShellWindows *windows, IShellItem *folder) {
+static Seen seen_in_all(IShellWindows *windows, IShellItem *folder, PCUITEMID_CHILD file) {
     Seen seen = ELSEWHERE;
     long count = 0;
     if (FAILED(IShellWindows_get_Count(windows, &count))) return ELSEWHERE;
@@ -52,7 +55,7 @@ static Seen seen_in_all(IShellWindows *windows, IShellItem *folder) {
         IDispatch *window = NULL;
         // S_FALSE and no window: it has just been closed.
         if (FAILED(IShellWindows_Item(windows, at, &window)) || window == NULL) continue;
-        Seen one = seen_in(window, folder);
+        Seen one = seen_in(window, folder, file);
         if (one > seen) seen = one;
         IDispatch_Release(window);
     }
@@ -69,10 +72,7 @@ static DWORD WINAPI until_chosen(void *given) {
             && SUCCEEDED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_ALL, &IID_IShellWindows, (void **)&windows))) {
             for (int waited = 0; waited < MOST; waited += EVERY) {
                 Sleep(EVERY);
-                Seen seen = seen_in_all(windows, folder);
-                if (seen == SOMETHING) break;
-                // Only while the window is there: asked for without one, Windows would open what the person has just closed.
-                if (seen == NOTHING) SHOpenFolderAndSelectItems(place, 0, NULL, 0);
+                if (seen_in_all(windows, folder, ILFindLastID(place)) == SOMETHING) break;
             }
         }
         if (windows) IShellWindows_Release(windows);
