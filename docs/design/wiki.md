@@ -312,6 +312,7 @@ stateDiagram-v2
 | Esc | closes the window, the difference or the board that is open, else puts the light out. One thing at a time |
 | Ctrl+F | searches the open page ([find-in-page.md](find-in-page.md)) |
 | Ctrl+N, Ctrl+L, Ctrl+Z, Ctrl+V | new page, box, undo, picture |
+| Ctrl+Enter | nothing. It gives a line to the AI, and only Today and Tasks have lines to give; it never writes (#1114) |
 | Tab, Shift+Tab in a list | moves the entry in or out, with everything that belongs to it ([page-blocks.md](page-blocks.md)) |
 | Ctrl+Shift+O | the outline gets the keys (section 2) |
 
