@@ -160,7 +160,7 @@ sequenceDiagram
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
 | `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
-| `ws show ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page, and can be left out ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
+| `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
@@ -334,7 +334,7 @@ stateDiagram-v2
 - **Nobody loses more than two seconds** when the power goes, also who writes without a pause (#729). One rule for Today, Wiki and Tasks (`pkg/editor/pace.blood`). The field of the chat keeps the same times (`pkg/chat/kept.blood`), looks every 0.3 s and can take 0.3 s longer.
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
-- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
+- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it. One that ends with a sign, `||Zk1a!||`, counts as half typed until the next letter comes or the caret leaves the page or the word (#1201, [secrets.md](secrets.md)). So here a power cut takes more than two seconds: all that was typed on that page since. Taken earlier, a wrong piece of the line could go into Secrets and the password stay in the file.
 - The history has only the first of the two until now, a minute of quiet (`pkg/history/history.blood`): whoever writes without a pause gets no version meanwhile. The longest wait comes with #1135.
 
 ## Who waits, and for what
