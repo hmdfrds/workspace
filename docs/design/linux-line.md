@@ -86,6 +86,7 @@ Up to four lines of one Linux rest, as many as the projects that are asked side 
 The program writes a few lines of `sh`, and reads only lines of these six kinds. Anything else is a doubt.
 
 ```
+ready                 once: the sh has what it needs
 go 7                  the sh is there and begins with trip 7
 a 7 0 128 0 57        answer 0 of trip 7: git ended with 128, 0 bytes of answer, 57 of complaint. "128+": there was more than the question may bring
 … the bytes …
@@ -94,9 +95,9 @@ more 7                the next piece may come
 end 7 0               nothing of trip 7 is left
 ```
 
-- `go` is asked for alone, and the question is written when it has come. So a line that had died while it rested was never asked, and the second try cannot do something twice. That costs 0.36 ms for each trip (3.6 in place of 3.2 ms, 1,000 trips, both in turn and twice, on one core; the tables above are from before it).
+- `go` is asked for alone, and the question is written when it has come. So a line that had died while it rested was never asked, and the second try cannot do something twice. That costs 0.36 ms for each trip (3.6 in place of 3.2 ms, 1,000 trips, both in turn and twice, on one core: [readings](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/linux-line/measured/go-alone.txt); the tables above are from before it).
 - What a question reads goes in first, as it is: the `sh` is told the length, and says `more 7` before each piece of 32,000 bytes. So a write never waits for an `sh` that does not read, for the pipe holds 64 KB, and no byte of an input is taken for an order. A text of orders that is longer than that goes the same way.
-- A full disk ends the line before the question begins, so no program gets half of its input. When it is full behind the complaint of a program, a part of that may be missing, and the question gets no answer: a `git grep` that could not read a file would else look like one that found nothing.
+- A full disk ends the line before the question begins, so no program gets half of its input. When it is full behind the complaint of a program, a part of that may be missing, and the question gets no answer: a `git grep` that could not read a file would else look like one that found nothing. One case stays open: when the place comes back between the lost complaint and the end of the program, nobody sees that it was lost.
 - The text knows only what POSIX has, and `mktemp`, `head -c` and `/proc`. It was tried in dash, `bash --posix` and busybox, and by the council with the coreutils in Rust.
 
 ## Where it stands in the code
@@ -111,7 +112,7 @@ end 7 0               nothing of trip 7 is left
 
 A function that asks says `needs { wsl.Programs }` where it said `needs { std.sys.Process }`: starting a program, or asking over a line. `wsl.command` stays for what runs long or on its own: the one that listens to git (`pkg/listen/afar.blood`), opencode, scripts, the history, sending a branch.
 
-**What this line is not for.** It answers questions that end. A program that stays open and is fed again and again, as a custom page needs it (#970), is no question: it would hold its line for ever. It gets a `wsl.exe` of its own. Both share only how something in a Linux is started and ended (`pkg/wsl`).
+**What this line is not for.** It answers questions that end. A program that stays open and is fed again and again, as a custom page needs it (#1151), is no question: it would hold its line for ever. It gets a `wsl.exe` of its own. Both share only how something in a Linux is started and ended (`pkg/wsl`).
 
 ## Why this way
 

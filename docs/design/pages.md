@@ -174,6 +174,6 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 ## Not yet
 
-- Pages run with the opencode of Windows. In a Linux they need a line of their own into it (#970, #1044).
+- Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
 - The history of the workspace does not show the versions of a page, nor what acts did. It comes when a page can change things of Workspace itself (#970).
