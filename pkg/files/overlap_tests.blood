@@ -1,0 +1,156 @@
+/// Another writer finishes while the first one waits for a page. The second file
+/// is complete before the move. It can even be the same bytes in a new file.
+namespace files
+
+priv fn packet(rows: Vec<Unsaved>) -> Vec<u8> {
+    std.bytes.of_str("${std.json.encode(Waiting { pages: rows.clone() })}\n")
+}
+
+priv layer Arrives(list: str, at_end: bool, refuse: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if path == "/w/Today/monday.md" {
+            if !at_end && std.sys.Fs.exists("/w/later")? { std.sys.Fs.rename("/w/later", list)? }
+            if refuse { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        }
+        std.sys.Fs.read(path)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        // Later than even the last comparison before the removal.
+        if at_end && path.starts_with("/w/unsaved") && path.ends_with(".json") && std.sys.Fs.exists("/w/later")? {
+            std.sys.Fs.rename("/w/later", list)?
+        }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+priv fn overlap(later: Vec<u8>, end: bool, refuse: bool) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let list = "/w/unsaved-Today.json"
+    let page = one("Today/monday.md", "start", "first")
+    let first = packet([page.clone()])
+    std.sys.Fs.make_dir_all("/w/Today")?
+    std.sys.Fs.write("/w/Today/monday.md", std.bytes.of_str("start"))?
+    std.sys.Fs.write(list, first)?
+    std.sys.Fs.write("/w/later", later)?
+    let acts: Vec<Act> = []
+    let note = provide { Arrives(list, end, refuse) } { save_waiting("/w", mut acts) }
+    assert !std.sys.Fs.exists("/w/later")?
+    assert std.sys.Fs.exists(list)? && std.sys.Fs.read(list)? == later
+    if refuse {
+        assert note.contains("Still not possible") && acts.len() == 0
+        let names = [x.clone() for x in lists_in("/w")? if x != list]
+        assert names.len() == 1 && std.sys.Fs.read(names[0])? == first
+        assert std.sys.Fs.read_text("/w/Today/monday.md")? == "start"
+    } else {
+        assert note.contains("Saved now") && acts.len() == 1
+        assert std.sys.Fs.read_text("/w/Today/monday.md")? == "first"
+        assert lists_in("/w")?.len() == 1
+    }
+}
+
+test "a second day arrives while saving the first one (#1101)" {
+    provide { std.sys.MemFs } { overlap(packet([one("Today/monday.md", "start", "first"), one("Today/tuesday.md", "", "added")]), false, false)? }
+}
+
+test "a later edit of the first day arrives while saving it (#1101)" {
+    provide { std.sys.MemFs } { overlap(packet([one("Today/monday.md", "start", "changed")]), false, false)? }
+}
+
+test "no comparison gives leave to remove a later file, even with identical words (#1101)" {
+    let page = one("Today/monday.md", "start", "first")
+    let changed = page.clone()
+    changed.ours.push(Tried { wrote: "first", typed: "first" })
+    for later in [packet([page.clone()]), packet([changed.clone()]), std.bytes.of_str("{"), [0xffu8, 0u8]] {
+        provide { std.sys.MemFs } { overlap(later, false, false)? }
+        provide { std.sys.MemFs } { overlap(later, true, false)? }
+        provide { std.sys.MemFs } { overlap(later, false, true)? }
+    }
+}
+
+test "when the first save fails, its words and the later list both wait (#1101)" {
+    provide { std.sys.MemFs } { overlap(packet([one("Today/monday.md", "start", "changed")]), false, true)? }
+}
+
+test "the window clears only its own refusal after saving, even inside the removal (#1101)" {
+    for end in [false, true] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/w/Today")?
+            let w = Stuck {}
+            w.hold("/w", one("Today/monday.md", "start", "first"), "busy")
+            let list = lists_in("/w")?[0].clone()
+            let newer = packet([one("Today/monday.md", "start", "second")])
+            std.sys.Fs.write(if end { "/w/later" } else { list.clone() }, newer)?
+            provide { Arrives(list, end, false) } { w.free("/w", "Today/monday.md") }
+            assert !w.owes() && !std.sys.Fs.exists("/w/later")?
+            let names = lists_in("/w")?
+            assert names.len() == 1 && std.sys.Fs.read(names[0])? == newer
+        }
+    }
+}
+
+test "typing again over a refused page never owns the later words of another writer (#1101)" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        let (a, b) = (Stuck {}, Stuck {})
+        let page = "Wiki/a.md"
+        let other = one(page, "start", "theirs")
+        a.hold("/w", one(page, "start", "first"), "busy")
+        b.hold("/w", other.clone(), "busy")
+        a.hold("/w", one(page, "start", "second"), "busy")
+        let both = all_waiting("/w")?
+        assert both.len() == 2 && both.contains(other) && both.contains(one(page, "start", "second"))
+        a.free("/w", page)
+        assert all_waiting("/w")? == [other]
+        b.free("/w", page)
+        assert lists_in("/w")?.len() == 0
+    }
+}
+
+test "a second start adds only the missing lines of a longer recovery (#1101)" {
+    for later in [true, false] {
+        provide { std.sys.MemFs } {
+            let list = "/w/unsaved-Today.json"
+            let name = "Today/monday.md"
+            let known = "Ready\n"
+            let early = "Ready\nPack the maps\n"
+            let late = "Ready\nPack the maps\nCount the boxes\n"
+            let first = one(name, known, if later { early.clone() } else { late.clone() })
+            let second = one(name, known, if later { late.clone() } else { early.clone() })
+            std.sys.Fs.make_dir_all("/w/Today")?
+            std.sys.Fs.write("/w/${name}", std.bytes.of_str(known))?
+            std.sys.Fs.write(list, packet([first.clone()]))?
+            let after = packet([second.clone()])
+            std.sys.Fs.write("/w/later", after)?
+            let acts: Vec<Act> = []
+            provide { Arrives(list, false, false) } { let _ = save_waiting("/w", mut acts) }
+            assert std.sys.Fs.read(list)? == after && held("/w/${name}")? == .Some(first.text.clone())
+            let _ = save_waiting("/w", mut acts)
+            std.test.assert_eq_str("later ${later}", held("/w/${name}")? ?? "", late)
+            assert std.sys.Fs.list("/w/Today")?.len() == 1 && lists_in("/w")?.len() == 0
+            assert save_waiting("/w", mut acts) == ""
+        }
+    }
+}
+
+priv layer NoRetire: std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path.starts_with("/w/unsaved-") { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+test "a refusal to remove the list after recovery makes no second spare (#1101)" {
+    provide { std.sys.MemFs } {
+        let page = one("Wiki/page.md", "first", "mine")
+        std.sys.Fs.make_dir_all("/w/Wiki")?
+        std.sys.Fs.write("/w/Wiki/page.md", std.bytes.of_str("other"))?
+        std.sys.Fs.write("/w/unsaved-Wiki.json", packet([page]))?
+        let acts: Vec<Act> = []
+        let first = provide { NoRetire } { save_waiting("/w", mut acts) }
+        assert first.contains("page (2).md") && lists_in("/w")?.len() == 1
+        let _ = save_waiting("/w", mut acts)
+        assert held("/w/Wiki/page.md")? == .Some("other") && held("/w/Wiki/page (2).md")? == .Some("mine")
+        assert lists_in("/w")?.len() == 0 && std.sys.Fs.list("/w/Wiki")?.len() == 2 && acts.len() == 1
+    }
+}

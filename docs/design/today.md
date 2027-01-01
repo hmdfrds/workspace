@@ -125,7 +125,7 @@ stateDiagram-v2
   out --> file: only clicks, and another program wrote in that line. The click gives way
 ```
 
-- **A day that cannot be saved can be left.** Its words wait with it. They are also in `unsaved-Today.json`, so a restart keeps them.
+- **A day that cannot be saved can be left.** The [keeper](saving.md) also tries to leave its words in an `unsaved-…-Today.json` file for the next start. If even that fails, they are still on screen.
 - **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
 - **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one. The open day is read before the first picture, all others by a worker.
 - **A click on a card counts when the disk has it.** Until then the card waits, and nobody clicks twice (`pkg/today/linked.blood`).
@@ -156,7 +156,18 @@ A menu click starts a new route. Search keeps its query and chosen result. In it
 
 ## 6. Where each fact comes from
 
-**One window for one folder.** The first window holds `open.lock`. A second start on the same folder brings that window to the front ([window trial](https://github.com/hmdfrds/workspace/pull/542)). Windows releases the handle on exit or a crash (`pkg/desktop/alone.blood`).
+**One window for one folder.** The first start holds `open.lock` until Windows ends the process, also after a crash. Only that start can edit or recover pages and put its window and the door for `ws` into the file. Windows can grant the handle even when there is no room to write the address ([full disk trial](https://github.com/hmdfrds/workspace-evidence/blob/6f6da8f7808ba278ba7220f8817c004aa32a8ecc/docs/design/trials/105-saving/1197.md)).
+
+A second start on the same computer [checks the folder](../../app/entrance.blood) before it reads any pages. A [sharing violation](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) means the file is busy. The [open call](../../pkg/desktop/alone_win.c) checks that answer immediately, since the file can disappear or outlive its owner.
+
+| What happens | What you see |
+|---|---|
+| The first window is ready | It comes to the front ([first trial](https://github.com/hmdfrds/workspace/pull/542)). |
+| The file is busy and there is no window to show yet | After two seconds a small window explains the wait. You can close it. Otherwise it keeps trying until it can show the first window or take the lock and open your pages. |
+| [Windows keeps the first window in the background](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow) | Workspace points to the taskbar. You can choose **Try again** or **Close**. |
+| The folder cannot be locked | Check the folder, then choose **Try again** or **Close**. |
+
+Another program can hold the file too. The [one-core test](../../app/one-core.ps1) also waits and tries again. The [notice](../../app/entrance_tests.blood) must fit at one and two pixels per point. Without a display, the first layout uses the size the window asked for in points. A copy of the folder on another computer has its own lock.
 
 **Messages.** Workspace reserves a number in [the lines file](../../pkg/sent/kept.blood) before sending. [A pending first request](../../pkg/sent/delivery.blood) has a recipient and a message ID. Until the host confirms it, it cannot take an answer, own work or appear in the open list for the AI. Neither opening Workspace nor connecting to the chat sends it again.
 
