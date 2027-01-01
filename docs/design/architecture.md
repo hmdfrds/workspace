@@ -544,7 +544,8 @@ flowchart LR
 - **Nobody sees it move**: Blood shows its window only with the first picture, and that is drawn in the right size at once.
 - **Folded away or with F11 over the whole screen is no place.** The one before stays.
 - **It is put there twice.** On the way to a screen with another scaling Windows lets a window grow by the difference, though the place says already how
-  large it is there. The second time it stays as it is told. Not tried on two screens yet.
+  large it is there. The second time it stays as it is told. Tried with a second screen at 200 %: put there once, a window of 2400 by 1600 points came back with
+  4800 by 2180; twice, it is the same to the point, normal and maximised ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/105-real-hands)).
 - `app/quiet.ps1` gives the built program a place, makes its window large, closes it and reads what was kept, for every pull request.
 
 ## What a new page costs
