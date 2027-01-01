@@ -1,6 +1,6 @@
 # The menu: wide, or a strip of icons
 
-Issue #502, the half about the menu. Code: `app/menu.blood`. Tests: `app/fold_tests.blood`.
+Issue #502, the half about the menu. Code: `app/menu.blood`. Tests: `app/fold_tests.blood`, `app/menu_tests.blood`.
 
 ## What it does
 
@@ -32,6 +32,7 @@ stateDiagram-v2
 | A page remembers how wide its lines were when it was scrolled | With other lines the same distance is another place in the text. So the first line in sight stays, also when the window is resized. Before, it moved then too. |
 | After a click on the button the keys go back to whoever had them | A click takes them, and a letter typed next must not be lost. `app/front.blood` knows whom to give them. |
 | The key waits while something is pulled with the mouse | The page would move away under it. |
+| The loop of the window says whether the mouse is in the menu, not the menu | What hears the mouse in Blood 0.0.28 is a stop for Tab, and nothing happens on the menu as a whole. The rows that wait stay put under the mouse as before (`look_over_menu`). |
 
 ## Limits
 
