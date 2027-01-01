@@ -225,9 +225,313 @@ priv fn left_open(folder: str) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.
     d
 }
 
-test "a password that was typed last goes into the vault before the words are given away, and whoever does not wait for the vault keeps the words (#938)" {
+test "only the names of two passwords leave with the page, even after a late Close anyway (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let l = Worker {}
+        let d = on_disk(folder, [])?
+        d.type("db ||hunter2|| or ||hunter3||")
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 1_000_000_000) && l.jobs.len() == 1 && l.jobs[0] is .Seal { .. }
+        assert !d.words().contains("Putting your password away")
+        assert !may_go(mut d, mut l, told, 1_200_000_000) && l.jobs.len() == 1
+        assert d.words().contains("Putting your password away") && d.words().contains("Keep editing") && !d.words().contains("Close anyway")
+        d.send(.LeaveNow)
+        assert !may_go(mut d, mut l, told, 1_300_000_000) && l.jobs.len() == 1
+        l.next(told)
+        assert !may_go(mut d, mut l, told, 1_400_000_000) && l.jobs.len() == 1 && l.jobs[0] is .Seal { .. }
+        while !may_go(mut d, mut l, told, 1_500_000_000) {
+            assert l.jobs.len() > 0
+            l.next(told)
+        }
+        while l.jobs.len() > 0 { l.next(told) }
+        let page = std.text.join([text.clone() for (path, text) in each_file("${folder}/Today")?], "\n")
+        assert page == "db ||•••• db|| or ||•••• or||"
+    }
+}
+
+test "a refused password waits two seconds between tries and finishes the close after the vault recovers (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let l = Worker {}
+        let d = on_disk(folder, [])?
+        d.type("db ||samplepending||")
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 0)
+        for now in [100_000_000u64, 2_200_000_000u64] {
+            assert l.jobs.len() == 1 && l.jobs[0] is .Seal { .. }
+            l.jobs = []
+            let _ = told.try_send(.Sealed(Sealed { why: "File in use" }))
+            assert !may_go(mut d, mut l, told, now) && l.jobs.len() == 0
+            assert d.words().contains("Keep editing") && d.words().contains("two seconds") && !d.words().contains("Close anyway")
+            d.send(.LeaveNow)
+            assert !may_go(mut d, mut l, told, now + 1_999_999_999) && l.jobs.len() == 0
+            assert !all_files(folder)?.contains("samplepending")
+            assert !may_go(mut d, mut l, told, now + 2_000_000_000)
+        }
+        assert l.jobs.len() == 1 && l.jobs[0] is .Seal { .. }
+        l.next(told)
+        while !may_go(mut d, mut l, told, 4_300_000_000) {
+            assert l.jobs.len() > 0
+            l.next(told)
+        }
+        while l.jobs.len() > 0 { l.next(told) }
+        let page = std.text.join([text.clone() for (path, text) in each_file("${folder}/Today")?], "\n")
+        assert page == "db ||•••• db||" && vault.value(folder, "db")? == "samplepending"
+        assert !all_files(folder)?.contains("samplepending")
+    }
+}
+
+test "letters typed right behind a password during a refusal cannot turn it into an ordinary word on disk (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let l = Worker {}
+        let d = on_disk(folder, [])?
+        d.type("db ||samplepending||")
+        let jobs: Vec<Job> = []
+        let _ = d.s.pass(0, Around { env: repo.Env {}, out: opencode.Outside {} }) { move j => jobs.push(move j) }
+        assert jobs.len() == 1 && jobs[0] is .Seal { .. }
+        d.type("s")
+        assert markdown.value_in(d.s.today.page.page.text) is .None
+        let _ = told.try_send(.Sealed(Sealed { why: "File in use" }))
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 0) && l.jobs.len() == 0
+        d.s.give(Assignment { day: "2024-10-04", words: "db ||samplepending||s" })
+        assert !d.s.wants.any(|w| w is .Assign(_))
+        assert !may_go(mut d, mut l, told, 2_000_000_000) && l.jobs.len() == 1 && l.jobs[0] is .Seal { .. }
+        l.next(told)
+        while !may_go(mut d, mut l, told, 2_100_000_000) {
+            assert l.jobs.len() > 0
+            l.next(told)
+        }
+        while l.jobs.len() > 0 { l.next(told) }
+        let page = std.text.join([text.clone() for (path, text) in each_file("${folder}/Today")?], "\n")
+        assert page == "db ||•••• db||s" && !all_files(folder)?.contains("samplepending")
+    }
+}
+
+test "both passwords that the window recognised stay protected through a refusal and a later letter (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let l = Worker {}
+        let d = on_disk(folder, [])?
+        d.type("db ||sampleone|| or ||sampletwo||")
+        looked(mut d)
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 0) && l.jobs.len() == 1
+        l.jobs = []
+        let _ = told.try_send(.Sealed(Sealed { why: "File in use" }))
+        assert !may_go(mut d, mut l, told, 100)
+        click_on(mut d, "Keep editing")
+        d.type("s")
+        assert d.s.today.page.page.text.ends_with("||sampletwo||s")
+        d.s.leave(2_000_000_100)
+        let saved: Vec<str> = []
+        while !may_go(mut d, mut l, told, 2_000_000_100) {
+            assert l.jobs.len() > 0
+            if l.jobs[0] is .Seal { value, .. } { saved.push(value.clone()) }
+            l.next(told)
+        }
+        while l.jobs.len() > 0 { l.next(told) }
+        assert saved == ["sampleone", "sampletwo"]
+        let all = all_files(folder)?
+        assert !all.contains("sampleone") && !all.contains("sampletwo")
+        assert d.s.today.page.page.text.ends_with("||s")
+    }
+}
+
+test "a Map password keeps its two spaces and Keep editing returns to its field (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for refuse in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let told = std.sync.Channel.new<Msg>(0)
+            defer std.sync.Channel.release(move told)
+            let l = Worker {}
+            let d = on_disk(dir.path().clone(), [])?
+            d.send(.Go(.Map))
+            put_on_map(mut d, parcel_ground())
+            d.send(.Map(.Take(.Write { from: "shop", to: "", was: "", text: "", ai: false })))
+            d.wait(100)
+            d.send(.Map(.Writing))
+            d.type("db ||sample  two||")
+            looked(mut d)
+            let field = d.scene.focused()
+            assert d.s.map.tool is .Write { text, .. } && text == "db ||sample  two||"
+            d.s.leave(0)
+            assert !may_go(mut d, mut l, told, 0) && l.jobs.len() == 1
+            assert l.jobs[0] is .Seal { value, .. } && value == "sample  two"
+            if refuse {
+                l.jobs = []
+                let _ = told.try_send(.Sealed(Sealed { why: "File in use" }))
+            }
+            assert !may_go(mut d, mut l, told, 1_200_000_000)
+            click_on(mut d, "Keep editing")
+            looked(mut d)
+            assert d.s.leaving is .None && d.scene.focused() == field
+            d.type(" later")
+            assert d.s.map.tool is .Write { text, .. } && text == "db ||sample  two|| later"
+        }
+    }
+}
+
+/// A planned save comes with a tick, even while the panel of a slow vault is open.
+priv fn replace_title(part: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault, std.test.Asserts } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let told = std.sync.Channel.new<Msg>(0)
+    defer std.sync.Channel.release(move told)
+    let l = Worker {}
+    let file = "20241004-120201.md"
+    let head = "from: {\"id\":\"20241004-120201\",\"day\":\"2024-10-04\",\"words\":\"Check parcels\"}"
+    let d = on_disk(dir.path(), [("Tasks/${file}", "---\n${head}\n---\n# List parcels\n")])?
+    d.send(.Go(.Tasks))
+    done(mut d)
+    if part { d.send(.Tasks(.Parts { file, all: true })) } else { d.send(.Tasks(.Add { back: false })) }
+    assert d.s.tasks.selection.is_some() == part
+    d.type("Check ||sampletask||")
+    d.key(.Enter)
+    looked(mut d)
+    d.s.leave(0)
+    assert !may_go(mut d, mut l, told, 0) && l.jobs.len() == 1
+    assert l.jobs[0] is .Seal { value, .. } && value == "sampletask"
+    l.jobs = []
+    let _ = told.try_send(.Sealed(Sealed { why: "File in use" }))
+    assert !may_go(mut d, mut l, told, 1)
+    click_on(mut d, "Keep editing")
+    looked(mut d)
+    assert d.scene.focused() == d.s.tasks.line_id()
+    d.type(" later")
+    std.test.assert_eq_str("kept title", d.s.tasks.drafting(), "Check ||sampletask|| later")
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.type("Pack parcels")
+    d.key(.Enter)
+    assert !d.s.must_seal()
+    d.s.leave(2)
+    let closed = false
+    for n in 3u64..100 {
+        if may_go(mut d, mut l, told, n) { closed = true; break }
+        assert !l.jobs.any(|j| j is .Seal { .. })
+        l.next(told)
+    }
+    assert closed && d.s.tasks.tasks.len() == 2
+    let all = all_files(dir.path())?
+    assert all.contains("Pack parcels") && !all.contains("sampletask")
+    let .Some(ix) = d.s.tasks.tasks.find_index(|t| t.words() == "Pack parcels") else { assert false; return }
+    assert d.s.tasks.tasks[ix].rest.any(|row| row == head) == part
+}
+
+test "keep editing can replace a refused task title, even with the vault still busy (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } { replace_title(false)? }
+}
+
+test "keep editing can replace a refused part in its original request (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } { replace_title(true)? }
+}
+
+priv fn after_cancel(folder: str, chat: bool) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault, std.test.Asserts } fails { std.sys.IoError } {
+    let d = on_disk(folder, [])?
+    if chat {
+        d.s.chat.talk.chat = "ses_1"
+        d.send(.Chat(.Told(.Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "" }, said: [], mark: "" })))
+        d.give(.Focus { id: d.s.chat.field_id() })
+    }
+    d.type("db ||samplewait||")
+    if chat { assert d.s.chat.draft.page.text == "db ||samplewait||" }
+    looked(mut d)
+    d.s.leave(0)
+    let jobs: Vec<Job> = []
+    assert !(d.s.last_wishes(1_200_000_000) { move j => jobs.push(move j) })
+    assert jobs.len() == 1 && jobs[0] is .Seal { .. }
+    d.scene.invalidate()
+    d.wait(2_200)
+    assert !all_files(folder)?.contains("samplewait")
+    click_on(mut d, "Keep editing")
+    d.send(.Sealed(Sealed { name: "db" }))
+    done(mut d)
+    assert d.s.leaving is .None
+    if chat {
+        d.give(.Focus { id: d.s.chat.field_id() })
+        d.key(.End)
+    }
+    d
+}
+
+test "after Keep editing the next pause still saves the chat draft (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = after_cancel(dir.path(), true)?
+        d.type(" later")
+        assert d.s.chat.draft.page.text.ends_with(" later")
+        d.wait(350)
+        done(mut d)
+        assert all_files(dir.path())?.contains(" later")
+    }
+}
+
+test "after Keep editing two seconds still save a day while typing without a pause (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = after_cancel(dir.path(), false)?
+        for _ in 0..12 { d.type("x"); d.wait(170); done(mut d) }
+        assert d.s.today.page.page.text.ends_with("xxxxxxxxxxxx")
+        assert all_files(dir.path())?.contains("xxxxxxxxxx")
+    }
+}
+
+test "the keys reach Keep editing and return to the same place in a day (#1095)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for (key, tab) in [(ui.KeyIn.Enter, false), (.Enter, true), (.Escape, false), (.Escape, true)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let d = on_disk(dir.path(), [])?
+            d.type("db ||samplekeys|| right")
+            for _ in 0..5 { d.key(.Left) }
+            looked(mut d)
+            d.s.leave(0)
+            let jobs: Vec<Job> = []
+            assert !(d.s.last_wishes(1_200_000_000) { move j => jobs.push(move j) })
+            assert jobs.len() == 1 && jobs[0] is .Seal { .. }
+            d.scene.invalidate()
+            d.show()
+            looked(mut d)
+            assert d.words().contains("Keep editing")
+            assert d.scene.focused() == keep_editing_id()
+            if tab {
+                d.key(.Tab, ui.Mods { shift: key == .Escape })
+                looked(mut d)
+                assert d.scene.focused() == keep_editing_id()
+            }
+            d.key(key)
+            looked(mut d)
+            assert d.s.leaving is .None && d.scene.focused() == d.s.today.page_id()
+            d.type("left and ")
+            assert d.s.today.page.page.text == "db ||samplekeys|| left and right"
+        }
+    }
+}
+
+test "Keep editing during a slow or a refused vault save cancels only the close (#1095)" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
-        for anyway in [false, true] {
+        for refused in [false, true] {
             let dir = std.test.TempDir.new()?
             defer std.test.TempDir.close_quiet(move dir)
             let folder = dir.path().clone()
@@ -235,23 +539,34 @@ test "a password that was typed last goes into the vault before the words are gi
             defer std.sync.Channel.release(move told)
             let l = Worker {}
             let d = on_disk(folder, [])?
-            d.type("db ||hunter2|| or ||hunter3||")
+            d.type("db ||samplefirst||")
+            looked(mut d)
             d.s.leave(0)
-            assert !may_go(mut d, mut l, told, 1_000_000_000) && l.jobs.len() == 1 && l.jobs[0] is .Seal { .. }
-            assert !d.words().contains("Putting your password away")
-            assert !may_go(mut d, mut l, told, 1_200_000_000) && l.jobs.len() == 1 && d.words().contains("Putting your password away") && d.words().contains("Close anyway")
-            if anyway {
-                d.send(.LeaveNow)
-                assert may_go(mut d, mut l, told, 1_300_000_000)
-                assert l.jobs.any(|j| j is .Today(t) && t.is_owed())
+            assert !may_go(mut d, mut l, told, 0) && l.jobs.len() == 1 && l.jobs[0] is .Seal { .. }
+            if refused {
+                l.jobs = []
+                let _ = told.try_send(.Sealed(Sealed { why: "File in use" }))
             }
-            while !may_go(mut d, mut l, told, 1_300_000_000) {
-                assert !l.jobs.any(|j| j is .Today(_)) || d.s.sealing is .None
+            assert !may_go(mut d, mut l, told, 1_200_000_000)
+            assert d.words().contains("Keep editing") && !d.words().contains("Close anyway")
+            click_on(mut d, "Keep editing")
+            assert d.s.leaving is .None && d.scene.focused() == d.s.today.page_id()
+            d.type(" later")
+            assert d.s.today.page.page.text == "db ||samplefirst|| later"
+            if !refused {
+                l.next(told)
+                while told.try_recv() is .Ok(msg) { d.send(msg) }
+                assert d.s.leaving is .None && d.s.today.page.page.text == "db ||•••• db|| later"
+            }
+            d.type(" still")
+            d.s.leave(3_300_000_000)
+            while !may_go(mut d, mut l, told, 3_300_000_000) {
+                assert l.jobs.len() > 0
                 l.next(told)
             }
             while l.jobs.len() > 0 { l.next(told) }
             let page = std.text.join([text.clone() for (path, text) in each_file("${folder}/Today")?], "\n")
-            std.test.assert_eq_str("anyway: ${anyway}", page, if anyway { "db ||hunter2|| or ||hunter3||" } else { "db ||•••• db|| or ||•••• or||" })
+            assert page == "db ||•••• db|| later still" && !all_files(folder)?.contains("samplefirst")
         }
     }
 }
