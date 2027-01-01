@@ -53,7 +53,7 @@ The line below the map ([#1127](https://github.com/hmdfrds/workspace/issues/1127
 
 With the mouse on a box its own text takes the place of the line, so its number says itself how far it reaches: "3 changed so far", "at least 3 changed".
 
-**Two prices.** The line says "Reading what changed …" for a moment in each look, every 20 seconds, as before. And the numbers on the boxes grow while it reads and have no word of their own: the line speaks for them.
+**Two prices.** The line says "Reading what changed …" in each look, every 20 seconds, for as long as it takes. It stays so when that is at most 0.1 s longer than before while nothing moves; else the last answer stays for the first second of a look ([what was counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1127-the-map-says/README.md)). And the numbers on the boxes grow while it reads and have no word of their own: the line speaks for them.
 
 ## What nobody catches
 
