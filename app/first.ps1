@@ -61,8 +61,8 @@ try {
     $window = Wait-Window $process
     Wait-For 'no pages in Workspace 2' { Test-Path "$top/ana/Workspace 2/chat.json" }
     Wait-For 'the window does not say where the pages are' { (Get-Words $window).Contains($said) }
-    # A name for the small program that only reads, and another one in the folder of somebody else would show that it looks there.
-    [IO.File]::WriteAllText("$top/ana/Workspace 2/secrets.json", '{"secrets": [{"name": "shop-key", "value": ""}]}')
+    # A name for the small program that only reads (an entry without a value is damage to it, #1212), and another one in the folder of somebody else would show that it looks there.
+    [IO.File]::WriteAllText("$top/ana/Workspace 2/secrets.json", '{"secrets": [{"name": "shop-key", "value": "sealed elsewhere"}]}')
     $names = (& "$beside/secret.exe" names 2>&1 | Out-String).Trim()
     if ($names -ne 'shop-key') { throw "secret.exe looks somewhere else: $names" }
     $help = (& "$beside/ws.exe" help 2>&1 | Out-String).Trim()
