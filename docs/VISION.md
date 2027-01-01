@@ -77,7 +77,7 @@ That is the start, not a cage: "maybe like can make it visually like dynamically
 
 ## Not clear yet
 
-- Nothing at the moment. "May the screen move?" was answered by what was asked for since: the AI at work shows by movement (#505), and Lead floats over the window (#516). So the screen may move where it shows something. When "Animation effects" are off in Windows, everything stands still, and nothing is lost by that.
+- Nothing at the moment. "May the screen move?" was answered by what was asked for since: the AI at work shows by movement (#505), and Lead floats over the window (#516). So the screen may move where it shows something. When "Animation effects" are off in Windows, everything shall stand still, and nothing may be lost by that. The Map still glides then, which is open in #93.
 
 ## Where it runs
 
