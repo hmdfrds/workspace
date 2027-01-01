@@ -1,0 +1,171 @@
+/// The processes that answer for the custom pages (#1057, docs/design/pages.md): starts, feeds and ends them, and decides nothing. What is to be done says the book (`pages.Work`), and what
+/// happened is told to it (`pages.Heard`). One worker owns them and looks often (`turn`); nothing here waits for a process:
+///
+/// - **Reading** takes what is there. A process that never stops talking is ended at LINE_MOST.
+/// - **Writing** to a process that does not read would wait for ever once the pipe is full (64 KiB on Windows, `WINP_PIPE_BUF_BYTES`, std/sys/win_process.blood:59, 0.0.28), and Blood has no
+///   time limit for it. So a piece of PIECE bytes goes out, and the next one when the process says that it has the last.
+///
+/// **Nothing outlives its process**, as for the scripts of the wiki (run.blood): on Windows it lies in a job object with all that it starts.
+/// Tests: process_tests.blood, with node in the place of the engine; page_live_tests.blood with the engine itself.
+namespace script
+
+priv const PIECE: u64 = 16_384
+/// The longest line from a process: an answer, or the code of a page with everything that it brings along [choice].
+priv const LINE_MOST: u64 = 16_777_216
+/// So much of what a page prints is kept until its next answer.
+priv const PRINTED: u64 = 4_096
+
+/// `folder`: that of the workspace. `from`: the engine, its environment and a folder for what runs (run.blood).
+pub struct Ground { from: From, folder: str }
+
+/// `word`: new for each process, and every line that is meant for us begins with it. `out`: what it has still to get. `away`: bytes that it has not read yet.
+struct Process { child: std.sys.IoChild, id: u64, word: str, file: str, got: std.bytes.Bytes, seen: u64 = 0, printed: std.bytes.Bytes, out: std.bytes.Bytes, away: u64 = 0, dead: str = "" }
+
+/// `seed`: nobody outside knows it, so no page can know the word of another process.
+pub struct Processes { seed: str, live: Vec<Process> = [] }
+
+pub fn Processes.none(ps: Processes) -> bool { ps.live.len() == 0 }
+
+pub fn Processes.take(mut ps: Processes, work: pages.Work, on: Ground, tell: |move pages.Heard| -> ()) needs { std.sys.Fs, std.sys.Process } {
+    match work {
+        .Seal { id, page } => ps.start(id, page, .None, on, tell)
+        .Begin { id, page, script } => ps.start(id, page, .Some(script.clone()), on, tell)
+        .Give { id, line } => {
+            let ix = ps.live.find_index(|p| p.id == id) ?? return
+            ps.live[ix].out.push_str(line)
+            ps.live[ix].out.push_str("\n")
+            ps.live[ix].feed()
+        }
+        .End { id } => {
+            let ix = ps.live.find_index(|p| p.id == id) ?? return
+            let p = try { ps.live.remove(ix)? } catch { std.NotFound { .. } => return }
+            (move p).end()
+        }
+    }
+}
+
+/// Hears what they say. True when there was something.
+pub fn Processes.turn(mut ps: Processes, tell: |move pages.Heard| -> ()) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let some = false
+    let stay: Vec<Process> = []
+    for one in move std.mem.replace(mut ps.live, []) {
+        let p = move one
+        // First whether it is over, and then what it said: the other way round its last words could come in between.
+        let end: Option<str> = try { match p.child.try_wait()? { .Some(exit) => .Some(if exit is .Code(0) { "Its process ended before it answered." } else { "${end_of(exit)}." }), .None => .None } } catch { std.sys.IoError { .. } => .Some("Nobody knows how its process ended.") }
+        if p.read(tell) { some = true }
+        if end is .None && p.dead != "" { end = .Some(p.dead.clone()) }
+        p.feed()
+        let .Some(why) = end else { stay.push(move p); continue }
+        some = true
+        tell(.Gone { id: p.id, why: why.clone(), printed: p.take_printed() })
+        // Also when it has ended: what it has left behind goes too.
+        (move p).end()
+    }
+    for p in move stay { ps.live.push(move p) }
+    some
+}
+
+/// The program ends.
+pub fn Processes.end(move ps: Processes) needs { std.sys.Fs, std.sys.Process } { for p in move ps.live { (move p).end() } }
+
+/// `script`: what it answers with. None: it seals the page.
+priv fn Processes.start(mut ps: Processes, id: u64, page: str, code: Option<str>, on: Ground, tell: |move pages.Heard| -> ()) needs { std.sys.Fs, std.sys.Process } {
+    let why = if on.from.program == "" { "opencode is not on this computer, and it brings the engine for pages." } else if on.from.room == "" { "This computer has no folder for what runs." } else { "" }
+    if why != "" { tell(.Gone { id, why, printed: "" }); return }
+    let word = "${sum_of("${ps.seed} ${id}")[0..16]}:"
+    let file = "${on.from.room}/${word[0..16]}.mjs"
+    try {
+        // Nothing ever lies in it, or a `bunfig.toml` would run something before the page.
+        std.sys.Fs.make_dir_all("${on.from.room}/empty")?
+        std.sys.Fs.write("${on.from.room}/hand.mjs", std.bytes.of_str(HAND_JS))?
+        if code is .Some(text) { std.sys.Fs.write(file, std.bytes.of_str(text))? }
+        let child = std.sys.spawn_io(hand_command(on, page, word, file, code is .None), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })?
+        ps.live.push(Process { child: move child, id, word, file, got: std.bytes.Bytes.new(), printed: std.bytes.Bytes.new(), out: std.bytes.Bytes.new() })
+    } catch { std.sys.IoError { .. } => tell(.Gone { id, why: "Its process could not be started.", printed: "" }) }
+}
+
+/// What a page must not get from whoever started the program: another repository than the one it names.
+priv const NOT_OURS: [str; 5] = ["GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_COMMON_DIR=", "GIT_OBJECT_DIRECTORY="]
+/// Git takes no lock only to look (git(1), GIT_OPTIONAL_LOCKS), so a commit of the person never meets one. It asks for no password, in no terminal and in no window of its helper: nobody would
+/// know where the window comes from, and the page would hang.
+priv const OURS: [str; 4] = ["GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "BUN_BE_BUN=1"]
+
+fn hand_command(on: Ground, page: str, word: str, file: str, seals: bool) -> std.sys.Command {
+    let cmd = std.sys.command(on.from.program)
+    for a in on.from.flags { std.sys.arg(mut cmd, a) }
+    for a in ["${on.from.room}/hand.mjs", word.clone(), if seals { "seal" } else { "serve" }, file.clone(), pages.place_of(on.folder, page)] { std.sys.arg(mut cmd, a) }
+    cmd.cwd = "${on.from.room}/empty"
+    let env = [e.clone() for e in on.from.env if !NOT_OURS.any(|k| std.text.ascii_upper_str(e).starts_with(k)) && !OURS.any(|o| std.text.ascii_upper_str(e).starts_with(o[0..o.find("=") ?? 0]))]
+    for o in OURS { env.push(o.clone()) }
+    cmd.env = .Some(env)
+    // It stays for the next question. The book ends it, and has a time limit for each thing that it does (pkg/pages/turns.blood).
+    cmd.timeout_ns = 0
+    cmd
+}
+
+priv fn Process.end(move p: Process) needs { std.sys.Fs, std.sys.Process } {
+    let file = p.file.clone()
+    (move p).child.abort()
+    // The whole folder goes when the program ends, so one that is still held is no loss.
+    try { std.sys.Fs.remove(file)? } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn Process.feed(mut p: Process) {
+    if p.away > 0 || p.out.len() == 0 { return }
+    let n = std.num.min(p.out.len(), PIECE)
+    // A process that is no more: `try_wait` tells it.
+    try { p.child.write_all(p.out.view_range(0, n))? } catch { std.sys.IoError { .. } => { p.out.clear(); return } }
+    p.out.consume(n)
+    p.away = n
+}
+
+/// Everything that is there by now.
+priv fn Process.read(mut p: Process, tell: |move pages.Heard| -> ()) -> bool {
+    let some = false
+    for _ in 0..256 {
+        let got = try { p.child.read_stdout_within(mut p.got, 0)? } catch { std.sys.IoError { .. } => 0 }
+        if got == 0 { break }
+        some = true
+    }
+    for _ in 0..64 {
+        let got = try { p.child.read_stderr_within(mut p.printed, 0)? } catch { std.sys.IoError { .. } => 0 }
+        if got == 0 { break }
+        if p.printed.len() > 2 * PRINTED { p.printed.consume(p.printed.len() - PRINTED) }
+    }
+    let from = 0u64
+    let at = p.seen
+    while at < p.got.len() {
+        if p.got.view_of()[at] == '\n' {
+            let line = std.text.from_utf8_lossy(p.got.view_range(from, at))
+            from = at + 1
+            p.hear(line, tell)
+        }
+        at += 1
+    }
+    p.got.consume(from)
+    p.seen = p.got.len()
+    if p.got.len() > LINE_MOST { p.dead = "It said more than ${LINE_MOST / 1_048_576} MB at once." }
+    some
+}
+
+/// A program that the page has started may write between our lines, also without an end of its own line.
+priv fn Process.hear(mut p: Process, line: str, tell: |move pages.Heard| -> ()) {
+    let at = line.find(p.word) ?? { p.printed.push_str("${line}\n"); return }
+    if at > 0 { p.printed.push_str("${line[0..at]}\n") }
+    let said = line[at + p.word.len..line.len]
+    if got_in(said) is .Some(n) { p.away = if n > p.away { 0 } else { p.away - n }; return }
+    tell(.Said { id: p.id, line: said.clone(), printed: p.take_printed() })
+}
+
+/// {"got":16384}
+fn got_in(said: str) -> Option<u64> {
+    let begin = "{\"got\":"
+    if !said.starts_with(begin) || !said.ends_with("}") { return .None }
+    try { .Some(std.num.parse_u64(said[begin.len..said.len - 1])?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+priv fn Process.take_printed(mut p: Process) -> str {
+    let all = std.text.join(last_lines(p.printed), "\n")
+    p.printed.clear()
+    all
+}

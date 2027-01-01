@@ -1,0 +1,119 @@
+# Custom pages
+
+An agent writes a small tool, and whoever works here uses it: you, Lead, another agent. Agreed on 1 January 2027 (#970), built step by step. How it was found, with everything that was tried and left out:
+[the rounds](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/design.md). This page says what is built, and changes with the code.
+
+**In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
+
+**Built so far: questions** (#1057). A page is code without a face, and everybody asks it through `ws pages`. Acts that change something, data that stays, the face in a window and the trial of each button come next, in this order (#970).
+
+## A page
+
+```ts
+// Pages/branches/actions.ts
+import { rows } from './rows'
+export default {
+  about: 'Which branches can go',
+  asks: {
+    merged: {
+      about: 'Branches that are in the main line already',
+      takes: { project: 'text', most: 'number?' },
+      async run({ project, most }, ws) {
+        const r = await ws.run(['git', 'branch', '--merged', 'main'], { in: project })
+        if (r.code !== 0) throw new Error(r.errors)
+        return rows(r.text).slice(0, most ?? 20).join('\n')
+      },
+    },
+  },
+}
+```
+
+- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page.
+- **Nobody is asked for permission** (Firda, 31 December 2026). A page may do whatever you may do. Whoever wrote it tries it and answers for it.
+- **How one is written stands in the answer to `ws pages`**, where somebody looks who wants one. So no AI reads it in every conversation.
+
+| You say | It does |
+|---|---|
+| `ws pages` | every page, how to ask it, and how to write one |
+| `ws pages about branches` | the same for one |
+| `ws pages ask branches merged project=shop` | the answer |
+| `ws pages use branches "list what can go"` | puts it to use as its files are now |
+| `ws pages run 482113` | the answer of a run that took longer |
+| `ws pages stop 482113` | ends it |
+
+Lead has the same six in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
+
+## What runs is what was put to use
+
+```mermaid
+stateDiagram-v2
+    [*] --> Written: an agent writes the files
+    Written --> Sealed: ws pages use
+    Sealed --> InUse: the disk has it
+    Sealed --> Written: it does not load, or offers nothing, and it says why with the line
+    InUse --> Sealed: ws pages use, again
+```
+
+`use` puts `actions.ts` and everything that it imports into one piece, loads it once and asks what it offers. All of that is **one file**, `used.json`, which is there whole or not at all. So a file that is half
+written changes nothing, a version never has the code of one and the questions of another, and the version before stays in use when something is wrong.
+
+What a page imports from the internet is refused: it would be another thing tomorrow.
+
+## The way of a question
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant W as Window
+    participant B as Book (pkg/pages)
+    participant P as Process (pkg/script)
+    A->>W: ws pages ask branches merged
+    W->>B: Asked
+    B->>P: Begin, unless one is free
+    P->>B: ready
+    B->>P: the question
+    alt within 20 seconds
+        P->>B: the answer
+        B->>A: Read
+    else it takes longer
+        B->>A: Running, with its number
+        A->>B: ws pages run NUMBER
+        B->>A: Read
+    end
+```
+
+**The book decides and touches nothing.** It hears what happened and says what is to be done; it has no right to the disk, the clock or a process. So a test goes through 3,000 small worlds in which processes hang, die and talk nonsense and the
+disk refuses, and holds after each step that every caller hears one answer, no limit is passed and everything ends ([orders_tests.blood](../../pkg/pages/orders_tests.blood)).
+
+| Rule | Why |
+|---|---|
+| Each question has a process for itself while it is answered | A script that hangs holds up nobody else, and `stop` ends just that one with all that it has started |
+| Four at once for a page, twelve for all | One process takes about 60 MB |
+| A further process starts only after 60 ms | Most answers are there by then, and the next question takes the free process |
+| A free process stays for 30 seconds | The next question needs no start |
+| Two at most wait at the door for pages | The door has four places. With all of them taken nobody could say `stop`: [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/full-door/README.md). With a third one the oldest hears its number at once |
+| After 20 seconds a caller hears the number | Whoever asks through the door gives up after 30 |
+| What nobody waited for in 5 minutes is ended | An AI that went on does not come back |
+| An answer is kept for 10 minutes | It can be fetched again, and more than once |
+| Nothing is written in the loop that runs the calls | A flush can take four seconds ([saving.md](saving.md)), and every other question would wait for it |
+| A long question goes in pieces of 16 KB, the next one when the last was read | Blood has no time limit for writing to a process, and a full pipe would hold up everybody |
+
+What a page prints with `console.log` is no answer. It is told beside the fault when a question fails, for whoever looks for the mistake. A fault names the line of the agent's own file: `no luck (actions.ts:6)`.
+
+Git is started so that it takes no lock only to look, and asks for no password in a window that nobody expects.
+
+## Where it is in the code
+
+| | |
+|---|---|
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about the questions. Only `keeper.blood` has a right to the disk |
+| [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `hand.blood` is the script's side |
+| [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back |
+
+Like the chat: `talk` is the thing itself as data, `opencode` does the work outside, and the program wires them.
+
+## Not yet
+
+- Pages run with the opencode of Windows. In a Linux they need a line of their own into it (#970, #1044).
+- The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
+- The history of the workspace does not show the versions yet. That comes with the acts, for then it also says who did what.

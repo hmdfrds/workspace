@@ -1,0 +1,157 @@
+/// One question to a page, from the first word to its end. To put a page to use is one too: so it has a number, somebody can wait for it again, and stop it.
+///
+///     Waits ──a process is free──▶ Works ──it answers, fails, dies, is stopped──────────────▶ Over ──KEPT_MS──▶ forgotten
+///       │                            └──use: it is sealed──▶ Saves ──the disk says yes or no──▶ Over
+///       └──stopped, or its page cannot be started─────────────────────────────────────────────▶ Over
+///
+/// **Every run ends, whatever happens** (orders_tests.blood): a process that dies is told, one that hangs goes when nobody waited for it for LEFT_MS, and to seal has SEAL_MS.
+/// **Nobody at the door waits for long**: after WAIT_MS they hear the number and can ask again.
+/// Tests: run_tests.blood.
+namespace pages
+
+/// `before`: the version in use when it began. `values` and `folders`: JSON. `used`: the version that answers, also when another one is put to use meanwhile.
+pub enum What { Use { why: str, at: i64, before: Option<Used> }, Ask { ask: str, values: str, folders: str, used: Used }, Told }
+
+pub enum Stage { Waits, Works { id: u64, since: i64 }, Saves { used: Used }, Over { reply: Reply, at: i64 } }
+
+/// Somebody at the door.
+pub struct Wait { from: u64, since: i64 }
+
+/// `left`: when somebody waited for it last.
+pub struct Run { n: u64, page: str, what: What, stage: Stage = .Waits, asked: i64, left: i64, waits: Vec<Wait> = [] }
+
+/// A caller gives up after 30 s (pkg/door/ask.blood). The rest is for the way back [choice].
+const WAIT_MS: i64 = 20_000
+/// So many at the door wait for pages at once. The door has four places, and with all of them taken the next caller is turned away, also the one who wants to stop a run: measured,
+/// workspace-evidence, docs/design/trials/970-custom-pages/full-door.
+const PLACES: u64 = 2
+/// To seal took 0.11 s and 0.43 s (opencode 2.6.4, Windows 11, 2027-01-01). Whatever takes this long hangs [choice].
+const SEAL_MS: i64 = 20_000
+/// An AI thinks between two questions, and a small model on this computer needs a minute for it. After this nobody is coming back [choice].
+const LEFT_MS: i64 = 300_000
+/// So long an answer can be fetched [choice].
+pub const KEPT_MS: i64 = 600_000
+/// And so many of them. Whoever asks in a loop does not fill the memory [choice].
+const KEPT_RUNS: u64 = 200
+/// Of each of them so much. The door takes 64 KiB and says by itself when something did not fit (pkg/door/message.blood), so a little more than that is enough to be cut there.
+const KEPT_TEXT: u64 = 70_000
+
+fn Book.find(b: Book, n: u64) -> Option<u64> { b.runs.find_index(|r| r.n == n) }
+
+fn Book.begin(mut b: Book, from: u64, page: str, move what: What, now: i64) {
+    b.runs.push(Run { n: b.next, page: page.clone(), what: move what, asked: now, left: now, waits: [Wait { from, since: now }] })
+    b.next += 1
+}
+
+/// It is over, and everybody who waits hears it.
+fn Book.finish(mut b: Book, ix: u64, status: Status, text: str, now: i64) {
+    let reply = Reply { status, text: text[0..text.floor_char_boundary(KEPT_TEXT)].clone() }
+    for w in b.runs[ix].waits { b.orders.push(.Tell { from: w.from, reply: reply.clone() }) }
+    b.runs[ix].waits = []
+    b.runs[ix].stage = .Over { reply, at: now }
+    // The script and the values can be long, and nobody needs them any more.
+    b.runs[ix].what = .Told
+}
+
+/// Its process goes with it: nobody else can say what a script that hangs is in the middle of.
+fn Book.stop(mut b: Book, ix: u64, why: str, now: i64) {
+    if b.runs[ix].stage is .Works { id, .. } { b.end(id) }
+    b.finish(ix, .Refused, why, now)
+}
+
+/// A process said a line.
+@derive(std.Json)
+priv struct Line { ready: bool = false, sealed: Option<Offer> = .None, broken: Option<str> = .None, run: u64 = 0, well: Option<str> = .None, failed: Option<str> = .None }
+
+fn Book.said(mut b: Book, id: u64, line: str, printed: str, now: i64) {
+    let at = b.hands.find_index(|h| h.id == id) ?? return
+    let l = try { std.json.decode<Line>(line)? } catch { std.json.Bad { .. } => { b.end_gone(id, "Its process said something that nobody understands.", now); return } }
+    if l.broken is .Some(why) { b.end_gone(id, "${why}${beside(printed)}", now); return }
+    if l.ready { if b.hands[at].does is .Starts { .. } { b.hands[at].does = .Rests { since: now } }; return }
+    let .Has { run } = b.hands[at].does else { return }
+    let ix = b.find(run) ?? return
+    if l.sealed is .Some(offer) { if b.runs[ix].what is .Use { .. } { b.end(id); b.sealed(ix, offer, now) }; return }
+    if l.run != run { return }
+    b.hands[at].does = .Rests { since: now }
+    if l.well is .Some(text) { b.finish(ix, .Read, if text == "" { "The answer is empty." } else { text }, now) }
+    else { b.finish(ix, .Unavailable, "${b.runs[ix].page} could not answer: ${l.failed ?? "it did not say why."}${beside(printed)}", now) }
+}
+
+priv fn Book.end_gone(mut b: Book, id: u64, why: str, now: i64) { b.orders.push(.Work(.End { id })); b.gone(id, why, now) }
+
+/// A process is no more. One that had not begun to work takes the first question that waits for it along: it would fail the next time too, and nobody starts it for ever.
+fn Book.gone(mut b: Book, id: u64, why: str, now: i64) {
+    let at = b.hands.find_index(|h| h.id == id) ?? return
+    let hand = b.hands[at].clone()
+    b.hands.retain(|h| h.id != id)
+    let run = match hand.does {
+        .Rests { .. } => return
+        .Has { run } => b.find(run)
+        .Starts { .. } => b.runs.find_index(|r| r.stage is .Waits && r.needs(hand))
+    }
+    let ix = run ?? return
+    if b.runs[ix].what is .Use { .. } { b.finish(ix, .Refused, "${b.runs[ix].page} is not in use: ${why}", now) }
+    else { b.finish(ix, .Unavailable, "${b.runs[ix].page} did not answer: ${why}", now) }
+}
+
+/// The page says what it offers. Nothing is in use before the disk has it.
+priv fn Book.sealed(mut b: Book, ix: u64, move offer: Offer, now: i64) {
+    let .Use { why, at, before } = b.runs[ix].what else { return }
+    let page = b.runs[ix].page.clone()
+    let wrong = offer.wrong()
+    if wrong != "" { b.finish(ix, .Refused, "${page} is not in use: ${wrong}", now); return }
+    if before is .Some(old) && old.same(offer) { b.finish(ix, .Already, "${page} is in use like this already, as version ${old.number}.\n${lines_of(page, old.asks)}", now); return }
+    let .Some(used) = offer.used(match before { .Some(old) => old.number, .None => 0 }, why, at) else { b.finish(ix, .Refused, "Its used.json is damaged. Remove that file and try again.", now); return }
+    b.orders.push(.Keep { page, used: used.clone() })
+    b.runs[ix].stage = .Saves { used }
+}
+
+fn Book.kept(mut b: Book, k: Kept, now: i64) {
+    let ix = b.runs.find_index(|r| r.page == k.page && r.stage is .Saves { used } && used.number == k.number) ?? return
+    let .Saves { used } = b.runs[ix].stage else { return }
+    let asks = lines_of(k.page, used.asks)
+    if k.why != "" { b.finish(ix, .Unavailable, "${k.page} is not in use: ${k.why} Try again.", now) }
+    else { b.finish(ix, .Done, "${k.page} is in use as version ${k.number}. Try each of these now, for nobody else has:\n${asks}", now) }
+}
+
+/// Whoever has waited long enough hears where it stands, and what hangs is ended.
+fn Book.hurry(mut b: Book, now: i64) {
+    for ix in 0..b.runs.len() {
+        if b.runs[ix].stage is .Over { .. } { continue }
+        if b.runs[ix].waits.len() > 0 { b.runs[ix].left = now }
+        if b.runs[ix].what is .Use { .. } && b.runs[ix].stage is .Works { since, .. } && now - since >= SEAL_MS { b.stop(ix, "${b.runs[ix].page} is not in use: it did not load within ${SEAL_MS / 1000} seconds.", now); continue }
+        if !(b.runs[ix].stage is .Saves { .. }) && now - b.runs[ix].left >= LEFT_MS { b.stop(ix, "It was stopped, because nobody waited for it any more.", now); continue }
+        while b.runs[ix].waits.len() > 0 && now - b.runs[ix].waits[0].since >= WAIT_MS { b.put_off(ix) }
+    }
+    loop {
+        let (many, first) = (0u64, 0u64)
+        for ix in 0..b.runs.len() { for w in b.runs[ix].waits { many += 1; if many == 1 || w.since < b.runs[first].waits[0].since { first = ix } } }
+        if many <= PLACES { break }
+        b.put_off(first)
+    }
+}
+
+/// The one who waits longest for this run goes away with its number. In `waits` they stand as they came.
+priv fn Book.put_off(mut b: Book, ix: u64) {
+    let w = b.runs[ix].waits.remove(0) ?? return
+    b.tell(w.from, .Running, b.where_it_stands(ix))
+}
+
+fn Book.where_it_stands(b: Book, ix: u64) -> str {
+    let r = b.runs[ix]
+    let what = match r.what { .Use { .. } => "putting ${r.page} to use", .Ask { ask, .. } => "${r.page} ${ask}", .Told => r.page.clone() }
+    let works = std.text.join(["${x.n}" for x in b.runs if x.page == r.page && x.stage is .Works { .. }], ", ")
+    let state = if r.stage is .Waits && works != "" { "waits for its turn behind run ${works}" } else { "still runs" }
+    "Run ${r.n} (${what}) ${state}. Get its answer with ws pages run ${r.n}, or end it with ws pages stop ${r.n}."
+}
+
+/// The oldest answers go first.
+fn Book.forget(mut b: Book, now: i64) {
+    let over = b.runs.count(|r| r.stage is .Over { .. })
+    let more = if over > KEPT_RUNS { over - KEPT_RUNS } else { 0 }
+    b.runs.retain(|r| {
+        let .Over { at, .. } = r.stage else { return true }
+        if more > 0 { more -= 1; return false }
+        now - at < KEPT_MS
+    })
+}
