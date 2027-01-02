@@ -15,7 +15,7 @@
 
 
 // What came, as browser.blood reads it.
-enum { SAID = 1, READY, FAILED, TOOK, LEFT, KEY, ASKED, GOES };
+enum { SAID = 1, READY, FAILED, TOOK, LEFT, KEY, ASKED, GOES, RUNS };
 
 // Messages to our own window, far above those of Blood (WM_APP + 1, shell_win.c:10 of v0.0.28).
 enum { KEYS_TO_PAGE = WM_APP + 201, WARMED = WM_APP + 202, FAILS = WM_APP + 203 };
@@ -24,7 +24,7 @@ typedef struct View View;
 // One handler of COM. All handlers of a view are counted together with it, so it stays in memory until the browser has let go of the last one: an answer may come after the view was closed.
 typedef struct { const void *table; View *view; } Ear;
 typedef struct { void *ask, *add, *let, *call; const IID *is; } Table;
-enum { TOLD, PRESSED, GOT, TABBED, BROKE, WANTS, STARTS, WINDOW, MAY, MADE, EARS };
+enum { TOLD, PRESSED, GOT, TABBED, BROKE, WANTS, STARTS, WINDOW, MAY, LOADS, LISTED, MADE, EARS };
 
 // A file that the page waits for.
 typedef struct Wait { struct Wait *next; uint32_t n; ICoreWebView2WebResourceRequestedEventArgs *args; ICoreWebView2Deferral *until; } Wait;

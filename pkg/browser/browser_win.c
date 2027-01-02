@@ -65,6 +65,7 @@ static HRESULT equip(View *v) {
     TRY(ICoreWebView2_add_WebMessageReceived(v->page, (void *)&v->ears[TOLD], &unused));
     TRY(ICoreWebView2_add_ProcessFailed(v->page, (void *)&v->ears[BROKE], &unused));
     TRY(ICoreWebView2_add_NavigationStarting(v->page, (void *)&v->ears[STARTS], &unused));
+    TRY(ICoreWebView2_add_ContentLoading(v->page, (void *)&v->ears[LOADS], &unused));
     TRY(ICoreWebView2_add_NewWindowRequested(v->page, (void *)&v->ears[WINDOW], &unused));
     TRY(ICoreWebView2_add_PermissionRequested(v->page, (void *)&v->ears[MAY], &unused));
     TRY(ICoreWebView2_add_WebResourceRequested(v->page, (void *)&v->ears[WANTS], &unused));

@@ -283,5 +283,57 @@ static HRESULT STDMETHODCALLTYPE may(Ear *me, ICoreWebView2 *from, ICoreWebView2
 }
 TABLE(may, PermissionRequestedEvent);
 
+// The process of the page is told, so that the window can hold it to a limit. It is asked for when a document begins, before any script of that runs ("ContentLoading ... fires before any content is loaded, including
+// scripts"), for a page that loads itself anew can get another one. What a strange frame inside of the page takes is not in it: that has a process of its own.
+static UINT32 main_frame(const View *v) {
+    ICoreWebView2_20 *page = NULL; UINT32 id = 0;
+    if (v->page && SUCCEEDED(ICoreWebView2_QueryInterface(v->page, &IID_ICoreWebView2_20, (void **)&page))) { ICoreWebView2_20_get_FrameId(page, &id); ICoreWebView2_20_Release(page); }
+    return id;
+}
+static BOOL has_frame(ICoreWebView2ProcessExtendedInfo *one, UINT32 id) {
+    ICoreWebView2FrameInfoCollection *all = NULL; ICoreWebView2FrameInfoCollectionIterator *at = NULL;
+    BOOL found = FALSE, more = FALSE;
+    if (FAILED(ICoreWebView2ProcessExtendedInfo_get_AssociatedFrameInfos(one, &all)) || !all) return FALSE;
+    if (SUCCEEDED(ICoreWebView2FrameInfoCollection_GetIterator(all, &at)) && at) {
+        ICoreWebView2FrameInfoCollectionIterator_get_HasCurrent(at, &more);
+        while (more && !found) {
+            ICoreWebView2FrameInfo *any = NULL; ICoreWebView2FrameInfo2 *frame = NULL; UINT32 its = 0;
+            if (SUCCEEDED(ICoreWebView2FrameInfoCollectionIterator_GetCurrent(at, &any)) && any) {
+                if (SUCCEEDED(ICoreWebView2FrameInfo_QueryInterface(any, &IID_ICoreWebView2FrameInfo2, (void **)&frame))) { ICoreWebView2FrameInfo2_get_FrameId(frame, &its); ICoreWebView2FrameInfo2_Release(frame); }
+                ICoreWebView2FrameInfo_Release(any);
+            }
+            found = its == id;
+            if (FAILED(ICoreWebView2FrameInfoCollectionIterator_MoveNext(at, &more))) more = FALSE;
+        }
+        ICoreWebView2FrameInfoCollectionIterator_Release(at);
+    }
+    ICoreWebView2FrameInfoCollection_Release(all);
+    return found;
+}
+static HRESULT STDMETHODCALLTYPE listed(Ear *me, HRESULT how, ICoreWebView2ProcessExtendedInfoCollection *all) {
+    UINT count = 0, id = speaks(me->view) ? main_frame(me->view) : 0;
+    if (FAILED(how) || !all || !id) return S_OK;
+    ICoreWebView2ProcessExtendedInfoCollection_get_Count(all, &count);
+    for (UINT ix = 0; ix < count; ix++) {
+        ICoreWebView2ProcessExtendedInfo *one = NULL; ICoreWebView2ProcessInfo *process = NULL; INT32 pid = 0;
+        if (FAILED(ICoreWebView2ProcessExtendedInfoCollection_GetValueAtIndex(all, ix, &one)) || !one) continue;
+        if (has_frame(one, id) && SUCCEEDED(ICoreWebView2ProcessExtendedInfo_get_ProcessInfo(one, &process)) && process) { ICoreWebView2ProcessInfo_get_ProcessId(process, &pid); ICoreWebView2ProcessInfo_Release(process); }
+        ICoreWebView2ProcessExtendedInfo_Release(one);
+        if (pid) { workspace_view_put(RUNS, me->view, pid); break; }
+    }
+    return S_OK;
+}
+TABLE(listed, GetProcessExtendedInfosCompleted);
+static HRESULT STDMETHODCALLTYPE loads(Ear *me, ICoreWebView2 *from, ICoreWebView2ContentLoadingEventArgs *args) {
+    (void)from; (void)args;
+    ICoreWebView2Environment13 *env = NULL;
+    if (SUCCEEDED(ICoreWebView2Environment_QueryInterface(me->view->env, &IID_ICoreWebView2Environment13, (void **)&env))) {
+        ICoreWebView2Environment13_GetProcessExtendedInfos(env, (void *)&me->view->ears[LISTED]);
+        ICoreWebView2Environment13_Release(env);
+    }
+    return S_OK;
+}
+TABLE(loads, ContentLoadingEvent);
+
 // The order of the numbers TOLD and on.
-const Table *const workspace_view_ears[MADE] = { &told_table, &pressed_table, &got_table, &tabbed_table, &broke_table, &wants_table, &starts_table, &window_table, &may_table };
+const Table *const workspace_view_ears[MADE] = { &told_table, &pressed_table, &got_table, &tabbed_table, &broke_table, &wants_table, &starts_table, &window_table, &may_table, &loads_table, &listed_table };
