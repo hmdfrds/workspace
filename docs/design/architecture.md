@@ -650,12 +650,12 @@ flowchart LR
 Whoever needs larger letters has told Windows so: Settings, Accessibility, Text size. The window follows it, at the start and while it is open (#1160, `State.follow_letters` in `app/main.blood`).
 
 - **The whole window grows, not only its letters.** Every row is as high as its letters and every column as wide as its words, so letters alone would be cut off. It is the same as a larger display scale, for this one window. What fits into it gets less.
-- **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now.
+- **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now. Windows tells a window its size only when it becomes another one, so a maximised one is told by the program itself (`desktop.put_back`).
 - **Up to 160 percent.** Blood allows no more, and Windows goes up to 225.
 - **The number is read from the registry** (`pkg/desktop/letters.blood`) at each look, as for "Animation effects". Windows gives it to other programs by WinRT, which reads the same one.
 - Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer.
 
-**On every pull request**, `app/text-size.ps1` sets Windows to 150, 200 and 100 percent while the built program is open: the window stands where it stood, a click lands on the same letter, and the line at the top is still there.
+**On every pull request**, `app/text-size.ps1` sets Windows to 150, 200 and 100 percent while the built program is open: the window stands where it stood, a click lands on the same letter, and the line at the top is still there. It does so maximised, snapped and behind another window too. At 150 percent a window 800 pixels wide has room for the menu and the chat and none for the page, for the chat does not give way ([#502](https://github.com/hmdfrds/workspace/issues/502)).
 
 ## What a new page costs
 
