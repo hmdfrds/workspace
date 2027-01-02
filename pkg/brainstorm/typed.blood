@@ -28,10 +28,26 @@ pub enum Field {
 
 /// `of`: the name of its brainstorm, "" for a new one. `to`: the words of the question over which it was typed, for `Deed.Answer`, or the shown piece that it is about.
 /// `pressed`: it was given and waits for its turn, behind this ready answer or "". `safe`: the last words without a password, for the disk.
-pub struct Typed { of: str, field: Field, to: str = "", text: editor.State = editor.State { field: true }, pressed: Option<str> = Option<str>.None, safe: str = "" }
+/// `was`: what stood there when the problem or an answer got its field. Such a field is open for as long as its text is here. `tried`: as in `Tried`.
+pub struct Typed { of: str, field: Field, to: str = "", text: editor.State = editor.State { field: true }, pressed: Option<str> = Option<str>.None, safe: str = "", was: Option<str> = Option<str>.None, tried: Option<Tried> = Option<Tried>.None }
+
+/// The disk did not say whether it has this press. The same words pressed once more are the same press only with its two marks: the page that the person saw, and the moment in which a new
+/// brainstorm began. With a newer page a decision would stand there twice, and with another moment there would be two brainstorms. Other words are another press.
+@derive(Copy)
+pub struct Tried { seen: u32, at: i64 }
 
 fn Typed.words(t: Typed) -> str { t.text.page.text.trim().clone() }
-fn Typed.is_empty(t: Typed) -> bool { t.text.is_empty() && t.pressed is .None }
+fn Typed.is_change(t: Typed) -> bool { t.field is .Problem | .Change { .. } }
+/// Nobody has typed in this change, so nothing is lost when it closes.
+fn Typed.is_same(t: Typed) -> bool { t.was == .Some(t.text.page.text.clone()) }
+/// A password stands in it that has no name yet, or somebody is still typing one. Only the field knows of each: `pw || x1||`, with the space just typed, is none by its words alone (#1201).
+fn Typed.has_password(mut t: Typed) -> bool {
+    let (found, owner) = (markdown.Values {}, t.owner())
+    t.text.watch(owner, mut found)
+    found.all.len() > 0 || found.unfinished is .Some(_) || t.text.halfway() || markdown.needs_name(t.text.page.text)
+}
+/// What may go to the disk. With a password in it the words from before it stay there.
+fn Typed.keep_safe(mut t: Typed) { if !t.has_password() { t.safe = t.text.page.text.clone() } }
 /// Whose text it is, for the passwords in it.
 fn Typed.owner(t: Typed) -> str { "${t.of}/${std.json.encode(t.field)}" }
 
@@ -51,22 +67,43 @@ fn State.field(mut s: State, field: Field, text: str = "") -> u64 {
     let of = s.owner_of(field)
     if s.typed_at(of, field) is .Some(ix) { return ix }
     let to = s.meant_by(field)
-    s.typed.push(Typed { of, field: field.clone(), to, text: editor.State { field: true, ..editor.State.of("", text.clone()) }, safe: text.clone() })
+    let was: Option<str> = if field is .Problem | .Change { .. } { .Some(text.clone()) } else { .None }
+    s.typed.push(Typed { of, field: field.clone(), to, text: editor.State { field: true, ..editor.State.of("", text.clone()) }, safe: text.clone(), was })
     s.typed.len() - 1
 }
+fn State.is_open(s: State, field: Field) -> bool { s.typed_at(s.owner_of(field), field) is .Some(_) }
 
-/// The words of the question that stands on the screen, for an answer to it.
+/// An empty field is about the question as it reads now, however long it has had the keys.
+fn State.means(mut s: State, ix: u64) {
+    if s.typed[ix].words() != "" || !(s.typed[ix].field is .Answer { .. } | .Change { .. }) { return }
+    let to = s.meant_by(s.typed[ix].field)
+    s.typed[ix].to = to
+}
+
+/// Other words: whoever types on has not given it yet, and a press of them is a new one.
+fn State.typed_on(mut s: State, ix: u64) { s.typed[ix].pressed = .None; s.typed[ix].tried = .None; s.strokes += 1 }
+
+/// Only one field has the keys. One that goes from the screen is not told that it lost them (app/window.blood, `review_focus`), so the next one that gets them says it for all others.
+fn State.leave_others(mut s: State, but: Option<u64>) {
+    for ix in 0..s.typed.len() { if but != .Some(ix) { s.typed[ix].text.rest(); s.typed[ix].text.keys = false } }
+}
+
+/// A change in which nobody has typed closes by itself.
+fn State.close_same(mut s: State) { let of = s.opened.clone(); s.typed.retain(|t| !(t.of == of && t.is_same())) }
+
+/// The words of the question that stands on the page now, for an answer to it.
 fn State.meant_by(s: State, field: Field) -> str { match field { .Answer { id } | .Change { id } => s.question_words(id), .First | .Problem | .Own | .Say => "" } }
 
 /// On the disk too, or it would be there again at the next start.
-fn State.forget(mut s: State, of: str, field: Field) { s.typed.retain(|t| !(t.of == of && t.field == field)); s.strokes += 1; s.keep() }
+fn State.forget(mut s: State, of: str, field: Field) { s.typed.retain(|t| !(t.of == of && t.field == field)); s.strokes += 1; s.due = true }
 
 /// It was refused, so it stands in its field again. What was typed there meanwhile comes behind it: neither is lost.
 fn State.take_back(mut s: State, move t: Typed) {
     t.pressed = .None
     if s.typed_at(t.of, t.field) is .Some(ix) {
         let later = s.typed[ix].words()
-        if later != "" { t.text.now("${t.words()}\n${later}") }
+        if later != "" { t.text.now("${t.words()}\n${later}"); t.tried = .None }
+        if t.to == "" { t.to = s.typed[ix].to.clone() }
         t.text.keys = s.typed[ix].text.keys
         s.typed.retain(|x| !(x.of == t.of && x.field == t.field))
     }
@@ -79,11 +116,11 @@ fn State.take_back(mut s: State, move t: Typed) {
 @std.Json(deny_unknown_fields)
 pub struct Unsent { of: str, field: Field, to: str = "", words: str }
 
-/// What is on its way is still unsent, until the disk has it in its place. A half typed password is not in it: then the words before it was begun are.
+/// What is on its way is still unsent, until the disk has it in its place. A half typed password is not in it: then the words before it was begun are. A change in which nobody typed is none.
 fn State.unsent(mut s: State) -> Vec<Unsent> {
-    for ix in 0..s.typed.len() { let now = s.typed[ix].text.page.text.clone(); if !markdown.needs_name(now) { s.typed[ix].safe = now } }
-    let all = [Unsent { of: t.of.clone(), field: t.field.clone(), to: t.to.clone(), words: t.safe.clone() } for t in s.typed if t.safe.trim() != ""]
-    for x in s.sent { if x.back is .Some(t) { all.push(Unsent { of: t.of.clone(), field: t.field.clone(), to: t.to.clone(), words: t.safe.clone() }) } }
+    for ix in 0..s.typed.len() { s.typed[ix].keep_safe() }
+    let all = [Unsent { of: t.of.clone(), field: t.field.clone(), to: t.to.clone(), words: t.safe.clone() } for t in s.typed if t.safe.trim() != "" && !t.is_same()]
+    for x in s.sent { if x.back is .Some(t) { if t.safe.trim() != "" { all.push(Unsent { of: t.of.clone(), field: t.field.clone(), to: t.to.clone(), words: t.safe.clone() }) } } }
     all
 }
 
@@ -102,7 +139,7 @@ pub fn State.values(mut s: State) -> markdown.Values {
     found
 }
 
-/// The name that stands in its place from now on.
+/// The name that stands in its place from now on. Only now these words may go to the disk, and nobody types another letter for that.
 pub fn State.named(mut s: State, v: markdown.Value, name: str) {
-    for ix in 0..s.typed.len() { let owner = s.typed[ix].owner(); if owner == v.owner && s.typed[ix].text.name(owner, v, name) { s.strokes += 1; return } }
+    for ix in 0..s.typed.len() { let owner = s.typed[ix].owner(); if owner == v.owner && s.typed[ix].text.name(owner, v, name) { s.strokes += 1; s.due = true; return } }
 }
