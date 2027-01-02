@@ -28,7 +28,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Rand
     let there = std.sync.Channel.new<bool>(0)
     let over = std.sync.Channel.new<bool>(0)
     defer { shares.Silence.release(move silence); std.sync.Channel.release(move there); std.sync.Channel.release(move over) }
-    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Bell, script.Memory, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, shares.Threads, std.tasks.PoolTasks, std.os.Libc, pty.PtySys, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { provide { shares.Named } { provide { shares.Patient(silence) } {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Bell, script.Memory, script.Machine, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, shares.Threads, std.tasks.PoolTasks, std.os.Libc, pty.PtySys, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { provide { shares.Named } { provide { shares.Patient(silence) } {
         let code: u8 = 0
         scope {
             // Before anything is read, for the window itself can be the one that waits for a file.
@@ -45,21 +45,36 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Rand
     } } }
 }
 
-/// At startup only the window holding the lock can recover pages and boxes (#97, #1101).
-/// Even a read can take a live list. Check the owner here as well as at the
-/// entrance to the editor. A picture does neither kind of recovery.
-/// A port outside Windows needs its own window lock before enabling recovery.
-fn State.recover_waiting(mut s: State, opening: desktop.Opening) needs { std.sys.Fs } {
-    if opening != desktop.Opening.Owner {
-        s.note = files.waiting_note(s.folder)
-        return
-    }
-    s.note = files.save_waiting(s.folder, mut s.acts)
-    s.tasks.recover_boxes()
+/// Recover pages and linked boxes only for the first window (#97, #1101).
+/// Reading even one day can take seconds. The file worker takes the
+/// recovery list and the day, in that order, before any other job (#1102).
+fn State.start_day(mut s: State, opening: desktop.Opening) -> Job {
+    let owner = opening == desktop.Opening.Owner
+    if owner { s.tasks.recover_boxes() }
+    s.today.start_reading()
+    .ReadFirst { folder: s.folder.clone(), day: s.today.day, owner }
+}
+
+/// Only the first answer has the beginning of the day. The person
+/// may already have written on it or gone to another day.
+fn State.day_read(mut s: State, move start: today.First) {
+    if s.today.opening != .Some(start.day) { return }
+    if start.note != "" { s.note = if s.note == "" { start.note.clone() } else { "${s.note} ${start.note}" } }
+    for act in move std.mem.replace(mut start.acts, []) { s.acts.push(move act) }
+    // Whoever closed without waiting was told that the new words stay behind. Joined now, they could go out without the vault.
+    if s.leaving is .Some(l) && l.now { return }
+    s.today.arrived(move start)
+}
+
+/// The first message. What it plans counts from now, as in Blood's own session (`Session.sync_clock`): with a clock that still stands at zero
+/// the first tick takes all of it for long due, and "Opening Today" would flash at every start (#1102).
+fn begin(mut scene: ui.Scene<Msg>, mut s: State, now: u64) {
+    scene.rebase_clock(now)
+    ui.dispatch_with(mut scene, mut s, .Start, draw, on)
 }
 
 /// The program from its first look at the files to the end of its last worker. What it gives back is the number that Windows gets.
-priv fn opened(home: files.Home, picture: str, day: std.time.Date, move around: Around, silence: shares.Silence) -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, wsl.Programs, std.sys.Net, std.sys.Poll, std.sys.Random, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Bell, script.Memory, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, std.tasks.Tasks, std.os.Libc, pty.PtySys, http.Tls, http.HostLookup, http.Client } {
+priv fn opened(home: files.Home, picture: str, day: std.time.Date, move around: Around, silence: shares.Silence) -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, wsl.Programs, std.sys.Net, std.sys.Poll, std.sys.Random, ui.WindowHost, desktop.Clipboard, desktop.Shell, desktop.Bell, script.Memory, script.Machine, desktop.Effects, desktop.Errors, desktop.Front, door.Pipe, vault.Vault, std.tasks.Tasks, std.os.Libc, pty.PtySys, http.Tls, http.HostLookup, http.Client } {
     let folder = home.folder()
     // Before anything else is written there, the lock too. A picture for GitHub has a folder of its own.
     if picture == "" && (!(home is .In { .. }) || !files.take_home(folder)) { no_home(TITLE, home); return 1 }
@@ -100,6 +115,7 @@ priv fn opened(home: files.Home, picture: str, day: std.time.Date, move around: 
     s.lent.window = around.window
     // Windows ends a program as soon as it said yes to the end of the session, and this one has to save first (#938).
     if picture == "" { let _ = desktop.close_before_session(around.window) }
+    let _ = s.follow_letters(mut window, around.window)
     // Before the first picture, until which Blood keeps the window unseen (pkg/ui/win/shell_win.c:3913, 0.0.28): nobody sees it jump.
     if picture == "" && s.settings.window is .Some(at) { desktop.stand_at(around.window, desktop.Stand { left: at.left, top: at.top, right: at.right, bottom: at.bottom, large: at.large }) }
     let room = inside(window, (wide, high))
@@ -109,19 +125,13 @@ priv fn opened(home: files.Home, picture: str, day: std.time.Date, move around: 
     let _ = window.font(look.FACE_SLANT_BOLD, "${fonts}/segoeuiz.ttf", ui.FACE_REGULAR)
     s.settings.families = families(mut window, fonts)
     let scene = ui.Scene.new<Msg>(room.0, room.1)
-    // Before anything is read: words that could not be saved last time (files/unsaved.blood).
-    if picture == "" {
-        s.recover_waiting(opening)
-        s.say_home(home)
-    }
-    // The page that somebody types on at once. All others are read by a worker.
-    s.today.begin()
-    s.look()
-    if picture == "" {
-        vcs.forget_exact(folder)
-        s.begin_chat()
-    }
     let queues = Queues.new()
+    if picture == "" {
+        s.say_home(home)
+        queues.give(around, s.start_day(opening))
+    } else { s.today.begin() }
+    s.look()
+    if picture == "" { s.begin_chat() }
     let told = std.sync.Channel.new<Msg>(0)
     let tell = told.sink()
     // Nothing goes through these two: that one is closed is the message (crew.blood).
@@ -200,10 +210,23 @@ priv fn frame_of(s: State) -> ui.tokens.Theme { if s.settings.colors().fill.ligh
 /// See Blood 0.0.28, shell_win.c at WM_SIZE and blood_ui_window_display.
 fn inside(window: ui.Window, asked: (f32, f32)) -> (f32, f32) needs { ui.WindowHost } {
     let display = window.window_display() ?? return asked
-    let scale = display.scale
+    // With the larger letters of Windows a point has more pixels (#1160).
+    let scale = display.scale * window.ui_scale()
     let all = window.pixel_size()
     if all.w == 0 || all.h == 0 || scale <= 0.0 { return asked }
     ((all.w.to_f32() / scale).round(), (all.h.to_f32() / scale).round())
+}
+
+/// The window gets larger letters when Windows is set to them, also while it is open (#1160). All of it grows, for every row is as high as its letters. Blood makes the window itself larger with them
+/// (pkg/ui/win/shell_win.c:5697, 0.0.28), and nobody asked for that: it goes back to its place, and less fits into it, which Blood hears from there (`desktop.put_back`). While it is folded away this waits.
+priv fn State.follow_letters(mut s: State, mut window: ui.Window, number: u64) -> bool needs { ui.WindowHost, desktop.Effects, desktop.Front } {
+    let wanted = desktop.letters()
+    if wanted == s.letters { return false }
+    let at = desktop.sides_of(number) ?? return false
+    if !window.set_ui_scale(wanted * 10) { return false }
+    s.letters = wanted
+    desktop.put_back(number, at)
+    true
 }
 
 /// Where the window stands is kept when it loses the front and at the end, so also a computer without power knows it (issue #421). A picture for GitHub has no
@@ -229,6 +252,7 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         if bright != s.settings.colors().fill.light() { bright = !bright; let _ = window.set_theme(frame_of(s)) }
         // It can be set while this runs. What glides then stands at its place at once, and what runs by itself stands still.
         if desktop.calm() != s.calm || !started { s.calm = desktop.calm(); scene.prefer(if s.calm { ui.MotionPref.Reduced } else { ui.MotionPref.Full }); scene.invalidate() }
+        if s.follow_letters(mut window, around.window) { scene.invalidate() }
         leave_method(mut window, scene, mut s, mut kept)
         let kind = scene.step_host_with(s, mut window, draw)
         // Before anybody sees it, so that nothing jumps. Once: what is measured then is the same.
@@ -248,7 +272,7 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         moved = moves
         let _ = window.set_cursor(shape(scene, s, window.cursor))
         if s.rest_on(scene, std.sys.Clock.now()) { scene.invalidate(); some = true }
-        if !started { started = true; ui.dispatch_with(mut scene, mut s, .Start, draw, on); continue }
+        if !started { started = true; begin(mut scene, mut s, ui.WindowHost.now_ns()); continue }
         s.keep_keys(mut scene, s.hands.held is .Some(_))
         keep_method(mut window, scene, mut s, mut kept)
         for ix in 0..events.len() { events[ix].kind = 0 }
@@ -277,6 +301,10 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         if look_over_menu(mut scene, mut s) { some = true }
         // What is pressed stays where it is until it is let go (#990). All that follows can move it: an answer, a look at the files, a caller from outside.
         if s.hands.clicks(std.sys.Clock.now()) { continue }
+        // While the day opens the loop ends below, before its own pass. What was asked for before the day is there goes out here, before the day joins.
+        if s.today.opening.is_some() && s.leaving is .None {
+            if (s.pass(window.host_handle(), around) { move job => queues.give(around, move job) }) { scene.invalidate(); some = true }
+        }
         while told.try_recv() is .Ok(msg) { if s.unseen(msg) { let _ = receive_answer(mut s, move msg, ui.Cmds.new<Msg>()); continue }; some = true; ui.dispatch_with(mut scene, mut s, move msg, draw, receive_answer) }
         // Keep this loop, its connection and its terminals until the vault has answered. A cancelled close resumes here.
         if s.leaving is .Some(l) {
@@ -289,6 +317,7 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         }
         if s.hears(silence.names()) { scene.invalidate(); some = true }
         for linux in silence.due(std.sys.Clock.now()) { queues.give(around, .Ask { linux: linux.clone() }) }
+        if s.today.opening.is_some() { continue }
         for o in outside.look(std.sys.Clock.now()) { some = true; if s.receive(o) is .Some(msg) { ui.dispatch_with(mut scene, mut s, move msg, draw, on) } }
         if s.may_come(std.sys.Clock.now()) { some = true; ui.dispatch_with(mut scene, mut s, .Comes, draw, on) }
         let room = scene.rect_of(agents_id()) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)

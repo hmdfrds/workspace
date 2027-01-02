@@ -4,6 +4,7 @@
 ///     open ──the cross──▶ waiting for the vault ──all passwords have names──▶ leaving
 ///       ▲                          │
 ///       └──────"Keep editing"──────┘
+///     the first read of Today is still out ──"Close anyway"──▶ gone, without what was typed since the start (#1102)
 ///     leaving ──every wish is answered (`State.is_out`, kept.blood)──▶ gone
 ///        │  ▲
 ///        │  └──the disk refused the words, and the list for the next start too: tried again every AGAIN
@@ -15,9 +16,9 @@
 /// It waits for the wishes and not for all work: a copy for the backup or a project that hangs needs no window. main.blood draws meanwhile (`stay`). Tests: leaving_tests.blood.
 namespace workspace
 
-/// Only `Saving` has handed the words over and lets the person leave before the disk answers.
+/// `Saving` has handed the words over, so the person may leave before the disk answers. `Opening` lets them leave too, without the words typed since the start.
 @derive(Eq)
-pub enum AtClose { Checking, Sealing, Refused, Unfinished, Saving(str) }
+pub enum AtClose { Checking, Opening, Sealing, Refused, Unfinished, Saving(str) }
 
 /// `again` is for words that the disk refused twice. `now` means the person will not wait for that disk.
 pub struct Leaving { since: u64, step: AtClose = .Checking, again: u64 = 0, now: bool = false }
@@ -38,6 +39,12 @@ fn State.leave(mut s: State, now: u64) {
 fn State.last_wishes(mut s: State, now: u64, give: |move Job| -> ()) -> bool needs { std.sys.Clock, std.sys.Random } {
     let l = s.leaving.clone() ?? return true
     if l.step is .Saving(_) { return true }
+    if s.today.opening.is_some() {
+        // Nothing may be written before the day is whole, and a disk that never answers must not hold the window (#1102).
+        if l.now { s.leaving = .Some(Leaving { step: .Saving(""), ..l }); return true }
+        if now >= l.since + PATIENCE { s.leaving = .Some(Leaving { step: .Opening, ..l }) }
+        return false
+    }
     let ready = s.ready_to_save(now, give)
     if s.unfinished is .Some(_) {
         s.leaving = .Some(Leaving { step: .Unfinished, ..l })
@@ -94,7 +101,8 @@ priv fn State.nowhere(s: State) -> str { if s.today.nowhere { s.today.report().t
 /// Its day did not take it, for a password stands in it or the day cannot be read. No other try helps, and the window has no keys any more: only the person can do something with the words.
 priv fn State.lost_note(s: State) -> Option<str> { if s.quick is .Some(q) && q.step == NoteStep.Saving { .Some(q.trouble.clone()) } else { .None } }
 
-/// Only what writes something that a person did, and a flag behind it. Nobody needs an answer to a question any more.
+/// Only what writes something that a person did, and a flag behind it. Nobody needs an answer to a question any more, but for what was seen in the wiki the last time: a window that is closed while
+/// its first day is read has given nothing away yet (`State.ready_to_save`, #1102), and without this nobody could say at the next start whose words are new.
 priv fn State.give_last(mut s: State, give: |move Job| -> ()) {
     // A choice that waited for the answer to the one before (pkg/settings/landing.blood).
     let _ = s.settings.work()
@@ -103,8 +111,8 @@ priv fn State.give_last(mut s: State, give: |move Job| -> ()) {
     // What was allowed or taken back while the file was being read or written.
     let _ = s.keep_choices()
     s.keep_scripts()
-    let some = s.has_lined() || s.flags.wanted
-    for job in move std.mem.replace(mut s.wiki.jobs, []) { if job.is_owed() { give(.Wiki(move job)) } }
+    let some = s.has_lined() || s.flags.wanted || s.wiki.jobs.any(|j| j is .Past { .. })
+    for job in move std.mem.replace(mut s.wiki.jobs, []) { if job.is_owed() || job is .Past { .. } { give(.Wiki(move job)) } }
     for job in move std.mem.replace(mut s.tasks.jobs, []) { if job.is_owed() { give(.Tasks(move job)) } }
     for job in move std.mem.replace(mut s.today.jobs, []) { if job.is_owed() { give(.Today(move job)) } }
     for job in move std.mem.replace(mut s.map.keeps, []) { if job.owed { give(.Notes(move job)) } }
@@ -119,6 +127,7 @@ priv fn State.give_last(mut s: State, give: |move Job| -> ()) {
 /// What became of the last work. Everything else that the workers tell is for a window that goes on.
 fn State.hear_last(mut s: State, told: std.sync.Channel<Msg>) {
     while told.try_recv() is .Ok(msg) {
+        s.before_receipt(msg)
         match move msg {
             .History(m) => { let _ = s.history.on(move m) }
             // What was seen the last time: without it nobody could say what is new after this.
@@ -138,6 +147,7 @@ fn State.hear_last(mut s: State, told: std.sync.Channel<Msg>) {
             .Secrets(.Did(d)) => if s.secrets.on(.Did(move d), mut ui.Cmds.new<secrets.Msg>()) is .Some(.Renamed { old, new }) { s.name_in_notes(old, new) }
             .Secrets(.Moved(m)) => s.wiki.done_to_files(m.acts)
             .AllowedTold(t) => s.allowed_told(t)
+            .DayRead(start) => s.day_read(move start)
             .Sealed(r) => s.sealed(r)
             .Branch(.Kept { seal }) => s.branch_result(.Kept { seal })
             .Through { nr } => s.flags.back = nr
@@ -146,14 +156,18 @@ fn State.hear_last(mut s: State, told: std.sync.Channel<Msg>) {
     }
 }
 
-/// The only button that may take the keys while closing. It cannot throw away words.
-fn keep_editing_id() -> ui.Id { ui.key("window").child("over").child("frame").child("leaving").child("b").child("edit") }
+priv fn buttons_id() -> ui.Id { ui.key("window").child("over").child("frame").child("leaving").child("b") }
+
+/// The only button that gets the keys by itself while closing (`State.keep_keys`). It cannot throw away words.
+fn keep_editing_id() -> ui.Id { buttons_id().child("edit") }
+fn close_anyway_id() -> ui.Id { buttons_id().child("now") }
 
 /// Above everything, and only when it takes long. Neither Enter nor Esc means "Close anyway" (#938).
 fn draw_leaving(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
     let .Some(l) = s.leaving else { return }
     let said = match l.step {
         .Checking => return
+        .Opening => "Still opening Today"
         .Unfinished => s.finish_warning()
         .Sealing => "Putting your password away"
         .Refused => "Your password couldn’t be saved."
@@ -171,16 +185,19 @@ fn draw_leaving(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
                     else if l.step == .Unfinished { "Add the missing || or remove the unfinished entry. Esc returns to where you were." }
                     else if !saving && refused { "We’ll retry every two seconds. Workspace closes as soon as your words are saved." }
                     else if saving && s.lost_note() is .Some(_) { "It goes with the window, so write it down first." }
+                    else if l.step == .Opening { "The disk is slow. What you typed since the start can’t be saved until Today is open. Close anyway leaves it out." }
                     else if refused { "It is tried again every two seconds. Workspace closes as soon as it works." }
                     else { "The disk is slow. Workspace closes as soon as it is done." }
                 look.tell(mut v, "why", why, look.SMALL, look.soft())
-                v.row("b", ui.Box {}) { mut v =>
+                v.row("b", ui.Box { gap: 8.0 }) { mut v =>
                     if saving { look.button(mut v, "now", "Close anyway", false, .LeaveNow) }
                     else {
                         if l.step == .Unfinished && s.quick.is_some() { look.button(mut v, "edit", "Back to note", false, .KeepEditing) }
                         else if l.step == .Unfinished { look.button(mut v, "edit", s.finish_action(), false, .FinishPassword) }
                         else { look.button(mut v, "edit", "Keep editing", false, .KeepEditing) }
+                        // Blood hears such a key only at the button that has the keys, so each button has its own.
                         v.on_key(.Escape, ui.Mods {}, .KeepEditing)
+                        if l.step == .Opening { look.button(mut v, "now", "Close anyway", false, .LeaveNow); v.on_key(.Escape, ui.Mods {}, .KeepEditing) }
                     }
                 }
             }

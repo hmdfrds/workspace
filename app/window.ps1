@@ -1,5 +1,5 @@
 # What the scripts that measure the built program share: its window, the place they give it, and the page it opens with, and how much a thread has worked
-# (quiet.ps1, quick.ps1, letters.ps1, click.ps1, folder.ps1, first.ps1, one-core.ps1, pages.ps1, years.ps1, late.ps1, fault.ps1).
+# (`git grep window.ps1` names them).
 # The input indicator can be a visible window of this process too (#692).
 # Exactly one visible, unminimised window must have a maximise button.
 Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
@@ -83,15 +83,16 @@ function Send-Letter([IntPtr]$Window, [char]$Letter) { Send-Message $Window 0x10
 
 function Send-Key([IntPtr]$Window, [int]$Key) { Send-Message $Window 0x100 $Key 1 }   # WM_KEYDOWN
 
-# Where the messages of the mouse are, for a place as the program counts it: on a screen with larger letters that is another point.
-function Get-Point([IntPtr]$Window, [int]$X, [int]$Y) {
-    $scale = [Workspace.Screen]::GetDpiForWindow($Window) / 96
+# Where the messages of the mouse are, for a place as the program counts it: on a screen with larger letters that is another point, and with a larger text size (text-size.ps1) too.
+function Get-Point([IntPtr]$Window, [int]$X, [int]$Y, [double]$Letters = 1.0) {
+    $scale = [Workspace.Screen]::GetDpiForWindow($Window) / 96 * $Letters
     ([int]($Y * $scale) -shl 16) -bor [int]($X * $scale)
 }
 
-# A click into the words of the day, which then has the keys.
+# Click the left margin of Today, between the menu and the words. A click
+# among the words can hit a link or a tag while the first page appears.
 function Enter-Page([IntPtr]$Window) {
-    $at = 250 -shl 16 -bor 400
+    $at = Get-Point $Window 216 250
     Send-Message $Window 7 0 0          # WM_SETFOCUS
     Send-Message $Window 0x200 0 $at    # WM_MOUSEMOVE
     Send-Message $Window 0x201 1 $at    # WM_LBUTTONDOWN

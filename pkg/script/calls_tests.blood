@@ -22,11 +22,15 @@ priv const WANTS: str = "export default { about: 'Wants', asks: {
 }, acts: {
   tick: { run: async (_, ws) => { try { await ws.do('tasks tick', { address: 'Tasks/a.md' }) } catch (e) { return e.status + ': ' + e.message } return 'no fault' } },
   two: { run: async (_, ws) => { ws.do('a'); await ws.do('b'); return 'both' } },
+  said: { run: async (_, ws) => (await ws.up('api')).said.join('|') },
+  serve: { run: ({ text }, ws) => { const { name = 'api', words = ['java', '-jar'], ...how } = JSON.parse(text); return ws.start(name, words, how) } },
 } }
+// Node finds no programs by their names, and the engine does.
+globalThis.Bun = { which: path => path }
 "
 
 test "a page asks Workspace and gets an object, one call after the other, and values that are none are refused at once (#1182)" {
-    provide { Memory, std.sys.Host, std.tasks.PoolTasks } {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
         let room = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move room)
         let on = ground(room.path().replace("\\", "/"))
@@ -56,7 +60,7 @@ test "a page asks Workspace and gets an object, one call after the other, and va
 }
 
 test "a page hears why Workspace refused, what it does not await is waited for, and what comes after its answer goes nowhere (#1182)" {
-    provide { Memory, std.sys.Host, std.tasks.PoolTasks } {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
         let room = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move room)
         let on = ground(room.path().replace("\\", "/"))
@@ -77,7 +81,7 @@ test "a page hears why Workspace refused, what it does not await is waited for, 
 }
 
 test "an act is not done when Workspace refused something of it that the page does not await (#1182)" {
-    provide { Memory, std.sys.Host, std.tasks.PoolTasks } {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
         let room = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move room)
         let on = ground(room.path().replace("\\", "/"))
@@ -92,11 +96,70 @@ test "an act is not done when Workspace refused something of it that the page do
     }
 }
 
+/// As it stands between the quotes of a text.
+priv fn escaped(text: str) -> str { let all = std.json.encode(text); all[1..all.len - 1].clone() }
+
+test "what cannot be started is refused before anybody hears of it, and the rest goes on with all that it needs (#1195)" {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let on = ground(room.path().replace("\\", "/"))
+        on.from.env.push("SIGN=of the page")
+        std.sys.Fs.make_dir_all("${on.folder}/Custom/wants")?
+        let (ps, heard) = (Processes { seed: "a" }, Vec.new<pages.Heard>())
+        ps.take(.Begin { id: 1, page: "wants", script: WANTS, act: true }, on) { move h => heard.push(move h) }
+        assert until_heard(mut ps, mut heard, |all| all.len() == 1)
+        // "": it says how to see that it is up.
+        for (how, why) in [
+            ("{}", ""), ("{\"ready\":false}", ""), ("{\"ready\":0}", ""), ("{\"ready\":65536}", ""), ("{\"ready\":\" \"}", ""), ("{\"ready\":\"a\\nb\"}", "")
+            // A port in quotes would be looked for as a text.
+            ("{\"ready\":\"8080\"}", "")
+            ("{\"ready\":true,\"name\":\"a b\"}", "\\\"a b\\\" is no name for a program that stays up.")
+            ("{\"ready\":true,\"words\":[\"wsl\",\"ls\"]}", "A program in a Linux cannot be started like this yet (#1151).")
+            ("{\"ready\":true,\"words\":[\"C:\\\\Windows\\\\System32\\\\wsl.exe\"]}", "A program in a Linux cannot")
+            ("{\"ready\":true,\"words\":[\"C:\\\\Windows\\\\System32\\\\bash.exe\"]}", "A program in a Linux cannot")
+        ] {
+            let said = told_by(mut ps, on, begins("serve", escaped(how)))
+            std.test.assert_msg(said.starts_with("{\"run\":7,\"failed\":\"${if why == "" { "Say how to see that api is up: ready: 8080 for its port" } else { why }}"), "${how}: ${said}")
+        }
+        // The bash of Git is a program of Windows.
+        let said = told_by(mut ps, on, begins("serve", escaped("{\"ready\":\"port 80\",\"words\":[\"C:/Git/bin/bash.exe\",\"run.sh\"]}")))
+        std.test.assert_msg(said.contains("\"of\":\"start\",\"name\":\"api\",\"serve\":{\"words\":[\"C:/Git/bin/bash.exe\",\"run.sh\"],\"project\":\"\",\"port\":0,\"text\":\"port 80\",") && said.contains("\"SIGN=of the page\"") && !said.contains("GIT_DIR"), said)
+        let failed = told_by(mut ps, on, "{\"call\":${said.split("\"call\":")[1].split(",")[0]},\"no\":\"no luck\",\"status\":\"Unavailable\",\"printed\":\"api | no such table\"}")
+        std.test.assert_msg(failed.starts_with("{\"run\":7,\"failed\":\"no luck") && failed.ends_with(",\"printed\":\"api | no such table\"}"), failed)
+        (move ps).end()
+    }
+}
+
+test "a page reads what its program printed in the order in which it came, also where the file was emptied (#1195)" {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let on = ground(room.path().replace("\\", "/"))
+        let (ps, heard) = (Processes { seed: "a" }, Vec.new<pages.Heard>())
+        ps.take(.Begin { id: 1, page: "wants", script: WANTS, act: true }, on) { move h => heard.push(move h) }
+        assert until_heard(mut ps, mut heard, |all| all.len() == 1)
+        let gone = std.text.trim(SAID_GONE)
+        for (file, says) in [
+            ("one\r\n\u{1b}[32mtwo\u{1b}[0m\n", "one|two")
+            ("ole\nmeanwhile\n${MARK}${SAID_GONE}the last wh${MARK}and on", "${gone}|the last whole|meanwhile|and on")
+            // It was written back in part only, as on a full disk.
+            ("meanwhile\n${MARK}${SAID_GONE}piece\n", "${gone}|piece|meanwhile")
+        ] {
+            std.sys.Fs.write(said_file(on.from.room, 5), std.bytes.of_str(file)) ?? ()
+            let asks = told_by(mut ps, on, begins("said"))
+            let call = asks[(asks.find("\"call\":") ?? 0) + 7..asks.find(",\"of\"") ?? 7].clone()
+            std.test.assert_eq_str(says, told_by(mut ps, on, "{\"call\":${call},\"gave\":{\"server\":5,\"state\":\"up\",\"ago\":0,\"ended\":\"\"}}"), "{\"run\":7,\"well\":\"${says}\"}")
+        }
+        (move ps).end()
+    }
+}
+
 /// The same question, as another page asks it.
 priv fn called(name: str) -> str { begins(name, "", "asks").replace("\"folders\"", "\"called\":true,\"folders\"") }
 
 test "a page gets a list from another one as a list, and gives its own back so when another page asks (#1182)" {
-    provide { Memory, std.sys.Host, std.tasks.PoolTasks } {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
         let room = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move room)
         let on = ground(room.path().replace("\\", "/"))

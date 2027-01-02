@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace and of other pages** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace and of other pages** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window comes next (#1153).
 
 ## A page
 
@@ -55,6 +55,17 @@ export default {
 | `ws pages stop 482113` | ends it |
 
 Lead has the same seven in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
+
+**Whoever wrote a page checks it once more before it is put to use**, and the guide says so. A program that does it for them was tried with 413 faults planted in 46 pages, and is not built ([#1152](https://github.com/hmdfrds/workspace/issues/1152),
+[the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1152-press-trial), 2 January 2027):
+
+| Tried | The bar | What came out |
+|---|---|---|
+| The program presses every act of the old and the new version, and shows what came out differently | 1 fault in 10 more than what the agent tries by itself | The same page with and without a fault: 290 of 413 against 215. In use, with a wished change beside the fault: 43 of 207 against 96, for most faults sit in what the change has added, and no old version has that |
+| The agent names its tries, and gets a table of what they gave in both versions | 10 more of 40 faults repaired than by checking once more | 36 against 34. Only 6 were left to gain |
+| The program presses, and only for a rule that was lost with the change, such as "never delete a branch that is not merged". There it shows more than the agent's tries, 13 of 26 against 7 | 3 of the 26 that it shows and an agent that checks once more does not repair | 0. Checking once more repaired 25 of 26. 17 more faults in old lines, such as a wrong number, were not asked. The program shows 11 of them |
+
+The numbers in use were measured when the first ones were known already, and the last row after the review of this answer. Not shown: the faults were planted, one at a time. The agent was asked afresh, with the world of the page beside it. Neither the line in the guide was tried, nor an agent that has just written the page.
 
 ## What runs is what was put to use
 
@@ -164,7 +175,7 @@ What was done with it last:
 | Whoever stops it hears that nobody knows how far it came | They have most likely stopped to wait for it, and would hear it nowhere else |
 | Each act has a new process, which ends with its answer | What an act has left behind can fail later, and the engine cannot say whose fault it was: it would break off the next one. So an act has to `await` everything |
 | One that still waits for its turn when nobody waits for it any more does not begin | After five minutes nobody expects it |
-| The same act of a page is done by one at a time, in the order of the calls. What another page has called goes first (below) | Two presses on "start the server" would start two. Other acts and all questions go on beside it. Whoever waits hears behind which run, and can stop that one. The values make no difference: two that delete different branches of one project would still meet at the same lock of git. So an act that goes on for ever keeps the next one out, and that one is ended after five minutes as above. What has to keep running gets a way of its own (#970, servers) |
+| The same act of a page is done by one at a time, in the order of the calls. What another page has called goes first (below) | Two presses on "start the server" would start two. Other acts and all questions go on beside it. Whoever waits hears behind which run, and can stop that one. The values make no difference: two that delete different branches of one project would still meet at the same lock of git. So an act that goes on for ever keeps the next one out, and that one is ended after five minutes as above. What has to keep running has [a way of its own](#a-program-that-stays-up) |
 | Acts have places of their own: four for a page, eight for all. What another page has called takes none (below) | One may take an hour. At least four places stay for questions. Whoever waits hears behind which runs |
 | One that throws is told as "could not do all of it" | It may have done a part before |
 | The list does not wait for the disk to flush | A flush takes up to seconds on a busy disk ([saving.md](saving.md)), a line without one [0.3 ms](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/began/README.md). It survives that the program is killed. A loss of the power can take the last seconds of the list along |
@@ -338,12 +349,67 @@ break the scripts of a project that call each other by name.
 
 Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/page-servers/critic.md) (part 3, row 4), for a server is started the same way. Tried in the engine: [the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/programs/README.md).
 
+## A program that stays up
+
+`ws.run` waits for the end of a program, and a server has none. So an act starts it with a name, and it stays when the act is over and the page is closed (#1195):
+
+```js
+await ws.start('api', ['./mvnw', 'spring-boot:run'], { in: 'shop', ready: 8080 })   // is back when somebody listens at 8080
+await ws.stop('api')                                                                // is back when the port is free
+const { state, since, ended, said } = await ws.up('api')                            // also in a question
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> starting: ws.start
+    starting --> up: it was seen
+    up --> starting: nobody listens any more
+    starting --> ending: 5 minutes, its port was taken, or nobody waits for it
+    starting --> ending: ws.stop
+    up --> ending: ws.stop
+    ending --> down: all of it is gone
+    starting --> down: it ended by itself
+    up --> down: it ended by itself
+    down --> [*]: the next ws.start of this name
+```
+
+| Rule | Why |
+|---|---|
+| The page says how to see that it is up: a port, a text that it prints, or `true` when it only has to run | "Started" has to be what was seen. Docker Compose does the same with `healthcheck`, VS Code with the pattern of a task in the background |
+| Who listens is asked of Windows, and nobody knocks | A server of Node on `localhost` listens on `::1` alone, and a knock at `127.0.0.1` says no |
+| Whose port it is tells the time at which a process began, and not whether it is our child | With Gradle a daemon that was there before starts the server. Whoever was there before the start is told with its name, and is left alone |
+| One name of a page is one program. Who starts it once more gets "is up", or waits with the first. Another command is refused | Nothing would say "up" of something else, and a new start would end what somebody uses |
+| An act that is stopped while it waits takes the program along only when it was never up and nobody else waits for it | Nobody would know of it any more |
+| It is down when its port is free. That was 2 to 4 ms after its last process was gone | Who starts it again at once would hear that the port is taken |
+| When one does not come up, `ws.start` throws and says why. Its last lines are in `e.printed`, and stand at the end of the answer when that fault ends the act, as with [a page that was called](#the-way-of-a-question) | In the text of the fault the engine wrote the line of the script behind the last thing that the server had said. Kept with the run and not with the fault, a second one that fails pushed them out |
+| It is not started again by itself | Whoever looks sees that it is down, and why, with its last lines. A page that wants more can do it |
+| What it prints goes into a file, 10 MB at most, of which the last 64 KB stay when it is full ([`printed.blood`](../../pkg/script/printed.blood)) | A pipe that nobody empties holds the program up. logrotate empties a file in its place too (`copytruncate`) |
+| One look reads 4 MB at most of what is new, ten times a second until its text has come. What was not searched is not thrown away, up to 64 MB | One that prints without end would hold up everything else |
+| It ends with Workspace | Nobody would see it or end it any more. What it printed goes too, for a password can stand in it. After a crash the next start clears it ([`room.blood`](../../pkg/files/room.blood)) |
+
+`ws pages` and `ws pages about` list what is up with a number, `ws pages run NUMBER` shows what it printed last, and `ws pages stop NUMBER` ends it. So an AI or a person can do what the page can.
+
+```
+482120  shop api: up for 12 minutes at port 8080, started by Lead. 1.0 cores over a minute and 412 MB, counted 20 seconds ago.
+```
+
+What it takes is counted once a minute with all that it has started, and there is no limit: a build may take what it needs. A job object of Windows around it, which is there only for that, does the counting ([`count_win.c`](../../pkg/script/count_win.c)). The memory is what it has asked for, also what lies on the disk just now. In its first minute, and where not all of it can be counted, the line ends before that.
+
+The list says "up for 12 minutes" and no time of day, for the book knows only how long something takes. `since` of `ws.up` is a time, which the script makes out of that.
+
+**Where it ends.** What a daemon from before has started goes on when the program ends, and the answer says who still listens. What such a daemon takes is not counted either, nor a process whose parent ended in the first milliseconds. A program that goes into the background by itself counts as ended: take the command that stays. One in a Linux is refused until #1151.
+A program that prints more than 10 MB can lose the lines of some microseconds when its file is shortened, and one that prints more than 40 MB in a second can lose its text.
+Somebody else who starts after our program and takes its port counts as ours. So does every server that leaves its port to Windows itself (http.sys, as `HttpListener` of .NET does): there Windows listens for all of them. The port was free before the start, so it is nearly always right.
+
+Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/page-servers/critic.md) (parts 1 to 5, with every measurement named here). The sentences for the AI that writes a page were tried with Claude Haiku in a made-up Workspace, on
+[72 pages](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1195-servers-guide/README.md), 24 of them with another word for `ready`, and with DeepSeek V4.1 Flash on 16. All of them started, ended and looked at their server rightly, at the first try.
+
 ## Where it is in the code
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages. Only `keeper.blood` has a right to the disk |
-| [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `hand.blood` is the script's side |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
+| [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 
 Like the chat: `talk` is the thing itself as data, `opencode` does the work outside, and the program wires them.

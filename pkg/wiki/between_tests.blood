@@ -4,7 +4,7 @@
 namespace wiki
 
 /// What the window hears, in this order: an answer of the worker, files that another job of the line wrote, and a page that was read alone.
-priv enum Heard { Answer(Msg), Acts(Vec<files.Act>), Paper { path: str, text: str } }
+priv enum Heard { Answer(Msg), Acts(Vec<files.Act>), Paper { path: str, text: str, asked: u64 } }
 
 @derive(Copy, Eq, Show)
 priv enum Happens { Type, Board, Move, Make, Drop, DropAndBack, Refused, Tag, Alone, Theirs, TheirOrder, TheirsNew, TheirsGone }
@@ -33,7 +33,7 @@ priv fn Play.hear(mut p: Play) {
         match move h {
             .Answer(m) => { let _ = p.s.on(move m, mut ui.Cmds.new<Msg>()) }
             .Acts(all) => p.s.done_to_files(all)
-            .Paper { path, text } => p.s.take_page(path, .Some(text))
+            .Paper { path, text, asked } => p.s.take_page(path, .Some(text), asked)
         }
     }
 }
@@ -69,7 +69,7 @@ priv fn Play.does(mut p: Play, what: Happens, path: str) needs { std.sys.Fs } fa
         .Refused => provide { refused.Held("/${path}", false, true) } { p.s.show(path); p.s.type("My "); p.s.wants.push(.Keep { path: path.clone() }); p.work() }
         .Tag => { let acts: Vec<files.Act> = []; let was = std.sys.Fs.read_text(file)?; let _ = files.write(file, was, "${was}#paid\n", mut acts)?; p.heard.push(.Acts(move acts)) }
         // The AI writes it and shows it at once.
-        .Alone => { std.sys.Fs.write(file, std.bytes.of_str("# Shown\n"))?; p.heard.push(.Paper { path: path.clone(), text: "# Shown\n" }) }
+        .Alone => { std.sys.Fs.write(file, std.bytes.of_str("# Shown\n"))?; p.heard.push(.Paper { path: path.clone(), text: "# Shown\n", asked: p.s.moment }) }
         .Theirs => std.sys.Fs.write(file, std.bytes.of_str("# Theirs\n"))?
         .TheirOrder => std.sys.Fs.write("${p.s.folder}/Wiki/SUMMARY.md", std.bytes.of_str("- [D](d.md)\n- [B](b.md)\n- [A](a.md)\n- [C](m/c.md)\n"))?
         .TheirsNew => std.sys.Fs.write("${p.s.folder}/Wiki/e.md", std.bytes.of_str("# E\n"))?
@@ -98,11 +98,21 @@ priv fn known(folder: str) -> Play needs { std.sys.Fs } fails { std.sys.IoError 
 /// What is told, by the names of the pages.
 priv fn heard_of(mut s: State) -> Vec<str> { [match n.say { "changed" => n.title.clone(), "is new" => "+${n.title}", _ => "${n.title} ${n.say}" } for n in s.tell()] }
 
+/// The disk in memory gives no time to a file that is written (std/sys/fs.blood:312 of Blood 0.0.28), only a new number. A look tells by the time what it has to read, so here the number is the time.
+priv layer Timed(): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let there = std.sys.Fs.stat(path)?
+        there.modified.ns = there.inode.to_i64()
+        there
+    }
+    ..
+}
+
+/// On a disk in memory, for there are about 1,900 of them: on a real one they took two minutes (#1158). The random rounds below are on the real one.
 /// `beside`: another program changed another page before, so the answer brings something new in any case, and all pages are judged with it. False: the reading has not so many steps.
-priv fn plays(what: Happens, path: str, at: u64, comes: Comes, beside: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
-    let dir = std.test.TempDir.new()?
-    defer std.test.TempDir.close_quiet(move dir)
-    let p = known(dir.path())?
+priv fn plays(what: Happens, path: str, at: u64, comes: Comes, beside: bool) -> bool needs { std.sim.Disk, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    let p = known("/home")?
     let when = "${what} on ${path} before step ${at}, heard ${comes}${if beside { ", beside another one" } else { "" }}"
     let other = if path == "d.md" { "a.md" } else { "d.md" }
     if beside { std.sys.Fs.write("${p.s.folder}/Wiki/${other}", std.bytes.of_str("# Other\n"))? }
@@ -150,7 +160,7 @@ priv fn plays(what: Happens, path: str, at: u64, comes: Comes, beside: bool) -> 
 }
 
 test "whatever happens before any step of a reading, no newer word goes back and the next looks have all of it (#1158)" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sim.SimDisk, std.sys.SimFs } { provide { Timed() } {
         // The first file that is read, one in a folder below, and the last page.
         let steps = 0u64
         for what in ALL { for path in ["a.md", "d.md", "m/c.md"] { for comes in [Comes.AtOnce, Comes.WithTheAnswer, Comes.BehindIt] {
@@ -163,7 +173,7 @@ test "whatever happens before any step of a reading, no newer word goes back and
         } } }
         // Two folders, four pages, a board and the order, and the moment behind the last of them.
         std.test.assert_eq_str("steps", "${steps}", "10")
-    }
+    } }
 }
 
 /// Many things one after the other, each at any moment.
@@ -254,6 +264,133 @@ test "what another program wrote on the page that somebody types on is told afte
     }
 }
 
+test "leaving a page takes as seen what was told of it, and not what another program wrote on it or on its board since (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        // `late`: the second change comes with an answer that does not judge the page yet, for something was done here. Else the save brings it.
+        for late in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known_long(dir.path())?
+            p.s.show("b.md")
+            std.sys.Fs.write("${p.s.folder}/Wiki/a.md", std.bytes.of_str("# A\n\nFirst.\n\nTwo.\n"))?
+            p.look()
+            std.test.assert_eq_str("told", told(mut p.s), "A")
+            p.s.show("a.md")
+            std.sys.Fs.write("${p.s.folder}/Wiki/a.md", std.bytes.of_str("# A\n\nFirst.\n\nSecond.\n"))?
+            if late { p.begin(); p.step(); p.does(.Tag, "b.md")?; p.s.type("My "); while p.k.reads() { p.step() }; p.hear() } else { p.s.type("My ") }
+            p.s.wants.push(.Keep { path: "a.md" })
+            p.work()
+            p.hear()
+            let text = p.s.pages[0].text.clone()
+            std.test.assert_eq_str("the page", text, "# My A\n\nFirst.\n\nSecond.\n")
+            p.s.show("b.md")
+            std.test.assert_eq_str("seen", p.s.seen.texts.lookup("a.md") ?? "", "# My A\n\nFirst.\n\nTwo.\n")
+            p.look()
+            std.test.assert_eq_str("told again, late ${late}", told(mut p.s), "My A")
+            p.look()
+            assert !p.s.has_news()
+            // The next visit sees that, too.
+            p.s.show("a.md")
+            p.s.show("b.md")
+            assert !p.s.seen.news.contains("a.md") && p.s.seen.texts.lookup("a.md") == .Some(text)
+        }
+    }
+}
+
+test "a board that changes a second time while its page waits for a look is told after the page was left (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let p = known(dir.path())?
+        put_file(p.s.folder, "pay.board", "shop -> bank\nshop -> post")?
+        p.look()
+        std.test.assert_eq_str("told", told(mut p.s), "B")
+        p.s.show("b.md")
+        // The look brings the new board, and judges the page later, for words were typed on it.
+        p.begin()
+        p.does(.Type, "b.md")?
+        put_file(p.s.folder, "pay.board", "shop -> bank\nshop -> post\nshop -> tax")?
+        while p.k.reads() { p.step() }
+        p.hear()
+        assert p.s.boards.lookup("pay.board") is .Some(now) && now.contains("tax") && !p.s.has_news()
+        p.s.show("a.md")
+        p.look()
+        std.test.assert_eq_str("told again", told(mut p.s), "My B")
+        p.s.show("b.md")
+        p.s.show("a.md")
+        put_file(p.s.folder, "z.md", "# Z")?
+        p.look()
+        std.test.assert_eq_str("after it was seen", told(mut p.s), "+Z")
+        assert !p.s.seen.news.contains("b.md")
+    }
+}
+
+test "what is written here on a page or a board that was told is not told again, and is seen with the page (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        // The board on the page is another one, the page itself is, and it is a new one.
+        for what in [Happens.Board, Happens.Theirs, Happens.TheirsNew] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known(dir.path())?
+            p.s.show("a.md")
+            let path = match what {
+                .Board => { put_file(p.s.folder, "pay.board", "shop -> bank\nshop -> post")?; "b.md" }
+                .Theirs => { put_file(p.s.folder, "b.md", "# B\n![](pay.board)\nTheirs")?; "b.md" }
+                _ => { put_file(p.s.folder, "e.md", "# E\n![](pay.board)\nTheirs")?; "e.md" }
+            }
+            p.look()
+            assert told(mut p.s) != ""
+            p.does(.Type, path)?
+            p.hear()
+            p.look()
+            std.test.assert_msg(!p.s.has_news() && p.s.seen.news.contains(path), "typed on it, ${what}")
+            let known = p.s.boards.lookup("pay.board") ?? ""
+            p.s.wants.push(.Board { path: "pay.board", known: known.clone(), text: "${known}\nshop.label: Our shop" })
+            p.work()
+            p.hear()
+            p.look()
+            std.test.assert_msg(!p.s.has_news() && p.s.seen.news.contains(path), "the board, ${what}")
+            p.s.show("a.md")
+            for _ in 0..2 { p.look() }
+            std.test.assert_msg(!p.s.has_news() && !p.s.seen.news.contains(path), "left, ${what}")
+            // A look that finds nothing new goes through no page, and this one goes through all.
+            put_file(p.s.folder, "z.md", "# Z")?
+            p.look()
+            std.test.assert_eq_str("what is told after that, ${what}", told(mut p.s), "+Z")
+        }
+    }
+}
+
+test "a page that is deleted while its last words are on their way stays away, whatever answer comes between the two (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let at = 0u64
+        loop {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known(dir.path())?
+            p.begin()
+            for _ in 0..at { if p.k.reads() { p.step() } }
+            if !p.k.reads() { break }
+            p.waits = true
+            p.does(.Type, "d.md")?
+            p.does(.Drop, "d.md")?
+            assert p.s.jobs.len() == 2
+            // The window hears of the save, then the answer, and of the deletion last.
+            if p.k.take(p.s.jobs.remove(0) ?? continue) is .Some(m) { p.heard.push(.Answer(move m)) }
+            while p.k.reads() { p.step() }
+            p.hear()
+            std.test.assert_msg(p.s.page_at("d.md") is .None, "before step ${at}: ${held(p.s)}")
+            p.waits = false
+            p.work()
+            p.hear()
+            for _ in 0..2 { p.look() }
+            std.test.assert_msg(p.s.page_at("d.md") is .None && !p.s.has_news() && !std.sys.Fs.exists("${p.s.folder}/Wiki/d.md")?, "afterwards, ${at}: ${held(p.s)}")
+            at += 1
+        }
+        assert at > 3
+    }
+}
+
 test "a page that says again what was seen has no mark after the next look, also when it was put back here (#1158)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let dir = std.test.TempDir.new()?
@@ -312,20 +449,22 @@ test "a page that is touched while the very first look goes on is there with its
     }
 }
 
-test "an older page that comes late is put right by the next look, and is no news (#1158)" {
+test "an older page that comes late goes over nothing that was written here since it was asked for, and is no news (#1158)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         for asks in [false, true] {
             let dir = std.test.TempDir.new()?
             defer std.test.TempDir.close_quiet(move dir)
             let p = known_long(dir.path())?
             // It was read, then words were typed and saved, and now it comes.
+            let asked = p.s.moment
             p.s.show("a.md")
             p.s.type("My ")
             p.s.wants.push(.Keep { path: "a.md" })
             p.work()
             p.hear()
             if asks { p.begin() }
-            p.s.take_page("a.md", .Some("# A\n\nOne.\n\nTwo.\n"))
+            p.s.take_page("a.md", .Some("# A\n\nOne.\n\nTwo.\n"), asked)
+            assert p.s.pages[0].text.contains("My ") && p.s.page.page.text.contains("My ")
             while p.k.reads() { p.step() }
             p.hear()
             assert !p.s.has_news()
@@ -333,4 +472,71 @@ test "an older page that comes late is put right by the next look, and is no new
             assert !p.s.has_news() && p.s.pages[0].text.contains("My ") && p.s.page.page.text.contains("My ")
         }
     }
+}
+
+/// Lead asks for a page, and it is deleted: the page alone comes in another line than the deletion, so each can be there first, and looks can pass in between.
+test "a page that was deleted here does not come back with an answer that was asked for before, and one that is there again does (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for (after_click, receipt, looks) in [(false, false, 0u64), (false, true, 0), (false, true, 1), (false, true, 2), (true, false, 0), (true, true, 0), (true, true, 1)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known(dir.path())?
+            let case = "asked after the click ${after_click}, receipt first ${receipt}, looks ${looks}"
+            let asked = p.s.moment
+            p.waits = true
+            p.does(.Drop, "d.md")?
+            if after_click { asked = p.s.moment }
+            // It was read just before the deletion reached the disk.
+            let old = std.sys.Fs.read_text("${p.s.folder}/Wiki/d.md")?
+            p.waits = false
+            if receipt { p.work(); p.hear() }
+            for _ in 0..looks { p.look() }
+            p.s.take_page("d.md", .Some(old), asked)
+            std.test.assert_msg(p.s.page_at("d.md") is .None, case)
+            p.work()
+            p.hear()
+            p.look()
+            std.test.assert_msg(p.s.page_at("d.md") is .None && !p.s.has_news(), "afterwards, ${case}")
+            // Somebody writes it once more, and then it is asked for.
+            put_file(p.s.folder, "d.md", "# D\nagain\n")?
+            p.s.take_page("d.md", .Some("# D\nagain\n"), p.s.moment)
+            std.test.assert_msg(p.s.page_at("d.md") is .Some(_), "written again, ${case}")
+        }
+    }
+}
+
+/// A page that is away, and one with the same title that is there for the first time, count as one page with another name (`find_gone`). What was deleted or made here is neither of the two.
+test "a page that was deleted or made here is not taken for another one with its title (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let p = known(dir.path())?
+        // Another program wrote a page, and the one with its title is deleted here. The window hears what became of that only behind the answer.
+        put_file(p.s.folder, "d2.md", "# D\nother words\n")?
+        p.begin()
+        p.waits = true
+        p.does(.Drop, "d.md")?
+        p.ends()
+        assert heard_of(mut p.s) == ["+D"]
+        // Another program took a page away, and one with its title is made here.
+        std.sys.Fs.remove("${p.s.folder}/Wiki/a.md")?
+        p.begin()
+        p.waits = true
+        p.s.adding = true
+        p.s.draft = "A"
+        p.s.wants.push(.New { under: "" })
+        p.work()
+        p.ends()
+        assert heard_of(mut p.s) == ["A is gone"]
+    }
+}
+
+/// The reading goes to its end, then the window hears what became of its own wish, and three looks follow.
+priv fn Play.ends(mut p: Play) needs { std.sys.Fs } {
+    while p.k.reads() { p.step() }
+    p.hear()
+    p.waits = false
+    p.work()
+    p.hear()
+    for _ in 0..3 { p.look() }
 }

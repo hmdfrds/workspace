@@ -27,9 +27,10 @@ If the match went away, the answer stays in sight. If you have started typing or
 | On the line | What Workspace knows |
 |---|---|
 | in another chat, in Windows or in a named Linux | Return to that conversation to read the answer or reply. |
-| not sent | The line never left Workspace. Give it again with Ctrl+Enter. |
+| not sent | The line never left Workspace, or opencode does not have it. Give it again with Ctrl+Enter. |
 | delivery unconfirmed | Workspace saved the request and is waiting for confirmation from the chat. |
-| with the AI | OpenCode received the request. There is work left to do. |
+| waits for the AI | OpenCode has the request. The AI gets it with its next step. |
+| with the AI | The request stands in the conversation. There is work left to do. |
 | asks you | A helper needs a decision. Open the actual question, even if a helper of a helper asked. |
 | needs you · … | The lead says what it needs you to do. |
 | put off · … | The lead says why it set this aside. |
@@ -42,6 +43,7 @@ If the match went away, the answer stays in sight. If you have started typing or
 | not merged | A project without a server still has work outside its main line. |
 | pushed | The known commits reached the server, with some still outside the main lines. |
 | conflicts with develop | The pushed branch no longer fits. Reply to ask for an update. |
+| pushed · tests failed | Workspace saw tests fail on the newest commit of a project that has not landed yet. Each command counts as it went the last time, so a small run that passed does not hide a whole one that failed. A merge counts when tests ran on it. It stands beside "not pushed", "not merged", "pushed" and "conflicts with …". Without it nobody saw a test fail: they passed, none was seen, or the command ended with an error that names no failed test. |
 | taken back | A revert removed work that had landed. |
 | in develop | The work landed. The label names the main lines. |
 
@@ -49,7 +51,7 @@ If the match went away, the answer stays in sight. If you have started typing or
 
 The same words twice on one day are one request, as they are [one card in Tasks](tasks.md): the AI gets the words and the day, and not which of the two lines it was, so both have the same mark and the second is not sent again (#1012). On another day, or with other words, it is another request.
 
-**Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. Click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
+**Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. With the next connection Workspace [asks OpenCode](conversation.md#an-order), and the line says what became of it. Until then click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. The ID stays with a line that opencode does not have, too. If it comes after all, it is the same line, and nothing is there twice. If an unconfirmed request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
 
 Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. A line that was not sent keeps its words and loses the colour, until the tick is taken back (#1028). **×** takes the line out of this list. It leaves the words on the day.
 
@@ -84,6 +86,8 @@ During a [usage limit](agents.md#a-usage-limit), the affected lines stay **with 
 The normal quiet checks can show **no answer** before the hour. After two quiet checks, Workspace checks one helper at a time for commands it left running. Both its jobs and its activity, including descendants, must have stopped. A failed check leaves the wait in place. An empty job list proves nothing about success.
 
 ## 4. The page
+
+Today takes the first keys while a worker reads the day (#1102). A long day opens at the top with the caret at the end. Typing brings the caret into view, even when the first letter got there before the day did. Scrolling to read elsewhere stops that. [Saving](saving.md) describes what happens if the day cannot be read.
 
 A day goes from midnight to midnight, local time. Nobody is torn out of a sentence by it: the page stays over midnight, and the new day is open after ten minutes without a touch, or when you choose Today in the menu (#1134; [architecture.md](architecture.md), "Who waits, and for what"). `@tomorrow` counts from the day that the page shows. `Today/2026-12-28.md` holds one page. Typing is saved after a pause of a third of a second, and at the latest two seconds after the first letter that is not saved yet (`pkg/editor/pace.blood`, #729). A failed save keeps the draft and shows the error.
 
@@ -127,7 +131,7 @@ stateDiagram-v2
 
 - **A day that cannot be saved can be left.** The [keeper](saving.md) also tries to leave its words in an `unsaved-…-Today.json` file for the next start. If even that fails, they are still on screen.
 - **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
-- **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one. The open day is read before the first picture, all others by a worker.
+- **A day that cannot be read keeps its words.** You can already type while [Today opens](saving.md). When the page comes, your letters go after the saved words. If the read fails, [the keeper](../../pkg/today/first.blood) tries to keep your new words separately until the day can be read.
 - **A click on a card counts when the disk has it.** Until then the card waits, and nobody clicks twice (`pkg/today/linked.blood`).
 
 The test that holds this together does 3,000 random orders of typing, clicking, going to another day, saving, refusing and another program that writes (`pkg/today/keeper_tests.blood`). It found a case that no one had thought of: the disk takes a tick and says no, another program writes elsewhere on the page, and the person takes the tick back. The tick stayed, for it was taken for one of the other program. Now the page remembers what it tried, line by line (`pkg/files/unsaved.blood`).

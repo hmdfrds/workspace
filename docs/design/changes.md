@@ -113,15 +113,20 @@ A chart shows its lines like any other file. What Helm makes of it was shown unt
 
 ### Compare
 
-Two menus, first the older version, then the newer one, as now. The answer is the same list with another heading:
+Two menus, first the older version, then the newer one. The answer is a list of what the older version lacks. What it has already, also as a copy with another number, is one click away ([arrival.md](arrival.md), #1124):
 
 ```
   release-2.4  ->  develop                                    Ask    x
 
+  Of 41 changes in develop: 12 are not in release-2.4, 2 only in part      Show the 27 that are there
+
     Keep drafts for 30 days    backend    Ana
-      migration
-  > 41 changes by 9 people. The rules found nothing in them.
+      migration                not in release-2.4, 0 of 40 lines are there
 ```
+
+The sentence is never cut, for its last number matters as much as its first. It takes as many rows as it needs, and where little room is left beside the button it stands above it, as the words of Lead do above what it shows.
+
+In the second row of a card no word breaks either. What has no room goes, one after the other: the size, whose it is, when, the project. What the older version has of the change stays to its last letter, for it is why the row is here. The opened change has all of it.
 
 ### A small window
 
@@ -200,6 +205,13 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
 
 - Settings shows each repository of a folder with "Leave out" or "Show". One that is left out is gone from Changes, the Map, Search and what the AI is told. Its worktrees go with it, and so do the words behind links to it. The folders and what is left out are one value (`repo.Roots`): Settings makes it, everybody else hands it on, and a test holds that (#737).
 - A new repository in the folder is shown until somebody leaves it out. The other way round a missing project would look like a quiet one.
+- **Only what lies directly in the folder counts** (#1128). Deeper folders often hold clones that nobody works in. But the third project, in `work/team`, was missing everywhere, and nothing said so. So the page says "directly in it", and whoever adds `work` reads once "team holds 1 more project", with the button **Add team** (`below`, `pkg/vcs/find.blood`, and `pkg/settings/below.blood`).
+  - It looks one folder deeper, and only then: at every look it would be slow inside a Linux (#515).
+  - It comes behind the folder itself, which is in the list at once.
+  - A folder that was refused, for it holds no project itself, gets the same lines.
+  - Each folder is read as if it were added, and the number is how many projects come with it. Its row in the list can count more afterwards: one that is shown already, through a link or as another worktree, is none more. A project that cannot be read is named: "team: At least 1 more project. Not read: bills (its git repository is damaged)". When a Linux falls silent, the page says that what lies deeper is not known.
+  - Not counted: another worktree of a project that is there, a project that is there through a link, a folder whose name begins with a dot, a folder behind a link, and what lies deeper still. Whoever adds `team` is told what lies in that one.
+- **A project that cannot be read is named beside the number** ([nothing.md](nothing.md)): "At least 2 projects. Not read: billing (its git repository is damaged)". It said "2 projects" before. A folder that nobody may look into is not named: it may be no project at all (`repo.unread_of`). The round on "nothing" wanted it named here too.
 - Lines are found for each repository by itself: end-to-end tests may have only develop.
 
 ## 4. The facts
@@ -408,7 +420,7 @@ Fixed rules found: endpoint changed or gone (OrderController.java). They miss mo
 
 **What changed since your message is in no commit**, and `git diff HEAD` also shows the lines that were there before. So the program writes the exact difference, the one it shows, into `.changed/<sha>.diff` in the folder of the chat and names that file (#110, 28 December 2026, `pkg/vcs/exact.blood`): "what was changed since 14:05 in C:/work/ui, committed or not; exactly the lines in `.changed/5d1c0e88c1a2.diff`". Files like `.env` keep only their names in it. A short path, because the chat stands in that folder on Windows and in a Linux alike.
 
-A second AI only here, because only here is there a wish to hold the work against. The line with the wish stands there only when there is one, and below it what belongs to it: the page of the task in the same words as then, or "It stands in `Today/2026-12-24.md`. What is set in below it there belongs to the wish." The second stands for every line without a page, for Lead reads there too what was not selected or came later (#1250), and for one with a page when something was sent along (`rest_of`, `app/told.blood`, #1146). A card of the chat for several lines names each of them with its own page. The program keeps no copy of those words, so the AI reads them where they stand now.
+A second AI only here, because only here is there a wish to hold the work against. The commits that git finds for a place in the code are explained, for their heading names the place and no wish. When a line is known for some of them the question says for which ("The person asked for 5d1c0e88c1a2 with this line"), and only when each of them has one are they checked. The parts of one ticket in several projects are one change, so there one of them is enough (#1279). The line with the wish stands there only when there is one, and below it what belongs to it: the page of the task in the same words as then, or "It stands in `Today/2026-12-24.md`. What is set in below it there belongs to the wish." The second stands for every line without a page, for Lead reads there too what was not selected or came later (#1250), and for one with a page when something was sent along (`rest_of`, `app/told.blood`, #1146). A card of the chat for several lines names each of them with its own page. The program keeps no copy of those words, so the AI reads them where they stand now.
 
 **What it may call "not as asked".** Only a wish that is not met, not what nobody promised. Before it says what an edit does, it follows the value through the code around it. On 17 real changes of an open source project it told 20 of 20 hidden edits, and 41 of 48 answers about a change without a fault had nothing there, before 31 ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/64-checker/README.md), one small model, #64).
 
@@ -421,7 +433,7 @@ What came from others since Friday, and what should I know?
 Fixed rules found: migration in 74c0e88c1a2b. They miss most things.
 ```
 
-At most 100 changes are named (`NAMED`, `pkg/changes/entry.blood:116`), then "and 20 more that are not named here". Bots are left out and counted. After Compare the first line is "What is different between release-2.4 and develop, and what should I know?"
+At most 100 changes are named (`NAMED`, `pkg/changes/entry.blood:116`), then "and 20 more that are not named here". Bots are left out and counted. After Compare the first line is "What is different between release-2.4 and develop, and what should I know?" Then come the numbers of both halves, and behind each change what the older version has of it. What is there already stands last.
 
 **"Ask the AI to fetch":**
 

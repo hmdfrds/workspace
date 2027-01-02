@@ -39,8 +39,9 @@ first heading among the lines with the most of the words, and without one the fi
 above the day of this week.
 
 - On the right stands where the page is: "Shop", or "Shop / Api" for the topmost page and the nearest one, for "Api" alone can be of two projects (#397, #1129). It is cut when
-  it is too long, in the middle, for its end says the most, and the title keeps its room. In a window so narrow that nothing of it fits, two results with the same title show it below, in place of the words that
-  were found.
+  it is too long, in the middle, for its end says the most, and the title keeps its room. Two results with the same title could
+  be the same when it is cut or has no room at all. Then it stands below the title, in the whole width, in place of the words that were found.
+  When that is too little room as well, the near page that another one of them has too goes first: "Library backend / …", "Library frontend / …".
 - A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
   looked for as it is written.
 - When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
@@ -113,7 +114,7 @@ One sentence below the field says how it stands (`State.told` in `pkg/search/res
 | another program left a second version of a day, `2026-12-31 (2).md` | no page can open it, so it is not searched. The same for the notes of the map, `Notes (2).md`. Beside nothing it is named: "Not read: Today/2026-12-31 (2).md (another version of that day). In the rest: Nothing found". Beside results the number says "At least 3 found" and no more, for such a file can lie there for weeks |
 | the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
 
-The sentence takes as many rows as it needs, four at most (then its middle goes), and the results get the room that is left. Its room follows from the results and the gaps, and not from which sentence stands there at the moment: "Enter shows result 1 of 30." is shorter than the number, and with a room of its own the results moved under a button that was going down. What was not read stays behind such a word too.
+The sentence takes as many rows as it needs, four at most (then its middle goes), and the results get the room that is left. Its room follows from the results and the gaps, and not from which sentence stands there at the moment: "Enter shows result 1 of 30." is shorter than the number, and with a room of its own the results moved under a button that was going down. They move by a row when the reading ends and what was not read needs one more, or when "Results changed" comes before it, and a click on its way is refused then. What was not read stays behind such a word too.
 
 The day on the screen is newer than its file, so the file is passed over. But not while Today has nothing of that day because it could not read it: then the words come from the file (#1129).
 

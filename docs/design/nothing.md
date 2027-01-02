@@ -24,7 +24,7 @@ flowchart LR
 | something **failed** | Not read: shop (git gave no answer). In the rest: Nothing changed since Fri | At least 12 files changed since Fri. Not read: shop (git gave no answer) |
 | a **rule** of ours left something out | Not read: the oldest changes of shop (only the newest are counted). In the rest: Nothing changed since Fri | At least 12 files changed since Fri |
 
-- It stays one sentence, in the place of the ordinary one. On an ordinary morning nothing is different. Search gives it as many rows as it needs, up to four (#1129), elsewhere it is one line.
+- It stays one sentence, in the place of the ordinary one. On an ordinary morning nothing is different. Search gives it as many rows as it needs, up to four (#1129), Settings as many as it needs (#1128), and elsewhere it is one line.
 - Below the map the last answer stays for the first second of a look that the clock begins (rule 14 of the Map).
 - What failed is always named. What a rule leaves out is named only beside "nothing", where it could make the sentence false.
 - The gap comes first, for a narrow window cuts the end.
@@ -43,7 +43,7 @@ The line below the map ([#1127](https://github.com/hmdfrds/workspace/issues/1127
 1. **While Changes asks anything, nothing is final**, but for the second of rule 14. And whoever opens a page while git still answers for another one gets a look of its own at once, when that round does not bring what the page needs. One function knows that for the Map, for Changes and for a visit (`State.comes`, `pkg/changes/guest.blood`).
 2. **While the files of a project are asked for, the old ones do not count.**
 3. It goes over the projects it is about, not over those that came.
-4. A history that could not be read is a gap. One is none yet: in a comparison of two versions a git that gave no answer is taken for "has no such version" (`pkg/vcs/story.blood`), and the line says "Nothing" beside it. That comes with [#1124](https://github.com/hmdfrds/workspace/issues/1124), which writes that reading anew.
+4. A history that could not be read is a gap, also when git gave no answer about one of the two versions of a comparison. **While a comparison still looks which of its rows the older version has, nothing is final** ([arrival.md](arrival.md), [#1124](https://github.com/hmdfrds/workspace/issues/1124)): only the rows of the half that is shown in Changes count on the map, and the line names that half.
 5. Every commit that was asked and has no answer is a gap, and nobody waits for it for ever. **A git that said nothing** is asked again at the next look, and then less and less often, at most 21 minutes apart. **What git refused** is asked again when something moved in that project, and at least every ten minutes, when a history is read anew in any case. Where nobody can listen to a project, nobody knows that something moved, and only opening the Map asks again. Whoever opens the Map asks for both at once. It is the rule of the [architecture](architecture.md) ("What is not known takes nothing else with it"), and the line names which of the two it is.
 6. A commit that is never asked for is a gap by rule: behind the newest 1,000, behind the 5,000 of Changes, and where a clone is cut off.
 7. The files of commits are asked for with every list of projects. A history that came while another page was open is not asked for again, so nothing else would do it. The same when somebody opens the Map while a round still goes on: a history that came before is told to nobody.
@@ -70,6 +70,8 @@ With the mouse on a box its own text takes the place of the line, so its number 
 
 ## The other pages
 
-Each changes in a pull request of its own, and its old way goes with it. Search has it since [#1129](https://github.com/hmdfrds/workspace/issues/1129) ([search.md](search.md), "Empty, reading, and what could not be read"). To come: Settings ([#1128](https://github.com/hmdfrds/workspace/issues/1128)), "Used by" ([#1130](https://github.com/hmdfrds/workspace/issues/1130)), Changes, and then whatever is touched. What they need besides, one word for the AI, is in the round.
+**Settings** has it: the number of projects in a folder ([changes.md, 3.2](changes.md#32-a-folder-with-many-repositories-added-2026-12-25), [#1128](https://github.com/hmdfrds/workspace/issues/1128)).
+
+Each other one changes in a pull request of its own, and its old way goes with it. Search has it since [#1129](https://github.com/hmdfrds/workspace/issues/1129) ([search.md](search.md), "Empty, reading, and what could not be read"). To come: "Used by" ([#1130](https://github.com/hmdfrds/workspace/issues/1130)), Changes, and then whatever is touched. What they need besides, one word for the AI, is in the round.
 
 **One reader for folders** was to come together with Search. It is `files.Reading`, and [#1158](https://github.com/hmdfrds/workspace/issues/1158) builds it: it lists a folder, reads one file a step and tells what is no text, what could not be read and what could not be listed. Days and wiki pages are read for Search with it in the step of #1158 behind #1129. With that step the reader of days (`today.read_all`) goes, and the test comes that no new place lists a folder by hand. Until then #1129 would have built a second one for a few days. Of the notes of the map only names are looked for and nothing is read, so the map lists its folder itself, and a folder that cannot be listed is a gap.
