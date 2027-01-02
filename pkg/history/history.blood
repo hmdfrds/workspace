@@ -95,8 +95,8 @@ pub enum Msg {
 
 pub enum Job {
     /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds. `marks`: none when nobody read them yet, and then they still lie on the disk.
-    /// Read: all pages and the store. `done`: the pages that the program changed. Enter: what is new in them. `own`: of these the reading does not count (`plan`).
-    Read { folder: str, done: Vec<str>, since: i64, now: i64, marks: Option<Vec<files.Mark>> = Option<Vec<files.Mark>>.None, known: Vec<Look> = [] }
+    /// `moves`: the two names of each refused move that can still come (`look_again`). Read: all pages and the store. `done`: the pages that the program changed. Enter: what is new in them. `own`: of these the reading does not count (`plan`).
+    Read { folder: str, done: Vec<str>, since: i64, now: i64, marks: Option<Vec<files.Mark>> = Option<Vec<files.Mark>>.None, known: Vec<Look> = [], moves: Vec<(str, str)> = [] }
     Enter { folder: str, done: Vec<Done>, own: Vec<str>, read: Reading }
     Every { folder: str, deleted: bool, now: i64, most: u64 = MOST }
     List { folder: str, path: str, now: i64, most: u64 = MOST }
@@ -123,22 +123,35 @@ priv const TRIES: u64 = 1_000
 /// What is not sure keeps its place, and earns no version until somebody reads what stands there (#1235).
 pub fn State.note(mut s: State, acts: Vec<files.Act>, now: i64, seen: Vec<str> = []) {
     let start = "${s.folder}/"
-    for a in acts {
+    // Whether the first half of a refused move was left out: then the other one is too, and if not, neither is.
+    let left_out = false
+    for ix in 0..acts.len() {
+        let a = acts[ix]
         if !a.path.starts_with(start) { continue }
         let path = a.path[start.len..a.path.len].clone()
         if !keeps(path) { continue }
         // The same try once more, as every 20 seconds while a disk says no: nothing new is known, and nobody wrote.
-        if !a.sure && s.waiting(path) is .Some(w) && w.was == a.was && w.now == a.now && w.ai == a.ai { continue }
+        let (to, from) = (inside(start, a.to), inside(start, a.from))
+        let again = if !a.sure && from != "" && ix > 0 && acts[ix - 1].to == a.path { left_out } else { s.is_same_try(a, path) && (to == "" || ix + 1 == acts.len() || acts[ix + 1].from != a.path || s.is_same_try(acts[ix + 1], to)) }
+        left_out = again
+        if again { continue }
         let was = files.name_in(a.was)
         // The person and the AI by turns: once this one stands there, nobody has the words of the one before (`by_steps`).
         let words: Option<str> = if s.has_step(path, was, !a.ai) { in_words(a.was) } else { .None }
-        files.mark(mut s.marks, files.Mark { path: path.clone(), was, now: files.name_in(a.now), seen: seen.contains(path), ai: a.ai, sure: a.sure, words })
+        files.mark(mut s.marks, files.Mark { path: path.clone(), was, now: files.name_in(a.now), seen: seen.contains(path), ai: a.ai, sure: a.sure, words, other: if a.sure { "" } else if to != "" { to.clone() } else { from.clone() } })
         s.marked = true
         if !s.own.contains(path) { s.own.push(path.clone()) }
-        put(mut s.done, Done { path, was: a.was.clone(), now: a.now.clone(), at: now, to: if a.to.starts_with(start) { a.to[start.len..a.to.len].clone() } else { "" }, ai: a.ai, stage: if a.sure { .More } else { .Unconfirmed } })
+        put(mut s.done, Done { path, was: a.was.clone(), now: a.now.clone(), at: now, to, from, ai: a.ai, stage: if a.sure { .More } else { .Unconfirmed } })
         s.last = now
     }
 }
+
+priv fn State.is_same_try(s: State, a: files.Act, path: str) -> bool {
+    let start = "${s.folder}/"
+    !a.sure && s.waiting(path) is .Some(w) && w.was == a.was && w.now == a.now && w.ai == a.ai && w.to == inside(start, a.to) && w.from == inside(start, a.from)
+}
+
+priv fn inside(start: str, path: str) -> str { if path.starts_with(start) { path[start.len..path.len].clone() } else { "" } }
 
 /// Whether the AI, or the person, left the page as `now` names it.
 priv fn State.has_step(s: State, path: str, now: str, ai: bool) -> bool {
@@ -233,7 +246,7 @@ fn State.ask(mut s: State, now: i64) {
     if s.off { return }
     s.busy = true
     s.own = []
-    s.jobs.push(.Read { folder: s.folder.clone(), done: [d.path.clone() for d in s.done], since: s.looked, now, marks: s.found.clone(), known: std.mem.replace(mut s.known, []) })
+    s.jobs.push(.Read { folder: s.folder.clone(), done: [d.path.clone() for d in s.done], since: s.looked, now, marks: s.found.clone(), known: std.mem.replace(mut s.known, []), moves: open_moves([mark_from(d) for d in s.done]) })
 }
 
 /// From outside: every save that was given before the answer to `Read` has answered, and was noted. What was read can be kept now.
@@ -325,9 +338,9 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
 /// `local`: seconds as the day and hour where the person is.
 pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i64| -> Option<std.time.DateTime>) -> Msg needs { std.sys.Fs, std.sys.Process } {
     match move job {
-        .Read { folder, done, since, now, marks, known } => {
+        .Read { folder, done, since, now, marks, known, moves } => {
             let looks = known
-            try { .Read(read(git, folder, done, since, now, marks, mut looks)?) } catch { NoStore { why } => .Kept { at: now, trouble: why, left: [], hour: on_clock_at(now, local), known: looks } }
+            try { .Read(read(git, folder, done, since, now, marks, mut looks, moves)?) } catch { NoStore { why } => .Kept { at: now, trouble: why, left: [], hour: on_clock_at(now, local), known: looks } }
         }
         .Enter { folder, done, own, read } => {
             let some = false
@@ -335,7 +348,7 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
             // during the reading belongs to a later look (#1135).
             observed(mut done, read.disk, own)
             let trouble = try { some = keep(git, folder, done, own, read, who)?; "" } catch { NoStore { why } => why }
-            .Kept { at: read.now, trouble: trouble.clone(), some, left: if trouble == "" { [d.clone() for d in done if d.stage == .Unconfirmed] } else { done }, hour: on_clock_at(read.now, local), known: read.looks.clone(), open: still_open(read.marks, read.disk) }
+            .Kept { at: read.now, trouble: trouble.clone(), some, left: if trouble == "" { undecided(done, read.disk, own) } else { done }, hour: on_clock_at(read.now, local), known: read.looks.clone(), open: still_open(read.marks, read.disk) }
         }
         .Every { folder, deleted: only, now, most } => {
             let trouble = ""
@@ -354,9 +367,18 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
     }
 }
 
+/// As `undecided`, for a step: the new name of a refused move has this now.
+fn found_now(m: files.Mark, there: str) -> files.Mark { if m.other != "" && m.now != "" { files.Mark { was: there.clone(), ..m.clone() } } else { m.clone() } }
+
 /// The refused writes of an earlier program whose page is as it was before them. The old bytes prove nothing (docs/design/saving.md): the disk may still do it, and then it is known whose it is.
 priv fn still_open(marks: Vec<files.Mark>, disk: Vec<Found>) -> Vec<files.Mark> {
-    [m.clone() for m in marks if !m.sure && m.deed is .None && m.was == match disk.find_index(|f| f.path == m.path) { .Some(ix) => disk[ix].name.clone(), .None => "" }]
+    let open: Vec<files.Mark> = []
+    for ix in 0..marks.len() {
+        let m = marks[ix]
+        if m.sure || m.deed is .Some(_) { continue }
+        if if m.other == "" { lies_at(disk, m.path) == m.was } else { files.moved_by(marks, ix, |p| .Some(lies_at(disk, p))) is .None } { open.push(found_now(m, lies_at(disk, m.path))) }
+    }
+    open
 }
 
 /// Asked for so much earlier than the change itself, for a step begins before it writes [choice].
@@ -368,13 +390,15 @@ pub struct Reading { disk: Vec<Found>, store: std.Map<str, str>, tip: str, since
 
 priv fn on_clock_at(now: i64, local: |i64| -> Option<std.time.DateTime>) -> str { match local(now / 1000) { .Some(t) => on_clock(t), .None => "" } }
 
-priv fn read(git: Git, folder: str, done: Vec<str>, since: i64, now: i64, marks: Option<Vec<files.Mark>>, mut looks: Vec<Look>) -> Reading needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+priv fn read(git: Git, folder: str, done: Vec<str>, since: i64, now: i64, marks: Option<Vec<files.Mark>>, mut looks: Vec<Look>, moves: Vec<(str, str)>) -> Reading needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     begin(git, folder)?
     unlock(folder, now)
     let tip = newest(git, folder)?
     let store = held(git, folder, tip)?
-    let disk = pages(folder, store, done, now, mut looks)?
     let there = match marks { .Some(all) => all.clone(), .None => files.marks_in(folder) }
+    let disk = pages(folder, store, done, now, mut looks)?
+    look_again(folder, open_moves(there), mut disk)?
+    look_again(folder, moves, mut disk)?
     Reading { disk: move disk, store: move store, tip, since, now, marks: move there, looks: looks.clone() }
 }
 

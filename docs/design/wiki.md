@@ -348,7 +348,7 @@ stateDiagram-v2
 | both took the same lines away | they are gone |
 | both changed the same line, or one changed what the other took away | not joined. The other version goes beside the page |
 | the file is empty, or only the beginning of what it was | not joined, for a program may be in the middle of writing it |
-| the file was deleted | the page is written again, for its words are only in the window |
+| the file was deleted or moved | the page is written again, for its words are only in the window. Nobody looked where it went, so the program says "removed or moved" |
 | it cannot be written | the text stays in the window, "This page could not be saved" is said, and the next save tries again. Nothing of the file is taken over, or it would count as typed here |
 | the file changes while the new one is being written, which takes seconds on a busy disk | it is compared once more when the new one lies flushed beside it, and joined or put beside like any other (#938) |
 | somebody writes it again and again, faster than the disk | after five tries nothing is written: the text stays in the window, and the next save tries again |
