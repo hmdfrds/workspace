@@ -1,30 +1,64 @@
 namespace files
 
-test "a lost reply is matched by the exact bytes, including the old line ends (#128)" {
+test "what was refused is told at once, and whether it is sure: by the exact bytes, including the old line ends (#128, #1288)" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
         let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
         std.sys.Fs.make_dir_all("/w")?
         let path = "/w/today.md"
         let first = std.bytes.of_str("${MARK}One\r\n")
         let after = std.bytes.of_str("One\nTwo")
-        std.sys.Fs.write(path, first)?
-        let a = Act { path: path.clone(), was: raw(path)? }
-        a.now = .Some(after.clone())
-        let unsure = Unsure {}
+        std.sys.Fs.write(path, first.clone())?
+        let a = Act { path: path.clone(), was: raw(path)?, now: .Some(after.clone()) }
         let acts: Vec<Act> = []
-        assert a.confirm(mut unsure, mut acts) == .Some(false) && acts.len() == 0
+        // The old bytes: it can still come.
+        assert a.refused(mut acts) == .Some(false) && acts.len() == 1 && !acts[0].sure
+        // Somebody else's: this one never comes.
         std.sys.Fs.write(path, std.bytes.of_str("Somebody else"))?
-        assert a.confirm(mut unsure, mut acts) is .None && acts.len() == 0
+        assert a.refused(mut acts) is .None && acts.len() == 1
+        // Nobody can look: the first read of the file, and the two looks above.
         std.sys.Fs.write(path, after)?
-        assert unsure.acts.len() == 0
-        // The next read, after the first snapshot and two checks.
         std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, read_eio_at: 4 })
-        assert a.confirm(mut unsure, mut acts) is .None && acts.len() == 0
+        assert a.refused(mut acts) is .None && acts.len() == 2 && !acts[1].sure
         std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
-        assert unsure.acts.len() == 1
-        assert a.confirm(mut unsure, mut acts) == .Some(true) && unsure.acts.len() == 0
-        assert acts.len() == 1 && !acts[0].ai && acts[0].was == .Some(first) && acts[0].now == .Some(after)
+        assert a.refused(mut acts) == .Some(true) && acts.len() == 3 && acts[2].sure
+        for x in acts { assert !x.ai && x.was == .Some(first.clone()) && x.now == .Some(after.clone()) }
     }
+}
+
+priv layer Stays(): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.TimedOut, path) }
+    ..
+}
+
+test "a deletion that the disk refused is told at once, and a write that never came to its name is not (#1288)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+        std.sys.Fs.make_dir_all("/w")?
+        let path = "/w/today.md"
+        std.sys.Fs.write(path, std.bytes.of_str("one"))?
+        let acts: Vec<Act> = []
+        let said = provide { Stays } { try { remove(path, mut acts)?; "gone" } catch { std.sys.IoError { .. } => "no" } }
+        assert said == "no" && acts.len() == 1 && !acts[0].sure && acts[0].was == of("one") && acts[0].now is .None
+        // No room for the page beside it, so nothing was asked for its name, and nothing can come later.
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 4 })
+        assert replace_seen(path, "one", "one and two", false, mut acts) == Replaced.Refused && acts.len() == 1
+        std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+        assert std.sys.Fs.read(path)? == std.bytes.of_str("one")
+    }
+}
+
+test "a write that got no answer arrived when its lines stand there, whatever somebody else did to the others, and nothing is made equal first (#1235, #1288)" {
+    let (was, now) = ("one\ntwo\nthree", "one\nmine\nthree")
+    for (next, came) in [
+        (now.clone(), true), (was.clone(), false), ("one\nmine\nthree\ntheirs", true), ("theirs\none\nmine\nthree", true), ("one\ntheirs\nthree", false), ("", false)
+        // Another program changed the line ends, or put a mark in front: those are not the lines we wrote.
+        ("one\r\nmine\r\nthree", false), ("${MARK}one\nmine\nthree", true), ("${MARK}mine\ntwo\nthree", false)
+    ] { std.test.assert_eq_str(next, "${arrived(of(was), of(now), of(next))}", "${came}") }
+    // A new page has no lines of before, and one that is taken away has none after.
+    assert arrived(.None, of("a"), of("a")) && !arrived(.None, of("a"), of("a\nb")) && !arrived(.None, of("a"), .None)
+    assert arrived(of("a"), .None, .None) && !arrived(of("a"), .None, of("a"))
+    // No text: only the same bytes.
+    assert arrived(of("a"), .Some([255u8]), .Some([255u8])) && !arrived(of("a"), .Some([255u8]), .Some([255u8, 10]))
 }
 
 priv fn of(text: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(text)) }

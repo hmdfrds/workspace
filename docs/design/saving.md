@@ -151,9 +151,30 @@ The fresh name is private during the move and cleanup. A program that finds it a
 
 **A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders each for the wiki, the days and the tasks, and now no page is put beside another in any of them.
 
-**A write with no answer** ([#1235](https://github.com/hmdfrds/workspace/issues/1235)). A conditional writer keeps the author and the exact bytes on both sides of the edit. When the write reports an error it looks at the file again. If the look also fails, `files.Unsure` keeps that change. On a new file the name must have been offered. A name already taken proves nothing about our work. A successful link gives us the name even if the last flush fails.
+**A write with no answer** ([#1235](https://github.com/hmdfrds/workspace/issues/1235), [#1288](https://github.com/hmdfrds/workspace/issues/1288)). Whoever wrote knows whose the change is, and the disk says later whether it came. So it is told at once and in its place among the others, with the exact bytes on both sides, and marked as not sure (`files.Act.sure`). Nobody keeps it back until somebody can look. The [history](wiki-history.md#the-rule-that-matters) and the news of the wiki settle it with what is read next, by one function (`files.arrived`).
 
-Only a match tells History about the change. A different file or a missing one settles it too: then we claim nothing. Our bytes may have been there and been written over. A failed look settles nothing. When Tasks or Secrets still cannot tell, their receipt passes that decision to [History](wiki-history.md#the-rule-that-matters). No retry of the write follows from that receipt.
+```mermaid
+stateDiagram-v2
+  state "not sure" as open
+  state "came" as came
+  state "never came" as never
+  [*] --> came: the disk took it, or a look finds it
+  [*] --> open: the disk said no after it was asked for the name
+  [*] --> [*]: refused before that
+  open --> open: nobody can look, or the old bytes stand there
+  open --> came: our bytes, or every line that we changed
+  open --> never: anything else, or the next change is made on the old bytes
+```
+
+- **The old bytes prove nothing.** A Linux whose disk stood still for ten seconds said no, showed the old words, and did then what it had been asked for ([measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1288-who-wrote/late.md)).
+- **Only a name that was asked for can still come.** The new page is made and flushed beside the old one before that, and a disk that stands still refuses already there. So at most one change of a page is on its way, and of many tries in an hour one page waits in the memory.
+- **Nothing is made equal before it is compared.** Another mark or other line ends are other bytes, and another program put them there ([why](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1235-next-look/debate.md)). Only the wiki, which has no bytes, compares the texts that it shows.
+- No try is made again because of this. The same try once more, every 20 seconds, is nothing new: nobody wrote, and no mark and no page is read or written for it.
+- **History does not wait for it.** It opens with what git has, and the change comes when it is decided.
+- **When the program ends before it is settled**, `written.json` says by its name what the page would be (`files.Mark`). It holds one step for each place where git or the page can stop: a change of hands, a refused write, and what git is given. The next start walks from what git has to what stands there. When it lands later it is known whose it was, and when it never comes the mark fits nothing. The steps stay until git has them, also over several starts (the limit stands below), and that of a refused write as long as the page is as it was before. The marks are written after every save, as the last thing before the window goes, for a worker can take a minute longer, and once more when an answer came after that. While the window waits for a disk that refuses they are written too. A file of refused words tells the history nothing any more.
+- **The person and the AI by turns.** Whoever writes second goes over the words of the first, and then they stand nowhere. So the second step has them too (`files.Mark.words`), and the next start makes two versions, each under its writer, as it would have been without the end. Those who cannot be told apart, because the bytes are no text, are nobody's of this program ([the rule](wiki-history.md#the-rule-that-matters)). Considered: all of it to the last writer (then the words of the AI have the person's name) and to nobody (then a change is another program's that no other program made). The price: until git has them, mostly one to five minutes, `written.json` holds a copy of the page for each change of hands. It lies beside the page itself. Where there is no git, or its store is damaged, nobody ever takes them. So the copies go after ten refused looks, and a password that left the page does not stay in them. The step keeps its names, for a git that comes back after an hour still needs them: whoever wrote alone keeps their name, and two by turns are another program's, as bytes that are no text. After 1,000 refused looks, two days of work, the step goes too, so that the file stays small (`COPIES` and `TRIES`, `pkg/history/history.blood`). Starts alone do not count, for a program that is closed at once asked nobody.
+
+[Two designs, a critic and 115,680 orders of events](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1288-who-wrote/critic.md): a change that is told once it is decided came behind newer ones of other pages in 1,920 of 44,064 orders, one that is told at once in none.
 
 **Tasks.** A task is changed by the person, by an AI, by the box on its day and by other programs. So the keeper alone knows what the files hold, and each receipt brings every file that is another one since the last receipt (`pkg/tasks/keeper.blood`, [tasks.md](tasks.md#who-writes-the-files)).
 
