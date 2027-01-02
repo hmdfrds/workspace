@@ -45,7 +45,9 @@ stateDiagram-v2
   Said --> Nothing: the page says it, the AI does not get it
 ```
 
-**Nothing is taken from what is open where the caret stands.** The next letter can make another password of it: of `||||` with the caret between, the first letter went into Secrets and the rest stayed on the page. So such a page counts as half typed and is not saved, until the next letter decides or the caret leaves.
+**While you type.** If the caret stands between the two pairs in `||||`, typing the first letter must leave room for the next. The vault waits until the text or the position of the caret settles what the pairs mean.
+
+**After you leave the line.** When a pair is still missing, [the edit waits in memory](saving.md) (#1110). **Go to line** puts the caret where the pair belongs. That can be before a word next to a saved name. Finishing or removing the entry lets the page save. Other pages need not wait.
 
 **Code inside.** A backtick behind a space, with a word right behind it, begins a piece of code also in a password that is open; strokes in it close nothing. Any other backtick is a letter of the password.
 

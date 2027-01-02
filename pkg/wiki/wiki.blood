@@ -87,8 +87,8 @@ pub struct State {
     landed: bool = false
     /// Pages that are being deleted, until the disk has done it.
     leaving: Vec<Page> = []
-    /// The page that was open, with so many changes, when one was deleted or wanted back. Is it still so when that one comes, then it comes on the screen too.
-    awaits: Option<(str, u64)> = .None
+    /// The one receipt still allowed to change the page on the screen.
+    awaits: Option<ReturnTo> = .None
     /// Changes of the order that wait for SUMMARY.md, and what that file held last (due.blood).
     due: Vec<Owed> = []
     listed: str = ""
@@ -304,9 +304,29 @@ pub fn State.title(s: State, l: Line) -> str {
     if l.words != "" { plain(l.words) } else { l.path.clone() }
 }
 
+/// Choosing a place ends the earlier wish to see a page, even when
+/// the new place is on the very same page. A scroll alone leaves it.
+fn State.chose_place(mut s: State) {
+    s.wanted = ""
+    s.awaits = .None
+}
+
+/// A search result, a heading or a link on the page already open.
+pub fn State.turn_there(mut s: State, at: u64, caret: bool, guest: bool) {
+    s.chose_place()
+    if caret { s.page.go_to(at, guest) } else { s.page.look_at(at, guest) }
+}
+
 /// Answers. Nothing here touches the disk or waits: that is asked for in `jobs`. What comes out is for the
 /// program around.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match msg {
+        .Page(.Page { stroke: .Scroll, .. }) | .Page(.Page { stroke: .Drop, .. }) | .Page(.Page { stroke: .Copy, .. }) => {}
+        .Open { .. } | .Add { .. } | .Tree { act: .Hold { .. }, .. } | .Tree { act: .Show { .. }, .. }
+        | .Below { act: .Go { .. }, .. } | .Below { act: .Look { .. }, .. }
+        | .Page(.Find { .. }) | .Page(.Page { .. }) => s.chose_place()
+        _ => {}
+    }
     // A row or a page that was only asked for now is drawn with the next picture, and takes the keys after that.
     let soon = std.time.millis(20)
     match move msg {
@@ -316,7 +336,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             if s.order.at(path) is .Some(_) { s.turn_to(path); s.compare(changed); if !beside { cmds.after(soon, .Write) } } else { s.wanted = path; s.early = s.asking }
             s.here = true
             s.lists = false
-            s.adding = false
+            s.dismiss_title()
             s.beside = beside
             s.ask()
         }
@@ -331,7 +351,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
                 .Point { mouse } => s.mouse = mouse
                 .Keys(on) => s.keys = on
                 .Show { id } => s.turn_to(id)
-                .Hold { id, y } => { s.adding = false; s.turn_to(id); s.held = y }
+                .Hold { id, y } => { s.dismiss_title(); s.turn_to(id); s.held = y }
                 // The line shows where the page goes, and no row is under the mouse until it is moved again.
                 .Over { step } => { s.over = .Some(step.clone()); s.mouse = -1.0 }
                 .Drop => {
@@ -355,24 +375,21 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Write => if s.here && !s.adding { s.lists = false; cmds.focus(if s.compares { s.compare_id() } else { s.page_id() }) }
         .Keep { path, change } => if s.pace.due(change, s.page.page.changes) || s.open != path { s.wants.push(.Keep { path }) }
         .Add { under } => {
-            if !s.adding { s.draft = ""; s.title_values.all = []; s.wants.retain(|w| !(w is .New { .. })) }
-            s.adding = true
-            s.reveal(under)
-            s.closed.retain(|c| c != under)
-            s.under = under
+            if s.draft == "" { s.under = under }
+            s.begin_title()
             cmds.focus(s.title_id())
         }
-        .Lists(on) => { s.lists = on; if !on { s.adding = false }; cmds.focus(s.tree_id()) }
-        .Draft { title } => {
+        .Lists(on) => { s.lists = on; if !on { s.dismiss_title() }; cmds.focus(s.tree_id()) }
+        .Draft { title } => if s.adding {
             // The earlier Enter can still be waiting for the vault. An
             // edit takes it back. Only a fresh Enter confirms the new title.
             if title != s.draft { s.title_values.changed(s.draft, title); s.wants.retain(|w| !(w is .New { .. })) }
             s.draft = title
         }
-        .Create => if s.draft.trim() != "" && !s.wants.any(|w| w is .New { .. }) { s.wants.push(.New { under: s.under.clone() }) }
-        .Leave => { s.adding = false; s.over = .None; s.held = -1.0; cmds.focus(s.tree_id()) }
+        .Create => if s.adding && s.draft.trim() != "" && markdown.unfinished_in(s.draft) is .None && !s.wants.any(|w| w is .New { .. }) { s.wants.push(.New { under: s.under.clone() }) }
+        .Leave => { s.dismiss_title(true); s.over = .None; s.held = -1.0; cmds.focus(s.tree_id()) }
         .Delete => { s.wants.push(.Drop { id: s.open.clone() }); cmds.focus(s.tree_id()) }
-        .Return => s.wants.push(.Return)
+        .Return => s.ask_back()
         .History => {
             let ix = s.written() ?? return .None
             return .Some(.History { path: "Wiki/${s.pages[ix].path}", title: s.pages[ix].title.clone() })
@@ -550,8 +567,9 @@ pub fn State.values(mut s: State) -> markdown.Values {
     let found = markdown.Values {}
     // The first Save includes the title in the text, the path and the order.
     if s.confirmed() { s.title_values.watch("title", s.draft, mut found) }
+    else { found.check_field("title", s.draft) }
     let page = s.written()
-    if page is .Some(ix) { s.page.watch(s.pages[ix].path, mut found) }
+    if page is .Some(ix) { s.page.watch(s.pages[ix].path, mut found, s.pages[ix].unsaved) }
     for ix in 0..s.pages.len() { if s.pages[ix].unsaved && page != .Some(ix) { s.left.pending.watch(s.pages[ix].path, s.pages[ix].text, mut found) } }
     found
 }
@@ -585,6 +603,48 @@ priv fn State.typed(mut s: State, before: u64) -> Option<str> {
     s.pages[ix].write(s.page.page.text)
     s.pages[ix].unsaved = true
     .Some(s.pages[ix].path.clone())
+}
+
+/// A hidden draft still belongs under the same page.
+priv fn State.begin_title(mut s: State) {
+    s.adding = true
+    let parent = s.under.clone()
+    s.reveal(parent)
+    s.closed.retain(|c| c != parent)
+}
+
+priv fn State.hide_title(mut s: State) {
+    s.adding = false
+    s.wants.retain(|w| !(w is .New { .. }))
+}
+
+/// Moving away from an unfinished title hides it. Only Esc in the
+/// title cancels it. A late Enter must never make the page.
+priv fn State.dismiss_title(mut s: State, cancel: bool = false) {
+    if !s.adding { return }
+    s.hide_title()
+    if !cancel && markdown.unfinished_in(s.draft).is_some() { return }
+    s.draft = ""
+    s.title_values.all = []
+}
+
+/// Find the page by path, even if its place in the tree changed. The
+/// position comes from today's text, never from the earlier warning.
+pub fn State.finish_entry(mut s: State, owner: str) -> Option<ui.Id> {
+    s.chose_place()
+    s.here = true
+    s.lists = false
+    s.beside = false
+    s.compares = false
+    if owner == "title" && s.draft != "" { s.begin_title(); return .Some(s.title_id()) }
+    let ix = s.order.of_path(owner) ?? return .None
+    let id = s.order.lines[ix].id.clone()
+    s.hide_title()
+    s.turn_to(id)
+    let line = markdown.unfinished_in(s.page.page.text) ?? return .None
+    s.page.go_to(line.to)
+    s.page.follow = true
+    .Some(s.page_id())
 }
 
 pub fn State.tree_id(s: State) -> ui.Id { s.home.child("wiki").child("side").child("tree") }
