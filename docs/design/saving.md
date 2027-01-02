@@ -134,8 +134,9 @@ stateDiagram-v2
 - **The old bytes prove nothing.** A Linux whose disk stood still for ten seconds said no, showed the old words, and did then what it had been asked for ([measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1288-who-wrote/late.md)).
 - **Only a name that was asked for can still come.** The new page is made and flushed beside the old one before that, and a disk that stands still refuses already there. So at most one change of a page is on its way, and of many tries in an hour one page waits in the memory.
 - **Nothing is made equal before it is compared.** Another mark or other line ends are other bytes, and another program put them there ([why](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1235-next-look/debate.md)). Only the wiki, which has no bytes, compares the texts that it shows.
-- No try is made again because of this.
-- **When the program ends before it is settled**, `written.json` says by its name what the page would be (`files.Mark`). When it lands later it is known whose it was, and when it never comes the mark fits nothing. A file of refused words tells the history nothing any more.
+- No try is made again because of this. The same try once more, every 20 seconds, is nothing new: nobody wrote, and no mark and no page is read or written for it.
+- **History does not wait for it.** It opens with what git has, and the change comes when it is decided.
+- **When the program ends before it is settled**, `written.json` says by its name what the page would be (`files.Mark`). When it lands later it is known whose it was, and when it never comes the mark fits nothing. The marks are written after every save, as the last thing before the window goes, and once more when an answer came after that. A file of refused words tells the history nothing any more.
 
 [Two designs, a critic and 115,680 orders of events](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1288-who-wrote/critic.md): a change that is told once it is decided came behind newer ones of other pages in 1,920 of 44,064 orders, one that is told at once in none.
 
