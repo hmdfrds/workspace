@@ -316,11 +316,11 @@ test "a box that is ticked on a day reaches its task, also when the file of that
         // A box belongs to the first page with its title from its own day on (homes.blood).
         let (file, day) = ("20240103-090000.md", "2024-01-02")
         let (open, done) = (markdown.boxes_in("- [ ] Task 3"), markdown.boxes_in("- [x] Task 3"))
-        for when in ["ticked then", "typed then"] {
+        for when in ["ticked then", "ticked then, and nobody can read it", "typed then"] {
             let dir = std.test.TempDir.new()?
             defer std.test.TempDir.close_quiet(move dir)
             let home = dir.path()
-            let p = if when == "ticked then" { blinked(home, file)? } else {
+            let p = if when != "typed then" { blinked(home, file)? } else {
                 let p = known(home, true)?
                 p.look()
                 p.s.before_day(day, open, done)
@@ -332,7 +332,11 @@ test "a box that is ticked on a day reaches its task, also when the file of that
                 std.sys.Fs.rename("${home}/away.md", "${home}/Tasks/${file}")?
                 p
             }
-            if when == "ticked then" { p.s.before_day(day, open, done); p.work() } else { p.type(file, "\nmine") }
+            match when {
+                "ticked then" => { p.s.before_day(day, open, done); p.work() }
+                "typed then" => p.type(file, "\nmine")
+                _ => provide { refused.Held(file, true, false) } { p.s.before_day(day, open, done); p.work() }
+            }
             p.hear()
             std.test.assert_eq_str("said, ${when}", p.s.said.note, "")
             p.s.saved_day(day, done)
@@ -404,5 +408,117 @@ test "what becomes of one task is read from its one file, and the look goes on (
             }
             std.test.assert_msg(p.k.reads() && std.sys.Fs.exists(path)? && p.k.tasks[1].file == file && p.k.tasks[1].known == wanted, "${what}: ${p.k.tasks[1].raw()}")
         }
+    }
+}
+
+/// The box of the second task on a day.
+priv fn its_box() -> Vec<OnDay> fails { NoList } { on_days([Turned { day: "2024-01-02", which: markdown.Which { of: 1 }, line: "- [ ] Task 2", to: "- [x] Task 2" }])? }
+
+test "no answer takes a card from the board whose file is there or cannot be read (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } { provide { refused.Timed() } {
+        let (file, path) = ("20240102-090000.md", "/home/Tasks/20240102-090000.md")
+        for what in ["deleted, and nobody can read it", "Undo, and another program was quicker", "Undo, and nobody can read it then", "saved with a box, and the list refuses"] {
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            let p = if what.starts_with("Undo") { known("/home", true)? } else { blinked("/home", file)? }
+            match what {
+                "deleted, and nobody can read it" => provide { refused.Held("/${file}", true, false) } {
+                    p.does(.Drop, file)?
+                    p.hear()
+                    std.test.assert_msg(p.s.said.trouble.contains("could not be deleted") && p.s.said.trouble.contains(file), p.s.said.trouble)
+                    std.test.assert_eq_str("at once, ${what}", words_in(p.s, file), "# Task 2")
+                    while p.k.reads() { p.step() }
+                    for _ in 0..3 { p.look() }
+                }
+                "Undo, and another program was quicker" => {
+                    p.does(.Drop, file)?
+                    p.hear()
+                    std.sys.Fs.rename("/home/Tasks/Deleted/${file}", path)?
+                    say(mut p.s, .Undo { key: file.clone() })
+                    p.work()
+                    p.hear()
+                }
+                "Undo, and nobody can read it then" => {
+                    p.does(.Drop, file)?
+                    p.hear()
+                    provide { refused.Held("/Tasks/${file}", true, false) } { say(mut p.s, .Undo { key: file.clone() }); p.work(); p.hear() }
+                    assert std.sys.Fs.exists(path)?
+                }
+                _ => provide { refused.Held("/pending-boxes.json", false, true) } {
+                    p.s.add(file, " mine")
+                    p.s.save(file, .Needed, its_box()?)
+                    p.work()
+                    p.hear()
+                    std.test.assert_msg(p.s.said.trouble.contains("could not be saved"), p.s.said.trouble)
+                }
+            }
+            std.test.assert_eq_str("the card, ${what}", words_in(p.s, file), "# Task 2")
+            while p.k.reads() { p.step() }
+            p.hear()
+            for _ in 0..3 { p.look() }
+            std.test.assert_eq_str("later, ${what}", words_in(p.s, file), "# Task 2")
+        }
+    } }
+}
+
+test "a card whose deleted file is another one by now, or whose place is taken, says so and shows what the folder holds (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let (file, path) = ("20240102-090000.md", "/home/Tasks/20240102-090000.md")
+        for (taken, held) in [(false, false), (true, false), (true, true)] {
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            let p = known("/home", true)?
+            p.does(.Drop, file)?
+            p.hear()
+            std.sys.Fs.write(if taken { path } else { "/home/Tasks/Deleted/${file}" }, std.bytes.of_str("# Theirs"))?
+            let answer = provide { refused.Held("/Tasks/${file}", held, false) } { p.k.take(Job { folder: "/home", nr: 90, owner: false, wish: .Return { file: file.clone(), known: "# Task 2", all: its_box()? } }, FAR_ON) }
+            let .Some(.Done(r)) = answer else { assert false; return }
+            std.test.assert_msg(r.became is .Moved { why, .. } && why.contains(if held { "could not come back: " } else if taken { "another one by now" } else { "changed" }), "why, ${taken}, ${held}")
+            // Nobody knows what is there as long as it cannot be read, and the words of the card are not in it.
+            let news: Vec<(str, Option<str>)> = if held { [] } else { [(file.clone(), if taken { .Some("# Theirs") } else { .None })] }
+            std.test.assert_msg(r.news == news && std.sys.Fs.exists(path)? == taken && p.k.task_at(file).is_some() == (taken && !held), "the folder, ${taken}, ${held}")
+        }
+    }
+}
+
+test "a task that another program took away is deleted without a complaint (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let file = "20240102-090000.md"
+        let p = known("/home", true)?
+        p.does(.TheirsGone, file)?
+        p.begin()
+        while p.k.reads() { p.step() }
+        // The window has not heard of it yet.
+        p.does(.Drop, file)?
+        p.hear()
+        std.test.assert_msg(p.s.said.trouble == "" && p.s.task_at(file) is .None, "${held(p.s)}, '${p.s.said.trouble}'")
+    }
+}
+
+test "a card that could not be deleted shows what another program wrote while the deletion was on its way (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } { provide { refused.Timed() } {
+        let file = "20240102-090000.md"
+        let p = known("/home", true)?
+        p.does(.Theirs, file)?
+        p.begin()
+        p.waits = true
+        p.does(.Drop, file)?
+        while p.k.reads() { p.step() }
+        p.hear()
+        p.waits = false
+        provide { refused.Held("/${file}", false, true) } { p.work() }
+        p.hear()
+        std.test.assert_eq_str("the card", words_in(p.s, file), "# Theirs")
+    } }
+}
+
+test "what nobody can confirm and nobody can read is read by the next look, also when the file looks the same (#1158)" {
+    // Here every file has the same time, and the words are as long as the old ones.
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let (file, next) = ("20240102-090000.md", "# Task 9")
+        let p = known("/home", true)?
+        p.look()
+        provide { refused.Disk("/${file}", .Away) } { assert p.k.write_seen(file, "# Task 2", next, true) is .Unknown { .. } }
+        assert p.k.tasks[1].known == "# Task 2"
+        p.look()
+        std.test.assert_eq_str("the next look", words_in(p.s, file), next)
     }
 }
