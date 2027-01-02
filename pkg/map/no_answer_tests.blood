@@ -5,10 +5,11 @@ namespace map
 /// The answer in words, and whether it says that something is missing.
 priv fn in_words(m: Msg) -> (str, bool) {
     match m {
-        .Ground { ground: g } => ("${std.text.join([p.path.clone() for p in g.boxes], " ")} / ${std.text.join([f.path.clone() for f in g.work], " ")}", g.note != "" || g.wrong != "")
+        .Ground { ground: g } => ("${std.text.join([p.path.clone() for p in g.boxes], " ")} / ${std.text.join([f.path.clone() for f in g.work], " ")}", g.note != "" || g.wrong != "" || g.unknown is .Some(_))
         .Uses { uses, lost, .. } => (std.text.join(told(uses), ", "), lost)
         .Gone { new, lost, .. } => (new.clone(), lost)
-        .Touched { files, lost } => (std.text.join(["${f.0} ${std.text.join([x.path.clone() for x in f.1], " ")}" for f in files], ", "), lost.len() > 0)
+        // That it is a silence has to be said too: a refusal is not asked again so soon.
+        .Touched { files, lost, silent, .. } => (std.text.join(["${f.0} ${std.text.join([x.path.clone() for x in f.1], " ")}" for f in files], ", "), lost.len() > 0 && silent)
         .Lines { lines, note, .. } => (std.text.join(["${sign(l.kind)}${l.text}" for l in lines], "|"), note is .Failed(_))
         _ => ("", false)
     }
@@ -42,7 +43,7 @@ priv fn every_job(folder: str, inner: bool = false) -> (trial.Trial, Vec<(str, J
     (t, jobs)
 }
 
-test "a silent git is no no: what the map asks" {
+test "a silent git is no no: what the map asks (#900, #1127)" {
     provide { std.sys.Host, wsl.Once } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
@@ -63,6 +64,40 @@ test "a silent git is no no: what the map asks" {
         }
         std.test.assert_eq_str("silent", quiet, "")
         std.test.assert_msg(silenced >= 12, "only ${silenced} gits")
+    }
+}
+
+/// The files of these commits as the map gets them, one commit after the other.
+priv fn files_in(t: trial.Trial, name: str, shas: Vec<str>) -> str needs { std.sys.Clock, std.sys.Fs, wsl.Programs } {
+    match do_job(.Touched { path: "${t.folder}/${name}", shas: shas.clone() }, t.env) {
+        .Touched { files, lost, silent, .. } => std.text.join([if lost.contains(sha) { if silent { "silent" } else { "lost" } } else if files.find(|x| x.0 == sha) is .Some(x) { std.text.join([f.path.clone() for f in x.1], " ") } else { "no word" } for sha in shas], " | ")
+        _ => "another answer"
+    }
+}
+
+test "the files of every commit come back or are lost, also from a clone without contents and from a damaged project (#1127)" {
+    provide { std.sys.Host, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        t.start("shop")?
+        t.write("shop/old.ts", "one\ntwo\nthree\nfour\nfive\n")?
+        let first = t.commit("shop", "one\n", "src/a.ts")?
+        // Moved and edited at once: git has to read both to see that they are one file.
+        let _ = t.run("shop", ["mv", "old.ts", "new.ts"])
+        let second = t.commit("shop", "one\ntwo\nthree\nfour\n5\n", "new.ts")?
+        let list = t.run("shop", ["rev-parse", "HEAD^{tree}"])
+        let empty = { let _ = t.run("shop", ["commit", "-q", "--allow-empty", "-m", "Nothing"]); t.run("shop", ["rev-parse", "HEAD"]) }
+        let _ = t.run("shop", ["config", "uploadpack.allowFilter", "true"])
+        let _ = t.run("", ["clone", "-q", "--no-checkout", "--filter=blob:none", "file://${if t.folder.starts_with("/") { "" } else { "/" }}${t.folder}/shop", "part"])
+        let shas: Vec<str> = [first, second, empty, "0123456789012345678901234567890123456789"]
+        std.test.assert_eq_str("whole", files_in(t, "shop", shas), "old.ts src/a.ts | new.ts |  | lost")
+        // As in the program, git fetches nothing for it (`vcs.env_of`); the trial has an environment without that.
+        let alone = trial.Trial { folder: t.folder.clone(), env: t.env.with(["GIT_NO_LAZY_FETCH=1"]) }
+        std.test.assert_eq_str("without contents", files_in(alone, "part", shas), "old.ts src/a.ts | new.ts old.ts |  | lost")
+        // The list of the files of the second is gone. It is that of the third too, which changed nothing, and git reads it all the same.
+        std.sys.Fs.remove("${t.folder}/shop/.git/objects/${list[0..2]}/${list[2..list.len]}")?
+        std.test.assert_eq_str("damaged", files_in(t, "shop", shas), "old.ts src/a.ts | lost | lost | lost")
     }
 }
 
@@ -90,9 +125,11 @@ priv fn files_asked(d: desk.Desk<Table, Msg>) -> u64 { d.s.s.jobs.count(|j| j is
 
 test "whoever comes back asks again for the files of a change and for a moved file, of which git said nothing" {
     let d = noted("- shop/src/old: words\n")
+    // Its question is still out.
+    let _ = d.s.s.touched.remove("aaaa")
     d.s.s.touch(d.s.c)
     let before = files_asked(d)
-    d.send(.Touched { files: [], lost: ["aaaa"] })
+    d.send(.Touched { path: shop().path, files: [], lost: ["aaaa"], silent: true })
     d.send(.Gone { project: "shop", old: "src/old", new: "", lost: true })
     // Not while somebody looks.
     d.s.s.touch(d.s.c)
@@ -102,7 +139,7 @@ test "whoever comes back asks again for the files of a change and for a moved fi
     d.send(.Ground { ground: made(few(), []) })
     std.test.assert_eq_str("files and note", "${files_asked(d) - before} ${asked_for(d, "src/old")}", "1 2")
     // With an answer it is over.
-    d.send(.Touched { files: [("aaaa", [])] })
+    d.send(.Touched { path: shop().path, files: [("aaaa", [])] })
     d.send(.Gone { project: "shop", old: "src/old", new: "" })
     d.send(.Here)
     d.send(.Ground { ground: made(few(), []) })
