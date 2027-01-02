@@ -34,19 +34,37 @@ A git store in the folder `History` of the workspace folder, without any folder 
 - **What is kept:** all `.md` and `.board` files, and the `.json` files of `Map`. Not `secrets.json`, `chat.json` or `settings.json`. Not the pictures: the daily copy keeps them once a folder for the backup is chosen in Settings, and what it has copied stays when the picture is changed or deleted. What came and went between two copies, or without such a folder, cannot be brought back.
 - **It never leaves the computer.** There is no server, and the program pushes nothing.
 - **Who made it:**
-  - **"You"**: every place where the program writes, moves or removes a page says so, with the bytes before and after (`files.Act`). Whatever is there and was not said is by somebody else. The names of the last minute lie in `written.json`, so a power cut does not lose them (#331).
+  - **"You"**: every place where the program writes, moves or removes a page says so, with the bytes before and after (`files.Act`). Whatever is there and was not said is by somebody else. The names of what the history does not have yet lie in `written.json`, so a power cut does not lose them (#331).
   - **"The AI"** only with a proof from opencode, asked in the moment in which somebody else's change is found (`opencode.wrote_since`, `history.by_ai`): a tool (`write`, `edit`, `patch`, also inside of a script) that named this page and ran while the file was written, or a command of the shell that named it and ran at that time. The conversations of the helpers are read too.
   - **"Another program"** is the honest rest. This is where it fails: a script that changes pages without naming them (`Wiki/*.md` in a command is understood since #331), a step that broke off half way, another conversation in opencode, and everything when opencode, or the Linux it runs in, does not answer.
   - Wrong it would be when a command only reads a page in the same moment in which another program writes it.
   - **Two clocks** (#930): Windows dates the files, and an opencode in a Linux dates its steps. Awake they were 0.3 to 0.7 ms apart. After sleep the Linux can be behind: 8 seconds were put right after 3.5 seconds, but 4 seconds stayed for more than two minutes and were gone after three, for its kernel steps the clock only from 5 seconds on. So a file counts for a step up to 5 seconds before and after it (`SLACK`, `pkg/history/plan.blood`). [Measured on 31 December 2026](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/930-two-clocks) by setting the clock back; a real sleep was not seen.
   - What was there when the history began is by nobody ("before").
-- **When it is kept:** a minute after the last letter [choice], five minutes after the last look at the latest, when the program closes, and once a minute for what others wrote. What was typed waits with its bytes and its time until then, so its order is right without keeping it at once.
+- **When it is kept:** a minute after the last letter [choice], five minutes after the last look at the latest, and when the program closes. What others wrote comes in with the same looks: once a minute, and every five minutes while you write. A page that somebody else deleted gets the time of the look, for nothing else says when it went. What was typed waits with its bytes and its time until then, so its order is right without keeping it at once.
 - **Five minutes at most** (#1135, `LATEST`) [choice]: without it a file that was saved every 50 seconds had no version in an hour. SilverBullet does the same with 30 seconds and five minutes ([`engine.rs`, 3.0.1](https://github.com/silverbulletmd/silverbullet/blob/3.0.1/server/src/revisions/engine.rs)). Five in place of ten, for that is what is lost when a page has to go back; a working day of eight hours makes 96 versions of one page then. An hour of writing without a pause is twelve.
-- **While somebody writes, some pages wait for the next look.** What the program saves is on the disk a moment before the history hears of it. A look in that moment would enter the person's own words as another program's, for ever (#388). After a minute of quiet nothing is on its way. In the middle of the writing these are left (`later`, `pkg/history/plan.blood`):
-  - a page whose file is younger than ten seconds. A save took up to four here (#938), and the clock of a Linux can be five behind.
-  - a page that is gone since the last look, and the one that came with the same words. Nothing says when it went, and a page that is moved keeps its time.
+- **First read, then enter** (#1135). What the program saves is on the disk before the history hears of it, and a new name for a tag says what it did only behind the last of hundreds of pages. A look in the middle of that would enter the person's own words as another program's, for ever (#388). No time is long enough to wait for that, so it is an order (`pkg/history/history.blood`, `app/kept.blood`):
 
-  The price: what somebody else wrote right before such a look gets its version a look later. Refused: to ask only the pages that this program changed, for then the AI has no versions as long as the person writes; to let the worker that saves keep the history too, for a letter would wait for git then (#1158).
+  ```mermaid
+  sequenceDiagram
+    participant W as Window
+    participant F as Worker of the files
+    participant H as Worker of the history
+    F->>F: writes pages
+    W->>H: Read
+    H->>W: the pages and the store as they are
+    W->>F: a flag behind everything that was given until now
+    F->>W: what it wrote, for each page
+    F->>W: the flag
+    W->>H: Enter, with everything the program did
+  ```
+
+  A page that the program wrote since the reading was asked for is taken from what the program did, and not from the reading (`own`, `pkg/history/plan.blood`). What somebody else wrote there in between is seen at the next look. While a save hangs the history waits behind it, for nobody can say whose the words are until it has answered.
+
+  Refused:
+  - Times, built first and taken out again: a page younger than ten seconds was left for the next look. A new name in many pages takes longer, and a page that the AI writes every eight seconds never got a version.
+  - To ask only the pages that this program changed: the AI has no versions then, as long as the person writes.
+  - To let the worker that saves keep the history too: a letter would wait for git then (#1158).
+  - One clock for everything that waits: the saving of a page counts changes and not time, so only the history would use it ([the attack on #1122](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/1122-waits/3-attack.md), 8).
 - **Which pages are read:** only those that changed since the last look (#921), as git does with its index: a page with the same time and size as at the last look, whose words the store holds, is not read again. Each start reads all of them once. A page that was written less than three seconds before the look is read once more, for some disks count time in steps of two seconds. Not found before the next start: a program that writes other words of the same length and sets the old time back.
 - **Which git:** the one of Windows, and only when there is none the one in the Linux of the projects (#338). Git 2.43 there and 2.54 here take turns in one store. A command takes 170 ms in place of 70 then.
 - **What is different** git says itself (`diff-tree`). `pkg/history/versions.blood` takes away what a person does not need: names of files, the gap above the first line, and "No newline at end of file".
@@ -85,17 +103,18 @@ The scripts: [trials/wiki-history](https://github.com/hmdfrds/workspace-evidence
 
 ## States
 
-- **The store:** not there (it is made), being made by another window (tried again a minute later), ready, busy (another window was faster: `fast-import` refuses, and the next time everything is kept), broken, or the name `History` is taken by something else (said where the history is shown; writing pages goes on, and what waits is tried again every minute).
+- **The store:** not there (it is made), being made by another window (tried again at the next look), ready, busy (another window was faster: `fast-import` refuses, and the next time everything is kept), broken, or the name `History` is taken by something else (said where the history is shown; writing pages goes on, and what waits is tried again at each look).
 - **What is known of a page** (`pages.blood`): nothing (at the start, or it is too young), or its time, its size and the name of its words. Known only counts while the store holds these very words: a store that was lost gets every page again.
 - **A page:** as kept, changed by you, changed by somebody else. Not allowed: from "changed by you" to "changed by somebody else" without keeping yours first.
 
 ## The tests that would break it
 
 1. You type, and before the minute is over the AI writes the same page: two entries, in this order, with the right names.
-2. The person's own git settings ask for a signature, a hook and other line ends: a version comes back with the same bytes all the same.
-3. The program is killed while it writes into `History`: the pages are whole, and the next start goes on.
-4. The power goes while `History` is made for the first time: it is whole or not there, and the next try makes it (`begin_tests.blood`).
-5. No git on the computer: pages are written as before, and "History" says why it is empty.
+2. A tag gets another name in many pages while the history reads them: every one of them is by you (`app/history_tests.blood`).
+3. The person's own git settings ask for a signature, a hook and other line ends: a version comes back with the same bytes all the same.
+4. The program is killed while it writes into `History`: the pages are whole, and the next start goes on.
+5. The power goes while `History` is made for the first time: it is whole or not there, and the next try makes it (`begin_tests.blood`).
+6. No git on the computer: pages are written as before, and "History" says why it is empty.
 
 The others are in `pkg/history/history_tests.blood`.
 

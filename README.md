@@ -66,7 +66,7 @@ back, also of what the AI took away.
 | `draft-recovery.json` | the last safe edit when Chat could not read or replace its draft. [How it comes back](docs/design/agents.md#2-chat) |
 | `round.json` | the start of the last comparison, with the store, chat, first and latest message IDs, time and Git marks |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
-| `written.json` | what the program wrote into the pages in the last minute, by check sums, so that your words stay yours when the power goes; most of the time it is not there |
+| `written.json` | what the program wrote into the pages and the history does not have yet, by check sums, so that your words stay yours when the power goes; most of the time it is not there |
 | `unsaved-…-Wiki.json`, `-Today`, `-Tasks`, `-Map` | Each file keeps one writer’s words for one page. Keep these files with the folder. The next start saves what it can. If even the copy does not fit, Workspace tells you when you close it. |
 | `Tasks/20261224-163012.md` | a task with a page of its own, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |

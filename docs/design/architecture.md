@@ -344,7 +344,7 @@ stateDiagram-v2
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
 - **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it. One that ends with a sign, `||Zk1a!||`, counts as half typed until the next letter comes or the caret leaves the page or the word (#1201, [secrets.md](secrets.md)). So here a power cut takes more than two seconds: all that was typed on that page since. Taken earlier, a wrong piece of the line could go into Secrets and the password stay in the file.
-- **The history has the same form with longer times** (`pkg/history/history.blood`, #1135): a minute of quiet, and five minutes at most while somebody writes. Until then whoever wrote without a pause, a person or an AI, had no version of any page. Why five, and what is left for the next look: [wiki-history.md](wiki-history.md).
+- **The history has the same form with longer times** (`pkg/history/history.blood`, #1135): a minute of quiet, and five minutes at most while somebody writes. Until then whoever wrote without a pause, a person or an AI, had no version of any page. Why five, and how your words keep your name in the middle of the writing: [wiki-history.md](wiki-history.md).
 
 ## Who waits, and for what
 
