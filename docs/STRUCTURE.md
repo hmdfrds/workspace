@@ -26,7 +26,8 @@ pkg/
   shares/       the files of a Linux: their names, and silence|
   pictures/     picture files, and their pixels              |
   desktop/      the clipboard, files and folders, crashes    |
-  script/       runs the scripts of pages and the processes of custom pages, and ends them /
+  script/       runs the scripts of pages and the processes of custom pages, and ends them |
+  browser/      a page of the web inside of the window, with the browser part of Windows ([design/browser.md](design/browser.md)) /
   editor/       a text on the screen, to read and to write  \
   vault/        keeps passwords, encrypted by Windows        |
   look/         themes, letter sizes, buttons, notices       |
