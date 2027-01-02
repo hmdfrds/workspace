@@ -15,7 +15,7 @@ pkg/
   sent/         the lines the AI was given, in the menu      |
   aside/        the small window beside a sentence           |
   card/         what is known of a place in the code         |
-  brainstorm/   a problem and its solution, worked out with an agent: so far its record and rules /
+  brainstorm/   a problem and its solution, worked out with an agent: so far its record, rules and tools /
   vcs/          asks the installed git about projects       \
   publish/      sends a new branch with permission for one project |
   calls/        who asks which server for what, from the code |
@@ -38,6 +38,7 @@ pkg/
   wsl/          paths and programs of a Linux in Windows    /
   addresses/    where a link leads, and how it is written: below all of them
   reading/      what an answer does not have, and the one sentence that says so: below all of them too ([design/nothing.md](design/nothing.md))
+  passage/      whether words stand in a text, where, and whether exactly once: for a proof in the wiki and for a mark by Lead, below `markdown` and `repo`
   door/         the local pipe, request format and outcomes shared by the window and ws.exe
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer

@@ -39,7 +39,7 @@ export default {
 }
 ```
 
-- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program, `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page. `ws.read` and `ws.change` are [what it remembers](#what-a-page-remembers), `ws.ask` and `ws.do` [what it wants of Workspace](#what-a-page-asks-of-workspace).
+- **Ordinary TypeScript.** All of Node is there. What opencode brings runs it, so nothing has to be installed. `ws.run` starts a program ([how](#how-a-page-starts-a-program)), `ws.folder(PROJECT)` says where a project lies, `ws.projects` names them, `ws.here` is the folder of the page. `ws.read` and `ws.change` are [what it remembers](#what-a-page-remembers), `ws.ask` and `ws.do` [what it wants of Workspace](#what-a-page-asks-of-workspace).
 - **An ask only looks, and an act changes something.** Both are written the same way. The page says which is which, and whoever wrote it answers for that too.
 - **Nobody is asked for permission** (Firda, 31 December 2026). A page may do whatever you may do. Whoever wrote it tries it and answers for it.
 - **How one is written stands in the answer to `ws pages`**, where somebody looks who wants one. So no AI reads it in every conversation.
@@ -272,6 +272,25 @@ sequenceDiagram
 | One call of a script after the other | The second often needs what the first has changed. A script that writes them at once gets them one by one |
 | What another worker has to look for (`branches`, `changes`, `projects`, `wiki check`, the history) goes out one at a time, for all pages together. Tasks and pages of the wiki go at once | Two workers answer that. So one stays for the terminal and for the AI, however many pages ask |
 | `show`, `help` and `pages` are not for a page | The screen belongs to the person. That one page asks another comes next (#1182): it needs a rule against two that wait for each other |
+
+## How a page starts a program
+
+`ws.run(words, { in: PROJECT })` takes a list of words and never a line, so no space and no quote of a name has a meaning. One function in `pkg/script/hand.blood` finds the program and hands the words on (#1195).
+
+- **`./mvnw` lies in the folder of the project**, and `mvnw.cmd`, which stands beside it, is taken. A name alone is only looked for in `PATH`: a `git.cmd` in a project is not taken for git.
+- **Every word arrives as it was, or nothing is started.** What Maven, npm and Angular bring for Windows are scripts of `cmd.exe`. It reads `" % ! & | < > ^` and the end of a line as its own, also between quotes when the script unpacks a word.
+  So these are refused with a sentence, for such a script only. Node starts no `.cmd` by itself [for the same reason](https://nodejs.org/en/blog/vulnerability/april-2024-security-releases-2) (CVE-2024-27980).
+- **In a folder of the network such a script is refused too.** `cmd.exe` cannot stand there: it goes to the folder of Windows, does its work in that and ends with 0. A program that is no script runs there.
+
+**Where it ends.** A line for `cmd.exe` has room for 8,191 signs. A longer one ends with 1 or 255 and says so. And what such a script starts itself is its own matter: when it calls `node`, `cmd.exe` looks in the project first, as in a terminal. To forbid that would
+break the scripts of a project that call each other by name.
+
+| | Why not |
+|---|---|
+| To leave it to the engine, as before | It took a `git.cmd` in the project for git. It looked for `./mvnw` nowhere, refused the whole path of a `.cmd`, and ran `npm` for a folder of the network in the folder of Windows |
+| A line for a shell (`shell: true`) | Then every page has to quote, and each one that forgets it starts something else |
+
+Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/page-servers/critic.md) (part 3, row 4), for a server is started the same way. Tried in the engine: [the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/programs/README.md).
 
 ## Where it is in the code
 
