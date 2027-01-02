@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace and of other pages** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
 
 ## A page
 
@@ -79,6 +79,7 @@ is asked by itself. The rest of the code is asked as it stands there: the engine
 |---|---|
 | A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), 1 January 2027). `a\|\|b\|\|c` is no value either, for letters stand right behind its end. Two signs in one line with words between them look like a password of several words, so `id \|\|x from t where c\|\| y` is refused, and the answer says to write a space behind each |
 | It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
+| A page that is put to use again unchanged is asked too. It keeps its number, and the reason that is given now takes the place of the old one | What counts as a password can be another rule than on the day when it was put to use. And a password in the old reason could else never be taken out |
 | The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the code of those packages, 26 MB without the maps, the walk found [the same texts as acorn](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), each of them. Where it is wrong once about what a `/` does, a text counts as code and is asked all the same |
 | Comments that the engine takes away, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source. A comment that stays in the code, `/*! … */`, is asked |
 
@@ -111,7 +112,7 @@ disk refuses, and holds after each step that every caller hears one answer, from
 | Rule | Why |
 |---|---|
 | Each question has a process for itself while it is answered | A script that hangs holds up nobody else, and `stop` ends just that one with all that it has started |
-| Four at once for a page, twelve for all | One process takes about 60 MB |
+| Four at once for a page, twelve for all. What another page has called does not count ([below](#what-a-page-asks-of-another-page)) | One process takes about 60 MB |
 | A script gets 1 GB of memory. A program that it starts may take more | One that grew without an end had 20 GB within a minute, and a script takes 1 GB in 0.3 s. So a thread looks 40 times a second and ends it, and the caller hears that it was the memory. It is a guard against a fault in a loop and no wall: one that asks for 6 GB in one piece had 5.7 GB for a moment. The process of the script says itself which one it is, for the program on the PATH can be a small one of Scoop or Chocolatey that only starts the engine. Then it waits for one sign, so nothing of a page runs before somebody looks. A job object of Windows holds the started programs too, for node and Bun put all that they start into one of their own: [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/memory-limit) |
 | In the process of a question git goes by [the settings of the program's own questions](../../pkg/vcs/settings.blood), from its start, and writes the rest as git does by itself. What a person has decided about the work stays theirs: which files and submodules are ignored, whose name is which, which commits `blame` passes over, and which branches `log` does not name. `diff.external` and `textconv` no setting can switch off, so the guide names the two words for it. And it says to ask `git status --porcelain` for the files that are changed: as nothing is written down, `git diff --name-only` names a file too that only has another time (#571). What an act does with git is done as the person has set it | `git diff` writes `.git/index` when a file only has another time, also with `GIT_OPTIONAL_LOCKS=0`, and a question leaves nothing behind. With `grep.lineNumber` of the person an answer would be read wrongly. It has to be there from the start: Bun 1.4.4 does not hand on to `Bun.spawn` what is put into the environment later (measured 1 January 2027). A git in a Linux that a page asks through `wsl` does not hear of it (#1151) |
 | A further process starts only after 60 ms | Most answers are there by then, and the next question takes the free process |
@@ -271,7 +272,34 @@ sequenceDiagram
 | A refusal that the script does not await is a fault of the whole act | Else the list of what was done would say done for something that Workspace refused |
 | One call of a script after the other | The second often needs what the first has changed. A script that writes them at once gets them one by one |
 | What another worker has to look for (`branches`, `changes`, `projects`, `wiki check`, the history) goes out one at a time, for all pages together. Tasks and pages of the wiki go at once | Two workers answer that. So one stays for the terminal and for the AI, however many pages ask |
-| `show`, `help` and `pages` are not for a page | The screen belongs to the person. That one page asks another comes next (#1182): it needs a rule against two that wait for each other |
+| `show`, `help` and `pages` are not for a page | The screen belongs to the person. Another page is asked by its name, as below |
+
+## What a page asks of another page
+
+```ts
+const gone = await ws.ask('branches/merged', { project: 'shop' })   // what its run gives back: a list is a list
+```
+
+```mermaid
+flowchart LR
+  A["cleanup/week<br/>run 7, waits"] -->|"ws.ask('branches/merged')"| B["branches/merged<br/>run 8, called by 7"]
+  B -->|its answer, whole| A
+  B -.->|"ws.ask('cleanup/week')"| X["refused: cleanup/week → branches/merged → cleanup/week"]
+```
+
+It is a run of its own, with its own process, and the same checks as at the door.
+
+| Rule | Why |
+|---|---|
+| The other page gets a process of its own, and not a place inside of the one that asks | When both ran in one process, a folder that one changed was changed for the other, a fault that it left behind broke off the act that had asked, and memory that it ate killed both. The price is a start of 0.1 to 0.4 s; the next call finds the process there and took 4 ms ([six cases](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/page-asks/critic.md), part 2) |
+| What is called takes no place while it is at work | Whoever waits keeps its own. If the one below needed one too, twelve pages that each ask another would wait for ever. When it has answered, its process counts like all others: a page that goes through twenty others leaves no twenty processes |
+| What is called is served before those at the door | Else a question that waits for a place would end the process that has just started for a called run, each time anew, and with twelve at work none of their calls would ever begin |
+| Refused is only an ask that is being answered further up already, also with other values. The page hears the whole way | Each call starts a run, so a circle would start one after the other until the memory is full, and nobody can see from outside whether its values come to an end. What a page wants to repeat is a function in its own script. To refuse whenever something is busy would fail by chance |
+| It lives no longer than the run that asked. When that is stopped or dies, everything below ends | Nobody is there any more to hear the answer |
+| When the one below fails or is stopped, the page that asked gets a fault with its `status`, and can catch it | It may have another way |
+| The answer is whole, a list as a list | At the door it is for somebody who reads, here for code |
+| `ws pages run 7` says "waits for run 8 (branches merged)" | Else nobody knows which of them hangs |
+| Its answer is gone when it was handed on. Whoever looks at it hears which run gets it | An ask in a loop would push out the answers that somebody at the door still wants to fetch |
 
 ## How a page starts a program
 
@@ -296,7 +324,7 @@ Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `hand.blood` is the script's side |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 
@@ -304,7 +332,7 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 ## Not yet
 
-- A page cannot ask another one (#1182).
+- A page can ask another one and cannot do an act of it (#1182).
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
