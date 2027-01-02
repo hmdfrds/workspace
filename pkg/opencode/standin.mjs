@@ -11,6 +11,7 @@
 //   "WATCH <chat id>" in an order   -> GET /requests/<chat id> counts its requests and open slow replies
 //   "LIMIT <message id>"             -> a usage limit of 20 seconds, then the number of the request
 //   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
+//   "STAYS SLOW"                     -> the same, and once more when opencode was started again and tells it to go on with that
 //   "NOTES"                          -> how many notes of the program this request had: in the words of a message, and as a message of their own (app/lead_tool.blood). Those in the
 //                                       report of a helper are counted apart, with the page that they name
 //   anything else                     -> "Stand-in reply to: …"
@@ -73,6 +74,7 @@ function slow(messages) {
   const last = messages.at(-1)
   if (last?.role !== 'user') return false
   const text = words(last).trim()
+  if (text.endsWith('without repeating completed work.')) return /\bSTAYS SLOW$/.test(words(messages.slice(0, -1).findLast(m => m.role === 'user')).trim())
   return /\bSLOW$/.test(assigned(text)?.[1] ?? text)
 }
 
