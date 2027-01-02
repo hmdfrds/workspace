@@ -187,15 +187,15 @@ Each page that is in use and has a `page.html` has an entry of its own, with its
 |---|---|
 | Nobody has to ask for the entry. Kept is only that somebody took it out: `Custom/NAME/menu-entry.json`, `{"shown":false}`. Missing or damaged means shown | Who builds a page wants to use it. The file stays over new versions and goes with its folder. One list of all pages would have left out those that are in use already, and two windows would write into one file |
 | By name, eight at most, and as many as the window has room for. All of them are in "Pages" | What waits for you and Settings keep their places. With an order of their own somebody would have to keep it |
-| A button in the list and `ws pages menu NAME no` do the same thing: one job of the worker of the files. It is no act of the page, and the book knows nothing of it | Nothing is started for it, and nothing that runs depends on it. When the disk refuses it, whoever wanted it is told |
+| "In the menu" in the list and `ws pages menu NAME no` do the same thing: one job of the worker of the files. It is no act of the page, and the book knows nothing of it | Nothing is started for it, and nothing that runs depends on it. When the disk refuses it, whoever wanted it is told |
 | `icon: 'chart'` stands beside `about`, one of 51 plain words ([icons.blood](../../pkg/pages/icons.blood)). Without one it is a small window | They are signs of the toolkit that the icon fonts of Windows 10 and 11 both have, and four of our own, so they have the style and the colours of the window |
 | Only `use` asks whether the word is there, and its no lists them all | A version is checked at each read. A word that goes from the list one day would make the old ones unreadable. They get the small window |
-| The list is asked for after each change in the folder of the workspace, and a version is read again only when the time or the size of its file is another one (`files.Stamp`) | The menu is there in every place, and a version holds all its code. TIMES |
+| The list is asked for after each change in the folder of the workspace, and a version is read again only when the time or the size of its file is another one (`files.Stamp`) | The menu is there in every place, and a version holds all its code. Thirty pages with a library each, 26 MB together, took 0.3 to 0.9 s of one core once after the start, in a worker that nobody waits for, and then 14 to 37 ms for each second in which a file changed (on a machine of GitHub with 4 cores, against a workspace without pages) |
 | When the folder `Custom` cannot be read the entries stay as they were | A disk that does not answer for a moment takes no page away |
 
 VS Code shares the work the same way: who makes an extension gives its view ["an identifier, title, and an icon"](https://code.visualstudio.com/api/references/contribution-points), and who uses it can ["show or hide views by right-clicking the Activity Bar"](https://code.visualstudio.com/docs/getstarted/userinterface) (read on 3 January 2027).
 
-Left out: an order of one's own, a number at each page ("Pages (1)" has it), and a picture of one's own as icon.
+Left out: an order of one's own, a number at each page ("Pages (1)" has it), and a picture of one's own as icon. That an AI took an entry out is not in the history of the workspace, like all that happens with a page so far ([not yet](#not-yet)).
 
 ## The way of a question
 
