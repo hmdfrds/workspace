@@ -1,6 +1,6 @@
 # The shared parts
 
-Every button, row and card is to come from one set, `pkg/look/control.blood`, and no area builds its own (#969, Firda's yes of 31 December 2026). The areas move over one after the other: on 2 January 2027 they made 114 controls by themselves, and a test holds the number of each area, so whoever takes one away writes the lower one down.
+Every button, row and card is to come from one set, `pkg/look/control.blood`, and no area builds its own (#969, Firda's yes of 31 December 2026). The areas move over one after the other. How many controls each of them still makes by itself stands in one place, `OWN_CONTROLS` in `app/borders_tests.blood`, and the test there fails for one more and for one fewer, so whoever takes one away writes the lower number down.
 
 ```mermaid
 flowchart TB
@@ -34,6 +34,7 @@ flowchart TB
 | What goes to work or off while the keys are on it, also after a click, keeps them and does nothing | Blood takes the keys from what cannot be pressed any more, and the next Tab would begin at the top of the window. Web pages keep them in the same way ([WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/), "Focusability of disabled controls") | "what goes to work or off ..." |
 | A button in a row keeps its clicks, also when it is off | Blood gives a click on what is off to whatever lies around it, so "Save" that is off would open its row (`pkg/ui/routing/projection.blood:1204`, v0.0.28). There it is a stop for Tab as well, for Blood gives the mouse to nothing that Tab cannot reach | "a click on a button in a row ..." |
 | `used` and `mark` are two things | The value in use and the row that Enter takes can be two rows, and both have to be seen without colours: a tick, and a bar at the side | "two states of a part ..." |
+| The mark goes along with the keys (`on_keys`) | Tab can bring the keys to another row than the marked one. Then one had the ring and the other the bar, and Enter took the one or the other (#1131). Search moves its choice in the same way. So a row in such a list is called by what it is and not by its number: else an answer that puts others above it moves the bar and not the ring | "the mark goes along when Tab ..." and "an answer that puts others above ...", in Changes |
 | Each of several values keeps the room for the tick | Otherwise the others jump when one is chosen. Settings does the same (`pkg/settings/choices.blood`) | "nothing moves when another value is chosen" |
 | A ring for the keys on every part | 126 places could be reached with Tab and showed none (#969, comment of 1 January 2027). Rows touch, and a sign in a text has words close by, so theirs has an edge inside too | "Tab comes to every part ...", and `desk.unringed` in `desk.walked`: no ring is cut off |
 | `act_width` says how wide a button is before it is drawn | With a sign, a tick, or at work, it is wider than its words | "a button is as wide as it says ..." |
@@ -48,6 +49,7 @@ flowchart TB
 - The reason why something is off is heard and not seen at the control: Blood reports no mouse over what takes no click. The area says it in words beside the control, until the offers of the council bring one line for it.
 - What is off and lies over something that hears the mouse by itself, as a field does, gives its click to that. So Send is off only while the field is empty, and a click on it goes to the field. While pictures are being read it is on, and a click says why nothing goes out, as Enter does.
 - What is at work is a group and no button for a screen reader, for Blood calls only what takes a click a button. It keeps its name and says "working". The same goes for what is off in a row or under somebody's fingers: it says "unavailable" and why.
+- `look.password` (#1173) is a field that draws only dots, and Secrets alone has it. It is on no page of samples, for no field is there yet: each area still draws Blood's own one with colours of its own. It comes there with the first field of the set.
 - The words in a chosen row keep their colour. A contrast theme of Windows needs another one there (#1047).
 - Blood reads no more than 512 bytes of the words for such a name (`pkg/ui/a11y.blood:811`, v0.0.28). In a longer card the end is not said, and the warnings stand there.
 - A screen reader was not tried.

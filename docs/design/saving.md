@@ -109,13 +109,13 @@ An old day, an old task or old notes of the map go back in the same line (`write
 stateDiagram-v2
   open --> checking: the cross
   checking --> open: Keep editing
-  checking --> leaving: all passwords have names
+  checking --> leaving: the vault has all passwords
   leaving --> gone: the last flag is back
   leaving --> gone: "Close anyway"
   gone --> [*]: the workers finish without a window
 ```
 
-- Once the passwords have names, a save still waiting after 1.2 seconds says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
+- Once the passwords have names, and the vault has what was decided in Secrets ([secrets.md](secrets.md)), a save still waiting after 1.2 seconds says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
 - **Somebody signs out or switches the computer off.** Windows asks each window first. Workspace says no, with the reason "Saving your pages", and closes as after the cross; Windows then goes on by itself (`pkg/desktop/session.blood`). When it takes about a second or longer, Windows shows the reason with "Sign out anyway" and "Cancel". Before, the window said yes and was ended at once: in a real sign-out 3 of 20 letters were lost on a quick disk and all 20 on a slow one, and now none (workspace-evidence, `docs/design/trials/938-session-end`). To say yes and to hold the next answer until all is saved, as Chromium does (`BrowserProcessImpl::EndSession`), was tried too: the thread of the window stands still meanwhile, and ours is the one that gives the last words away. Whoever ends the session by force still loses what was typed since the last save.
 - It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
 - Words that the disk refused hold nobody up when they stand in the list: the next start saves them. When the disk refused the list too, as a full one does, the window says that they are not saved, stays, and tries again every two seconds.
@@ -134,7 +134,7 @@ The [list of days](../../pkg/today/boxes.blood) waits for that first answer. A l
 
 | What the keeper knows | What it may write |
 | --- | --- |
-| The first read is still out | Nothing yet for this day. Close waits. After 1.2 seconds it offers Keep editing and Close anyway, which leaves out what was typed since the start, and says so. |
+| The first read is still out | Nothing yet for this day. Close waits. After 1.2 seconds it offers Keep editing and Close anyway, which leaves out what was typed since the start, and says so. A password that was decided in Secrets goes to the vault meanwhile; refused, it holds the window as always. |
 | The read failed | Only the new words, marked `after` in the recovery file. Another start can add to them. |
 | The day is missing from the list | Check its exact name before treating it as a new page. If that check fails, keep the new words separate. |
 | The original is now known | Write the original and the complete safe edit to the recovery file first, if it held only new words. Then save the day. |
@@ -240,7 +240,7 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 
 - The value for "Show" and for the clipboard comes with the answer. Whoever pressed "Hide", went to another place or asked for another one meanwhile does not get to see it.
 - A new name goes into the vault first, and only then into the notes. When the vault refuses it, no note is changed.
-- What was typed into the form of a secret is there again when the disk refuses it.
+- What was typed into the form of a secret is there again when the disk refuses it. For a new password the form opens with a click and not by itself ([why](secrets.md#when-an-agent-needs-a-new-secret)).
 - Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
 
 **A password still being written** ([#1110](https://github.com/hmdfrds/workspace/issues/1110)) holds the whole edit in memory. Enter, leaving the page and closing the window all keep it there. Only the affected page waits. A different day can save while this one is off screen. No new version of the held edit reaches History, a recovery file or a message.
