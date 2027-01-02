@@ -268,6 +268,7 @@ void workspace_view_close(uint32_t n) {
     if (!v) return;
     *at = v->next;
     v->closed = TRUE;
+    // Windows would give the keys back by itself. But a press in the page can still lie in the queue.
     if (g.keys == v->n || has_keys(v)) workspace_view_to_window();
     if (v->controller) { ICoreWebView2Controller_Close(v->controller); ICoreWebView2Controller_Release(v->controller); v->controller = NULL; }
     while (v->waits) { Wait *one = v->waits; v->waits = one->next; workspace_view_reply(v, one->args, 503, L"", NULL, 0); end_wait(one); }
