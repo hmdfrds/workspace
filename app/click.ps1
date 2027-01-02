@@ -13,10 +13,10 @@ foreach ($n in 1..4) { New-Task "20260601-10000$n" "Task $n" }
 @{ window = Get-Place } | ConvertTo-Json | Set-Content "$folder/settings.json"
 $env:WORKSPACE_FOLDER = $folder
 
-# `$Meanwhile` is done while the button is down. The window looks at the files when it gets the focus, so that comes last: the look finds what `$Meanwhile` wrote, and its answer comes
-# before the button is up. Windows gives the focus first. Then the answer can be there before the press whenever this script is held up between the two, the row has moved already, the
-# one above is opened rightly, and the build is red (#1244). A machine that stands still for half a second
-# while the button is down is still red: that long a press is no click any more (app/hands.blood).
+# `$Meanwhile` is done while the button is down. The focus tells the window to look at the files, so it comes last: a window that begins the look under the click finds what `$Meanwhile`
+# wrote and moves the row, as before #990. Windows gives the focus first. Then the answer can be there before the press whenever this script is held up between the two, the row has moved
+# already, the one above is opened rightly, and the build is red (#1244). A machine that stands still for half a second while the button is down is still red: that long a press is no click
+# any more (app/hands.blood). Not met here: an answer that is on its way already when the button goes down.
 function Send-Click([IntPtr]$Window, [int]$At, [int]$Held, [scriptblock]$Meanwhile = {}) {
     Send-Message $Window 0x200 0 $At    # WM_MOUSEMOVE
     Send-Message $Window 0x201 1 $At    # WM_LBUTTONDOWN
