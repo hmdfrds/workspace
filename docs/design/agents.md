@@ -171,7 +171,18 @@ Another version of OpenCode can give answers of another shape. Such an answer is
 
 The chat ID lives in `chat.json`. A worker reads it, and until it answers the chat says "Connecting to opencode"; the button **Connect opencode** comes only when there is no chat ([saving.md](saving.md)). If another program holds that file at the start, Workspace reads it again every 20 seconds and connects when it can. A damaged one is left alone, and the chat says what to do (#838). A change of store can keep the same ID. [Numbered lines](today.md) stay with their original conversation. The menu shows where to find them. Dismissal and Undo work here. Reply works only in the original chat. `pkg/opencode/opencode.blood` connects to the configured server and asks for this conversation. It reads recent messages and outstanding submissions, then follows events. A connection failure is shown in the window.
 
-**The chat can be read before it takes words.** The messages come as soon as opencode answers. Words can go out only when it has loaded our part of it, `.opencode/plugins/workspace-chat.js`, and until then "opencode is still loading" stands under the chat and your words stay in the field. No clock ends that, because how long it takes is a matter of the computer and of the other plugins that somebody has: opencode lists the parts of a folder (`GET /api/plugin`) only when all of them are there or have failed, and tells it at that moment (`plugin.updated`). Then the chat is asked for once more, and is open. A plugin that never ends keeps only the sending back. A part that failed is said with the reason that opencode gives. Until #1255 all of this waited for six seconds, and on a busy computer the chat then took no words until somebody pressed Check.
+**The chat can be read before it takes words.** The messages come as soon as opencode answers. Words can go out only when it has loaded our part of it, `.opencode/plugins/workspace-chat.js`, and until then "opencode is still loading" stands under the chat and your words stay in the field. How long that takes is a matter of the computer and of the other plugins that somebody has, so it has no time limit. opencode lists the plugins that lie on the disk (`GET /api/plugin`) only when all of them are there or have failed, and tells it at that moment (`plugin.updated`).
+
+Each time it tells this, the program asks our part who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+
+| What opencode says of our part | What stands under the chat | Buttons |
+|---|---|---|
+| it lists nothing yet | opencode is still loading | Check |
+| it lists others, not ours | Chat controls unavailable | Check |
+| ours failed | Chat controls unavailable. opencode says: and its reason | Check |
+| ours is there and still checks an interrupted order | nothing for up to six seconds, then Chat controls unavailable | Check |
+
+Check asks the same questions again. It is there while opencode loads, because a loading that breaks as a whole is only written into the log of opencode (`supervisor.ts`, v2.6.4) and told to nobody. Until #1255 all of this waited for six seconds, and on a busy computer the chat then took no words until somebody pressed Check.
 
 `app/terminal.blood` owns a single terminal. It starts OpenCode against that server, in the first project folder or the workspace folder if none is set. `pkg/opencode/screen.blood` supplies the platform, server, `--yolo` and any requested session. Windows and WSL use their own programs.
 

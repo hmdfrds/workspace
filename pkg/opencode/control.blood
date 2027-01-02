@@ -149,29 +149,29 @@ priv fn wait_a_bit(ms: u64) needs { std.tasks.Tasks } fails { NoAnswer } {
     try { std.tasks.sleep(std.time.millis(ms.to_i64()))? } catch { std.tasks.Cancelled { .. } => fail NoAnswer { why: "The check was cancelled." } }
 }
 
-/// How far opencode is with our part of it (`CONTROL_FILE`). It loads the parts of a folder in one go and lists none before all are there or have failed (core/src/plugin.ts:191, v2.6.4),
-/// so an empty list means that it is still at it. `Listed`: it is not this that we wait for.
+/// How far opencode is with our part of it (`CONTROL_FILE`). It loads what lies on the disk for a folder in one go and lists none of it before all is there or has failed
+/// (core/src/plugin.ts:191, v2.6.4), so an empty list means that it is still at it. `Missing`: it has the folder open and does not know our part. `Listed`: it is not this that we wait for.
 @derive(Eq)
-priv enum Part { Loading, Listed, Failed(str) }
+priv enum Part { Loading, Missing, Listed, Failed(str) }
 
 priv fn part_of(door: talk.Door) -> Part needs { http.Client } {
     let text = try { ask(door, .Get, "/api/plugin?location%5Bdirectory%5D=${escaped(door.folder)}", "")? } catch { NoAnswer { .. } => return .Listed }
     let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .Listed }
     let .Some(list) = doc.root().get("data") else { return .Listed }
     if !list.is_array() { return .Listed }
-    let some = false
+    let found = Part.Loading
     let it = list.elems()
     while it.next(list) is .Some(one) {
-        some = true
         // One that failed can be without a name, and has its file always.
-        if word_in(one, "source", "path").replace("\\", "/").ends_with(CONTROL_FILE) && word_in(one, "state", "status") == "failed" { return .Failed(short(word_in(one, "state", "error"))) }
+        if word_in(one, "source", "path").replace("\\", "/").ends_with(CONTROL_FILE) { return if word_in(one, "state", "status") == "failed" { .Failed(short(word_in(one, "state", "error"))) } else { .Listed } }
+        found = .Missing
     }
-    if some { .Listed } else { .Loading }
+    found
 }
 
 /// The session can exist before our part of opencode does. How long that takes is a matter of the computer and of the other plugins that the person has, so nobody waits for it here:
-/// opencode tells when it is done (`stay`, opencode.blood; #1255: six seconds were too few on a busy computer, and then the chat took no words until somebody pressed Check).
-/// What else can be in the way gets six seconds, and then the person is offered Check.
+/// opencode tells when it is done (`greets_again`; #1255: six seconds were too few on a busy computer, and then the chat took no words until somebody pressed Check).
+/// An interrupted order that our part still checks gets six seconds, and then the person is offered Check.
 priv fn first_control(door: talk.Door, chat: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
     let until = std.sys.Clock.now() + 6_000_000_000
     let delay = 50u64
@@ -181,6 +181,7 @@ priv fn first_control(door: talk.Door, chat: str) -> talk.Control needs { http.C
                 if !starting { return unavailable("Chat controls unavailable") }
                 match part_of(door) {
                     .Loading => return talk.Control { state: .Loading }
+                    .Missing => return unavailable("Chat controls unavailable")
                     .Listed => if std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
                     .Failed(why) => return unavailable("Chat controls unavailable. opencode says: ${why}")
                 }
@@ -189,6 +190,17 @@ priv fn first_control(door: talk.Door, chat: str) -> talk.Control needs { http.C
         try { wait_a_bit(delay)? } catch { NoAnswer { .. } => return unavailable("Check the chat") }
         delay = std.num.min(500, delay * 2)
     }
+}
+
+/// Whether the whole chat is told once more after this event. `known`: the number of the control that the window was told of last, "" when none answered.
+///
+/// Each time that opencode has loaded plugins anew, in any folder, it says so, and then our part is asked who it is. So it makes no difference why the window knows no control or an old one:
+/// it was still loading at the first look, opencode had let the folder go (after an hour at rest, core/src/location-activity.ts, v2.6.4), or the file was written anew.
+priv fn greets_again(door: talk.Door, chat: str, known: str, event: std.json.Doc) -> bool needs { http.Client } {
+    let kind = word(event.root(), "type")
+    if kind == "session.revert.committed" { return word_in(event.root(), "data", "sessionID") == chat }
+    if kind != "plugin.updated" { return false }
+    try { control(door, chat, "look")?.instance != known } catch { NoAnswer { .. } => part_of(door) != Part.Loading }
 }
 
 /// A lost acknowledgement means Check. Reading the server again cannot issue a second Go on.
@@ -207,9 +219,8 @@ fn apply_control(door: talk.Door, r: talk.Click) -> talk.Control needs { http.Cl
             }
             .Stop => finish_stop(door, chat, control(door, chat, "stop", r.ticket)?.ticket, r.from == talk.Run.Open)?
             .Check => {
-                let current = control(door, chat, "read")?
-                if current.state == "stopping" { finish_stop(door, chat, current.ticket, false)? }
-                else { controls_for(door, chat, current)? }
+                let current = first_control(door, chat)
+                if current.state == talk.Run.Stopping { finish_stop(door, chat, current.ticket, false)? } else { current }
             }
         }
     } catch { NoAnswer { .. } => unavailable(match r.act {
