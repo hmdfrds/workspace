@@ -1,0 +1,97 @@
+namespace vcs
+
+priv fn newer_here(t: trial.Trial) -> str needs { std.sys.Clock, std.sys.Fs, wsl.Programs, std.tasks.Tasks } {
+    let here = rooted(["${t.folder}/here"])
+    let all = newer(t.env, mains(t.env, here, find_all(here), [], |at| local(at)))
+    std.text.join([if n.unknown { "unknown" } else { "${std.text.join(n.files, " ")}${if n.gone.len() > 0 { " without ${std.text.join(n.gone, " ")}" } else { "" }}" } for n in all], " | ")
+}
+
+test "only what the main line changed after the folder left it is newer there (#1223)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("server/shop")?
+        for file in ["hours.js", "gift.js", "old name.js"] { let _ = t.commit("server/shop", "Start with ${file}", file)? }
+        let _ = t.run("", ["clone", "-q", "${t.folder}/server/shop", "${t.folder}/here/shop"])
+        let here = rooted(["${t.folder}/here"])
+        std.test.assert_eq_str("the folder holds the main line", newer_here(t), "")
+        // A release that changed something itself, and a main line that went on.
+        let _ = t.run("here/shop", ["checkout", "-q", "-b", "release/1"])
+        let _ = t.commit("here/shop", "Only here", "gift.js")?
+        std.test.assert_eq_str("the folder is ahead", newer_here(t), "")
+        let _ = t.commit("server/shop", "Later", "hours.js")?
+        let _ = t.run("server/shop", ["mv", "old name.js", "näme.js"])
+        let _ = t.run("server/shop", ["commit", "-q", "-m", "Another name"])
+        let _ = t.run("here/shop", ["fetch", "-q"])
+        std.test.assert_eq_str("the main line went on", newer_here(t), "hours.js näme.js without old name.js")
+        // The release takes the later change over: then it reads the same in both, and only the other name is left.
+        let _ = t.run("here/shop", ["checkout", "-q", "origin/main", "--", "hours.js"])
+        let _ = t.run("here/shop", ["commit", "-q", "-m", "Taken over"])
+        std.test.assert_eq_str("taken over", newer_here(t), "näme.js without old name.js")
+        // Nothing in common: git cannot compare them, and that is not "nothing is newer".
+        let _ = t.run("here/shop", ["checkout", "-q", "--orphan", "own"])
+        let _ = t.commit("here/shop", "Begins anew", "new.js")?
+        std.test.assert_eq_str("nothing in common", newer_here(t), "unknown")
+        // Without a main line there is nothing to ask.
+        let shop = find_all(here)[0].projects[0].clone()
+        assert newer(t.env, [repo.Main { project: shop.clone() }]).len() == 0
+        // Nor while the project is away: what it had last is kept, and nobody reads there now.
+        assert newer(t.env, [repo.Main { project: shop.clone(), sha: "1", away: true }]).len() == 0
+    }
+}
+
+test "releases that are merged forward part from the main line in two places (#1223)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        t.start("here/shop")?
+        for file in ["hours.js", "gift.js"] { let _ = t.commit("here/shop", "Start with ${file}", file)? }
+        for branch in ["release/8", "release/9"] { let _ = t.run("here/shop", ["branch", branch.clone()]) }
+        // A repair of each release goes on to the main line, and that of the older one to the newer release too.
+        let _ = t.run("here/shop", ["checkout", "-q", "release/9"])
+        let _ = t.commit("here/shop", "Repair of 9", "nine.js")?
+        let _ = t.run("here/shop", ["checkout", "-q", "release/8"])
+        let _ = t.commit("here/shop", "Repair of 8", "eight.js")?
+        let _ = t.run("here/shop", ["checkout", "-q", "main"])
+        for branch in ["release/9", "release/8"] { let _ = t.run("here/shop", ["merge", "-q", "--no-ff", "--no-edit", branch.clone()]) }
+        let _ = t.run("here/shop", ["checkout", "-q", "release/9"])
+        let _ = t.run("here/shop", ["merge", "-q", "--no-ff", "--no-edit", "release/8"])
+        assert t.run("here/shop", ["merge-base", "--all", "release/9", "main"]).lines().len() == 2
+        std.test.assert_eq_str("nothing came after", newer_here(t), "")
+        // The main line takes one repair back. It reads as in the place where the other release parted from it, and the folder has the repair.
+        let _ = t.run("here/shop", ["checkout", "-q", "-b", "back", "main"])
+        let _ = t.run("here/shop", ["rm", "-q", "eight.js"])
+        let _ = t.run("here/shop", ["commit", "-q", "-m", "Taken back"])
+        let _ = t.run("here/shop", ["checkout", "-q", "release/9"])
+        let here = rooted(["${t.folder}/here"])
+        let all = newer(t.env, [repo.Main { sha: t.run("here/shop", ["rev-parse", "back"]), ..mains(t.env, here, find_all(here), [], |at| local(at))[0].clone() }])
+        assert all.len() == 1 && all[0].gone == ["eight.js"] && all[0].files.len() == 0
+        // The release goes on with both repairs. Held against one of the two places alone, the other file would read as changed on the main line.
+        for file in ["nine.js", "eight.js"] { let _ = t.commit("here/shop", "Once more in ${file}", file)? }
+        std.test.assert_eq_str("only the release went on", newer_here(t), "")
+        let _ = t.run("here/shop", ["checkout", "-q", "main"])
+        let _ = t.commit("here/shop", "Later", "hours.js")?
+        let _ = t.run("here/shop", ["checkout", "-q", "release/9"])
+        std.test.assert_eq_str("the main line went on", newer_here(t), "hours.js")
+    }
+}
+
+test "a project whose git does not answer is unknown, and leaves time for the others (#1223)" {
+    // As on a computer with one core (#964): a worker that waits for git lets no other begin.
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.Tasks.Deterministic, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t = trial.at(dir.path(), env_of(std.sys.Env.vars_bytes()))?
+        for n in ["hangs", "shop"] { t.start("here/${n}")?; let _ = t.commit("here/${n}", "Start", "a.txt")? }
+        let here = rooted(["${t.folder}/here"])
+        let all = mains(t.env, here, find_all(here), [], |at| local(at))
+        // One commit back.
+        for m in all { let _ = t.commit("here/${m.project.name}", "Later", "b.txt")?; let _ = t.run("here/${m.project.name}", ["checkout", "-q", "--detach", "HEAD~1"]) }
+        let went = [repo.Main { sha: t.run("here/${m.project.name}", ["rev-parse", "main"]), ..m.clone() } for m in all]
+        let env = repo.Env { stuck: "${t.folder}/here/hangs", ..t.env.apart() }
+        let told = newer(env.by(std.sys.Clock.now() + 8_000_000_000), went)
+        std.test.assert_eq_str("told", std.text.join(["${n.unknown} ${std.text.join(n.files, " ")}" for n in told], ", "), "true , false b.txt")
+    }
+}
