@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 function New-Folder([int]$Lines, [int]$Tasks) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) "quick-$PID-$Lines-$Tasks"
     $null = New-Item -ItemType Directory "$folder/Today", "$folder/Wiki", "$folder/Tasks"
-    # With the line ends that the program writes, so that the file grows by the letters alone.
+    # With the line ends that the program writes, so that the first new length of the file is that of the letter.
     [IO.File]::WriteAllText("$folder/Today/$(Get-Day).md", (New-Page $Lines))
     for ($n = 0; $n -lt $Tasks; $n++) {
         [IO.File]::WriteAllText("$folder/Tasks/$([datetime]::new(2026, 6, 1).AddMinutes($n).ToString('yyyyMMdd-HHmmss')).md", "# Task $n`n`nwhat has to be done`n")
@@ -70,6 +70,8 @@ function Measure-Twice([int]$Lines, [int]$Tasks, [switch]$Typing) {
     if ($one.Written -le $MostStart) { return $one }
     Write-Host ('{0:n0} lines and {1:n0} tasks: a letter in the file after {2:n2} s, so once more' -f $Lines, $Tasks, $one.Written)
     $two = Measure-Program $Lines $Tasks -Typing:$Typing
+    # A late last letter is told from whichever try it was in: it has no limit, and a slow disk is to be seen (#1179).
+    $one.Last = $two.Last = [Math]::Max($one.Last, $two.Last)
     if ($two.Written -lt $one.Written) { $two } else { $one }
 }
 
