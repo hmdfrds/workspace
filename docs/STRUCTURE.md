@@ -9,7 +9,7 @@ pkg/
   search/       a window: one field over all pages and tags  |  areas: what a person sees
   changes/      what happened in all projects                |
   map/          all projects from above                      |
-  chat/         the one conversation with the AI             |
+  chat/         a conversation with an AI                    |
   secrets/      all passwords and keys, and their details    |
   settings/     the projects, the theme, settings.json       |
   sent/         the lines the AI was given, in the menu      |
