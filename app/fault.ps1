@@ -89,7 +89,8 @@ try {
     $null = New-Item -ItemType Directory $other
     Copy-Item $Program, (Join-Path $beside 'version.txt') $other
     Set-Content "$other/workspace.pdb" 'of another program'
-    $said = try { $null = & "$PSScriptRoot/names.ps1" -Report "$folder/numbers.log" -Program "$other/workspace.exe" } catch { "$_" }
+    $said = 'nothing'
+    try { $null = & "$PSScriptRoot/names.ps1" -Report "$folder/numbers.log" -Program "$other/workspace.exe" } catch { $said = "$_" }
     if ($said -notmatch 'does not belong to the program') { throw "names.ps1 takes a workspace.pdb of another program: '$said'" }
 } finally {
     Remove-Trial $folder
