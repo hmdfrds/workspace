@@ -82,4 +82,3 @@ uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address); 
 uint32_t workspace_view_key(uint32_t code);
 uint32_t workspace_view_held(uint32_t code);
 // browser_win.c
-void workspace_view_forget(void);
