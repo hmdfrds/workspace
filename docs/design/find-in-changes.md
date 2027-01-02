@@ -82,7 +82,9 @@ Every picture looks for the words anew. One step of the wheel with its picture, 
 | 50 lines of a packed file, 2,000 letters each, without the bar | 0.74 ms | 0.78 ms |
 | the same, one letter that stands everywhere | 7.76 ms | 8.06 ms |
 
-A picture has 16 ms. So nothing is kept between two pictures that could be behind.
+A picture has 16 ms. So nothing is kept between two pictures that could be behind. *Known limit:* each such line of a packed file costs 0.14 ms more with one letter that stands everywhere, so by calculation about 110 of them in one change take longer than a picture. With a word nobody gets there.
+
+A place that was found covers the mark of a changed word below it, and the letters of a grey heading are as strong as all others while something is found in it. The colours on top of each other left too little to read in Dark, Light and Slate (`look.found_on`, measured in `app/find_tests.blood`).
 
 GitHub Desktop 4.0.1 does it so: one bar above the lines, both sides searched, "Result 2 of 7" for a screen reader, round after the last one, Esc closes it (`app/src/ui/diff/side-by-side-diff.tsx:1630-1706`, `diff-search-input.tsx:60-67`). It begins anew with other words, and here a letter more stays at its place.
 
