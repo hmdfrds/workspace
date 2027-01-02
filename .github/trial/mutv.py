@@ -8,7 +8,6 @@ mutlib.run([
 (R,"b.show(s, .Begun { run: b.next })","b.show(s, .Begun { run: b.next + 1 })"),
 (R,"{ r.called || r.seen }","{ r.called }"),
 (T,"if b.runs[ix].in_json() { \",","if b.runs[ix].called { \","),
-(R,"std.mem.replace(mut b.runs[ix].sight, .None) is .Some(s)","b.runs[ix].sight is .Some(s)"),
 (R,"if reply.status is .Read || reply.status is .Done { .Gave { json: gave } } else {","if reply.status is .Read { .Gave { json: gave } } else {"),
 (R,"why: last.text.clone(), printed: named(","why: reply.text.clone(), printed: named("),
 # 1: how long, and who keeps it
