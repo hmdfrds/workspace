@@ -10,7 +10,7 @@ name.board  ->  read, place, draw (glideboard)  ->  page, chat, small window, la
      +-------  one line changed (app/boards.blood)  <-----  click, pull, name
 ```
 
-- **The text is the only truth.** There is no second file with places. What the window changes is one line in the text, so git shows it as one line.
+- **The text is the only truth.** There is no second file with places. What the window changes is one line in the text, so git shows it as one line. Beside words that end with a `\` it can be one more, an empty one or a space, for D2 joins such a line with the next ([glideboard#219](https://github.com/hmdfrds/glideboard/issues/219)), and "Tidy up" keeps an empty line there.
 - **The notation is D2** (d2lang.com), only the part that the board draws.
 - **A page shows it** by a line of its own, `![](name.board)`, like a picture. The board is a file beside the page.
 - **Scenes** are the `scenarios` of D2: each says only what is different from the first one. Boxes with the same name glide.
