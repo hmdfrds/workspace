@@ -131,7 +131,7 @@ Settings and Secrets measure content that wraps as it is drawn (`pkg/look/roll.b
 
 ## 3. Sessions in the menu
 
-`pkg/opencode/sessions.blood` reads up to 100 unarchived top-level sessions on the server, newest changes first. It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
+The list has the 100 unarchived top-level sessions of the server that changed last, and each other one that is at work (`State.beside`, `pkg/talk/rows.blood`; [whose it is](conversation.md#whose-it-is)). It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
 
 | Label | Meaning |
 |---|---|
@@ -139,6 +139,7 @@ Settings and Secrets measure content that wraps as it is drawn (`pkg/look/roll.b
 | **answered** | A session ended normally and has yet to be seen. |
 | **no answer** | It failed or was interrupted and has yet to be seen. |
 | with the AI | The session or a helper is working. It goes with the quieter rows. |
+| nothing | Its last turn was cut, for example by a restart. How an earlier turn ended is no news then. |
 
 An end counts as seen when OpenCode's viewing time reaches its idle time. Ends that predate the Workspace chat are left out. A click on × marks that end seen. A new end can appear again. Losing the connection removes session rows. When the server cannot report what its sessions ask, Workspace says so. The program keeps no second history of these sessions (`pkg/sent/sessions.blood`).
 
