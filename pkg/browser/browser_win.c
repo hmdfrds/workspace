@@ -306,10 +306,12 @@ TABLE(may, PermissionRequested);
 // --- A view opens ---
 static void lay(const View *v) {
     if (!v->host) return;
-    if (v->hidden) { ShowWindow(v->host, SW_HIDE); return; }
+    // The browser has to be told too, or a page that moves goes on with it: 750 to 892 million cycles of the processor in a second, and 6 to 16 when it knows
+    // (workspace-evidence, rounds/custom-pages/study/08).
+    if (v->hidden) { if (v->controller) ICoreWebView2Controller_put_IsVisible(v->controller, FALSE); ShowWindow(v->host, SW_HIDE); return; }
     int w = v->at.right - v->at.left, h = v->at.bottom - v->at.top;
     SetWindowPos(v->host, NULL, v->at.left, v->at.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (v->controller) ICoreWebView2Controller_put_Bounds(v->controller, ((RECT){ 0, 0, w, h }));
+    if (v->controller) { ICoreWebView2Controller_put_Bounds(v->controller, ((RECT){ 0, 0, w, h })); ICoreWebView2Controller_put_IsVisible(v->controller, TRUE); }
 }
 
 static HRESULT settings(ICoreWebView2 *page) {

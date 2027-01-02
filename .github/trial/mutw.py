@@ -13,6 +13,8 @@ mutlib.run([
 (C,"put_of_page(SAID, me->view, 0, text);","put_of_page(GOES, me->view, 0, text);"),
 (C,"workspace_view_tell(uint32_t n, const wchar_t *text) { View *v = view_of(n); if (v && v->page)","workspace_view_tell(uint32_t n, const wchar_t *text) { View *v = view_of(n); if (v && !v->page)"),
 (C,"status, status < 300 ? L\"OK\" : L\"No\", heads,","status, L\"OK\", L\"\","),
+(C,"if (v->controller) ICoreWebView2Controller_put_IsVisible(v->controller, FALSE); ",""),
+(C," ICoreWebView2Controller_put_IsVisible(v->controller, TRUE);",""),
 # 1: where it goes, and what it may
 (C,"!path || (path[0] == L'/' && !wcschr(L\"?#\", path[1]))","!path"),
 (C,"!path || (path[0] == L'/' && !wcschr(L\"?#\", path[1]))","!path || path[0] == L'/'"),
