@@ -52,10 +52,11 @@ The line below the map ([#1127](https://github.com/hmdfrds/workspace/issues/1127
 11. When git does not say what is not committed, that is a gap of that project. When its own settings name a program for its files, it is a gap by rule. Both had a note that took the place of the whole line.
 12. With one person chosen, what others did for the same issue counts too, in whatever project. So a history that comes can change what counts in another project, and each project whose commits are other ones than it counted is counted again.
 13. What is not committed in a worktree is shown in its project. When somebody takes that project out of the settings meanwhile, it is a gap.
+14. **When the clock looks again, every 20 seconds, the last answer stays for the first second** (`State.looks_again`, `pkg/map/marks.blood`), and only then the line says "Reading what changed …". Nobody asked for that look, and mostly nothing moved. It holds for the line and for the text of the box under the mouse, whichever stands there. Who opens the map, comes back to the window or to a visit, or chooses another person, time, change or box asks something, and reads "Reading …" at once. An answer that was not whole when the clock came does not stay. Why: without it the line changed in every look, and stood there 0.2 s longer than before ([what was counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1127-the-map-says/README.md)), where 0.1 s was the limit set before the count. **The price:** for at most a second the line says what was true at the last look.
 
 With the mouse on a box its own text takes the place of the line, so its number says itself how far it reaches: "3 changed so far", "at least 3 changed".
 
-**Two prices.** The line says "Reading what changed …" in each look, every 20 seconds, for as long as it takes. It stays so when that is at most 0.1 s longer than before while nothing moves; else the last answer stays for the first second of a look ([what was counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1127-the-map-says/README.md)). And the numbers on the boxes grow while it reads and have no word of their own: the line speaks for them.
+**What stays open.** The numbers on the boxes grow while it reads and have no word of their own: the line speaks for them, after the second.
 
 ## What nobody catches
 
