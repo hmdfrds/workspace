@@ -121,7 +121,7 @@ disk refuses, and holds after each step that every caller hears one answer, from
 | After a fault that nobody caught a process is not used again | Something of an earlier question still went on there, and nobody knows what else does. [Node says the same](https://nodejs.org/api/process.html#warning-using-uncaughtexception-correctly) |
 | Two at most wait at the door for pages | The door has four places. With all of them taken nobody could say `stop`: [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/full-door/README.md). With a third one the oldest hears its number at once |
 | After 20 seconds a caller hears the number | Whoever asks through the door gives up after 30 |
-| What nobody waited for in 5 minutes is ended | An AI that went on does not come back. An act that has begun goes on |
+| What nobody waited for in 5 minutes is ended | An AI that went on does not come back. An act that has begun goes on, and so does one that was pressed on a page ([below](#what-a-page-on-the-screen-asks)) |
 | An answer is kept for 10 minutes | It can be fetched again, and more than once |
 | Nothing is flushed in the loop that runs the calls | A flush can take four seconds ([saving.md](saving.md)), and every other question would wait for it |
 | A long question goes in pieces of 16 KB, the next one when the last was read | Blood has no time limit for writing to a process, and a full pipe would hold up everybody |
@@ -319,6 +319,37 @@ flowchart LR
 | Who is stopped stops all below. The answer names each act that had begun. `ws pages run` is back when their lists have it | Somebody who stops "cleanup finish" does not know that it is just deleting a branch |
 | Who ends by itself does not. An act below that has begun comes to its end. The answer of the one above names its run, and there its answer can be fetched. One that has not begun does not begin | Half a deed is worse than one that takes long |
 
+## What a page on the screen asks
+
+A page that somebody sees asks and acts with `ws.ask` and `ws.do`, as one at the door does (#1153). It is a caller of its own kind, as a run above is, for what is right at the door is wrong here. The book has the rules
+([`sight.blood`](../../pkg/pages/sight.blood)); the window that hands such a call over comes with a later step.
+
+```mermaid
+sequenceDiagram
+    participant V as the page, version 4
+    participant B as the book
+    participant P as the process
+    V->>B: ask "merged" (call 1)
+    B-->>V: it is run 100000
+    B->>P: give
+    P->>B: a list
+    B-->>V: the same list
+    V->>B: do "delete" (call 2)
+    Note over V: closed
+    P->>B: done
+    Note over B: nobody hears it, and the list of who did what has it
+```
+
+| Rule | Why |
+|---|---|
+| Nobody puts it off after 20 seconds, and it takes no place at the door | Whoever asks through the door gives up after 30, and a page waits as long as it is there. An act of a minute would show "Running, run 100000" in place of its answer, and three questions at once would drive each other out |
+| It hears the number of its run first | With that the act can be stopped while it runs |
+| Its answer is whole, a list as a list | It is for code |
+| It names its version, also with an ask. When another one is in use now, it gets a no | The new one may answer in another shape, and nobody has tried the two together. The page is opened anew then |
+| When it is closed, its asks end | Nobody hears the answer, and its process is free for others |
+| When it is closed, its acts go on, also one that still waits for its turn, however long | Whoever pressed "Delete" and went on to the next page wants it deleted, and nobody would be told that it was not |
+| The answer to an ask is gone when it was handed on, that of an act stays for 10 minutes | It looks again every few seconds, and that would push out what somebody at the door still wants to fetch |
+
 ## How a page starts a program
 
 `ws.run(words, { in: PROJECT })` takes a list of words and never a line, so no space and no quote of a name has a meaning. One function in `pkg/script/hand.blood` finds the program and hands the words on (#1195).
@@ -397,7 +428,7 @@ Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `sight.blood` what a page on the screen asks, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 
