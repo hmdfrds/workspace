@@ -62,6 +62,7 @@ Firda, 29 December 2026: what the program offers goes through the same doors, "a
 | `std/cli`, and no reader of our own | Names and help come from the type. JSON would need about 20 lines of ours to get there from `to=17`. Eight hard texts come through every reader as they were written (`app/acts_tests.blood`) |
 | A wish from the door waits for its mark | Without it nobody could say after a kill who had changed the theme. It costs one more write, and only at the door |
 | A version in the history, and no copy of `settings.json` | The file would show everything that was clicked, and no one reads a difference in JSON |
+| Settings with the shared buttons at once, though a picture of it takes 14 % longer and the council allowed a tenth | The line was there to find an act that is asked too often, and [asking them is not to be seen in the numbers](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1120-acts-step-1/README.md). The rest, 7 µs, is what three parts in a button cost instead of one |
 
 **What it comes down to.** It is the command object of Windows, Qt and VS Code, as a closed list. The test that would break it first: a theme from a terminal while the person takes another one, and the program is killed a second later. The states are those of a wish: asked, marked, with the keeper, done or refused. A wish belongs to its area until it has its answer.
 
