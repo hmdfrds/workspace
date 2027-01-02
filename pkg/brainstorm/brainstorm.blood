@@ -41,23 +41,23 @@ pub struct State {
     /// The last save of them that has no answer yet, 0 for none.
     keeping: u64 = 0
 
-    /// What goes to the keeper, the number of the last wish, and the presses without an answer.
+    /// What goes to the keeper, the number of the last wish and press, and the line of presses without an answer (given.blood).
     jobs: Vec<Job> = []
     number: u64 = 0
     sent: Vec<Sent> = []
-    /// Those of which the disk did not say whether it has them, until the next look at their page.
-    unsure: Vec<Sent> = []
-    /// Today, as the keeper writes it: "2027-01-02". The program says it before each `work`.
-    pub day: str = ""
+    /// Now (`moment_at` in keeper.blood). The program says it in every turn, before anything that somebody did.
+    pub time: Moment = Moment {}
     /// The look that is on its way, 0 for none, and whether one more is wanted after it.
     looking: u64 = 0
     again: bool = false
-    /// The number of the wish with which the page for a new one begins one, 0 for none. It opens when it is there, unless somebody went elsewhere.
+    /// The number of the press with which the page for a new one begins one, 0 for none. It opens when it is there, unless somebody went elsewhere.
     begins: u64 = 0
     /// There is news since the last `work`.
     landed: bool = false
+    /// Why the last press was not taken, and a note. `unkept`: the disk did not take the unsent words. `unread`: why the folder could not be read. (`State.report`)
     said: look.Notice = look.Notice {}
-    unread: look.Notice = look.Notice {}
+    unkept: bool = false
+    unread: str = ""
     /// What this area did to its files, until the program takes it for the history.
     acts: Vec<files.Act> = []
 }
@@ -219,8 +219,8 @@ pub fn State.paste(mut s: State, move text: str) {
     for ix in 0..s.typed.len() { if s.typed[ix].text.keys { s.means(ix); s.typed[ix].text.write(move text); s.typed_on(ix); s.due = true; return } }
 }
 
-/// It goes with the next `work`, when no password is in it any more. Nothing typed and no ready answer is no press. From here on it is a press in this brainstorm and about the page that stands
-/// there now, however long the vault takes for a name.
+/// It goes into the line with the next `work`, when no password is in it any more. Nothing typed and no ready answer is no press. From here on it is a press in this brainstorm and about the page
+/// that stands there now, however long the vault takes for a name.
 /// The next question is there at once and its field has the keys, so whoever answers with the keyboard goes on, and Enter pressed twice meets an empty field.
 fn State.press(mut s: State, field: Field, ready: str, mut cmds: ui.Cmds<Msg>) {
     let seen = match s.disk { .Some(r) => r.rev, .None => if field is .First { 0 } else { return } }
@@ -229,8 +229,7 @@ fn State.press(mut s: State, field: Field, ready: str, mut cmds: ui.Cmds<Msg>) {
     s.means(ix)
     if joined(ready, s.typed[ix].words()) == "" || s.unfinished(ix) { return }
     s.said = look.Notice {}
-    s.typed[ix].pressed = true
-    s.typed[ix].mark = .Some(match s.typed[ix].mark { .Some(m) => Mark { ready: ready.clone(), ..m.clone() }, .None => Mark { seen, ready: ready.clone() } })
+    s.typed[ix].press = .Some(Press { seen, ready: ready.clone(), about: s.called(), at: s.time.clone() })
     match field {
         .Answer { id } => { s.side = .At(id.clone()); cmds.focus(s.keys_beside()) }
         // Its field goes away.
@@ -242,14 +241,15 @@ fn State.press(mut s: State, field: Field, ready: str, mut cmds: ui.Cmds<Msg>) {
 /// A password without an end goes nowhere, and its field says so.
 priv fn State.unfinished(mut s: State, ix: u64) -> bool {
     if markdown.unfinished_in(s.typed[ix].words()) is .None { return false }
-    s.typed[ix].unpress()
-    let _ = s.waits_again(s.typed[ix].of.clone(), s.typed[ix].field.clone(), PASSWORD)
+    let (of, field) = (s.typed[ix].of.clone(), s.typed[ix].field.clone())
+    let press = std.mem.replace(mut s.typed[ix].press, .None) ?? Press { seen: 0 }
+    let _ = s.waits_again(of == s.opened, field, press, PASSWORD)
     true
 }
 const PASSWORD: str = "Finish or remove the password first."
 
 /// What was typed for a question that is gone goes on as a word to the AI, or as the first sentence of a new brainstorm when its own one is gone. The text that knows of a password in it is the one
-/// that stays (`Typed.behind`), so two such texts are not joined.
+/// that stays (`Typed.between`), so two such texts are not joined.
 priv fn State.reuse(mut s: State, of: str, field: Field, mut cmds: ui.Cmds<Msg>) {
     let from = s.typed_at(of, field) ?? return
     if s.now is .None && s.opened != "" { s.open("") }
@@ -262,7 +262,7 @@ priv fn State.reuse(mut s: State, of: str, field: Field, mut cmds: ui.Cmds<Msg>)
     if left && s.typed_at(s.opened, to) is .Some(ix) && s.typed[ix].words() != "" {
         let words = s.typed[ix].words()
         one.to = s.typed[ix].to.clone()
-        one.text.now("${one.text.page.text}\n${words}")
+        one.between("", words)
         s.typed[ix] = move one
     } else { s.take_back(move one) }
     s.strokes += 1
@@ -272,41 +272,39 @@ priv fn State.reuse(mut s: State, of: str, field: Field, mut cmds: ui.Cmds<Msg>)
 
 /// What was pressed, made into wishes once in each turn, after the passwords are out of the words (`State.pass` in app/sealing.blood). True when something can look different now.
 pub fn State.work(mut s: State) -> bool {
-    let (some, going) = (false, Vec<str>.new())
-    for owner in [t.owner() for t in s.typed if t.pressed] {
+    let (some, going) = (false, false)
+    for owner in [t.owner() for t in s.typed if t.press is .Some(_)] {
         let ix = s.typed.find_index(|t| t.owner() == owner) ?? continue
         // Behind a new name there can be the beginning of a second one.
         if s.unfinished(ix) { some = true; continue }
         // The vault has not answered yet.
-        if !s.typed[ix].has_password() { going.push(owner.clone()) }
+        if !s.typed[ix].has_password() { s.send(ix); going = true }
     }
     // One save at a time, but what goes now is in the file of what is not given before it goes: when the power is lost on the way, every letter of it is there.
-    if going.len() > 0 { s.due = true }
-    if s.due && (s.keeping == 0 || going.len() > 0) { s.due = false; s.keep() }
-    for owner in going { s.send(s.typed.find_index(|t| t.owner() == owner) ?? continue); some = true }
-    std.mem.replace(mut s.landed, false) || some
+    if going || s.due && s.keeping == 0 { s.due = false; s.keep() }
+    s.go_on()
+    std.mem.replace(mut s.landed, false) || some || going
 }
 
 /// The words leave their field with the press. They come back when it is refused.
 priv fn State.send(mut s: State, ix: u64) {
     let t = s.typed.remove(ix) ?? return
-    let .Some(mark) = t.mark.clone() else { return }
+    let .Some(press) = t.press.clone() else { s.typed.push(move t); return }
     let keys = t.text.keys
     s.strokes += 1
     // Whoever writes to the AI or adds a decision goes on writing there.
     if keys && (t.field is .Say || t.field is .Own) { s.typed.push(Typed { of: t.of.clone(), field: t.field.clone(), text: editor.State { field: true, keys } }) }
-    match t.deed() {
-        .Some(deed) => s.hand(t.of.clone(), mark.seen, deed.clone(), .Some(t.clone()))
-        .None => {
-            s.begins = s.wish(.Begin { words: t.words(), given: [], at: mark.tried })
-            s.sent.push(Sent { nr: s.begins, name: "", seen: 0, deed: .None, back: .Some(move t) })
-        }
-    }
+    // Without a password in them all of its words may lie in the file.
+    t.safe = t.text.page.text.clone()
+    let (of, deed) = (t.of.clone(), t.deed())
+    if deed is .None { press.about = t.words().replace("\n", " ") }
+    let nr = s.line_up(of, deed, press, .Some(move t))
+    if deed is .None { s.begins = nr }
 }
 
 /// The sentence of a brainstorm that the disk has not begun yet (tested in draw_tests.blood).
 pub fn State.beginning(s: State) -> Option<str> {
-    for x in s.sent { if x.nr == s.begins && x.back is .Some(t) { return .Some(t.words()) } }
+    for x in s.sent { if x.nr == s.begins && x.words is .Some(t) { return .Some(t.words()) } }
     .None
 }
 
@@ -322,7 +320,7 @@ pub fn Record.waits(r: Record) -> Vec<str> { [e.id.clone() for e in r.entries if
 pub fn State.asked(s: State, room: bool) -> Option<str> {
     let .Some(r) = s.now else { return .None }
     // One that was answered and waits for a name from the vault is answered.
-    let waits = [x.clone() for x in r.waits() if !s.typed.any(|t| t.pressed && t.of == s.opened && t.field == Field.Answer { id: x.clone() })]
+    let waits = [x.clone() for x in r.waits() if !s.typed.any(|t| t.press is .Some(_) && t.of == s.opened && t.field == Field.Answer { id: x.clone() })]
     match s.side {
         .Shut => .None
         .First => if room && waits.len() > 0 { .Some(waits[0].clone()) } else { .None }
@@ -358,9 +356,6 @@ pub fn State.keep_all(mut s: State) { s.rest(); s.due = true }
 
 pub fn State.holds(s: State) -> bool { s.typed.any(|t| t.text.holds()) || s.rolls.list.holds() || s.rolls.page.holds() || s.rolls.side.holds() }
 pub fn State.let_go(mut s: State) { for ix in 0..s.typed.len() { s.typed[ix].text.let_go() }; s.rolls.list.let_go(); s.rolls.page.let_go(); s.rolls.side.let_go() }
-
-/// What is said in every other place too.
-pub fn State.report(s: State) -> look.Notice { let n = s.said.clone(); if n.trouble == "" { n.trouble = s.unread.trouble.clone() }; n }
 
 pub fn State.page_id(s: State) -> ui.Id { s.part_id(.Page) }
 /// The key of a field in the window. Each question has its own, so that the keys never stay in the field of another one.
