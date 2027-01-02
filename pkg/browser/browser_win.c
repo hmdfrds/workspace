@@ -192,8 +192,8 @@ void workspace_view_place(uint32_t n, int32_t x, int32_t y, int32_t w, int32_t h
     if (!v) return;
     v->at = (RECT){ x, y, x + w, y + h };
     if (EqualRect(&v->at, &v->laid) && v->hidden == !seen) return;
-    // As in `cover`: an unseen page hears no key.
-    if (!seen && has_keys(v)) workspace_view_to_window();
+    // As in `cover`: an unseen page hears no key, and gets none that were on their way to it.
+    if (!seen && (g.keys == v->n || has_keys(v))) workspace_view_to_window();
     v->hidden = !seen;
     lay(v, v->at);
 }

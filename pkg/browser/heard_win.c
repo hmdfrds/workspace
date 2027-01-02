@@ -179,9 +179,9 @@ static HRESULT STDMETHODCALLTYPE broke(Ear *me, ICoreWebView2 *from, ICoreWebVie
 TABLE(broke, ProcessFailedEvent);
 
 // Whether an address is one of this page. `http://retro.localhost.other.com` and another port are not.
-static BOOL of_page(const View *v, const wchar_t *address) {
-    size_t size = wcslen(v->origin);
-    return address && !wcsncmp(address, v->origin, size) && wcschr(L"/?#", address[size]);       // the 0 at the end is found too
+uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address) {
+    size_t size = wcslen(origin);
+    return address && !wcsncmp(address, origin, size) && wcschr(L"/?#", address[size]);          // the 0 at the end is found too
 }
 
 // A question without an answer is asked elsewhere: "If this object is set, the web resource request is completed with the specified response" (WebView2.idl, `put_Response`). So each one gets one, also a no.
@@ -247,7 +247,7 @@ static HRESULT STDMETHODCALLTYPE starts(Ear *me, ICoreWebView2 *from, ICoreWebVi
     ICoreWebView2NavigationStartingEventArgs_get_IsUserInitiated(args, &hand);
     ICoreWebView2_get_Source(from, &now);
     if (SUCCEEDED(ICoreWebView2NavigationStartingEventArgs_get_RequestHeaders(args, &heads)) && heads) { sent = head_of(heads, L"Content-Type"); ICoreWebView2HttpRequestHeaders_Release(heads); }
-    const wchar_t *path = of_page(v, address) ? address + wcslen(v->origin) : NULL;
+    const wchar_t *path = workspace_view_of_page(v->origin, address) ? address + wcslen(v->origin) : NULL;
     size_t size = address ? wcscspn(address, L"#") : 0;
     BOOL first = path && (!*path || *path == L'#' || (*path == L'/' && (!path[1] || path[1] == L'#')));
     BOOL anew = path && now && wcscspn(now, L"#") == size && !wcsncmp(address, now, size);
@@ -277,7 +277,7 @@ static HRESULT STDMETHODCALLTYPE may(Ear *me, ICoreWebView2 *from, ICoreWebView2
     (void)from;
     LPWSTR who = NULL;
     ICoreWebView2PermissionRequestedEventArgs_get_Uri(args, &who);
-    ICoreWebView2PermissionRequestedEventArgs_put_State(args, of_page(me->view, who) ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
+    ICoreWebView2PermissionRequestedEventArgs_put_State(args, workspace_view_of_page(me->view->origin, who) ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
     CoTaskMemFree(who);
     return S_OK;
 }
