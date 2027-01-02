@@ -18,8 +18,8 @@ Whoever wants something from the program, a person, the leading AI or a terminal
 - **A change names its target, its condition and the desired result.** Creation needs a free name or a checked line of Today. For an existing task, `inspect` gives the version. Even another caller reading that task cannot renew a spent version. See [changing a task](tasks.md#7-what-the-ai-is-told).
 - **What could not be read is said.** The list of the open tasks names the file that nobody could read, for a box on it is in no list (#639).
 - **The disk comes first.** Tasks checks what was saved. A confirmed repeat can answer `Already` without another write. After `Unknown`, check what happened and ask the person before another change.
-- **Giving a task is a request.** Tasks verifies the selected page after saving. Sent has the line and message ID [on the disk](saving.md) before Chat queues it. Only OpenCode can confirm receipt. See [the handoff](tasks.md#7-what-the-ai-is-told).
-- **Delivery and work are separate.** Sent keeps [a first request](../../pkg/sent/delivery.blood) in `conversations.json` until the host reports its user ID. [The receipt](../../pkg/talk/receipts.blood) identifies the chat and store. An older history page must also answer the current connection. A local echo cannot confirm anything. A missing message proves nothing. Only the person can retry, with the saved ID and the same inputs. No copy of the selection goes into the file.
+- **Giving a task is a request.** Tasks verifies the selected page after saving. Sent has the line and message ID [on the disk](saving.md) before Chat queues it. Only a message in the conversation says that the AI [has it](conversation.md#an-order). See [the handoff](tasks.md#7-what-the-ai-is-told).
+- **Delivery and work are separate.** Sent keeps [a first request](../../pkg/sent/delivery.blood) in `conversations.json` until its message stands in the conversation. [The receipt](../../pkg/talk/receipts.blood) identifies the chat and store. An older history page must also answer the current connection. A local echo cannot confirm anything, and neither can an answer 200. A missing message proves nothing before [a look](../../pkg/opencode/orders.blood) has asked for the inbox and the message. What OpenCode does not have goes out again only by hand, with the same inputs. No copy of the selection goes into the file.
 - **One snapshot per send.** [The window](../../app/attachments.blood) waits for the named pastes and keeps a single send in progress. A worker [captures](../../pkg/opencode/pictures.blood) the files in order. Chat or Sent saves a fingerprint with the request before OpenCode receives those same bytes. Neither recovery file holds the bytes. The reading ticket stays in memory. A cancelled or late read has no message to send (#768).
 - **One saved owner for each post.** [Chat](../../pkg/chat/sending.blood) saves typed messages before they go out. A receipt for a reply moves it to `Filing`. [Sent](../../pkg/sent/replies.blood) saves that ID on the original line. Chat retires the post after that save. If the line is missing in the fully read conversation, Workspace reports it and leaves the reply in the chat. A restart can see both copies and finishes the same steps without sending. No rollback of a line depends on memory (#763).
 - **A recovery copy holds words only.** If the ordinary draft save fails, [Chat keeps a second copy when it can](agents.md#2-chat). Only a save to the main draft can let a typed message leave (#831).
@@ -644,6 +644,18 @@ flowchart LR
   large it is there. The second time it stays as it is told. Tried with a second screen at 200 %: put there once, a window of 2400 by 1600 points came back with
   4800 by 2180; twice, it is the same to the point, normal and maximised ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/105-real-hands)).
 - `app/quiet.ps1` gives the built program a place, makes its window large, closes it and reads what was kept, for every pull request.
+
+## How large the letters are
+
+Whoever needs larger letters has told Windows so: Settings, Accessibility, Text size. The window follows it, at the start and while it is open (#1160, `State.follow_letters` in `app/main.blood`).
+
+- **The whole window grows, not only its letters.** Every row is as high as its letters and every column as wide as its words, so letters alone would be cut off. It is the same as a larger display scale, for this one window. What fits into it gets less.
+- **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now. Windows tells a window its size only when it becomes another one, so one that is maximised or fills the screen (F11) is told by the program itself (`desktop.put_back`).
+- **Up to 160 percent.** Blood allows no more, and Windows goes up to 225.
+- **The number is read from the registry** (`pkg/desktop/letters.blood`) at each look, as for "Animation effects". Windows gives it to other programs by WinRT, which reads the same one.
+- Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer.
+
+**On every pull request**, `app/text-size.ps1` sets Windows to 150, 200 and 100 percent while the built program is open: the window stands where it stood, a click lands on the same letter, and the line at the top is still there. It does so maximised, with F11, snapped and behind another window too. At 150 percent a window 800 pixels wide has room for the menu and the chat and none for the page, for the chat does not give way ([#502](https://github.com/hmdfrds/workspace/issues/502)).
 
 ## What a new page costs
 

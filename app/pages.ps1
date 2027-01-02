@@ -1,6 +1,6 @@
 # A custom page in the finished program (#1057, #1076, #1089, #1181, #1182, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
 # of the parts stop before the pipe and the built programs. Red when an answer is another one, when the door is closed to "stop" because questions that hang have taken all its
-# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, when what the page remembers is not whole then (#1089), when what that program had in the temporary folder is still there after the next start (#1195), when an answer of 12 MB is not whole or holds the window (#1181), or when a page that asks Workspace for the tasks hears something else than a terminal (#1182). It opens a real
+# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, when what the page remembers is not whole then (#1089), when what that program had in the temporary folder is still there after the next start (#1195), when an answer of 12 MB is not whole or holds the window (#1181), when a server that a page has started is not there after its act, or still there after it was stopped and after the program was closed or killed (#1195), or when a page that asks Workspace for the tasks hears something else than a terminal, or when another page cannot work through it (#1182). It opens a real
 # window, so GitHub runs it.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 5)
 $ErrorActionPreference = 'Stop'
@@ -10,9 +10,12 @@ $ws = Join-Path (Split-Path $Program) 'ws.exe'
 $name = "pages-$PID"
 $top = Join-Path ([IO.Path]::GetTempPath()) $name
 $folder, $shop, $page = "$top/workspace", "$top/code/shop", "$top/workspace/Custom/shop"
-$null = New-Item -ItemType Directory $page, $shop, "$folder/Tasks"
+$null = New-Item -ItemType Directory $page, "$folder/Custom/desk", $shop, "$folder/Tasks"
 [IO.File]::WriteAllText("$folder/Tasks/bank.md", "# Call the bank`n`nBefore noon`n")
 [IO.File]::WriteAllText("$shop/orders.js", "export const VAT = 0.2`n")
+# A server as Maven and npm start one: a script of cmd.exe, and below it the process that listens.
+[IO.File]::WriteAllText("$shop/server.js", "require('http').createServer((_, to) => { to.setHeader('Content-Type', 'text/plain'); to.end('from the shop') }).listen(+process.argv[2], '127.0.0.1', () => console.log('listens'))`n")
+[IO.File]::WriteAllText("$shop/serve.cmd", "@node server.js %1`r`n")
 git -C $shop init -q -b main
 git -C $shop add -A
 git -C $shop -c user.name=Ana -c user.email=ana@example.org commit -qm 'The tax'
@@ -44,12 +47,22 @@ export default {
     note: { about: 'Writes it down', takes: { text: 'text' }, run({ text }: { text: string }, ws) { appendFileSync(ws.here + '/notes.txt', text + ';'); return 'Wrote ' + text } },
     finish: { about: 'Ticks it', takes: { address: 'text' }, async run({ address }: { address: string }, ws) { const { version } = await ws.ask('tasks inspect', { address }); return (await ws.do('tasks tick', { address, version })).text } },
     count: { about: 'Counts', run: (_, ws) => ws.change(d => String(d.n = (d.n ?? 0) + 1)) },
+    up: { about: 'Starts the server', takes: { port: 'number' }, run: ({ port }: { port: number }, ws) => ws.start('api', ['./serve', port], { in: 'shop', ready: port }) },
     half: { about: 'Begins, and saves without end', async run(_, ws) { appendFileSync(ws.here + '/notes.txt', 'half;'); for (;;) await ws.change(d => { d.n = (d.n ?? 0) + 1; d.all = Array(50000).fill(d.n) }) } },
   },
 }
 '@
 [IO.File]::WriteAllText("$page/words.ts", "export const first = (text: string) => text.split('\n')[0]`n")
 [IO.File]::WriteAllText("$page/actions.ts", $code)
+# A second page, which has nothing of its own and works through the first.
+$through = @'
+export default {
+  about: 'Works through the shop',
+  asks: { next: { about: 'What the shop says', run: async (_, ws) => 'The shop says: ' + await ws.ask('shop/next') } },
+  acts: { finish: { about: 'Lets the shop tick it', takes: { address: 'text' }, run: async ({ address }: { address: string }, ws) => 'The shop says: ' + await ws.do('shop/finish@1', { address }) } },
+}
+'@
+[IO.File]::WriteAllText("$folder/Custom/desk/actions.ts", $through)
 
 # Says it, and holds what comes back against what was expected: the exit code, and words that are in it.
 function Ask([string[]]$Words, [int]$Code, [string]$Has) {
@@ -71,6 +84,14 @@ $rooms = Join-Path ([IO.Path]::GetTempPath()) 'Workspace'
 $others = @(Get-ChildItem $rooms -Directory -Force -ErrorAction Ignore | ForEach-Object FullName)
 function Get-Rooms { @(Get-ChildItem $rooms -Directory -Force | ForEach-Object FullName | Where-Object { $_ -notin $others -and (Test-Path "$_/pages/hand.mjs") }) }
 function Get-Hands { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*hand.mjs*' -and $_.CommandLine -like "*$name*" }) }
+
+# A port that nobody has, and whether somebody listens there.
+$free = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $free.Start(); $port = $free.LocalEndpoint.Port; $free.Stop()
+function Test-Port { @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object Port -eq $port).Count -gt 0 }
+function Wait-Free([string]$After) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (Test-Port) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "The server still listens after $After" }; Start-Sleep -Milliseconds 100 }
+}
 
 # Until the projects are known, which are looked for after the window is there.
 function Wait-Projects {
@@ -108,9 +129,24 @@ try {
 
     # It asks Workspace as the terminal does, and the terminal sees what it has changed.
     $null = Ask @('pages', 'ask', 'shop', 'next') 0 '1 Call the bank 0'
-    $null = Ask @('pages', 'do', 'shop', '1', 'finish', 'address=Tasks/bank.md') 0 'Done.'
-    if (-not [IO.File]::ReadAllText("$folder/Tasks/bank.md").Contains('done: yes')) { throw 'The page says that it is done, and the file does not' }
+    # Another page asks it, and lets it tick the task. The list of the page that did it says for whom and through which page.
+    $null = Ask @('pages', 'use', 'desk', 'I want it through the shop') 0 'desk is in use as version 1.'
+    $null = Ask @('pages', 'ask', 'desk', 'next') 0 'The shop says: 1 Call the bank 0'
+    $null = Ask @('pages', 'do', 'desk', '1', 'finish', 'address=Tasks/bank.md') 0 'The shop says: Done.'
+    $null = Ask @('pages', 'about', 'shop') 0 'shop 1 finish address=Tasks/bank.md, by a terminal, through desk finish: done.'
+    if (-not [IO.File]::ReadAllText("$folder/Tasks/bank.md").Contains('done: yes (AI)')) { throw 'The page says that it is done, and the file does not' }
     $null = Ask @('pages', 'ask', 'shop', 'next') 0 '0 nothing 0'
+
+    # A server stays when its act is over, whoever asks for the list sees it, and its number ends it with all that it has started.
+    $null = Ask @('pages', 'do', 'shop', '1', 'up', "port=$port") 0 'api is up.'
+    if ((Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing).Content -ne 'from the shop') { throw 'The server says something else' }
+    $list = Ask @('pages') 0 " at port $port, started by a terminal."
+    if ($list.said -notmatch '(\d+)  shop api: up for ') { throw "The list does not name the server: $($list.said)" }
+    $server = $Matches[1]
+    $null = Ask @('pages', 'run', $server) 0 'listens'
+    $null = Ask @('pages', 'stop', $server) 0 'api of shop is down.'
+    if (Test-Port) { throw 'It is told as down, and its port is not free' }
+    $null = Ask @('pages', 'do', 'shop', '1', 'up', "port=$port") 0 'api is up.'
 
     # A long answer comes whole, letter for letter, and the window goes on meanwhile. Three others ask at the same time, as agents do. 12 MB with their JSON are just below the 16 MB that a page may say at once.
     $null = New-Item -ItemType Directory "$top/said"
@@ -144,13 +180,16 @@ try {
     $stop = Ask @('pages', 'stop', $runs[0]) 0 'was stopped'
     if ($stop.took -gt $Most) { throw "To stop a run took $($stop.took) s" }
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 1 'waits for its turn behind run'
-    if ((Get-Hands).Count -ne 4) { throw "There are $((Get-Hands).Count) processes of the page and not four" }
+    # What answered before rests for 30 s and then goes: the process of the other page, and the one that the shop had for it (IDLE_MS, pkg/pages/turns.blood). What hangs stays.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (($count = (Get-Hands).Count) -ne 4) { if ($clock.Elapsed.TotalSeconds -gt 35) { throw "After 35 s there are $count processes of the pages and not four" }; Start-Sleep -Milliseconds 500 }
 
     # Closed as a person closes it, with questions that hang: nothing of the page stays.
     Send-Message $window 0x10 0 0    # WM_CLOSE
     if (-not $process.WaitForExit(30000)) { throw 'The program does not close' }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (Get-Hands) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "$((Get-Hands).Count) processes of the page are left" }; Start-Sleep -Milliseconds 100 }
+    Wait-Free 'the program was closed'
     # Its lock may stay: when a worker does not come back in time the program ends at once, and the next start takes the folder away.
     if (Test-Path $room[0]) { $more = @(Get-ChildItem $room[0] -Force | Where-Object Name -ne 'lock'); if ($more) { throw "What ran is left: $($more.FullName)" } }
     'closed: nothing of the page is left'
@@ -159,6 +198,7 @@ try {
     $process = Start-Process $Program -PassThru
     $null = Wait-Window $process
     Wait-Projects
+    $null = Ask @('pages', 'do', 'shop', '1', 'up', "port=$port") 0 'api is up.'
     $caller = Start-Process $ws 'pages', 'do', 'shop', '1', 'half' -PassThru -WindowStyle Hidden -RedirectStandardError "$top/said/half" -RedirectStandardOutput "$top/said/half.out"
     $null = $caller.Handle    # Else its exit code is lost.
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -170,6 +210,7 @@ try {
     if (-not $caller.WaitForExit(10000) -or $caller.ExitCode -ne 3) { throw "Its caller heard $($caller.ExitCode) and not 3, unknown" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (Get-Hands) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "$((Get-Hands).Count) processes of the page are left after the program was killed" }; Start-Sleep -Milliseconds 100 }
+    Wait-Free 'the program was killed'
     $data = [IO.File]::ReadAllText("$page/data.json") | ConvertFrom-Json
     if ($data.all.Count -ne 50000 -or @($data.all | Where-Object { $_ -ne $data.n }).Count) { throw "What the page remembers is not whole after save $($data.n)" }
     "killed after save $($data.n): the data is whole"
