@@ -34,7 +34,7 @@ A page warns about its own file or the whole folder. A [save error](https://gith
 
 `pkg/tasks/card.blood` puts each open task in one place.
 
-- A task with the AI appears in **Waiting for you**. An open card that says “not sent” could not leave Workspace. “Delivery unconfirmed” means the chat may have received it. Workspace [asks](conversation.md#an-order) with the next connection. Check the chat before giving a new order.
+- A task with the AI appears in **Waiting for you**. An open card that says “not sent” could not leave Workspace, or OpenCode does not have it. “Delivery unconfirmed” means the chat may have received it. Workspace [asks](conversation.md#an-order) with the next connection. Check the chat before giving a new order.
 - Remove the row with ×, or read its ordinary answer, and the open card returns. **Reply** continues the same request.
 - A tick or a change that Git finds in the main line puts the task under **Done**. Git leaves the box itself untouched. You judge whether the work meets the request.
 - A date brings the task to the menu until you finish it, give it away, move the date or remove it with ×. The earliest reminder comes first.

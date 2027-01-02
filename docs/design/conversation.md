@@ -26,13 +26,13 @@ stateDiagram-v2
   Begun --> [*]
 ```
 
-1. **Only the message itself takes the order away from us.** Until then its words stay in `draft.json`, or its line in `conversations.json` (`pkg/chat/posted.blood`, `pkg/sent/delivery.blood`). In the reports of the plugin the two are different things: `Waits` and `Begun` (`pkg/talk/receipts.blood`).
-2. **After every connection each open order is looked up** (`pkg/chat/looked.blood`), one look at a time, and not before opencode has loaded our part of it. First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing.
+1. **Only the message itself takes the order away from us.** Until then its words stay in `draft.json`, or its line in `conversations.json` (`pkg/chat/posted.blood`, `pkg/sent/delivery.blood`). What we tell the window of it are two different things: `Waits` and `Begun` (`pkg/opencode` says them, `pkg/talk/receipts.blood` says what they count for).
+2. **After every connection each open order is looked up** (`pkg/chat/looked.blood`), one look at a time, and not before opencode has loaded our part of it. A look can have an order in its hand, and in that moment the order is nowhere. So the next look waits until the worker with the first one has ended, whatever becomes of the connection. First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing, and after ten seconds the same is asked again. A look also brings the words of what it finds in the inbox, so nothing lies there unseen.
 3. **What sleeps is taken out and given again under the same id** (`pkg/opencode/orders.blood`): all that is ours is taken out, each is looked up once more, and then they go in their order. This happens in a look and nowhere else. If a request in the middle gets no answer, what may be out is given all the same, for the same id makes no second one; if that fails too, the order says "Not confirmed".
 4. **Nothing is given again** in a pause, after a Stop, beside work that goes on, or when it is older than three days. That one waits for "Go on".
 5. **That an order was taken out says nothing by itself.** We do it, and so can you in opencode's own screen. opencode's word for it only asks for one more look, and only a look says that an order is gone. That look gives nothing again, so nothing goes round in a circle.
 6. **While our own request is under way nobody asks where the order is.** It could still arrive behind the answer.
-7. **opencode does not have it**: the words are above the field again, and the line in Sent says "not sent". Sending it again makes no second one.
+7. **opencode does not have it**: the words are above the field again, and the line in Sent says "not sent". **It keeps its id until it begins.** So it does no harm when a look was wrong, for example because opencode was still busy with the request: what comes after all is the same order, and sending it again makes no second one. Only other words, another selection or another chat make it a new order.
 
 ### Right after opencode has died at work
 
@@ -65,6 +65,9 @@ opencode has ten seconds for that. Then the window asks for a look, which takes 
 - An order that you send in the few milliseconds in which earlier ones are taken out and given again stands before them.
 - An order older than three days beside cut work is not given again, and nothing offers "Go on" for it there.
 - An order typed into opencode's own screen is not ours, and stays where it is.
+- Ten seconds are a choice. In the trial the latest cut work was taken up 2 s after the start. On a very busy computer opencode can need longer than ten, and then an order that waits costs the cut work, as it did before.
+- The look after ten seconds was tried with an opencode that is played, and never with a real one: no test here starts a plain `serve`, or cuts the work of helpers.
+- A Stop in the few milliseconds between the last question and giving again comes too late for that order. It begins, and a second Stop ends it.
 
 ### Tests
 
