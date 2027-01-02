@@ -306,7 +306,7 @@ const { version } = await ws.ask('tasks inspect', { address })
 await ws.do('tasks tick', { address, version })   // in an act
 ```
 
-A page does what an AI does at the door: the same names, the same checks, the same table ([commands.blood](../../app/commands.blood)). What is added there tomorrow, a page can do tomorrow too.
+A page does what an AI does at the door: the same names, the same checks, the same table ([commands.blood](../../app/commands.blood)). What is added there tomorrow, a page can do tomorrow too. The few things that are not for a page stand with their reason in the table below.
 
 ```mermaid
 sequenceDiagram
@@ -334,6 +334,7 @@ sequenceDiagram
 | One call of a script after the other | The second often needs what the first has changed. A script that writes them at once gets them one by one |
 | What another worker has to look for (`branches`, `changes`, `projects`, `wiki check`, the history) goes out one at a time, for all pages together. Tasks and pages of the wiki go at once | Two workers answer that. So one stays for the terminal and for the AI, however many pages ask |
 | `show`, `help` and `pages` are not for a page | The screen belongs to the person. Another page is asked by its name, as below |
+| `secrets request` and `secrets status` are not for a page either | It is a question to the person, and only one waits at a time. An AI asks it in a conversation, where it can say what the password is for. A page that runs by itself each hour would stand there each hour and take that one place. It loses nothing: the AI that writes the page asks for the password first, and the page holds its [name](secrets.md) |
 
 ## What a page asks of another page
 
