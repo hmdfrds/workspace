@@ -23,8 +23,8 @@ mutlib.run([
 # 2: closed
 (V,"s.view == view) { continue }","s.view != view) { continue }"),
 (V,"        b.runs[ix].sight = .None\n",""),
-(V,"if !b.runs[ix].act { b.stop(","if b.runs[ix].act { b.stop("),
-(V,"if !b.runs[ix].act { b.stop(","if true { b.stop("),
-(V,"if !b.runs[ix].act { b.stop(","if false { b.stop("),
+(V,"if b.runs[ix].act || !(","if !b.runs[ix].act || !("),
+(V,"if b.runs[ix].act || !(","if !("),
+(V,"        b.stop(ix, \"Its page was closed.\", now)\n",""),
 (V,"call: s.call, what }","call: s.call + 1, what }"),
 ],['pkg/pages','--timeout','300'])

@@ -337,7 +337,7 @@ sequenceDiagram
     V->>B: do "delete" (call 2)
     Note over V: closed
     P->>B: done
-    Note over B: nobody hears it, and the list of who did what has it
+    B-->>V: done, for the window, which keeps the typed words
 ```
 
 | Rule | Why |
@@ -347,7 +347,7 @@ sequenceDiagram
 | Its answer is whole, a list as a list | It is for code |
 | It names its version, also with an ask. When another one is in use now, it gets a no | The new one may answer in another shape, and nobody has tried the two together. The page is opened anew then |
 | When it is closed, its asks end | Nobody hears the answer, and its process is free for others |
-| When it is closed, its acts go on, also one that still waits for its turn, however long | Whoever pressed "Delete" and went on to the next page wants it deleted, and nobody would be told that it was not |
+| When it is closed, its acts go on, also one that still waits for its turn, however long | Whoever pressed "Delete" and went on to the next page wants it deleted, and nobody would be told that it was not. The window still hears how it ends: it keeps the words that the act has taken along, and forgets them when it has worked. Else they would stand there again at the next opening, and who presses once more does it twice |
 | The answer to an ask is gone when it was handed on, that of an act stays for 10 minutes | It looks again every few seconds, and that would push out what somebody at the door still wants to fetch |
 
 ## How a page starts a program
