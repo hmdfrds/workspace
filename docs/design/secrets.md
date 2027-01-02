@@ -96,6 +96,33 @@ A later reading for the screen cannot change what a click meant. Add still needs
 
 Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. A form opened again before an answer takes the new rows only if nobody has changed them. Otherwise the second edit still compares with the details it showed. A name typed in that second form stays. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
 
+## When an agent needs a new secret
+
+An agent can ask for one in [Secrets](../../pkg/secrets/request.blood) ([#1173](https://github.com/hmdfrds/workspace/issues/1173)). Only a person presses **Save** or **Generate and save**. A request leaves the page and the keys where they were. The menu says **Secrets (1)**. A page with a script cannot make or read a request.
+
+```text
+ws secrets request parcels enter host=shop.example user=desk
+ws secrets request parcels generate
+ws secrets status TICKET
+```
+
+The first two lines are alternatives. `enter` leaves the password to the person. `generate` makes it on this computer from 24 random bytes at approval. A failure to get them refuses the save. No value goes into the command or its answer. The name and details are visible. Keep passwords out of both. A password already given to an agent in ordinary text cannot be taken back.
+
+| What the caller hears | What it knows |
+| --- | --- |
+| Running | One request is waiting. Ask for this ticket again. |
+| Done | The requested name was saved. This says nothing about a later change. |
+| Refused | The request was refused or cancelled. |
+| Unknown | Check Secrets. A missing receipt does not mean that the write failed. |
+
+One pending request. Asking again with the same name, method and details returns its ticket. A different offer is refused while this one waits. The last 200 answers belong to this window only. Cancel or Esc discards the entry before Save. A late press or clipboard answer for it has no say in a later decision. A lost answer, restart or unknown ticket is no reason to try again automatically.
+
+**Type a password** uses the same [private field](../../pkg/look/masked.blood) without an agent. Type or paste one line. Keep spaces as entered. For a value with several lines use **Add from the clipboard** as before. The field draws dots. Its accessible description says whether it is filled. It has no Copy, Cut or Undo, and takes no word from an input method. For those letters paste one line. Other fields keep their usual input. Paste and Save each check the request and edit they came from. Moving the selection and moving it back counts as a change.
+
+The [worker](../../pkg/secrets/keeper.blood) writes the value and visible details together by the chosen name. An existing name or former name refuses the whole addition. It never turns into Replace. An uncertain write stays unknown even after a successful reading of the list.
+
+[Two proposals and their objections](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1173-new-secret/design.md) · [Selection and delayed paste](https://github.com/hmdfrds/workspace-evidence/blob/f966da7bef0bd4afd3317c0b009824130f49a5b7/docs/design/trials/1173-new-secret/input.md) · [Windows password fields](https://learn.microsoft.com/en-us/dotnet/api/system.windows.forms.textbox.passwordchar?view=windowsdesktop-10.0#remarks) · [Why a password stays out of arguments](https://www.1password.dev/cli/reference/management-commands/item)
+
 ## What has to hold
 
 | | Test |

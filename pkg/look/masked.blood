@@ -1,0 +1,131 @@
+/// A single line in Secrets (#1173). No Undo buffer, no copy or cut,
+/// no raw text in the view. The clipboard belongs to the window. Only
+/// a reply to the edit that asked for it may change this selection.
+namespace look
+
+pub struct Masked {
+    priv text: str = ""
+    priv keys: bool = false
+    priv caret: u64 = 0
+    priv anchor: u64 = 0
+    priv edit: u64 = 0
+    priv paste: Paste = .None
+}
+enum Paste { None, Waiting, Failed }
+pub enum PrivateInput {
+    Write(str)
+    Key(ui.EditKey)
+    Clear
+    Compose
+    Keys(bool)
+    Pick { x: f32, width: f32, extend: bool }
+    Paste { revision: u64, text: str }
+}
+
+pub fn Masked.empty() -> Masked { Masked {} }
+
+pub fn Masked.revision(m: Masked) -> u64 { m.edit }
+
+/// Only a deliberate save of this edit can take the words.
+pub fn Masked.submit(move m: Masked, revision: u64) -> Option<str> {
+    if m.edit != revision || !m.ready() { return .None }
+    .Some(move m.text)
+}
+
+pub fn Masked.hint(m: Masked) -> str {
+    match m.paste {
+        .None => ""
+        .Waiting => "Waiting for the clipboard"
+        .Failed => "Check the password. Type or paste one line again."
+    }
+}
+
+pub fn Masked.failed(m: Masked) -> bool { m.paste is .Failed }
+
+pub fn Masked.ready(m: Masked) -> bool { m.text != "" && m.paste is .None }
+
+/// One movement also invalidates a paste, even if the caret later
+/// returns to exactly the same place.
+priv fn Masked.put(mut m: Masked, caret: u64, anchor: u64) {
+    m.edit += 1
+    if m.paste is .Waiting { m.paste = .Failed }
+    m.caret = caret
+    m.anchor = anchor
+}
+
+priv fn Masked.replace(mut m: Masked, value: str) {
+    let lo = std.num.min(m.caret, m.anchor)
+    let hi = std.num.max(m.caret, m.anchor)
+    if value == "" && lo == hi { return }
+    if value.contains("\r") || value.contains("\n") || value.contains("\0") {
+        m.edit += 1
+        m.paste = .Failed
+        return
+    }
+    m.text = "${m.text[0..lo]}${value}${m.text[hi..m.text.len]}"
+    let at = lo + value.len
+    let bytes: [u8] = m.text
+    let to = ui.edit_snap(bytes, 0, bytes.len, at)
+    if to != at { to = ui.edit_step(bytes, 0, bytes.len, at, true, .Grapheme) }
+    m.put(to, to)
+    m.paste = .None
+}
+
+priv fn Masked.step(m: Masked, right: bool, unit: ui.CaretUnit) -> u64 {
+    let bytes: [u8] = m.text
+    ui.edit_step(bytes, 0, bytes.len, m.caret, right, unit)
+}
+
+/// Return the number of the paste the window must read.
+pub fn Masked.input(mut m: Masked, action: PrivateInput) -> Option<u64> {
+    match action {
+        .Keys(on) => {
+            m.keys = on
+            if !on && m.paste is .Waiting { m.edit += 1; m.paste = .Failed }
+        }
+        .Pick { x, width, extend } => {
+            let caret = m.point(x, width)
+            m.put(caret, if extend { m.anchor } else { caret })
+        }
+        .Paste { revision, text } => m.read(revision, text)
+        .Clear => { m.text = ""; m.put(0, 0); m.paste = .None }
+        .Write(value) => if value != "" { m.replace(value) }
+        .Compose => { m.edit += 1; m.paste = .Failed }
+        .Key(key) => match key {
+            .Pass | .Copy | .Cut | .Undo | .Redo => {}
+            .Paste => { m.edit += 1; m.paste = .Waiting; return .Some(m.edit) }
+            .SelectAll => m.put(m.text.len, 0)
+            .Move { unit, right, extend } => {
+                let to = if !extend && unit == ui.CaretUnit.Grapheme && m.caret != m.anchor {
+                    if right { std.num.max(m.caret, m.anchor) } else { std.num.min(m.caret, m.anchor) }
+                } else { m.step(right, unit) }
+                m.put(to, if extend { m.anchor } else { to })
+            }
+            .Delete { unit, right } => {
+                if m.caret == m.anchor { m.anchor = m.step(right, unit) }
+                m.replace("")
+            }
+        }
+    }
+    .None
+}
+
+fn Masked.read(mut m: Masked, edit: u64, text: str) {
+    if m.edit != edit || !(m.paste is .Waiting) { return }
+    if text == "" { m.edit += 1; m.paste = .Failed; return }
+    m.replace(text)
+}
+
+/// One dot for each complete character. Stop at the visible strip,
+/// including during a long paste. Nothing here returns the raw words.
+fn Masked.dots(m: Masked, right: bool, room: u64) -> (u64, u64, bool) {
+    let bytes: [u8] = m.text
+    let (at, end) = (m.caret, if right { bytes.len } else { 0 })
+    let (n, picked) = (0u64, 0u64)
+    while n < room && at != end {
+        if right && at < m.anchor || !right && at > m.anchor { picked += 1 }
+        at = ui.edit_step(bytes, 0, bytes.len, at, right, .Grapheme)
+        n += 1
+    }
+    (n - picked, picked, at != end)
+}
