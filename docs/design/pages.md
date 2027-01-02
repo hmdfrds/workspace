@@ -90,34 +90,45 @@ it, line by line, with its comments and with code that nobody uses. An "or" with
 is seen and what answers it are always of one version. A page with a `page.html` may offer nothing else.
 
 The browser part will run only code that lies in a file of the page, so that words which somebody else wrote, such as the title of an issue, can never become code on it
-([J9](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/round-1.md)). Nobody has to write a page that way. `use` does it ([view.blood](../../pkg/script/view.blood)):
+([J9](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/round-1.md)). Nobody has to write a page that way. `use` does it, and changes nothing but addresses ([view.blood](../../pkg/script/view.blood)):
 
 | In `page.html` | In the version |
 |---|---|
-| `<script>…</script>` | a file of its own, `page.html-1.js`, with the lines that it had, so a fault says `page.html:12` |
-| `<script type="module">` | made ready with all that it imports, TypeScript too. Its map names the lines of the agent's files. What two scripts import is one file, so both have the same one, as in the browser |
-| `<script src="https://…">`, or an import from there | fetched and kept: what was tried is what runs tomorrow, also without the internet. Its `integrity` is checked now |
+| `<script>…</script>` | a file of its own, `page.html?1.js`, with the lines that it had, so a fault says `page.html:12`. No file of the folder can have such a name |
+| a module of the folder | stays a file of its own under its own name. In it the addresses of what it imports are the ones that the browser asks for, and TypeScript has lost its types. Its map names the lines |
+| `import data from "./data.json"` | `data.json?import`, a module. The file itself is still there for `fetch` |
+| `<script src="https://…">`, or an import from there | fetched and kept as `page.html?….js`: what was tried is what runs tomorrow, also without the internet. Its `integrity` is checked now |
 | `<script type="importmap">` | worked in, and gone |
 | `<link rel="stylesheet" href="look.css">` | kept. One from the web stays where it is |
-| `onclick="…"`, `href="javascript:…"`, an import in a script without `type="module"`, `<base>`, a `content-security-policy`, `scopes` in an import map | refused, each with its line. The browser would say nothing until somebody presses it, or do something else than here |
-| a file that is not there or not in the folder, a part of Node, a fault in the code | refused, with its line |
+| `onclick="…"`, `href="javascript:…"`, an import or TypeScript in a script without `type="module"`, `<base>`, a `content-security-policy`, `scopes` in an import map | refused, each with its line. The browser would say nothing until somebody presses it, or do something else than here |
+| a file that is not there or not in the folder, a part of Node, a name that nobody exports, a fault in the code | refused, and the answer names the file, and the line where the engine tells one |
 | everything else | as it was written, sign by sign |
 
-**A script stays what the page says that it is.** The first try made a module of a script that had an import or TypeScript in it. Then a second script no longer saw what the first had named, and it ran later than before. Now the page is told to
-write `type="module"`, which is what the browser would want.
+**The page runs as the browser would have run its files.** Two other ways were built first, and a review found both wrong (#1300):
 
-**Code from the internet may come in here and not in `actions.ts`, for the two run at different places.** In `page.html` it runs in the browser part, where it can do what the page itself can, and no more. While it is put together it lies
-on this computer, and three ways led out of it, each closed and tried:
-
-| Way | What closes it |
+| Tried | What was wrong |
 |---|---|
-| Bun runs an import `with { type: 'macro' }` while it bundles, so a stranger's script could have started any program at `use`. `--no-macros` does not stop `Bun.build` (Bun 1.4.4) | Bun refuses macros for what lies in a `node_modules`, so that is where fetched code seems to lie. Those in files of the page itself run: they are the agent's own, as `actions.ts` is |
-| `fetch` reads `file:` too, so a stranger's script could have taken a file of this computer into the page | Code from the web can only bring code from the web |
-| A stranger's script could have imported JSON from a service that only this computer reaches | As in a browser: another place has to allow it, with [`access-control-allow-origin`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS), also when an address hands on to it |
+| A script with an import or TypeScript in it is made a module | A second script no longer saw what the first had named, and it ran later than before. Now the page is told to write `type="module"`, which is what the browser would want |
+| `Bun.build` puts all modules together, with what two of them share in a file of its own | The shared files ran before their turn. A library that is written for everywhere found the `module.exports` of the bundler around it, and no longer set its name for the page |
+| **Each module stays a file** | As [Vite](https://vite.dev/guide/why) serves a page while somebody works on it. 18 pages did the same in Microsoft Edge as folder and as version, with React, three.js, d3, Chart.js, Lit and Preact among them ([the kit](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html)) |
 
-The engine does all of it: `HTMLRewriter` reads HTML as a browser does, and `Bun.build` puts code together. Tried on [249 public pages](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html) of one collection:
-214 went through as they are. 33 were refused for an `onclick` of their own and went through without it, one for its own `content-security-policy` and one for an `import()` in a script without `type="module"`. Half of them took under 26 ms, the
-slowest 0.7 s. Whether each of them then does in a browser what it did before is not tried.
+One thing is another one, for that is the aim: a script that stood in the page has an address (`document.currentScript.src`).
+
+**Code from the internet may come in here and not in `actions.ts`, for the two run at different places.** In `page.html` it runs in the browser part, where it can do what the page itself can, and no more. On this computer it is only read:
+the engine lists what it imports, and nothing builds or runs it.
+
+| A stranger's script could | Why it cannot |
+|---|---|
+| name a file of this computer (`file:`), and `fetch` of the engine would read it into the page | Code from the web can only bring code from the web, unless the import map of the page leads it to a file of the page |
+| import JSON from a service that only this computer reaches | As in a browser: another place has to allow it, with [`access-control-allow-origin`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A little stricter than there: an address that hands on to another place needs that place's yes for a plain script too |
+
+It is fetched under the name of the browser. esm.sh looks who asks and gave the engine a build for Node, which cannot run in a page (2 January 2027).
+
+**A macro of Bun is refused, in `actions.ts` too** (`with { type: 'macro' }`). It runs while the code is put together, and the engine does not tell of its file. So nobody would ask that file for a password, and an old version could not come back.
+
+`HTMLRewriter` of the engine reads the HTML as a browser does, and its own reader of code says what is imported. After a change of an address it is asked again, so an import that is written in a strange way is refused and not missed. Tried on
+[249 public pages](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html) of one collection: 215 went through as they are. 33 were refused for an `onclick` of their own and went through without it, and one for
+its own `content-security-policy`. Half of them took under 25 ms, the slowest 1.7 s. Those pages were not opened in a browser: clones of other projects are only read here.
 
 ## The way of a question
 
@@ -445,5 +456,5 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
-- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the files that it was made from as they were written (`source`; in the map of the engine JSON and plain text were missing). A file that is imported and not used can be missing. That is why `Custom` is no folder with pages for
+- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the files that it was made from as they were written (`source`; in the map of the engine JSON and plain text were missing). A file of `actions.ts` that is imported and not used can be missing. That is why `Custom` is no folder with pages for
   tags and the history (`app/folders_tests.blood`, [the round](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/folders/README.md), #1123).
