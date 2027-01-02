@@ -39,7 +39,7 @@ static void put(uint32_t kind, uint32_t view, int64_t number, const char *text, 
 static BOOL speaks(const View *v) { return v && !v->closed && !v->failed; }
 void workspace_view_put(uint32_t kind, const View *v, int64_t number) { if (speaks(v)) put(kind, v->n, number, NULL, 0); }
 // Its page ends at once and not when the window gets to it: what it goes on sending piles up in the processes of the browser. Ours had 155 MB at most, all together more than 2 GB (docs/design/browser.md).
-// Posted, for this is called in the middle of a call of the browser.
+// Posted, for this is called in the middle of a call of the browser. Windows throws it away when 10,000 messages wait, and then the page ends when the window reads of it (`workspace_view_take`).
 void workspace_view_fail(View *v, int64_t why) {
     if (!speaks(v)) return;
     workspace_view_put(FAILED, v, why);
@@ -56,7 +56,6 @@ static void put_of_page(uint32_t kind, View *v, int64_t number, const wchar_t *t
     if (v->unread > MOST) workspace_view_fail(v, -1); else put(kind, v->n, number, own, size);
     free(own);
 }
-static View *view_of(uint32_t n) { View *v = g.views; while (v && v->n != n) v = v->next; return v; }
 // The size of the text of the next one, -1: there is none.
 int64_t workspace_view_next(uint32_t *kind, uint32_t *view, int64_t *number) {
     Item *item = queue.first;
@@ -71,6 +70,7 @@ void workspace_view_take(uint8_t *text, uint64_t size) {
     queue.first = item->next; if (!queue.first) queue.last = NULL;
     View *v = view_of(item->view);
     if (v && (item->kind == SAID || item->kind == ASKED || item->kind == GOES)) v->unread -= item->size + EACH;
+    if (item->kind == FAILED) workspace_view_close(item->view);
     free(item);
 }
 void workspace_view_empty(void) { while (queue.first) { Item *item = queue.first; queue.first = item->next; free(item); } queue.last = NULL; }
@@ -119,7 +119,6 @@ static HRESULT STDMETHODCALLTYPE told(Ear *me, ICoreWebView2 *from, ICoreWebView
 }
 TABLE(told, WebMessageReceivedEvent);
 
-// The keys that belong to our window also while the page has them. Of the browser's own only the search in the page stays (`AreBrowserAcceleratorKeysEnabled` is off): F5 would throw typed words away.
 // A key as Blood's window names it: by the sign that it gives alone on the keyboard of now (`win_vk_base_scalar` in Blood's shell_win.c), also on the number pad. Without a sign: its number, and bit 19.
 // By the number alone, Ctrl and the plus of the number pad would do nothing in a page, and on a German keyboard Ctrl and a letter would be Ctrl+`.
 uint32_t workspace_view_key(uint32_t code) {
@@ -132,6 +131,7 @@ uint32_t workspace_view_key(uint32_t code) {
 // With Ctrl, Shift and Alt as the bits 16, 17 and 18.
 uint32_t workspace_view_held(uint32_t code) { return workspace_view_key(code) | (GetKeyState(VK_CONTROL) < 0 ? 1u << 16 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 1u << 17 : 0) | (GetKeyState(VK_MENU) < 0 ? 1u << 18 : 0); }
 
+// The keys that belong to our window also while the page has them. Of the browser's own only the search in the page stays (`AreBrowserAcceleratorKeysEnabled` is off): F5 would throw typed words away.
 static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from, ICoreWebView2AcceleratorKeyPressedEventArgs *args) {
     (void)from;
     UINT key = 0; COREWEBVIEW2_KEY_EVENT_KIND kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP; COREWEBVIEW2_PHYSICAL_KEY_STATUS state = { 0 };

@@ -16,8 +16,6 @@ enum { OURS = 1153 };
 struct Workspace_views g;
 #define fetch workspace_view_fetch
 
-static View *view_of(uint32_t n) { View *v = g.views; while (v && v->n != n) v = v->next; return v; }
-
 // --- A view opens ---
 // The browser has to be told, or a page that moves goes on with it: 750 to 892 million cycles of the processor in a second, and 6 to 16 when it knows
 // (workspace-evidence, rounds/custom-pages/study/08).
@@ -207,13 +205,16 @@ void workspace_view_place(uint32_t n, int32_t x, int32_t y, int32_t w, int32_t h
 // Blood. Rectangular, the ground of the window would show in the corners (the trial). Without a width nothing is cut out.
 void workspace_view_cut(uint32_t n, int32_t x, int32_t y, int32_t w, int32_t h, int32_t round) {
     View *v = view_of(n);
-    if (!v || !v->host) return;
+    RECT part = { x, y, x + w, y + h };
+    // Said again with every picture of the window, and a page is drawn anew when it is cut.
+    if (!v || !v->host || (EqualRect(&part, &v->part) && round == v->round)) return;
+    v->part = part; v->round = round;
     HRGN rest = NULL;
     if (w > 0 && h > 0) {
-        HRGN part = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, round, round);
+        HRGN out = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, round, round);
         rest = CreateRectRgn(0, 0, 32000, 32000);               // larger than any screen, so a new size needs no new region
-        CombineRgn(rest, rest, part, RGN_DIFF);
-        DeleteObject(part);
+        CombineRgn(rest, rest, out, RGN_DIFF);
+        DeleteObject(out);
     }
     SetWindowRgn(v->host, rest, TRUE);                          // Windows owns it from here on
 }
@@ -307,7 +308,7 @@ void workspace_view_end_word(void) {
     for (LPARAM open = 0; method && open < 2; open++) SendMessageTimeoutW(method, WM_IME_CONTROL, SET_OPEN, open, SMTO_ABORTIFHUNG, 200, &answer);
 }
 
-// Whether somebody works in another window. When the keys go into a page, Blood says the same as when they go there. What a page opens, such as its `alert`, belongs to our window.
+// Whether somebody works in another window, and not in one that belongs to ours. When the keys go into a page, Blood says the same as when they go there.
 uint32_t workspace_view_left(void) { return g.window && GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) != g.window; }
 
 // --- Our window, with one more ear. Blood's own procedure goes on as before. ---
@@ -328,7 +329,7 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
         case WARMED: g.warming = FALSE; if (g.browser == ASKING) ask(); return 0;
         // Small windows of the browser, such as a list, stand where the window was before without this.
         case WM_MOVE: for (View *v = g.views; v; v = v->next) if (v->controller) ICoreWebView2Controller_NotifyParentWindowPositionChanged(v->controller); break;
-        // Small or hidden, Blood draws no picture any more (shell_win.c:4344 of v0.0.28), so nobody else would say it. Only a change counts: a page opens in a picture, so the window is seen then.
+        // Blood tells the program nothing of it (`if (wp == SIZE_MINIMIZED) return 0;`, shell_win.c:2312 of v0.0.28), so nobody else would say it.
         case WM_WINDOWPOSCHANGED: {
             UINT what = ((const WINDOWPOS *)l)->flags;
             if (what & (SWP_HIDEWINDOW | SWP_SHOWWINDOW)) g.hidden = (what & SWP_HIDEWINDOW) != 0;
@@ -366,6 +367,7 @@ uint32_t workspace_view_begin(uint64_t window, const wchar_t *store, const wchar
     uint32_t *own = fetch((size_t)(many + 1) * sizeof *own);
     if (many) memcpy(own, ours, (size_t)many * sizeof *own);
     g.ours = own; g.many_ours = many; g.window = to;
+    g.away = IsIconic(to);                                      // from here on WM_WINDOWPOSCHANGED says it
     g.store = _wcsdup(store); g.loader = _wcsdup(loader);
     if (!g.store || !g.loader) abort();
     return 1;

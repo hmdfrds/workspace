@@ -13,7 +13,6 @@
 #include <wchar.h>
 #include "microsoft/WebView2.h"
 
-
 // What came, as browser.blood reads it.
 enum { SAID = 1, READY, FAILED, TOOK, LEFT, KEY, ASKED, GOES, RUNS, LED };
 
@@ -41,6 +40,7 @@ struct View {
     ICoreWebView2Controller *controller;
     ICoreWebView2 *page;
     RECT at, laid;                  // its place, and where it stands on the screen: another one while the edge of the window is pulled
+    RECT part; int32_t round;       // what is cut out of it
     ULONGLONG pressed; uint64_t press;  // when Windows last told of a press inside, and which of all presses that was
     Wait *waits;
     Ear ears[EARS];
@@ -65,7 +65,10 @@ extern struct Workspace_views {
     BOOL pulled; SIZE size;         // the edge of the window is pulled, and the size from before
 } workspace_views;
 #define g workspace_views
+static inline View *view_of(uint32_t n) { View *v = g.views; while (v && v->n != n) v = v->next; return v; }
 
+// browser_win.c
+void workspace_view_close(uint32_t n);
 // heard_win.c
 extern const Table *const workspace_view_ears[MADE];
 ULONG STDMETHODCALLTYPE workspace_view_add(Ear *me);
@@ -82,4 +85,3 @@ void workspace_view_reply(View *v, ICoreWebView2WebResourceRequestedEventArgs *a
 uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address);   // both here for their tests, browser_tests.blood
 uint32_t workspace_view_key(uint32_t code);
 uint32_t workspace_view_held(uint32_t code);
-// browser_win.c
