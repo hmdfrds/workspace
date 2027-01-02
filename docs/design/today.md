@@ -243,7 +243,8 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   letters of the id (`core.abbrev`). Lead tells its helpers to commit without `-q`.
 - A helper may go back to the main line behind its commit (`git switch main`), and its branch is checked out nowhere then. So Workspace
   looks into the project's own checkout: it has to stand on the main line that the work began from, with nothing changed and left
-  uncommitted, for git takes that along. A checkout that stands on the same commit without a branch keeps the work here. What was
+  uncommitted, for git takes that along. A checkout of its own that is still there keeps the work here, wherever it stands by now: git's
+  log of that checkout names the commit, and something can lie open in it. What was
   stashed, or thrown away with a checkout of its own, nobody sees. Firda said yes to that on 2 January 2027
   ([#1067](https://github.com/hmdfrds/workspace/issues/1067)).
 - [Tried](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1067-what-git-printed/README.md) with Claude
