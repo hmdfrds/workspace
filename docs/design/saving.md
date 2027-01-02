@@ -65,6 +65,7 @@ stateDiagram-v2
 - A save waits for one file, or for one of two jobs of the wiki that are no row of files and stay whole: `seen.json`, and a change of the order. With 5,000 pages each takes about 45 ms, at most 53 ([measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1158-search-and-saves/README.md)); over 100 ms they would be cut too. And as one file follows each job, a line that is never empty cannot keep the look from its end.
 - **Nobody sees the folder in one moment.** So the window keeps a list, `since`: emptied when it asks, filled by each wish, by each file that another job of the line wrote (`files.Act`), and by a page that was read alone. What is in the list stays as it is here: its words, a board, the order, a page that was deleted or is new. The next question reads these files once more.
 - **The answer names only what is different**: pages with other words, and what is gone. The times of the files stay with the keeper. A look in which nothing changed builds no list and goes through no page.
+- **What was seen the last time comes first, as an answer of its own** (`wiki.Msg.Past`). A window that closes before the first look is over has it then, and waits for no reading of all pages. Otherwise the own words of the last minute would be told as somebody else's at the next start.
 - **Search reads behind the look at the wiki** (`SearchReading` in `app/finding.blood`): a file for each step, then the order of the pages in one step, then one page made ready for each step. What is typed goes to the disk before it, also behind a save that is still on its way, or a word of the page that one comes from would not be found. The message that opens Search only notes this wish: the save comes in `State.work`, when the passwords are out of the words. When Search is opened once more, the new reading takes the place of the old one: nobody waits for that.
 - Everything that can happen, before each step of a look and with its answer in time or late, is one test: `pkg/wiki/between_tests.blood`.
 
@@ -223,8 +224,8 @@ stateDiagram-v2
 
 **What the program only remembers** is what somebody saw last of each page (`seen.json`, `pkg/wiki/seen.blood`) and who wrote the last words (`written.json`, `pkg/files/marks.blood`). Nobody waits for these.
 
-- The worker reads both together with the pages, the first time. So the answer that brings the pages also says what is new in them, and the window has read nothing.
-- What is done to the pages before that answer is laid aside, and taken in with it.
+- The worker reads both before the pages, the first time, and they come as an answer of their own. So the answer that brings the pages says what is new in them, the window has read nothing, and one that closes meanwhile loses nothing of it.
+- What is done to the pages before that is laid aside, and taken in with it.
 - Nothing goes over `written.json` before it was read: it says whose the words of a killed program are.
 - Each of the two is whole every time, and one of it is on its way at a time. The next one has everything that came meanwhile. Before, each look sent one more, and a slow disk still wrote them when the window was long closed. The notes on the map that the disk refused are tried again by the same rule.
 
