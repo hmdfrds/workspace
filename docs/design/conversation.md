@@ -5,7 +5,55 @@ A conversation is a name, one small file, and what opencode says of it. That is 
 | Step | | State |
 |---|---|---|
 | [#1227](https://github.com/hmdfrds/workspace/issues/1227) | An order stays until it has begun | built, for Lead |
-| [#1228](https://github.com/hmdfrds/workspace/issues/1228) and on | One file for each conversation, its state from one function, Stop with a number, several at once | open |
+| [#1228](https://github.com/hmdfrds/workspace/issues/1228) | What opencode says is heard for each conversation, and how one stands comes from one function | built. Nobody follows a second one yet |
+| [#1229](https://github.com/hmdfrds/workspace/issues/1229) and on | One file for each conversation, Stop with a number, several at once on the screen | open |
+
+## Whose it is
+
+opencode tells everything on one stream: of Lead, its helpers, each brainstorm, and the sessions that you opened yourself. **Everything told carries the conversation that it is about** (`talk.Told`). Before, the program knew one conversation, and nine kinds of what was told had no name.
+
+```mermaid
+flowchart LR
+  O["opencode, one stream"] --> R["one reader<br/>(pkg/opencode)"]
+  F["whose child is it, and did we make it?<br/>(family.blood)"] --- R
+  R -->|"the line: up, down, all rows"| A["everybody"]
+  R -->|"words, with their name"| L["Lead"]
+  R -->|"words, with their name"| B["each conversation that we made"]
+```
+
+1. **Two things can be told**: something about the line to opencode, or something of one conversation. The second has no default value, so the compiler finds the place that forgets the name.
+2. **A helper belongs to the conversation at the top of its parents.** opencode says the parent when a session is made, and it never changes. So it is asked once for each session, and not at every look (`pkg/opencode/family.blood`).
+3. **Each conversation has one row** (`talk.Row`): who works in it, what they ask, when its last turn began and ended. All rows come together, after each event that can change one.
+4. **Words come for the conversation that is followed, and for each that this program made.** Of your own sessions only the row comes. Ours carry a word in their metadata. Helpers inherit it. A copy that you make of one inherits it too, and is yours, so a session with a `fork` does not count.
+5. **The program says yes only in the chat and in what it made.** Your own sessions are answered by you.
+
+**What they ask is read by folder.** opencode keeps questions for each folder, so there are two requests for each folder in which somebody is at work. Before, there were two for each session at work.
+
+### How one stands
+
+`talk.stand` works it out each time, and nobody keeps it. The first line that fits:
+
+| | | |
+|---|---|---|
+| Unknown | the line is not ready, or opencode did not name it | |
+| Asks | somebody in it has a question | |
+| Works, Helps | itself is at work, or only a helper | |
+| Starting | its last turn has a beginning and no end, and the line has stood for less than ten seconds | opencode may still take it up |
+| Cut | the same after ten seconds | nobody takes it up |
+| Fresh | it never had a turn | |
+| Failed, Ended | how the last turn ended | |
+
+**"Not in the list of those at work" is no end.** Right after a start of opencode that list is empty, also for work that it takes up again a second later. Only the two times tell.
+
+| Left for later | Why |
+|---|---|
+| Gone, new, paused, stopped, a usage limit | They need the file of the conversation and the guard ([#1229](https://github.com/hmdfrds/workspace/issues/1229)) |
+| The name of a conversation beside its session (`Who` in the round) | Nothing uses it before there is a file |
+| Which opencode a line leads to | There is one line at a time. With "Auto" nobody knows the Linux before the door is found. A second line will bring it |
+
+**What is different now, besides the names.** A session of yours that works is in the list on the page also when it is archived or older than the newest hundred. One whose last turn was cut no longer shows the end before that as news. When opencode refuses to say what is asked, the page says so, and when it does not answer at all, the connection begins anew.
+
+Tests: `pkg/talk/rows_tests.blood` (the table, each line with its neighbours), `pkg/opencode/sessions_tests.blood` (two conversations on one stream, who gets a yes, belongs asked once), `pkg/talk/receipts_tests.blood` (what of another conversation is not believed).
 
 ## An order
 
@@ -61,7 +109,7 @@ opencode has ten seconds for that. Then the window asks for a look, which takes 
 
 ### What is left
 
-- Cut work that nobody takes up again stays cut, and the next order begins a new turn after it. "Cut off" in [#1228](https://github.com/hmdfrds/workspace/issues/1228) will say so.
+- Cut work that nobody takes up again stays cut, and the next order begins a new turn after it. The program knows it now (`Cut` in "How one stands"), and the screen of [#1229](https://github.com/hmdfrds/workspace/issues/1229) will say it.
 - An order that you send in the few milliseconds in which earlier ones are taken out and given again stands before them.
 - An order older than three days beside cut work is not given again, and nothing offers "Go on" for it there.
 - "Not sent" can be wrong, when opencode was still busy with the request. The same words keep their id, and make no second order. Another selection or another chat gets a new id, so then the AI can have both, each with the number of the line, and Sent knows only the second.
