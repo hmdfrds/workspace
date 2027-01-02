@@ -241,12 +241,11 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
 - So the work stays here when one commit was made quietly (`-q`), amended, or made on a second branch or on none. The same
   when the line is not in what opencode kept: behind `| tail -3`, in the middle of a very long output, or with fewer than seven
   letters of the id (`core.abbrev`). Lead tells its helpers to commit without `-q`.
-- It also stays here when the helper went back to the main line behind its commit (`git switch main`). Then its branch is checked out
-  nowhere, and Workspace cannot look there whether all is committed. The line says “check the branch”. In the
-  [trial with real models](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1067-what-git-printed/README.md)
-  that was the only cause: 24 of 32 pieces of work arrived, 8 stayed for it, and nothing wrong went out. Its bar was 9 of 10. Whether such a
-  branch may go too, when nothing in the project is left uncommitted, is Firda's to decide
-  ([#1067](https://github.com/hmdfrds/workspace/issues/1067)), for it is more than Firda has said yes to.
+- A helper may go back to the main line behind its commit (`git switch main`), and its branch is checked out nowhere then. So Workspace
+  looks into the project's own checkout: it has to stand on the main line that the work began from, with nothing changed and left
+  uncommitted, for git takes that along. A checkout that stands on the same commit without a branch keeps the work here. What was
+  stashed, or thrown away with a checkout of its own, nobody sees. Firda said yes to that on 2 January 2027
+  ([#1067](https://github.com/hmdfrds/workspace/issues/1067)). TRIAL
 - A command that went on in the background (`git commit … && npm test`) ends in a message of its own, and the line is read there.
   Git's log is searched for the first two minutes of it. A commit that comes later, behind long tests, stays here. So does one
   whose command still runs when Lead gives its numbered answer: by then its end was not there to be read.

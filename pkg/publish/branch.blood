@@ -40,11 +40,12 @@ priv fn same_checkout(a: str, b: str) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// A finished branch as git has it now: its end, and the checkout where it lies.
+/// A finished branch as git has it now: its end, and the checkout that says whether all is committed. `on` and `at` are the branch and the commit that this checkout
+/// stands on: its own, or the main line of the project when it is checked out nowhere.
 @derive(Eq)
-struct Own { branch: str, tip: str, folder: str }
+struct Own { branch: str, tip: str, folder: str, on: str, at: str }
 
-/// A branch which existed at the start, a main line, one without a checkout,
+/// A branch which existed at the start, a main line,
 /// or an extra commit, even from the same second, cannot take this route.
 /// Where the work lies and where it ends is asked of git, never of the AI (#1067).
 fn own_branch(env: Vec<str>, s: Start, done: repo.Finished) -> Option<Own> needs { std.sys.Fs, std.sys.Process } {
@@ -57,27 +58,33 @@ fn own_branch(env: Vec<str>, s: Start, done: repo.Finished) -> Option<Own> needs
     if !same_project(env, t) || tip_at(env, t.store, t.base) != .Some(s.base.clone()) { return .None }
     let row = local_git(env, t.store, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(worktreepath)", "refs/heads/${name}"]) ?? return .None
     let parts = [x.clone() for x in row.split("\t")]
-    if parts.len() != 3 || parts[0] != "refs/heads/${name}" || parts[2] == "" || row.contains("\n") { return .None }
+    if parts.len() != 3 || parts[0] != "refs/heads/${name}" || row.contains("\n") { return .None }
     let tip = parts[1].clone()
     if !repo.is_full_sha(tip) || tip.len != s.base.len || tip == s.base { return .None }
-    let path = parts[2].clone()
+    // Many a helper goes back to the main line behind its commit (`git switch main`). Then what was not committed lies in the project's own checkout, for git takes it
+    // along (git-switch(1)). What was stashed, or thrown away with a checkout of its own, nobody sees. Firda said yes to that (#1067, 2 January 2027).
+    let nowhere = parts[2] == ""
+    let path = if nowhere { main.clone() } else { parts[2].clone() }
     if path.contains("\u{fffd}") || (path.contains("\\") && wsl.place_of(t.store) is .Some(_)) { return .None }
     path = path.replace("\\", "/")
     // The commit list uses the first checkout it found for the whole
     // repository. It can be a third checkout. Verify it in Git's own list.
-    if !same_checkout(project, main) && !same_checkout(project, path) {
+    let listed = same_checkout(project, main) || same_checkout(project, path)
+    if nowhere || !listed {
         let trees = local_git(env, t.store, ["worktree", "list", "--porcelain", "-z"]) ?? return .None
-        let found = false
         for v in trees.split("\u{0}") {
-            if v.starts_with("worktree ") && same_checkout(v[9..v.len].clone(), project) { found = true; break }
+            // Without a branch, but at this end, as in the middle of a rebase: somebody still works on it there.
+            if nowhere && v == "HEAD ${tip}" { return .None }
+            if !listed && v.starts_with("worktree ") && same_checkout(v[9..v.len].clone(), project) { listed = true }
         }
-        if !found { return .None }
+        if !listed { return .None }
     }
     let current = branch_at(env, t.store) ?? return .None
-    if current != (if same_checkout(path, main) { name.clone() } else { t.base.clone() }) { return .None }
+    if current != (if !nowhere && same_checkout(path, main) { name.clone() } else { t.base.clone() }) { return .None }
     let history = local_git(env, t.store, ["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", tip.clone(), "^${s.base}"]) ?? return .None
     if !complete(history, done, tip, s.base) { return .None }
-    .Some(Own { branch: name.clone(), tip, folder: path })
+    let (on, at) = if nowhere { (t.base.clone(), s.base.clone()) } else { (name.clone(), tip.clone()) }
+    .Some(Own { branch: name.clone(), tip, folder: path, on, at })
 }
 
 const NOT_ALL: str = "not all of it is committed"
@@ -100,7 +107,7 @@ fn Own.unfinished(own: Own, env: Vec<str>, store: str) -> str needs { std.sys.Pr
     let text = local_git(env, store, ["status", "--porcelain=v2", "--branch", "--untracked-files=no", "--ignore-submodules=dirty"], own.folder) ?? return UNSEEN.clone()
     let all = [l.clone() for l in text.lines()]
     // The checkout says itself which one it is. Without its own `.git` git answers for the project around it.
-    if !all.contains("# branch.oid ${own.tip}") || !all.contains("# branch.head ${own.branch}") { return UNSEEN.clone() }
+    if !all.contains("# branch.oid ${own.at}") || !all.contains("# branch.head ${own.on}") { return UNSEEN.clone() }
     if all.any(|l| !l.starts_with("# ")) { NOT_ALL.clone() } else { "" }
 }
 
