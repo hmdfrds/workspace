@@ -161,7 +161,7 @@ A click that could not be recorded needs another click. For a task already accep
 
 The record keeps the file name, operation, dates, which of the equal lines it was, and fingerprints of the expected text. Undo of a reminder also keeps the removed dates, spaces and positions. The task body and the lines themselves stay out of the record.
 
-These are separate file saves. You can see one finish before another. The checks cannot distinguish a file replaced with identical words and the same modification time. A newer unrelated edit can also stop a recovered change. [Tests on disk](../../app/linked_box_tests.blood) cover a refused move, a delayed save and restarts.
+These are separate file saves. You can see one finish before another. The checks cannot distinguish a file replaced with identical words and the same modification time. Nor can they tell equal lines apart: when ours was moved past another one, or was changed while an equal one came elsewhere, their number stays the same and the box goes to the other one (#1204). A newer unrelated edit can also stop a recovered change. [Tests on disk](../../app/linked_box_tests.blood) cover a refused move, a delayed save and restarts.
 
 ## 7. What the AI is told
 
