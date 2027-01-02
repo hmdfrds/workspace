@@ -200,9 +200,9 @@ sequenceDiagram
 | before | 0 of 5 | 0 of 2 | 0 of 11 |
 | **the message names the day, and the report asks for it again** | **20 of 20** | **10 of 10** | **0 of 46** |
 
-- **The price:** Lead reads the whole day for each such line, so the AI provider gets its other lines too. Before, it read a day when you asked about it, and seldom by itself. So a line stops for the same reasons as the page of a task: a password without a name anywhere on that day, one that you are still typing, or a day that could not be saved. Workspace looks at the file once more before it says so.
+- **The price:** Lead reads the whole day for each such line, so the AI provider gets its other lines too. Before, it read a day when you asked about it, and seldom by itself. So a line stops for the same reasons as the page of a task: a password without a name anywhere on that day, one that you are still typing, or a day that could not be saved or read. Workspace looks at the file once more before it says so.
 - **You see nothing of it.** It is made anew for each request and not stored in the chat.
-- **Not covered:** what you add after the answer needs "Reply". When a line of Today has a page, Lead is sent to that page, and not to what stands below the line on the day ([#1270](https://github.com/hmdfrds/workspace/issues/1270)). When OpenCode has shortened a long chat and the message of the line is gone, there is no note.
+- **Not covered:** a helper whose order has no number in front gets no note in its report. Haiku wrote 7 of 49 orders like that, most of them for a last check ("Check csv export change"). So what you add while that check runs is not asked for. What you add after the answer needs "Reply". When a line of Today has a page, Lead is sent to that page, and not to what stands below the line on the day ([#1270](https://github.com/hmdfrds/workspace/issues/1270)). When OpenCode has shortened a long chat and the message of the line is gone, there is no note.
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real OpenCode [live_tests.blood](../../app/live_tests.blood).
 
