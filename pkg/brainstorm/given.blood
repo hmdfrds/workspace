@@ -39,6 +39,7 @@ pub enum Became {
     Unsure { at: i64 }
 }
 const NOT_SURE: str = "The disk does not say whether it has this. Do it once more: it does no harm."
+const NOT_TAKEN: str = "The disk did not take it. Do it once more."
 
 /// `page`: this one reads so now. None: it was not asked for, or cannot be read. `names`: all that there are, the newest first, after a look. `rows`: those that are other ones than at the last look.
 /// `unsent`: what the last time left, with the first answer. `wrong`: the folder could not be read.
@@ -54,7 +55,7 @@ pub struct Receipt {
     note: str = ""
 }
 
-/// A press without an answer. `back`: the words that go back into their field when it is refused.
+/// A press without an answer, or one of which the disk did not say whether it has it (`State.unsure`). `back`: the words that go back into their field when it is refused.
 struct Sent { nr: u64, name: str, seen: u32, deed: Option<Deed>, back: Option<Typed> }
 
 fn State.wish(mut s: State, move wish: Wish) -> u64 {
@@ -73,20 +74,25 @@ pub fn State.refresh(mut s: State) {
     s.looking = s.wish(.Look { open })
 }
 
-/// A press about the open brainstorm. It is on the screen at once.
-fn State.give(mut s: State, move deed: Deed, move back: Option<Typed> = .None) {
+/// A press that needs no words, about the page that is open.
+fn State.give(mut s: State, move deed: Deed) {
     let .Some(r) = s.disk else { return }
-    let tried: Option<Tried> = match back { .Some(t) => t.tried, .None => .None }
-    let (name, seen) = (s.opened.clone(), match tried { .Some(x) => x.seen, .None => r.rev })
+    let (name, seen) = (s.opened.clone(), r.rev)
+    s.said = look.Notice {}
+    s.hand(name, seen, move deed)
+}
+
+/// To the brainstorm in which it was pressed, whichever is open by now. It is on the screen at once.
+fn State.hand(mut s: State, name: str, seen: u32, move deed: Deed, move back: Option<Typed> = .None) {
     let nr = s.wish(.Press { name: name.clone(), seen, deed: deed.clone() })
-    s.sent.push(Sent { nr, name, seen, deed: .Some(deed), back })
+    s.sent.push(Sent { nr, name: name.clone(), seen, deed: .Some(deed), back })
     s.show()
 }
 
 /// The page on the screen: that of the disk, and on it what was pressed since. What the rules refuse there is refused by the keeper too, and that says it.
 fn State.show(mut s: State) {
     let .Some(r) = s.disk.clone() else { s.now = .None; return }
-    for x in s.sent { if x.name == s.opened && x.deed is .Some(d) { if did(r, x.seen, d, "") is .Done(next) { r = next.clone() } } }
+    for x in s.sent { if x.name == s.opened && x.deed is .Some(d) { if did(r, x.seen, d, s.day) is .Done(next) { r = next.clone() } } }
     s.now = .Some(r)
 }
 
@@ -95,15 +101,19 @@ pub fn State.is_unseen(s: State, r: Receipt) -> bool {
     if !(r.became is .Done) || r.note != "" || r.unsent.len() > 0 { return false }
     if r.nr == s.looking && r.wrong != s.unread.trouble || r.nr == s.keeping && s.said.trouble == NOT_KEPT { return false }
     if r.rows.any(|x| !s.rows.contains(x)) { return false }
+    if r.page is .Some((name, _)) && s.unsure.any(|x| x.name == name) { return false }
     if r.names is .Some(all) { if !s.listed || s.rows.any(|x| !all.contains(x.name)) { return false } }
     if r.page is .Some((name, page)) { if !s.rows.contains(listed(name, page)) || name == s.opened && s.now != .Some(page.clone()) { return false } }
     true
 }
 
-/// What the keeper said.
-fn State.land(mut s: State, move r: Receipt) {
+/// What the keeper said. What comes back: who gets the keys, when a field came or went by this and nobody writes in another one.
+fn State.land(mut s: State, move r: Receipt) -> Option<ui.Id> {
     if !s.is_unseen(r) { s.landed = true }
-    s.heard = r.nr
+    let to_keys: Option<ui.Id> = .None
+    let settled: Option<Field> = .None
+    // A save goes before the press that it was made for, and was numbered after it.
+    s.heard = std.num.max(s.heard, r.nr)
     for a in r.acts { s.acts.push(a.clone()) }
     let left = r.unsent.len() > 0
     s.take_unsent(std.mem.replace(mut r.unsent, []))
@@ -119,31 +129,39 @@ fn State.land(mut s: State, move r: Receipt) {
     }
     let pressed: Option<Sent> = .None
     if s.sent.find_index(|x| x.nr == r.nr) is .Some(ix) { try { pressed = .Some(s.sent.remove(ix)?) } catch { std.NotFound { .. } => {} } }
-    if r.became is .Begun { name } { if s.opened == "" && s.begins { s.begins = false; s.opened = name.clone(); s.side = .First } }
+    if r.became is .Begun { name } { if s.opened == "" && s.begins == r.nr { s.begins = 0; s.opened = name.clone(); s.side = .First } }
     if r.page is .Some((name, page)) {
         s.put_row(listed(name, page))
         s.sort_rows()
-        if name == s.opened { s.disk = .Some(page.clone()) }
+        if name == s.opened {
+            // Whoever reads a question hears that it is gone: another one stands in its place at once.
+            if s.asked(true) is .Some(id) && id != "" && page.place(id) is .Some(p) && page.entries[p].gone != "" { s.said.note = "The AI took question ${id[1..id.len]} back." }
+            s.disk = .Some(page.clone())
+        }
+        settled = s.settle(name, page)
     }
     s.show()
+    if settled is .Some(f) { to_keys = .Some(match f { .Answer { .. } => s.keys_beside(), .Problem | .Change { .. } => s.page_id(), .First | .Own | .Say => s.field_id(f) }) }
     // Only now: words that come back are put to the question as it reads on the new page.
     if pressed is .Some(x) {
         // A new one that could not be begun can be begun once more.
-        if x.deed is .None { s.begins = false }
-        if r.became is .Refused { why } {
+        if x.nr == s.begins { s.begins = 0 }
+        let why = match r.became { .Refused { why } => why.clone(), .Unsure { .. } => NOT_SURE.clone(), .Done | .Begun { .. } => "" }
+        if why != "" {
             s.said.trouble = why.clone()
             if x.back is .Some(given) {
                 let t = given.clone()
-                // The rules refused it, and not the disk, so the file does not have it: the next press is a new one. With its old number a page that went back would refuse it for ever.
-                if r.page is .Some(_) { t.tried = .None }
-                s.came_back(move t, r)
+                if t.mark is .Some(m) {
+                    t.mark = match r.became {
+                        .Unsure { at } => .Some(Mark { tried: .Some(at), ..m.clone() })
+                        // The rules refused it, and not the disk, so the file does not have it: the next press is a new one. With its old number a page that went back would refuse it for ever.
+                        _ => if r.page is .Some(_) { .None } else { .Some(m.clone()) }
+                    }
+                }
+                to_keys = s.came_back(move t, r, why)
             }
         }
-        if r.became is .Unsure { at } {
-            s.said.trouble = NOT_SURE.clone()
-            if x.back is .Some(given) { let t = given.clone(); t.tried = .Some(Tried { seen: x.seen, at }); s.came_back(move t, r) }
-            s.refresh()
-        }
+        if r.became is .Unsure { .. } { if x.deed is .Some(_) { s.unsure.push(x.clone()) }; s.refresh() }
         // What was given is no longer unsent. Without this it would stand in its field again after the power was lost.
         s.strokes += 1
         s.due = true
@@ -151,17 +169,48 @@ fn State.land(mut s: State, move r: Receipt) {
     // The keeper writes nothing that lacks the words it just handed out.
     if left { s.kept = .None; s.due = true }
     if s.again && s.looking == 0 { s.refresh() }
+    to_keys
+}
+
+/// What the disk was not sure of stands in the file, or does not: the page of a later look says it. So the person has not to do once more what is there already, and its words do not stand in
+/// two places. Whether it is there says the same rule that takes a press only once (`did`, `.Nothing`). What comes back: the field that had the keys and is gone.
+priv fn State.settle(mut s: State, name: str, page: Record) -> Option<Field> {
+    let (any, lost) = (false, false)
+    let had: Option<Field> = .None
+    for x in move std.mem.replace(mut s.unsure, []) {
+        if x.name != name { s.unsure.push(move x); continue }
+        any = true
+        let there = x.deed is .Some(d) && did(page, x.seen, d, s.day) is .Nothing
+        if !there { lost = true }
+        let .Some(t) = x.back else { continue }
+        let .Some(ix) = s.typed_at(t.of, t.field) else { continue }
+        let text = s.typed[ix].text.page.text.clone()
+        if s.typed[ix].mark is .Some(_) {
+            if !there { s.typed[ix].mark = .None; continue }
+            if s.typed[ix].text.keys { had = .Some(t.field.clone()) }
+            s.forget(t.of, t.field)
+        } else if there && text.starts_with("${t.words()}\n") {
+            // Something was typed meanwhile and stands behind them (`Typed.behind`). Other words are those of somebody who typed on, and stay.
+            s.typed[ix].text.now(text[t.words().len + 1..text.len].clone())
+            s.strokes += 1
+            s.due = true
+        }
+    }
+    if any && s.said.trouble == NOT_SURE { s.said.trouble = if lost { NOT_TAKEN.clone() } else { "" } }
+    had
 }
 
 /// What was typed for a question that reads otherwise by now is not put under it. It stands in its field again, and whoever presses once more has read the new words. They are those of the page that came
-/// with the refusal: by now another brainstorm can be open, and its first question is called q1 too.
-priv fn State.came_back(mut s: State, move t: Typed, r: Receipt) {
-    let id = match t.field { .Answer { id } | .Change { id } => id.clone(), .First | .Problem | .Own | .Say => "" }
-    if id != "" {
+/// with the refusal: by now another brainstorm can be open, and its first question is called q1 too. Nobody who writes in another field is taken away from there.
+priv fn State.came_back(mut s: State, move t: Typed, r: Receipt, why: str) -> Option<ui.Id> {
+    let (here, field) = (t.of == s.opened, t.field.clone())
+    let busy = s.writes_elsewhere(field)
+    if field is .Answer { id } | .Change { id } {
         if r.page is .Some((name, page)) { if name == t.of { if page.question(id) is .Some(q) { t.to = q.words.clone() } } }
-        if t.of == s.opened && t.field is .Answer { .. } { s.side = .At(id) }
+        if here && field is .Answer { .. } { if busy { s.said.trouble = "Question ${id[1..id.len]} waits again. ${why}" } else { s.side = .At(id.clone()) } }
     }
     s.take_back(move t)
+    if here && !busy { .Some(s.field_id(field)) } else { .None }
 }
 
 priv fn State.put_row(mut s: State, row: Listed) { match s.rows.find_index(|x| x.name == row.name) { .Some(ix) => s.rows[ix] = row.clone(), .None => s.rows.push(row.clone()) } }

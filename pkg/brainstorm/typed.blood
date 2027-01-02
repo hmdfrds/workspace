@@ -27,14 +27,16 @@ pub enum Field {
 }
 
 /// `of`: the name of its brainstorm, "" for a new one. `to`: the words of the question over which it was typed, for `Deed.Answer`, or the shown piece that it is about.
-/// `pressed`: it was given and waits for its turn, behind this ready answer or "". `safe`: the last words without a password, for the disk.
-/// `was`: what stood there when the problem or an answer got its field. Such a field is open for as long as its text is here. `tried`: as in `Tried`.
-pub struct Typed { of: str, field: Field, to: str = "", text: editor.State = editor.State { field: true }, pressed: Option<str> = Option<str>.None, safe: str = "", was: Option<str> = Option<str>.None, tried: Option<Tried> = Option<Tried>.None }
+/// `pressed`: it was given and waits for its turn. `mark`: of the last press of these very words. `safe`: the last words without a password, for the disk.
+/// `was`: what stood there when the problem or an answer got its field. Such a field is open for as long as its text is here.
+pub struct Typed { of: str, field: Field, to: str = "", text: editor.State = editor.State { field: true }, pressed: bool = false, safe: str = "", was: Option<str> = Option<str>.None, mark: Option<Mark> = Option<Mark>.None }
 
-/// The disk did not say whether it has this press. The same words pressed once more are the same press only with its two marks: the page that the person saw, and the moment in which a new
-/// brainstorm began. With a newer page a decision would stand there twice, and with another moment there would be two brainstorms. Other words are another press.
-@derive(Copy)
-pub struct Tried { seen: u32, at: i64 }
+/// What makes a press the same one when it is done once more: the page that the person saw at the first press, and the ready answer that was pressed, or "". `tried`: the disk did not say
+/// whether it has it, and when that was, for a new brainstorm is named after its moment. With a newer page a decision would stand there twice, and with another moment there would be two
+/// brainstorms. It lies in the file of the unsent words too, so a press is the same one after a restart.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Mark { seen: u32, ready: str, tried: Option<i64> = Option<i64>.None }
 
 fn Typed.words(t: Typed) -> str { t.text.page.text.trim().clone() }
 fn Typed.is_change(t: Typed) -> bool { t.field is .Problem | .Change { .. } }
@@ -48,6 +50,27 @@ fn Typed.has_password(mut t: Typed) -> bool {
 }
 /// What may go to the disk. With a password in it the words from before it stay there.
 fn Typed.keep_safe(mut t: Typed) { if !t.has_password() { t.safe = t.text.page.text.clone() } }
+/// It is no longer pressed. What the disk was not sure of can still be there, so that keeps its mark.
+fn Typed.unpress(mut t: Typed) { t.pressed = false; if t.mark is .Some(m) && m.tried is .None { t.mark = .None } }
+/// What a press of it does, None for the first sentence: that begins a brainstorm.
+fn Typed.deed(t: Typed) -> Option<Deed> {
+    let words = joined(match t.mark { .Some(m) => m.ready.clone(), .None => "" }, t.words())
+    match t.field {
+        .First => .None
+        .Problem => .Some(.Problem(words))
+        .Answer { id } | .Change { id } => .Some(.Answer { id: id.clone(), asked: t.to.clone(), words })
+        .Own => .Some(.Own(words))
+        .Say => .Some(.Tell { words, about: t.to.clone() })
+    }
+}
+/// Words from before come in front of it. They hold no password. The text itself stays the one in which somebody types, for only that one knows where its caret is and which of its words are a
+/// password: `pw || x1||` is none by its words alone (#1201).
+fn Typed.behind(mut t: Typed, before: str) {
+    t.text.now("${before}\n${t.text.page.text}")
+    t.safe = if t.safe == "" { before.clone() } else { "${before}\n${t.safe}" }
+    t.pressed = false
+    t.mark = .None
+}
 /// Whose text it is, for the passwords in it.
 fn Typed.owner(t: Typed) -> str { "${t.of}/${std.json.encode(t.field)}" }
 
@@ -81,7 +104,7 @@ fn State.means(mut s: State, ix: u64) {
 }
 
 /// Other words: whoever types on has not given it yet, and a press of them is a new one.
-fn State.typed_on(mut s: State, ix: u64) { s.typed[ix].pressed = .None; s.typed[ix].tried = .None; s.strokes += 1 }
+fn State.typed_on(mut s: State, ix: u64) { s.typed[ix].pressed = false; s.typed[ix].mark = .None; s.strokes += 1 }
 
 /// Only one field has the keys. One that goes from the screen is not told that it lost them (app/window.blood, `review_focus`), so the next one that gets them says it for all others.
 fn State.leave_others(mut s: State, but: Option<u64>) {
@@ -97,30 +120,36 @@ fn State.meant_by(s: State, field: Field) -> str { match field { .Answer { id } 
 /// On the disk too, or it would be there again at the next start.
 fn State.forget(mut s: State, of: str, field: Field) { s.typed.retain(|t| !(t.of == of && t.field == field)); s.strokes += 1; s.due = true }
 
-/// It was refused, so it stands in its field again. What was typed there meanwhile comes behind it: neither is lost.
+/// It was refused, so it stands in its field again. What was typed there meanwhile comes behind it: neither is lost. Whether the field has the keys is not for the words to say, for they were away.
 fn State.take_back(mut s: State, move t: Typed) {
-    t.pressed = .None
-    if s.typed_at(t.of, t.field) is .Some(ix) {
-        let later = s.typed[ix].words()
-        if later != "" { t.text.now("${t.words()}\n${later}"); t.tried = .None }
-        if t.to == "" { t.to = s.typed[ix].to.clone() }
-        t.text.keys = s.typed[ix].text.keys
-        s.typed.retain(|x| !(x.of == t.of && x.field == t.field))
-    }
-    s.typed.push(move t)
     s.strokes += 1
+    t.pressed = false
+    let .Some(ix) = s.typed_at(t.of, t.field) else { t.text.keys = false; s.typed.push(move t); return }
+    if t.to != "" { s.typed[ix].to = t.to.clone() }
+    if s.typed[ix].words() != "" { s.typed[ix].behind(t.words()); return }
+    t.to = s.typed[ix].to.clone()
+    t.text.keys = s.typed[ix].text.keys
+    s.typed[ix] = move t
+}
+
+/// Somebody writes in another field of the open page: the keys are there, and words.
+fn State.writes_elsewhere(s: State, field: Field) -> bool {
+    let gone = s.left_over()
+    for ix in 0..s.typed.len() { let t = s.typed[ix]; if t.of == s.opened && t.field != field && t.text.keys && t.words() != "" && !gone.contains(ix) { return true } }
+    false
 }
 
 /// One field, as the file holds it (`Unsaved` in keeper.blood).
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields)
-pub struct Unsent { of: str, field: Field, to: str = "", words: str }
+pub struct Unsent { of: str, field: Field, to: str = "", words: str, mark: Option<Mark> = .None }
+priv fn Typed.unsent(t: Typed) -> Unsent { Unsent { of: t.of.clone(), field: t.field.clone(), to: t.to.clone(), words: t.safe.clone(), mark: t.mark.clone() } }
 
 /// What is on its way is still unsent, until the disk has it in its place. A half typed password is not in it: then the words before it was begun are. A change in which nobody typed is none.
 fn State.unsent(mut s: State) -> Vec<Unsent> {
     for ix in 0..s.typed.len() { s.typed[ix].keep_safe() }
-    let all = [Unsent { of: t.of.clone(), field: t.field.clone(), to: t.to.clone(), words: t.safe.clone() } for t in s.typed if t.safe.trim() != "" && !t.is_same()]
-    for x in s.sent { if x.back is .Some(t) { if t.safe.trim() != "" { all.push(Unsent { of: t.of.clone(), field: t.field.clone(), to: t.to.clone(), words: t.safe.clone() }) } } }
+    let all = [t.unsent() for t in s.typed if t.safe.trim() != "" && !t.is_same()]
+    for x in s.sent { if x.back is .Some(t) { if t.safe.trim() != "" { all.push(t.unsent()) } } }
     all
 }
 
@@ -128,7 +157,10 @@ fn State.unsent(mut s: State) -> Vec<Unsent> {
 fn State.take_unsent(mut s: State, all: Vec<Unsent>) {
     for u in all {
         if s.typed_at(u.of, u.field) is .Some(ix) && s.typed[ix].words().contains(u.words) { continue }
-        s.take_back(Typed { of: u.of.clone(), field: u.field.clone(), to: u.to.clone(), text: editor.State { field: true, ..editor.State.of("", u.words.clone()) }, safe: u.words.clone() })
+        let t = Typed { of: u.of.clone(), field: u.field.clone(), to: u.to.clone(), text: editor.State { field: true, ..editor.State.of("", u.words.clone()) }, safe: u.words.clone(), mark: u.mark.clone() }
+        // It was pressed the last time, and the program ended before anybody heard what became of it. Its page says it (`State.settle`).
+        if u.mark is .Some(m) && t.deed() is .Some(d) { s.unsure.push(Sent { nr: 0, name: u.of.clone(), seen: m.seen, deed: .Some(d.clone()), back: .Some(t.clone()) }) }
+        s.take_back(move t)
     }
 }
 
