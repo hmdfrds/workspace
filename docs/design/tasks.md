@@ -47,9 +47,9 @@ A page warns about its own file or the whole folder. A [save error](https://gith
 
 | On Today | What opens |
 |---|---|
-| **3 not there yet** | The three parts whose commits Git found outside the main lines. Two parts can share a commit. |
+| **3 not there yet** | The three parts with a commit that is in no main line, and not in the release it was made for. Two parts can share a commit. |
 | **Not checked** | Parts where the latest answer has no known surviving commit, or where the answer is still missing. A new assignment can put a part here again. |
-| **All landed** | Git found the changes of every remaining part in the main lines. |
+| **All landed** | Git found the changes of every remaining part in a main line, or in the release they were made for. |
 
 When some parts are missing and others unchecked, the missing parts open first. **Show all** includes the rest. Delete withdraws a part and Undo brings it back. A tick alone says nothing about delivery.
 

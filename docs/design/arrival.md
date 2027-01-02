@@ -1,6 +1,6 @@
 # Has it arrived there?
 
-One question, asked by many pages: is this change in that line already? Until now seven places answered it, each in its own way, and two pages could say different things about one commit (#1117). Here is the one answer. Compare asks it since #1124; the other pages follow in #1125 and #1117.
+One question, asked by many pages: is this change in that line already? Until now seven places answered it, each in its own way, and two pages could say different things about one commit (#1117). Here is the one answer. Compare asks it since #1124, and Today, Tasks, the chat and links since #1125. The other pages follow in #1117.
 
 **Names find it, the code proves it.** A commit has two names: its number, and its plain title. Each is only a hint. Whether the change is really there, its code says.
 
@@ -60,9 +60,48 @@ Code: [known.blood](../../pkg/repo/known.blood) (names), [arrival.blood](../../p
 - A list that is empty says "every change" or "no change" only when all of it was read ([nothing.md](nothing.md)).
 - "Ask" gives the AI both halves with the same words.
 
+## Today, Tasks, the chat and links
+
+They ask for one commit: has the work of this line landed? Until #1125 only the main lines counted, so a fix for a release was "pushed" for ever, and a port took "in develop" away from its line.
+
+```mermaid
+flowchart LR
+  C["a commit of the line"] --> M["every main line"]
+  C --> R["the release that it was made for"]
+  M --> W["in develop"]
+  R --> X["in release/2026.11"]
+  W --> E["all commits of the line are somewhere: it is finished"]
+  X --> E
+```
+
+- **Which release?** Going down from the commit, the first one that stands on a line says it: a main line first, then the oldest release that has it. That names the right line for 96 to 100 % of the merges in two projects. Where it errs, work stays "pushed".
+- **Two questions, two words.** Where a commit is kept (here, on the server, on no branch) and what the lines have of it are kept apart (`pkg/repo/made.blood`). What a line has goes first.
+- **Its branch came as one commit** is asked before the files of the line, for "its lines are in develop" finishes no work.
+- **Git is asked once for the whole history** of a project, and not once for each commit: `git for-each-ref --contains` took 4.3 to 5.2 s for 200 commits in DSpace.
+- Nothing is asked while no branch of the project moved.
+
+## What is kept
+
+**Only what nobody can prove later.** A branch is merged as one commit and deleted. Weeks later git throws the old commits away ([git gc](https://git-scm.com/docs/git-gc), "gc.pruneExpire"). Then nothing says any more that they had landed. In the council every design without this failed there.
+
+So `arrived.json` keeps one pair for each such commit: what landed, and the commit that brought it.
+
+```mermaid
+flowchart LR
+  G["the worker asks git"] -- "proven now, and git can forget it" --> F["the worker of the files writes arrived.json"]
+  F --> G
+  G --> Q{"does the line still have<br>the commit that brought it?"}
+  Q -- yes --> Y["in develop"]
+  Q -- "no, or taken back" --> N["the lines have the last word"]
+```
+
+- **A pair is no answer.** It counts only while the line has the second commit and nobody took that back.
+- Can the file not be read, then nobody knows, and the old words stay. Refuses the disk to write, the next look proves it again.
+- **After a start the old words stand there until git was asked** (`Made.told`). They are words and no answer: nothing is finished or counted by them. The council wanted "still looking" there. But a list that says so for each line at every start tells less than what was true yesterday.
+
 ## Why no page can go around it
 
-- An answer can only be made in `repo`: its fields are private, and it derives nothing that reads one out of a text. So it is never kept in a file either.
+- An answer can only be made in `repo`: its fields are private, and it derives nothing that reads one out of a text. So it is never kept in a file either: `conversations.json` says `null` in its place.
 - The border test lists who may ask git freely, who may hold a history, and who may judge. A new one is red.
 
 ## Refused

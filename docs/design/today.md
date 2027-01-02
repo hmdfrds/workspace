@@ -41,11 +41,13 @@ If the match went away, the answer stays in sight. If you have started typing or
 | 2 files not committed | Two files match completed edits. Open the row to check them. |
 | not pushed | At least one commit is still local. |
 | not merged | A project without a server still has work outside its main line. |
-| pushed | The known commits reached the server, with some still outside the main lines. |
+| pushed | The known commits reached the server, and some are in no line yet. |
+| its lines are in develop | All its lines stand there, but no commit is known that brought them. This finishes no work. |
+| in part in develop | A commit there names it, and brought only a part. |
 | conflicts with develop | The pushed branch no longer fits. Reply to ask for an update. |
 | pushed · tests failed | Workspace saw tests fail on the newest commit of a project that has not landed yet. Each command counts as it went the last time, so a small run that passed does not hide a whole one that failed. A merge counts when tests ran on it. It stands beside "not pushed", "not merged", "pushed" and "conflicts with …". Without it nobody saw a test fail: they passed, none was seen, or the command ended with an error that names no failed test. |
 | taken back | A revert removed work that had landed. |
-| in develop | The work landed. The label names the main lines. |
+| in develop, release/2026.11 | The work landed: each commit is in a main line, or in the release that it was made for ([how that is known](arrival.md#today-tasks-the-chat-and-links)). |
 
 **In Tasks** opens the task.
 
@@ -203,7 +205,7 @@ Today checks the line in the saved page and, if open, in the editor (`pkg/today/
 
 The program reads local and remote-tracking branches without fetching. For work sent by hand, “pushed” is only as recent as the last fetch. On a change of branches it checks whether a pushed branch still fits in its base. The trial merge runs outside the project. An unavailable check gives no conflict label.
 
-For 30 days after a commit, Workspace checks for a revert when the project's branches move. If the work comes back, the label can show it landed again. Newer work on that line in the same project takes precedence. A message that names no commit cannot establish a revert.
+For 30 days after a commit, Workspace checks for a revert when the project's branches move. If the work comes back, the label can show it landed again. Newer work on that line in the same project takes precedence. A revert names the commit by its number, or quotes its title. After that the lines have the last word.
 
 ### When a line has its own branch
 
