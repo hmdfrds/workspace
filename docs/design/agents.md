@@ -25,15 +25,15 @@ Before the first connection Chat says in one sentence what OpenCode is. **What i
 
 Enter sends. Shift+Enter starts a new line. An [unfinished password](saving.md) stays in the field. An existing draft can still be edited while disconnected. Enter there keeps the words and queues nothing, even when the connection comes back. If the subject contains a password, **Go to reply** leads back to the field. **Remove subject** keeps the reply and lets it save. **Reply** puts the subject above the field for one message. Remove the subject with × and keep what you wrote. F6 moves the keys between the field and the page without sending.
 
-The field and its subject live in `draft.json`. Clearing the field saves an empty draft before removing the file. Even if the removal is lost, the earlier words stay gone. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went ([keeper.blood](../../pkg/chat/keeper.blood)).
+The field and its subject live in `Chats/lead.json`; [each conversation has such a file](conversation.md#one-file-for-each). Clearing the field saves an empty draft before removing the file. Even if the removal is lost, the earlier words stay gone. A half-written or open password holds up a save. On startup Workspace tries to set a damaged draft aside and reports where the copy went ([keeper.blood](../../pkg/chat/keeper.blood)).
 
-If `draft.json` cannot be read or replaced, [Chat](../../pkg/chat/recovery.blood) keeps the latest safe edit in `draft-recovery.json` when it can. This includes clearing the field. Both files leave out open and half-typed passwords.
+If that file cannot be read or replaced, [Chat](../../pkg/chat/recovery.blood) keeps the latest safe edit in `Chats/lead.recovery.json` when it can. This includes clearing the field. Both files leave out open and half-typed passwords.
 
 A disk can take a file and say no all the same. So what was given to either file last is ours, and Chat goes on from it. Any other version there is of another program and is never written over ([late_tests.blood](../../pkg/chat/late_tests.blood), #864).
 
 - Words begun before the first read go below the earlier words. A different subject or a retry stays separate, even if the words are identical. During password entry Chat keeps the last safe field with its retry ID. A receipt retires that retry without disturbing newer typing.
 - After a good read, the edit replaces that version. If another program changed it, Workspace keeps that program’s copy beside it and names the file.
-- Chat saves the resolved draft in the recovery file before replacing `draft.json`. A restart between the two writes cannot append the same words twice. Once the draft is saved, Chat removes the recovery file. Nothing is sent.
+- Chat saves the resolved draft in the recovery file before replacing the file itself. A restart between the two writes cannot append the same words twice. Once the draft is saved, Chat removes the recovery file. Nothing is sent.
 - If neither file can be written, copy the words before closing the window. A warning appears when the save fails while the window is open.
 
 **Send** saves the words, subject, message ID, chat and store before contacting OpenCode. The message stands in the conversation at once, and the window [does not wait for the disk](saving.md) (#938). If the file cannot be read or written, or a recovery is unfinished, the words stay with you. A refused message returns to an empty field. Newer typing and its selection stay intact. If an earlier draft becomes readable while you type, a different subject or an earlier retry stays above the field.
@@ -131,7 +131,7 @@ Settings and Secrets measure content that wraps as it is drawn (`pkg/look/roll.b
 
 ## 3. Sessions in the menu
 
-`pkg/opencode/sessions.blood` reads up to 100 unarchived top-level sessions on the server, newest changes first. It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
+The list has the 100 unarchived top-level sessions of the server that changed last, and each other one that is at work (`State.beside`, `pkg/talk/rows.blood`; [whose it is](conversation.md#whose-it-is)). It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
 
 | Label | Meaning |
 |---|---|
@@ -139,6 +139,7 @@ Settings and Secrets measure content that wraps as it is drawn (`pkg/look/roll.b
 | **answered** | A session ended normally and has yet to be seen. |
 | **no answer** | It failed or was interrupted and has yet to be seen. |
 | with the AI | The session or a helper is working. It goes with the quieter rows. |
+| nothing | Its last turn was cut, for example by a restart. How an earlier turn ended is no news then. |
 
 An end counts as seen when OpenCode's viewing time reaches its idle time. Ends that predate the Workspace chat are left out. A click on × marks that end seen. A new end can appear again. Losing the connection removes session rows. When the server cannot report what its sessions ask, Workspace says so. The program keeps no second history of these sessions (`pkg/sent/sessions.blood`).
 

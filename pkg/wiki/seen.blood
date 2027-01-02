@@ -5,6 +5,9 @@
 ///          ▲                                                                              │ ▲                                                │
 ///          └──────────────── the page is left, or it is again as it was ──────────────────┘ └──────── it changed once more ──────────────────┘
 ///
+/// Each look judges it, and only what it judged can be seen by leaving the page. A file that was touched here since the question waits for the next look (`State.since`): the window can have
+/// older words of it than were noted as seen, and then a change that was made here would be told as one of somebody else (#1158).
+///
 /// What changes while its page is on the screen is not seen by leaving that page: somebody may have looked elsewhere. It counts as seen when the old and the
 /// new words were looked at, or at the end of the next visit (#389).
 ///
@@ -15,7 +18,7 @@
 /// The texts lie in `seen.json` beside `chat.json`. When it is not there, this is the beginning: every page counts as seen. While it cannot be read, nothing is
 /// told and nothing goes over it, and a damaged one goes aside, like every file with words of a person (#646, #765):
 ///
-///     waiting ──the worker read it with the pages, or it is not there──▶ taken
+///     waiting ──the worker read it, before the pages, or it is not there──▶ taken
 ///        └──the disk says no──▶ unread ──read with a later look, and what is new is told──▶ taken
 ///     damaged ──▶ it goes aside, that is said, and every page counts as seen ──▶ taken
 ///
@@ -25,7 +28,7 @@
 /// marks (files/marks.blood). Tests: seen_tests.blood.
 namespace wiki
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct Text { path: str, text: str }
 
 @derive(std.Json)
@@ -34,6 +37,10 @@ priv struct Kept { pages: Vec<Text> = [] }
 /// What became of `seen.json` at the start.
 @derive(Copy, Eq)
 pub enum File { Waiting, Unread, Taken }
+
+/// A page as it was told: its words, and every board on it that was another one. Leaving the page takes exactly this as seen, whatever came into the window since (`State.saw`).
+@derive(Eq)
+pub struct Told { text: str, boards: Vec<Text> = [] }
 
 pub struct Seen {
     /// Every page and every board as it was seen last, by its path.
@@ -48,17 +55,19 @@ pub struct Seen {
     /// Something here is not in the file yet, and whether the file is being written.
     changed: bool = false
     out: bool = false
-    /// Pages that are another one now, with the text for which that was told, and those that are still to be told.
-    news: std.Map<str, str> = std.Map.new<str, str>()
+    /// Pages that are another one now, as that was told, and those that are still to be told.
+    news: std.Map<str, Told> = std.Map.new<str, Told>()
     untold: Vec<str> = []
     /// Those of them that changed while they were on the screen.
     late: Vec<str> = []
     /// Pages that were not there at the last look. Some programs take a file away for a moment while they write it: only the second look believes it.
     missed: Vec<str> = []
+    /// All pages have to be gone through with the next answer, also when it brings nothing new (`State.take_in`): the first one, and one behind something that was done here (`State.ask`).
+    due: bool = true
     /// Pages that another program took away, still to be told, and those that it took away while somebody wrote on them here, so that they are back.
     gone: Vec<str> = []
     back: Vec<str> = []
-    /// What this program wrote before it was killed, until the pages were read once.
+    /// What this program wrote before it was killed, as long as `seen.json` cannot be read.
     marks: Vec<files.Mark> = []
 }
 
@@ -67,41 +76,55 @@ pub struct News { path: str, title: str, say: str }
 
 priv const WHAT_YOU_SAW: str = "The pages of the wiki as you saw them last"
 
-/// What lay on the disk from the last time, read by the worker together with the pages. `unread`: the disk said no. `pages`: none, when there is no file yet or it was damaged; `note` says that.
+/// What lay on the disk from the last time, as the worker tells it before the pages. `unread`: the disk said no. `pages`: none, when there is no file yet or it was damaged; `note` says that.
 /// `marks`: what a program wrote that was killed. The history needs them too (`State.hear_past` in app/told.blood).
 pub struct Past { unread: bool = false, pages: Option<Vec<Text>> = .None, note: str = "", marks: Vec<files.Mark> = [] }
 
-fn read_past(folder: str) -> Past needs { std.sys.Fs } {
-    let (path, past) = ("${folder}/seen.json", Past { marks: files.marks_in(folder) })
+/// `known`: the marks, when they were read before. The history can have taken them out of their file by now.
+fn read_past(folder: str, move known: Option<Vec<files.Mark>>) -> Past needs { std.sys.Fs } {
+    let (path, past) = ("${folder}/seen.json", Past { marks: match move known { .Some(all) => move all, .None => files.marks_in(folder) } })
     try {
         if std.sys.Fs.exists(path)? {
             let text = files.held(path)? ?? ""
             try { past.pages = .Some(std.json.decode<Kept>(text)?.pages) } catch { std.json.Bad { .. } => past.note = files.damaged_note(WHAT_YOU_SAW, files.set_aside(path)?) }
         }
     } catch { std.sys.IoError { .. } => past.unread = true }
+    // Written here, and `seen.json` did not learn it any more. Asked of the file now, for the window can close before all pages were read.
+    if past.pages is .Some(all) {
+        let seen = all.clone()
+        for m in past.marks {
+            if !m.seen || !m.path.starts_with(ROOT) { continue }
+            let text = try { files.held("${folder}/${m.path}")? ?? continue } catch { std.sys.IoError { .. } => continue }
+            if files.name_of(std.bytes.of_str(text)) != m.now { continue }
+            let page = m.path[ROOT.len..m.path.len].clone()
+            seen.retain(|t| t.path != page)
+            seen.push(Text { path: page, text })
+        }
+        past.pages = .Some(move seen)
+    }
     past
 }
 
 /// Takes it in, once, before the pages that came with it. What could not be read is asked for again with the next look.
 fn State.look_back(mut s: State, move past: Past) {
     if s.seen.file == File.Taken { return }
-    if s.seen.file == File.Waiting { s.seen.marks = past.marks.clone() }
     let unread = "${WHAT_YOU_SAW} cannot be read now: ${s.folder}/seen.json. What is new is told when it can be read again"
     if past.unread {
-        if s.seen.file == File.Waiting { s.said.note = unread }
+        if s.seen.file == File.Waiting { s.said.note = unread; s.seen.marks = past.marks.clone() }
         s.seen.file = .Unread
         return
     }
     if s.said.note == unread { s.said.note = "" }
     if past.note != "" { s.said.note = past.note.clone() }
     s.seen.file = .Taken
+    s.seen.marks = []
     if past.pages is .Some(all) {
         s.seen.begun = true
         for p in all { s.seen.texts.insert(p.path.clone(), p.text.clone()) }
     }
     let _ = s.own(std.mem.replace(mut s.seen.meanwhile, []))
-    // The pages of this answer can be too old (`State.take_in`). Then the next reading has to go through all of them, also when none is another one.
-    s.print = ""
+    // What is new is looked for in all pages, also in those that were read before.
+    s.seen.due = true
 }
 
 /// Has it written, when something is another one. What could not be written is tried again with the next look, and nothing is lost by it. The file holds the whole text of every page, so one is
@@ -143,27 +166,22 @@ fn State.find_news(mut s: State, lost: Vec<str>) {
         for path in s.boards.keys() { if s.boards.lookup(path) is .Some(text) { s.seen.put(path, text) } }
         s.seen.held = lost.clone()
         for p in s.pages { if p.shut { s.seen.held.push(p.path.clone()) } }
+        // Of these the answer can have the words from before.
+        for path in s.touched() { let _ = s.seen.texts.remove(path); if !s.seen.held.contains(path) { s.seen.held.push(path.clone()) } }
         s.seen.changed = true
         return
     }
     for path in std.mem.replace(mut s.seen.held, []) {
         let page = s.page_at(path)
-        if page is .Some(ix) && s.pages[ix].shut || lost.contains(path) { s.seen.held.push(path.clone()); continue }
+        if page is .Some(ix) && s.pages[ix].shut || lost.contains(path) || s.later(path) { s.seen.held.push(path.clone()); continue }
         let now = if page is .Some(ix) { if s.pages[ix].odd { continue }; s.pages[ix].saved_words() } else { s.boards.lookup(path) ?? continue }
         if !s.seen.texts.contains(path) { s.seen.put(path, now) }
-    }
-    // Written here, and `seen.json` did not learn it any more.
-    for m in std.mem.replace(mut s.seen.marks, []) {
-        if !m.seen || !m.path.starts_with(ROOT) { continue }
-        let path = m.path[ROOT.len..m.path.len].clone()
-        let now = if s.page_at(path) is .Some(ix) { s.pages[ix].saved_words() } else { s.boards.lookup(path) ?? continue }
-        if files.name_of(std.bytes.of_str(now)) == m.now { s.seen.put(path, now) }
     }
     s.find_gone()
     for ix in 0..s.pages.len() {
         let p = s.pages[ix].clone()
         // What is typed here at the moment is nobody else's.
-        if p.odd || p.unsaved { continue }
+        if p.odd || p.unsaved || s.waits_for_look(ix) { continue }
         // A card that was only moved, or painted: a change that is made here later has to find its board as it was.
         for path in s.boards_of(ix) { if s.seen.texts.lookup(path) is .Some(old) && s.boards.lookup(path) is .Some(now) && old != now && !board.differs(old, now) { s.seen.put(path, now) } }
         let boards = s.other_boards(ix)
@@ -172,14 +190,16 @@ fn State.find_news(mut s: State, lost: Vec<str>) {
             if seen != p.text && !markdown.differs(seen, p.text) { seen = p.text.clone(); s.seen.put(p.path, p.text) }
             if seen == p.text && boards.len() == 0 { s.seen.forget(p.path); continue }
         }
-        let now = p.text.clone()
-        for path in boards { now.push("\n${path}\n${s.boards.lookup(path) ?? ""}") }
+        let now = Told { text: p.text.clone(), boards: [Text { path: path.clone(), text: s.boards.lookup(path) ?? "" } for path in boards] }
         if s.seen.news.lookup(p.path) is .Some(told) && told == now { continue }
         s.seen.news.insert(p.path.clone(), now)
         if !s.seen.untold.contains(p.path) { s.seen.untold.push(p.path.clone()) }
         if s.here && !s.compares && s.written() == .Some(ix) && !s.seen.late.contains(p.path) { s.seen.late.push(p.path.clone()) }
     }
 }
+
+/// The page, or a board on it, was touched here since the question.
+priv fn State.waits_for_look(s: State, ix: u64) -> bool { s.moment > s.asked && (s.later(s.pages[ix].path) || s.boards_of(ix).any(|b| s.later(b))) }
 
 /// Pages that were seen and are not there any more. What was deleted here is no longer in `texts` (`own`).
 priv fn State.find_gone(mut s: State) {
@@ -188,18 +208,18 @@ priv fn State.find_gone(mut s: State) {
     let before = std.mem.replace(mut s.seen.missed, [])
     // No page at all: the folder is somewhere else at the moment.
     if s.pages.len() == 0 { return }
-    let away = [path.clone() for path in s.seen.texts.keys() if is_page(path) && s.page_at(path) is .None && !s.seen.gone.contains(path)]
+    let away = [path.clone() for path in s.seen.texts.keys() if is_page(path) && s.page_at(path) is .None && !s.seen.gone.contains(path) && !s.later(path)]
     away.sort()
     for path in away {
         let old = (s.seen.texts.lookup(path) ?? continue).clone()
         let title = markdown.title_of(old)
-        let new = [p.path.clone() for p in s.pages if !p.odd && !s.seen.texts.contains(p.path) && (p.text == old || title != "" && p.title == title)]
+        let new = [p.path.clone() for p in s.pages if !p.odd && !s.seen.texts.contains(p.path) && !s.later(p.path) && (p.text == old || title != "" && p.title == title)]
         // It has another name now, and what was seen of it goes with it.
         if new.len() == 1 { let _ = s.seen.texts.remove(path); s.seen.put(new[0], old); continue }
         if before.contains(path) { s.seen.gone.push(path.clone()) } else { s.seen.missed.push(path.clone()) }
     }
-    // The next look has to read, also when no file is another one by then.
-    if s.seen.missed.len() > 0 { s.print = "" }
+    // The next look goes through the pages once more, also when no file is another one by then.
+    if s.seen.missed.len() > 0 { s.seen.due = true }
 }
 
 /// More than half of the lines of a page, and at least so many, are not on it any more [choice]: then it says how many. One that was only moved is not gone.
@@ -242,17 +262,17 @@ pub fn State.tell(mut s: State) -> Vec<News> {
 
 priv fn State.name_of(s: State, ix: u64) -> str { if s.pages[ix].title != "" { s.pages[ix].title.clone() } else { s.pages[ix].path.clone() } }
 
-/// The page that is on the screen is left: now it was seen as it is, but for what came while it was there. Words that the disk does not have yet are taken in with their save (`own`):
-/// a password can still stand in them, and `seen.json` keeps every text that was seen (#938).
+/// The page that is on the screen is left: now it was seen as it was told, but for what came while it was there. Not as it stands there: a save or an answer can have brought words of another
+/// program into it a moment ago, and the next look tells them (#1158). Words that the disk does not have yet are taken in with their save (`own`): a password can still stand in them, and
+/// `seen.json` keeps every text that was seen (#938).
 fn State.saw(mut s: State) {
     let ix = s.written() ?? return
     if !s.seen.begun { return }
-    if s.seen.late.contains(s.pages[ix].path) { let path = s.pages[ix].path.clone(); s.seen.late.retain(|p| p != path); return }
-    for path in s.boards_of(ix) { if s.boards.lookup(path) is .Some(now) { s.seen.look_at(path, now) } }
-    let p = s.pages[ix].clone()
-    // A new page has no file yet, and what was seen without one is told as taken away.
-    if p.unsaved && !s.seen.texts.contains(p.path) && !s.seen.news.contains(p.path) { return }
-    s.seen.look_at(p.path, p.saved_words())
+    let path = s.pages[ix].path.clone()
+    if s.seen.late.contains(path) { s.seen.late.retain(|p| p != path); return }
+    let told = s.seen.news.lookup(path) ?? return
+    for b in told.boards { if s.boards.contains(b.path) { s.seen.look_at(b.path, b.text) } }
+    s.seen.look_at(path, told.text)
 }
 
 /// The open page was changed since it was seen, and what it was then.
@@ -277,19 +297,43 @@ pub fn State.own(mut s: State, acts: Vec<files.Act>) -> Vec<str> {
         // Another program had taken it away, and what was typed here is all that is left of it.
         if seen is .Some(_) && was is .None && now is .Some(_) && is_page(path) && !s.seen.back.contains(path) { s.seen.back.push(path.clone()) }
         if seen == was || was is .None || now is .None {
-            match now { .Some(text) => s.seen.put(path, text), .None => { let _ = s.seen.texts.remove(path); s.seen.forget(path); s.seen.changed = true } }
+            match now { .Some(text) => s.seen.wrote(path, text), .None => { let _ = s.seen.texts.remove(path); s.seen.forget(path); s.seen.changed = true } }
             clear.push(a.path[s.folder.len + 1..a.path.len].clone())
             continue
         }
-        let .Some(old) = seen else { continue }
         let .Some(before) = was else { continue }
         let .Some(text) = now else { continue }
+        // Also in a page that was told as new and that nobody has seen yet.
+        s.seen.told_with(path, before, text)
+        let .Some(old) = seen else { continue }
         // In one line with the other one's words it cannot be told apart, and the place is shown with both.
         if files.both(before, old, text) is .Some(own) { s.seen.texts.insert(path.clone(), own); s.seen.changed = true }
-        // It was told already, and is not told again for a letter that was typed here.
-        if s.seen.news.lookup(path) is .Some(told) && told.starts_with(before) { s.seen.news.insert(path.clone(), "${text}${told[before.len..told.len]}") }
     }
     clear
+}
+
+/// Nothing in this file is news: it is as it was seen last, and this was written here. A board on the page can be news all the same, and that was told.
+priv fn Seen.wrote(mut n: Seen, path: str, text: str) {
+    let told = n.news.lookup(path) ?? Told { text: "" }
+    if told.boards.len() == 0 { n.put(path, text); return }
+    n.texts.insert(path.clone(), text.clone())
+    n.changed = true
+    n.news.insert(path.clone(), Told { text: text.clone(), ..told.clone() })
+}
+
+/// What was written here goes into what was told, too: so it is not told again for a letter that was typed here, and leaving the page takes that letter as seen, but not what another program
+/// wrote since (`saw`). `before`: what the file held. In one line with words that were not told it cannot be told apart, and the page is told once more.
+priv fn Seen.told_with(mut n: Seen, path: str, before: str, text: str) {
+    // A tag can get another name on every page at once, so no page looks at all the others. Only for a board nobody knows whose it is.
+    let pages: Vec<str> = if is_page(path) { [path.clone()] } else { n.news.keys() }
+    for page in pages {
+        let known = n.news.lookup(page) ?? continue
+        if page != path && !known.boards.any(|b| b.path == path) { continue }
+        let told = known.clone()
+        if page == path { told.text = files.both(before, told.text, text) ?? continue }
+        for ix in 0..told.boards.len() { if told.boards[ix].path == path { told.boards[ix].text = files.both(before, told.boards[ix].text, text) ?? continue } }
+        n.news.insert(page.clone(), told)
+    }
 }
 
 /// Somebody types for as long as the file cannot be read, so one unbroken line of saves of a page is one.
