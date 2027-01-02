@@ -197,7 +197,7 @@ flowchart LR
 | Stopped, a message is waiting | nobody works, and only you can let it go on | Go on |
 | Stopped before it was done | nobody works, and the last turn was interrupted without a Stop | Go on |
 | Still loading | opencode has not loaded the guard yet | Stop, for what runs at this moment |
-| The guard does not answer | with the reason, and the window asks again every ten seconds. Nothing is sent | Stop, for what runs at this moment |
+| The guard does not answer | with the whole reason above the field, and the window asks again every ten seconds. Nothing is sent | Stop, for what runs at this moment |
 | The file is gone, or cannot be read | nothing goes on. With a file that is gone the next order writes it anew | Stop, for what runs at this moment |
 
 **Measured** with opencode 2.6.4 and 2.7.0. Without the guard a stopped conversation was at work again, and the order after the Stop was lost in some of the same rounds ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1226-stop-that-holds)). With our guard each of 1,280 rounds was right, and each mistake made on purpose was seen ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1229-guard)). Why it is built this way, and what was refused, stands in [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md), sections 13, 19 and 22.
