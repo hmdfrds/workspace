@@ -1,10 +1,13 @@
 import sys; sys.path.insert(0,__file__.replace('\\','/').rsplit('/',1)[0])
 import mutlib
-V='pkg/pages/version.blood'; A='pkg/pages/about.blood'
+V='pkg/pages/version.blood'; A='pkg/pages/about.blood'; K='pkg/pages/keeper.blood'
 mutlib.run([
-(V,'u.script == o.script && u.view == o.view','u.script == o.script'),
-(V,'script: o.script, view: o.view','script: o.script'),
+(V,'u.source == o.source && u.view == o.view','u.source == o.source'),
+(V,'u.source == o.source && u.view','u.view'),
+(V,'source: o.source, view: o.view','source: o.source'),
+(V,'source: o.source, view: o.view','view: o.view'),
 (V,'acts: u.acts.clone(), view: u.view.clone()','acts: u.acts.clone()'),
 (A,' && o.view is .None',''),
-('pkg/pages/keeper.blood',' view: .None,',''),
+(K,' view: .None,',''),
+(K,' source: [],',''),
 ],['pkg/pages'])

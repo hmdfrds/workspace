@@ -72,7 +72,7 @@ written changes nothing, a version never has the code of one and the questions o
 
 What `actions.ts` imports from the internet is refused: it would be another thing tomorrow, and it would run on this computer with all rights.
 
-**A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. The engine hands over the texts that stand in the code, as somebody reads them, and each
+**A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. The engine hands over the texts that stand in each file, as somebody reads them, and each
 is asked by itself. The rest of the code is asked as it stands there: the engine writes an "or" with a space on both sides, and that is no password.
 
 | Rule | Why |
@@ -81,8 +81,8 @@ is asked by itself. The rest of the code is asked as it stands there: the engine
 | It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
 | A page that is put to use again unchanged is asked too. It keeps its number, and the reason that is given now takes the place of the old one | What counts as a password can be another rule than on the day when it was put to use. And a password in the old reason could else never be taken out |
 | The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the code of those packages, 26 MB without the maps, the walk found [the same texts as acorn](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), each of them. Where it is wrong once about what a `/` does, a text counts as code and is asked all the same |
-| Of `page.html` everything of the agent's own is asked: the scripts with what they bring in, their comments, the words and the styles. A script that is taken whole from the web is not | The comments stay in the version there, for it keeps the scripts as they were written. What a stranger has published is no password of ours |
-| Of `actions.ts` the comments that the engine takes away, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source. A comment that stays in the code, `/*! … */`, is asked |
+| Everything that the agent wrote and that stands in the version is asked: also comments, code that nobody uses, the words of `page.html` and its styles | `used.json` holds the files as they were written, so an old version can come back |
+| A package in `node_modules` and what comes from the web are not asked | Somebody else has published them, so it is no password of ours |
 
 ## What a person sees
 
@@ -440,5 +440,5 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
-- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the source of its files byte for byte. That is why `Custom` is no folder with pages for
+- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the files that it was made from as they were written (`source`; in the map of the engine JSON and plain text were missing). A file that is imported and not used can be missing. That is why `Custom` is no folder with pages for
   tags and the history (`app/folders_tests.blood`, [the round](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/folders/README.md), #1123).

@@ -22,6 +22,8 @@ import vm from 'node:vm'
 const PLAIN = new Set(['', 'text/javascript', 'application/javascript', 'application/x-javascript', 'text/ecmascript', 'application/ecmascript'])
 // So long one address of the web may take [choice].
 const FETCH_MS = 15000
+// How the engine calls a script that was cut out.
+const CUT = 'page.html.cut.js'
 const isWeb = where => /^(https?:)?\\/\\//i.test(where)
 // Where code of the web seems to lie for the bundler. Bun runs an import with { type: 'macro' } while it bundles, so a script of a stranger could start any program here. It refuses that for what lies in a node_modules (Bun 1.4.4,
 // \"For security reasons, macros cannot be run from node_modules\"), and only when the path is written as the system writes it.
@@ -31,12 +33,21 @@ const addressOf = path => path.startsWith(STRANGE) ? decodeURIComponent(path.sli
 const fileOf = address => decodeURIComponent(new URL(address, 'http://x/').pathname.slice(1))
 const lineAt = (text, at) => text.slice(0, at).split('\\n').length
 
-// The file as the browser would read it. Signs in another way of writing would come out wrong, and nobody would know why.
-const text = (folder, name) => {
+// The file as the browser and the engine read it. Signs in another way of writing would come out wrong, and nobody would know why.
+export const text = (folder, name) => {
   let bytes
   try { bytes = readFileSync(folder + '/' + name) } catch (e) { if (e.code === 'ENOENT' || e.code === 'EISDIR') return; throw e }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw new Error(`$${name} is not written in UTF-8.`) }
 }
+
+// The files of the page's own folder that went into a piece of code. The engine writes the names as they are seen from there. What has a : lies in the web or on another disk.
+// One that is imported only for its types, or that no line uses, can be missing.
+export const brought = made => Object.keys(made.metafile.inputs).filter(name => !/^\\.\\.\\/|:/.test(name) && name !== CUT)
+// A script without the words of its sources: they are in the version as files. Its map still says which line a fault stands in. With no list at all the engine says \"InvalidSourceMap\" (Bun 1.4.4).
+export const bare = script => script.replace(/\\n\\/\\/# debugId=.*\\n(\\/\\/# sourceMappingURL=data:application\\/json;base64,)(.*)\\s*$$/, (_, begin, map) => {
+  const all = JSON.parse(Buffer.from(map, 'base64'))
+  return '\\n' + begin + Buffer.from(JSON.stringify({ ...all, sourcesContent: all.sources.map(() => null), debugId: undefined })).toString('base64')
+})
 
 // Each script, style and own handler with its line. HTMLRewriter reads HTML as a browser does and tells no places. So it puts a mark before each one, and everything else stays as it was, byte for byte.
 const look = (html, mark) => {
@@ -64,12 +75,12 @@ const mapped = (imports, name) => {
   return begin && imports[begin] + name.slice(begin.length)
 }
 
-// The page that a person sees, as it is put to use: { html, files: [{ name, text }] }, and where a password could stand in it: `printed` is code as the engine prints it, `written` are scripts as the agent wrote them, and `words` is no
-// code. A whole script of somebody else is in none of them. undefined: it has no page.html.
+// The page that a person sees, as it is put to use: { html, files: [{ name, text }] }. `names`: the files of the folder that it was made from. `codes` and `words`: the scripts that stood in page.html, and what else is no more in `html`.
+// undefined: it has no page.html.
 export const view = async folder => {
   const html = text(folder, 'page.html')
   if (html === undefined) return
-  const found = look(html, `<!--$${crypto.randomUUID()}-->`), files = [], printed = [], written = [], words = []
+  const found = look(html, `<!--$${crypto.randomUUID()}-->`), files = [], names = ['page.html'], codes = [], words = []
   const at = one => ` (page.html:$${one.line})`
   const handlers = found.filter(one => one.own)
   if (handlers.length) throw new Error(`The browser runs only code that stands in a script. Give these a name and write button.onclick = ... in the script: $${handlers.map(one => `$${one.own} at <$${one.tag}>$${at(one)}`).join(', ')}`)
@@ -86,6 +97,7 @@ export const view = async folder => {
     return web.get(address)
   }
   const maps = found.filter(one => one.tag === 'script' && kindOf(one) === 'importmap').map(one => {
+    words.push(one.text)
     try { return JSON.parse(one.text).imports ?? {} } catch (e) { throw new Error(`The import map is no JSON: $${e.message}$${at(one)}`) }
   })
   const imports = Object.assign({}, ...maps.reverse())
@@ -122,13 +134,13 @@ export const view = async folder => {
         return { contents: got.text, loader: /json/.test(got.kind) ? 'json' : /\\.tsx?$$/.test(new URL(got.address).pathname) ? 'ts' : 'js' }
       })
     } }
-    const made = await Bun.build({ entrypoints: [entry], files: { [entry]: code }, target: 'browser', format: 'esm', sourcemap: 'inline', throw: false, plugins: [plugin] })
+    const made = await Bun.build({ entrypoints: [entry], files: { [entry]: code }, target: 'browser', format: 'esm', sourcemap: 'inline', metafile: true, throw: false, plugins: [plugin] })
     const said = l => l.message.replace(/^Could not resolve: (\"[^\"]*\")\\. Maybe you need to \"bun install\"\\?$$/, 'There is no $$1 in the folder of the page. Write its whole address, as in import ... from \"https://...\"')
     if (!made.success) throw new Error(no ?? made.logs.map(l => said(l) + (l.position?.line ? ` ($${shown(l.position.file)}:$${l.position.line})` : '')).join('\\n'))
     const more = made.outputs.slice(1).map(o => extname(o.path).slice(1))
     if (more.length) throw new Error(`A script cannot import a file of the kind $${more.join(', ')} ($${shown(name)}). Name it in page.html, a style with <link rel=\"stylesheet\" href=\"...\">.`)
-    // The map says which line a fault stands in. The words of all sources would make it three times as long.
-    return (await made.outputs[0].text()).replace(/\\n\\/\\/# debugId=.*\\n(\\/\\/# sourceMappingURL=data:application\\/json;base64,)(.*)\\s*$$/, (_, begin, map) => '\\n' + begin + Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(map, 'base64')), sourcesContent: undefined, debugId: undefined })).toString('base64'))
+    names.push(...brought(made))
+    return bare(await made.outputs[0].text())
   }
 
   for (const one of found.filter(one => one.tag === 'script')) {
@@ -136,12 +148,13 @@ export const view = async folder => {
     if (kind === 'importmap') { one.gone = true; continue }
     if (kind === 'data' || (src === undefined ? !one.text.trim() : /^(data|blob):/i.test(src))) continue
     let code, name = 'page.html', address
-    if (src === undefined) code = '\\n'.repeat(one.body - 1) + one.text
+    if (src === undefined) { code = '\\n'.repeat(one.body - 1) + one.text; codes.push(one.text) }
     else if (isWeb(src)) { address = new URL(src, 'https://x').href; const got = await fetched(address).catch(e => { throw new Error(e.message + at(one)) }); code = got.text; name = address }
     else {
       name = fileOf(src)
       code = text(folder, name)
       if (code === undefined) throw new Error(`There is no file $${name}$${at(one)}`)
+      names.push(name)
     }
     const typed = /^\\.[cm]?tsx?$$|^\\.jsx$$/.test(extname(name)) && !address
     // It goes as it is when the browser can take it so: then no line moves. A plain script with an import or an await outside of a function is none for the browser, and meant as a module.
@@ -153,23 +166,19 @@ export const view = async folder => {
       // What the engine's own reader does not know, such as <!-- in an old script, the browser knows all the same.
       try { if (!address && imports().includes('dynamic-import')) as = 'built' } catch {}
     } else if (as === 'module') try { if (imports().some(k => k === 'import-statement' || k === 'dynamic-import')) as = 'built' } catch { as = 'built' }
-    if (as === 'built') code = address ? await built('page.html.cut.js', '\\n'.repeat(one.line - 1) + `import $${JSON.stringify(address)}`) : await built(src === undefined ? 'page.html.cut.js' : name, code)
+    if (as === 'built') code = address ? await built(CUT, '\\n'.repeat(one.line - 1) + `import $${JSON.stringify(address)}`) : await built(src === undefined ? CUT : name, code)
     else if (!one.has.integrity) code += `\\n//# sourceURL=$${name}`
     one.file = `page-$${files.length + 1}.js`
     one.module = as === 'built'
     files.push({ name: one.file, text: code })
-    if (as === 'built') printed.push(code)
-    else if (!address) {
-      written.push(code)
-      try { printed.push(new Bun.Transpiler({ loader: 'js' }).transformSync(code)) } catch { words.push(code) }
-    }
   }
   for (const one of found.filter(one => one.tag === 'link')) {
     const href = one.has.href?.trim() ?? ''
     if (!href || /^[a-z][a-z0-9+.-]*:|^\\/\\//i.test(href)) continue
     const name = fileOf(href), style = text(folder, name)
     if (style === undefined) throw new Error(`There is no file $${name}$${at(one)}`)
-    if (!files.some(f => f.name === name)) { files.push({ name, text: style }); words.push(style) }
+    if (!files.some(f => f.name === name)) files.push({ name, text: style })
+    names.push(name)
   }
   let n = 0
   const scripts = found.filter(one => one.tag === 'script')
@@ -183,7 +192,7 @@ export const view = async folder => {
     if (one.module) { e.setAttribute('type', 'module'); e.removeAttribute('integrity') }
     e.setInnerContent('')
   } }).transform(html)
-  return { html: out, files, printed, written, words: [out, ...words] }
+  return { html: out, files, names, codes, words }
 }
 const shown = path => addressOf(path) || path.split(/[\\\\/]/).pop().replace(/\\.cut\\.js$$/, '')
 const kindOf = one => { const type = (one.has.type ?? '').split(';')[0].trim().toLowerCase(); return type === 'module' || type === 'importmap' ? type : PLAIN.has(type) ? 'plain' : 'data' }
