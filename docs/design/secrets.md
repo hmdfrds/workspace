@@ -110,10 +110,14 @@ The first two lines are alternatives. `enter` leaves the password to the person.
 
 | What the caller hears | What it knows |
 | --- | --- |
-| Running | One request is waiting. Ask for this ticket again. |
+| Running | One request is waiting, with its ticket. Ask for this ticket again. |
 | Done | The requested name was saved. This says nothing about a later change. |
-| Refused | The request was refused or cancelled. |
+| Refused | Nothing was saved, and why: the person refused it, the name is taken, another request waits, or what does not fit. |
 | Unknown | Check Secrets. A missing receipt does not mean that the write failed. |
+
+Each answer is a sentence, because whoever asks in a shell sees no status. A reason repeats nothing of the call: what does not fit can be a password.
+
+**What an AI is told.** To look at the names first, then to ask for `generate` or `enter`, to tell the person that it waits in Secrets, and never to let the person write a password to it. Until #1173 it was told that they may write one in the chat between two `||`. That is true only of the chat in the window. An AI in a terminal passed it on, and it reads what is written to it. With the new words 81 of 81 answers were right, with Claude Haiku and Sonnet, and no command had a password in it ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1173-new-secret/agent.md)).
 
 One pending request. Asking again with the same name, method and details returns its ticket. A different offer is refused while this one waits. The last 200 answers belong to this window only. Cancel or Esc discards the entry before Save. A late press or clipboard answer for it has no say in a later decision. A lost answer, restart or unknown ticket is no reason to try again automatically.
 
