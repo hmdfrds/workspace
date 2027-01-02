@@ -11,6 +11,7 @@ ALL = [
     ("words do not go out after broken work", C, ".Waiting | .Unfinished | .Gone => true, .Paused", ".Waiting | .Gone => true, .Unfinished | .Paused"),
     ("broken work has no Go on", C, ".Waiting | .Unfinished => act == Action.Go", ".Waiting => act == Action.Go\n        .Unfinished => false"),
     ("a Stop offers Go on for what it ended", C, "if s.broken_off && !waits && s.guard.works >= p.stop {", "if s.broken_off && !waits {"),
+    ("the report of a helper counts as an order", C, "s.said.any(|x| x.echo && x.is_order())", "s.said.any(|x| x.echo)"),
     ("an order on its way does not count", C, "if s.broken_off && !waits && s.guard.works >= p.stop {", "if s.broken_off && s.guard.works >= p.stop {"),
     ("who works is still called broken off", C, "if !s.guard.lies && !s.broken_off || s.working() || s.looking { return .Open }", "if !s.guard.lies && !s.broken_off || s.looking { return .Open }"),
     ("broken off while the program still looks", C, "if !s.guard.lies && !s.broken_off || s.working() || s.looking { return .Open }", "if !s.guard.lies && !s.broken_off || s.working() { return .Open }"),
