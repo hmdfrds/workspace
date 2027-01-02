@@ -60,7 +60,7 @@ M = [
  ('41 a row stays unread', 'keeper.blood', ' && !seen.bad.contains(x.name))', ')'),
  ('42 a password without an end keeps its question closed', 'brainstorm.blood', 'if of == s.opened && !s.writes_elsewhere(field) && field is', 'if false && field is'),
 ]
-ONLY = ()
+ONLY = ('none',)
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
