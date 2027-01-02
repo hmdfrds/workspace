@@ -66,6 +66,17 @@ stateDiagram-v2
 
 **Before the table of keys, and not after it** ([council on acts](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/acts/round-1.md), where the table is step 2 and this is step 3). What was missing is the search, and the table needs something that it can name. The key itself is asked what the council asks: is a change open? Each place binds it in one line, as all keys are bound today (`pkg/changes/entry.blood`, `pkg/map/file.blood`), and neither falls through to the search over all changes any more. Step 2 turns these two lines and the one in Settings into rows, with all others.
 
+### What it costs
+
+Every picture looks for the words anew. The worst case is an opened change of 5,000 lines with the words twice in each, and the wheel in it. One step of the wheel with its picture, on a Windows machine of GitHub, 2027-01-02 ([run](https://github.com/hmdfrds/workspace/actions/runs/53287349984), `blood bench -k bench_scroll_lines pkg/changes`):
+
+| | median | 95 of 100 below |
+|---|---|---|
+| without the bar | 0.84 ms | 0.89 ms |
+| with the bar and 10,000 places | 2.03 ms | 2.08 ms |
+
+A picture has 16 ms. So nothing is kept between two pictures that could be behind.
+
 GitHub Desktop 4.0.1 does it so: one bar above the lines, both sides searched, "Result 2 of 7" for a screen reader, round after the last one, Esc closes it (`app/src/ui/diff/side-by-side-diff.tsx:1630-1706`, `diff-search-input.tsx:60-67`). It begins anew with other words, and here a letter more stays at its place.
 
 ## How it works
