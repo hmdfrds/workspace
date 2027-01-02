@@ -238,7 +238,8 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   when the line is not in what opencode kept: behind `| tail -3`, in the middle of a very long output, or with fewer than seven
   letters of the id (`core.abbrev`). Lead tells its helpers to commit without `-q`.
 - A command that went on in the background (`git commit … && npm test`) ends in a message of its own, and the line is read there.
-  Git's log is searched for the first two minutes of it. A commit that comes later, behind long tests, stays here.
+  Git's log is searched for the first two minutes of it. A commit that comes later, behind long tests, stays here. So does one
+  whose command still runs when Lead gives its numbered answer: by then its end was not there to be read.
 - A changed file that is not committed keeps the work here too: “not all of it is committed”. Files that git does not know are
   no reason, for every run of tests leaves some behind. Git is asked with the settings of the person: with others it calls clean
   files changed (`core.autocrlf`), or does not look at all (`safe.directory`). When the project's own settings name a program to
