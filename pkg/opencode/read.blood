@@ -160,21 +160,6 @@ priv fn read_question(n: std.json.DocNode) -> Option<talk.Question> {
     if q.id == "" || q.session == "" { .None } else { .Some(q) }
 }
 
-/// A session under the main one is a helper.
-priv fn read_helper(n: std.json.DocNode) -> Option<talk.Helper> {
-    let since = match n.get("time") { .Some(t) => match t.get("created") { .Some(c) => c.as_i64() ?? 0, .None => 0 }, .None => 0 }
-    let h = talk.Helper { id: word(n, "id"), title: word(n, "title"), since }
-    if h.id == "" { .None } else { .Some(h) }
-}
-
-/// A single session, and the one that started it: empty when nobody did.
-priv fn read_child(text: str) -> Option<(talk.Helper, str)> {
-    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .None }
-    let .Some(n) = doc.root().get("data") else { return .None }
-    if n.get("parentID") is .Some(p) && !p.is_null() && p.as_str() is .None { return .None }
-    match read_helper(n) { .Some(h) => .Some((h, word(n, "parentID"))), .None => .None }
-}
-
 /// A session with the time something last happened in it.
 priv fn read_alive(n: std.json.DocNode) -> Option<(str, i64)> {
     let id = word(n, "id")
@@ -198,6 +183,14 @@ struct Runs { id: str = "", answer: bool = false, damaged: bool = false, at: i64
 struct Begun { shell: str, command: str, folder: str, at: i64 }
 struct Ended { shell: str, exit: Option<i64>, printed: str, at: i64, cut: bool = false }
 
+/// What the command printed. opencode puts the command itself before it, as it was typed (`notification`, `packages/core/src/shell/result.ts:88`, v2.6.4), and nothing
+/// that an AI typed may be taken for a line of git.
+priv fn Ended.after(e: Ended, command: str) -> str {
+    let head = " command=\"${command}\">\n"
+    let at = e.printed.find(head) ?? return ""
+    e.printed[at + head.len..e.printed.len].clone()
+}
+
 fn Runs.add(mut r: Runs, more: Runs) {
     if more.damaged { r.damaged = true }
     for x in more.all { r.all.push(x.clone()) }
@@ -215,7 +208,7 @@ fn Runs.whole(r: Runs) -> Vec<repo.Tested> {
 }
 
 /// Everything that can have made a commit, changed a file or tested it. One in the background stands there twice: as it began, and with its tests
-/// once it has ended.
+/// once it has ended. What git printed in it belongs to its beginning (`git commit … && npm test`, #1067).
 fn Runs.steps(r: Runs) -> Vec<repo.Run> {
     let all = r.did.clone()
     for w in r.wrote {
@@ -227,6 +220,11 @@ fn Runs.steps(r: Runs) -> Vec<repo.Run> {
     for e in r.ended {
         for b in r.begun {
             if b.shell != e.shell { continue }
+            for ix in 0..all.len() {
+                if !all[ix].commits || all[ix].from != b.at || all[ix].text != b.command { continue }
+                all[ix].to = std.num.max(b.at, std.num.min(all[ix].to, e.at))
+                all[ix].printed = commits_printed(e.after(b.command))
+            }
             let .Some(t) = tested(b.command, e.exit, e.printed, b.at, b.folder, e.cut) else { continue }
             let d = does_of(b.command)
             all.push(repo.Run { text: b.command.clone(), folder: b.folder.clone(), from: b.at, to: e.at, does: d.all, then: d.then, tested: .Some(t) })
@@ -296,10 +294,7 @@ priv fn steps_of(n: std.json.DocNode, edits: bool) -> Option<Runs> {
         if word_in(state, "metadata", "status") == "running" { r.begun.push(Begun { shell: word_in(state, "metadata", "shellID"), command, folder, at }); continue }
         let printed = ""
         if state.get("content") is .Some(some) { let all = some.elems(); while all.next(some) is .Some(x) { printed.push(word(x, "text")); printed.push("\n") } }
-        if edits && ran is .Some(_) && folder != "" && moment(part, "completed") is .Some(_) {
-            let last = r.did.len() - 1
-            r.did[last].tip = named_branch(state, command)
-        }
+        if edits && ran is .Some(_) { let last = r.did.len() - 1; if r.did[last].commits { r.did[last].printed = commits_printed(printed) } }
         if tested(command, number_in(state, "metadata", "exit"), printed, at, folder, is_cut(state)) is .Some(t) {
             if ran is .Some(_) { let last = r.did.len() - 1; r.did[last].tested = .Some(t.clone()) }
             r.all.push(t)

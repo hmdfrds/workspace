@@ -67,6 +67,80 @@ test "a page that is written again in the same two seconds is read again, and on
     }
 }
 
+/// Between the list of a folder and the turn of `a.md` somebody takes that file away.
+priv layer Goes_meanwhile(at: str): std.sys.Fs needs { std.sys.Fs } {
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let all = std.sys.Fs.list(path)?
+        if path == at { std.sys.Fs.remove("${at}/a.md")? }
+        all
+    }
+    ..
+}
+
+priv fn shown(l: Looked) -> str { match l { .On => "on", .Read { path, text } => "read ${path}: ${text}", .Odd { path } => "odd ${path}", .Bad { path } => "bad ${path}", .Over => "over" } }
+
+/// All steps of one look, and what is gone. What is known afterwards takes the place of `known`.
+priv fn looked(root: str, mut known: std.Map<str, Stamp>, last: Vec<str> = []) -> Vec<str> needs { std.sys.Fs } {
+    let r = Reading.of(root, known.clone(), last)
+    let all: Vec<str> = []
+    loop {
+        let now = shown(r.step(LATER, |path: str| path != "Deleted", |path: str| path.ends_with(".md") && path != "order.md"))
+        all.push(now.clone())
+        if now == "over" { break }
+    }
+    if r.wrong != "" { all.push("wrong ${std.path.file_name(r.wrong) ?? ""}") }
+    let (after, gone) = Reading.rest(move r)
+    known = move after
+    for path in gone { all.push("gone ${path}") }
+    all
+}
+
+test "a look goes one folder or one file a step, and its end says what is gone since the last one (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let at = dir.path().replace("\\", "/")
+        for name in ["a.md", "b.md", "order.md", "team/c.md", "Deleted/old.md"] {
+            std.sys.Fs.make_dir_all(std.path.parent("${at}/${name}") ?? at)?
+            std.sys.Fs.write("${at}/${name}", std.bytes.of_str(name))?
+        }
+        let known = std.Map.new<str, Stamp>()
+        // Two folders, and then the files; `last` comes behind them all, whatever `wants` says of it.
+        assert looked(at, mut known, ["order.md"]) == ["on", "on", "read a.md: a.md", "read b.md: b.md", "read team/c.md: team/c.md", "read order.md: order.md", "over"]
+        assert looked(at, mut known, ["order.md"]) == ["on", "on", "on", "on", "on", "on", "over"]
+        // What somebody knows less of than the look is read again, and one that no look has seen is told as gone when it is not there.
+        for path in ["b.md", "new.md"] { forget(mut known, path) }
+        assert looked(at, mut known, ["order.md"]) == ["on", "on", "on", "read b.md: b.md", "on", "on", "over", "gone new.md"]
+        // Gone since its folder was listed: gone, and not unreadable.
+        provide { Goes_meanwhile(at) } { assert looked(at, mut known, ["order.md"]) == ["on", "on", "on", "on", "on", "on", "over", "gone a.md"] }
+        assert looked(at, mut known, ["order.md"]) == ["on", "on", "on", "on", "on", "over"]
+        assert looked("${at}/nowhere", mut known) == ["on", "over", "gone b.md", "gone order.md", "gone team/c.md"]
+    }
+}
+
+/// The folder `team` cannot be listed.
+priv layer No_list(): std.sys.Fs needs { std.sys.Fs } {
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if path.ends_with("/team") { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        std.sys.Fs.list(path)?
+    }
+    ..
+}
+
+test "a folder that cannot be listed ends the look, nothing counts as gone, and the next look goes on from what was known (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let at = dir.path().replace("\\", "/")
+        std.sys.Fs.make_dir_all("${at}/team")?
+        for name in ["a.md", "team/c.md"] { std.sys.Fs.write("${at}/${name}", std.bytes.of_str(name))? }
+        let known = std.Map.new<str, Stamp>()
+        let _ = looked(at, mut known)
+        provide { No_list() } { assert looked(at, mut known) == ["on", "on", "over", "wrong team"] }
+        assert looked(at, mut known) == ["on", "on", "on", "on", "over"]
+    }
+}
+
 test "a late task read checks even a known stamp, and decides once per path (#1235)" {
     provide { std.sys.MemFs } {
         provide { Coarse() } {
@@ -84,16 +158,16 @@ test "a late task read checks even a known stamp, and decides once per path (#12
             let edit = Act { path: path.clone(), was: .Some(old.clone()), now: .Some(next.clone()), ai: true }
             u.keep(edit.clone())
             u.keep(Act { path: "/other/Tasks/a.md", now: .Some(next.clone()) })
-            let first = provide { refused.Held("a.md", true, false) } { u.changed(dir, known, LATER, mut acts) }
+            let first = provide { refused.Held("a.md", true, false) } { u.changed_in(dir, known, LATER, mut acts) }
             assert first.bad == ["a.md"] && acts.len() == 0 && u.acts.len() == 2
-            let second = u.changed(dir, known, LATER, mut acts)
+            let second = u.changed_in(dir, known, LATER, mut acts)
             assert second.read.len() == 1 && second.read[0].1 == "- [x] one\n"
             assert acts.len() == 1 && acts[0].ai && acts[0].was == .Some(old) && acts[0].now == .Some(next.clone())
             u.keep(move edit)
             std.sys.Fs.remove(path)?
-            assert u.changed(dir, [], LATER, mut acts).names.len() == 0 && u.acts.len() == 1
+            assert u.changed_in(dir, [], LATER, mut acts).names.len() == 0 && u.acts.len() == 1
             std.sys.Fs.write(path, next)?
-            assert u.changed(dir, [], LATER, mut acts).read.len() == 1 && acts.len() == 1
+            assert u.changed_in(dir, [], LATER, mut acts).read.len() == 1 && acts.len() == 1
             assert u.acts.len() == 1 && u.acts[0].path == "/other/Tasks/a.md"
         }
     }

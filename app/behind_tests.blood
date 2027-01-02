@@ -57,7 +57,7 @@ test "a file that cannot be shown or opened is named with its folder, and with w
 
 // That these two end at all shows that the workers end with the window.
 test "Ctrl+Shift+F gives the reading to a worker, and its answer comes back" {
-    provide { std.sys.Host, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), wsl.Once } {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), wsl.Once } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         std.sys.Fs.make_dir_all("${dir.path()}/Today")?
@@ -66,6 +66,13 @@ test "Ctrl+Shift+F gives the reading to a worker, and its answer comes back" {
         d.s.folder = dir.path().clone()
         open_search(mut d)
         d.type("kept")
+        // The words that were typed are kept first, so the reading is a wish until then (#1158).
+        let _ = d.s.work(0)
+        // Only that one: what else the window has to do at its start gives answers too.
+        let asked: Vec<Job> = []
+        d.s.collect_jobs() { move j => if j is .Find { .. } { asked.push(move j) } }
+        assert asked.len() == 1
+        for j in move asked { d.s.jobs.push(move j) }
         work_off(mut d, 1)
         assert titles(d) == ["1 October 2024"]
     }
@@ -80,7 +87,8 @@ test "the worker reads the wiki and sends it to the window" {
         let d = window("")
         d.s.wiki.folder = dir.path().clone()
         press_menu(mut d, "wiki")
-        work_off(mut d, 1)
+        // What was seen the last time, and then the pages.
+        work_off(mut d, 2)
         assert d.s.wiki.pages.len() == 1 && d.s.wiki.pages[0].title == "Page a"
     }
 }
@@ -158,7 +166,7 @@ test "each job for the files of the wiki gets one answer, also from a worker tha
         let _ = jobs.try_send(.Wiki(.Do { folder: folder.clone(), nr: 1, wish: .Save { path: "a.md", known: .Some(""), text: "# Boxes\n" }, pages: [] }))
         let _ = jobs.try_send(.Marks { folder: folder.clone(), all: [files.Mark { path: "Wiki/a.md", was: "", now: words }] })
         let _ = jobs.try_send(.Wiki(.Seen { folder: folder.clone(), texts: [] }))
-        let _ = jobs.try_send(.Wiki(.Read { folder: folder.clone(), turn: 1 }))
+        let _ = jobs.try_send(.Wiki(.Read { folder: folder.clone() }))
         scope {
             let one = fork { work_behind(jobs, around, sink) }
             std.sync.Channel.close(jobs)
@@ -171,6 +179,61 @@ test "each job for the files of the wiki gets one answer, also from a worker tha
         std.sync.Channel.release(move told)
         assert answers == ["done 1", "marked true", "seen true", "found"] && files.marks_in(folder).len() == 1
         std.test.assert_eq_str("the page", std.sys.Fs.read_text("${folder}/Wiki/a.md")?, "# Boxes\n")
+    }
+}
+
+/// With each page that is read somebody saves another one, so the line is never empty. It tells `begun`, and goes on when `gate` is closed.
+priv layer Busy(jobs: std.sync.Channel<Job>, folder: str, begun: std.sync.Channel<bool>, gate: std.sync.Channel<bool>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        for nr in 1..6u64 {
+            if !path.ends_with("/Wiki/p${nr}.md") { continue }
+            let _ = jobs.try_send(.Wiki(.Do { folder: folder.clone(), nr, wish: .Save { path: "typed${nr}.md", known: .Some(""), text: "# ${nr}" }, pages: [] }))
+            let _ = begun.try_send(true)
+            hang(gate)
+        }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+priv fn said_in_line(m: Msg) -> str { match m { .Wiki(.Done(r)) => "done ${r.nr}", .Wiki(.Found(f)) => "found ${f.pages.len()}", .Search(.Files { docs, .. }) => "found ${docs.len()}", _ => "something else" } }
+
+test "a save waits for one file and not for all pages, of the wiki and for Search, a line that is never empty does not keep the reading from its end, and a window that is gone ends it (#1158)" {
+    provide { std.sys.Host, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), wsl.Once } {
+        for (finds, closes, wanted) in [(false, false, "done 1, done 2, done 3, done 4, done 5, found 5"), (false, true, "done 1"), (true, false, "done 1, done 2, done 3, done 4, done 5, found 5"), (true, true, "done 1")] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().clone()
+            std.sys.Fs.make_dir_all("${folder}/Wiki")?
+            for n in 1..6u64 { std.sys.Fs.write("${folder}/Wiki/p${n}.md", std.bytes.of_str("# ${n}"))? }
+            let jobs = std.sync.Channel.new<Job>(0)
+            let told = std.sync.Channel.new<Msg>(0)
+            let sink = told.sink()
+            let around = Around { env: repo.Env {}, out: opencode.Outside {} }
+            let _ = jobs.try_send(if finds { .Find { folder: folder.clone(), now: std.time.civil_from_days(20_000), round: 1 } } else { .Wiki(.Read { folder: folder.clone() }) })
+            let answers: Vec<str> = []
+            let begun = std.sync.Channel.new<bool>(0)
+            let gate = std.sync.Channel.new<bool>(0)
+            provide { Busy(jobs, folder, begun, gate) } {
+                scope {
+                    let one = fork { work_behind(jobs, around, sink) }
+                    // With the first page the window is closed.
+                    if closes { hang(begun); std.sync.Channel.close(jobs); std.tasks.scope_token().cancel() }
+                    std.sync.Channel.close(gate)
+                    while !closes && !answers.any(|a| a.starts_with("found")) { try { answers.push(said_in_line(told.recv()?)) } catch { std.sync.ChannelClosed { .. } => break } }
+                    if !closes { std.sync.Channel.close(jobs) }
+                    std.tasks.Task.join_ok(move one)
+                }
+            }
+            while told.try_recv() is .Ok(msg) { answers.push(said_in_line(msg)) }
+            std.sync.Sink.release(move sink)
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move told)
+            std.sync.Channel.release(move begun)
+            std.sync.Channel.release(move gate)
+            std.test.assert_eq_str("the answers, for Search ${finds}, closes ${closes}", std.text.join(answers, ", "), wanted)
+            std.test.assert_eq_str("what was typed", std.sys.Fs.read_text("${folder}/Wiki/typed1.md")?, "# 1")
+        }
     }
 }
 
@@ -222,7 +285,7 @@ test "work for git, for the AI and for files waits in three lines (#319), and a 
     assert Inquiry.Places(Places { number: 1, roots: repo.no_roots(), before: [], mains: [] }).job().queue() == Queue.Outside
     // A drive somewhere in the network can hang, and nobody shall wait for it.
     assert Job.Backup(backup.Job { folder: "", to: "", computer: "", day: "" }).queue() == Queue.Copies
-    let read = wiki.Job.Read { folder: "", turn: 1, print: "" }
+    let read = wiki.Job.Read { folder: "" }
     // Whatever writes in the pages stands in one line, and only what looks for old passwords may take its time elsewhere (#938).
     for want in [secrets.Want.Look, .Copy { name: "db" }, .Delete(vault.Sealed { value: "AAAA", name: "db" }.entry())] { assert Job.Secrets(.Do { folder: "", want: want.clone() }).queue() == Queue.Files }
     assert Job.Secrets(.Move { home: "", folder: "", chosen: [] }).queue() == Queue.Files && Job.Secrets(.Look { home: "", folder: "" }).queue() == Queue.Far && Job.EditBoard(BoardJob { folder: "", path: "", called: "", change: .Edits { all: [], known: "" } }).queue() == Queue.Files

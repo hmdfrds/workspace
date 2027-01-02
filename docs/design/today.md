@@ -145,7 +145,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Key | What happens |
 |---|---|
 | Enter | Next line |
-| Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. What is set in below the line belongs to it, also when you did not select it or write it later ([how](tasks.md#7-what-the-ai-is-told), #1250). For a line that has a page in Tasks the page counts instead (#1270). Use Reply on a sent line. |
+| Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. What is set in below the line belongs to it, also when you did not select it or write it later ([how](tasks.md#7-what-the-ai-is-told), #1250). A line that has a page in Tasks takes the page along as well (#1270). Use Reply on a sent line. |
 | F6 | Switch between the page and the chat field. Both selections and the unsent draft stay. |
 | Esc | Back out of a change in stages. On Today reveal the caret, and the next Tab leads on to the next part of the window, also out of a list (#1096). |
 | Alt+Left | Return from a link or a result with the selection and scroll in place. Skip pages that are gone. |
@@ -223,12 +223,46 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   If saving fails, all projects wait in this window. Check the choice on restart.
 - Workspace records the starting commit before handing over the request, and the names of the branches here
   and of those last fetched from `origin`. It does not ask the server at that moment. The
-  full message including selected text, a numbered order to one helper, its commands and the numbered answer must agree.
+  full message including selected text, a numbered order to one helper, its commits and the numbered answer must agree.
   A retry, a time in Git's log or an unnumbered answer cannot give permission.
-- The helper stages the intended files, uses `git -c core.abbrev=no commit -m 'Subject'` with the project's
-  message, and finishes with a separate `git status --porcelain=v2 --branch` in the same checkout.
-  Without an empty line below the title git takes the next lines for a part of it; Workspace compares the title in the same way and knows the commit.
-  Workspace checks Git's full commit IDs and the clean checkout. Extra commits leave the work here.
+- Workspace knows the work by what git says, and no command has to be typed in one exact way
+  ([#1067](https://github.com/hmdfrds/workspace/issues/1067)):
+
+  ```mermaid
+  flowchart LR
+    P["git printed it:<br>[branch id] title"] --> S{"the same commits?"}
+    L["git's own log<br>of these seconds"] --> S
+    S -- yes --> W["the worker asks git: where the branch ends,<br>where it is checked out, is all committed?"]
+    S -- no --> H["stays here"]
+    W -- "exactly these commits on the start" --> G["pushed"]
+    W -- no --> H
+  ```
+
+- So the work stays here when one commit was made quietly (`-q`), amended, or made on a second branch or on none. The same
+  when the line is not in what opencode kept: behind `| tail -3`, in the middle of a very long output, or with fewer than seven
+  letters of the id (`core.abbrev`). Lead tells its helpers to commit without `-q`.
+- A helper may go back to the main line behind its commit (`git switch main`), and its branch is checked out nowhere then. So Workspace
+  looks into the project's own checkout: it has to stand on the main line that the work began from, with nothing changed and left
+  uncommitted, for git takes that along. A checkout of its own in which one of the commits was made keeps the work here
+  until `git worktree remove`, wherever it stands by now: something can lie open in it, and git's log of it names the commit. One that
+  was deleted by hand counts until `git worktree prune`, and one without a log keeps every such branch here. What was
+  stashed, or thrown away with a checkout of its own, nobody sees. Firda said yes to that on 2 January 2027
+  ([#1067](https://github.com/hmdfrds/workspace/issues/1067)).
+- [Tried](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1067-what-git-printed/README.md) with Claude
+  Haiku and Sonnet in a made-up shop: 44 of 46 pieces of work arrived on the server, each with exactly its commits, and nothing else
+  did. For 32 of them the rule was made afterwards. Of the 14 new ones 12 arrived, one fewer than asked for. Both that stayed were
+  committed with `-q`, for Lead had not handed on that sentence.
+- A command that went on in the background (`git commit … && npm test`) ends in a message of its own, and the line is read there.
+  Git's log is searched for the first two minutes of it. A commit that comes later, behind long tests, stays here. So does one
+  whose command still runs when Lead gives its numbered answer: by then its end was not there to be read.
+- A changed file that is not committed keeps the work here too: “not all of it is committed”. Files that git does not know are
+  no reason, for every run of tests leaves some behind. Git is asked with the settings of the person: with others it calls clean
+  files changed (`core.autocrlf`), or does not look at all (`safe.directory`). When the project's own settings name a program to
+  compare files (a `filter`), Workspace does not start it, and the line says “cannot check its files”. One that the person
+  installed for all projects runs, as in Changes.
+- A project inside the project (a submodule) counts by its commit. A changed file in there is no reason: to see it, git would start
+  the programs that its settings name.
+- Any program can print such a line. So a helper that only prints one, for a branch that fits everything else, would count as its maker.
 - The worker checks the saved choice, the repository, the branch, its checkout and every parent again.
   Only the named branch can be created. [Git's empty lease](https://git-scm.com/docs/git-push)
   (`--force-with-lease=refs/heads/<name>:`) prevents an update if somebody has taken the name.
