@@ -1,6 +1,6 @@
 // What the browser tells of a page, copied into a queue for the next turn of the window. The other half of browser_win.c, which says what this is and what was tried.
 // Two things cannot wait for that turn, and stand here: the keys go to our window at the very press in it, and a page that takes them without a press does not get them.
-// Tests: browser_live_tests.blood.
+// Tests: browser_live_tests.blood, keys_live_tests.blood.
 #include "browser_win.h"
 
 // Of Blood's window (pkg/ui/win/shell_win.c:3487 of v0.0.28): after the messages of Windows it goes to sleep, and would not look into our queue before something else happens.

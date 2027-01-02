@@ -7,7 +7,7 @@
 // Blood draws above all child windows (its picture is the topmost layer, pkg/ui/win/shell_win.c:3218 of v0.0.28), so it paints over a page that opens, and Lead stays in sight over one. Only
 // the mouse does not know that, hence `cut`.
 //
-// What was tried in a real window, with a real mouse, real keys and real input methods: workspace-evidence, docs/design/trials/1153-window ("the trial" below). Tests: browser_live_tests.blood.
+// What was tried in a real window, with a real mouse, real keys and real input methods: workspace-evidence, docs/design/trials/1153-window ("the trial" below). Tests: browser_live_tests.blood, keys_live_tests.blood.
 #include "browser_win.h"
 
 // Of our procedure on the window.
