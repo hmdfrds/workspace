@@ -39,8 +39,8 @@ first heading among the lines with the most of the words, and without one the fi
 above the day of this week.
 
 - On the right stands where the page is: "Shop", or "Shop / Api" for the topmost page and the nearest one, for "Api" alone can be of two projects (#397, #1129). It is cut when
-  it is too long, in the middle, for its end says the most, and the title keeps its room. In a window so narrow that nothing of it fits, two results with the same title show it below, in place of the words that
-  were found.
+  it is too long, in the middle, for its end says the most, and the title keeps its room. Two results with the same title could
+  be the same when it is cut or has no room at all. Then it stands below the title, in the whole width, in place of the words that were found.
 - A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
   looked for as it is written.
 - When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
