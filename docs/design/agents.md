@@ -175,7 +175,7 @@ The chat ID lives in `chat.json`. A worker reads it, and until it answers the ch
 
 Our part says too that it is there, each time opencode has set it up (`rpc.workspaceChat.loaded`, `pkg/opencode/policy.blood`). That is needed because opencode tells of a loading only when its list of plugins reads differently (`core/src/state.ts:142`, v2.6.4 and v2.7.0), and it reads the same when a new Workspace has written our file anew. The window would keep the ticket of the part that is gone, and the first Stop would be refused.
 
-After both notices the program asks our part who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+Our part names itself in its notice, and after the one of opencode it is asked who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
 
 The messages are told after one question to our part. What it cannot say at once follows by itself. Only that first question takes a new ticket. The later ones just look, so a Check that somebody presses in the meantime keeps a ticket that is good.
 
