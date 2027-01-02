@@ -180,7 +180,7 @@ priv fn follow(out: Outside, move what: Following, tell: |move talk.Told| -> ())
         let why = try { if stay(out, mut what, |move t: talk.Told| { if t is .Of { what: .Ready { .. }, .. } { stood = true }; tell(move t) })? { return }; "The connection to opencode ended" } catch { NoAnswer { why, .. } => why }
         failed = failed_after(failed, stood)
         if std.tasks.scope_cancelled() { return }
-        tell(.Line(.Down { why }))
+        tell(.Line(.Down { why: part_of_a_sentence(why) }))
         try { std.tasks.sleep(std.time.seconds(rest_after(failed)))? } catch { std.tasks.Cancelled { .. } => return }
     }
 }
@@ -226,22 +226,22 @@ priv fn stay(out: Outside, mut what: Following, tell: |move talk.Told| -> ()) ->
 /// The session of this conversation in the opencode that was found, and when it was made. Each opencode has one of its own. Without one it is made now, and the window writes it into the file.
 /// That is done only when opencode has confirmed it, so one that stands there and that opencode does not know was deleted: without a moment. It is made again only after a click (`anew`), for
 /// whoever finds an empty chat under the old name cannot know that the earlier one is gone (#1229). Where the file names none, opencode is asked before one is made (`found`).
-/// The word in its metadata names that file for the guard (policy.blood). It proves nothing: a copy of the session carries it as well.
+/// The words in its metadata name that file for the guard (policy.blood), and which place this opencode is in the file. They prove nothing: a copy of the session carries them as well.
 fn Following.session(mut f: Following, door: talk.Door) -> (str, Option<i64>) needs { http.Client, std.sys.Clock, std.sys.Random } fails { NoAnswer } {
     let known = match f.places.find_index(|p| p.linux == door.linux) { .Some(ix) => f.places[ix].chat.clone(), .None => if f.places.len() == 0 { f.old.clone() } else { "" } }
     if known == "" { known = f.found(door)? }
     let begins = known == "" || known == f.anew
     if begins && f.fresh == "" { f.fresh = new_id("ses") }
     let chat = if begins { f.fresh.clone() } else { known }
-    let word_of_ours = "\"metadata\":{\"workspace\":{\"file\":${std.json.encode(f.name)}}}"
-    let text = if begins { ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${std.json.encode(door.folder)}},${word_of_ours}}")? }
+    let word_of_ours = "\"metadata\":{\"workspace\":{\"file\":${std.json.encode(f.name)},\"linux\":${std.json.encode(door.linux)}}}"
+    let text = if begins { ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"${TITLE}\",\"agent\":\"lead\",\"location\":{\"directory\":${std.json.encode(door.folder)}},${word_of_ours}}")? }
         else { try { ask(door, .Get, "/api/session/${chat}", "")? } catch { NoAnswer { gone: true, .. } => return (chat, .None), _ => ? } }
-    let (since, file): (i64, str) = try {
+    let (since, named): (i64, bool) = try {
         let doc = std.json.Doc.parse(text)?
-        match doc.root().get("data") { .Some(n) => (moment(n, "created") ?? 0, if n.get("metadata") is .Some(m) { word_in(m, "workspace", "file").clone() } else { "" }), .None => (0, "") }
-    } catch { std.json.Bad { .. } => (0, "") }
-    // One from before #1229.
-    if file != f.name { let _ = ask(door, .Patch, "/api/session/${chat}", "{${word_of_ours}}")? }
+        match doc.root().get("data") { .Some(n) => (moment(n, "created") ?? 0, n.get("metadata") is .Some(m) && word_in(m, "workspace", "file") == f.name && word_in(m, "workspace", "linux") == door.linux), .None => (0, false) }
+    } catch { std.json.Bad { .. } => (0, false) }
+    // One from before #1229, or a Linux that has another name now.
+    if !named { let _ = ask(door, .Patch, "/api/session/${chat}", "{${word_of_ours}}")? }
     // A connection that is lost before the window has written it down finds the same one again.
     f.places.retain(|p| p.linux != door.linux)
     f.places.push(talk.Source { chat: chat.clone(), linux: door.linux.clone() })
@@ -250,19 +250,25 @@ fn Following.session(mut f: Following, door: talk.Door) -> (str, Option<i64>) ne
 
 /// The session of this conversation that this opencode has already, though our file does not say so: the file was damaged, the program ended before it was written, or it is the first connection to
 /// this opencode since #1229, before which one id stood for all of them. Its copies carry our word too, and opencode says of each that it is one. Of several the first is ours.
+/// An error says nothing about it, so then none is made: the chat says what opencode answered, and the window tries again.
 priv fn Following.found(f: Following, door: talk.Door) -> str needs { http.Client } fails { NoAnswer } {
     for p in f.places { try { let _ = ask(door, .Get, "/api/session/${p.chat}", "")?; return p.chat.clone() } catch { NoAnswer { gone: true, .. } => {}, _ => ? } }
-    let first = ("", 0i64)
-    // One that opencode cannot read is enough for an error instead of the whole list (`Family.read_tops`). Then it is looked for among the newest.
-    for which in ["/api/session?parentID=null&limit=1000000", "/api/session?parentID=null&limit=100"] {
-        let text = answer_to(door, which)?
-        if text == "" { continue }
-        let odd = false
-        for (id, made) in read_each(text, |n: std.json.DocNode| -> Option<(str, i64)> { f.is_ours(door, n) }, mut odd) { if id != "" && (first.0 == "" || made < first.1) { first = (id.clone(), made) } }
-        break
-    }
+    let text = answer_to(door, TOPS)?
+    // One that opencode cannot read is enough for an error instead of the whole list (`Family.read_tops`). opencode sorts out by title before it reads them (core/src/session/store.ts:191, v2.6.4),
+    // so then only those are asked for that are called as ours are made.
+    if text == "" { text = ask(door, .Get, "${TOPS}&search=${TITLE}", "")? }
+    let (first, odd) = (("", 0i64), false)
+    for (id, made) in read_each(text, |n: std.json.DocNode| -> Option<(str, i64)> { f.is_ours(door, n) }, mut odd) { if id != "" && (first.0 == "" || made < first.1) { first = (id.clone(), made) } }
     first.0.clone()
 }
+
+/// What a conversation of ours is called in opencode when it is made.
+priv const TITLE: str = "Workspace"
+/// Each conversation that is no helper of another one, also one in the archive.
+priv const TOPS: str = "/api/session?parentID=null&limit=1000000"
+
+/// A reason stands inside of a sentence, whoever shows it, and some come with their own full stop: those of opencode, and ours about the guard.
+fn part_of_a_sentence(why: str) -> str { if why.ends_with(".") { why[0..why.len - 1].clone() } else { why.clone() } }
 
 /// Its id and when it was made. Without an id: another one. Two workspaces can share an opencode, so the folder counts as well.
 priv fn Following.is_ours(f: Following, door: talk.Door, n: std.json.DocNode) -> Option<(str, i64)> {
