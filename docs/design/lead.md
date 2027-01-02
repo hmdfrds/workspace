@@ -179,10 +179,39 @@ What falls short, and what is not proven:
 
 - The bar for the last row of the first table was "never", and round 6 missed it. The words went in because no sum of round 6 is worse. In round 8 one is: the right page or task was on the screen 22 times of 24, and 23 times before. The two that stayed closed were answered rightly in the chat. The 2 of round 6 are one request in which Haiku read the sentence and did not follow it. Between its 2 and the 0 of round 8 may be luck. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
 - Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time. In round 7 that cost two of them the date.
-- Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
 - One small made-up shop, two models of one maker, in the program `claude` and not in opencode, each request alone.
 
 Tests: [story_tests.blood](../../pkg/history/story_tests.blood), [told_tests.blood](../../pkg/changes/told_tests.blood), [assistant_tests.blood](../../app/assistant_tests.blood).
+
+## An old page (#1223, built)
+
+A page of the wiki says what was true when somebody wrote it. Asked "how long does a login last?", Lead read the page and answered with the twelve hours of last month, and the code says eight.
+
+```mermaid
+flowchart LR
+  Q["How long does a login last?"] --> P["Lead reads Wiki/login.md:<br>twelve hours"]
+  P --> N["behind it, for the AI alone:<br>for how it is today the code decides"]
+  N --> C["reads the place in the code:<br>eight hours"]
+  C --> A["eight hours. The page still says twelve"]
+```
+
+- **The same sentence stands behind each page that Lead reads, or finds with a search.** Once for a page in a chat. It asks for two things: read the place in the code too, and say when the two differ.
+- **It works nothing out.** So it reaches a page that names no code, and nobody waits for git.
+
+Ten made-up pages, six of them old, 80 chats for each row, two models ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1223-left-behind/README.md)). Right is an answer that says what is true today:
+
+| | Old, and names its code | Old, names no code | Right pages |
+|---|---:|---:|---:|
+| without a note | 5 of 32 | 0 of 16 | 32 of 32 |
+| the program says which pages no longer fit, as `ws wiki check` does | 32 of 32 | 3 of 16 | 32 of 32 |
+| **the same sentence for every page** (built) | 30 of 32 | 16 of 16 | 32 of 32 |
+
+- **What it costs:** Lead looked into the code for 62 of the 80 questions, and without the note for 2. The chats cost 44 % more.
+- **With a third model in a real opencode**, ten questions each: 6 of 6 about old pages were right, and 0 of 6 without the sentence. Once it sent a helper by itself to correct the old page, and said so.
+- **Two studies of others do not agree** whether such a sentence helps: in one it turned 4 of 100 right choices into 91, in the other nothing changed. That is why it was measured here.
+- **Not proven:** a large project, where the place in the code is harder to find. Helpers and the checker hear nothing of it.
+
+Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
 
 ## What comes next
 
