@@ -101,6 +101,7 @@ One list below the pages, with two words above it (#517, [round 1](https://githu
 | A click | the heading comes to the top, or as high as the end of the page allows. The caret stands in it, and the page has the keys |
 | The mark, one row | while one writes: the heading at or above the caret. After the wheel: the last one at or above a line 48 points below the top, and at the end of the page the last one. It is worked out from the layout of the same picture (`editor.State.place`) |
 | `Linked from 7` | the pages that link here, one on a row. A click opens one at its link. Without links the word is not there. Another page begins with `Contents` again |
+| What it looks like | only the open page in the tree has a ground, with a bar at the edge of the column. The marked row below has a bar and strong letters, the word of the open list only strong letters: two filled rows in one column look alike. Each says it in its name too ("selected", "open") |
 | Room | the pages get what they need, at most half of the column; the list has the rest. This is the same for every page, so a click on a page never moves the row below the mouse |
 | Closing | a click on the word of the open list. The pages have the whole column, also on the next page, while the program runs |
 | Keys | Ctrl+Shift+O goes to the headings. Up and Down take the page along, Enter and Esc give the keys back to it |
