@@ -12,6 +12,9 @@ pub fn Word.waits(w: Word) -> bool { match w { .Asks | .Here | .Unmerged | .Answ
 /// Known from the chat alone: without a connection nobody can say whether it is still so.
 fn Word.of_chat(w: Word) -> bool { match w { .Working | .Asks | .Silent | .Stopped | .Idle => true, _ => false } }
 
+/// Git alone says it.
+fn Word.of_git(w: Word) -> bool { match w { .Here | .Unmerged | .Pushed | .Landed | .Stuck | .Back => true, _ => false } }
+
 /// An order to a helper for this line. `rest`: when it reported, updated when work left running ended. `to`: when it took another
 /// order after its first report, or 0. `left`: it reported, but something that it started still runs.
 @derive(Eq, std.Json)
@@ -40,6 +43,8 @@ pub struct Line {
     /// When work vanished, the last message then was no answer. Only a later one can be.
     before: str = ""
     made: Vec<repo.Made> = []
+    /// What `say` said when git was asked last. After a start, and a month after it landed, nobody has asked again.
+    told: str = ""
     server: Option<SentBranch> = .None
     /// After which order and answer the commits were looked for (`Line.point`).
     looked: str = ""
@@ -65,50 +70,65 @@ pub fn Line.say(line: Line) -> str {
     match line.word {
         .Working => "with the AI"
         .Asks => "asks you"
-        .Here => repo.Far.Here.say([])
-        .Unmerged => repo.Far.Alone.say([])
+        .Here => repo.Far.Here.say()
+        .Unmerged => repo.Far.Alone.say()
         .Answered => "answered"
         .Needs => match line.request { .Some(r) => "${request_label(r)} · ${r.why}", .None => "answered" }
         .Idle => "idle since ${line.last.hour()}"
         .Silent => "no answer"
         .Stopped => "stopped"
-        .Pushed => repo.Far.Server.say([])
+        .Pushed | .Landed => line.words_of_git()
         .Stuck => "conflicts with ${std.text.join(line.stuck_in(), ", ")}"
-        .Back => repo.Far.Back.say([])
-        .Landed => repo.Far.Main.say(line.landed_in())
+        .Back => repo.TAKEN_BACK.clone()
     }
 }
 
-/// The main lines that have all of it. Two projects can have different ones: then all that have some.
+/// Where a line is that left this computer: "pushed", or what of it is somewhere, or the lines that it landed in.
+priv fn Line.words_of_git(line: Line) -> str {
+    if !line.is_asked() && line.told != "" { return line.told.clone() }
+    if line.word == Word.Landed { return "in ${std.text.join(line.landed_in(), ", ")}" }
+    for m in line.counted() { if m.is_open() && m.kept == repo.Far.Server { return m.say() } }
+    repo.Far.Server.say()
+}
+
+/// Git was asked about each of its commits since the program began.
+fn Line.is_asked(line: Line) -> bool { line.made.all(|m| m.is_asked() || m.kept == repo.Far.Gone) }
+
+/// For the time when nobody has asked.
+fn Line.tell(mut line: Line) { if (line.word == Word.Pushed || line.word == Word.Landed) && line.made.len() > 0 && line.is_asked() { line.told = line.words_of_git() } }
+
+/// The lines that have all of it. Two projects can have different ones, and a commit for a release another one than the rest: then all that have some.
 priv fn Line.landed_in(line: Line) -> Vec<str> {
     let some: Vec<str> = []
     let made = line.counted()
-    for m in made { for name in m.lines { if !some.contains(name) { some.push(name.clone()) } } }
-    let all = [name.clone() for name in some if made.all(|m| m.lines.contains(name))]
+    for m in made { for name in m.landed_in() { if !some.contains(name) { some.push(name.clone()) } } }
+    let all = [name.clone() for name in some if made.all(|m| m.landed_in().contains(name))]
     if all.len() > 0 { all } else { some }
 }
 
 /// The lines that a branch of it no longer fits into.
 priv fn Line.stuck_in(line: Line) -> Vec<str> {
     let some: Vec<str> = []
-    for m in line.made { if m.far == repo.Far.Server && m.stuck != "" && !some.contains(m.stuck) { some.push(m.stuck.clone()) } }
+    for m in line.made { if m.kept == repo.Far.Server && m.is_open() && m.stuck != "" && !some.contains(m.stuck) { some.push(m.stuck.clone()) } }
     some
 }
 
 /// Its commits, without those that no branch has any more: an AI improves its own.
-pub fn Line.counted(line: Line) -> Vec<repo.Made> { [m.clone() for m in line.made if m.far != repo.Far.Gone] }
+pub fn Line.counted(line: Line) -> Vec<repo.Made> { [m.clone() for m in line.made if m.kept != repo.Far.Gone] }
 
 /// How far its commits are, all together: as far as the last of them. One that was taken back counts until something newer was made for it in that project.
 fn Line.far(line: Line) -> Word {
     // A receipt can be ahead of the next fetch. It says nothing about
     // conflicts or reversions discovered since then.
     let pushed = line.delivery() is .Some(d) && (d.outcome == repo.OnServer.Pushed || d.outcome == repo.OnServer.Wait)
-    if !pushed && line.made.any(|m| m.far == repo.Far.Here) { return .Here }
-    if line.made.any(|m| m.far == repo.Far.Alone) { return .Unmerged }
-    if line.made.any(|m| m.far == repo.Far.Back && !line.made.any(|x| x.path == m.path && x.at > m.at && x.far != repo.Far.Back && x.far != repo.Far.Gone)) { return .Back }
+    // After a start nobody knows more than the word says, until somebody has looked.
+    if !line.is_asked() && line.word.of_git() && !(pushed && line.word == Word.Here) { return line.word }
+    if !pushed && line.made.any(|m| m.is_open() && m.kept == repo.Far.Here) { return .Here }
+    if line.made.any(|m| m.is_open() && m.kept == repo.Far.Alone) { return .Unmerged }
+    if line.made.any(|m| m.is_back() && !line.made.any(|x| x.path == m.path && x.at > m.at && !x.is_back() && x.kept != repo.Far.Gone)) { return .Back }
     if line.stuck_in().len() > 0 { return .Stuck }
-    if pushed || line.made.any(|m| m.far == repo.Far.Server) { return .Pushed }
-    if line.made.any(|m| m.far == repo.Far.Main || m.far == repo.Far.Back) { .Landed } else { .Answered }
+    if pushed || line.made.any(|m| m.is_open() && m.kept == repo.Far.Server) { return .Pushed }
+    if line.counted().len() > 0 { .Landed } else { .Answered }
 }
 
 /// Changes with every order and every answer: there can be other commits.

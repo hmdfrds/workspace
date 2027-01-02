@@ -1,0 +1,139 @@
+/// One reading of the history of a project, and with it everything that Today, Tasks, the chat and links ask of some commits: where each is kept, and what the lines have of it. What is asked is
+/// the main lines and the release that the commit was made for (#1125). The names and the files then say it, as for Compare (arrival.blood); before the files it is asked whether its whole branch came as one
+/// commit, for "its lines are there" finishes no work. The decision: docs/design/arrival.md. Tests: past_tests.blood, made_tests.blood, linked_tests.blood, stuck_tests.blood.
+namespace vcs
+
+/// `mains`: so many of the lines are main ones, and they stand first. `here`, `there`: what some branch on this computer has, and on a server. `ends`: where any branch ends, and `far` those of a server.
+/// `names`: of each line, once it was asked.
+struct Past { h: repo.History, long: repo.Long, mains: u64, server: bool, here: Vec<bool>, there: Vec<bool>, children: Vec<Vec<u64>>, ends: std.Map<u64, bool>, far: std.Map<u64, bool>, names: Vec<Option<repo.LineNames>> }
+
+/// `shas`: the commits that are asked about, for a branch may not have them any more.
+fn past_of(env: repo.Env, p: repo.Project, shas: Vec<str>) -> Past needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
+    let own = read_refs(env, p.path)?
+    let from = ""
+    let known = std.Map.new<str, bool>()
+    for r in own.all { if !known.contains(r.sha) { known.insert(r.sha.clone(), true); from.push("${r.sha}\n") } }
+    for sha in shas { if !known.contains(sha) { known.insert(sha.clone(), true); from.push("${sha}\n") } }
+    let (commits, _) = newest_of(env, p.path, from, WHOLE)?
+    let h = repo.history_of(move commits)
+    h.home = p.home.clone()
+    h.cut = p.shallow
+    // A line counts as the server has it, when there is one: what stands in "main" here only has not arrived anywhere.
+    let refs = [r.clone() for r in own.all if !own.server || r.kind != repo.RefKind.Local]
+    let tips = h.tips(refs)
+    // A release whose line ended had its work all the same.
+    let long = h.long_lived(tips, refs, own.mains, std.sys.Clock.wall().ns / 1_000_000_000, [t.name.clone() for t in tips])
+    let (here, there): (Vec<u64>, Vec<u64>) = ([], [])
+    let (ends, far) = (std.Map.new<u64, bool>(), std.Map.new<u64, bool>())
+    for r in own.all {
+        if r.kind == repo.RefKind.Tag { continue }
+        let ix = h.at.lookup(r.sha) ?? continue
+        ends.insert(ix, true)
+        if r.kind == repo.RefKind.Local { here.push(ix) } else { there.push(ix); far.insert(ix, true) }
+    }
+    let names: Vec<Option<repo.LineNames>> = [.None for _ in long.lines]
+    Past { mains: long.lines.count(|l| own.mains.contains(l.name)), server: own.server, here: h.reached(here), there: h.reached(there), children: h.children(), ends, far, names, long: move long, h: move h }
+}
+
+fn Past.kept_at(past: Past, sha: str) -> repo.Far {
+    let ix = past.h.at.lookup(sha) ?? return .Gone
+    if past.there[ix] { .Server } else if !past.here[ix] { .Gone } else if past.server { .Here } else { .Alone }
+}
+
+/// The commit that took its place when somebody put its branch on another commit.
+fn Past.anew(past: Past, sha: str) -> Option<str> {
+    let ix = past.h.at.lookup(sha) ?? return .None
+    let kept = [past.here[n] || past.there[n] for n in 0..past.here.len()]
+    if past.h.written_anew(kept, ix) is .Some(next) { .Some(past.h.commits[next].sha.clone()) } else { .None }
+}
+
+/// One commit and one line. `who`: which of the commits that were asked about. `ix`: none when git has thrown it away.
+priv struct Ask { who: u64, ix: Option<u64>, line: u64, look: repo.Look, said: Option<repo.Arrival> = .None }
+
+priv fn Past.ask(mut past: Past, who: u64, line: u64, sha: str, by: Vec<str>) -> Ask {
+    if past.names[line] is .None { past.names[line] = .Some(past.h.known(past.long.lines[line].clone())) }
+    let ix = past.h.at.lookup(sha)
+    let name = past.long.lines[line].name.clone()
+    let .Some(k) = past.names[line] else { return Ask { who, ix, line, look: repo.thrown_away(sha) } }
+    let look = if ix is .Some(at) { past.h.look(k, at) } else { repo.thrown_away(sha) }
+    let said = look.by_name(name, [])
+    for copy in by { if said is .None { said = past.h.paired(k, mut look, name, copy) } }
+    Ask { who, ix, line, look, said }
+}
+
+/// What the lines have of each of these commits, the main lines first, and the pairs that nobody could prove later.
+fn Past.say(mut past: Past, env: repo.Env, p: repo.Project, shas: Vec<str>, pairs: Vec<repo.Pair>) -> (Vec<Vec<repo.Arrival>>, Vec<repo.Pair>) needs { std.sys.Clock, wsl.Programs } {
+    let known = std.Map.new<str, Vec<str>>()
+    for x in pairs { if x.store == p.store { known.push_entry(x.change.clone(), x.by.clone()) } }
+    let asks: Vec<Ask> = []
+    for who in 0..shas.len() {
+        let by = known.lookup(shas[who]) ?? []
+        match past.h.at.lookup(shas[who]) {
+            .Some(ix) => {
+                let lines = [n for n in 0..past.mains]
+                let (meant, _) = past.h.made_for(past.long, ix)
+                if meant >= past.mains && meant < past.long.lines.len() { lines.push(meant) }
+                for n in lines { let a = past.ask(who, n, shas[who], by); asks.push(a) }
+            }
+            // Only a pair still knows it, and nobody can tell for which line it was made: then every line that has the copy.
+            .None => if by.len() > 0 { for n in 0..past.long.lines.len() { let a = past.ask(who, n, shas[who], by); if a.said is .Some(_) { asks.push(a) } } }
+        }
+    }
+    past.as_one(env, p.path, mut asks)
+    for n in 0..past.long.lines.len() {
+        // A merge only brings others together, and its lines are theirs. When it was taken back the lines have the last word.
+        let open = [a for a in 0..asks.len() if asks[a].line == n && asks[a].said is .None && (asks[a].look.back || asks[a].ix is .Some(ix) && past.h.commits[ix].parents.len() < 2)]
+        if open.len() == 0 { continue }
+        let line = past.long.lines[n]
+        let said = proven(env, p.path, line.name, past.end_of(n), [asks[a].look.clone() for a in open])
+        for ix in 0..open.len() { asks[open[ix]].said = .Some(said[ix].clone()) }
+    }
+    let all: Vec<Vec<repo.Arrival>> = [[] for _ in shas]
+    let fresh: Vec<repo.Pair> = []
+    for a in asks {
+        let .Some(said) = a.said else { continue }
+        all[a.who].push(said.clone())
+        if !past.h.can_vanish(past.long, said) { continue }
+        let .Some((by, _)) = said.by() else { continue }
+        let pair = repo.Pair { store: p.store.clone(), change: said.change(), by }
+        if !pairs.contains(pair) && !fresh.contains(pair) { fresh.push(pair) }
+    }
+    (all, fresh)
+}
+
+priv fn Past.end_of(past: Past, line: u64) -> str { let chain = past.long.lines[line].chain; past.h.commits[chain[chain.len() - 1]].sha.clone() }
+
+/// "Squash and merge" and "Rebase and merge" (landed.blood): then everything that stands in that branch is in the line, though git finds none of it there.
+priv fn Past.as_one(past: Past, env: repo.Env, path: str, mut asks: Vec<Ask>) needs { std.sys.Clock, wsl.Programs } {
+    let ways: Vec<(str, str)> = []
+    let at = std.Map.new<str, u64>()
+    let own: Vec<(u64, Vec<u64>)> = []
+    for a in 0..asks.len() {
+        if asks[a].said is .Some(_) || asks[a].look.has { continue }
+        let .Some(ix) = asks[a].ix else { continue }
+        // To ask this of a line would compare years of work.
+        if past.long.lines.any(|l| l.reached[ix]) { continue }
+        let mine: Vec<u64> = []
+        let line = past.end_of(asks[a].line)
+        for end in past.h.ends_of_work(past.h.over(past.children, ix), past.ends, past.long.lines[asks[a].line], ix) {
+            let tip = past.h.commits[end].sha.clone()
+            let key = "${tip} ${line}"
+            if at.lookup(key) is .Some(n) { mine.push(n) } else { at.insert(key, ways.len()); mine.push(ways.len()); ways.push((tip, line.clone())) }
+        }
+        own.push((a, mine))
+    }
+    if ways.len() == 0 { return }
+    let came = all_landed(env, path, ways)
+    for (a, mine) in own {
+        let n = asks[a].line
+        let .Some(k) = past.names[n] else { continue }
+        let ix = asks[a].ix ?? continue
+        for w in mine {
+            if came[w] is .Some(by) && asks[a].said is .None {
+                let row = repo.RowLook { own: [asks[a].look.clone()], whole: asks[a].look.clone() }
+                asks[a].said = past.h.as_one(k, repo.Landing { commit: ix, own: [ix] }, mut row, past.long.lines[n].name, by)
+                asks[a].look = row.whole.clone()
+            }
+        }
+    }
+}
