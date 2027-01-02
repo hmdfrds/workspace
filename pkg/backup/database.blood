@@ -1,0 +1,122 @@
+/// What one file gives to the copy (#1184). A page is only ever replaced as a whole, so its bytes are whole. SQLite writes into the middle of a database, and a custom page may keep its data in one: of 12 copies
+/// of a file that was being written 3 were whole.
+///
+/// SQLite itself knows a way out, for a program can be killed at every moment: what it is just changing lies in a second file beside the database, and whoever opens it next puts it right from there. So **the copy has
+/// both, as they lay there at one moment**. To know that it was one moment, both are read twice. When nothing has changed between, they lay there so after the first look and before the second
+/// (Afek and others, "Atomic Snapshots of Shared Memory", J. ACM 40, 1993: two equal looks are one moment). When something has changed, the second look is the first one of the next try:
+///
+///     look ──▶ look ──the same──▶ in the copy
+///               ▲ └──another, or it does not count──┐
+///               └───────────────────────────────────┘   for UNTIL, then it is named
+///
+/// Not everybody keeps a second file, and then nothing puts half a change right. SQLite holds the database while it writes into it, and each look asks for that first: a database that somebody holds and that has no
+/// journal of a change does not count (`held`). A change can also begin right after that question and be taken back before the next one. So without a journal the time of the last write has to be the same too.
+///
+/// **The person's own file is only read.** No SQLite opens it: one that does not see who writes just now, as it may be with a program in a Linux, takes that one's journal for the rest of a dead program and
+/// writes it back into the file. In a trial that damaged 4 of 4 (workspace-evidence, docs/design/trials/970-custom-pages/database-copy, where the numbers for this way are too).
+///
+/// Every database in the workspace is meant, known by how it begins and not by its name.
+/// Tests: database_tests.blood.
+namespace backup
+
+/// `Files`: behind the name of the file, and what stands there. `Left`: it cannot be had, and what stands behind its name in the note.
+enum Taken { Files { all: Vec<(str, Vec<u8>)> }, Left { why: str } }
+
+/// Stands behind the name of such a file. Trying again would not bring it.
+const TOO_LARGE: str = " (more than 64 MB)"
+
+/// How every database of SQLite begins (sqlite.org/fileformat.html, 1.3.1).
+priv const BEGINS: str = "SQLite format 3\0"
+/// Where what is not finished yet lies for the two ways in which SQLite keeps it. `-shm` only says where something stands in `-wal`, and is made anew (sqlite.org/walformat.html, 2). Then the database itself.
+priv fn parts() -> Vec<str> { ["-journal", "-wal", ""] }
+/// Most need two looks, and that is over in less than 0.2 s. The trial waited as long [choice]. After ten minutes it is tried again.
+priv const UNTIL: u64 = 5_000_000_000
+/// A look that does not count is over at once, so the next one waits this long, in milliseconds [choice].
+priv const BETWEEN: i64 = 10
+
+/// Each part may have `most`, as any file. So a database with a long `-wal` lies with up to four times that in memory, for as long as this takes. `stop`: the program ends, and nobody waits for a database.
+fn taken(at: str, stop: || -> bool, most: u64 = files.COPIED) -> Taken needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if std.sys.Fs.stat(at)?.len > most { return .Left { why: TOO_LARGE } }
+    if !is_database(at)? { return .Files { all: [("", std.sys.Fs.read(at)?)] } }
+    let (old, began) = (Look {}, std.sys.Clock.now())
+    loop {
+        let new = look(at, most)
+        if new.parts.len() == 0 { std.sys.Clock.sleep(std.time.millis(BETWEEN)) }
+        // An empty one and none say the same.
+        if new.parts.len() > 0 && new == old {
+            let (all, ix): (Vec<(str, Vec<u8>)>, u64) = ([], 0)
+            for part in move old.parts {
+                if parts()[ix] == "" || part.len() > 0 { all.push((parts()[ix].clone(), move part)) }
+                ix += 1
+            }
+            return .Files { all }
+        }
+        if stop() || std.sys.Clock.now() - began > UNTIL { return .Left { why: "" } }
+        old = new
+    }
+}
+
+/// `parts`: what each of them holds, and nothing for one that is not there. `written`: when somebody wrote into the database last, in ns, and 0 when a journal tells what is half done. Who takes a change back writes too. The
+/// time moves with each write, also while the writer keeps the file open and flushes nothing (2,000 of 2,000, workspace-evidence, trials/970-custom-pages/database-copy/written.py).
+@derive(Eq)
+priv struct Look { parts: Vec<Vec<u8>> = [], written: i64 = 0 }
+
+/// Its parts as they are now. Without any the look does not count: what lies there is half a change that SQLite would not put right, or one part could not be opened (Windows refuses
+/// a journal for a moment while it is being deleted, met in the trial), or it is too large just now.
+priv fn look(at: str, most: u64) -> Look needs { std.sys.Fs } {
+    let (all, somebody): (Look, bool) = (Look {}, held(at))
+    for end in parts() {
+        let part: Vec<u8> = try {
+            let there = std.sys.Fs.stat("${at}${end}")?
+            if there.len > most { return Look {} }
+            // Before it is read: whatever is written from here on moves the time of the next look.
+            if end == "" && !(all.parts.len() > 0 && begins_one(all.parts[0])) { all.written = there.modified.ns }
+            std.sys.Fs.read("${at}${end}")?
+        } catch { std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.NotFound && end != "" { [] } else { return Look {} } }
+        if end == "-journal" && if begins_one(part) { names_another(part) } else { somebody } { return Look {} }
+        all.parts.push(move part)
+    }
+    all
+}
+
+/// Does somebody write into the file just now, or have it for itself? SQLite locks these 510 bytes for that, far behind the end of what we copy (`SHARED_FIRST` in sqlite3.c; sqlite.org/lockingv3.html), and Windows
+/// does not let others read what is locked. Asking locks nothing.
+///
+/// Two ways of SQLite need this question, for they have nothing beside the database that says what is half done: `journal_mode=memory` and `off` (453 of 755 copies were damaged in the trial), and
+/// `locking_mode=exclusive`, where SQLite also stops counting its changes in the file, so that one that is taken back looks like none.
+priv fn held(at: str) -> bool needs { std.sys.Fs } {
+    try {
+        let file = std.sys.Fs.open(at, .Read)?
+        defer std.sys.close_quiet(move file)
+        let none = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(file, 0x4000_0002, 510, mut none)?
+        false
+    } catch { std.sys.IoError { .. } => true }
+}
+
+/// How the journal of a change begins (sqlite.org/fileformat.html, 3). Then it does not matter who holds the database. What is written over stands in the journal before, and each change has another random number in
+/// it (`cksumInit` in pager.c of SQLite): two equal looks saw the same change, and it is taken back whole.
+priv fn begins_one(journal: Vec<u8>) -> bool { journal.len() > 16 && journal[0..8] == magic() }
+priv fn magic() -> Vec<u8> { [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7] }
+
+/// One change of several databases at once: the same eight bytes end the journal too, behind the name of a third file that says whether the change is done (`writeSuperJournal` in pager.c). The name has the whole path, so
+/// beside a copy that file is missing, and SQLite takes the change for done. When a program was killed there, whoever opens the database next puts it right.
+priv fn names_another(journal: Vec<u8>) -> bool { journal[journal.len() - 8..journal.len()] == magic() }
+
+/// Whether this file belongs to a database beside it, and so comes into the copy with that or not at all: one alone, or one of another moment, would damage the database that it is put beside.
+/// The name can have other capital letters than that of the database, for Windows does not tell them apart.
+fn comes_along(at: str) -> bool needs { std.sys.Fs } {
+    for end in ["-journal", "-wal", "-shm"] { if std.text.lower(at).ends_with(end) {
+        // One that is there and cannot be read now may be one.
+        return try { is_database(at[0..at.len - end.len])? } catch { std.sys.IoError { kind, .. } => kind != std.sys.IoKind.NotFound }
+    } }
+    false
+}
+
+priv fn is_database(at: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(at, .Read)?
+    defer std.sys.close_quiet(move file)
+    let first = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(file, 0, BEGINS.len, mut first)?
+    std.text.from_utf8_lossy(first.view_of()) == BEGINS
+}
