@@ -106,6 +106,18 @@ stateDiagram-v2
 
 **A picture** has no lock and gives out no address. After [the scene is set](../../app/scenes.blood) the window only draws. It [ends](../../app/main.blood) when the renderer finishes, without saving or waiting for someone to finish the entry shown in the picture. The [Windows test](../../app/picture-exit.ps1) draws a page with unsaved words, one with an unfinished password and the prompt at Close. Its [file worker](../../app/picture_files.blood) can read the pages and answer every request, including the reads that usually put a damaged file aside. It cannot repair a draft, save a visit or publish a list of lines. History and backup stay off. This is a rule for the file worker. A program started by a demo script has its own access.
 
+**When typing comes first** ([#1102](https://github.com/hmdfrds/workspace/issues/1102)). One worker takes the waiting files and then reads the day that was current at startup. The editor can already take letters. When the day comes, its words go in front in [one insertion](../../pkg/markdown/page.blood) that moves the caret, the selection, Undo and Redo. A word still being composed or a password that needs a name waits in that editor. The combined page passes the same checks before saving. Undo stops at a step that could expose an earlier password as plain text in the new context. A late reply belongs to the opening day, even past midnight.
+
+The [list of days](../../pkg/today/boxes.blood) waits for that first answer. A list arriving before the first save can still mention the old page. While only the new words are visible, a box cannot make a task and Ctrl+Enter sends nothing. A quick note keeps its words and asks you to try again. Once the page is whole, these actions use its actual lines.
+
+| What the keeper knows | What it may write |
+| --- | --- |
+| The first read is still out | Nothing yet for this day. Close waits and offers Keep editing. |
+| The read failed | Only the new words, marked `after` in the recovery file. Another start can add to them. |
+| The original is now known | Write the original and the complete safe edit to the recovery file first, if it held only new words. Then save the day. |
+
+An [example and comparison](https://github.com/hmdfrds/workspace-evidence/blob/44fe3c969069e63d4b3276ac683dbc2e9ba1935b/docs/design/trials/1102-first-day/debate.md) show why the order matters. Five letters already there and five equal ones typed at startup must make ten. [The earlier program](https://github.com/hmdfrds/workspace-evidence/blob/926b8745b665f7578b8febc351fc296782c7393c/docs/design/trials/1102-first-day/refused.md) recovered five in all three trials. If the program stops after saving the day, recovery must keep ten. [Tests](../../pkg/today/first_tests.blood) stop it between writes.
+
 **Who takes the file** ([#1101](https://github.com/hmdfrds/workspace/issues/1101)). Only the window holding `open.lock` recovers pages and linked boxes at startup. A [second start](today.md#6-where-each-fact-comes-from) waits before reading any of them. Even a [later click](https://github.com/hmdfrds/workspace/issues/1197) on an unrelated task could otherwise take a waiting box. If the folder cannot be read at startup, the window says to reopen it. A later look cannot safely replay recovery over an open editor. Each time a keeper changes or retires a recovery file, and before startup reads the first page, [one move](../../pkg/files/unsaved.blood) takes the file under a fresh name beside it. Another writer can use the old name immediately. Even a second file with the same bytes must stay. Reading again just before removal [lost all five replacements](https://github.com/hmdfrds/workspace-evidence/blob/506d2b68d199a7cf6e1a629d67c249c1a39b7659/docs/design/trials/1101-recovery/comparison.md).
 
 The keeper remembers the bytes it published and the last attempt the disk may have taken. It leaves other bytes for the next start. A cut can leave an empty reservation. A taken file still has a recovery name, so a later start finds it. A list with several pages keeps the rows that failed, including every earlier attempt. A linked box waits when the list of files moves or cannot be read.
@@ -263,7 +275,7 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Boards that a hand changes, old passwords that go out of the notes | built |
 | What was seen last and who wrote the last words (`seen.json`, `written.json`), also reading them | built |
 | Today: typing, clicks, lines from other places | built |
-| Reading the days | built. Only the open one is read by the window, once before the first picture: whoever types at once types behind the words that are there |
+| Reading the days | [One worker](../../pkg/today/first.blood) reads the opening day too. The window takes letters while it waits. |
 | Notes on the map, also reading them | built |
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |

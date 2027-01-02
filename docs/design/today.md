@@ -127,7 +127,7 @@ stateDiagram-v2
 
 - **A day that cannot be saved can be left.** The [keeper](saving.md) also tries to leave its words in an `unsaved-…-Today.json` file for the next start. If even that fails, they are still on screen.
 - **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
-- **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one. The open day is read before the first picture, all others by a worker.
+- **A day that cannot be read keeps its words.** You can already type while [Today opens](saving.md). When the page comes, your letters go after the saved words. If the read fails, [the keeper](../../pkg/today/first.blood) tries to keep your new words separately until the day can be read.
 - **A click on a card counts when the disk has it.** Until then the card waits, and nobody clicks twice (`pkg/today/linked.blood`).
 
 The test that holds this together does 3,000 random orders of typing, clicking, going to another day, saving, refusing and another program that writes (`pkg/today/keeper_tests.blood`). It found a case that no one had thought of: the disk takes a tick and says no, another program writes elsewhere on the page, and the person takes the tick back. The tick stayed, for it was taken for one of the other program. Now the page remembers what it tried, line by line (`pkg/files/unsaved.blood`).

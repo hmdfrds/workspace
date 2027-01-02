@@ -1,0 +1,224 @@
+/// The receipt of the opening day and the file that waits for its
+/// beginning (#1102). Only the first job and later saves use this keeper.
+namespace today
+
+priv fn from_the_start(folder: str, mut k: Keeper) -> State needs { std.sys.Fs } {
+    let s = place_in(folder)
+    s.start_reading()
+    s.arrived(k.first(folder, s.day, true))
+    s
+}
+
+test "two refused starts are one suffix until the original day comes back (#1102)" {
+    provide { std.sys.MemFs } {
+        let day = std.time.civil_from_days(20_000)
+        let path = file_of("/w", day)
+        let damaged: Vec<u8> = [255, 255]
+        std.sys.Fs.make_dir_all("/w/Today")?
+        std.sys.Fs.write(path, damaged)?
+        for input in ["qqqqq", "B"] {
+            let k = Keeper {}
+            let s = from_the_start("/w", mut k)
+            assert s.unread.trouble != ""
+            s.stroke(.Write { text: input.clone() })
+            keep_by(mut s, mut k)
+            assert std.sys.Fs.read(path)? == damaged
+            assert !s.nowhere && s.refused() == .Some(day)
+            let u = k.stuck.drafts()
+            assert u.len() == 1 && u[0].after && u[0].text == s.page.page.text
+            assert std.sys.Fs.list("/w")?.count(|f| f.name.ends_with("-Today.json")) == 1
+        }
+        std.sys.Fs.write(path, std.bytes.of_str("qqqqq"))?
+        for _ in 0..2 {
+            let k = Keeper {}
+            let s = from_the_start("/w", mut k)
+            assert s.page.page.text == "qqqqqqqqqqB"
+            keep_by(mut s, mut k)
+            assert read_day("/w", day)? == s.page.page.text
+            assert !s.is_unsaved(day) && s.page.page.caret == 11
+            assert std.sys.Fs.list("/w/Today")?.len() == 1
+            assert files.waiting_in("/w", "Today") == .Some([])
+        }
+    }
+}
+
+test "a draft without a matching day stays in recovery and is reported (#1102)" {
+    provide { std.sys.MemFs } {
+        let path = "Today/undated.md"
+        let old = files.Stuck {}
+        std.sys.Fs.make_dir_all("/w/Today")?
+        old.hold("/w", files.Unsaved { path: path.clone(), known: "", text: "ready", after: true }, "waiting")
+        assert !old.nowhere()
+        for _ in 0..2 {
+            let k = Keeper {}
+            let r = k.first("/w", std.time.civil_from_days(20_000), true)
+            assert r.note.contains(path) && k.stuck.drafts().len() == 0
+            assert files.waiting_in("/w", "Today") == .Some([path.clone()])
+            assert std.sys.Fs.list("/w/Today")?.len() == 0
+            let files_here = std.sys.Fs.list("/w")?
+            let .Some(at) = files_here.find_index(|f| f.name.ends_with("-Today.json")) else { assert false; return }
+            assert std.sys.Fs.read_text("/w/${files_here[at].name}")?.contains("ready")
+        }
+    }
+}
+
+/// Start with a durable record of text whose earlier words the keeper
+/// could not read. Cut at every change until the full page is safe.
+priv fn opening_cut(step: u64, before: bool, seed: u64) -> bool needs { std.sim.Disk, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    let day = std.time.civil_from_days(20_000)
+    std.sys.Fs.make_dir_all("/w/Today")?
+    std.sys.Fs.write(file_of("/w", day), std.bytes.of_str("qqqqq"))?
+    let old = Keeper {}
+    assert !old.fulfil("/w", 1, .After { day, text: "qqqqqB" }).nowhere
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at: step, before })?
+    let k = Keeper {}
+    let first = from_the_start("/w", mut k)
+    keep_by(mut first, mut k)
+    let hit = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { hit, .. } => hit, _ => false }
+    let _ = std.sim.Disk.run(if hit { std.sim.SimOp.CutCrash { seed } } else { std.sim.SimOp.Cut { at: 0, before: false } })?
+    for restart in 1..3 {
+        let again = Keeper {}
+        let s = from_the_start("/w", mut again)
+        keep_by(mut s, mut again)
+        let at = "step ${step}, before ${before}, seed ${seed}, restart ${restart}"
+        std.test.assert_eq_str(at, read_day("/w", day)?, "qqqqqqqqqqB")
+        std.test.assert_msg(s.page.page.text == "qqqqqqqqqqB" && std.sys.Fs.list("/w/Today")?.len() == 1, at)
+        std.test.assert_msg(files.waiting_in("/w", "Today") == .Some([]) && !again.stuck.owes(), at)
+    }
+    hit
+}
+
+test "the first write of a joined day survives a cut at every disk change (#1102, #1101)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        for before in [false, true] { for seed in 0u64..2 {
+            let step = 1u64
+            while opening_cut(step, before, seed)? { step += 1 }
+            assert step > 1
+        } }
+    }
+}
+
+test "refusing the receipt that binds the words leaves the day alone (#1102)" {
+    provide { std.sys.MemFs } {
+        let day = std.time.civil_from_days(20_000)
+        std.sys.Fs.make_dir_all("/w/Today")?
+        let path = file_of("/w", day)
+        std.sys.Fs.write(path, std.bytes.of_str("Before"))?
+        let old = Keeper {}
+        assert !old.fulfil("/w", 1, .After { day, text: "X" }).nowhere
+        let k = Keeper {}
+        let s = from_the_start("/w", mut k)
+        s.stroke(.Write { text: "Y" })
+        provide { refused.Disk("-Today.json", .Not) } { keep_by(mut s, mut k) }
+        assert read_day("/w", day)? == "Before" && s.nowhere
+        s.stroke(.Write { text: "Z" })
+        keep_by(mut s, mut k)
+        assert read_day("/w", day)? == "BeforeXYZ" && !s.nowhere && !k.stuck.owes()
+        let again = Keeper {}
+        assert from_the_start("/w", mut again).page.page.text == "BeforeXYZ"
+    }
+}
+
+test "the calendar turns before the first day arrives (#1102)" {
+    provide { std.sys.MemFs } {
+        let s = place_in("/w")
+        let k = Keeper {}
+        let (first, later) = (s.day, std.time.civil_from_days(20_001))
+        std.sys.Fs.make_dir_all("/w/Today")?
+        std.sys.Fs.write(file_of("/w", first), std.bytes.of_str("Monday "))?
+        std.sys.Fs.write(file_of("/w", later), std.bytes.of_str("Tuesday "))?
+        s.start_reading()
+        let read = k.first("/w", first, true)
+        s.stroke(.Write { text: "early" })
+        s.keep()
+        assert s.jobs.len() == 0
+        s.dawn(later)
+        s.arrived(read.clone())
+        s.arrived(move read)
+        serve(mut s, mut k)
+        assert s.day == later && s.page.page.text == "Tuesday "
+        s.stroke(.Write { text: "late" })
+        keep_by(mut s, mut k)
+        assert read_day("/w", first)? == "Monday early"
+        assert read_day("/w", later)? == "Tuesday late"
+        assert s.open(first)
+        s.page.page.undo()
+        assert s.page.page.text == "Monday "
+    }
+}
+
+test "a second look cannot take the place of a word still being composed (#1102)" {
+    provide { std.sys.MemFs } {
+        for commit in [true, false] {
+            let root = if commit { "/one" } else { "/two" }
+            let s = place_in(root)
+            let k = Keeper {}
+            std.sys.Fs.make_dir_all("${root}/Today")?
+            std.sys.Fs.write(file_of(root, s.day), std.bytes.of_str("山"))?
+            s.start_reading()
+            s.stroke(.Compose { text: "道", caret: "道".len, at: ui.Rect.new(1.0, 2.0, 3.0, 4.0) })
+            s.arrived(k.first(root, s.day, true))
+            s.refresh()
+            serve(mut s, mut k)
+            assert s.page.word.is_some() && s.page.page.text == ""
+            assert !s.whole(s.day) && s.saved_boxes(s.day) is .None
+            if commit { s.stroke(.Write { text: "道" }) } else { s.rest() }
+            s.join_first()
+            keep_by(mut s, mut k)
+            assert s.whole(s.day) && !s.page.word.is_some()
+            assert s.page.page.text == "山道" && s.page.page.caret == "山道".len
+            assert read_day(root, s.day)? == "山道"
+            s.page.page.undo()
+            assert s.page.page.text == "山"
+        }
+    }
+}
+
+test "the list of days waits for the actual first read and cannot double its prefix (#1102, #1158)" {
+    provide { std.sys.MemFs } {
+        let s = place_in("/w")
+        let d = s.day
+        let k = Keeper {}
+        std.sys.Fs.make_dir_all("/w/Today")?
+        std.sys.Fs.write(file_of("/w", d), std.bytes.of_str("Route:"))?
+        s.start_reading()
+        s.refresh()
+        s.refresh()
+        assert s.again && !s.asked && s.jobs.len() == 0
+        // Even a result already on its way cannot stand for the opening receipt.
+        let early = read("/w", [], s.turn, 0)
+        s.take(early)
+        assert !s.read && s.page.page.text == "" && s.days.len() == 0
+        s.stroke(.Write { text: "A" })
+        s.arrived(k.first("/w", d, true))
+        assert s.jobs.len() == 1 && s.asked && !s.again
+        assert s.page.page.text == "Route:A"
+        // Read again before the first save.
+        s.take(read("/w", [], s.turn, 0))
+        assert s.page.page.text == "Route:A"
+        keep_by(mut s, mut k)
+        assert s.read && read_day("/w", d)? == "Route:A"
+    }
+}
+
+test "only the whole day may give a box or take a quick note (#1102)" {
+    provide { std.sys.MemFs } {
+        let s = place_in("/w")
+        let d = s.day
+        let k = Keeper {}
+        std.sys.Fs.make_dir_all("/w/Today")?
+        std.sys.Fs.write(file_of("/w", d), std.bytes.of_str("Route:\n"))?
+        s.start_reading()
+        s.stroke(.Write { text: "- [ ] Print" })
+        assert s.boxes().len() == 0
+        assert s.add_note(d, "Collect", "") == "Could not read Today yet. Try again."
+        s.tick(d, 0)
+        assert s.page.page.text == "- [ ] Print"
+        s.arrived(k.first("/w", d, true))
+        assert s.boxes().len() == 1
+        assert s.add_note(d, "Collect", "") == ""
+        keep_by(mut s, mut k)
+        assert read_day("/w", d)? == "Route:\n- [ ] Print\nCollect"
+    }
+}
