@@ -24,10 +24,10 @@ flowchart LR
 | something **failed** | Not read: shop (git gave no answer). In the rest: Nothing changed since Fri | At least 12 files changed since Fri. Not read: shop (git gave no answer) |
 | a **rule** of ours left something out | Not read: the oldest changes of shop (only the newest are counted). In the rest: Nothing changed since Fri | At least 12 files changed since Fri |
 
-- It stays one line, in the place of the ordinary one. On an ordinary morning nothing is different.
+- It stands in the place of the ordinary line. On an ordinary morning nothing is different. Below the map it takes two rows when one is too short, and with more it stands whole above the line, over the edge of the map. So nothing of it is cut, and the map keeps its size while the words change with each box under the mouse (`Foot`, `pkg/map/draw.blood`, #1241).
 - Below the map the last answer stays for the first second of a look that the clock begins (rule 14 of the Map).
 - What failed is always named. What a rule leaves out is named only beside "nothing", where it could make the sentence false.
-- The gap comes first, for a narrow window cuts the end.
+- The gap comes first, for it decides what the rest means.
 - What the person took out of the settings is no gap. A limit that always holds is none either: it stands in the words ("The reading is incomplete.").
 
 Elasticsearch (`_shards.failed`), the Language Server Protocol (`isIncomplete`) and GitHub (`incomplete_results`) put such a mark beside the list too. What goes wrong there is that nobody reads the mark, so here the sentence comes from it.

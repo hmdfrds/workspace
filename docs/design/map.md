@@ -134,7 +134,7 @@ The bottom line names the files of the place that is pointed at. This is the las
 |---|---|
 | no project named | as Changes, with the way to Settings |
 | reading | the names stand as soon as they are read; the head says `Reading shop-api`; lights come when all of a set is read |
-| git fails | the name of the project and what git says, in one line |
+| git fails | the name of the project and what git says, never cut (#1241) |
 | no fetch today | nothing here. Changes says it. The frame has the time: `main of Friday 17:35` |
 | lit places outside of the window | bottom line, `Lit further down: Customer, 3 more`; a click goes there |
 | no AI | "Ask" is not there, all else is the same |
