@@ -204,7 +204,7 @@ A folder can hold backend, frontend and end-to-end tests, and beside them reposi
   - It looks one folder deeper, and only then: at every look it would be slow inside a Linux (#515).
   - It comes behind the folder itself, which is in the list at once.
   - A folder that was refused, for it holds no project itself, gets the same lines.
-  - Each folder is read as if it were added, so the number is the one that stands there afterwards. A project that cannot be read is named: "team: At least 1 more project. Not read: bills (its git repository is damaged)". When a Linux falls silent, the page says that what lies deeper is not known.
+  - Each folder is read as if it were added, and the number is how many projects come with it. Its row in the list can count more afterwards: one that is shown already, through a link or as another worktree, is none more. A project that cannot be read is named: "team: At least 1 more project. Not read: bills (its git repository is damaged)". When a Linux falls silent, the page says that what lies deeper is not known.
   - Not counted: another worktree of a project that is there, a project that is there through a link, a folder whose name begins with a dot, a folder behind a link, and what lies deeper still. Whoever adds `team` is told what lies in that one.
 - **A project that cannot be read is named beside the number** ([nothing.md](nothing.md)): "At least 2 projects. Not read: billing (its git repository is damaged)". It said "2 projects" before. A folder that nobody may look into is not named: it may be no project at all (`repo.unread_of`). The round on "nothing" wanted it named here too.
 - Lines are found for each repository by itself: end-to-end tests may have only develop.
