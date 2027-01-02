@@ -56,7 +56,10 @@ mutlib.run([
 (H,"if ((v->press > g.press && GetTickCount64() - v->pressed < 500) || (!g.down && pressed_over(v)))","if (!g.down && pressed_over(v))"),
 (H,"else if (g.keys != v->n) SetFocus(g.window);",""),
 (H,"else if (g.keys != v->n) SetFocus(g.window);","else SetFocus(g.window);"),
-(C,"v && g.keys == w && v->controller && !v->covered && !v->hidden","v && g.keys != w && v->controller"),
+(C,"v && g.keys == w && v->controller","v && g.keys != w && v->controller"),
+(C,"if (!v || v->covered || v->hidden) {","if (!v || v->hidden) {"),
+(C,"if (!v || v->covered || v->hidden) {","if (!v || v->covered) {"),
+(C,"    if (g.keys == v->n) PostMessageW(g.window, KEYS_TO_PAGE, v->n, 0);\n",""),
 (H,"    workspace_view_put(LEFT, me->view, why == COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS);","    workspace_view_put(LEFT, me->view, why != COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS);"),
 (H,"if (g.ours[ix] == held)","if (g.ours[ix] == held + 1)"),
 # failing

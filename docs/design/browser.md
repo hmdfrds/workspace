@@ -43,7 +43,7 @@ Each of these was wrong in the trial without it, but for the second row.
 | The page wants the keys by itself (`autofocus`, a timer) | It does not get them: who writes to Lead goes on writing to Lead. No page tried it with this browser (158), with or without the guard, so it has shown its use in our own test only |
 | Our own keys, such as Ctrl+Shift+F, while you are in the page | They come as `Pressed`, and the page does not see them. **Not in an open word of an input method**: there the browser says nothing, and our script in the page has to tell when the key is let go ([change 7](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window)) |
 | Something of ours covers a corner | The corner is cut out of the page (`cut`), so a press there reaches Blood |
-| Search or a question lies over all of it | The page is deaf (`cover`), and the keys go back before that. So they do when it is not seen |
+| Search or a question lies over all of it | The page is deaf (`cover`), and the keys go back before that. So they do when it is not seen. Whoever gives them to it then gives them to the window. Without that the browser, which hands the keys on to a window of its own a moment later, left them in the covered page in 3 of 4 runs of the test |
 | The edge of the window is pulled | The page goes along with each step. Windows holds our turns for that time |
 | Esc in an open Japanese word | The input method is closed and opened again (`end_word`), each step answered before the next. Else the word stays open ([WebView2Feedback 5878](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5878)) |
 

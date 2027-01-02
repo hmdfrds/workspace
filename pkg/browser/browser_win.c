@@ -93,6 +93,8 @@ static HRESULT STDMETHODCALLTYPE made(Ear *me, HRESULT how, ICoreWebView2Control
     UINT32 pid = 0;
     if (SUCCEEDED(how) && v->page) ICoreWebView2_get_BrowserProcessId(v->page, &pid);
     if (SUCCEEDED(how)) workspace_view_put(READY, v, pid); else workspace_view_fail(v, how);
+    // They were given to it while it opened, and there was nothing that could take them.
+    if (g.keys == v->n) PostMessageW(g.window, KEYS_TO_PAGE, v->n, 0);
     return S_OK;
 }
 TABLE(made, CreateCoreWebView2ControllerCompleted);
@@ -222,8 +224,10 @@ void workspace_view_cover(uint32_t n, uint32_t covered) {
 }
 
 // Posted for the page: inside of WM_SETFOCUS it broke input methods in 10 of 20 cases (MicrosoftEdge/WebView2Feedback 5799).
+// `g.keys` names only a page that one sees and that nothing covers: `place` and `cover` take it away. Else the browser, which gives the keys to its own windows a moment later, would leave them in a deaf page.
 void workspace_view_keys(uint32_t n) {
-    if (!n) { workspace_view_to_window(); return; }
+    View *v = view_of(n);
+    if (!v || v->covered || v->hidden) { workspace_view_to_window(); return; }
     g.keys = n;
     PostMessageW(g.window, KEYS_TO_PAGE, n, 0);
 }
@@ -295,7 +299,7 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: g.down = FALSE; break;
         case KEYS_TO_PAGE: {
             View *v = view_of((uint32_t)w);
-            if (v && g.keys == w && v->controller && !v->covered && !v->hidden) ICoreWebView2Controller_MoveFocus(v->controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            if (v && g.keys == w && v->controller) ICoreWebView2Controller_MoveFocus(v->controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
             return 0;
         }
         case FAILS: { View *v = view_of((uint32_t)w); if (v) end_page(v); return 0; }
