@@ -244,9 +244,10 @@ pub struct Keepers { wiki: wiki.Keeper = wiki.Keeper {}, days: today.Keeper = to
 /// False: it needs no keeper (`do_job`).
 fn Keepers.takes(j: Job) -> bool { j is .ReadFirst { .. } || j is .Wiki(_) || j is .Today(_) || j is .Tasks(_) || j is .Notes(_) || j is .Draft(_) || j is .Lines(_) }
 
+/// None: it began to read, and `step` goes on with it.
 fn Keepers.do_job(mut k: Keepers, move job: Job, now: i64) -> Option<Msg> needs { std.sys.Fs } {
     match move job {
-        .Wiki(j) => .Some(.Wiki(wiki.do_job(move j, mut k.wiki)))
+        .Wiki(j) => match k.wiki.take(move j) { .Some(m) => .Some(.Wiki(move m)), .None => .None }
         .ReadFirst { folder, day, owner } => {
             let start = k.days.first(folder, day, owner)
             if owner { vcs.forget_exact(folder) }
@@ -261,17 +262,39 @@ fn Keepers.do_job(mut k: Keepers, move job: Job, now: i64) -> Option<Msg> needs 
     }
 }
 
+/// Whether something is being read a file at a time (`files.Reading`).
+fn Keepers.reads(k: Keepers) -> bool { k.wiki.reads() }
+
+/// Reads one file of it. The answer comes with the last one.
+fn Keepers.step(mut k: Keepers, now: i64) -> Option<Msg> needs { std.sys.Fs } { match k.wiki.step(now) { .Some(m) => .Some(.Wiki(move m)), .None => .None } }
+
+/// Does one job of its line.
+priv fn Keepers.work(mut k: Keepers, move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, wsl.Programs, std.tasks.Tasks, desktop.Shell, vault.Vault } {
+    if !Keepers.takes(job) { around.takes(move job, tell); return }
+    let (held, owed) = (job.holds(), job.is_owed())
+    if owed || !std.tasks.scope_cancelled() { if k.do_job(move job, std.sys.Clock.wall().ns / 1_000_000) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() } }
+    if held { around.free() }
+}
+
 /// One worker: takes work until the window closes. What was given away before that and not begun is left out, except what
 /// writes or sends something. It writes the pages of the wiki, the days, the tasks, the notes of the map, the unsent words of each conversation and the lines of the AI too (`Keepers`). Only one worker ever gets such a job,
 /// the one with the line of the files, so nobody else writes what it writes.
+///
+/// To read a whole folder is no job, for a save would wait behind it, 33 s at the first start with 5,000 pages on one core (#1158, docs/design/saving.md):
+///
+///     nothing is read ──a job, or wait for one──▶ done ──it began to read──▶ reading
+///     reading ──a job, if one waits, and then one file──▶ reading ──the last file──▶ nothing is read
+///
+/// So a save waits for one file, and a line that is never empty cannot keep the reading from its end. When the window is gone nobody needs the answer, and it is left where it is.
 pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, wsl.Programs, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     let keepers = Keepers {}
     loop {
-        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-        if !Keepers.takes(job) { around.takes(move job, tell); continue }
-        let (held, owed) = (job.holds(), job.is_owed())
-        if owed || !std.tasks.scope_cancelled() { if keepers.do_job(move job, std.sys.Clock.wall().ns / 1_000_000) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() } }
-        if held { around.free() }
+        let reads = keepers.reads() && !std.tasks.scope_cancelled()
+        let next: Option<Job> = .None
+        if reads { next = match jobs.try_recv() { .Ok(job) => .Some(move job), .Err(_) => .None } }
+        else { next = try { .Some(jobs.recv()?) } catch { std.sync.ChannelClosed { .. } => break } }
+        if move next is .Some(job) { keepers.work(move job, around, tell) }
+        if reads && keepers.step(std.sys.Clock.wall().ns / 1_000_000) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() }
     }
 }
 
