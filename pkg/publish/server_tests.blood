@@ -14,7 +14,7 @@ priv fn has(t: trial.Trial) -> str needs { std.sys.Process } { t.run("server", [
 
 priv fn prepare(t: trial.Trial) -> repo.Finished needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let _ = t.run("shop", ["switch", "-qc", "23-weight"])
-    made_here(t, "shop", t.commit("shop", "Weight")?)
+    made_here(t, t.commit("shop", "Weight")?)
 }
 
 test "a server refuses the push, then gets the exact new branch once and no tag (#134)" {
@@ -36,7 +36,7 @@ test "a server refuses the push, then gets the exact new branch once and no tag 
         assert turn == 2 && stopped.outcome == repo.OnServer.Refused && has(t) == "refs/heads/main"
         assert deliver(t.env.all, t.folder, s, done, server, || true).outcome == repo.OnServer.Pushed
         assert has(t) == "refs/heads/23-weight\nrefs/heads/main"
-        assert t.run("server", ["rev-parse", "main"]) == s.base && t.run("server", ["rev-parse", "23-weight"]) == done.tip.sha
+        assert t.run("server", ["rev-parse", "main"]) == s.base && t.run("server", ["rev-parse", "23-weight"]) == done.commits[0]
         // A reply was lost. Even a server which refuses every new update can confirm the first one.
         let _ = t.run("server", ["config", "receive.hideRefs", "refs/heads/"])
         assert deliver(t.env.all, t.folder, s, done, server, || true).outcome == repo.OnServer.Pushed
@@ -72,7 +72,6 @@ test "an earlier commit on a second branch is also a warning (#134)" {
         let done = prepare(t)?
         let _ = t.run("shop", ["push", server.clone(), "HEAD:refs/heads/other"])
         let next = t.commit("shop", "Price")?
-        done.tip.sha = next.clone()
         done.commits.push(next)
         let reply = deliver(t.env.all, t.folder, s, done, server, || true)
         assert reply.outcome == repo.OnServer.Wrong && reply.why == "other"
@@ -111,5 +110,73 @@ test "a branch somebody else owns is never updated, even by fast-forward (#134)"
         let _ = t.run("shop", ["push", server.clone(), "main:refs/heads/23-weight"])
         assert deliver(t.env.all, t.folder, s, done, server, || true).outcome == repo.OnServer.Refused
         assert t.run("server", ["rev-parse", "23-weight"]) == s.base
+    }
+}
+
+test "work that is not all committed stays here and says so, and goes once it is (#1067)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let _ = t.run("shop", ["switch", "-qc", "23-weight"])
+        t.write("shop/count.py", "one\n")?
+        let _ = t.run("shop", ["add", "count.py"])
+        let done = made_here(t, t.commit("shop", "Count")?)
+        t.write("shop/count.py", "two\n")?
+        let left = deliver(t.env.all, t.folder, s, done, server, || true)
+        std.test.assert_eq_str("left", left.say(), "not pushed · not all of it is committed")
+        assert has(t) == "refs/heads/main"
+        t.write("shop/count.py", "one\n")?
+        std.sys.Fs.make_dir_all("${t.folder}/shop/__pycache__")?
+        t.write("shop/__pycache__/count.pyc", "-")?
+        assert deliver(t.env.all, t.folder, s, done, server, || true).outcome == repo.OnServer.Pushed
+        assert has(t) == "refs/heads/23-weight\nrefs/heads/main"
+    }
+}
+
+test "a branch that is checked out nowhere is pushed, and not while the project has a change (#1067)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        // The checkout of the helper is gone, and its branch is there.
+        let _ = t.run("shop", ["worktree", "add", "-q", "-b", "23-weight", "${t.folder}/task"])
+        t.write("task/count.py", "one\n")?
+        let _ = t.run("task", ["add", "count.py"])
+        let done = made_here(t, t.commit("task", "Count")?)
+        let _ = t.run("shop", ["worktree", "remove", "${t.folder}/task"])
+        t.write("shop/price.py", "one\n")?
+        let _ = t.run("shop", ["add", "price.py"])
+        let left = deliver(t.env.all, t.folder, s, done, server, || true)
+        std.test.assert_eq_str("left", left.say(), "not pushed · not all of it is committed")
+        assert has(t) == "refs/heads/main"
+        let _ = t.run("shop", ["reset", "-q", "--hard"])
+        assert deliver(t.env.all, t.folder, s, done, server, || true).outcome == repo.OnServer.Pushed
+        assert has(t) == "refs/heads/23-weight\nrefs/heads/main" && t.run("server", ["rev-parse", "23-weight"]) == done.commits[0]
+    }
+}
+
+test "a helper that amended, or pushed by itself, makes Workspace push nothing (#1067)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let server = make_bare(t)?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let done = prepare(t)?
+        let first = done.commits[0].clone()
+        let _ = t.run("shop", ["commit", "-q", "--amend", "--allow-empty", "-m", "Weight of a parcel"])
+        assert deliver(t.env.all, t.folder, s, done, server, || true).outcome == repo.OnServer.Refused && has(t) == "refs/heads/main"
+        // Its own push to the same name is seen, and to another one it is a warning. Right before a push of its own Workspace asks a second time whether it still may.
+        let _ = t.run("shop", ["reset", "-q", "--hard", first])
+        let _ = t.run("shop", ["push", server.clone(), "23-weight:refs/heads/23-weight"])
+        let turn = 0u64
+        let seen = deliver(t.env.all, t.folder, s, done, server, || { turn += 1; true })
+        assert turn == 1 && seen.outcome == repo.OnServer.Pushed
+        assert has(t) == "refs/heads/23-weight\nrefs/heads/main"
     }
 }
