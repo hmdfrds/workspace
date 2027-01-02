@@ -24,7 +24,7 @@ flowchart LR
 | something **failed** | Not read: shop (git gave no answer). In the rest: Nothing changed since Fri | At least 12 files changed since Fri. Not read: shop (git gave no answer) |
 | a **rule** of ours left something out | Not read: the oldest changes of shop (only the newest are counted). In the rest: Nothing changed since Fri | At least 12 files changed since Fri |
 
-- It stays one sentence, in the place of the ordinary one. On an ordinary morning nothing is different. Search gives it as many rows as it needs (#1129), elsewhere it is one line.
+- It stays one sentence, in the place of the ordinary one. On an ordinary morning nothing is different. Search gives it as many rows as it needs, up to four (#1129), elsewhere it is one line.
 - Below the map the last answer stays for the first second of a look that the clock begins (rule 14 of the Map).
 - What failed is always named. What a rule leaves out is named only beside "nothing", where it could make the sentence false.
 - The gap comes first, for a narrow window cuts the end.
