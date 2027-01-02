@@ -99,16 +99,19 @@ Refused: *searching the text of the file.* It finds the page for every name of a
 
 ## Empty, reading, and what could not be read
 
-One line below the field says how it stands (`above` in `pkg/search/results.blood`). It never claims more than was read.
+One sentence below the field says how it stands (`State.told` in `pkg/search/results.blood`). It never claims more than was read, by the rule of [nothing.md](nothing.md).
 
 | When | It says |
 |---|---|
 | nothing is typed | "Type to find daily pages, tasks, wiki pages, and notes on the map. # lists all tags." |
 | the disk is still being read | what is in memory is found at once, with "3 found. Still reading your pages." What arrives later does not take the chosen row away |
-| nothing was found | "Nothing found." With projects, the last row looks for the words in Changes |
-| one of several words is nowhere | `"timeuot" is in no page, task or note.` When a file was left out, "that could be read" stands behind it: the word may be in there (#95) |
-| a file is not plain text, or could not be read | a yellow line with its name, "Could not be read: Wiki/pay.board and 2 more". The same for a diagram. All others are found, and the next opening tries again |
+| nothing was found | "Nothing found". With projects, the last row looks for the words in Changes |
+| one of several words is nowhere | `"timeuot" is in no page, task or note` |
+| a file is not plain text, or could not be read | in yellow "At least 3 found. Not read: Wiki/pay.board (not plain text) and 2 more", and beside nothing "Not read: Wiki/pay.board (not plain text). In the rest: Nothing found", for the word may be in there (#95, #1129). The same for a diagram. All others are found, and the next opening tries again |
+| another program left a second version of a day, `2026-12-31 (2).md` | no page can open it, so it is not searched. Beside nothing it is named: "Not read: Today/2026-12-31 (2).md (another version of that day). In the rest: Nothing found". Beside results the number says "At least 3 found" and no more, for such a file can lie there for weeks |
 | the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
+
+The sentence takes as many rows as it needs, and the results get the room that is left. Until #1129 there were up to three lines, each cut at the edge of the window: the count, what was no plain text, what could not be read.
 
 **There is no index.** Everything is read when Search opens, behind the window: 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
 29 December 2026), 1.2 seconds the first time after the files were written. An index is a second truth that can be out of date. It is looked at again when
