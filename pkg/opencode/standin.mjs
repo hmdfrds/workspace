@@ -9,7 +9,7 @@
 //   lead, "<what> in <folder>" (…)    -> an order "47: <what>" to a helper, then, when that is done, "47: Done."
 //   helper, "WORK 47 <what> in <folder>" -> one commit in that folder
 //   "WATCH <chat id>" in an order   -> GET /requests/<chat id> counts its requests and open slow replies
-//   "LIMIT <message id>"             -> a four-second usage limit, then the number of the request
+//   "LIMIT <message id>"             -> a usage limit of 20 seconds, then the number of the request
 //   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
 //   "NOTES"                          -> how many notes of the program this request had: in the words of a message, and as a message of their own (app/lead_tool.blood). Those in the
 //                                       report of a helper are counted apart, with the page that they name
@@ -97,18 +97,20 @@ function watch(messages, reply) {
 }
 
 // A distinct order per run. Count the provider requests even when a second message wakes the chat.
+// Long enough for the steps of the live test. Four seconds were not, in 6 of 56 runs on GitHub (#1307).
+const LIMIT = 20
 const limits = new Map()
 function limited(messages, reply) {
   const order = messages.filter(m => m.role === 'user').map(words).findLast(t => /^LIMIT msg_\w+$/.test(t))
   if (!order) return
   if (!limits.has(order)) {
     limits.set(order, { at: performance.now(), count: 1 })
-    reply.writeHead(429, { 'content-type': 'application/json', 'retry-after': '4' })
+    reply.writeHead(429, { 'content-type': 'application/json', 'retry-after': String(LIMIT) })
     reply.end(JSON.stringify({ error: { code: 'GoUsageLimitError', type: 'GoUsageLimitError', message: 'Weekly usage limit reached.' } }))
     return
   }
   const test = limits.get(order)
-  return `Request ${++test.count} ${performance.now() - test.at >= 4000 ? 'on time' : 'too early'}`
+  return `Request ${++test.count} ${performance.now() - test.at >= LIMIT * 1000 ? 'on time' : 'too early'}`
 }
 
 http.createServer((asked, reply) => {
