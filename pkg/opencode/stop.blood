@@ -1,52 +1,62 @@
-/// The chat and its descendants belong together. Neither an empty job list nor a quiet
-/// parent proves that all the children are idle. Tests in control_tests.blood.
+/// What was pressed goes to the guard, and work from before the last Stop is ended (docs/design/conversation.md, "Stop and Pause"). The guard ends nobody whose work is newer than that Stop, so this
+/// can run as often as the window likes, and never too late. The conversation and its helpers belong together: neither an empty list of jobs nor a quiet parent proves that all of them are idle.
+/// Tests in control_tests.blood.
 namespace opencode
 
-/// `family`: whose child a helper is, asked once in a Stop.
-priv struct Stopping { chat: str, ticket: str, interrupted: Vec<str> = [], family: Family = Family {} }
+fn press(door: talk.Door, place: talk.Place, click: Option<talk.Action>, tell: |move talk.Told| -> ()) needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+    let chat = place.chat.clone()
+    try {
+        let _ = call(door, "want", "{\"chat\":${std.json.encode(chat)},\"stop\":${place.stop},\"pause\":${place.pause},\"go\":${place.go}}")?
+        let now = guard_of(door, chat)?
+        tell(of(door, chat, .Observed(now.clone())))
+        if now.pressed.stop > now.works && now.file == talk.File.Read {
+            end_old(door, chat, now.pressed.stop)?
+            tell(of(door, chat, .Observed(guard_of(door, chat)?)))
+        }
+    } catch { NoAnswer { .. } => {
+        tell(of(door, chat, .Observed(first_guard(door, chat))))
+        // Nobody can hold the work now, but what runs can be ended. Only for a click: later it would end what is newer.
+        if click == .Some(talk.Action.Stop) { end_all(door, chat) }
+    } }
+}
 
-/// The same two observations as idle_below, with only the helpers in scope.
-/// Read before interrupting anyone. One invalid path through the family leaves Stop unconfirmed.
-priv fn stop_round(door: talk.Door, mut turn: Stopping) -> bool needs { http.Client } fails { NoAnswer } {
-    let chat = turn.chat.clone()
+/// Everybody of this family at work, the helpers first.
+priv fn family_at_work(door: talk.Door, chat: str, mut family: Family) -> Vec<str> needs { http.Client } fails { NoAnswer } {
     let unknown = NoAnswer { why: "Could not check the helpers." }
     let .Some(active) = active_ids(ask(door, .Get, "/api/session/active", "")?) else { fail unknown }
-    let children: Vec<str> = []
+    let all: Vec<str> = []
     for id in active {
         if id == chat { continue }
-        let .In(w) = turn.family.climb(door, chat, id)? else { fail unknown }
-        if w.top == chat { children.push(id.clone()) }
+        let .In(w) = family.climb(door, chat, id)? else { fail unknown }
+        if w.top == chat { all.push(id.clone()) }
     }
-    for id in children { interrupt_once(door, id, mut turn)? }
-    if children.len() > 0 || running_below(door, chat, true)? { return false }
-    // Even an idle parent can have pending wakes. Observe again after the interrupt.
-    if !turn.interrupted.contains(chat) { interrupt_once(door, chat, mut turn)?; return false }
-    !active.contains(chat)
+    if active.contains(chat) { all.push(chat.clone()) }
+    all
 }
 
-priv fn interrupt_once(door: talk.Door, id: str, mut turn: Stopping) needs { http.Client } fails { NoAnswer } {
-    if turn.interrupted.contains(id) { return }
-    // A check in a new connection may have taken over. Let the server recheck the family and the ticket.
-    let reply = control(door, turn.chat, "cut", turn.ticket, id)?
-    turn.ticket = reply.ticket
-    turn.interrupted.push(id.clone())
-}
-
-/// The server holds back new work throughout. Only an unpaused Stop with the person's
-/// steering message still waiting after the last interrupt can wake the chat (#423).
-priv fn finish_stop(door: talk.Door, chat: str, ticket: str, listen: bool) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { NoAnswer } {
-    let turn = Stopping { chat: chat.clone(), ticket: ticket.clone() }
+/// Until nobody works any more who has no newer order. Six seconds, and then the window asks for it again.
+priv fn end_old(door: talk.Door, chat: str, nr: i64) needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { NoAnswer } {
+    let family = Family {}
     let until = std.sys.Clock.now() + 6_000_000_000
     let delay = 50u64
-    while !stop_round(door, mut turn)? {
-        if std.sys.Clock.now() >= until { fail NoAnswer { why: "Stop is not confirmed." } }
+    loop {
+        let (old, newer) = (false, false)
+        for id in family_at_work(door, chat, mut family)? {
+            let reply = call(door, "cut", "{\"chat\":${std.json.encode(id)},\"nr\":${nr}}")?
+            if reply.root().get("output") is .Some(said) && yes(said, "spared") { newer = true } else { old = true }
+        }
+        // A helper that is about to begin stands only among the jobs.
+        if !old && (newer || !running_below(door, chat, true)?) || std.sys.Clock.now() >= until { return }
         wait_a_bit(delay)?
         delay = std.num.min(500, delay * 2)
     }
-    let stopped = control(door, chat, "end", turn.ticket)?
-    let next = controls_for(door, chat, stopped)?
-    if listen && next.state == talk.Run.Waiting {
-        return controls_for(door, chat, control(door, chat, "listen", stopped.ticket)?)?
+}
+
+/// opencode's own interrupt, which a report or a restart outlives. The chat says that the guard is away.
+priv fn end_all(door: talk.Door, chat: str) needs { http.Client } {
+    let family = Family {}
+    for id in family_at_work(door, chat, mut family) ?? [chat.clone()] {
+        // One that came to its end by itself is as good.
+        try { let _ = ask(door, .Post, "/api/session/${id}/interrupt", "")? } catch { NoAnswer { .. } => {} }
     }
-    next
 }

@@ -1,7 +1,7 @@
-/// The policy runs where a report can wake the Lead, even if the window is closed.
-/// OpenCode 2.6.4 and 2.7.0 load this server plugin with the workspace. Only this chat is its owner.
-/// The window reads a fresh ticket at every connection. The ticket prevents replay. It is not a credential.
-/// Tests: policy_tests.blood for the age of work, and with a real opencode live_tests.blood and app/orders_live_tests.blood.
+/// Our guard in opencode. It decides whether work goes on, also when no window is open: a report of a helper wakes its conversation, and opencode takes up by itself what was cut.
+/// OpenCode 2.6.4 and 2.7.0 load this server plugin with the folder of the workspace. It is the same file for all conversations of ours, and finds out by itself whose a session is
+/// (docs/design/conversation.md, "Stop and Pause"). The window speaks to it in control.blood and stop.blood.
+/// Tests: policy_tests.blood, which plays opencode, and with a real one live_tests.blood and app/orders_live_tests.blood.
 namespace opencode
 
 pub const CONTROL_FILE: str = ".opencode/plugins/workspace-chat.js"
@@ -9,373 +9,344 @@ pub const CONTROL_FILE: str = ".opencode/plugins/workspace-chat.js"
 /// Our part says with this that opencode has set it up, and which one it is (`greets_again` in control.blood, #1255).
 priv const LOADED: str = "rpc.workspaceChat.loaded"
 
-fn for_chat(chat: str) -> Paper { Paper { path: CONTROL_FILE, text: POLICY.replace("__CHAT__", std.json.encode(chat)), code: true } }
+/// For the texts of a workspace that has a chat (app/assistant.blood).
+pub fn guard() -> Paper { Paper { path: CONTROL_FILE, text: GUARD.clone(), code: true } }
 
-priv const POLICY: str = r#"// Workspace writes this file. The server owns the pause even when the window is closed.
+priv const GUARD: str = r#"// Workspace writes this file. It decides whether work goes on, also when no window is open (docs/design/conversation.md, "Stop and Pause").
+// Work goes on only when an order with the number of the last Stop stands in its conversation. A number is the time of a click, and each only goes up.
 import { randomUUID } from 'node:crypto'
-const chat = __CHAT__
-const object = {type:'object', additionalProperties:true}
+import fs from 'node:fs/promises'
+const VERSION = 5, DAYS = 72 * 3600000
+const object = {type:'object', additionalProperties:true}, both = {input:object, output:object}
+const data = r => r?.data ?? r, nap = ms => new Promise(done => setTimeout(done, ms)), count = n => Number.isSafeInteger(n) && n > 0 ? n : 0
+const PRESSED = ['stop','pause','go'], later = (a, b) => Object.fromEntries(PRESSED.map(k => [k, Math.max(count(a?.[k]), count(b?.[k]))]))
+const ids = list => Array.isArray(list) && list.every(id => typeof id === 'string' && id)
+const lines = item => ids(item?.messages) && ids(item?.helpers)
 
 export default {
   id: 'workspace-chat',
   async setup(ctx) {
-    const key = 'hold/' + chat
-    // Keep the hooks installed if storage is unavailable. OpenCode can run
-    // without a plugin whose setup threw. Only a good read can reopen the chat.
-    let cuts = {past:[], turn:[]}
-    let state = 'unknown', limit = null, away = null, restored = false
-    const ids = list => Array.isArray(list) && list.every(id => typeof id === 'string' && id)
-    const lines = item => ids(item?.messages) && ids(item?.helpers)
-    const load = async () => {
-      let saved
-      try { saved = await ctx.storage.get(key) } catch { return }
-      if (saved === undefined) { state = 'open'; return }
-      if (!['open','paused','stopping','stopped'].includes(saved?.state)) return
-      const wait = saved.limit, held = saved.away
-      if (wait != null && (!lines(wait) || !wait.id || !Number.isSafeInteger(wait.at) ||
-          typeof wait.spent !== 'boolean' || !wait.model || !wait.provider || !wait.agent)) return
-      if (held != null && (!lines(held) || !ids(held.ids) || !held.ids.length)) return
-      if (saved.cuts != null) {
-        if (!ids(saved.cuts.past) || !ids(saved.cuts.turn)) return
-        cuts = saved.cuts
-      }
-      state = saved.state
-      away = held ?? null
-      limit = wait ?? null
-      restored = !!limit
-    }
-    await load()
-    // When each conversation here was last given something. After a restart that can still lie in the inbox, which a plugin cannot read, and no message says yet how new it is (#1301).
-    const DAYS = 72 * 3600000
-    let asked = {}, noted = Promise.resolve()
-    try { asked = {...await ctx.storage.get('asked/' + chat)} } catch {}
-    const note = id => {
-      asked = Object.fromEntries(Object.entries({...asked, [id]:Date.now()}).filter(([,t]) => Date.now() - t <= DAYS))
-      // One after the other, each with all that is known by then. Without it only the messages say how old the work is, and that is no reason to refuse an order.
-      noted = noted.then(() => ctx.storage.set('asked/' + chat, asked)).catch(() => {})
-      return noted
-    }
-    const sleeping = () => limit && !limit.spent
-    let release
-    // Every reply goes through ordered(). A Stop can turn the ticket
-    // several times between a click and the final acknowledgement.
     const instance = randomUUID()
-    let serial = 0
-    let ticket = randomUUID()
+    // Says that there is something new to read about this conversation, once the window can hear it.
+    let tell = async () => {}
 
-    // Two callers can present the same ticket while the first save is still in flight.
-    let last = Promise.resolve()
-    const ordered = f => {
-      const job = last.then(f)
-      last = job.catch(() => {})
-      return job
-    }
-    const put = async (next, rotate = true, usage = limit, nextAway = away, nextCuts = cuts) => {
-      const changed = away !== nextAway || !!sleeping() !== !!(usage && !usage.spent)
-      await ctx.storage.set(key, {state:next, limit:usage, away:nextAway, cuts:nextCuts})
-      cuts = nextCuts
-      away = nextAway
-      state = next
-      limit = usage
-      if (!usage) { restored = false; release?.() }
-      if (rotate) ticket = randomUUID()
-      if (changed) await notify()
-    }
-
-    const parent = new Map()
-    // An interrupt can wake an idle parent before its inbox is delivered.
-    // A real completion from a younger sibling can still wake that parent.
-    const wake = new Map()
-    const lineage = async id => {
-      const seen = new Set()
-      let via
-      while (id) {
-        if (id === chat) return via ?? chat
+    // ---- Whose a session is. Ours carries the name of our file, and so does a copy of it: only the id in that file proves anything.
+    const places = new Map()
+    const whose = async id => {
+      if (places.has(id)) return places.get(id)
+      const seen = new Set(), up = async id => {
         if (seen.has(id)) throw Error('Bad parent')
         seen.add(id)
-        const reply = await ctx.session.get({sessionID:id})
-        const info = reply.data ?? reply
-        if (info.id !== id) throw Error('Missing parent')
-        if (!via && info.parentID) parent.set(id, info.parentID)
-        via = id
-        id = info.parentID
+        const info = data(await ctx.session.get({sessionID:id}))
+        if (info?.id !== id) throw Error('Missing parent')
+        return info
       }
+      const me = await up(id)
+      let top = me, via = id
+      while (top.parentID) { via = top.id; top = await up(top.parentID) }
+      const file = top.metadata?.workspace?.file
+      // `via`: the helper below the top that it works for.
+      if (typeof file !== 'string' || !/^[\w-]+$/.test(file)) return   // not kept: the word can come later
+      const place = {id, top:top.id, file, parent:me.parentID, via}
+      places.set(id, place)
+      return place
     }
-    const own = async id => !!(await lineage(id))
-    await ctx.permission.hook('evaluate', async e => {
-      if (state === 'open' || e.action !== 'subagent') return
-      if (await own(e.sessionID).catch(() => true)) {
-        e.effect = 'deny'
-        e.message = 'The person stopped new helpers.'
+    // What our file says. One that is gone, or cannot be read at a second try, counts as a Stop.
+    const written = async p => {
+      let why
+      for (let n = 0; n < 2; n++) {
+        try {
+          const at = JSON.parse(await fs.readFile(`${ctx.location.directory}/Chats/${p.file}.json`, 'utf8')).at
+          return {ours:at.some(x => x.chat === p.top), ...later(at.find(x => x.chat === p.top))}
+        } catch (e) { why = e?.code === 'ENOENT' ? 'gone' : 'unreadable'; await nap(20) }
       }
+      return {ours:true, why, ...later()}
+    }
+
+    // ---- What is kept here. Of a conversation: what was pressed, a usage limit, and what was too old to go on. Of each session: `due`, the highest number that arrived, `works`, the highest that stands,
+    // and `asked`, when it was last given something. `flies` (a request was let go, or its tools can still be at work), `ending` (our interrupt, until opencode took it) and `checked` live only in memory.
+    const kept = new Map(), once = (key, make) => kept.get(key) ?? kept.set(key, make()).get(key)
+    const read = key => ctx.storage.get(key).catch(() => undefined)
+    const hold = top => once('hold/' + top, async () => {
+      const was = await read('hold/' + top), limit = was?.limit, away = was?.away
+      const h = {top, ...later(was), limit:null, away:null, restored:false, last:Promise.resolve()}
+      if (lines(limit) && limit.id && count(limit.at) && typeof limit.spent === 'boolean' && limit.model && limit.provider && limit.agent) { h.limit = limit; h.restored = true }
+      if (lines(away) && ids(away.ids) && away.ids.length) h.away = away
+      return h
     })
-    // A retry belongs to one step. A helper reports to the Lead and never starts its own timer.
-    const history = async sessionID => {
-      const reply = await ctx.session.context({sessionID})
-      return reply.data ?? reply
+    const note = id => once('work/' + id, async () => {
+      const was = await read('work/' + id)
+      return {id, due:count(was?.due), works:count(was?.works), asked:count(was?.asked), flies:false, ending:undefined, checked:false}
+    })
+    const keep = n => ctx.storage.set('work/' + n.id, {due:n.due, works:n.works, asked:n.asked})
+    const save = h => ctx.storage.set('hold/' + h.top, {stop:h.stop, pause:h.pause, go:h.go, limit:h.limit, away:h.away})
+    // One after the other for each conversation: two of them may wait for the same save.
+    const ordered = (h, f) => { const job = h.last.then(f); h.last = job.catch(() => {}); return job }
+    const change = async (h, next) => {
+      Object.assign(h, next)
+      if (!h.limit) { h.restored = false; h.release?.() }
+      try { await save(h) } finally { await tell(h.top) }
     }
-    const work = async (sessionID = chat) => turnOf(await history(sessionID))
+
+    // ---- What counts now. Of what was told here and what the file says the later one: either can be out of reach.
+    const wants = async p => {
+      const h = await hold(p.top), f = await written(p), now = later(h, f)
+      return {...now, ours:f.ours, known:now.stop, stop:f.why ? Infinity : now.stop, paused:now.pause > Math.max(now.stop, now.go)}
+    }
+    // Nothing moves in a session while our interrupt is on its way: an order that is let in now would lose its bell to it.
+    const still = async n => { while (n.ending) await n.ending.catch(() => {}) }
+    // Decided and begun in one tick, so an order either raised `due` before it or waits for it.
+    const quit = async (n, resume = false) => {
+      const job = ctx.session.interrupt({sessionID:n.id, resume})
+      n.ending = job
+      try { return data(await job) } finally { if (n.ending === job) n.ending = undefined }
+    }
+    const history = async sessionID => data(await ctx.session.context({sessionID}))
     const turnOf = rows => {
-      const turn = rows.slice(rows.findLastIndex(m => m.type === 'idle') + 1)
-      const report = m => m.type === 'synthetic' && m.metadata?.source === 'subagent'
+      const turn = rows.slice(rows.findLastIndex(m => m.type === 'idle') + 1), report = m => m.type === 'synthetic' && m.metadata?.source === 'subagent'
       return {
         id:turn.findLast(m => m.type === 'user' || report(m))?.id,
         messages:turn.filter(m => m.type === 'user').map(m => m.id),
         helpers:turn.filter(report).map(m => m.metadata.childID).filter(Boolean)
       }
     }
-    // A Stop starts while the Lead can still finish. Keep only IDs that
-    // belong to this chat's current context and verify the outcome after cut.
-    const closed = () => state === 'stopping' ? cuts.past : cuts.past.concat(cuts.turn)
-    const mark = async () => {
-      const rows = await history(chat)
-      const here = new Set(rows.map(m => m.id))
-      return {past:closed().filter(id => here.has(id)), turn:turnOf(rows).messages}
-    }
-    const ended = async () => {
-      if (!cuts.turn.length) return cuts
-      const rows = await history(chat)
-      const at = rows.findIndex(m => m.id === cuts.turn[0])
-      const idle = at < 0 ? null : rows.slice(at + 1).find(m => m.type === 'idle')
-      if (!idle) throw Error('Check the end of the stopped order.')
-      return idle.outcome === 'interrupted' ? cuts : {past:cuts.past, turn:[]}
+    const work = async id => turnOf(await history(id))
+    // The orders that a Stop ended: their turn was interrupted, and a higher number came after it, that of the next order or of the last Stop. One that corrects goes on with them.
+    const number = m => count(m.metadata?.workspaceStop)
+    const ended = (rows, stop) => {
+      const all = new Set()
+      let turn = []
+      for (const [ix, m] of rows.entries()) {
+        if (m.type === 'user') turn.push(m)
+        if (m.type !== 'idle') continue
+        const next = rows.slice(ix).find(x => x.type === 'user')
+        if (m.outcome === 'interrupted' && !next?.metadata?.workspaceCorrects) for (const x of turn) if (number(x) < (next ? number(next) : stop)) all.add(x.id)
+        turn = []
+      }
+      return all
     }
 
-    // An idle event stays in the transcript but never reaches the model.
-    // Keep a stopped order only when the person replied to that exact line.
-    // Tool results have no message ID. They travel with the step that asked.
-    const context = e => {
-      if (e.sessionID !== chat || (!cuts.past.length && !cuts.turn.length)) return
-      const skip = new Set(closed()), replies = new Set()
-      for (let i = e.messages.length - 1; i >= 0; i--) {
-        const m = e.messages[i]
-        if (m.role !== 'user') continue
-        const original = m.metadata?.workspaceReply
-        if (skip.has(m.id)) {
-          if (replies.has(original ?? m.id)) skip.delete(m.id)
-        } else if (original) replies.add(original)
-      }
-      let omit = false
-      e.messages = e.messages.filter(m => {
-        if (m.role === 'user') omit = skip.has(m.id)
-        return !omit
+    // ---- An order arrives.
+    const sleeping = h => h.limit && !h.limit.spent
+    // Somebody can have ended that turn in opencode's own screen.
+    const reconcile = async h => { if (sleeping(h) && h.limit.id !== (await work(h.top)).id) await change(h, {limit:null}) }
+    await ctx.session.hook('prompt', async e => {
+      const p = await whose(e.sessionID)
+      if (!p) return
+      const w = await wants(p)
+      if (!w.ours) return
+      const h = await hold(p.top), n = await note(p.id), own = e.metadata?.workspaceStop
+      // Ours has its number. One that was typed in opencode was typed just now, and one for a helper goes on with the work of its parent.
+      const nr = Number.isSafeInteger(own) && own >= 0 ? own : p.parent ? (await note(p.parent)).works : w.known
+      if (!p.parent) await ordered(h, async () => {
+        await reconcile(h)
+        if (sleeping(h)) throw Error('Usage limit. Keep the message and send it later.')
+        if (nr >= w.known && (h.away || h.limit)) await change(h, {limit:null, away:null})
+      })
+      // At a stopped one there is nothing to queue behind.
+      if (nr && n.works < nr) e.delivery = 'steer'
+      e.metadata = {...e.metadata, workspaceStop:nr}
+      if (nr >= w.known) n.checked = true
+      const first = nr > n.due
+      n.due = Math.max(n.due, nr)
+      n.asked = Date.now()
+      // Without this note the messages still say how old the work is, and that is no reason to refuse an order.
+      await keep(n).catch(() => {})
+      if (first && !p.parent) await tell(p.top)
+      await still(n)
+    })
+
+    // ---- Work that is taken up after a start. What nobody gave anything for 72 hours waits for the person. Each session is looked at once.
+    // A cancelled helper reports to its parent, and that alone is no reason to work. An order of its own is, and so is the real end of a younger helper.
+    const wake = new Map()
+    const recent = (rows, n) => {
+      const action = rows.findLast(m => m.type === 'user' || m.type === 'assistant')
+      return [Number(action?.time?.created), n.asked].some(at => Date.now() - at >= 0 && Date.now() - at <= DAYS)
+    }
+    const tooOld = async (p, h, n, first = false) => {
+      if (n.checked || !p.parent && sleeping(h)) return false
+      if (h.away?.ids.includes(p.id)) { await quit(n); return true }
+      const rows = await history(p.id).catch(() => [])
+      if (first && wake.get(p.id) === 'cancelled' && !turnOf(rows).messages.length) { await quit(n); return true }
+      if (recent(rows, n)) { n.checked = true; return false }
+      return ordered(h, async () => {
+        if (n.checked) return false
+        const {messages, helpers} = p.parent ? {messages:[], helpers:[p.via]} : turnOf(rows), add = (k, xs) => [...new Set([...(h.away?.[k] ?? []), ...xs])]
+        if (p.parent && !wake.has(p.parent)) wake.set(p.parent, 'cancelled')
+        await quit(n)
+        await change(h, {away:{ids:add('ids', [p.id]), messages:add('messages', messages), helpers:add('helpers', helpers)}})
+        return true
       })
     }
-    await ctx.session.hook('context', context)
-    await ctx.session.hook('compaction', context)
-    const sameModel = e => e.model.id === limit.model && e.model.providerID === limit.provider && e.agent === limit.agent
-    const clear = () => put(state, false, null)
-    const stop = sessionID => ctx.session.interrupt({sessionID,resume:false})
+
+    // Before a step. Nothing with the last number has arrived: the turn ends before anything is taken out of the inbox, so a correction that waits there can be given again.
+    await ctx.session.hook('experimental.step', async e => {
+      const p = await whose(e.sessionID)
+      if (!p) return
+      const w = await wants(p)
+      if (!w.ours) return
+      const h = await hold(p.top), n = await note(p.id)
+      await still(n)
+      // In a pause the helpers finish.
+      if (n.due < w.stop || w.paused && !p.parent) { await quit(n); return }
+      n.flies = false
+      if (await tooOld(p, h, n, e.first) || p.parent || !h.limit) return
+      // opencode waits on the running server. Only one that started again has lost that timer.
+      if (!h.restored) { if (h.limit.spent) await ordered(h, () => change(h, {limit:null})); return }
+      const held = h.limit
+      if (held.spent || held.id !== (await work(p.id)).id) { await quit(n); return }
+      const left = held.at - Date.now()
+      if (held !== h.limit || left <= 0) return
+      await new Promise(done => {
+        const timer = setTimeout(done, Math.min(left, 2147483647))
+        h.release = () => { clearTimeout(timer); done() }
+      })
+      h.release = undefined
+    })
+
+    // What stands is learned from the messages that are shown before a request, and kept, for a shortening hides them. Orders that a Stop ended are not read again, but for one that the person replied to.
+    const shown = async e => {
+      const p = await whose(e.sessionID)
+      if (!p || !(await wants(p)).ours) return
+      const n = await note(p.id), users = e.messages.filter(m => m.role === 'user'), stands = Math.max(0, ...users.map(number))
+      if (stands > n.works) {
+        n.works = stands
+        n.due = Math.max(n.due, stands)
+        await keep(n).catch(() => {})
+        if (!p.parent) await tell(p.top)
+      }
+      if (p.parent || !users.some(m => number(m) < stands)) return
+      const skip = ended(await history(p.id), stands), replies = new Set()
+      for (const m of users.toReversed()) {
+        const original = m.metadata?.workspaceReply
+        if (skip.has(m.id)) { if (replies.has(original ?? m.id)) skip.delete(m.id) } else if (original) replies.add(original)
+      }
+      // Results of tools have no id of a message. They go with the step that asked.
+      let omit = false
+      e.messages = e.messages.filter(m => { if (m.role === 'user') omit = skip.has(m.id); return !omit })
+    }
+    await ctx.session.hook('context', shown)
+    await ctx.session.hook('compaction', shown)
+
+    // Before the request. That a newer order has arrived is not enough, it has to stand there: then opencode goes on with that one at once.
+    await ctx.session.hook('model.request', async e => {
+      if (e.kind !== 'primary' && e.kind !== 'compaction') return   // a title is no work of the conversation
+      const p = await whose(e.sessionID)
+      if (!p) return
+      const w = await wants(p)
+      if (!w.ours) return
+      const h = await hold(p.top), n = await note(p.id)
+      await still(n)
+      if (w.paused && !p.parent) { await quit(n); return }
+      if (n.works < w.stop) { await quit(n, n.due >= w.stop); return }
+      if (await tooOld(p, h, n)) return
+      if (e.kind === 'primary') {
+        await h.last
+        if (h.away) {
+          const turn = await work(p.id)
+          if (!turn.messages.length && turn.helpers.length && turn.helpers.every(id => h.away.ids.includes(id))) { await quit(n); return }
+        }
+        if (!p.parent && h.limit) {
+          const order = await work(p.id)
+          const goes = await ordered(h, async () => {
+            const l = h.limit
+            if (!l) return true
+            if (l.spent || l.at > Date.now() || l.id !== order.id || e.model.id !== l.model || e.model.providerID !== l.provider || e.agent !== l.agent) {
+              if (!l.spent) await change(h, {limit:null})
+              await quit(n)
+              return false
+            }
+            await change(h, {limit:{...l, spent:true}})
+            h.restored = false
+            return true
+          })
+          if (!goes) return
+        }
+      }
+      n.flies = true
+    })
+
+    // ---- A usage limit: one more try for the same step, at the time that the provider named. A helper reports to its parent and never starts a timer of its own.
     await ctx.session.hook('retry', async e => {
-      if (e.sessionID !== chat) return
+      const p = await whose(e.sessionID)
+      if (!p || p.parent || !(await wants(p)).ours) return
+      const h = await hold(p.top)
       // A different error on the last attempt must not buy another try.
-      if (limit) { e.decision = {retry:false}; return }
-      const {status,type,retryAfterMs:wait} = e.error
+      if (h.limit) { e.decision = {retry:false}; return }
+      const {status, type, retryAfterMs:wait} = e.error
       if (status !== 429 || !['provider.go-limit','provider.free-limit','provider.quota'].includes(type)) return
       const delay = Math.max(wait, e.decision.retry ? e.decision.delay : 0)
       e.decision = {retry:false}
-      if (e.attempt !== 2 || !Number.isSafeInteger(wait) || wait <= 0 ||
-          !Number.isSafeInteger(delay) || delay > 2147483647) return
-      const order = await work()
+      if (e.attempt !== 2 || !count(wait) || !count(delay) || delay > 2147483647) return
+      const order = await work(p.id)
       if (!order.id || (!order.messages.length && !order.helpers.length)) return
-      await ordered(async () => {
-        if (state !== 'open' || limit) return
-        await put(state, false, {at:Date.now()+delay, spent:false, ...order,
-          model:e.model.id, provider:e.model.providerID, agent:e.agent})
-        e.decision = {retry:true,delay}
+      await ordered(h, async () => {
+        const w = await wants(p)
+        if (h.limit || w.paused || (await note(p.id)).works < w.stop) return
+        await change(h, {limit:{at:Date.now() + delay, spent:false, ...order, model:e.model.id, provider:e.model.providerID, agent:e.agent}})
+        e.decision = {retry:true, delay}
       })
     })
-
-    // A session is checked once on this server, before a pending order can get a new date.
-    // A saved usage wait already has a deadline and its own single retry.
-    const active = new Set()
-    const trouble = new Set()
-    // There is no safe continuation of this model request when the server cannot cut the turn.
-    const prevent = async id => {
-      const reply = await stop(id)
-      if ((reply?.data ?? reply)?.interrupted !== true) throw Error('The old work could not be stopped.')
-    }
-    const recent = (rows, id) => {
-      const action = rows.findLast(m => m.type === 'user' || m.type === 'assistant')
-      return [Number(action?.time?.created), asked[id]].some(at => Date.now() - at >= 0 && Date.now() - at <= DAYS)
-    }
-    const holdOld = async (id, first = false) => {
-      if (active.has(id)) return false
-      if (id === chat && sleeping()) return false
-      if (trouble.has(id)) throw Error('The old work needs to be checked.')
-      if (away?.ids.includes(id)) { await prevent(id); return true }
-      const via = await lineage(id)
-      if (!via) { active.add(id); return false }
-      if (state === 'unknown') { await prevent(id); return true }
-      if (first) await last
-      if (first && wake.get(id) === 'cancelled') {
-        await prevent(id)
-        return true
-      }
-      const rows = await history(id).catch(() => [])
-      if (recent(rows, id)) { active.add(id); return false }
-      const {messages,helpers} = id === chat ? turnOf(rows) : {messages:[],helpers:[via]}
-      const held = await ordered(async () => {
-        if (active.has(id)) return false
-        const add = (k,xs) => [...new Set([...(away?.[k] ?? []), ...xs])]
-        const record = {ids:add('ids',[id]),messages:add('messages',messages),helpers:add('helpers',helpers)}
-        try {
-          const owner = parent.get(id)
-          if (owner && !wake.has(owner)) wake.set(owner,'cancelled')
-          await prevent(id)
-          await put(state, false, limit, record)
-        } catch (error) {
-          trouble.add(id)
-          await notify()
-          throw error
-        }
-        return true
-      })
-      return held
-    }
-    const left = () => away?.ids.includes(chat)
-    // Read the inbox again even if a previous stop could not be recorded.
-    const checkInbox = owner => !active.has(chat) && !sleeping() && state === 'open' &&
-      Number(owner.time.idle) >= Number(owner.time.busy)
-    const unsettled = async owner => {
-      if (active.has(chat) || sleeping() || left() || state !== 'open' || trouble.size) return false
-      if (!owner.time.busy || Number(owner.time.idle) >= Number(owner.time.busy)) return false
-      return !recent(await history(chat).catch(() => []), chat)
-    }
-    // OpenCode waits on the running server. Only a restarted server has lost that timer.
-    // No callback can send a message. The same request still has to pass the check below.
-    await ctx.session.hook('experimental.step', async e => {
-      if (await holdOld(e.sessionID, e.first)) return
-      if (e.sessionID !== chat || !limit) return
-      if (!restored) {
-        if (limit.spent) await ordered(clear)
-        return
-      }
-      const held = limit
-      if (held.spent || held.id !== (await work()).id) {
-        await stop(chat)
-        return
-      }
-      if (held !== limit) return
-      const left = held.at - Date.now()
-      if (left > 0) {
-        await new Promise(done => {
-          const timer = setTimeout(done, Math.min(left,2147483647))
-          release = () => { clearTimeout(timer); done() }
-        })
-        release = undefined
-      }
+    await ctx.session.hook('experimental.idle', async e => {
+      const p = await whose(e.sessionID)
+      if (!p) return
+      if (p.parent) { if ((await note(p.id)).checked) wake.set(p.parent, 'finished'); return }
+      const h = await hold(p.top)
+      if (h.limit?.spent) await ordered(h, () => change(h, {limit:null}))
     })
-    await ctx.session.hook('experimental.idle', e => {
-      if (active.has(e.sessionID) && parent.has(e.sessionID)) wake.set(parent.get(e.sessionID),'finished')
-      if (e.sessionID === chat && limit?.spent) return ordered(clear)
+    await ctx.permission.hook('evaluate', async e => {
+      if (e.action !== 'subagent') return
+      const held = await (async () => {
+        const p = await whose(e.sessionID)
+        if (!p) return false
+        const w = await wants(p)
+        return w.ours && (w.paused || (await note(p.id)).works < w.stop)
+      })().catch(() => true)
+      if (held) { e.effect = 'deny'; e.message = 'The person stopped new helpers.' }
     })
 
-    // A cancellation report can arrive during another wake. On its own it is no instruction.
-    await ctx.session.hook('model.request', async e => {
-      if (await holdOld(e.sessionID)) return
-      if (e.kind === 'primary') await last
-      if ((away || trouble.size) && e.kind === 'primary' && await own(e.sessionID)) {
-        const turn = await work(e.sessionID)
-        if (turn.messages.length === 0 && turn.helpers.length > 0 && turn.helpers.every(id => away?.ids.includes(id) || trouble.has(id))) {
-          await prevent(e.sessionID)
-          return
-        }
-      }
-      if (e.sessionID === chat && limit && e.kind === 'primary') {
-        const order = await work()
-        return ordered(async () => {
-          if (!sleeping() || state !== 'open' || !sameModel(e) || limit.at > Date.now() || limit.id !== order.id) {
-            if (sleeping()) await clear()
-            await stop(chat)
-            return
-          }
-          await put(state, false, {...limit,spent:true})
-          restored = false
-        })
-      }
-      if (state === 'open' || (state === 'paused' && e.sessionID !== chat)) return
-      if (await own(e.sessionID).catch(() => false)) await stop(e.sessionID)
-    })
-    // A different client can interrupt the turn. Shutdown leaves it open for recovery.
-    const reconcile = async () => {
-      if (sleeping() && limit.id !== (await work()).id) await clear()
+    // ---- The window.
+    // `ok`: it is on the disk here, so it holds also when opencode dies now.
+    const want = async ({chat, ...pressed}) => {
+      const p = await whose(chat)
+      if (!p || p.top !== chat) return {ok:false}
+      const h = await hold(chat), next = later(h, pressed)
+      const stopped = next.stop > h.stop
+      // It holds from here on, also while an earlier save is under way.
+      Object.assign(h, next)
+      await ordered(h, () => change(h, stopped ? {limit:null} : {}))
+      return {ok:true}
     }
-    const admit = async e => {
-      if (state === 'unknown') throw Error('Check the previous work first.')
-      if (e.sessionID !== chat) { active.add(e.sessionID); return }
-      if (trouble.size) throw Error('Check the previous work first.')
-      if (!limit && state === 'open' && !away) { active.add(chat); return }
-      return ordered(async () => {
-        await reconcile()
-        if (sleeping()) throw Error('Usage limit. Keep the message and send it later.')
-        if (state === 'stopped' || (restored && limit?.spent) || (state === 'open' && away)) { await put('open', false, null, null); active.add(chat) }
-      })
+    // Ends one of the family, but never work that is newer than that Stop.
+    const cut = async ({chat, nr}) => {
+      if (!await whose(chat)) return {ok:false}
+      const n = await note(chat)
+      await still(n)
+      // It arrived, and nothing old is under way: its own step decides.
+      if (n.works >= nr || n.due >= nr && !n.flies) return {ok:true, spared:true}
+      return {ok:true, spared:false, ...await quit(n, n.due >= nr)}
     }
-    await ctx.session.hook('prompt', async e => {
-      if (!await own(e.sessionID)) return
-      await admit(e)
-      await note(e.sessionID)
-    })
-
-    const view = (ok,check = false,waiting = false) => {
-      const visible = trouble.size ? 'unknown' : waiting ? 'checking' :
-        state === 'open' && left() ? 'stopped' : check ? 'idle' : state
-      const messages = closed().concat(away?.messages ?? [])
-      return {ok,chat,state:visible,ticket,version:4,instance,serial:++serial,
-        stopped:messages.length || away ? {messages,helpers:away?.helpers ?? []} : null,
-        usage:sleeping() ? {at:limit.at,messages:limit.messages,helpers:limit.helpers} : null}
-    }
-    const take = async input => {
-      if (input?.chat !== chat || input?.version !== 4) return {ok:false}
-      const result = await ctx.session.get({sessionID:chat})
-      const owner = result.data ?? result
-      if (owner.id !== chat || owner.location?.directory !== ctx.location.directory) return {ok:false}
-      if (state === 'unknown' && input.action === 'read') await load()
-      if (state === 'unknown' || trouble.size) return view(input.action === 'read' || input.action === 'look')
-      if (input.action === 'read' || input.action === 'look') await reconcile()
-      // After a new connection or Check an earlier click may still be on its way.
-      if (input.action === 'read') {
-        ticket = randomUUID()
-        return view(true,checkInbox(owner),await unsettled(owner))
+    const look = async ({chats}) => {
+      const all = []
+      for (const chat of ids(chats) ? chats : []) {
+        const p = await whose(chat).catch(() => undefined)
+        if (!p || p.top !== chat) { all.push({chat, ours:false}); continue }
+        const h = await hold(chat), n = await note(chat), f = await written(p), now = later(h, f)
+        await ordered(h, () => reconcile(h)).catch(() => {})
+        const over = now.stop ? [...ended(await history(chat).catch(() => []), now.stop)] : []
+        all.push({chat, ours:f.ours, file:f.why ?? '', ...now, due:n.due, works:n.works,
+          usage:sleeping(h) ? {at:h.limit.at, messages:h.limit.messages, helpers:h.limit.helpers} : null,
+          stopped:{messages:[...new Set([...over, ...h.away?.messages ?? []])], helpers:h.away?.helpers ?? []}})
       }
-      if (input.action === 'look') return view(true,checkInbox(owner),await unsettled(owner))
-      if (input.ticket !== ticket) return view(false)
-      const free = state === 'open' || state === 'stopped'
-      if (input.action === 'pause' && free) await put('paused')
-      else if (input.action === 'stop') await put('stopping', true, null, away, await mark())
-      else if (input.action === 'cut' && state === 'stopping') {
-        if (typeof input.target !== 'string' || !await own(input.target)) return view(false)
-        await ctx.session.interrupt({sessionID:input.target, resume:false})
-        ticket = randomUUID()
-      }
-      else if (input.action === 'end' && state === 'stopping') await put('stopped', true, limit, away, await ended())
-      else if ((input.action === 'go' && state === 'paused') ||
-               (input.action === 'listen' && (state === 'stopped' || left() || checkInbox(owner)))) {
-        // A correction still in the inbox continues only the order just stopped.
-        const before = state, beforeAway = away, beforeCuts = cuts
-        const corrected = state === 'stopped' && input.action === 'listen'
-        await put('open', true, limit, null, corrected ? {past:cuts.past, turn:[]} : cuts)
-        active.add(chat)
-        try {
-          if (input.action === 'listen') await ctx.session.interrupt({sessionID:chat, resume:true})
-          else if (!sleeping()) await ctx.session.synthetic({sessionID:chat, delivery:'steer',
-            text:'Go on with the work I paused. Read my latest instructions and the reports first.'})
-        } catch (e) {
-          active.delete(chat)
-          await put(before, true, limit, beforeAway, beforeCuts)
-          throw e
-        }
-        // Only now: a click that opencode refused is no order, and one that came meanwhile has a time of its own.
-        await note(chat)
-      } else return view(false)
-      return view(true)
+      return {ok:true, all}
     }
-    const rpc = await ctx.rpc.register({id:'workspaceChat',methods:{control:{input:object,output:object}},events:{changed:{schema:object},loaded:{schema:object}}},
-      {control:input => ordered(() => take(input))})
-    const notify = () => rpc.events.emit('changed', {sessionID:chat})
-    // Nobody else tells that this file was written anew. A setup that throws would take the hooks above away, and a window that missed this has Check.
-    try { await rpc.events.emit('loaded', {sessionID:chat, instance}) } catch {}
+    // `serial`: two answers can pass each other on their way, and the later one counts.
+    let serial = 0
+    const answer = f => async input => { const said = await f(input ?? {}); return {version:VERSION, instance, serial:++serial, ...said} }
+    const rpc = await ctx.rpc.register({id:'workspaceChat', methods:{want:both, cut:both, look:both}, events:{changed:{schema:object}, loaded:{schema:object}}}, {want:answer(want), cut:answer(cut), look:answer(look)})
+    tell = top => rpc.events.emit('changed', {sessionID:top}).catch(() => {})
+    // Nobody else tells that this file was written anew. A setup that throws would take the hooks above away.
+    try { await rpc.events.emit('loaded', {instance}) } catch {}
   }
 }
 "#

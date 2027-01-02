@@ -13,8 +13,8 @@ namespace opencode
 @derive(Copy, Eq)
 enum Where { Waits, Stands, Nowhere }
 
-/// An order that waits, with all that is needed to give it once more. `at`: when opencode got it, in milliseconds.
-priv struct Lying { id: str, at: i64, body: str }
+/// An order that waits, with all that is needed to give it once more. `at`: when opencode got it, in milliseconds. `stop`: the last Stop before it.
+priv struct Lying { id: str, at: i64, text: str, files: Vec<talk.Picture>, stop: i64, original: str, goes_on: bool, corrects: bool }
 
 /// The same limit as in the plugin (policy.blood, `recent`): what is older waits for a click.
 priv const FRESH: i64 = 72 * 3_600_000
@@ -38,20 +38,29 @@ priv fn lying(n: std.json.DocNode) -> Lying {
         let it = list.elems()
         while it.next(list) is .Some(f) { files.push(talk.Picture { name: word(f, "name"), uri: "data:${word(f, "mime")};base64,${word(f, "data")}" }) }
     }
-    let original = if n.get("payload") is .Some(p) { word_in(p, "metadata", "workspaceReply") } else { "" }
-    Lying { id: word(n, "id"), at: moment(n, "created") ?? 0, body: prompt_of(word(n, "id"), word_in(n, "payload", "text"), files, "", original) }
+    let all = Lying { id: word(n, "id"), at: moment(n, "created") ?? 0, text: word_in(n, "payload", "text"), files, stop: 0, original: "", goes_on: false, corrects: false }
+    if n.get("payload") is .Some(p) && p.get("metadata") is .Some(m) {
+        all.original = word(m, "workspaceReply")
+        all.stop = if m.get("workspaceStop") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+        all.goes_on = yes(m, "workspaceGoesOn")
+        all.corrects = yes(m, "workspaceCorrects")
+    }
+    all
 }
+
+/// The same once more. The text is the one that opencode has, so the place where it runs changes nothing in it.
+priv fn Lying.body(x: Lying) -> str { prompt_of(x.id, x.text, x.files, "", Mark { stop: x.stop, original: x.original.clone(), goes_on: x.goes_on, corrects: x.corrects }) }
 
 /// Sends an order, once, and ends with exactly one report about it. `again`: it went out before, so first it is looked for.
 priv fn send_order(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
-    let .Say { id, text, files, original, again } = what else { return }
+    let .Say { id, text, files, original, again, stop, goes_on } = what else { return }
     if again {
         let there = try { where_is(door, chat, id)? } catch { NoAnswer { why, .. } => { tell(of(door, chat, .Unconfirmed { id: id.clone(), why })); return } }
         if there != Where.Nowhere { tell(of(door, chat, there.told(id))); return }
     }
     let parked = try { was_cut(door, chat)? } catch { NoAnswer { .. } => false }
     let refused = try {
-        let reply = ask(door, .Post, "/api/session/${chat}/prompt", prompt_of(id, text, files, door.linux, original, parked))?
+        let reply = ask(door, .Post, "/api/session/${chat}/prompt", prompt_of(id, text, files, door.linux, Mark { stop, original: original.clone(), goes_on }, parked))?
         if accepted(reply, chat, id, text, door.linux) {
             // One beside cut work begins with it. When nobody takes that up, the window sees it lie there and asks for a look (pkg/chat/looked.blood).
             tell(of(door, chat, .Waits(id.clone())))
@@ -83,32 +92,42 @@ priv fn at_work(door: talk.Door, chat: str) -> bool needs { http.Client } fails 
     all.contains(chat)
 }
 
-/// Whether what lies there may be given again now. Never in a pause, after a Stop, at a usage limit, or beside work that goes on, which takes it along.
-priv fn may_give(door: talk.Door, chat: str, give: talk.Give) -> bool needs { http.Client } fails { NoAnswer } {
-    if give == talk.Give.Nothing { return false }
-    let held = control(door, chat, "look")?
-    // "idle" says more than "open": the last turn has its end, so there is no cut work that this could harm.
-    if held.state == "idle" { return true }
-    give == talk.Give.Cut && held.state == "open" && held.usage is .None && !at_work(door, chat)?
+/// Whether what lies there may be given again now. Never in a pause, at a usage limit, or beside work that goes on, which takes it along.
+priv fn may_give(door: talk.Door, chat: str, give: talk.Give, held: talk.Guard) -> bool needs { http.Client } fails { NoAnswer } {
+    if give == talk.Give.Nothing || held.file != talk.File.Read || held.pressed.holds() || held.usage is .Some(_) || at_work(door, chat)? { return false }
+    // Where the last turn has its end there is no cut work that this could harm.
+    give == talk.Give.Cut || !was_cut(door, chat)?
 }
 
-/// What became of these orders. Of what sleeps, each is given again, and nowhere else does that happen by itself.
-priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, give: talk.Give, connection: u64, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+/// What became of these orders. Of what sleeps, each is given again, and nowhere else does that happen by itself. What lies there from before the last Stop is taken out: a correction goes out again
+/// with the number of that Stop, and every other one comes back to the person.
+priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, give: talk.Give, corrects: Vec<str>, connection: u64, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     let (gone, broken): (Vec<str>, bool) = ([], false)
     try {
         let there = inbox(door, chat)?
+        let mine = [x.clone() for x in there.lying if ids.contains(x.id)]
+        // Only the guard knows whether one of them is still wanted.
+        let held = if mine.len() == 0 { talk.Guard {} } else { guard_of(door, chat)? }
+        let old = [x.clone() for x in mine if x.stop < held.pressed.stop]
         for id in ids {
+            if old.any(|x| x.id == id) { continue }
             // Its words too: the window can have taken them away when nobody knew where the order was.
             if there.people.find_index(|x| x.id == id) is .Some(ix) { tell(of(door, chat, .One(there.people[ix].clone()))); tell(of(door, chat, .Waits(id.clone()))) }
             else if is_said(door, chat, id)? { tell(of(door, chat, .Begun(id.clone()))) }
             else { gone.push(id.clone()) }
         }
-        let since = std.sys.Clock.wall().ns / 1_000_000 - FRESH
-        let asleep = [x.clone() for x in there.lying if ids.contains(x.id) && x.at >= since]
-        if asleep.len() > 0 && may_give(door, chat, give)? {
-            broken = !give_again(door, chat, asleep, tell)
-            tell(of(door, chat, .Observed(seen_control(door, chat)?)))
+        if old.len() > 0 {
+            // `gone` may only be said of one that is out.
+            let back = [x.clone() for x in old if !corrects.contains(x.id)]
+            let out = take_out(door, chat, back)
+            for x in back[0..out] { if is_said(door, chat, x.id)? { tell(of(door, chat, .Begun(x.id.clone()))) } else { gone.push(x.id.clone()) } }
+            let again = [Lying { stop: held.pressed.stop, corrects: true, ..x.clone() } for x in old if corrects.contains(x.id)]
+            broken = out < back.len() || !give_again(door, chat, again, tell)
         }
+        let since = std.sys.Clock.wall().ns / 1_000_000 - FRESH
+        let asleep = [x.clone() for x in mine if x.at >= since && x.stop >= held.pressed.stop]
+        if asleep.len() > 0 && may_give(door, chat, give, held)? { broken = !give_again(door, chat, asleep, tell) || broken }
+        if old.len() + asleep.len() > 0 { tell(of(door, chat, .Observed(guard_of(door, chat)?))) }
     } catch { NoAnswer { .. } => { broken = true } }
     tell(of(door, chat, .Looked { connection, gone, broken }))
 }
@@ -116,17 +135,13 @@ priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, give: talk.Give, conn
 /// All are taken out first and then given in their order. opencode says 204 also for one that has just begun, so only the look after it decides: one that stands is never given again.
 /// False: of some nobody knows where they are now.
 priv fn give_again(door: talk.Door, chat: str, all: Vec<Lying>, tell: |move talk.Told| -> ()) -> bool needs { http.Client } {
-    let out = 0u64
-    for x in all {
-        // One without an answer can be out as well. It is given like the others: if it still lies there, the same id makes no second one. Those behind it were not touched.
-        out += 1
-        try { let _ = ask(door, .Delete, "/api/session/${chat}/inbox/${x.id}", "")? } catch { NoAnswer { .. } => break }
-    }
+    // One without an answer can be out as well. It is given like the others: if it still lies there, the same id makes no second one. Those behind it were not touched.
+    let out = std.num.min(take_out(door, chat, all) + 1, all.len())
     for ix in 0..out {
         let x = all[ix]
         try {
             if is_said(door, chat, x.id)? { tell(of(door, chat, .Begun(x.id.clone()))); continue }
-            let _ = ask(door, .Post, "/api/session/${chat}/prompt", x.body)?
+            let _ = ask(door, .Post, "/api/session/${chat}/prompt", x.body())?
         } catch { NoAnswer { why, .. } => {
             // Taken out, and perhaps not back. Whoever gave them has to know that.
             for y in all[ix..out] { tell(of(door, chat, .Unconfirmed { id: y.id.clone(), why: why.clone() })) }
@@ -134,4 +149,10 @@ priv fn give_again(door: talk.Door, chat: str, all: Vec<Lying>, tell: |move talk
         } }
     }
     true
+}
+
+/// How many of them are out. It ends at the first one without an answer.
+priv fn take_out(door: talk.Door, chat: str, all: Vec<Lying>) -> u64 needs { http.Client } {
+    for ix in 0..all.len() { try { let _ = ask(door, .Delete, "/api/session/${chat}/inbox/${all[ix].id}", "")? } catch { NoAnswer { .. } => return ix } }
+    all.len()
 }

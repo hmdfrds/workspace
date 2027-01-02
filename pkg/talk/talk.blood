@@ -68,6 +68,8 @@ pub struct Said {
     who: Who
     /// On an explicit reply, the ID of the first message on that line.
     original: str = ""
+    /// "Go on" was pressed, and this order says it to the AI. It is a `Note`, for the person said nothing that wants an answer, and a receipt all the same.
+    goes_on: bool = false
     /// An order that does not stand in the conversation yet: the window put it here, or the host told that it waits (receipts.blood).
     echo: bool = false
     bits: Vec<Bit> = []
@@ -152,10 +154,10 @@ pub enum Give { Nothing, Sleeping, Cut }
 
 /// Something to do on the server for the person at the screen.
 pub enum Ask {
-    /// `again`: it went out before, so the host is asked for it first.
-    Say { id: str, text: str, files: Vec<Picture> = [], original: str = "", again: bool = false }
-    /// What became of these orders, and whether one that sleeps is taken out and given again.
-    Look { ids: Vec<str>, give: Give, connection: u64 }
+    /// `again`: it went out before, so the host is asked for it first. `stop`: the last Stop before it, which goes along with it. `goes_on`: it is "Go on", and has no words of the person.
+    Say { id: str, text: str, files: Vec<Picture> = [], original: str = "", again: bool = false, stop: i64 = 0, goes_on: bool = false }
+    /// What became of these orders, and whether one that sleeps is taken out and given again. Those from before the last Stop are taken out, and of them `corrects` are given again with its number.
+    Look { ids: Vec<str>, give: Give, corrects: Vec<str> = [], connection: u64 }
     Reply { session: str, question: str, yes: bool }
     /// Messages before this mark.
     Older { mark: str, connection: u64 }
@@ -181,10 +183,12 @@ pub enum Host { Auto, Windows, Linux { name: str } }
 /// Slow work, done by `opencode.do_job`.
 pub enum Job {
     /// Stays with opencode until the window closes or another one is given, and so keeps one worker for itself. The AI starts to look in `folder`.
-    /// `near`: the first project, for `Host.Auto`.
-    Follow { folder: str, chat: str, host: Host, near: str }
+    /// `name`: of the conversation (`Whose.name`). `places`: its session in each opencode that has one. `old`: a session from before those stood in its file (#1229), which belongs to the opencode
+    /// that is found now. Without one of them a session is made. `near`: the first project, for `Host.Auto`.
+    Follow { folder: str, name: str, places: Vec<Source>, old: str = "", host: Host, near: str }
     Ask { door: Door, chat: str, what: Ask }
-    Control { door: Door, chat: str, request: Click }
+    /// The guard is told what was pressed, and work from before the last Stop is ended. It can be done as often as needed. `click`: what was pressed just now.
+    Press { door: Door, place: Place, click: Option<Action>, connection: u64 }
 }
 
 /// What opencode tells: about the line to it, or about one conversation and then always with its name. There is no default for the name, so whoever forgets it does not compile (#1228).
@@ -202,10 +206,11 @@ pub enum Line {
 }
 
 pub enum What {
-    /// It was read, and the line stands. All else about it is only worth something after this.
-    Ready { door: Door, said: Vec<Said>, mark: str, control: Control = Control {} }
-    Controlled { request: Click, control: Control }
-    Observed(Control)
+    /// It was read, and the line stands. All else about it is only worth something after this. It names the session, which the window can hear here for the first time.
+    Ready { door: Door, said: Vec<Said>, mark: str, guard: Guard = Guard {} }
+    /// The worker with these numbers has come to its end. What came of it was observed.
+    Pressed { place: Place, connection: u64 }
+    Observed(Guard)
     More { id: str, text: str }
     One(Said)
     /// The order with this id stands in the conversation.
@@ -244,10 +249,16 @@ pub struct State {
     door: Option<Door> = .None
     /// A reply to a question asked before a new connection cannot describe it.
     connection: u64 = 0
-    control: Control = Control {}
-    pending: Option<Click> = .None
-    /// Advances on a click and on a new observation from the server.
-    turn: u64 = 0
+    /// Its session in each opencode that has one, with the numbers of what was pressed there (control.blood). They come from its file, and every change of them goes there.
+    places: Vec<Place> = []
+    guard: Guard = Guard {}
+    /// The last click, until the worker with it has come to its end.
+    clicked: Option<Action> = .None
+    /// A worker tells the guard, and nobody else does until it has come to its end. `rests`: not before this moment.
+    pressing: bool = false
+    rests: i64 = 0
+    /// The connection was lost while somebody was at work.
+    fell: bool = false
     said: Vec<Said> = []
     /// Where each message starts in a continued example (lines.blood).
     examples: Examples = Examples {}
@@ -279,7 +290,7 @@ pub struct State {
 /// Takes in what opencode told.
 pub fn State.hear(mut s: State, move told: Told) {
     if !s.admits(told) { return }
-    match move told { .Line(line) => s.hear_line(move line), .Of { what, .. } => s.hear_own(move what) }
+    match move told { .Line(line) => s.hear_line(move line), .Of { at, what } => s.hear_own(at, move what) }
 }
 
 priv fn State.hear_line(mut s: State, move line: Line) {
@@ -290,14 +301,15 @@ priv fn State.hear_line(mut s: State, move line: Line) {
             let cards = std.mem.replace(mut s.cards, Cards {})
             let parked = std.mem.replace(mut s.parked, [])
             let found = std.mem.replace(mut s.found, [])
-            let _ = std.mem.replace(mut s, State { chat: s.chat.clone(), link: .Joining, connection: s.connection, looking: s.looking, last_read: s.last_read, cards, parked, found })
+            let _ = std.mem.replace(mut s, State { chat: s.chat.clone(), link: .Joining, connection: s.connection, places: s.places.clone(), fell: s.fell, looking: s.looking, last_read: s.last_read, cards, parked, found })
             s.lay_found()
             s.examples = Examples.of(s.said, s.mark != "")
         }
         .Down { why } => {
-            s.pending = .None
+            s.fell = s.fell || s.at_work()
+            s.clicked = .None
             s.link = .Down
-            s.control.usage = .None
+            s.guard.usage = .None
             s.why = why
             // They cannot be answered now, and may be gone when the connection is back.
             s.take_rows([], "")
@@ -321,7 +333,7 @@ priv fn State.take_rows(mut s: State, move all: Vec<Row>, deaf: str) {
     s.questions = own.asks.clone()
 }
 
-priv fn State.hear_own(mut s: State, move told: What) {
+priv fn State.hear_own(mut s: State, at: Source, move told: What) {
     let words = told is .More { .. }
     // Appending a word to the last message cannot change where any message starts.
     let count = s.said.len()
@@ -331,20 +343,20 @@ priv fn State.hear_own(mut s: State, move told: What) {
         _ => false
     }
     match move told {
-        .Ready { door, said, mark, control } => {
-            s.pending = .None
-            s.control = control
+        .Ready { door, said, mark, guard } => {
+            s.chat = at.chat.clone()
             s.connection += 1
-            s.choose_cards(Source { chat: s.chat.clone(), linux: door.linux.clone() })
+            s.choose_cards(at)
             s.door = .Some(door)
             s.link = .Ready
+            s.met(at, move guard)
             s.why = ""
             s.again(move said, mark)
             s.put_back()
             s.asked = false
         }
-        .Controlled { request, control } => s.controlled(request, move control)
-        .Observed(control) => s.observed(move control)
+        .Pressed { place, .. } => s.told_guard(place)
+        .Observed(guard) => s.observed(move guard)
         .More { id, text } => s.more(id, text)
         .One(said) => s.put(move said)
         .Before { said, mark, .. } => {

@@ -1,23 +1,30 @@
-/// One decision for the chat and all its helpers. The server keeps it across connections.
-/// The window can only show a decision that belongs to its most recent click.
+/// When Stop, Pause and "Go on" were last pressed in a conversation, and what follows from it (docs/design/conversation.md, "Stop and Pause"). Each is the time of a click in milliseconds and only
+/// goes up. So nobody lifts a Stop, and no answer comes too late: of two the later one counts. Whether work goes on is decided by our guard in opencode (pkg/opencode/policy.blood); here
+/// stands what the window tells it, and what it shows. `run` works that out each time, and nobody keeps it.
+///
+///     a click ──▶ the number in `places` ──┬──▶ the file of the conversation, which the guard reads (pkg/chat/keeper.blood)
+///                                          └──▶ `next`: the guard is told, and old work is ended ──no answer, or still at work──▶ `next` again, with the same number
+///
+/// Tests: control_tests.blood.
 namespace talk
 
 @derive(Copy, Eq, Show)
-pub enum Run {
-    Open
-    Paused
-    /// Stop held a correction. Only the person can let the AI take it.
-    Waiting
-    /// A next-turn order was queued in opencode itself.
-    Queued
-    Stopping
-    /// opencode has not loaded our part of it yet, and nobody else can say whether the chat may take words. The chat can be read, and the connection tells by itself when it is there. Check asks at once (#1255).
-    Loading
-    Unknown
-}
+pub struct Pressed { stop: i64 = 0, pause: i64 = 0, go: i64 = 0 }
+
+pub fn Pressed.later(a: Pressed, b: Pressed) -> Pressed { Pressed { stop: std.num.max(a.stop, b.stop), pause: std.num.max(a.pause, b.pause), go: std.num.max(a.go, b.go) } }
+
+pub fn Pressed.holds(p: Pressed) -> bool { p.pause > std.num.max(p.stop, p.go) }
+
+/// The session of a conversation in one opencode ("" is the one of this computer), with its numbers. Each opencode has a session of its own, for a Stop is meant for one of them.
+/// The guard reads the same names in the file.
+@derive(Eq, std.Json)
+pub struct Place { chat: str, linux: str, stop: i64 = 0, pause: i64 = 0, go: i64 = 0 }
+
+pub fn Place.pressed(p: Place) -> Pressed { Pressed { stop: p.stop, pause: p.pause, go: p.go } }
+priv fn Place.is_at(p: Place, at: Source) -> bool { p.chat == at.chat && p.linux == at.linux }
 
 @derive(Copy, Eq)
-pub enum Action { Pause, Go, Stop, Check }
+pub enum Action { Pause, Go, Stop }
 
 /// One timed refusal of the Lead's step. IDs belong to that turn in this chat.
 pub struct Usage {
@@ -27,90 +34,160 @@ pub struct Usage {
     helpers: Vec<str> = []
 }
 
-/// The server stopped these assignments on request or after an absence.
+/// The orders that a Stop ended, or that were too old to go on by themselves.
 /// A helper names the child of this chat, even when its own child was stopped.
 pub struct Stopped { messages: Vec<str> = [], helpers: Vec<str> = [] }
 
-pub struct Control {
-    state: Run = Run.Open
-    /// Changes when a decision is taken or checked, or its owner is replaced.
-    ticket: str = ""
-    /// The server numbers its replies. Two servers have no common clock.
+/// `Loading`: opencode has not loaded our part of it yet, and the connection tells by itself when it is there (#1255). `Away`: it does not answer, or failed.
+@derive(Copy, Eq, Show)
+pub enum Here { Loading, There, Away }
+
+/// The file of the conversation as the guard finds it. Without it nothing goes on.
+@derive(Copy, Eq, Show)
+pub enum File { Read, Gone, Unreadable }
+
+/// What the guard said last. `pressed`: what it goes by. `due`: the highest number of an order that arrived, `works`: of one that stands in the conversation. `lies`: nobody is at work, and a
+/// message waits in opencode that nobody takes up by itself.
+pub struct Guard {
+    here: Here = Here.There
+    why: str = ""
+    /// It numbers its answers, for two can pass each other on their way. Another instance has no common clock with it.
     instance: str = ""
     serial: i64 = 0
-    why: str = ""
+    file: File = File.Read
+    pressed: Pressed = Pressed {}
+    due: i64 = 0
+    works: i64 = 0
+    lies: bool = false
     usage: Option<Usage> = .None
     stopped: Stopped = Stopped {}
 }
 
-@derive(Eq)
-pub struct Click { act: Action, from: Run, connection: u64, turn: u64, ticket: str }
+fn Guard.older(g: Guard, than: Guard) -> bool { g.instance != "" && g.instance == than.instance && g.serial <= than.serial }
 
-fn Control.newer(c: Control, other: Control) -> bool {
-    c.instance != "" && c.instance == other.instance && other.serial > 0 && c.serial > other.serial
+@derive(Copy, Eq, Show)
+pub enum Run {
+    Open
+    Paused
+    /// Work from before the last Stop is still seen.
+    Stopping
+    /// Nobody is at work, and a message waits that only the person can let go on.
+    Waiting
+    Loading
+    /// Nobody answers for what goes on after this window. The chat can be read.
+    Away
+    /// Its file is not there: it was deleted.
+    Gone
+    Unreadable
 }
 
-/// A single Stop has several tickets, for the helpers, the Lead and
-/// sometimes a correction. Follow the order the server saw. A later
-/// notice with another ticket means somebody else has taken over.
-fn State.controlled(mut s: State, request: Click, move next: Control) {
-    s.pending = .None
-    if next.state == Run.Unknown {
-        s.control.state = .Unknown
-        s.control.why = next.why.clone()
-        return
-    }
-    if request.turn != s.turn && !next.newer(s.control) {
-        if !s.control.newer(next) || s.control.ticket != next.ticket { s.check_again() }
-        return
-    }
-    s.control = next
+/// The numbers of this conversation in the opencode that is connected.
+pub fn State.place(s: State) -> Place {
+    let at = s.origin()
+    match s.places.find_index(|p| p.is_at(at)) { .Some(ix) => s.places[ix].clone(), .None => Place { chat: at.chat, linux: at.linux } }
 }
 
-fn State.check_again(mut s: State) {
-    s.control.state = .Unknown
-    s.control.why = "Check the chat"
+/// What was pressed, as far as anybody here knows.
+priv fn State.pressed(s: State) -> Pressed { s.place().pressed().later(s.guard.pressed) }
+
+priv fn State.set_pressed(mut s: State, p: Pressed) {
+    let at = s.origin()
+    if at.chat == "" { return }
+    let next = Place { chat: at.chat.clone(), linux: at.linux.clone(), stop: p.stop, pause: p.pause, go: p.go }
+    match s.places.find_index(|x| x.is_at(at)) { .Some(ix) => { s.places[ix] = next }, .None => s.places.push(next) }
 }
 
-fn State.observed(mut s: State, move next: Control) {
-    // There was no decision yet that somebody could have taken over. When the connection gives up, a Check that is under way still brings its own answer.
-    if s.control.state == Run.Loading && next.state == Run.Unknown && s.pending is .Some(_) { return }
-    s.turn += 1
-    if s.control.state == Run.Loading { s.control = next; return }
-    if s.pending is .None && (s.control.ticket != next.ticket || s.control.state == Run.Unknown) {
-        // A different window or a new server has taken over. A notice
-        // cannot serve as our Check after a lost reply.
-        s.check_again()
-        return
-    }
-    s.control = next
+/// Of the two that know the numbers either can have been out of reach, so the window takes what only the guard has.
+fn State.observed(mut s: State, move g: Guard) {
+    s.guard = move g
+    s.set_pressed(s.pressed())
 }
 
-pub fn State.working(s: State) -> bool { s.busy || s.helpers.len() > 0 || s.control.usage is .Some(_) }
+priv fn State.at_work(s: State) -> bool { s.busy || s.helpers.len() > 0 }
 
-/// A connection remains useful for reading and answering helpers even when it admits no more work.
-pub fn State.can_send(s: State) -> bool { s.link == Link.Ready && s.pending is .None && s.control.state == Run.Open && s.control.usage is .None }
+pub fn State.working(s: State) -> bool { s.at_work() || s.guard.usage is .Some(_) }
+
+/// The first line that fits.
+pub fn State.run(s: State) -> Run {
+    match s.guard.here { .Loading => return .Loading, .Away => return .Away, .There => {} }
+    let p = s.pressed()
+    if p.stop > std.num.max(s.guard.due, s.guard.works) && s.at_work() { return .Stopping }
+    match s.guard.file { .Gone => return .Gone, .Unreadable => return .Unreadable, .Read => {} }
+    if p.holds() { return .Paused }
+    // What waits begins by itself when the look is over.
+    if s.guard.lies && !s.working() && !s.looking && s.said.any(|x| x.echo) { return .Waiting }
+    .Open
+}
+
+/// A connection remains useful for reading and answering helpers even when it admits no more work. Right after a Stop an order may go: it has a newer number than what is being ended.
+/// One whose file is gone writes it anew.
+pub fn State.can_send(s: State) -> bool {
+    if s.link != Link.Ready || s.guard.usage is .Some(_) { return false }
+    match s.run() { .Open | .Stopping | .Waiting | .Gone => true, .Paused | .Loading | .Away | .Unreadable => false }
+}
 
 /// Why no words go out now, for whoever wanted to send some while `can_send` is false.
-pub fn State.not_now(s: State) -> str { if s.link == Link.Ready && s.control.state == Run.Loading { "opencode is still loading." } else { "Check the chat first." } }
+pub fn State.not_now(s: State) -> str {
+    if s.link != Link.Ready { return "opencode is not connected." }
+    match s.run() {
+        .Loading => "opencode is still loading."
+        .Paused => "The chat is paused."
+        _ => if s.guard.usage is .Some(_) { "The usage limit is not over." } else { "Check the chat first." }
+    }
+}
 
 pub fn State.offers(s: State, act: Action) -> bool {
-    if s.link != Link.Ready || s.pending is .Some(_) { return false }
-    // What waits begins by itself when the look is over.
-    if s.looking && s.control.state == Run.Waiting { return false }
-    match s.control.state {
+    // Work that was cut goes on when opencode is there again. A Stop that is pressed meanwhile lies in the file by then.
+    if s.link != Link.Ready { return act == Action.Stop && s.fell }
+    match s.run() {
         .Open => s.working() && (act == Action.Pause || act == Action.Stop)
         .Paused => act == Action.Go || act == Action.Stop
         .Waiting => act == Action.Go
-        .Queued | .Stopping | .Loading | .Unknown => act == Action.Check
+        // Without our guard only the work of this moment can be ended.
+        .Loading | .Away | .Gone | .Unreadable => s.at_work() && act == Action.Stop
+        .Stopping => false
     }
 }
 
-pub fn State.press(mut s: State, act: Action) -> Option<Job> {
-    if !s.offers(act) { return .None }
+/// A click. Its number is later than each before it, also when the clock was set back. `next` tells it to the guard. False: it is not offered now.
+pub fn State.press(mut s: State, act: Action, now: i64) -> bool {
+    if !s.offers(act) { return false }
+    let p = s.pressed()
+    let nr = std.num.max(now, std.num.max(p.stop, std.num.max(p.pause, p.go)) + 1)
+    s.set_pressed(match act { .Stop => Pressed { stop: nr, ..p }, .Pause => Pressed { pause: nr, ..p }, .Go => Pressed { go: nr, ..p } })
+    s.fell = false
+    if s.link == Link.Ready { s.clicked = .Some(act); s.rests = 0 }
+    true
+}
+
+/// How long until the guard is asked once more: while a click is not through, and when it does not answer or finds no file, in milliseconds [choice].
+priv const AGAIN_SOON: i64 = 1_000
+priv const AGAIN_LATER: i64 = 10_000
+
+/// What the guard has still to hear, or has still to end, one at a time. It can be told the same as often as needed, for only the later number counts.
+pub fn State.next(mut s: State, now: i64) -> Option<Job> {
+    if s.link != Link.Ready || s.pressing || now < s.rests { return .None }
     let .Some(door) = s.door else { return .None }
-    s.turn += 1
-    let request = Click { act, from: s.control.state, connection: s.connection, turn: s.turn, ticket: s.control.ticket.clone() }
-    s.pending = .Some(request.clone())
-    .Some(.Control { door: door.clone(), chat: s.chat.clone(), request })
+    let run = s.run()
+    let click = s.clicked is .Some(_) || run == Run.Stopping || s.guard.here == Here.There && s.place().pressed() != s.guard.pressed
+    if !click && run != Run.Away && run != Run.Gone && run != Run.Unreadable { return .None }
+    s.pressing = true
+    s.rests = now + if click { AGAIN_SOON } else { AGAIN_LATER }
+    .Some(.Press { door: door.clone(), place: s.place(), click: s.clicked, connection: s.connection })
+}
+
+/// The worker with the numbers of `place` has come to its end. Somebody can have clicked again meanwhile.
+priv fn State.told_guard(mut s: State, place: Place) {
+    s.pressing = false
+    if place == s.place() { s.clicked = .None } else { s.rests = 0 }
+}
+
+/// A connection stands. A conversation whose session nobody knew has it from now on. Its file is written next, so that the guard did not find it is no news.
+priv fn State.met(mut s: State, at: Source, move g: Guard) {
+    s.pressing = false
+    s.clicked = .None
+    s.rests = 0
+    s.fell = false
+    if !s.places.any(|p| p.is_at(at)) { g.file = .Read; s.places.push(Place { chat: at.chat.clone(), linux: at.linux.clone() }) }
+    s.observed(move g)
 }
