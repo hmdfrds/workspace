@@ -81,7 +81,7 @@ void workspace_view_empty(void) { while (queue.first) { Item *item = queue.first
 // 200 this way).
 void workspace_view_to_window(void) {
     g.keys = 0; g.press = ++g.presses;
-    for (Item *item = queue.first; item; item = item->next) if (item->kind == TOOK) item->kind = 0;
+    for (Item *item = queue.first; item; item = item->next) if (item->kind == TOOK || item->kind == LED) item->kind = 0;
     if (g.window) SetFocus(g.window);
 }
 // Whether a button is held over the page, and not over a part of ours that is cut out of it.
@@ -119,6 +119,18 @@ static HRESULT STDMETHODCALLTYPE told(Ear *me, ICoreWebView2 *from, ICoreWebView
 }
 TABLE(told, WebMessageReceivedEvent);
 
+// A key as Blood's window names it: by the sign that it gives alone on the keyboard of now (`win_vk_base_scalar` in Blood's shell_win.c), also on the number pad. Without a sign: its number, and bit 19.
+// By the number alone, Ctrl and the plus of the number pad would do nothing in a page, and on a German keyboard Ctrl and a letter would be Ctrl+`.
+uint32_t workspace_view_key(uint32_t code) {
+    enum { DEAD = 0x80000000u, BARE = 1u << 19 };
+    uint32_t sign = (code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9') ? code : MapVirtualKeyW(code, MAPVK_VK_TO_CHAR);
+    if (sign & DEAD || (sign &= 0xFFFF) < ' ') return code | BARE;
+    return sign >= 'A' && sign <= 'Z' ? sign + ('a' - 'A') : sign;
+}
+
+// With Ctrl, Shift and Alt as the bits 16, 17 and 18.
+uint32_t workspace_view_held(uint32_t code) { return workspace_view_key(code) | (GetKeyState(VK_CONTROL) < 0 ? 1u << 16 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 1u << 17 : 0) | (GetKeyState(VK_MENU) < 0 ? 1u << 18 : 0); }
+
 // The keys that belong to our window also while the page has them. Of the browser's own only the search in the page stays (`AreBrowserAcceleratorKeysEnabled` is off): F5 would throw typed words away.
 static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from, ICoreWebView2AcceleratorKeyPressedEventArgs *args) {
     (void)from;
@@ -127,7 +139,7 @@ static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from,
     ICoreWebView2AcceleratorKeyPressedEventArgs_get_KeyEventKind(args, &kind);
     ICoreWebView2AcceleratorKeyPressedEventArgs_get_PhysicalKeyStatus(args, &state);
     if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) return S_OK;
-    uint32_t held = key | (GetKeyState(VK_CONTROL) < 0 ? 1u << 16 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 1u << 17 : 0) | (GetKeyState(VK_MENU) < 0 ? 1u << 18 : 0);
+    uint32_t held = workspace_view_held(key);
     for (uint64_t ix = 0; ix < g.many_ours; ix++) if (g.ours[ix] == held) {
         ICoreWebView2AcceleratorKeyPressedEventArgs_put_Handled(args, TRUE);
         // At the press, and not again and again while it is held.
@@ -135,7 +147,7 @@ static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from,
         return S_OK;
     }
     ICoreWebView2AcceleratorKeyPressedEventArgs2 *more = NULL;
-    if (held == ('F' | 1u << 16) && SUCCEEDED(ICoreWebView2AcceleratorKeyPressedEventArgs_QueryInterface(args, &IID_ICoreWebView2AcceleratorKeyPressedEventArgs2, (void **)&more))) {
+    if (held == ('f' | 1u << 16) && SUCCEEDED(ICoreWebView2AcceleratorKeyPressedEventArgs_QueryInterface(args, &IID_ICoreWebView2AcceleratorKeyPressedEventArgs2, (void **)&more))) {
         ICoreWebView2AcceleratorKeyPressedEventArgs2_put_IsBrowserAcceleratorKeyEnabled(more, TRUE);
         ICoreWebView2AcceleratorKeyPressedEventArgs2_Release(more);
     }
@@ -281,5 +293,57 @@ static HRESULT STDMETHODCALLTYPE may(Ear *me, ICoreWebView2 *from, ICoreWebView2
 }
 TABLE(may, PermissionRequestedEvent);
 
+// The process of the page is told, so that the window can hold it to a limit. It is asked for when a document begins, before any script of that runs ("ContentLoading ... fires before any content is loaded, including
+// scripts"), for a page that loads itself anew can get another one. What a strange frame inside of the page takes is not in it: that has a process of its own.
+static UINT32 main_frame(const View *v) {
+    ICoreWebView2_20 *page = NULL; UINT32 id = 0;
+    if (v->page && SUCCEEDED(ICoreWebView2_QueryInterface(v->page, &IID_ICoreWebView2_20, (void **)&page))) { ICoreWebView2_20_get_FrameId(page, &id); ICoreWebView2_20_Release(page); }
+    return id;
+}
+static BOOL has_frame(ICoreWebView2ProcessExtendedInfo *one, UINT32 id) {
+    ICoreWebView2FrameInfoCollection *all = NULL; ICoreWebView2FrameInfoCollectionIterator *at = NULL;
+    BOOL found = FALSE, more = FALSE;
+    if (FAILED(ICoreWebView2ProcessExtendedInfo_get_AssociatedFrameInfos(one, &all)) || !all) return FALSE;
+    if (SUCCEEDED(ICoreWebView2FrameInfoCollection_GetIterator(all, &at)) && at) {
+        ICoreWebView2FrameInfoCollectionIterator_get_HasCurrent(at, &more);
+        while (more && !found) {
+            ICoreWebView2FrameInfo *any = NULL; ICoreWebView2FrameInfo2 *frame = NULL; UINT32 its = 0;
+            if (SUCCEEDED(ICoreWebView2FrameInfoCollectionIterator_GetCurrent(at, &any)) && any) {
+                if (SUCCEEDED(ICoreWebView2FrameInfo_QueryInterface(any, &IID_ICoreWebView2FrameInfo2, (void **)&frame))) { ICoreWebView2FrameInfo2_get_FrameId(frame, &its); ICoreWebView2FrameInfo2_Release(frame); }
+                ICoreWebView2FrameInfo_Release(any);
+            }
+            found = its == id;
+            if (FAILED(ICoreWebView2FrameInfoCollectionIterator_MoveNext(at, &more))) more = FALSE;
+        }
+        ICoreWebView2FrameInfoCollectionIterator_Release(at);
+    }
+    ICoreWebView2FrameInfoCollection_Release(all);
+    return found;
+}
+static HRESULT STDMETHODCALLTYPE listed(Ear *me, HRESULT how, ICoreWebView2ProcessExtendedInfoCollection *all) {
+    UINT count = 0, id = speaks(me->view) ? main_frame(me->view) : 0;
+    if (FAILED(how) || !all || !id) return S_OK;
+    ICoreWebView2ProcessExtendedInfoCollection_get_Count(all, &count);
+    for (UINT ix = 0; ix < count; ix++) {
+        ICoreWebView2ProcessExtendedInfo *one = NULL; ICoreWebView2ProcessInfo *process = NULL; INT32 pid = 0;
+        if (FAILED(ICoreWebView2ProcessExtendedInfoCollection_GetValueAtIndex(all, ix, &one)) || !one) continue;
+        if (has_frame(one, id) && SUCCEEDED(ICoreWebView2ProcessExtendedInfo_get_ProcessInfo(one, &process)) && process) { ICoreWebView2ProcessInfo_get_ProcessId(process, &pid); ICoreWebView2ProcessInfo_Release(process); }
+        ICoreWebView2ProcessExtendedInfo_Release(one);
+        if (pid) { workspace_view_put(RUNS, me->view, pid); break; }
+    }
+    return S_OK;
+}
+TABLE(listed, GetProcessExtendedInfosCompleted);
+static HRESULT STDMETHODCALLTYPE loads(Ear *me, ICoreWebView2 *from, ICoreWebView2ContentLoadingEventArgs *args) {
+    (void)from; (void)args;
+    ICoreWebView2Environment13 *env = NULL;
+    if (SUCCEEDED(ICoreWebView2Environment_QueryInterface(me->view->env, &IID_ICoreWebView2Environment13, (void **)&env))) {
+        ICoreWebView2Environment13_GetProcessExtendedInfos(env, (void *)&me->view->ears[LISTED]);
+        ICoreWebView2Environment13_Release(env);
+    }
+    return S_OK;
+}
+TABLE(loads, ContentLoadingEvent);
+
 // The order of the numbers TOLD and on.
-const Table *const workspace_view_ears[MADE] = { &told_table, &pressed_table, &got_table, &tabbed_table, &broke_table, &wants_table, &starts_table, &window_table, &may_table };
+const Table *const workspace_view_ears[MADE] = { &told_table, &pressed_table, &got_table, &tabbed_table, &broke_table, &wants_table, &starts_table, &window_table, &may_table, &loads_table, &listed_table };

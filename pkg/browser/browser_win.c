@@ -66,6 +66,7 @@ static HRESULT equip(View *v) {
     TRY(ICoreWebView2_add_WebMessageReceived(v->page, (void *)&v->ears[TOLD], &unused));
     TRY(ICoreWebView2_add_ProcessFailed(v->page, (void *)&v->ears[BROKE], &unused));
     TRY(ICoreWebView2_add_NavigationStarting(v->page, (void *)&v->ears[STARTS], &unused));
+    TRY(ICoreWebView2_add_ContentLoading(v->page, (void *)&v->ears[LOADS], &unused));
     TRY(ICoreWebView2_add_NewWindowRequested(v->page, (void *)&v->ears[WINDOW], &unused));
     TRY(ICoreWebView2_add_PermissionRequested(v->page, (void *)&v->ears[MAY], &unused));
     TRY(ICoreWebView2_add_WebResourceRequested(v->page, (void *)&v->ears[WANTS], &unused));
@@ -236,6 +237,26 @@ void workspace_view_keys(uint32_t n) {
     PostMessageW(g.window, KEYS_TO_PAGE, n, 0);
 }
 
+// The keys of our window that lead into this page now, such as Esc while Search lies over it. They change hands at the key itself: in our next turn a letter that comes at once is Blood's already, and is lost
+// (0 of 20 words were whole in the trial, and 20 of 20 this way).
+void workspace_view_leads(uint32_t n, const uint32_t *keys, uint64_t many) {
+    g.led = n; g.many_leads = many < 4 ? many : 4;
+    for (uint64_t ix = 0; ix < g.many_leads; ix++) g.leads[ix] = keys[ix];
+}
+static void lead(uint32_t held) {
+    View *v = view_of(g.led);
+    if (!v || !v->controller || v->hidden) return;
+    for (uint64_t ix = 0; ix < g.many_leads; ix++) if (g.leads[ix] == held) {
+        g.many_leads = 0;
+        v->covered = FALSE;
+        EnableWindow(v->host, TRUE);
+        g.keys = v->n;
+        ICoreWebView2Controller_MoveFocus(v->controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        workspace_view_put(LED, v, 0);
+        return;
+    }
+}
+
 void workspace_view_tell(uint32_t n, const wchar_t *text) { View *v = view_of(n); if (v && v->page) ICoreWebView2_PostWebMessageAsString(v->page, text); }
 
 static void end_wait(Wait *wait) {
@@ -298,6 +319,8 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
     switch (code) {
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: workspace_view_to_window(); g.down = TRUE; break;
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: g.down = FALSE; break;
+        // Blood hears of it first, and of the keys that are gone after it.
+        case WM_KEYDOWN: case WM_SYSKEYDOWN: if (g.many_leads) { LRESULT how = DefSubclassProc(window, code, w, l); lead(workspace_view_held((uint32_t)w)); return how; } break;
         case KEYS_TO_PAGE: {
             View *v = view_of((uint32_t)w);
             if (v && g.keys == w && v->controller) ICoreWebView2Controller_MoveFocus(v->controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -333,7 +356,7 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
 }
 
 // Once, on the thread of the window. `store`: a folder for what the browser keeps. `loader`: the full path of Microsoft's small library that finds the browser part.
-// `ours`: keys of our window, each the number of Windows with Ctrl, Shift and Alt as the bits 16, 17 and 18. 0: it did not work.
+// `ours`: keys of our window, each as `workspace_view_key` says it, with Ctrl, Shift and Alt as the bits 16, 17 and 18. 0: it did not work.
 uint32_t workspace_view_begin(uint64_t window, const wchar_t *store, const wchar_t *loader, const uint32_t *ours, uint64_t many) {
     HWND to = (HWND)(uintptr_t)window;
     if (g.window || !to) return 0;
@@ -357,6 +380,6 @@ void workspace_view_end(void) {
     RemoveWindowSubclass(g.window, heard, OURS);
     workspace_view_empty();
     // The three texts stay: the thread that goes ahead may still read two of them, and the program ends.
-    g.window = NULL; g.keys = 0; g.pulled = g.down = g.warming = g.hidden = g.away = FALSE;
+    g.window = NULL; g.keys = 0; g.many_leads = 0; g.pulled = g.down = g.warming = g.hidden = g.away = FALSE;
     CoUninitialize();
 }

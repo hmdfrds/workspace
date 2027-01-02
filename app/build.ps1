@@ -45,12 +45,15 @@ $runtime = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redis
     Sort-Object { $_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
 if (-not $runtime) { throw 'vcruntime140.dll was not found in Visual Studio.' }
 Copy-Item -Force $runtime.FullName $to
+# It finds the browser part of Windows, which shows a custom page (pkg/browser, #1153).
+Copy-Item -Force (Join-Path $PSScriptRoot '..\pkg\browser\microsoft\WebView2Loader.dll') $to
 # The licence says itself that it goes with every copy (#51).
 Copy-Item -Force (Join-Path $PSScriptRoot '..\LICENSE') (Join-Path $to 'LICENSE.txt')
 # What belongs to others, in words and with their texts. Blood packs its three beside its `bin` (tools/install/package-windows.ps1:340 of v0.0.28). They are those of the Blood in PATH:
 # when that one hands over to the version that workspace.blood names, they are of the other one. On GitHub, where the releases are built, both are the same (.github/actions/setup).
 $texts = Join-Path $to 'Licences of the parts'
-New-Item -ItemType Directory -Force (Join-Path $texts 'Blood') | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $texts 'Blood'), (Join-Path $texts 'WebView2') | Out-Null
+Copy-Item -Force (Join-Path $PSScriptRoot '..\pkg\browser\microsoft\LICENSE.txt') (Join-Path $texts 'WebView2')
 Copy-Item -Force (Join-Path $PSScriptRoot 'parts.txt') (Join-Path $texts 'README.txt')
 $blood = Split-Path (Split-Path (Get-Command blood).Source)
 foreach ($text in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt') { Copy-Item -Force (Join-Path $blood $text) (Join-Path $texts 'Blood') }

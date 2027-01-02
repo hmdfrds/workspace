@@ -1,0 +1,190 @@
+/// What the window puts into each page before everything else: our script, and the style of normal elements (#1153, docs/design/pages.md). The page writes `ws.ask`, `ws.do` and `ws.live`, and the rest is found out here: whose hand it was, which
+/// words were typed, which of them an act takes along, and when to draw again. speech.blood is the window's side of each message.
+///
+/// In this text each `$$` stands for one dollar sign.
+/// Tests: in_page_tests.blood holds it against the guide, app/page_live_tests.blood tries it in the browser part itself, and it was tried in 24 pages of two models: workspace-evidence, docs/design/trials/1153-page-words.
+namespace custom
+
+const IN_PAGE: str = "// The program's side of a page on the screen: `ws`, the words that somebody has typed, and whose hand it was. The first script of every page.
+(() => {
+  if (top !== self || !window.chrome?.webview) return
+  const host = chrome.webview, post = m => host.postMessage(JSON.stringify(m))
+
+  // ---- Whose hand ----
+  // A real press counts for the whole task that it began, and for what the browser does in that task by itself: click, submit, change. `window.event` is empty inside of a web component, and
+  // `isActive` alone is true for a timer 5 s after any press. 20 of 20 cases in a real window (workspace-evidence, trials/1153-window, 4).
+  let hands = 0, carried = false, pressed = null, down = false
+  const end = new MessageChannel(), shutting = new WeakSet(), shut = HTMLDialogElement.prototype.close
+  end.port1.onmessage = () => { hands-- }
+  const hand = () => { hands++; chain = 0; end.port2.postMessage(0) }
+  const mine = () => hands > 0 || (carried && navigator.userActivation.isActive)
+  const onReal = (types, what) => { for (const t of types) addEventListener(t, e => { if (e.isTrusted) what(e) }, true) }
+  onReal(['click', 'dblclick', 'keydown', 'keypress', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup'], hand)
+  // No script can change a list or a text so that its event is a real one. A box it can, with click().
+  onReal(['change'], e => { if (!['checkbox', 'radio'].includes(e.target.type) && navigator.userActivation.isActive) hand() })
+  // A <dialog> tells of its end in a later task, so it remembers who ended it.
+  addEventListener('submit', e => { if (hands && e.target.method === 'dialog') shutting.add(e.target.closest('dialog')) }, true)
+  HTMLDialogElement.prototype.close = function (...a) { if (hands) shutting.add(this); return shut.apply(this, a) }
+  addEventListener('close', e => { if (shutting.delete(e.target)) hand() }, true)
+
+  // ---- Asking, doing, drawing ----
+  const waits = new Map(), lives = new Set()
+  let next = 0, writing = false, late = false, chain = 0
+  // Values as the words of a command, \"project=shop\", as an ask and an act take them everywhere (`wordsOf` of pkg/script/hand.blood).
+  const wordsOf = values => {
+    if (values === null || typeof values !== 'object' || Array.isArray(values)) throw new Error('The values go into an object, as in { project }.')
+    const word = (name, v) => {
+      if (typeof v === 'string' || typeof v === 'number' && Number.isFinite(v)) return name + '=' + v
+      if (typeof v === 'boolean') return name + '=' + (v ? 'yes' : 'no')
+      throw new Error(`\"$${name}\" is $${v === null ? 'null' : typeof v === 'number' ? v : 'of the kind ' + typeof v}. A value is text, a number, yes or no, or a list of these.`)
+    }
+    return Object.entries(values).filter(([, v]) => v !== undefined).flatMap(([name, v]) => Array.isArray(v) ? v.map(one => word(name, one)) : [word(name, v)])
+  }
+  const call = act => (name, values = {}) => new Promise((done, fail) => {
+    if (typeof name !== 'string' || !name) throw new Error(`Say what you want, as in ws.ask('branches').`)
+    const words = wordsOf(values)
+    // Drawn because something changed, it changes something, and is drawn again: without an end. Somebody's hand or a drawing by the clock begins anew.
+    if (act && !mine() && [...lives].some(f => f.on && f.changed) && ++chain > 20) return fail(new Error(`\"$${name}\" was not done: this page does it each time it is drawn, and is drawn each time something was done. An act belongs behind a button`))
+    const id = ++next
+    waits.set(id, { done, fail, hand: mine(), act })
+    post(act ? { act: name, words, id, hand: mine(), from: from(leaves(values)) } : { ask: name, words, id, hand: mine() })
+  })
+  // One drawing at a time, and one more when something has changed meanwhile: an old answer never draws over a new one.
+  const again = async (f, changed) => {
+    f.want = true; f.changed = changed; if (f.on) return
+    f.on = true; try { while (f.want) { f.want = false; await f.fn() } } finally { f.on = false }
+  }
+  // Nothing is drawn under a finger or into an open word.
+  const redraw = (some = lives, changed = true) => { if (writing || down) late = true; else for (const f of some) again(f, changed) }
+  const rested = () => { if (late && !writing && !down) { late = false; redraw() } }
+  const live = (fn, { every } = {}) => { const f = { fn }; lives.add(f); if (every) setInterval(() => { chain = 0; redraw([f], false) }, Math.max(1, every) * 1000); return again(f, false) }
+  window.ws = Object.freeze({ ask: call(false), do: call(true), live })
+  onReal(['pointerdown', 'keydown'], e => { pressed = e.composedPath()[0]; down = true })
+  for (const t of ['pointerup', 'pointercancel', 'keyup', 'blur']) addEventListener(t, () => setTimeout(() => { down = false; rested() }), true)
+  addEventListener('compositionstart', () => { writing = true }, true)
+  addEventListener('compositionend', () => { writing = false; setTimeout(rested) }, true)
+
+  // ---- Typed words. The window keeps them, by the name of their field ----
+  const KEEPS = 'input:not([type=password]):not([type=file]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]),textarea,select'
+  const SECRET = /password|one-time-code|cc-/
+  const done = new WeakSet()                    // a field gets its words once: what the page writes later stays
+  let kept = null, at = null
+  const only = (list, el) => list.length === 1 && list[0] === el
+  const key = el => {
+    if (!el.matches?.(KEEPS) || SECRET.test(el.getAttribute('autocomplete') ?? '')) return ''
+    if (el.id && only(document.querySelectorAll('#' + CSS.escape(el.id)), el)) return '#' + el.id
+    if (!el.name) return ''
+    const same = [...document.getElementsByName(el.name)]
+    if (el.type === 'radio') return same.every(e => e.type === 'radio' && e.form === el.form) ? el.name : ''
+    return only(same, el) ? el.name : ''
+  }
+  const many = el => el.multiple && el.options
+  const read = el => el.type === 'checkbox' ? el.checked : el.type === 'radio' ? (document.querySelector(`input[name=\"$${CSS.escape(el.name)}\"]:checked`)?.value ?? '') : many(el) ? [...el.selectedOptions].map(o => o.value) : el.value
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const write = (el, v) => {
+    if (el.type === 'checkbox') el.checked = v; else if (el.type === 'radio') el.checked = el.value === v
+    else if (many(el)) for (const o of el.options) o.selected = v.includes(o.value); else el.value = v
+    el.dispatchEvent(new Event('input', { bubbles: true }))         // and never `change`: one page called its act twice
+  }
+  const fields = () => [...document.querySelectorAll(KEEPS)]
+  // `value`: as JSON, and \"\" when nothing stands in it any more. The window only keeps it.
+  const keep = el => {
+    const field = key(el), v = read(el), none = v === '' || v === false || v.length === 0
+    if (none) delete kept[field]; else kept[field] = v
+    post({ field, value: none ? '' : JSON.stringify(v) })
+  }
+  const back = () => {
+    if (!kept) return
+    for (const el of fields()) {
+      const k = key(el)
+      if (k in kept && !done.has(el)) { done.add(el); if (!same(read(el), kept[k])) write(el, kept[k]) }
+      if (at && k === at.key && document.activeElement === document.body && el !== at.el) { el.focus(); at.el = el; try { el.setSelectionRange(at.from, at.to) } catch {} }
+    }
+  }
+  // What the page itself has written into such a field since, as `1.5` for `1,5`.
+  const settle = () => { for (const el of fields()) { const k = key(el); if (k in kept && done.has(el) && !same(read(el), kept[k])) keep(el) } }
+  const spot = () => { const el = document.activeElement, k = el ? key(el) : ''; if (k) { at = { key: k, el, from: null, to: null }; try { at.from = el.selectionStart; at.to = el.selectionEnd } catch {} } }
+  onReal(['input'], e => { const el = e.composedPath()[0]; if (!kept || !key(el)) return; done.add(el); keep(el); spot() })
+  document.addEventListener('selectionchange', spot); addEventListener('focusin', spot, true)
+  addEventListener('pointerdown', () => { at = null }, true)
+  new MutationObserver(back).observe(document, { childList: true, subtree: true })
+  // Which fields an act takes along: those whose words are among its values. When two hold the same, the one nearest to the press.
+  const leaves = v => v === null || v === undefined ? [] : typeof v === 'object' ? Object.values(v).flatMap(leaves) : [typeof v === 'number' ? v : String(v).trim()]
+  const carries = (list, words) => list.includes(words) || (words !== '' && list.includes(Number(words.replace(',', '.'))))
+  const from = list => {
+    const all = fields().filter(el => { const k = key(el); return k in (kept ?? {}) && typeof kept[k] === 'string' && carries(list, kept[k].trim()) })
+    for (let e = all.length > 1 ? pressed : null; e; e = e.parentElement) { const near = all.filter(el => e.contains(el)); if (near.length) return near.map(key) }
+    return all.map(key)
+  }
+
+  // ---- What the window says ----
+  let ours = []
+  host.addEventListener('message', e => {
+    const m = JSON.parse(e.data)
+    if (m.words) { kept = Object.fromEntries(m.words.map(([field, value]) => [field, JSON.parse(value)])); ours = m.keys; back() }
+    if (m.gone && kept) for (const k of m.gone) {
+      for (const el of fields()) if (key(el) === k && same(read(el), kept[k])) write(el, typeof kept[k] === 'boolean' ? false : many(el) ? [] : '')
+      delete kept[k]
+    }
+    if (kept && (m.changed || m.gone)) setTimeout(settle)
+    if (m.changed) redraw()
+    const w = waits.get(m.id); if (!w) return
+    waits.delete(m.id)
+    // What follows at once from an answer to a press belongs to that press.
+    if (w.hand) { carried = true; let hops = 100; const over = () => { if (hops--) queueMicrotask(over); else carried = false }; over() }
+    if (m.no === undefined) return w.done(m.gives)
+    w.fail(Object.assign(new Error(m.no), { status: m.status, told: true }))
+  })
+
+  // ---- What the window has to hear ----
+  // A \"no\" that nobody has caught stands in the line above already.
+  addEventListener('unhandledrejection', e => { if (!e.reason?.told) post({ fault: String(e.reason?.stack ?? e.reason) }) })
+  addEventListener('error', e => post({ fault: `$${e.message} (line $${e.lineno})` }))
+  addEventListener('securitypolicyviolation', e => post({ fault: `refused: $${e.violatedDirective} $${e.blockedURI} line $${e.lineNumber} $${e.sample}` }))
+  new PerformanceObserver(l => { if (l.getEntriesByName('first-contentful-paint').length) post({ drawn: true }) }).observe({ type: 'paint', buffered: true })
+  // Nothing is drawn while nobody sees the page, as when the window became small meanwhile. It is ready all the same, and not late.
+  const unseen = () => { if (document.hidden && document.readyState === 'complete') post({ drawn: true }) }
+  addEventListener('load', unseen); document.addEventListener('visibilitychange', unseen)
+  // In an open word of an input method the browser part says nothing of a key. Told when it is let go: sooner the next letter wiped the word, and so no word was lost in 60 (the trial, change 7).
+  let want = 0
+  // In there `key` is only \"Process\", so the sign is the one that stands at this place on an English keyboard.
+  const SIGNS = { Backquote: '`', Equal: '=', Minus: '-', NumpadAdd: '+', NumpadSubtract: '-' }
+  const number = e => (SIGNS[e.code] ?? /^(?:Key|Digit|Numpad)([A-Z0-9])$$/.exec(e.code)?.[1].toLowerCase() ?? '\\0').charCodeAt(0) + (e.ctrlKey ? 1 << 16 : 0) + (e.shiftKey ? 1 << 17 : 0) + (e.altKey ? 1 << 18 : 0)
+  let held = ''
+  onReal(['keydown'], e => { if (e.key === 'Process' && !e.repeat && ours.includes(number(e))) { want = number(e); held = e.code } })
+  onReal(['keyup'], e => { if (want && e.code === held) { post({ key: want }); want = 0 } if (e.code === 'Escape' && e.isComposing) post({ esc: true }) })
+  post({ here: true })
+})()"
+
+/// For elements that the page gives no look of its own. The colours come before it (`look_of`), so a page can use them by name. Each rule is written with `:where`, which any rule of the page is stronger than.
+priv const ELEMENTS: str = ":where(html) { background: var(--ground); color: var(--text); font: var(--letters)/1.5 \"Segoe UI\", system-ui, sans-serif; accent-color: var(--accent) }
+:where(body) { margin: 0; padding: 16px 24px 32px; max-width: 72rem }
+:where(h1, h2, h3) { line-height: 1.25; margin: 1.2em 0 .5em; font-weight: 600 }
+:where(h1) { font-size: 1.6em; margin-top: 0 } :where(h2) { font-size: 1.25em } :where(h3) { font-size: 1em }
+:where(p, ul, ol, pre, table, form, fieldset) { margin: 0 0 1em }
+:where(a) { color: var(--accent) }
+:where(small, figcaption) { color: var(--quiet) }
+:where(hr) { border: 0; border-top: 1px solid var(--line); margin: 1.5em 0 }
+:where(button, input, select, textarea) { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); padding: 3px 10px; min-height: 28px; box-sizing: border-box }
+:where(input[type=checkbox], input[type=radio]) { min-height: 0; padding: 0; width: 16px; height: 16px; vertical-align: -2px }
+:where(input[type=color]) { padding: 2px; width: 44px } :where(input[type=range]) { padding: 0 }
+:where(textarea) { padding: 6px 10px; min-height: 5em }
+:where(button) { cursor: pointer; font-weight: 500 }
+:where(button:hover:not(:disabled)) { border-color: var(--quiet) } :where(button:active:not(:disabled)) { background: var(--line) }
+:where(:disabled) { opacity: .5; cursor: default }
+:where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px }
+:where(::placeholder) { color: var(--quiet) }
+:where(table) { border-collapse: collapse } :where(th, td) { text-align: start; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top } :where(th) { color: var(--quiet); font-weight: 500 }
+:where(pre, code, kbd, samp) { font-family: Consolas, ui-monospace, monospace; font-size: .92em }
+:where(pre) { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow: auto }
+:where(dialog) { color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; padding: 20px } :where(dialog)::backdrop { background: rgb(0 0 0 / .45) }
+:where(fieldset) { border: 1px solid var(--line); border-radius: 6px } :where(details > summary) { cursor: pointer }
+:where(img, video, canvas, svg) { max-width: 100% }"
+
+/// The style of a page in the colours of the window: "--ground" and the others that the guide names. `letters`: how large the words of the window are.
+pub fn look_of(t: look.Tones, letters: f32) -> str {
+    let all: Vec<str> = []
+    for (name, color) in [("ground", t.page), ("panel", t.side), ("line", t.line), ("text", t.ink), ("quiet", t.soft), ("accent", t.accent), ("good", t.green), ("bad", t.red)] { all.push("--${name}: #${hex(color)}") }
+    "html { color-scheme: ${if t.light() { "light" } else { "dark" }}; ${std.text.join(all, "; ")}; --letters: ${letters.to_u64()}px }\n${ELEMENTS}"
+}
+priv fn hex(color: u32) -> str { let all: Vec<u8> = []; all.push_hex(color.to_u64(), 6, .Lower); std.text.from_utf8_lossy(all) }

@@ -14,7 +14,7 @@
 #include "microsoft/WebView2.h"
 
 // What came, as browser.blood reads it.
-enum { SAID = 1, READY, FAILED, TOOK, LEFT, KEY, ASKED, GOES };
+enum { SAID = 1, READY, FAILED, TOOK, LEFT, KEY, ASKED, GOES, RUNS, LED };
 
 // Messages to our own window, far above those of Blood (WM_APP + 1, shell_win.c:10 of v0.0.28).
 enum { KEYS_TO_PAGE = WM_APP + 201, WARMED = WM_APP + 202, FAILS = WM_APP + 203 };
@@ -23,7 +23,7 @@ typedef struct View View;
 // One handler of COM. All handlers of a view are counted together with it, so it stays in memory until the browser has let go of the last one: an answer may come after the view was closed.
 typedef struct { const void *table; View *view; } Ear;
 typedef struct { void *ask, *add, *let, *call; const IID *is; } Table;
-enum { TOLD, PRESSED, GOT, TABBED, BROKE, WANTS, STARTS, WINDOW, MAY, MADE, EARS };
+enum { TOLD, PRESSED, GOT, TABBED, BROKE, WANTS, STARTS, WINDOW, MAY, LOADS, LISTED, MADE, EARS };
 
 // A file that the page waits for.
 typedef struct Wait { struct Wait *next; uint32_t n; ICoreWebView2WebResourceRequestedEventArgs *args; ICoreWebView2Deferral *until; } Wait;
@@ -57,6 +57,7 @@ extern struct Workspace_views {
     ULONGLONG ahead; BOOL warming;  // when a thread went ahead to the browser part, and whether it is still on its way
     View *views;
     uint32_t keys;                  // the view that shall have the keys, 0: our window
+    uint32_t led, leads[4]; uint64_t many_leads;    // the keys of our window that lead into this view now
     uint64_t presses, press;        // all presses, and the last one that gave our window the keys
     BOOL down;                      // it is still held
     uint32_t last_wait;
@@ -81,4 +82,6 @@ void workspace_view_no(uint32_t n, int64_t why);
 void workspace_view_empty(void);
 void workspace_view_to_window(void);
 void workspace_view_reply(View *v, ICoreWebView2WebResourceRequestedEventArgs *args, int status, const wchar_t *heads, const uint8_t *body, uint64_t size);
-uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address);   // here for its test, browser_tests.blood
+uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address);   // both here for their tests, browser_tests.blood
+uint32_t workspace_view_key(uint32_t code);
+uint32_t workspace_view_held(uint32_t code);

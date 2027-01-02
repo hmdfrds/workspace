@@ -1,0 +1,182 @@
+/// A custom page on the screen, in the program (#1153, docs/design/pages.md). pkg/custom says what it wants, pkg/browser shows it, the book of the pages answers it (custom.blood), and none of the three knows another.
+///
+///     a press in the page ──browser.heard──▶ custom.State.on ──Want──┬──▶ the book, a link, a stop         (`State.custom_out`, after each message)
+///                                                                    └──▶ browser.open, tell, answer …     (`State.show_page`, after each picture)
+///
+/// Two things are never asked of a page but worked out after every picture, so they cannot be forgotten: where it lies and whether something covers it, and who has the keys.
+/// For the keys there is one truth, the part of Blood that has them: is it the place of the page, then the page gets them, else the window. So whatever gives the keys back after Search, a question
+/// or F6 (front.blood, navigation.blood) gives them back to the page too, and knows nothing of it.
+/// Tests: page_view_tests.blood, and with the real browser part page_live_tests.blood.
+namespace workspace
+
+/// What the browser part was told last.
+struct PageView {
+    /// Where the browser keeps what the pages save in it, and the library that finds the browser. From main.blood.
+    store: str = ""
+    loader: str = ""
+    /// None: nobody has needed it yet. False: there is none, so nothing can be shown.
+    begun: Option<bool> = .None
+    view: u32 = 0
+    at: browser.Place = browser.Place {}
+    seen: bool = false
+    covered: bool = false
+    keys: bool = false
+    /// The keys of the window that lead into the page now (`State.leads`), as numbers.
+    leads: Vec<u64> = []
+    /// The thread that ends the process of the page when it takes too much (pkg/script/memory.blood). 0: none.
+    watch: u64 = 0
+    /// For it, from the last messages.
+    wants: Vec<custom.Want> = []
+}
+
+/// The keys that belong to the window also while a page has them: those that work in every place. A test holds them against what the window binds there. Ctrl+F is the search of the browser, and all others are the page's.
+const OURS: [(ui.KeyIn, ui.Mods); 13] = [
+    (.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }), (.Char { ch: 'n' }, ui.Mods { cmd: true, shift: true }), (.Char { ch: 'n' }, ui.Mods { cmd: true }), (.Char { ch: '`' }, ui.Mods { cmd: true })
+    (.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true }), (.F { n: 6 }, ui.Mods {}), (.Left, ui.Mods { opt: true })
+    // The letters of the window, which are those of the page too. Plus lies on a key of its own, or above "=".
+    (.Char { ch: '=' }, ui.Mods { cmd: true }), (.Char { ch: '=' }, ui.Mods { cmd: true, shift: true }), (.Char { ch: '+' }, ui.Mods { cmd: true }), (.Char { ch: '+' }, ui.Mods { cmd: true, shift: true })
+    (.Char { ch: '-' }, ui.Mods { cmd: true }), (.Char { ch: '0' }, ui.Mods { cmd: true })
+]
+
+/// Its number for the browser part: the sign, and for one without a sign that of Windows (learn.microsoft.com, "Virtual-Key Codes"): VK_F1 and on, VK_LEFT.
+fn number_of(key: ui.KeyIn, mods: ui.Mods) -> u64 {
+    let (sign, code) = match key {
+        .Char { ch } => (ch, 0u32)
+        .F { n } => (0u32, 0x6F + n.to_u32())
+        .Left => (0u32, 0x25u32)
+        // None of ours. A test walks `OURS`.
+        _ => (0u32, 0u32)
+    }
+    browser.number(browser.Key { sign, code, ctrl: mods.cmd, shift: mods.shift, alt: mods.opt }).to_u64()
+}
+
+/// The area hears of every change of the place and of the look from here, and the book and the links get what it wants. `answer` calls it after every message.
+fn State.custom_out(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    // What an AI shows is a second window, and there is no place in it for a page.
+    if s.guest() { return }
+    s.custom.stands(s.place == Place.Custom)
+    if s.place == Place.Custom { s.custom.wears(custom.look_of(s.settings.colors().fill, s.reading().text)) }
+    for w in move std.mem.replace(mut s.custom.wants, []) {
+        match move w {
+            .Ask { sight, by, want } => s.ask_page(0, by, want, .Some(sight))
+            .Stop { run } => s.ask_page(0, "You", .Stop { run })
+            .Follow { address } => if address.starts_with(CUSTOM) { cmds.send(.Custom(.Open { page: address[CUSTOM.len..address.len].clone() })) } else { s.follow(addresses.read("", address), mut cmds) }
+            .Web { address } => s.follow(.Web { url: address }, mut cmds)
+            // Its asks end with it.
+            .Close { view } => { s.jobs.push(.Page(.Closed { view })); s.page_view.wants.push(.Close { view }) }
+            other => s.page_view.wants.push(move other)
+        }
+    }
+}
+priv const CUSTOM: str = "Custom/"
+
+/// Whether nothing of the ground of the window may lie in the middle: the page is seen through it.
+fn State.shows_custom(s: State) -> bool { s.place == Place.Custom && s.middle() == Middle.Page && s.custom.shown() is .Some(_) }
+
+/// Something of the window floats above the page, or it asks something.
+priv fn State.covers_custom(s: State) -> bool { s.front() != Front.Page || s.leaving is .Some(_) || s.drags() }
+
+/// The keys of the window that give the keys to the page when they are pressed now: Esc, when what lies over the page closes with it and the page had the keys before, and F6 in the chat. The browser part does it
+/// at the key itself, for what somebody types right after it is in the page then (docs/design/browser.md).
+priv fn State.leads(s: State, seen: bool) -> Vec<u64> {
+    let page = custom.keys_id(custom_home())
+    let (esc, f6) = (browser.number(browser.Key { code: 0x1B }).to_u64(), number_of(.F { n: 6 }, ui.Mods {}))
+    if !seen || s.leaving is .Some(_) || s.drags() { return [] }
+    match s.front() {
+        .Page => if s.chat.draft.keys { [f6] } else { [] }
+        // It opens from the chat or from a page of ours, and gives them back there (`State.lend_keys`).
+        .Beside => []
+        // While a tag gets a new name there, Esc only ends that.
+        .Search => if s.above.search.id == page && s.search.naming is .None { [esc] } else { [] }
+        .Quick => if s.above.quick.id == page { [esc] } else { [] }
+    }
+}
+
+/// Once for each picture, before anybody sees it: what the page shall hear, and where it lies now. `window`: its number in Windows. True when something here is another one now.
+fn State.show_page(mut s: State, mut scene: ui.Scene<Msg>, window: u64, scale: f32) -> bool needs { browser.Views, script.Memory } {
+    let at = browser.Place {}
+    let seen = false
+    if s.custom.shown() is .Some((view, _)) && scene.surface(custom.SLOT) is .Some(place) {
+        at = place_of(place.rect, scale)
+        seen = place.visible && s.page_view.wants.find(|w| w is .Close { view: v } && v == view) is .None
+    }
+    let some = s.page_view.wants.len() > 0
+    for w in move std.mem.replace(mut s.page_view.wants, []) {
+        match move w {
+            .Open { view, origin } => {
+                if s.page_view.begun is .None { s.page_view.begun = .Some(browser.begin(window, s.page_view.store, s.page_view.loader, [browser.key(number_of(k, m).to_i64()) for (k, m) in OURS])) }
+                if s.page_view.begun == .Some(true) {
+                    browser.open(view, origin, at)
+                    s.page_view.view = view
+                    s.page_view.at = at
+                    s.page_view.seen = true
+                    s.page_view.covered = false
+                    s.page_view.keys = false
+                }
+                else { ui.dispatch_with(mut scene, mut s, .Custom(.Failed { view, why: NO_BROWSER }), draw, on) }
+            }
+            .Close { view } => { browser.close(view); if s.page_view.view == view { let _ = s.unwatched(); s.page_view.view = 0; s.page_view.keys = false; s.page_view.leads = [] } }
+            .Tell { view, text } => browser.tell(view, text)
+            .Answer { view, wait, status, heads, body } => browser.answer(view, wait, status, heads, body)
+            .Key { number } => if key_in(number) is .Some((key, mods)) { scene.input_with(mut s, .Key { key, mods }, draw, on) }
+            .EndWord => browser.end_word()
+            // The book and the links have theirs already (`State.custom_out`).
+            .Ask { .. } | .Stop { .. } | .Follow { .. } | .Web { .. } => {}
+        }
+    }
+    let p = s.page_view.clone()
+    if p.view == 0 { return some }
+    let leads = s.leads(seen)
+    if leads != p.leads { browser.leads(p.view, [browser.key(n.to_i64()) for n in leads]) }
+    if at != p.at || seen != p.seen { browser.place(p.view, at, seen) }
+    let covered = s.covers_custom()
+    if covered != p.covered { browser.cover(p.view, covered) }
+    let keys = seen && !covered && scene.focused() == custom.keys_id(custom_home())
+    if keys != p.keys { browser.keys(if keys { p.view } else { 0 }) }
+    s.page_view.at = at
+    s.page_view.seen = seen
+    s.page_view.covered = covered
+    s.page_view.keys = keys
+    s.page_view.leads = move leads
+    some
+}
+priv const NO_BROWSER: str = "Pages cannot be shown on this computer"
+
+priv const TOO_MUCH: str = "It took more than 1 GB of memory and was ended"
+/// True when the process of the page was ended for its memory.
+priv fn State.unwatched(mut s: State) -> bool needs { script.Memory } { script.unwatched(std.mem.replace(mut s.page_view.watch, 0)) }
+
+/// What the pages said since the last turn. True when something came.
+fn State.hear_page(mut s: State, mut scene: ui.Scene<Msg>) -> bool needs { browser.Views, script.Memory } {
+    let all = browser.heard()
+    for c in all { s.page_says(mut scene, c) }
+    all.len() > 0
+}
+fn State.page_says(mut s: State, mut scene: ui.Scene<Msg>, c: browser.Came) needs { browser.Views, script.Memory } {
+    let view = c.view
+    let m: custom.Msg = match c.what {
+        .Ready { .. } => .Ready { view }
+        // A page can grow without an end as a script can, and one of those had 20 GB within a minute (docs/design/pages.md).
+        .Runs { process } => { if view == s.page_view.view { let _ = s.unwatched(); s.page_view.watch = script.watched(process, script.MOST_MEMORY) }; return }
+        .Failed { why } => .Failed { view, why: if view == s.page_view.view && s.unwatched() { TOO_MUCH.clone() } else { why.clone() } }
+        .Said { text } => .Said { view, text: text.clone() }
+        .Asked { wait, address, method, range } => .Asked { view, wait, address: address.clone(), method: method.clone(), range: range.clone() }
+        .Goes { address, hand } => .Goes { view, address: address.clone(), hand }
+        // The browser part was quicker than this picture. Should the key have done something else here, `show_page` takes the keys back.
+        .Led => { s.page_view.keys = true; s.page_view.covered = false; s.page_view.leads = []; return }
+        // Somebody pressed in it, so its place gets the keys here too, and `show_page` finds them there.
+        .Took => { s.page_view.keys = true; scene.input_with(mut s, .Focus { id: custom.keys_id(custom_home()) }, draw, on); return }
+        .Left { back } => { scene.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: back } }, draw, on); return }
+        .Pressed { key } => { if key_in(browser.number(key).to_u64()) is .Some((k, mods)) { scene.input_with(mut s, .Key { key: k, mods }, draw, on) }; return }
+    }
+    ui.dispatch_with(mut scene, mut s, .Custom(move m), draw, on)
+}
+
+priv fn key_in(number: u64) -> Option<(ui.KeyIn, ui.Mods)> { for (key, mods) in OURS { if number_of(key, mods) == number { return .Some((key, mods)) } }; .None }
+
+/// From points to the pixels of the window. Left and right are rounded each, so that no line of the ground is left between the page and what is beside it.
+priv fn place_of(r: ui.Rect, scale: f32) -> browser.Place {
+    let (x, y) = ((r.x * scale).round().to_i32(), (r.y * scale).round().to_i32())
+    browser.Place { x, y, w: (r.right() * scale).round().to_i32() - x, h: (r.bottom() * scale).round().to_i32() - y }
+}
+fn custom_home() -> ui.Id { root_id().child("middle").child("custom") }
