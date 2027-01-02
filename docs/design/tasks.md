@@ -8,7 +8,7 @@ You can also start with a task page. Its first line is its title. Boxes inside a
 
 ## 2. The screen
 
-The title field comes first. Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion. Taking a tick away opens the boxes that this tick closed, whatever happened to its card in between and also where a box has moved on its day or got a date or a reason. A box whose words are others by now, or that several pages share, stays as it is. Was the task ticked elsewhere or before Workspace started, its newest box opens, for an older one with the same words can be older work (#1186).
+The title field comes first. **Ctrl+V** with a picture puts it beside the title ("1 picture ×"), and Enter puts it on the page below. Each part of a request keeps its own. Without a few words there is no task, and the picture waits ([#1286](https://github.com/hmdfrds/workspace/issues/1286)). Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion. Taking a tick away opens the boxes that this tick closed, whatever happened to its card in between and also where a box has moved on its day or got a date or a reason. A box whose words are others by now, or that several pages share, stays as it is. Was the task ticked elsewhere or before Workspace started, its newest box opens, for an older one with the same words can be older work (#1186).
 
 Cards run left to right. Those you can work on come first, then those with a reason to wait. Each group starts with undated tasks, newest day first. On the same day, pages precede boxes. Boxes follow their order on the day. Future tasks follow, nearest date first.
 
@@ -81,6 +81,7 @@ On a daily action line this also adds a box. Ctrl+Z undoes the conversion in one
 | Key | What happens |
 |---|---|
 | Ctrl+N | New task. Enter or Esc returns to where you were. In the Wiki this makes a page. |
+| Ctrl+V in the title | Put the copied picture on the page that Enter makes (Windows only so far). What it asks of the clipboard is done before the next key counts (`State.settle_clipboard`). |
 | Ctrl+F on a page | [Find in this page](find-in-page.md) |
 | Ctrl+L | Add or remove the box on the selected lines. Ticks stay a separate action. |
 | `[]` then Space at the start of a line | Make an empty box |

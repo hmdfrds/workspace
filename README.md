@@ -92,7 +92,7 @@ back, also of what the AI took away.
   it. `#` in Search lists all tags, and "Rename" gives one another name in all of these places.
 - **Search**: Ctrl+Shift+F opens a window above whatever you do, with your marked words in it. Enter opens what was found at its line. Esc closes it, and your caret is where it was.
 - **A line for the AI**: Ctrl+Enter on the page of the day gives the line to the AI, word for word. Behind it stands where the work is: with the AI, asks you, not pushed, pushed, in develop, answered or no answer. When the next move is yours, the line stands in the menu under "Waiting for you", in every place. A click shows its commits, and the chat goes to the answer. What the small cross or a tick took away there comes back with "Undo", which stands in the row until the mouse leaves the menu. The sign beside it is "Reply": what you write next, such as "push it", belongs to that line. The program adds nothing to the page.
-- **Pictures**: Ctrl+V puts a copied picture or picture file on the page (Windows only so far). A double click opens it large.
+- **Pictures**: Ctrl+V puts a copied picture or picture file on the page, or with the title of a new task (Windows only so far). A double click opens it large.
 - **Diagrams**: ask the AI for one, on a page of the wiki or of a day. It is a small text file that the AI changes by one line, and
   the diagram on the screen follows at once. A click opens it large: there you pull boxes, colour and rename them. Boxes can hold
   code, tables and pictures, and the buttons above it show other cases of the same diagram.
