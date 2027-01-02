@@ -5,13 +5,27 @@ namespace workspace
 fn in_windows() -> desk.Desk<State, Msg> {
     let d = window("")
     d.s.settings.roots.folders = ["C:/shop"]
-    d.s.join_chat("ses_1")
+    joins(mut d, "ses_1")
     arrive(mut d, "", [talk.Said { id: "msg_1", who: .Ai, bits: [.Words { text: "The login is fixed" }] }])
     d.s.chat.jobs = []
     d
 }
 
-fn arrive(mut d: desk.Desk<State, Msg>, linux: str, said: Vec<talk.Said>) { d.send(.Chat(.Told(.Of { at: d.s.chat.talk.origin(), what: .Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "", linux: linux.clone() }, said: said.clone(), mark: "" } }))) }
+/// Follows the chat with this session, as after a start that knows it.
+fn joins(mut d: desk.Desk<State, Msg>, chat: str) {
+    for linux in ["", "Ubuntu", "work"] { d.s.chat.talk.know_place(talk.Place { chat: chat.clone(), linux: linux.clone() }) }
+    d.s.chat.talk.chat = chat.clone()
+    d.s.join_chat()
+}
+
+/// The guard was told what was pressed, and the worker with it has come to its end.
+fn guard_hears(mut d: desk.Desk<State, Msg>) {
+    let (at, place, connection) = (d.s.chat.talk.origin(), d.s.chat.talk.place(), d.s.chat.talk.connection)
+    d.send(.Chat(.Told(at.says(.Observed(talk.Guard { pressed: place.pressed(), works: place.stop })))))
+    d.send(.Chat(.Told(at.says(.Pressed { place, connection }))))
+}
+
+fn arrive(mut d: desk.Desk<State, Msg>, linux: str, said: Vec<talk.Said>) { d.send(.Chat(.Told(.Of { at: talk.Source { chat: d.s.chat.talk.chat.clone(), linux: linux.clone() }, what: .Ready { door: talk.Door { url: "http://127.0.0.1:1", password: "", linux: linux.clone() }, said: said.clone(), mark: "" } }))) }
 
 fn choose_host(mut d: desk.Desk<State, Msg>, host: talk.Host) { d.send(.Settings(.Host(host.clone()))); d.s.other_host() }
 
@@ -20,7 +34,7 @@ test "another place gives another chat, and says where the one before is" {
     assert d.s.settings.host_now == "Windows" && d.s.note == ""
     choose_host(mut d, .Linux { name: "Ubuntu" })
     assert d.s.chat.jobs.len() == 1
-    match d.s.chat.jobs[0] { .Follow { chat, host, near, .. } => assert chat == "ses_1" && host == talk.Host.Linux { name: "Ubuntu" } && near == "C:/shop", _ => assert false }
+    match d.s.chat.jobs[0] { .Follow { places, host, near, .. } => assert places.contains(talk.Source { chat: "ses_1", linux: "Ubuntu" }) && host == talk.Host.Linux { name: "Ubuntu" } && near == "C:/shop", _ => assert false }
     // Nothing of the other place is left, and nothing can be sent to it.
     assert d.s.chat.talk.said.len() == 0 && d.s.chat.talk.door is .None && d.s.chat.talk.link == talk.Link.Joining && d.s.settings.host_now == ""
     // The settings are read again, and nothing begins anew.
@@ -70,66 +84,125 @@ test "a chat that was never connected is not started by a choice" {
     assert d.s.chat.jobs.len() == 0 && d.s.chat.talk.link == talk.Link.Off
 }
 
-/// The worker answers what the window asked about the chat. How many questions there were.
-priv fn chat_finds(mut d: desk.Desk<State, Msg>) -> u64 needs { std.sys.Fs } {
+/// The worker answers what the window asked: the file of the chat, and then the texts for the AI. How often these were asked for.
+priv fn chat_finds(mut d: desk.Desk<State, Msg>, mut keepers: Vec<chat.Keeper>) -> u64 needs { std.sys.Fs } {
     let n = 0u64
+    let _ = draft_by(mut d, mut keepers)
     for j in move std.mem.replace(mut d.s.jobs, []) { if j is .Setup(x) { n += 1; d.send(.ChatFound(opencode.prepare(x))) } else { d.s.jobs.push(move j) } }
     d.scene.invalidate()
     d.show()
     n
 }
 
-priv fn followed(d: desk.Desk<State, Msg>) -> u64 { d.s.chat.jobs.count(|j| j is .Follow { .. }) }
+/// What the last `.Follow` names: its sessions, and the one from before.
+priv fn followed(d: desk.Desk<State, Msg>) -> str {
+    std.text.join([x.clone() for x in [match j { .Follow { places, old, .. } => "follows [${std.text.join([p.chat.clone() for p in places], " ")}] ${old}".trim().clone(), _ => "" } for j in d.s.chat.jobs] if x != ""], ", ")
+}
+
+/// The window on this folder before anything was read, unlike `on_disk`.
+priv fn at_start(dir: str) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } { desk.of(State.of(dir.clone(), std.time.civil_from_days(20_000))) }
 
 /// The button is on the screen.
 priv fn offers(d: desk.Desk<State, Msg>) -> bool { d.words().contains("Connect opencode") }
 
-test "the window does not wait for chat.json: the button comes only when there is no chat, and a click makes one (#938)" {
+/// What a chat left that was connected once: its file, and the texts. `old`: as before #1229.
+priv fn left_behind(folder: str, chat: str, old: bool, text: str) needs { std.test.Asserts, std.sys.Fs } fails { std.sys.IoError } {
+    let _ = set_up(folder, [opencode.Paper { path: LEAD, text: text.clone() }])
+    if old {
+        let wrote = std.sys.Fs.read_text("${folder}/chat.json") ?? ""
+        files.put("${folder}/chat.json", "{\"chat\":\"${chat}\",${wrote[1..wrote.len]}")?
+        return
+    }
+    std.sys.Fs.make_dir_all("${folder}/Chats")?
+    files.put("${folder}/Chats/lead.json", std.json.encode(chat.Kept { field: chat.Draft {}, at: [talk.Place { chat: chat.clone(), linux: "" }] }))?
+}
+
+test "the button comes only when there is no chat, and a click makes one, whose session is in its file at once (#938, #1229)" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        let d = on_disk(dir.path(), [])?
+        let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
         d.s.begin_chat()
         d.scene.invalidate()
         d.show()
         assert !offers(d) && d.words().contains("Connecting to opencode") && !std.sys.Fs.exists("${dir.path()}/AGENTS.md")?
-        assert chat_finds(mut d) == 1 && offers(d) && d.s.chat.talk.why == "" && followed(d) == 0
+        assert chat_finds(mut d, mut k) == 1 && offers(d) && d.s.chat.talk.why == "" && followed(d) == ""
         // Another AI in this folder reads them without opencode (#32).
-        assert std.sys.Fs.exists("${dir.path()}/AGENTS.md")? && !std.sys.Fs.exists("${dir.path()}/${LEAD}")?
+        assert std.sys.Fs.exists("${dir.path()}/AGENTS.md")? && !std.sys.Fs.exists("${dir.path()}/${LEAD}")? && !std.sys.Fs.exists("${dir.path()}/${opencode.CONTROL_FILE}")?
         d.send(.Chat(.Connect))
         let _ = d.s.work(0)
-        assert !offers(d) && followed(d) == 0 && chat_finds(mut d) == 1 && followed(d) == 1
-        assert d.s.chat.talk.chat.starts_with("ses_") && std.sys.Fs.exists("${dir.path()}/${LEAD}")?
+        assert !offers(d) && followed(d) == "" && chat_finds(mut d, mut k) == 1 && followed(d) == "follows []"
+        assert std.sys.Fs.exists("${dir.path()}/${LEAD}")? && std.sys.Fs.exists("${dir.path()}/${opencode.CONTROL_FILE}")?
+        d.send(.Chat(.Told(.Of { at: talk.Source { chat: "ses_new", linux: "Ubuntu" }, what: .Ready { door: talk.Door { url: "", password: "", linux: "Ubuntu" }, said: [], mark: "" } })))
+        let _ = d.s.work(0)
+        let _ = draft_by(mut d, mut k)
         // The next start has it without a click.
-        let next = on_disk(dir.path(), [])?
+        let (next, other): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
         next.s.begin_chat()
-        assert chat_finds(mut next) == 1 && followed(next) == 1 && next.s.chat.talk.chat == d.s.chat.talk.chat
+        std.test.assert_eq_str("the next start", "${chat_finds(mut next, mut other)} ${followed(next)}", "1 follows [ses_new]")
     }
 }
 
-test "a chat is there again as soon as chat.json can be read, and nothing is written meanwhile (#838)" {
+test "a session from before stands in chat.json until the file of the chat has one (#1229)" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        let file = "${dir.path()}/chat.json"
-        let first = set_up(dir.path(), papers(""))
-        let kept = std.sys.Fs.read_text(file)?
-        let d = on_disk(dir.path(), [])?
-        d.s.begin_chat()
-        provide { refused.Held("/chat.json", true, false) } {
-            assert chat_finds(mut d) == 1 && offers(d) && followed(d) == 0 && d.s.chat.talk.chat == ""
-            assert d.s.chat.talk.why.contains("holds") && d.s.chat.talk.why.contains("chat.json")
-            // Asked again with a look, once until the answer is there, and the screen stays as it is meanwhile.
-            d.s.look()
-            d.s.look()
-            assert offers(d) && d.s.chat.talk.why.contains("holds")
-            assert chat_finds(mut d) == 1 && offers(d)
+        left_behind(dir.path(), "ses_old", true, "of before")?
+        for (arrives, want, named) in [(false, "follows [] ses_old", true), (true, "follows [] ses_old", true), (false, "follows [ses_old]", false)] {
+            let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
+            d.s.begin_chat()
+            let _ = chat_finds(mut d, mut k)
+            std.test.assert_eq_str("who is followed", followed(d), want)
+            assert std.sys.Fs.read_text("${dir.path()}/chat.json")?.contains("ses_old") == named
+            if arrives { d.send(.Chat(.Told(.Of { at: talk.Source { chat: "ses_old", linux: "" }, what: .Ready { door: talk.Door { url: "", password: "" }, said: [], mark: "" } }))); let _ = d.s.work(0); let _ = draft_by(mut d, mut k) }
         }
-        assert std.sys.Fs.read_text(file)? == kept
-        d.s.look()
-        assert chat_finds(mut d) == 1 && !offers(d) && d.s.chat.talk.chat == first.chat && d.s.chat.talk.why == ""
-        d.s.look()
-        assert chat_finds(mut d) == 0 && followed(d) == 1
+    }
+}
+
+test "nothing connects while the file of the chat or chat.json is held, and the chat is there as soon as it can be read (#838, #1229)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for held in ["/chat.json", "/lead.json"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            left_behind(dir.path(), "ses_1", false, "of before")?
+            let kept = std.sys.Fs.read_text("${dir.path()}/Chats/lead.json")?
+            let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
+            d.s.begin_chat()
+            let asked: u64 = if held == "/chat.json" { 1 } else { 0 }
+            provide { refused.Held(held, true, false) } {
+                assert chat_finds(mut d, mut k) == asked && offers(d) && followed(d) == ""
+                assert d.s.chat.talk.why.contains("Another program holds")
+                // Asked again with a look, and the screen stays as it is meanwhile.
+                d.s.look()
+                assert offers(d) && d.s.chat.talk.why.contains("holds")
+                assert chat_finds(mut d, mut k) == asked && offers(d) && followed(d) == ""
+            }
+            std.test.assert_eq_str("not touched", std.sys.Fs.read_text("${dir.path()}/Chats/lead.json")?, kept)
+            d.s.look()
+            std.test.assert_eq_str(held, "${chat_finds(mut d, mut k)} ${followed(d)} ${d.s.chat.talk.why}", "1 follows [ses_1] ")
+            assert !offers(d)
+            d.s.look()
+            assert chat_finds(mut d, mut k) == 0 && followed(d) == "follows [ses_1]"
+        }
+    }
+}
+
+test "when the file of the chat is damaged, empty or gone the reason stands at the button, and a click looks for the conversation (#1229)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for harm in ["{\"at\":", "", "gone"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            left_behind(dir.path(), "ses_1", false, "of before")?
+            let file = "${dir.path()}/Chats/lead.json"
+            if harm == "gone" { std.sys.Fs.remove(file)? } else { std.sys.write_text(file, harm)? }
+            let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
+            d.s.begin_chat()
+            std.test.assert_msg(chat_finds(mut d, mut k) == 1 && offers(d) && d.s.chat.talk.why.contains("the conversation is looked for there") && followed(d) == "", harm)
+            d.send(.Chat(.Connect))
+            let _ = d.s.work(0)
+            let _ = chat_finds(mut d, mut k)
+            std.test.assert_eq_str(harm, followed(d), "follows []")
+        }
     }
 }
 
@@ -137,33 +210,28 @@ test "a damaged chat.json is left alone, and the window says what to do (#838)" 
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        let d = on_disk(dir.path(), [("chat.json", "{\"chat\":")])?
+        let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (on_disk(dir.path(), [("chat.json", "{\"chat\":")])?, [])
         d.s.begin_chat()
-        assert chat_finds(mut d) == 1 && offers(d) && d.s.chat.talk.why.contains("Delete it to begin a new one")
+        assert chat_finds(mut d, mut k) == 1 && offers(d) && d.s.chat.talk.why.contains("Delete it to begin a new chat")
         d.s.look()
-        assert chat_finds(mut d) == 0 && followed(d) == 0 && std.sys.Fs.read_text("${dir.path()}/chat.json")? == "{\"chat\":"
+        assert chat_finds(mut d, mut k) == 0 && followed(d) == "" && std.sys.Fs.read_text("${dir.path()}/chat.json")? == "{\"chat\":"
     }
 }
 
 test "a click while a look has asked already: the last question counts, and one chat is followed (#938)" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
-        let dir = std.test.TempDir.new()?
-        defer std.test.TempDir.close_quiet(move dir)
-        let first = set_up(dir.path(), papers(""))
-        let d = on_disk(dir.path(), [])?
-        d.s.begin_chat()
-        provide { refused.Held("/chat.json", true, false) } { let _ = chat_finds(mut d) }
-        d.s.look()
-        d.send(.Chat(.Connect))
-        let _ = d.s.work(0)
-        assert chat_finds(mut d) == 2 && followed(d) == 1 && d.s.chat.talk.chat == first.chat
-        // And the other way round: the look finds nothing any more, and that does not take the click away.
-        std.sys.Fs.remove("${dir.path()}/chat.json")?
-        let next = on_disk(dir.path(), [])?
-        next.s.begin_chat()
-        next.send(.Chat(.Connect))
-        let _ = next.s.work(0)
-        assert chat_finds(mut next) == 2 && followed(next) == 1 && next.s.chat.talk.chat != first.chat && !offers(next)
+        for named in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            if named { left_behind(dir.path(), "ses_1", false, "of before")? }
+            let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
+            d.s.begin_chat()
+            let _ = draft_by(mut d, mut k)
+            d.send(.Chat(.Connect))
+            let _ = d.s.work(0)
+            std.test.assert_eq_str("one chat", "${chat_finds(mut d, mut k)} ${followed(d)}", if named { "2 follows [ses_1]" } else { "2 follows []" })
+            assert !offers(d)
+        }
     }
 }
 
@@ -171,26 +239,30 @@ test "with only the pages open the texts are renewed and the chat is not followe
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        let first = set_up(dir.path(), [opencode.Paper { path: LEAD, text: "of before" }])
-        let d = on_disk(dir.path(), [])?
+        left_behind(dir.path(), "ses_1", false, "of before")?
+        let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
         d.s.settings.apart = true
         d.s.begin_chat()
-        assert chat_finds(mut d) == 1 && offers(d) && followed(d) == 0 && std.sys.Fs.read_text("${dir.path()}/${LEAD}")? == ABOUT_LEAD
+        assert chat_finds(mut d, mut k) == 1 && offers(d) && followed(d) == "" && std.sys.Fs.read_text("${dir.path()}/${LEAD}")? == ABOUT_LEAD
         d.send(.Chat(.Connect))
         let _ = d.s.work(0)
-        assert chat_finds(mut d) == 1 && followed(d) == 1 && d.s.chat.talk.chat == first.chat
+        assert chat_finds(mut d, mut k) == 1 && followed(d) == "follows [ses_1]"
     }
 }
 
-test "a text for the AI that could not be written is said, and the chat is there all the same (#938)" {
+test "a text for the AI that could not be written is said, and a chat that is there is followed all the same, but none is made (#938, #1229)" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
-        let dir = std.test.TempDir.new()?
-        defer std.test.TempDir.close_quiet(move dir)
-        let first = set_up(dir.path(), [opencode.Paper { path: LEAD, text: "of before" }])
-        let d = on_disk(dir.path(), [])?
-        d.s.begin_chat()
-        provide { refused.Disk("/lead.md", .Not) } { assert chat_finds(mut d) == 1 }
-        assert d.s.note.contains("What the AI reads could not be written") && followed(d) == 1 && d.s.chat.talk.chat == first.chat
+        for named in [true, false] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            if named { left_behind(dir.path(), "ses_1", false, "of before")? }
+            let (d, k): (desk.Desk<State, Msg>, Vec<chat.Keeper>) = (at_start(dir.path()), [])
+            d.s.begin_chat()
+            if !named { d.send(.Chat(.Connect)); let _ = d.s.work(0) }
+            provide { refused.Disk("/lead.md", .Not) } { let _ = chat_finds(mut d, mut k) }
+            let said = if named { d.s.note.clone() } else { d.s.chat.talk.why.clone() }
+            std.test.assert_msg(said.contains("What the AI reads could not be written") && followed(d) == (if named { "follows [ses_1]" } else { "" }), said)
+        }
     }
 }
 
@@ -215,7 +287,7 @@ test "the next one to follow ends the one before, which tells nothing after the 
         scope {
             let one = fork { follow_behind(queues.follow, around, sink) }
             for chat in ["ses_1", "ses_2", "ses_3"] {
-                queues.give(around, .Talk(.Follow { folder: "", chat: chat.clone(), host: .Windows, near: "" }))
+                queues.give(around, .Talk(.Follow { folder: "", name: "lead", places: [talk.Source { chat: chat.clone(), linux: "" }], host: .Windows, near: "" }))
                 for _ in 0..2 { match try { told.recv()? } catch { std.sync.ChannelClosed { .. } => break } { .Chat(.Told(.Line(.Joining))) => words.push("joining"), .Chat(.Told(.Line(.Down { .. }))) => words.push("down"), _ => words.push("else") } }
             }
             queues.close()

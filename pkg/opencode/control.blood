@@ -1,9 +1,9 @@
-/// The window presents the ticket that the server issued for this chat and decision.
-/// Only a fresh observation or the acknowledgement of that click can update the controls.
+/// What the window asks our guard in opencode and tells it (policy.blood). Every question can be repeated: a number only goes up, so the same told twice changes nothing, and no answer has to be
+/// waited for before the next click. What an answer means is worked out in pkg/talk/control.blood.
 /// Tests in control_tests.blood and live_tests.blood.
 namespace opencode
 
-priv struct Hold { state: str, ticket: str, instance: str, serial: i64, usage: Option<talk.Usage>, stopped: talk.Stopped }
+priv const GUARD_VERSION: i64 = 5
 
 priv fn ids_in(n: std.json.DocNode, key: str) -> Vec<str> fails { NoAnswer } {
     let bad = NoAnswer { why: "Could not tell which work is waiting." }
@@ -19,22 +19,16 @@ priv fn ids_in(n: std.json.DocNode, key: str) -> Vec<str> fails { NoAnswer } {
     ids
 }
 
-priv fn waiting(reply: std.json.DocNode) -> Option<talk.Usage> fails { NoAnswer } {
+priv fn waiting(one: std.json.DocNode) -> Option<talk.Usage> fails { NoAnswer } {
     let bad = NoAnswer { why: "Could not check the usage limit." }
-    let .Some(usage) = reply.get("usage") else { fail bad }
+    let .Some(usage) = one.get("usage") else { fail bad }
     if usage.is_null() { return .None }
-    let at = number_in(reply, "usage", "at") ?? 0
+    let at = number_in(one, "usage", "at") ?? 0
     if at <= 0 || at > 9_223_372_036_854 { fail bad }
     let messages = ids_in(usage, "messages")?
     let helpers = ids_in(usage, "helpers")?
     if messages.len() == 0 && helpers.len() == 0 { fail bad }
     .Some(talk.Usage { at, messages, helpers })
-}
-
-priv fn stopped_orders(reply: std.json.DocNode) -> talk.Stopped fails { NoAnswer } {
-    let .Some(n) = reply.get("stopped") else { fail NoAnswer { why: "Could not check the stopped work." } }
-    if n.is_null() { return talk.Stopped {} }
-    talk.Stopped { messages: ids_in(n, "messages")?, helpers: ids_in(n, "helpers")? }
 }
 
 priv fn local_usage(move usage: Option<talk.Usage>) -> Option<talk.Usage> needs { std.sys.Clock } {
@@ -43,41 +37,53 @@ priv fn local_usage(move usage: Option<talk.Usage>) -> Option<talk.Usage> needs 
     .Some(u)
 }
 
-/// A read can be repeated on a cold start. A click can never be repeated on a timeout.
-priv fn proof(text: str, chat: str, before: str) -> Hold fails { NoAnswer } {
-    let error = NoAnswer { why: "The chat control did not confirm the change." }
+/// Its answer, which is right so far. One of another version says nothing: old code can go on after its file was written anew (#123).
+priv fn call(door: talk.Door, method: str, input: str) -> str needs { http.Client } fails { NoAnswer } {
+    let error = NoAnswer { why: "The chat control did not answer as expected." }
+    if door.folder == "" { fail NoAnswer { why: "Check the chat first." } }
+    let text = ask(door, .Post, "/api/rpc/workspaceChat/${method}?location%5Bdirectory%5D=${escaped(door.folder)}", "{\"input\":${input}}")?
     let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => fail error }
     let .Some(reply) = doc.root().get("output") else { fail error }
-    let state = word(reply, "state")
-    let ticket = word(reply, "ticket")
-    let instance = word(reply, "instance")
-    let serial = number_in(doc.root(), "output", "serial") ?? 0
-    if instance == "" || serial <= 0 { fail error }
-    if !yes(reply, "ok") || number_in(doc.root(), "output", "version") != .Some(4) || word(reply, "chat") != chat || ticket == "" || ticket == before { fail error }
-    if state == "checking" { fail NoAnswer { why: "Checking interrupted work", starting: true } }
-    if state != "open" && state != "paused" && state != "stopping" && state != "stopped" && state != "unknown" && state != "idle" { fail error }
-    Hold { state, ticket, instance, serial, usage: waiting(reply)?, stopped: stopped_orders(reply)? }
+    if number_in(doc.root(), "output", "version") != .Some(GUARD_VERSION) || !yes(reply, "ok") { fail error }
+    text
 }
 
-priv fn control(door: talk.Door, chat: str, action: str, ticket: str = "", target: str = "") -> Hold needs { http.Client } fails { NoAnswer } {
-    if door.folder == "" || chat == "" || (action != "read" && action != "look" && ticket == "") { fail NoAnswer { why: "Check the chat first." } }
-    let route = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=${escaped(door.folder)}"
-    let body = "{\"input\":{\"chat\":${std.json.encode(chat)},\"version\":4,\"action\":${std.json.encode(action)},\"ticket\":${std.json.encode(ticket)},\"target\":${std.json.encode(target)}}}"
-    let held = proof(ask(door, .Post, route, body)?, chat, ticket)?
-    let expected = match action { "pause" => "paused", "stop" | "cut" => "stopping", "end" => "stopped", "go" | "listen" => "open", _ => held.state.clone() }
-    if held.state != expected { fail NoAnswer { why: "The chat changed." } }
-    held
+priv fn number(n: std.json.DocNode, key: str) -> i64 { match n.get(key) { .Some(v) => v.as_i64() ?? 0, .None => 0 } }
+
+/// What the guard goes by in this conversation. It only reads.
+fn guard_of(door: talk.Door, chat: str) -> talk.Guard needs { http.Client, std.sys.Clock } fails { NoAnswer } {
+    let error = NoAnswer { why: "The chat control did not answer as expected." }
+    let text = call(door, "look", "{\"chats\":[${std.json.encode(chat)}]}")?
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => fail error }
+    let .Some(reply) = doc.root().get("output") else { fail error }
+    let (instance, serial) = (word(reply, "instance"), number_in(doc.root(), "output", "serial") ?? 0)
+    let .Some(all) = reply.get("all") else { fail error }
+    if instance == "" || serial <= 0 || !all.is_array() { fail error }
+    let it = all.elems()
+    let .Some(one) = it.next(all) else { fail error }
+    if word(one, "chat") != chat { fail error }
+    // Its name does not stand in the file that it points to, so the guard lets everything go on, also after a Stop.
+    if !yes(one, "ours") { return talk.Guard { instance, serial, file: .Gone } }
+    let .Some(stopped) = one.get("stopped") else { fail error }
+    talk.Guard {
+        instance, serial,
+        file: match word(one, "file") { "" => .Read, "gone" => .Gone, _ => .Unreadable },
+        pressed: talk.Pressed { stop: number(one, "stop"), pause: number(one, "pause"), go: number(one, "go") },
+        due: number(one, "due"), works: number(one, "works"), lies: lies(door, chat)?, left: yes(one, "left"),
+        usage: local_usage(waiting(one)?),
+        stopped: talk.Stopped { messages: ids_in(stopped, "messages")?, helpers: ids_in(stopped, "helpers")? }
+    }
 }
 
-priv fn unavailable(why: str) -> talk.Control { talk.Control { state: .Unknown, why: why.clone() } }
-
-/// One read decides both what is visible and whether the person asked to steer the current turn.
-/// A queued order belongs to its next turn in opencode. Reports are never orders. `lying`: the same orders, as they would be given again (orders.blood).
-priv struct Inbox { people: Vec<talk.Said> = [], lying: Vec<Lying> = [], queued: bool = false }
-
-priv fn after_stop(i: Inbox) -> talk.Run {
-    if i.queued { .Queued } else if i.people.len() > 0 { .Waiting } else { .Open }
+/// A message waits, nobody is at work, and the last turn has its end, so nothing will take it along.
+priv fn lies(door: talk.Door, chat: str) -> bool needs { http.Client } fails { NoAnswer } {
+    inbox(door, chat)?.waits.any(|x| x.is_order()) && !at_work(door, chat)? && !was_cut(door, chat)?
 }
+
+priv fn away(why: str) -> talk.Guard { talk.Guard { here: .Away, why: part_of_a_sentence(why) } }
+
+/// What waits in opencode and does not stand in the conversation yet: orders, and reports of helpers. `lying`: the orders among them, as they would be given again (orders.blood).
+priv struct Inbox { waits: Vec<talk.Said> = [], lying: Vec<Lying> = [] }
 
 priv fn inbox(door: talk.Door, chat: str) -> Inbox needs { http.Client } fails { NoAnswer } {
     let text = ask(door, .Get, "/api/session/${chat}/inbox", "")?
@@ -89,60 +95,14 @@ priv fn inbox(door: talk.Door, chat: str) -> Inbox needs { http.Client } fails {
     let it = data.elems()
     while it.next(data) is .Some(n) {
         if word(n, "sessionID") != chat || word(n, "type") == "" { fail bad }
-        if word(n, "type") != "user" { continue }
         let id = word(n, "id")
+        if read_waiting(id, moment(n, "created") ?? 0, n) is .Some(said) { result.waits.push(move said) }
+        if word(n, "type") != "user" { continue }
         let delivery = word(n, "delivery")
         if id == "" || (delivery != "steer" && delivery != "queue") { fail bad }
-        if delivery == "queue" { result.queued = true } else { result.lying.push(lying(n)) }
-        result.people.push(talk.Said { id, who: .Me, echo: true, bits: [.Words { text: word_in(n, "payload", "text") }] })
+        if delivery == "steer" { result.lying.push(lying(n)) }
     }
     result
-}
-
-/// A prompt can open this chat between the control and inbox reads.
-/// Its first message waits in that same inbox until the new turn takes it.
-/// Before treating it as held work, check the same decision without taking another ticket.
-priv fn controls_for(door: talk.Door, chat: str, held: Hold) -> talk.Control needs { http.Client, std.sys.Clock } fails { NoAnswer } {
-    if held.state != "stopped" && held.state != "idle" { return held.as_control(.Open) }
-    let pending = after_stop(inbox(door, chat)?)
-    if pending == talk.Run.Open { return held.as_control(.Open) }
-    let now = control(door, chat, "look")?
-    if now.instance != held.instance || now.ticket != held.ticket || now.serial <= held.serial {
-        fail NoAnswer { why: "The chat changed.", moved: true }
-    }
-    now.as_control(pending)
-}
-
-/// What a notice is about. Stop takes several steps, and each has a ticket of its own. So the chat can move on between the reads of one look, and then
-/// that look says nothing about it: look again. Told as "Unknown" it took the place of the Stop that the server confirmed right after (#939).
-/// The time is that of Stop itself (`finish_stop`). Tests in control_tests.blood.
-fn seen_control(door: talk.Door, chat: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { NoAnswer } {
-    let until = std.sys.Clock.now() + 6_000_000_000
-    let delay = 50u64
-    loop {
-        let held: Option<Hold> = try { .Some(control(door, chat, "look")?) } catch {
-            NoAnswer { why, starting, .. } => { if !starting || std.sys.Clock.now() >= until { fail NoAnswer { why, starting } }; .None }
-        }
-        if held is .Some(h) {
-            try { return controls_for(door, chat, h)? } catch {
-                NoAnswer { starting, moved, .. } => if !(starting || moved) || std.sys.Clock.now() >= until { return unavailable("Check the chat") }
-            }
-        }
-        wait_a_bit(delay)?
-        delay = std.num.min(500, delay * 2)
-    }
-}
-
-priv fn Hold.as_control(held: Hold, pending: talk.Run) -> talk.Control needs { std.sys.Clock } {
-    let state: talk.Run = match held.state {
-        "open" => talk.Run.Open
-        "paused" => .Paused
-        "stopping" => .Stopping
-        "stopped" | "idle" => pending
-        _ => .Unknown
-    }
-    if state == talk.Run.Unknown { return unavailable("Check the previous work") }
-    talk.Control { state, ticket: held.ticket.clone(), instance: held.instance.clone(), serial: held.serial, usage: local_usage(held.usage.clone()), stopped: held.stopped.clone() }
 }
 
 priv fn wait_a_bit(ms: u64) needs { std.tasks.Tasks } fails { NoAnswer } {
@@ -170,87 +130,59 @@ priv fn part_of(door: talk.Door) -> Part needs { http.Client } {
 }
 
 /// One question to our part. The session can exist before it does. How long that takes is a matter of the computer and of the other plugins that the person has, so nobody waits for it:
-/// it is told when it is there (`greets_again`; #1255: six seconds were too few on a busy computer, and then the chat took no words until somebody pressed Check).
+/// it is told when it is there (`greets_again`; #1255: six seconds were too few on a busy computer).
 /// `.None`: no answer yet, and it is a matter of moments.
-/// `action`: "read" takes a new ticket, so that a click from before counts no more. "look" takes none.
-priv fn asked_control(door: talk.Door, chat: str, action: str) -> Option<talk.Control> needs { http.Client, std.sys.Clock } {
-    try { .Some(controls_for(door, chat, control(door, chat, action)?)?) } catch {
-        NoAnswer { starting, .. } => {
-            if !starting { return .Some(unavailable("Chat controls unavailable")) }
+priv fn asked_guard(door: talk.Door, chat: str) -> Option<talk.Guard> needs { http.Client, std.sys.Clock } {
+    try { .Some(guard_of(door, chat)?) } catch {
+        NoAnswer { starting, why, .. } => {
+            if !starting { return .Some(away("${NO_GUARD}. ${why}")) }
             match part_of(door) {
-                .Loading => .Some(talk.Control { state: .Loading })
+                .Loading => .Some(talk.Guard { here: .Loading })
                 .Failed(why) => .Some(failed_part(why))
-                // It still checks an interrupted order, or opencode has had the folder open for long and only now sees the file that we wrote (it waits 100 ms before it
-                // looks, core/src/plugin/supervisor.ts, v2.6.4).
+                // opencode has had the folder open for long and only now sees the file that we wrote (it waits 100 ms before it looks, core/src/plugin/supervisor.ts, v2.6.4).
                 .Loaded => .None
             }
         }
     }
 }
 
-priv fn failed_part(why: str) -> talk.Control { unavailable("Chat controls unavailable. opencode says: ${why}") }
+priv const NO_GUARD: str = "Chat controls unavailable"
 
-/// What takes moments gets six seconds, and then the person is offered Check.
-priv fn first_control(door: talk.Door, chat: str, action: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+priv fn failed_part(why: str) -> talk.Guard { away("${NO_GUARD}. opencode says: ${why}") }
+
+/// What takes moments gets six seconds. After that the window asks again by itself (`talk.State.next`).
+priv fn first_guard(door: talk.Door, chat: str) -> talk.Guard needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
     let until = std.sys.Clock.now() + 6_000_000_000
     let delay = 50u64
     loop {
-        if asked_control(door, chat, action) is .Some(c) { return c }
-        if std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
-        try { wait_a_bit(delay)? } catch { NoAnswer { .. } => return unavailable("Check the chat") }
+        if asked_guard(door, chat) is .Some(g) { return g }
+        if std.sys.Clock.now() >= until { return away(NO_GUARD) }
+        try { wait_a_bit(delay)? } catch { NoAnswer { .. } => return away(NO_GUARD) }
         delay = std.num.min(500, delay * 2)
     }
 }
 
-/// Whether the whole chat is told once more after this event. `known`: the control that the window was told of last.
+/// Whether the whole chat is told once more after this event. `known`: the guard that the window was told of last.
 ///
 /// Two notices say that something was loaded. Both only say that it is time to look: what the window knows is held against what stands there now, so it makes no difference why it knows none or an old
 /// one, and a notice that comes late is no news. That of a part which was replaced since came behind the greeting by the new one in 11 of 84 runs on GitHub (#1307).
 /// - Our part says it itself whenever opencode has set it up (`LOADED`): after a slow start, after an hour at rest (core/src/location-activity.ts, v2.6.4) and when a new Workspace wrote
 ///   the file anew. Of the last one opencode tells nothing, for its list of plugins reads as before (core/src/state.ts:142).
 /// - opencode says it when the list of a folder is another one (`plugin.updated`). That alone tells that our part failed or is not there.
-priv fn greets_again(door: talk.Door, chat: str, known: talk.Control, event: std.json.Doc) -> bool needs { http.Client } {
+priv fn greets_again(door: talk.Door, chat: str, known: talk.Guard, event: std.json.Doc) -> bool needs { http.Client, std.sys.Clock } {
     let kind = word(event.root(), "type")
-    let mine = word_in(event.root(), "data", "sessionID") == chat
-    if kind == "session.revert.committed" { return mine }
+    if kind == "session.revert.committed" { return word_in(event.root(), "data", "sessionID") == chat }
     if kind == LOADED {
-        if !mine || word_in(event.root(), "data", "instance") == known.instance { return false }
+        if word_in(event.root(), "data", "instance") == known.instance { return false }
         // Without an answer nobody knows who is there. The greeting asks once more and waits for it.
-        return try { control(door, chat, "look")?.instance != known.instance } catch { NoAnswer { .. } => true }
+        return try { guard_of(door, chat)?.instance != known.instance } catch { NoAnswer { .. } => true }
     }
     if kind != "plugin.updated" { return false }
-    try { control(door, chat, "look")?.instance != known.instance } catch { NoAnswer { .. } => match part_of(door) {
+    try { guard_of(door, chat)?.instance != known.instance } catch { NoAnswer { .. } => match part_of(door) {
         .Loading => false
-        // The reason, once. It can come after the window was told that there is no control.
+        // The reason, once. It can come after the window was told that there is no guard.
         .Failed(why) => known.why != failed_part(why).why
         // Only when the window still waits for our part or believes that it is there.
-        .Loaded => known.instance != "" || known.state == talk.Run.Loading
+        .Loaded => known.instance != "" || known.here == talk.Here.Loading
     } }
-}
-
-/// A lost acknowledgement means Check. Reading the server again cannot issue a second Go on.
-fn apply_control(door: talk.Door, chat: str, r: talk.Click) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
-    if chat == "" { return unavailable("The chat changed") }
-    try {
-        match r.act {
-            .Pause => controls_for(door, chat, control(door, chat, "pause", r.ticket)?)?
-            .Go => {
-                let pending = inbox(door, chat)?
-                if pending.queued { return unavailable("Message queued in opencode") }
-                if r.from == talk.Run.Waiting && pending.people.len() == 0 { return controls_for(door, chat, control(door, chat, "read")?)? }
-                let action = if r.from == talk.Run.Waiting { "listen" } else { "go" }
-                controls_for(door, chat, control(door, chat, action, r.ticket)?)?
-            }
-            .Stop => finish_stop(door, chat, control(door, chat, "stop", r.ticket)?.ticket, r.from == talk.Run.Open)?
-            .Check => {
-                let current = first_control(door, chat, "read")
-                if current.state == talk.Run.Stopping { finish_stop(door, chat, current.ticket, false)? } else { current }
-            }
-        }
-    } catch { NoAnswer { .. } => unavailable(match r.act {
-        .Pause => "Pause is not confirmed"
-        .Go => "Go on is not confirmed"
-        .Stop => "Stop is not confirmed"
-        .Check => "Chat controls unavailable"
-    }) }
 }

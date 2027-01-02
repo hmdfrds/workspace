@@ -76,23 +76,23 @@ The lead's numbered paragraphs show the words of the original [line](today.md#3-
 
 ### Pause, Go on and Stop
 
-**Pause** is available while the Lead or a helper is working. A step already under way can finish. Helpers can report and ask you a question. The Lead makes no new model request and nobody in this chat can start another helper. You can type. **Go on** asks the Lead to read the reports and your last instructions. Your unsent words stay in the field.
+**Pause** is available while the Lead or a helper is working. A step already under way can finish. Helpers can report and ask you a question. The Lead makes no new model request and nobody in this chat can start another helper. You can type. **Go on** sends the Lead one message: to read your last instructions and the reports, and to go on. Your unsent words stay in the field.
 
-**Stop** ends the helpers first and the Lead last. A correction you already sent while the Lead was writing can continue once. If you paused first, **Go on** is needed for that correction. A message queued in opencode for another turn stays there. **Check** reads the decision again. It can finish an interrupted Stop. It never sends a second Go on.
+**Stop** ends the helpers first and the Lead last, and it holds: a report that comes later, a restart of opencode or a closed window wakes nothing. What you send after it goes on. A correction you already sent while the Lead was writing can continue once. If you paused first, or opencode was started anew meanwhile, its words are above the field again. So are the words of every order that waited in opencode.
 
 The chat keeps the words and the work already done. When you give something else, the next request leaves out the interrupted order and the steps that went with it. The same rule applies when opencode summarises the chat. **Reply** on the stopped line brings that order back if it is still in the conversation the model can see.
 
-[The server control](../../pkg/opencode/policy.blood) runs in `.opencode/plugins/workspace-chat.js`. Workspace writes that file in full when it sets up the chat. Each server keeps its own decision for this folder and chat, even when the window closes. It remembers which message IDs were interrupted. Only [Reply](../../pkg/opencode/opencode.blood) carries the first message ID of the line. A new task can have the same number and title. A new connection or Check invalidates older clicks. Before showing that a message is still waiting after Stop, the window checks whether the new turn has already started. Each server numbers its replies so a late report from the middle of a Stop cannot undo its result. Replies from different servers need a fresh check. [Stop](../../pkg/opencode/stop.blood) checks both the running jobs and the active sessions. Each interrupt also checks the current decision and parent chain at the server. A missing or unconfirmed control leaves the chat open for reading.
+How that works, and why nothing is asked of you when an answer is lost, stands in [conversation.md](conversation.md#stop-and-pause). Only [Reply](../../pkg/opencode/opencode.blood) carries the first message ID of the line. A new task can have the same number and title. When our part in opencode is missing or does not answer, the chat stays open for reading, and the line under it says why.
 
-The [two releases tested](https://github.com/hmdfrds/workspace-evidence/blob/d4607e80670a27926fad56f0e2cbe90354979366/docs/design/trials/123-stop/corrections.md) handle a separate next-turn queue differently. The checks coordinate the window and opencode. They cannot undo a tool's work or protect against another program changing the plugin.
+None of this can undo what a tool has done, or protect against another program that changes the plugin.
 
 ### Coming back after three days
 
 Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message, or of the last order, whichever is later: the plugin writes down when each conversation was last given something. An order that had just begun when the computer went off lies in the inbox and is no message yet, so before [#1301](https://github.com/hmdfrds/workspace/issues/1301) it was taken for old work. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
 
-[Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready. If a correction is still waiting, **Go on** releases it. A separate next-turn message stays in OpenCode’s queue. A [usage limit](#a-usage-limit) keeps its own deadline.
+[Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready, or press **Go on**: the chat offers it for all work that was interrupted without a Stop. A [usage limit](#a-usage-limit) keeps its own deadline.
 
-The plugin checks before the first step takes words from the inbox and at a model request, including compaction. The [window](../../pkg/opencode/control.blood) waits for that decision. If it cannot confirm the decision, use **Check**. A server already running without this control may have started work before Workspace connects. The control cannot cancel a command that has already run or prevent a script restored separately by the server.
+The plugin checks before the first step takes words from the inbox and at a model request, including compaction. A server already running without this plugin may have started work before Workspace connects. The plugin cannot cancel a command that has already run or prevent a script restored separately by the server.
 
 ### A usage limit
 
@@ -170,26 +170,26 @@ Another version of OpenCode can give answers of another shape. Such an answer is
 
 ## 6. Opening a session
 
-The chat ID lives in `chat.json`. A worker reads it, and until it answers the chat says "Connecting to opencode"; the button **Connect opencode** comes only when there is no chat ([saving.md](saving.md)). If another program holds that file at the start, Workspace reads it again every 20 seconds and connects when it can. A damaged one is left alone, and the chat says what to do (#838). A change of store can keep the same ID. [Numbered lines](today.md) stay with their original conversation. The menu shows where to find them. Dismissal and Undo work here. Reply works only in the original chat. `pkg/opencode/opencode.blood` connects to the configured server and asks for this conversation. It reads recent messages and outstanding submissions, then follows events. A connection failure is shown in the window.
+The session of the chat stands in [its file](conversation.md#one-file-for-each), `Chats/lead.json`, one for each opencode. A worker reads it, and until it answers the chat says "Connecting to opencode"; the button **Connect opencode** comes only when there is no chat ([saving.md](saving.md)). If another program holds that file at the start, Workspace reads it again every 20 seconds and connects when it can. A `chat.json` that is damaged is left alone, and the chat says what to do (#838). A change of store can keep the same ID. [Numbered lines](today.md) stay with their original conversation. The menu shows where to find them. Dismissal and Undo work here. Reply works only in the original chat. `pkg/opencode/opencode.blood` connects to the configured server and asks for this conversation. It reads recent messages and outstanding submissions, then follows events. A connection failure is shown in the window.
 
 **The chat can be read before it takes words.** The messages come as soon as opencode answers. Words can go out only when it has loaded our part of it, `.opencode/plugins/workspace-chat.js`, and until then "opencode is still loading" stands under the chat and your words stay in the field. How long that takes is a matter of the computer and of the other plugins that somebody has, so it has no time limit. opencode lists the plugins that lie on the disk (`GET /api/plugin`) only when all of them are there or have failed, and tells it at that moment (`plugin.updated`).
 
-Our part says too that it is there, each time opencode has set it up (`rpc.workspaceChat.loaded`, `pkg/opencode/policy.blood`). That is needed because opencode tells of a loading only when its list of plugins reads differently (`core/src/state.ts:142`, v2.6.4 and v2.7.0), and it reads the same when a new Workspace has written our file anew. The window would keep the ticket of the part that is gone, and the first Stop would be refused.
+Our part says too that it is there, each time opencode has set it up (`rpc.workspaceChat.loaded`, `pkg/opencode/policy.blood`). That is needed because opencode tells of a loading only when its list of plugins reads differently (`core/src/state.ts:142`, v2.6.4 and v2.7.0), and it reads the same when a new Workspace has written our file anew. The window would take the part that is gone for the one that is there.
 
 After either notice our part is asked who it is now (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
 
 Our part names itself in its notice too, which spares the question when the window knows it. But the name alone proves nothing: on a busy computer the notice of a part that was replaced since came behind the greeting by the new one (11 of 84 runs on GitHub, #1307), and the same part was greeted twice ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1307-greetings)).
 
-The messages are told after one question to our part. What it cannot say at once follows by itself. Only that first question takes a new ticket. The later ones just look, so a Check that somebody presses in the meantime keeps a ticket that is good.
+The messages are told after one question to our part. What it cannot say at once follows by itself.
 
-| What opencode says of our part | What stands under the chat | Buttons |
-|---|---|---|
-| it lists nothing yet | opencode is still loading | Check |
-| it lists others, not ours | opencode is still loading, for up to six seconds: a file that was just written is taken up in that time. Then Chat controls unavailable | Check |
-| ours failed | Chat controls unavailable. opencode says: and its reason | Check |
-| ours is there and still checks an interrupted order | opencode is still loading, for up to six seconds, then Chat controls unavailable | Check |
+| What opencode says of our part | What stands under the chat |
+|---|---|
+| it lists nothing yet | opencode is still loading |
+| it lists others, not ours | opencode is still loading, for up to six seconds: a file that was just written is taken up in that time. Then Chat controls unavailable |
+| ours failed | Chat controls unavailable. opencode says: and its reason |
+| ours is there, and its answer cannot be used | Chat controls unavailable, and why: what opencode answered, or that the answer was not as expected |
 
-Check asks the same questions again. It is there while opencode loads, because a loading that breaks as a whole is only written into the log of opencode (`supervisor.ts`, v2.6.4) and told to nobody. Until #1255 all of this waited for six seconds, and on a busy computer the chat then took no words until somebody pressed Check.
+Nobody has to press anything for it. While opencode loads, its own word and that of our part say when it is there. When it is unavailable the window asks again every ten seconds. A loading that breaks as a whole is only written into the log of opencode (`supervisor.ts`, v2.6.4) and told to nobody, so then "still loading" stays until opencode starts again. Until #1229 a button "Check" stood there; it asked the same question and got the same answer.
 
 `app/terminal.blood` owns a single terminal. It starts OpenCode against that server, in the first project folder or the workspace folder if none is set. `pkg/opencode/screen.blood` supplies the platform, server, `--yolo` and any requested session. Windows and WSL use their own programs.
 

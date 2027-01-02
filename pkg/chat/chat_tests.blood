@@ -66,13 +66,11 @@ fn talking() -> desk.Desk<Table, Msg> {
 test "nothing is started before the click" {
     let d = empty()
     assert d.s.chat.talk.link == talk.Link.Off && d.s.outs.len() == 0 && d.s.chat.jobs.len() == 0
-    // A folder that was never connected has no conversation.
-    d.s.chat.join("", .Auto, "")
-    assert d.s.chat.talk.link == talk.Link.Off && d.s.chat.jobs.len() == 0
     d.give(.Activate { id: ui.key("root").child("chat").child("off").child("b").child("connect") })
     assert d.s.outs.len() == 1 && d.s.outs[0] is .Connect && d.s.chat.talk.link == talk.Link.Joining
-    d.s.chat.join("ses_1", .Auto, "C:/shop")
-    match d.s.chat.jobs[0] { .Follow { chat, .. } => assert chat == "ses_1", _ => assert false }
+    d.s.chat.talk.know_place(talk.Place { chat: "ses_1", linux: "" })
+    d.s.chat.join("", .Auto, "C:/shop")
+    match d.s.chat.jobs[0] { .Follow { name, places, .. } => assert name == "lead" && places == [talk.Source { chat: "ses_1", linux: "" }], _ => assert false }
 }
 
 test "whoever never heard of opencode reads what it is and comes to its page, and nothing is started by that (#920)" {
@@ -210,16 +208,16 @@ test "A long model name leaves Pause, Go on, Stop and Send inside the field (#12
         d.s.chat.models.known = true
         d.s.chat.models.chose = true
         d.s.chat.models.now = .Some(talk.Chosen { provider: "local", id: name.clone() })
-        for state in [talk.Run.Open, talk.Run.Paused, talk.Run.Waiting, talk.Run.Unknown] {
-            d.s.chat.talk.control.state = state
-            d.send(.Told(talk.at_work(d.s.chat.talk.origin(), true)))
+        for state in [talk.Run.Open, .Paused, .Away, .Stopping, .Waiting] {
+            be(mut d, state)
             let model = d.at(row.child("model"))
             let right = d.at(field()).right() - 12.0
             let buttons: Vec<str> = match state {
                 .Open => ["pause", "stop", "send"]
                 .Paused => ["go", "stop"]
-                .Waiting => ["go"]
-                _ => ["check"]
+                .Waiting => ["go", "send"]
+                .Stopping => ["send"]
+                _ => ["stop"]
             }
             let edge = model.right()
             let arrow = d.at(row.child("model").child("opens"))
@@ -235,22 +233,46 @@ test "A long model name leaves Pause, Go on, Stop and Send inside the field (#12
     }
 }
 
+/// The guard as it is there.
+fn in_run(run: talk.Run) -> talk.Guard {
+    match run {
+        // What makes the second one is no matter of the guard.
+        .Open | .Unfinished => talk.Guard {}
+        .Paused => talk.Guard { pressed: talk.Pressed { pause: 5 } }
+        .Stopping => talk.Guard { pressed: talk.Pressed { stop: 6 } }
+        .Waiting => talk.Guard { lies: true, works: 6 }
+        .Loading => talk.Guard { here: .Loading }
+        .Away => talk.Guard { here: .Away, why: "Chat controls unavailable" }
+        .Gone => talk.Guard { file: .Gone }
+        .Unreadable => talk.Guard { file: .Unreadable }
+    }
+}
+
+/// With somebody at work, but for the two in which nobody is.
+fn be(mut d: desk.Desk<Table, Msg>, run: talk.Run) needs { std.test.Asserts } {
+    let at = d.s.chat.talk.origin()
+    if run == talk.Run.Waiting { d.send(.Told(at.says(.One(talk.Said { id: "lies", who: .Me, echo: true, bits: [.Words { text: "push it" }] })))) }
+    if run == talk.Run.Unfinished { d.send(.Told(at.says(.One(talk.Said { id: "cut", who: .Note, cut: true, bits: [.Words { text: "Stopped." }] })))) }
+    d.send(.Told(talk.at_work(at, run != talk.Run.Waiting && run != talk.Run.Unfinished)))
+    d.send(.Told(at.says(.Observed(in_run(run)))))
+    std.test.assert_eq_str("the state", "${d.s.chat.talk.run()}", "${run}")
+}
+
 /// The chat with so many rows begun, with these buttons, and with a model or before any is known.
-priv fn begun(state: talk.Run, rows: u64, known: bool) -> desk.Desk<Table, Msg> {
+priv fn begun(state: talk.Run, rows: u64, known: bool) -> desk.Desk<Table, Msg> needs { std.test.Asserts } {
     let d = talking()
     d.type(std.text.join(["what does the label say then, in full, and who" for _ in 0..rows], " "))
     d.s.chat.models.known = known
     d.s.chat.models.chose = known
     if known { d.s.chat.models.now = .Some(talk.Chosen { provider: "local", id: "A model" }) }
-    d.s.chat.talk.control.state = state
-    d.send(.Told(talk.at_work(d.s.chat.talk.origin(), true)))
+    be(mut d, state)
     d
 }
 
-priv const BUTTONS: [str; 6] = ["model", "pause", "go", "check", "stop", "send"]
+priv const BUTTONS: [str; 5] = ["model", "pause", "go", "stop", "send"]
 
 test "no button of the field touches a letter, and the box ends above the edge of the window (#1064)" {
-    for state in [talk.Run.Open, talk.Run.Paused, talk.Run.Waiting, talk.Run.Unknown] { for rows in [0u64, 1, 2, 12] { for known in [false, true] {
+    for state in [talk.Run.Open, .Paused, .Waiting, .Unfinished, .Away, .Stopping] { for rows in [0u64, 1, 2, 12] { for known in [false, true] {
         let d = begun(state, rows, known)
         let words = d.at(field().child("writing").child("rows").child("in"))
         let box = d.at(field())
@@ -292,31 +314,44 @@ test "a click anywhere in the box of the field writes there, but on a button it 
     for _ in 0..20 { t.key(.Tab); assert t.scene.focused() != field() }
 }
 
-test "Pause leaves a draft and its selection alone, and sends nothing until Go on is confirmed (#123)" {
+test "Pause leaves a draft and its selection alone, and Go on begins with an order of its own once the guard has heard of it (#123, #1229)" {
     let d = talking()
     d.type("One order")
     d.s.chat.draft.page.put(5, 2)
-    d.s.chat.talk.control = talk.Control { ticket: "first" }
+    d.s.chat.now = 1_000
     d.send(.Told(talk.at_work(d.s.chat.talk.origin(), true)))
     d.give(.Activate { id: field().child("under").child("pause") })
-    let .Some(pause) = d.s.chat.talk.pending.clone() else { assert false; return }
-    assert pause.act == talk.Action.Pause
+    std.test.assert_eq_str("until the guard has it", line_of(d), "Pausing…")
     d.send(.Send)
-    d.send(.Told(.Of { at: d.s.chat.talk.origin(), what: .Controlled { request: pause.clone(), control: talk.Control { state: .Paused, ticket: "held" } } }))
+    answers(mut d)
     d.send(.Told(talk.at_work(d.s.chat.talk.origin(), false)))
-    assert d.words().contains("Paused") && d.words().contains("Go on")
+    assert line_of(d) == "Paused" && d.words().contains("Go on")
     d.send(.Ask { text: "A line from a page" })
     d.send(.Send)
     assert !d.s.outs.any(|x| x is .Say { .. }) && d.s.chat.draft.page.text == "One order"
     assert d.s.chat.draft.page.caret == 5 && d.s.chat.draft.page.anchor == 2
     d.give(.Activate { id: field().child("under").child("go") })
-    let .Some(go) = d.s.chat.talk.pending.clone() else { assert false; return }
-    assert go.act == talk.Action.Go
-    d.send(.Send)
+    std.test.assert_eq_str("until the guard has it", line_of(d), "Continuing…")
+    // Something else that is told meanwhile is no word of the guard.
+    d.send(.Told(talk.at_work(d.s.chat.talk.origin(), false)))
     assert !d.s.outs.any(|x| x is .Say { .. })
-    d.send(.Told(.Of { at: d.s.chat.talk.origin(), what: .Controlled { request: go.clone(), control: talk.Control { ticket: "open" } } }))
+    answers(mut d)
+    std.test.assert_eq_str("one order", said(d), "Go on with the work I paused. Read my latest instructions and the reports first. (goes on)")
+    answers(mut d)
     d.send(.Send)
-    assert d.s.outs.any(|x| x is .Say { draft, .. } && draft.words == "One order")
+    std.test.assert_eq_str("and the draft is still there", said(d), "Go on with the work I paused. Read my latest instructions and the reports first. (goes on) | One order")
+}
+
+/// The guard does what it was told, and the worker with it has ended.
+fn answers(mut d: desk.Desk<Table, Msg>) {
+    let (at, place, connection) = (d.s.chat.talk.origin(), d.s.chat.talk.place(), d.s.chat.talk.connection)
+    d.send(.Told(at.says(.Observed(talk.Guard { pressed: place.pressed(), works: place.stop }))))
+    d.send(.Told(at.says(.Pressed { place, connection })))
+}
+
+/// What the program was asked to send.
+fn said(d: desk.Desk<Table, Msg>) -> str {
+    std.text.join([x.clone() for x in [match o { .Say { draft, .. } => "${draft.words}${if draft.goes_on { " (goes on)" } else { "" }}", _ => "" } for o in d.s.outs] if x != ""], " | ")
 }
 
 test "Only an aborted answer immediately followed by Stop loses its red line (#123)" {

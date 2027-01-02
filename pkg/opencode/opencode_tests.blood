@@ -70,15 +70,19 @@ test "what a worker hears reaches the program as a message of its own" {
     }
 }
 
-test "Only a steering message from this chat can continue after Stop (#423, #123)" {
+test "the inbox names what waits in this chat, and a report is no order (#423, #123, #1229)" {
     let mine = r#"{"id":"msg_9","sessionID":"ses_1","type":"user","payload":{"text":"no, use staging"},"delivery":"steer"}"#
-    let report = r#"{"id":"msg_8","sessionID":"ses_1","type":"synthetic","payload":{"text":"done"},"delivery":"steer"}"#
-    for (list, state) in [("${report},${mine}", talk.Run.Waiting), (report.clone(), .Open), ("", .Open), (mine.replace("steer", "queue"), .Queued)] {
+    let report = r#"{"id":"msg_8","sessionID":"ses_1","type":"synthetic","payload":{"text":"done","description":"Look","metadata":{"source":"subagent","childID":"ses_2"}},"time":{"created":9},"delivery":"steer"}"#
+    // A note of opencode that is none of a helper.
+    let note = r#"{"id":"msg_7","sessionID":"ses_1","type":"synthetic","payload":{"text":"ok"},"delivery":"steer"}"#
+    // Only what goes along with the turn is ever given again by itself. What was queued in opencode's own screen stays there.
+    for (list, waits, lying) in [("${note},${report},${mine}", "done, no, use staging", 1u64), (report.clone(), "done", 0), (note.clone(), "", 0), ("", "", 0), (mine.replace("steer", "queue"), "no, use staging", 0)] {
         provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
             http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, "{\"data\":[${list}]}")
             let incoming = inbox(here(), "ses_1")?
-            assert after_stop(incoming) == state
-            if state == talk.Run.Waiting { assert incoming.people.len() == 1 && incoming.people[0].words() == "no, use staging" }
+            std.test.assert_eq_str("waits", std.text.join([x.words() for x in incoming.waits], ", "), waits)
+            assert incoming.lying.len() == lying && !incoming.waits.any(|x| !x.echo || x.is_order() != (x.who == talk.Who.Me))
+            if waits == "done" { let helper = talk.Who.Helper { name: "Look", id: "ses_2", at: 9 }; assert incoming.waits[0].who == helper }
         }
     }
     for (code, body) in [(500u16, "{}"), (200, "bad"), (200, "{}"), (200, "{\"data\":[${mine.replace("ses_1", "ses_2")}]}" )] {
@@ -89,23 +93,48 @@ test "Only a steering message from this chat can continue after Stop (#423, #123
     }
 }
 
+/// As opencode 2.7.0 tells it.
+priv fn arrives(id: str, item: str) -> str { "{\"type\":\"session.inbox.enqueued\",\"created\":7,\"data\":{\"sessionID\":\"ses_1\",\"inboxID\":\"${id}\",\"item\":${item}}}" }
+
+test "what arrives is shown at once, also in a pause, and stands there once when the AI has taken it (#1229)" {
+    let report = arrives("msg_8", r#"{"type":"synthetic","payload":{"text":"done","description":"Look","metadata":{"source":"subagent","childID":"ses_2"}},"delivery":"steer"}"#)
+    let typed = arrives("msg_9", r#"{"type":"user","payload":{"text":"written in the other screen"},"delivery":"queue"}"#)
+    let other = arrives("msg_7", r#"{"type":"move","payload":{},"delivery":"steer"}"#)
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=10&order=desc" }, 200,
+            r#"{"data":[{"id":"msg_8","type":"synthetic","text":"done","description":"Look","metadata":{"source":"subagent","childID":"ses_2"},"time":{"created":9}}]}"#)
+        let s = talk.State { link: .Ready, chat: "ses_1", door: .Some(here()) }
+        let (pieces, family) = (Pieces {}, Family {})
+        let said: Vec<str> = []
+        for event in [report, typed, other, "{\"type\":\"session.inbox.delivered\",\"data\":{\"sessionID\":\"ses_1\",\"inboxID\":\"msg_8\"}}"] {
+            let doc = std.json.Doc.parse(event)?
+            heard(here(), "ses_1", ["ses_1"], 0, doc, mut family, mut pieces, |move t: talk.Told| { s.hear(move t) })?
+            said.push(std.text.join(["${x.words()}${if x.echo { " (waits)" } else { "" }}" for x in s.said], ", "))
+        }
+        std.test.assert_eq_str("said", std.text.join(said, "\n"), "done (waits)\ndone (waits), written in the other screen (waits)\ndone (waits), written in the other screen (waits)\ndone, written in the other screen (waits)")
+        let who = match s.said[0].who { .Helper { name, id, at, left } => "${name} ${id} ${at} ${left}", _ => "another" }
+        std.test.assert_eq_str("who", "${who}, ${s.said[1].is_order()}", "Look ses_2 9 false, true")
+    }
+}
+
 test "the model hook can recognise a deliberate Reply on both hosts without guessing from the words (#46)" {
     let quote = "Copy this:\n\n(line 2)"
     for linux in ["", "Ubuntu"] {
-        let plain = std.json.Doc.parse(prompt_of("m", talk.with_line(quote, 0), [], linux))?
-        assert plain.root().get("metadata") is .None
-        let order = std.json.Doc.parse(prompt_of("m", talk.with_line(quote, 7), [], linux))?
-        assert order.root().get("metadata") is .None
-        let reply = std.json.Doc.parse(prompt_of("m", talk.with_line(quote, 7), [], linux, "msg_first"))?
-        assert word_in(reply.root(), "metadata", "workspaceReply") == "msg_first"
+        for line in [0u64, 7] {
+            let order = std.json.Doc.parse(prompt_of("m", talk.with_line(quote, line), [], linux))?
+            // The number is there also when nobody ever pressed Stop: without one the guard takes the order for one that was typed in opencode.
+            assert word_in(order.root(), "metadata", "workspaceReply") == "" && number_in(order.root(), "metadata", "workspaceStop") == .Some(0i64)
+        }
+        let reply = std.json.Doc.parse(prompt_of("m", talk.with_line(quote, 7), [], linux, Mark { stop: 9, original: "msg_first" }))?
+        assert word_in(reply.root(), "metadata", "workspaceReply") == "msg_first" && number_in(reply.root(), "metadata", "workspaceStop") == .Some(9i64)
     }
 }
 
 test "the same picture goes to either host without a path" {
-    assert prompt_of("m", "a \"b\"", [], "") == "{\"id\":\"m\",\"text\":\"a \\\"b\\\"\"}"
+    assert prompt_of("m", "a \"b\"", [], "") == "{\"id\":\"m\",\"text\":\"a \\\"b\\\"\",\"metadata\":{\"workspaceStop\":0}}"
     let files: Vec<talk.Picture> = [talk.Picture { name: "a#1.png", uri: "data:image/png;base64,YQ==" }]
     for linux in ["", "Ubuntu"] {
-        std.test.assert_eq_str(linux, prompt_of("m", "", files, linux), "{\"id\":\"m\",\"text\":\"\",\"files\":[{\"name\":\"a#1.png\",\"uri\":\"data:image/png;base64,YQ==\"}]}")
+        std.test.assert_eq_str(linux, prompt_of("m", "", files, linux), "{\"id\":\"m\",\"text\":\"\",\"metadata\":{\"workspaceStop\":0},\"files\":[{\"name\":\"a#1.png\",\"uri\":\"data:image/png;base64,YQ==\"}]}")
     }
 }
 

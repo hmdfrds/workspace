@@ -17,11 +17,14 @@ namespace opencode
 priv struct NoAnswer { why: str, gone: bool = false, unknown: bool = false, uncertain: bool = false, silent: bool = false, starting: bool = false, moved: bool = false }
 
 /// Does a job on a worker and tells what comes out of it, on the same worker. `Follow` ends when its scope is cancelled.
-pub fn do_job(job: talk.Job, out: Outside, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn do_job(job: talk.Job, out: Outside, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     match job {
-        .Follow { folder, chat, host, near } => follow(out, folder, chat, host, near, tell)
+        .Follow { folder, name, places, old, anew, host, near } => follow(out, Following { folder: folder.clone(), name: name.clone(), places: places.clone(), old: old.clone(), anew: anew.clone(), host: host.clone(), near: near.clone() }, tell)
         .Ask { door, chat, what } => do_ask(door, chat, what, tell)
-        .Control { door, chat, request } => tell(of(door, chat, .Controlled { request: request.clone(), control: apply_control(door, chat, request) }))
+        .Press { door, place, click, connection } => {
+            press(door, place, click, tell)
+            tell(of(door, place.chat, .Pressed { place: place.clone(), connection }))
+        }
     }
 }
 
@@ -165,29 +168,30 @@ fn rest_after(failed: u64) -> i64 { if failed <= 6 { 5 } else { 60 } }
 /// How many tries failed one behind the other, after one more came to its end. One that stood begins the count anew.
 fn failed_after(failed: u64, stood: bool) -> u64 { if stood { 1 } else { failed + 1 } }
 
-/// Tells what happens in the conversation until its scope is cancelled.
-priv fn follow(out: Outside, folder: str, chat: str, host: talk.Host, near: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+/// What a connection goes by, over all its tries. `fresh`: the id for a session that is made, the same in every try, for an answer can be lost after opencode made it.
+struct Following { folder: str, name: str, places: Vec<talk.Source>, old: str, anew: str, host: talk.Host, near: str, fresh: str = "" }
+
+/// Tells what happens in the conversation until its scope is cancelled, or until opencode does not have the conversation any more.
+priv fn follow(out: Outside, move what: Following, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     tell(.Line(.Joining))
     let failed = 0u64
     loop {
         let stood = false
-        let why = try { stay(out, folder, chat, host, near, |move t: talk.Told| { if t is .Of { what: .Ready { .. }, .. } { stood = true }; tell(move t) })?; "The connection to opencode ended" } catch { NoAnswer { why, .. } => why }
+        let why = try { if stay(out, mut what, |move t: talk.Told| { if t is .Of { what: .Ready { .. }, .. } { stood = true }; tell(move t) })? { return }; "The connection to opencode ended" } catch { NoAnswer { why, .. } => why }
         failed = failed_after(failed, stood)
         if std.tasks.scope_cancelled() { return }
-        tell(.Line(.Down { why }))
+        tell(.Line(.Down { why: part_of_a_sentence(why) }))
         try { std.tasks.sleep(std.time.seconds(rest_after(failed)))? } catch { std.tasks.Cancelled { .. } => return }
     }
 }
 
-/// One connection, from the first look to its end.
-priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { NoAnswer } {
-    let door = find_door(out, host, near)?
+/// One connection, from the first look to its end. True: the conversation is gone, and there is nothing to come back to.
+priv fn stay(out: Outside, mut what: Following, tell: |move talk.Told| -> ()) -> bool needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { NoAnswer } {
+    let door = find_door(out, what.host, what.near)?
     // Where the AI starts to look. A path that is not seen there would be a folder that nobody meant.
-    door.folder = seen_from(folder, door.linux)?
-    let place = std.json.encode(door.folder)
-    // Answers with the chat that is there already, if there is one.
-    let made = ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${place}}}")?
-    let since = try { let doc = std.json.Doc.parse(made)?; match doc.root().get("data") { .Some(n) => moment(n, "created") ?? 0, .None => 0 } } catch { std.json.Bad { .. } => 0 }
+    door.folder = seen_from(what.folder, door.linux)?
+    let (chat, made) = what.session(door)?
+    let .Some(since) = made else { tell(of(door, chat, .Deleted)); return true }
     let events = try { http.HttpStream.open(request(door, .Get, "/api/event", "")?.with_timeout(http.ClientTimeout { total_ms: 0, idle_ms: SILENCE }), http.StreamConfig { allow_http: true, allow_private_ips: true })? } catch {
         NoAnswer { why, .. } => fail NoAnswer { why }
         e => fail NoAnswer { why: "opencode does not answer (${e.describe()})" }
@@ -201,9 +205,10 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
     loop {
         let event = try { events.next_sse(mut parser)? } catch { e => fail NoAnswer { why: "The connection to opencode was lost (${e.describe()})" } }
         match event {
-            .None => return
+            .None => return false
             .Some(e) => try {
                 let doc = std.json.Doc.parse(e.data)?
+                if word(doc.root(), "type") == "session.deleted" && word_in(doc.root(), "data", "sessionID") == chat { tell(of(door, chat, .Deleted)); return true }
                 // The stream was open before the first look, so nothing is missed between the two.
                 family.hear(doc.root())
                 if greets_again(door, chat, known, doc) {
@@ -218,23 +223,76 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
     }
 }
 
-/// The newest messages, and behind them what waits, which is none of them yet: without it a word of the person would vanish from the screen. What waits is read first (orders.blood).
+/// The session of this conversation in the opencode that was found, and when it was made. Each opencode has one of its own. Without one it is made now, and the window writes it into the file.
+/// That is done only when opencode has confirmed it, so one that stands there and that opencode does not know was deleted: without a moment. It is made again only after a click (`anew`), for
+/// whoever finds an empty chat under the old name cannot know that the earlier one is gone (#1229). Where the file names none, opencode is asked before one is made (`found`).
+/// The words in its metadata name that file for the guard (policy.blood), and which place this opencode is in the file. They prove nothing: a copy of the session carries them as well.
+fn Following.session(mut f: Following, door: talk.Door) -> (str, Option<i64>) needs { http.Client, std.sys.Clock, std.sys.Random } fails { NoAnswer } {
+    let known = match f.places.find_index(|p| p.linux == door.linux) { .Some(ix) => f.places[ix].chat.clone(), .None => if f.places.len() == 0 { f.old.clone() } else { "" } }
+    if known == "" { known = f.found(door)? }
+    let begins = known == "" || known == f.anew
+    if begins && f.fresh == "" { f.fresh = new_id("ses") }
+    let chat = if begins { f.fresh.clone() } else { known }
+    let word_of_ours = "\"metadata\":{\"workspace\":{\"file\":${std.json.encode(f.name)},\"linux\":${std.json.encode(door.linux)}}}"
+    let text = if begins { ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"${TITLE}\",\"agent\":\"lead\",\"location\":{\"directory\":${std.json.encode(door.folder)}},${word_of_ours}}")? }
+        else { try { ask(door, .Get, "/api/session/${chat}", "")? } catch { NoAnswer { gone: true, .. } => return (chat, .None), _ => ? } }
+    let (since, named): (i64, bool) = try {
+        let doc = std.json.Doc.parse(text)?
+        match doc.root().get("data") { .Some(n) => (moment(n, "created") ?? 0, n.get("metadata") is .Some(m) && word_in(m, "workspace", "file") == f.name && word_in(m, "workspace", "linux") == door.linux), .None => (0, false) }
+    } catch { std.json.Bad { .. } => (0, false) }
+    // One from before #1229, or a Linux that has another name now.
+    if !named { let _ = ask(door, .Patch, "/api/session/${chat}", "{${word_of_ours}}")? }
+    // A connection that is lost before the window has written it down finds the same one again.
+    f.places.retain(|p| p.linux != door.linux)
+    f.places.push(talk.Source { chat: chat.clone(), linux: door.linux.clone() })
+    (chat, .Some(since))
+}
+
+/// The session of this conversation that this opencode has already, though our file does not say so: the file was damaged, the program ended before it was written, or it is the first connection to
+/// this opencode since #1229, before which one id stood for all of them. Its copies carry our word too, and opencode says of each that it is one. Of several the first is ours.
+/// An error says nothing about it, so then none is made: the chat says what opencode answered, and the window tries again.
+priv fn Following.found(f: Following, door: talk.Door) -> str needs { http.Client } fails { NoAnswer } {
+    for p in f.places { try { let _ = ask(door, .Get, "/api/session/${p.chat}", "")?; return p.chat.clone() } catch { NoAnswer { gone: true, .. } => {}, _ => ? } }
+    let text = answer_to(door, TOPS)?
+    // One that opencode cannot read is enough for an error instead of the whole list (`Family.read_tops`). opencode sorts out by title before it reads them (core/src/session/store.ts:191, v2.6.4),
+    // so then only those are asked for that are called as ours are made.
+    if text == "" { text = ask(door, .Get, "${TOPS}&search=${TITLE}", "")? }
+    let (first, odd) = (("", 0i64), false)
+    for (id, made) in read_each(text, |n: std.json.DocNode| -> Option<(str, i64)> { f.is_ours(door, n) }, mut odd) { if id != "" && (first.0 == "" || made < first.1) { first = (id.clone(), made) } }
+    first.0.clone()
+}
+
+/// What a conversation of ours is called in opencode when it is made.
+priv const TITLE: str = "Workspace"
+/// Each conversation that is no helper of another one, also one in the archive.
+priv const TOPS: str = "/api/session?parentID=null&limit=1000000"
+
+/// A reason stands inside of a sentence, whoever shows it, and some come with their own full stop: those of opencode, and ours about the guard.
+fn part_of_a_sentence(why: str) -> str { if why.ends_with(".") { why[0..why.len - 1].clone() } else { why.clone() } }
+
+/// Its id and when it was made. Without an id: another one. Two workspaces can share an opencode, so the folder counts as well.
+priv fn Following.is_ours(f: Following, door: talk.Door, n: std.json.DocNode) -> Option<(str, i64)> {
+    let named = n.get("metadata") is .Some(m) && word_in(m, "workspace", "file") == f.name
+    let here = std.text.lower(files.typed_folder(word_in(n, "location", "directory"))) == std.text.lower(files.typed_folder(door.folder))
+    .Some((if named && here && !has(n, "fork", "sessionID") { word(n, "id") } else { "" }, moment(n, "created") ?? 0))
+}
+
+/// The newest messages, and behind them what waits, which is none of them yet: without it a word of the person or the report of a helper would vanish from the screen. What waits is read first (orders.blood).
 priv fn all_said(door: talk.Door, chat: str, mut pieces: Pieces) -> (Vec<talk.Said>, str) needs { http.Client } fails { NoAnswer } {
-    let late: Vec<talk.Said> = try { inbox(door, chat)?.people } catch { NoAnswer { .. } => [] }
+    let late: Vec<talk.Said> = try { inbox(door, chat)?.waits } catch { NoAnswer { .. } => [] }
     let (said, mark) = read_page(door, chat, "", mut pieces)?
     for one in late { if !said.any(|x| x.id == one.id) { said.push(one.clone()) } }
     (said, mark)
 }
 
-/// The chat as it stands. It can be read before our part of opencode answers, and nobody waits with the messages for it. What comes out is the control that the window was told of last.
-priv fn greet(door: talk.Door, chat: str, mut pieces: Pieces, tell: |move talk.Told| -> ()) -> talk.Control needs { http.Client, std.sys.Clock, std.tasks.Tasks } fails { NoAnswer } {
+/// The chat as it stands. It can be read before our part of opencode answers, and nobody waits with the messages for it. What comes out is the guard that the window was told of last.
+priv fn greet(door: talk.Door, chat: str, mut pieces: Pieces, tell: |move talk.Told| -> ()) -> talk.Guard needs { http.Client, std.sys.Clock, std.tasks.Tasks } fails { NoAnswer } {
     let (said, mark) = all_said(door, chat, mut pieces)?
-    let first = asked_control(door, chat, "read")
-    let known = first.clone() ?? talk.Control { state: .Loading }
-    tell(of(door, chat, .Ready { door: door.clone(), said, mark, control: known.clone() }))
+    let first = asked_guard(door, chat)
+    let known = first.clone() ?? talk.Guard { here: .Loading }
+    tell(of(door, chat, .Ready { door: door.clone(), said, mark, guard: known.clone() }))
     if first is .None {
-        // Nobody has a ticket yet that could be used up. And a person may press Check meanwhile, whose ticket has to stay good.
-        known = first_control(door, chat, "look")
+        known = first_guard(door, chat)
         tell(of(door, chat, .Observed(known.clone())))
     }
     known
@@ -253,17 +311,11 @@ fn heard(door: talk.Door, chat: str, shown: [str], since: i64, doc: std.json.Doc
     let message = word_in(doc.root(), "data", "assistantMessageID")
     if shown.any(|s| s == session) {
         // An interruption in a different client can end a wait without another model request.
-        // Only the server knows the current turn, including a wait discovered through Check.
+        // Only the server knows the current turn, and a wait that it found after its own start.
         let notice = kind == "rpc.workspaceChat.changed"
         if notice || (kind == "session.execution.interrupted" && word_in(doc.root(), "data", "reason") != "shutdown") {
-            let seen: Option<talk.Control> = try { .Some(seen_control(door, session)?) } catch {
-                NoAnswer { why, .. } => {
-                    // An ordinary chat can be read even without the control installed.
-                    if notice { fail NoAnswer { why } }
-                    .None
-                }
-            }
-            if seen is .Some(current) { tell(of(door, session, .Observed(current.clone()))) }
+            // Without an answer the chat can be read all the same. The guard says it itself when it is there again.
+            try { tell(of(door, session, .Observed(guard_of(door, session)?))) } catch { NoAnswer { .. } => {} }
         }
         if kind == "session.text.delta" {
             match pieces.of(message, number_in(doc.root(), "data", "ordinal")) {
@@ -282,6 +334,9 @@ fn heard(door: talk.Door, chat: str, shown: [str], since: i64, doc: std.json.Doc
             // These do not say which message is new.
             let (said, _) = read_page(door, session, "?limit=10&order=desc", mut pieces)?
             for one in said { tell(of(door, session, .One(one.clone()))) }
+        } else if kind == "session.inbox.enqueued" {
+            // Shown when it arrives, not when the AI takes it: in a pause that is long after a helper was through, or after somebody wrote in opencode's own screen (#1229).
+            if doc.root().get("data") is .Some(data) && data.get("item") is .Some(item) && read_waiting(word(data, "inboxID"), number(doc.root(), "created"), item) is .Some(one) { tell(of(door, session, .One(one))) }
         } else if kind == "session.inbox.cancelled" {
             tell(of(door, session, .Out(word_in(doc.root(), "data", "inboxID"))))
         }
@@ -413,12 +468,15 @@ priv fn folder_in(text: str) -> str {
     try { let doc = std.json.Doc.parse(text)?; match doc.root().get("data") { .Some(n) => word_in(n, "location", "directory"), .None => "" } } catch { std.json.Bad { .. } => "" }
 }
 
+/// What goes along with an order and the AI does not read. `stop`: the last Stop before it. `original`: the message that it replies to. `corrects`: it goes on with the work that a Stop ended.
+struct Mark { stop: i64 = 0, original: str = "", goes_on: bool = false, corrects: bool = false }
+
 /// A message with its pictures, for `POST /api/session/<id>/prompt` (`PromptInput.FileAttachment`, packages/schema/src/prompt-input.ts, v2.6.4).
 /// The same snapshot reaches a server on Windows or in a Linux. `parked`: nothing begins with it (`was_cut`, orders.blood).
-fn prompt_of(id: str, text: str, files: Vec<talk.Picture>, linux: str, original: str = "", parked: bool = false) -> str {
-    // Only Reply carries the original message ID. OpenCode strips metadata
-    // after the context hook, before it sends the request to the model.
-    let topic = if original == "" { "" } else { ",\"metadata\":{\"workspaceReply\":${std.json.encode(original)}}" }
+fn prompt_of(id: str, text: str, files: Vec<talk.Picture>, linux: str, mark: Mark = Mark {}, parked: bool = false) -> str {
+    // OpenCode strips metadata after the context hook, before it sends the request to the model. The number is always there: without it the guard takes the order for one that was typed in opencode.
+    let reply = if mark.original == "" { "" } else { ",\"workspaceReply\":${std.json.encode(mark.original)}" }
+    let topic = ",\"metadata\":{\"workspaceStop\":${mark.stop}${reply}${if mark.goes_on { ",\"workspaceGoesOn\":true" } else { "" }}${if mark.corrects { ",\"workspaceCorrects\":true" } else { "" }}}"
     let more = if files.len() == 0 { "" } else { ",\"files\":${std.json.encode(files)}" }
     "{\"id\":${std.json.encode(id)},\"text\":${std.json.encode(if linux == "" { text.clone() } else { wsl.told(text, linux) })}${topic}${more}${if parked { ",\"resume\":false" } else { "" }}}"
 }
@@ -426,7 +484,7 @@ fn prompt_of(id: str, text: str, files: Vec<talk.Picture>, linux: str, original:
 /// Does what the person asked for, and says when it did not work.
 priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     if what is .Say { .. } { send_order(door, chat, what, tell); return }
-    if what is .Look { ids, give, connection } { look_up(door, chat, ids, give, connection, tell); return }
+    if what is .Look { ids, give, corrects, connection } { look_up(door, chat, ids, give, corrects, connection, tell); return }
     if what is .Account(a) { tell(of(door, chat, .Account(try { do_account(door, chat, a)? } catch { NoAnswer { why, .. } => talk.AccountTold.Failed { why, look: a is .Look, service: a.service() } }))); return }
     // Nobody asked for this one by hand. Without an answer the card says nothing about tests.
     if what is .Tests { read, from } { try { let all = tests_since(door, chat, from)?; tell(of(door, chat, .Tests { read, all })) } catch { NoAnswer { .. } => {} }; return }

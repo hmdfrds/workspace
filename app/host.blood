@@ -1,60 +1,92 @@
-/// Which opencode the window follows, and what happens when another one is chosen in Settings (issue #348). Each place has its own server, with the
-/// chat and the sessions in it; the chat has the same id in all of them, so the one before is there again as soon as its place is chosen again.
+/// Which opencode the window follows, and what happens when another one is chosen in Settings (issue #348). Each place has its own server, and a session of the chat of its own (talk/control.blood),
+/// so the one before is there again as soon as its place is chosen again.
 ///
 ///     one place ──another choice──▶ Joining (all of the one before is gone from the screen) ──▶ Ready, and a word where the chat before is
 ///
-/// Which chat it is stands in `chat.json`, and a worker reads it (#938):
+/// Which session it is in which place stands in the file of the conversation, which its keeper reads (pkg/chat/keeper.blood), so nothing connects before that file was read: without it a second chat
+/// would be made. Then a worker writes the texts for the AI, our guard among them (pkg/opencode/setup.blood, #938):
 ///
-///     the program starts, or a click on "Connect opencode" ──▶ asked, the chat says "Connecting to opencode"
-///         ├──there is one──▶ followed
-///         ├──none, or a damaged file──▶ the button, with the reason below it
-///         └──another program holds the file──▶ the same, and asked again with every look (#838)
+///     the program starts, or a click on "Connect opencode" ──▶ `Reads`, the chat says "Connecting to opencode"
+///         ├──the file can be read──▶ `Asked`, the texts are written ──▶ `Done`
+///         │      ├──it names a session, or `chat.json` still does (before #1229), or it was a click──▶ followed
+///         │      ├──none of these──▶ the button
+///         │      └──another program holds `chat.json`──▶ `Held`: the button with the reason, and asked again with every look (#838)
+///         └──another program holds it──▶ the button with the reason, and read again with every look
 ///
 /// Tests: host_tests.blood and round_owner_tests.blood.
 namespace workspace
 
-/// The question for `chat.json`. `nr`: the last one that was asked; only its answer counts, for a click can come while the look has asked. `join`: follow the chat that is found.
-pub struct Finding { nr: u64 = 0, held: bool = false, join: bool = false }
+@derive(Copy, Eq)
+pub enum Step { Rests, Reads, Asked, Held, Done }
+
+/// `nr`: the last question for the texts; only its answer counts. `join`: the chat that is found is followed. `click`: where there is none, one is made. `old`: the session of before #1229.
+pub struct Finding { step: Step = Step.Rests, nr: u64 = 0, join: bool = false, click: bool = false, old: str = "", follows: bool = false }
 
 /// At the start. With only the pages open the chat is not followed, but its texts are renewed all the same.
 fn State.begin_chat(mut s: State) {
     if !s.settings.apart { s.chat.wait() }
-    s.find_chat("", !s.settings.apart)
+    s.find_chat(!s.settings.apart, false)
 }
 
-/// This version may have other texts for the AI than the one before, so they are renewed with it. `fresh`: the id for a chat where there is none.
-fn State.find_chat(mut s: State, fresh: str, join: bool) {
-    s.finding = Finding { nr: s.finding.nr + 1, join }
-    s.jobs.push(.Setup(opencode.Setup { nr: s.finding.nr, folder: s.folder.clone(), alone: s.texts(false), papers: s.texts(true), fresh: fresh.clone() }))
+/// A click that is still waiting for its chat is not forgotten when the look asks as well.
+fn State.find_chat(mut s: State, join: bool, click: bool) {
+    s.finding.join = s.finding.join || join
+    s.finding.click = s.finding.click || click
+    s.finding.step = .Reads
+    // The first time nothing was asked of the file yet, and what could not be read is asked for again.
+    if s.chat.read_so_far() != chat.Last.Taken { s.chat.keep() }
+    s.chat_read()
 }
+
+/// The keeper has answered, or had before. This version may have other texts for the AI than the one before, so they are renewed with it.
+fn State.chat_read(mut s: State) {
+    if s.finding.step != Step.Reads { return }
+    match s.chat.read_so_far() {
+        .Waiting => {}
+        .Unread => if s.finding.join { s.chat.not_joined("Another program holds the file of the chat at the moment. The chat is there again as soon as it can be read") }
+        .Taken => {
+            s.finding.step = .Asked
+            s.finding.nr += 1
+            s.jobs.push(.Setup(opencode.Setup { nr: s.finding.nr, folder: s.folder.clone(), alone: s.texts(false), papers: s.texts(true), named: s.chat.is_named(), talks: s.finding.click }))
+        }
+    }
+}
+
+/// With every look.
+fn State.find_again(mut s: State) { if s.finding.step == Step.Held { s.find_chat(s.finding.join, s.finding.click) } }
 
 fn State.chat_found(mut s: State, up: opencode.Prepared) {
     // It is told once, so also by an answer that nobody waits for any more.
     if up.left.len() > 0 { s.note = left_note(up.left) }
-    if up.nr != s.finding.nr { return }
-    s.finding.held = up.held
-    // Without a chat the reason stands below its button.
-    if up.chat == "" { s.chat.not_joined(up.why); return }
+    if up.nr != s.finding.nr || s.finding.step != Step.Asked { return }
+    s.finding.step = if up.held { Step.Held } else { .Done }
+    s.finding.old = up.old.clone()
+    // Without a chat the reason stands below its button. A click makes one only when the texts are there, for without our guard no Stop would hold.
+    if up.held || !s.chat.is_named() && up.old == "" && (up.why != "" || !s.finding.click) { s.chat.not_joined(if up.why == "" && up.lost { LOST.clone() } else { up.why.clone() }); return }
     if up.why != "" { s.note = up.why.clone() }
-    if s.finding.join { s.join_chat(up.chat) }
+    if s.finding.join { s.join_chat() }
 }
 
-/// Follows the chat with this id in the place that is chosen in Settings.
-fn State.join_chat(mut s: State, chat: str) {
+/// The file of the chat is damaged, empty or gone. opencode still has the conversation, and is asked for it before a new one is made (`Following.found`, pkg/opencode/opencode.blood).
+priv const LOST: str = "The file that says which conversation this is cannot be used any more. Connect opencode, and the conversation is looked for there"
+
+/// Follows the chat in the place that is chosen in Settings.
+fn State.join_chat(mut s: State) {
     let (host, near) = (s.settings.host.clone(), s.first_project())
-    s.chat.join(chat, host, near)
+    s.finding.follows = true
+    s.chat.join(s.finding.old, host, near)
     s.tell_changes()
     s.host = host
     s.settings.host_now = ""
 }
 
-/// The settings were read. A chat that was never connected has no id, and goes on waiting for its button.
+/// The settings were read. A chat that is not followed yet goes to the place that is chosen by then.
 fn State.other_host(mut s: State) {
     if s.settings.host == s.host { return }
+    if !s.finding.follows { s.host = s.settings.host.clone(); return }
     // Chosen twice before the first one answered: the chat is still where it was before both.
     if s.left == "" { s.left = s.settings.host_now.clone() }
-    let chat = s.chat.talk.chat.clone()
-    s.join_chat(chat)
+    s.join_chat()
 }
 
 /// opencode is there. Its place can be the same one as before: "Automatic" and "Windows" often are.

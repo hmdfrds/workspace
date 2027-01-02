@@ -33,6 +33,15 @@ pub struct State {
     rests_until: i64 = 0
     /// Those that had their look for that reason since somebody was at work the last time.
     waited: Vec<str> = []
+    /// The last Stop, and the orders that went out after it or were looked up for it.
+    stop: i64 = 0
+    after_stop: Vec<str> = []
+    /// "Go on" was pressed at this moment, and the order that wakes the AI has not gone out yet. 0: nothing of that.
+    go_on: i64 = 0
+    /// A session that was deleted in opencode, and the person clicked to begin anew.
+    anew: str = ""
+    /// What the owner said about the newest order (`Kept.given`).
+    given: str = ""
     /// Where the person reads, and how the end of the conversation looked when it was in sight the last time (place.blood).
     place: Place = Place.End
     seen: str = ""
@@ -208,7 +217,7 @@ priv fn State.answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
             s.find_it()
             let out: Option<Out> = if ready { let outs = s.models.look(); s.models_out(move outs, mut cmds) } else { .None }
             if changing && (s.models.choosing is .None || could_send && !s.talk.can_send()) { return .Some(.Withhold) }
-            return out
+            return if out is .Some(_) { out } else { s.wake() }
         }
         .Models(m) => { let outs = s.models.on(move m); return s.models_out(move outs, mut cmds) }
         .Rolled(e) => s.models.roll.take(e, mut cmds)
@@ -226,7 +235,7 @@ priv fn State.answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
         .Session { id } => return .Some(.Session { id })
         .NextHelper => s.helper = (s.helper + 1) % std.num.max(1u64, s.talk.helpers.len())
         .What => return .Some(.Link { to: .Web { url: ABOUT_OPENCODE } })
-        .Connect => { s.wait(); return .Some(.Connect) }
+        .Connect => { s.anew = s.talk.gone.clone(); s.wait(); return .Some(.Connect) }
         .Page(m) => return match s.draft.on(move m, mut cmds) {
             .Some(.Copy { text }) => .Some(.Copy { text })
             .Some(.Paste) => .Some(.Paste)
@@ -246,12 +255,14 @@ priv fn State.answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
         .Kept(r) => if s.take_receipt(move r) { return .Some(.Found) }
         .Send => return s.send_draft()
         .Unsent { act, post } => return s.pick(act, post)
-        .Control(act) => if s.talk.press(act) is .Some(job) {
-            s.jobs.push(job.clone())
-            if act == talk.Action.Pause || act == talk.Action.Stop {
-                s.cancel_sends()
-                if s.models.choosing is .Some(_) { return .Some(.Withhold) }
-            }
+        // `work` tells the guard and saves it.
+        .Control(act) => if s.talk.press(act, s.now) {
+            // At a usage limit the work that waits for its end goes on by itself.
+            s.go_on = if act == talk.Action.Go && s.talk.guard.usage is .None { s.talk.place().go } else { 0 }
+            if act == talk.Action.Go { return .None }
+            if act == talk.Action.Pause { for ix in 0..s.posted.len() { s.posted[ix].correction = false } }
+            s.cancel_sends()
+            if s.models.choosing is .Some(_) { return .Some(.Withhold) }
         }
         .Reply { session, question, yes } => s.reply(session, question, yes)
         .Answer { session, question } => {
@@ -366,7 +377,7 @@ priv fn State.send_draft(mut s: State) -> Option<Out> {
 priv fn State.hear(mut s: State, move told: talk.Told) {
     // After a start a line of a page has no post here, and only its words in the conversation say that opencode had it.
     if told is .Of { what: .Unconfirmed { id, .. }, .. } && !s.on_way(id) && !s.talk.said.any(|x| x.id == id && x.echo) { return }
-    if told is .Line(.Joining) || told is .Line(.Down { .. }) || told is .Of { what: .Ready { .. }, .. } {
+    if told is .Line(.Joining) || told is .Line(.Down { .. }) || told is .Of { what: .Ready { .. } | .Deleted, .. } {
         s.looked = []
         s.taken = []
         s.lain = 0
@@ -376,7 +387,6 @@ priv fn State.hear(mut s: State, move told: talk.Told) {
         s.pulled = ""
         s.cancel_sends()
     }
-    if told is .Of { what: .Observed(control), .. } && (control.usage is .Some(_) || control.state != talk.Run.Open || control.ticket != s.talk.control.ticket) { s.cancel_sends() }
     s.arrived(told)
     if told is .Of { what: .Out(id), .. } && !s.taken.contains(id) { s.taken.push(id.clone()) }
     if told is .Of { what: .More { .. } | .One(_), .. } { s.pulse.heard = s.now }
@@ -397,7 +407,11 @@ priv fn State.hear(mut s: State, move told: talk.Told) {
     }
     let polled = told is .Line(.Rows { .. })
     let words = told is .Of { what: .More { .. }, .. }
+    let observed = told is .Of { what: .Observed(_), .. }
+    let stop = s.talk.place().stop
     s.talk.hear(move told)
+    // A Stop that only the guard knew is later than what waits here for the disk.
+    if observed && (!s.talk.can_send() || s.talk.place().stop > stop) { s.cancel_sends() }
     if !words && s.talk.behind_answer() is .Some((answer, spans)) && s.pulled != answer { s.pulled = answer.clone(); s.ask(.Pulled { answer, spans }) }
     if polled && s.answering.len() > 0 {
         let questions = s.talk.questions
@@ -406,6 +420,19 @@ priv fn State.hear(mut s: State, move told: talk.Told) {
         s.talk.questions.retain(|q| !pending.any(|pair| pair.0 == q.session && pair.1 == q.id))
     }
 }
+
+/// "Go on" lets work go on, and a paused conversation still needs something that begins it. That is an order like any other, sent once the guard has heard of the click: before that it would hold it.
+/// Another click meanwhile, or a usage limit, and it is not sent.
+priv fn State.wake(mut s: State) -> Option<Out> {
+    if s.go_on == 0 { return .None }
+    let p = s.talk.place().pressed()
+    if p.go != s.go_on || p.go < std.num.max(p.stop, p.pause) || s.talk.guard.usage is .Some(_) { s.go_on = 0; return .None }
+    if s.talk.guard.pressed.go < s.go_on || !s.talk.can_send() { return .None }
+    s.go_on = 0
+    s.send(Draft { words: GO_ON.clone(), goes_on: true }, "")
+}
+
+priv const GO_ON: str = "Go on with the work I paused. Read my latest instructions and the reports first."
 
 /// The panel and the cue in the menu always refer to the same question. A selected helper takes precedence.
 pub fn State.waiting(s: State) -> Option<talk.Question> {
@@ -461,14 +488,18 @@ fn State.ask(mut s: State, move what: talk.Ask) {
     s.jobs.push(move job)
 }
 
-/// Follows the conversation `chat` from now on. Empty: it was never connected, and nothing is started.
-/// `host`: where opencode runs. `near`: the first project, or nothing.
-pub fn State.join(mut s: State, chat: str, host: talk.Host, near: str) {
-    if chat == "" { return }
-    s.talk.chat = chat.clone()
+/// Follows the conversation from now on, in the opencode that is found there. Its file has been read, so its sessions are known, and where it has none one is made (`What.Ready` names it).
+/// `old`: a session from before those stood in its file. `host`: where opencode runs. `near`: the first project, or nothing.
+pub fn State.join(mut s: State, old: str, host: talk.Host, near: str) {
     s.hear(.Line(.Joining))
-    s.jobs.push(.Follow { folder: s.folder.clone(), chat: chat.clone(), host: host.clone(), near: near.clone() })
+    let places = [talk.Source { chat: p.chat.clone(), linux: p.linux.clone() } for p in s.talk.places]
+    s.jobs.push(.Follow { folder: s.folder.clone(), name: s.whose.name(), places, old: old.clone(), anew: s.anew.clone(), host: host.clone(), near: near.clone() })
 }
+
+/// It was connected once, and its file says so.
+pub fn State.is_named(s: State) -> bool { s.talk.places.len() > 0 }
+/// How far the keeper is with the file of the last time. Nothing connects before it was read: without its sessions a new one would be made.
+pub fn State.read_so_far(s: State) -> Last { s.saving.last }
 
 /// Somebody asks which chat it is. Without this the button would stand there for a moment at each start.
 pub fn State.wait(mut s: State) { s.talk.link = .Joining; s.talk.why = "" }

@@ -62,7 +62,7 @@ back, also of what the AI took away.
 | `Today/2026-12-24.md` | the page of a day; a new one starts at midnight |
 | `conversations.json` | requests and answers grouped by OpenCode store and chat, with one sequence of line numbers for the folder |
 | `open-today.json` | the last saved list of open Today lines for the chat, made from `conversations.json` and the menu |
-| `Chats/lead.json` | the chat draft, its subject and messages that still need confirmation. Until January 2027 it was `draft.json`, which the first start moves here |
+| `Chats/lead.json` | which conversation of opencode is the one on the right, when you last pressed Stop, Pause and "Go on", your draft with its subject, and the messages that the AI has not begun to read. The others are kept by opencode, in its own folder, so a copy of this folder does not hold them. The draft was `draft.json` until January 2027, and the first start moves it here |
 | `Chats/lead.recovery.json` | the last safe edit when Chat could not read or replace its draft. [How it comes back](docs/design/agents.md#2-chat) |
 | `round.json` | the start of the last comparison, with the store, chat, first and latest message IDs, time and Git marks |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
@@ -79,7 +79,7 @@ back, also of what the AI took away.
 | `secrets.json` | your passwords and keys, encrypted by Windows for your login: another person or another computer cannot open them. Their names and details are plain words |
 | `settings.json` | the folders of your projects, which projects in them are left out, up to where you saw their changes, from which commit on they are searched for calls to addresses that are gone, the theme, whether the menu is folded, and where the copies of each day go |
 | `.changed` | the exact lines of what changed since your message, for the second AI that checks them. Emptied at each start |
-| `chat.json` | which conversation of opencode is the one on the right, and what the AI was last told of its instructions. The words themselves are kept by opencode, in its own folder, so a copy of this folder does not hold them |
+| `chat.json` | what the AI was last told of its instructions |
 | `AGENTS.md`, `.opencode/agents/lead.md`, `…/checker.md` | what the AI is told. Change them and it follows; what you did not change is renewed with a new version |
 
 - **The menu** folds to a strip of icons with the button at its lower end or Ctrl+Shift+B. A number there says how much waits for you. A click on it brings the words back.
