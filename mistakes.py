@@ -40,7 +40,7 @@ M = [
  ('29 a hidden password is shown', 'left_over.blood', 'if hidden { t.safe.clone() } else { t.words() }', 't.words()'),
  ('30 a refused press keeps its old number', 'given.blood', 'if r.page is .Some(_) { t.tried = .None }', ''),
 ]
-ONLY = ('9c', '17b', '25', '30')
+ONLY = ()
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
