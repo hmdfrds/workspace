@@ -1,0 +1,137 @@
+/// The tools of the agent of a brainstorm. Names, schemas and explanations come from the types of the record, so a tool cannot say something else than the file. A tool comes with its part of
+/// the screen (docs/design/brainstorming.md, "The order"), so no agent can lead a brainstorm to a place where the person has nothing to press.
+/// Two things differ from the file. A file from before a key is read with the default of that key, so that no word in it is lost. A call is asked for every key, so that nothing a model forgets or
+/// misspells is lost: opencode takes a key that it does not know out of a call without a word (packages/core/src/tool/runtime.ts of v2.6.4).
+/// Design: docs/design/brainstorming.md, "Two doors". Tests: tools_tests.blood, keeper_tests.blood.
+namespace brainstorm
+
+/// What every tool that gives an entry takes.
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Hand<T> {
+    /// The number of the page as you read it last.
+    seen: u32
+    /// Empty for a new one. The id of an entry, such as r3, to write that one anew.
+    id: str
+    it: T
+}
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct ReadArgs {}
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct FoundArgs { seen: u32, id: str, words: str, source: str }
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct HoldsArgs { seen: u32, ids: Vec<str> }
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct RestsArgs {
+    /// The number of the page as you read it last.
+    seen: u32
+    answers: Vec<Touches>
+}
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct GoneArgs { seen: u32, id: str, why: str }
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct PageArgs { seen: u32, title: str }
+
+/// The name for all of them: a namespace of opencode, which puts it with a `_` before each name, and the one permission that they have. opencode keeps its tools by name and has a `read` of
+/// its own, which every agent needs for the projects.
+pub const SPACE: str = "brainstorm"
+
+pub struct Tool { name: str, says: str, schema: str }
+
+pub fn tools() -> Vec<Tool> {
+    [
+        Tool { name: "read", says: "Read the page. Do it first, and again when something new was said.", schema: asked<ReadArgs>().encode() }
+        Tool { name: "ask", says: "Ask the person one question.", schema: asked<Hand<Question>>().encode() }
+        Tool { name: "show", says: "Answer the person, or show them something.", schema: asked<Hand<Piece>>().encode() }
+        Tool { name: "found", says: "Give the answer to a question that the person left open, when you found it out.", schema: asked<FoundArgs>().encode() }
+        Tool { name: "holds", says: "Say of marked lines that they stand as they are. Without ids: you read everything, and nothing has to change.", schema: asked<HoldsArgs>().encode() }
+        Tool { name: "rests", says: "Say which lines rest on each answer of the person, for all answers at once. A line rests on an answer when it could read differently, or would no longer matter, if that answer were another one. Go through every answer and every line.", schema: asked<RestsArgs>().encode() }
+        Tool { name: "gone", says: "Take one of your entries away.", schema: asked<GoneArgs>().encode() }
+        Tool { name: "page", says: "Give the page its title: a few words that say what it is about.", schema: asked<PageArgs>().encode() }
+    ]
+}
+
+/// What one call of a tool wants.
+pub enum Wants { Read, Change(Call) }
+
+/// What waits for one brainstorm, as the plugin sends it in one request (app/brainstorm_tool.blood): `[["ask", "{…}"], …]`, in the order in which the model gave it. None: it is no such thing.
+/// `secret`: why this text must not be kept, "" when it may be. Everybody can read the file, so it is asked first, and of the text as it came.
+pub fn wanted(calls: str, secret: |str| -> str) -> Option<Vec<Wants>> {
+    let all = try { std.json.decode<Vec<Vec<str>>>(calls)? } catch { std.json.Bad { .. } => return .None }
+    if all.len() == 0 || all.any(|c| c.len() != 2) { return .None }
+    .Some([one(c[0], c[1], secret) for c in all])
+}
+
+priv fn one(tool: str, args: str, secret: |str| -> str) -> Wants {
+    let no = secret(args)
+    if no != "" { return .wrong(no) }
+    try {
+        match tool {
+            "read" => { let _ = whole<ReadArgs>(args)?; .Read }
+            "ask" => .Change(hand<Question>(args, { move x => .Question(x) })?)
+            "show" => .Change(hand<Piece>(args, { move x => .Show(x) })?)
+            "found" => { let a = whole<FoundArgs>(args)?; .Change(Call { seen: a.seen, id: a.id.clone(), give: .Found { words: a.words.clone(), source: a.source.clone() } }) }
+            "holds" => { let a = whole<HoldsArgs>(args)?; .Change(Call { seen: a.seen, give: .Holds(a.ids.clone()) }) }
+            "rests" => { let a = whole<RestsArgs>(args)?; .Change(Call { seen: a.seen, give: .Rests(a.answers.clone()) }) }
+            "gone" => { let a = whole<GoneArgs>(args)?; .Change(Call { seen: a.seen, id: a.id.clone(), give: .Gone(a.why.clone()) }) }
+            "page" => { let a = whole<PageArgs>(args)?; .Change(Call { seen: a.seen, give: .Page { title: a.title.clone(), cut: "" } }) }
+            _ => .wrong("There is no such tool")
+        }
+    } catch { std.json.Bad { field, expected, .. } => .wrong("${field ?? "The call"}: expected ${expected}") }
+}
+priv fn Wants.wrong(why: str) -> Wants { .Change(Call { seen: 0, give: .Wrong(why.clone()) }) }
+
+priv fn hand<T: std.Json + std.JsonSchema + std.Clone + std.Storable>(args: str, give: |move T| -> Give) -> Call fails { std.json.Bad } {
+    let h = whole<Hand<T>>(args)?
+    Call { seen: h.seen, id: h.id.clone(), give: give(h.it.clone()) }
+}
+
+/// The arguments, when every key is there that the model was asked for.
+priv fn whole<T: std.Json + std.JsonSchema>(args: str) -> T fails { std.json.Bad } {
+    let it = std.json.decode<T>(args)?
+    if lacks(asked<T>(), std.json.Value.parse(args)?, "") is .Some(key) { fail std.json.Bad { at: 0, field: .Some(key), expected: "this key too, \"\" or [] when there is nothing to say", found: .Missing } }
+    it
+}
+
+/// The schema that the model gets, and by which each of its calls is checked: that of the type, with every key asked for.
+fn asked<T: std.JsonSchema>() -> std.json.Value { every(T.json_schema()) }
+
+priv fn every(s: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = s else { return s.clone() }
+    let (k, v) = (std.buf.new<str>(), std.buf.new<std.json.Value>())
+    for ix in 0..keys.len() {
+        match keys.get(ix) {
+            "default" | "required" => {}
+            "properties" => {
+                let .Object { keys: names, values: types } = values.get(ix) else { continue }
+                let (all, each) = (std.buf.new<std.json.Value>(), std.buf.new<std.json.Value>())
+                for n in 0..names.len() { all.push(.Str { value: names.get(n).clone() }); each.push(every(types.get(n))) }
+                k.push("properties"); v.push(.Object { keys: names.clone(), values: each })
+                k.push("required"); v.push(.List { items: all })
+            }
+            _ => { k.push(keys.get(ix).clone()); v.push(every(values.get(ix))) }
+        }
+    }
+    .Object { keys: k, values: v }
+}
+
+/// The way to the first key that is asked for and not there.
+priv fn lacks(s: std.json.Value, v: std.json.Value, at: str) -> Option<str> {
+    if s.get_view("properties") is .Some(p) && p is .Object { keys, values } {
+        for ix in 0..keys.len() {
+            let here = "${at}${keys.get(ix)}"
+            let .Some(one) = v.get_view(keys.get(ix)) else { return .Some(here) }
+            if lacks(values.get(ix), one, "${here}.") is .Some(key) { return .Some(key) }
+        }
+    }
+    if s.get_view("items") is .Some(each) && v is .List { items } {
+        for ix in 0..items.len() { if lacks(each, items.get(ix), "${at}${ix}.") is .Some(key) { return .Some(key) } }
+    }
+    .None
+}

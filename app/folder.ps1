@@ -36,7 +36,7 @@ try {
     $window = Wait-Window $process
     Start-Sleep 5
     # "Changes" in the menu, the newest change, and the folder behind the name of its file.
-    Send-Click 65 156; Start-Sleep 5
+    Send-Click 65 117; Start-Sleep 5
     Send-Click 452 531; Start-Sleep 3
     foreach ($time in 'the first time', 'once more') {
         $clock = [Diagnostics.Stopwatch]::StartNew()
