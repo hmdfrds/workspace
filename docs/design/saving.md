@@ -62,7 +62,7 @@ stateDiagram-v2
   open --> [*]: the window is gone
 ```
 
-- A save waits for one file. And as one file follows each job, a line that is never empty cannot keep the look from its end.
+- A save waits for one file, or for one of two jobs of the wiki that are no row of files and stay whole: `seen.json`, and a change of the order. With 5,000 pages each takes about 45 ms, at most 53 ([measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1158-search-and-saves/README.md)); over 100 ms they would be cut too. And as one file follows each job, a line that is never empty cannot keep the look from its end.
 - **Nobody sees the folder in one moment.** So the window keeps a list, `since`: emptied when it asks, filled by each wish, by each file that another job of the line wrote (`files.Act`), and by a page that was read alone. What is in the list stays as it is here: its words, a board, the order, a page that was deleted or is new. The next question reads these files once more.
 - **The answer names only what is different**: pages with other words, and what is gone. The times of the files stay with the keeper. A look in which nothing changed builds no list and goes through no page.
 - Everything that can happen, before each step of a look and with its answer in time or late, is one test: `pkg/wiki/between_tests.blood`.
