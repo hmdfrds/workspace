@@ -1164,3 +1164,210 @@ test "a first read that never answers does not hold the window: Close anyway lea
         assert files.held(file)? == .Some("Route:") && !all_files(root)?.contains("sample")
     }
 }
+
+/// Words on a page that the disk does not have yet, and then the page Secrets with two entries. The name of the first stands in that page.
+priv fn in_secrets(folder: str) -> desk.Desk<State, Msg> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError, vault.NotKept } {
+    let d = on_disk(folder, [("Wiki/a.md", "# Boxes\n\nLog in with ${markdown.sign_of("db")}\n")])?
+    for name in ["db", "old"] { let _ = vault.keep(folder, name, "hunter2")? }
+    d.send(.Go(.Wiki))
+    let _ = kept_by(mut d, mut Keepers {}, true)
+    let _ = d.s.work(0)
+    let _ = kept_by(mut d, mut Keepers {}, true)
+    d.send(.Wiki(.Open { path: "a.md" }))
+    d.send(.Wiki(.Write))
+    d.type("Brown ")
+    d.send(.Go(.Secrets))
+    let _ = d.s.work(0)
+    let _ = secrets_by(mut d, true)
+    d
+}
+
+/// Save was pressed in the form of `db`, with one detail.
+priv fn website(mut d: desk.Desk<State, Msg>) {
+    d.send(.Secrets(.Edit { name: "db" }))
+    d.send(.Secrets(.Typed(.Begin(.Login))))
+    d.send(.Secrets(.Typed(.Words { at: 0, words: "shop.test" })))
+    d.send(.Secrets(.Save))
+}
+
+/// Before, a refused form went with the window and nobody was told.
+test "another program changes the details between Save and the cross: the window stays, writes nothing by itself, and Go to Secrets has every word (#1325)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for (elsewhere, key) in [(false, ui.KeyIn.Enter), (true, .Enter), (true, .Escape)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            let told = std.sync.Channel.new<Msg>(0)
+            defer std.sync.Channel.release(move told)
+            let (d, l) = (in_secrets(folder)?, Worker {})
+            website(mut d)
+            let _ = vault.change(folder, vault.selected(folder, "db")?, vault.Change { details: .Some([vault.Detail { name: "host", value: "theirs.test" }]) })?
+            if elsewhere { d.send(.Go(.Today)) }
+            looked(mut d)
+            d.s.leave(0)
+            assert !may_go(mut d, mut l, told, 0) && l.jobs.any(|j| j is .Secrets(_))
+            while l.jobs.len() > 0 { l.next(told) }
+            for now in [100_000_000u64, 2_200_000_000, 10_000_000_000] {
+                assert !may_go(mut d, mut l, told, now)
+                std.test.assert_msg(!l.jobs.any(|j| j is .Secrets(k) && k.is_owed()), "${now}")
+                while l.jobs.len() > 0 { l.next(told) }
+            }
+            let seen = d.words()
+            std.test.assert_msg(seen.contains("db: ") && seen.contains("theirs.test") && seen.contains("Go to Secrets") && seen.contains("Close anyway loses") && !seen.contains("two seconds"), seen)
+            // What was typed on the page is on the disk meanwhile.
+            assert std.sys.Fs.read_text("${folder}/Wiki/a.md")?.starts_with("# Brown Boxes")
+            looked(mut d)
+            assert d.scene.focused() == keep_editing_id()
+            d.key(key)
+            looked(mut d)
+            assert d.s.leaving is .None && d.s.place == (if key == .Escape { Place.Today } else { Place.Secrets })
+            d.send(.Go(.Secrets))
+            d.wait(100)
+            // Enter once more, or one that is still held down.
+            d.key(.Enter)
+            let _ = d.s.work(0)
+            let _ = secrets_by(mut d, true)
+            assert vault.detail(folder, "db", "host")? == "theirs.test" && d.words().contains("shop.test")
+            d.send(.Secrets(.Save))
+            d.s.leave(11_000_000_000)
+            let turns = 0u64
+            while !may_go(mut d, mut l, told, 11_000_000_000) { turns += 1; assert turns < 30; l.next(told) }
+            assert vault.detail(folder, "db", "website")? == "shop.test"
+        }
+    }
+}
+
+/// One rule for all three: what a person decided and the disk does not have holds the window with its reason, until the disk takes it or the person gives it up.
+test "words of a page, a new password and changed details, each refused at the cross, hold the window by one rule (#1325, #1173, #938)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for (kind, reason) in [("page", "Your last words are not saved."), ("password", "parcels is not saved"), ("details", "db: ")] {
+            for given_up in [false, true] {
+                let what = "${kind}, given up: ${given_up}"
+                let dir = std.test.TempDir.new()?
+                defer std.test.TempDir.close_quiet(move dir)
+                let folder = dir.path().replace("\\", "/")
+                let told = std.sync.Channel.new<Msg>(0)
+                defer std.sync.Channel.release(move told)
+                let (d, l) = (in_secrets(folder)?, Worker {})
+                if kind == "password" {
+                    d.send(.Secrets(.NewName("parcels")))
+                    d.send(.Secrets(.Request(.Enter("parcels"))))
+                    d.wait(100)
+                    d.type("in this test")
+                    d.scene.input(mut d.s, .Activate { id: look.inside_of(secret_form(d).child("local-1")).child("decide").child("save") })
+                }
+                if kind == "details" { website(mut d) }
+                d.s.leave(0)
+                provide { refused.Disk("secrets.json", .Not) } { provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk("-Wiki.json", .Not) } {
+                    for now in [0u64, 100_000_000, 200_000_000, 300_000_000] {
+                        std.test.assert_msg(!may_go(mut d, mut l, told, now), what)
+                        while l.jobs.len() > 0 { l.next(told) }
+                    }
+                } } }
+                assert !may_go(mut d, mut l, told, 400_000_000)
+                std.test.assert_msg(d.words().contains(reason), "${what}: ${d.words()}")
+                if given_up && kind != "password" { d.send(.LeaveNow) }
+                // A new password is given up where it was decided (#1173).
+                if given_up && kind == "password" { click_on(mut d, "Keep editing"); d.send(.Secrets(.Request(.Review("local-1")))); d.send(.Secrets(.Request(.Stop("local-1")))) }
+                // Whether a change still fits is for the person to say, so that one alone needs a second Save.
+                if !given_up && kind == "details" { click_on(mut d, "Go to Secrets"); d.send(.Secrets(.Save)) }
+                if d.s.leaving is .None { d.s.leave(10_000_000_000) }
+                let turns = 0u64
+                while !may_go(mut d, mut l, told, 10_000_000_000) { turns += 1; std.test.assert_msg(turns < 60, what); l.next(told) }
+                let page = std.sys.Fs.read_text("${folder}/Wiki/a.md")?
+                std.test.assert_msg(page.starts_with("# Brown") == !(given_up && kind == "page"), "${what}: ${page}")
+                std.test.assert_msg(vault.holds(folder, "parcels")? == (kind == "password" && !given_up), what)
+                std.test.assert_msg((vault.selected(folder, "db")?.details.len() == 1) == (kind == "details" && !given_up), what)
+            }
+        }
+    }
+}
+
+test "Close anyway for a change in Secrets goes on listening, so a new name that comes late still reaches the notes (#1325)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let (d, l) = (in_secrets(folder)?, Worker {})
+        d.send(.Secrets(.Edit { name: "db" }))
+        d.send(.Secrets(.Typed(.Name("orders"))))
+        d.send(.Secrets(.Save))
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 1_199_999_999) && !d.words().contains("Close anyway")
+        assert !may_go(mut d, mut l, told, 1_200_000_000)
+        let seen = d.words()
+        std.test.assert_msg(seen.contains("Still changing db in your vault") && seen.contains("Keep editing") && seen.contains("Close anyway loses what the vault does not have by then") && !seen.contains("has not begun"), seen)
+        d.send(.LeaveNow)
+        assert !may_go(mut d, mut l, told, 1_300_000_000) && !d.words().contains("Still changing")
+        let turns = 0u64
+        while !may_go(mut d, mut l, told, 1_400_000_000) { turns += 1; assert turns < 30; l.next(told) }
+        while l.jobs.len() > 0 { l.next(told) }
+        assert vault.names(folder)? == ["old", "orders"] || vault.names(folder)? == ["orders", "old"]
+        std.test.assert_eq_str("the note", std.sys.Fs.read_text("${folder}/Wiki/a.md")?, "# Brown Boxes\n\nLog in with ${markdown.sign_of("orders")}\n")
+    }
+}
+
+/// One "anyway" for two things would throw away words of a page that nobody was asked about.
+test "Close anyway for a refused deletion gives up no page: that one still holds the window and says why (#1325)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let (d, l) = (in_secrets(folder)?, Worker {})
+        d.send(.Secrets(.Delete { name: "old" }))
+        // A question of another area waits too. The window may go on, and then nobody would ask it again.
+        d.s.tasks.look_now(false)
+        assert d.s.tasks.jobs.any(|j| !j.is_owed())
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 0)
+        provide { refused.Disk("secrets.json", .Not) } { provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk("-Wiki.json", .Not) } { while l.jobs.len() > 0 { l.next(told) } } } }
+        assert !may_go(mut d, mut l, told, 100_000_000) && d.s.tasks.jobs.any(|j| !j.is_owed())
+        let seen = d.words()
+        std.test.assert_msg(seen.contains("old: ") && seen.contains("Go to Secrets") && seen.contains("Close anyway") && !seen.contains("two seconds"), seen)
+        // The page is tried again every two seconds, not with every look.
+        while l.jobs.len() > 0 { l.next(told) }
+        assert !may_go(mut d, mut l, told, 1_999_999_999) && !l.jobs.any(|j| j is .Wiki(_))
+        assert !may_go(mut d, mut l, told, 2_000_000_000) && l.jobs.any(|j| j is .Wiki(_))
+        provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk("-Wiki.json", .Not) } { while l.jobs.len() > 0 { l.next(told) } } }
+        d.send(.LeaveNow)
+        for now in [2_100_000_000u64, 2_200_000_000] {
+            assert !may_go(mut d, mut l, told, now)
+            provide { refused.Disk("/a.md", .Not) } { provide { refused.Disk("-Wiki.json", .Not) } { while l.jobs.len() > 0 { l.next(told) } } }
+        }
+        assert !may_go(mut d, mut l, told, 2_300_000_000)
+        std.test.assert_msg(d.words().contains("Your last words are not saved.") && !d.words().contains("old: "), d.words())
+        let turns = 0u64
+        while !may_go(mut d, mut l, told, 5_000_000_000) { turns += 1; assert turns < 30; l.next(told) }
+        assert vault.holds(folder, "old")? && std.sys.Fs.read_text("${folder}/Wiki/a.md")?.starts_with("# Brown Boxes")
+    }
+}
+
+test "a refused deletion holds the window once: whoever went to Secrets has read it, and the next close goes (#1325)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let (d, l) = (in_secrets(folder)?, Worker {})
+        for name in ["db", "old"] { d.send(.Secrets(.Delete { name: name.clone() })) }
+        d.s.leave(0)
+        assert !may_go(mut d, mut l, told, 0)
+        provide { refused.Disk("secrets.json", .Unseen) } { l.next(told) }
+        // Both are named: the one that nobody can tell of, and the one that is still out.
+        assert !may_go(mut d, mut l, told, 100_000_000)
+        std.test.assert_msg(d.words().contains("db: Could not check") && d.words().contains("It is about db, old.") && !d.words().contains("is not saved"), d.words())
+        while l.jobs.len() > 0 { l.next(told) }
+        assert !may_go(mut d, mut l, told, 200_000_000)
+        click_on(mut d, "Go to Secrets")
+        assert d.s.leaving is .None && d.s.place == Place.Secrets
+        d.s.leave(300_000_000)
+        let turns = 0u64
+        while !may_go(mut d, mut l, told, 300_000_000) { turns += 1; assert turns < 30; l.next(told) }
+        assert vault.names(folder)?.len() == 0
+    }
+}

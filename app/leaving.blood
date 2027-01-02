@@ -4,6 +4,7 @@
 ///     open ──the cross──▶ waiting for the vault ──it has all passwords──▶ leaving
 ///       ▲                          │
 ///       └──────"Keep editing"──────┘
+///     waiting for a change in Secrets (pkg/secrets/going.blood) ──"Close anyway"──▶ goes on without it; "Go to Secrets" ends the close (#1325)
 ///     the first read of Today is still out ──"Close anyway"──▶ gone, without what was typed since the start (#1102)
 ///     leaving ──every wish is answered (`State.is_out`, kept.blood)──▶ gone
 ///        │  ▲
@@ -17,20 +18,26 @@
 namespace workspace
 
 /// `Saving` has handed the words over, so the person may leave before the disk answers. `Opening` lets them leave too, without the words typed since the start.
+/// `Storing`: a change of what is in the vault has no answer yet. `Undecided`: one was refused, and only the person can say what becomes of it.
 @derive(Eq)
-pub enum AtClose { Checking, Opening, Sealing, Refused, Unfinished, Saving(str) }
+pub enum AtClose { Checking, Opening, Sealing, Refused, Storing, Undecided, Unfinished, Saving(str) }
 
 /// `again`: when the disk is asked once more for what it refused. `now` means the person will not wait for that disk.
-pub struct Leaving { since: u64, step: AtClose = .Checking, again: u64 = 0, now: bool = false }
+/// `without_secrets`: nor for what they changed in Secrets, which says nothing about the pages. `kept`: when the pages are saved once more while Secrets holds the window.
+pub struct Leaving { since: u64, step: AtClose = .Checking, again: u64 = 0, now: bool = false, without_secrets: bool = false, kept: u64 = 0 }
 
 /// As VS Code. A save takes 3 to 5 ms in the middle, so mostly nobody sees any of this.
 priv const PATIENCE: u64 = 1_200_000_000
 /// A full disk has room again when somebody has made some [choice].
 priv const AGAIN: u64 = 2_000_000_000
 
+/// "Close anyway" stands beside the other button. Once the words are handed over it stands there alone.
+fn AtClose.can_go(a: AtClose) -> bool { a == .Opening || a == .Storing || a == .Undecided }
+
 /// Every area lets go of what is written.
 fn State.leave(mut s: State, now: u64) {
     s.rest()
+    s.secrets.closes()
     s.leaving = .Some(Leaving { since: now })
 }
 
@@ -45,6 +52,13 @@ fn State.last_wishes(mut s: State, now: u64, give: |move Job| -> ()) -> bool nee
     if s.secrets.undone() is .Some(why) {
         let step: AtClose = if why != "" { .Refused } else if now >= l.since + PATIENCE { .Sealing } else { .Checking }
         s.leaving = .Some(Leaving { step, ..l })
+        return false
+    }
+    // A change of what is there is not tried again: whether it still fits is for the person to say (#1325).
+    if !l.without_secrets && s.secrets.held() is .Some(held) {
+        if now >= l.kept { l.kept = now + AGAIN; s.save_meanwhile(now, give) }
+        l.step = if held.why != "" { .Undecided } else if now >= l.since + PATIENCE { .Storing } else { .Checking }
+        s.leaving = .Some(l)
         return false
     }
     if s.today.opening.is_some() {
@@ -69,6 +83,14 @@ fn State.last_wishes(mut s: State, now: u64, give: |move Job| -> ()) -> bool nee
     s.keep_all()
     s.leaving = .Some(Leaving { step: .Saving(""), again: 0, ..l })
     true
+}
+
+/// The window can stand for hours with a question about Secrets, and the computer be switched off. So the pages are saved meanwhile. What goes to the AI waits: the close can still be taken back.
+priv fn State.save_meanwhile(mut s: State, now: u64, give: |move Job| -> ()) needs { std.sys.Clock, std.sys.Random } {
+    if !s.ready_to_save(now, give) || s.unfinished is .Some(_) { return }
+    s.end_writing()
+    s.keep_all()
+    s.give_owed(false, give)
 }
 
 /// One look while the window stays. True when it can go. What waits (`State.held`) is done as soon as its flag is back, so nothing waits when nothing is out.
@@ -127,16 +149,21 @@ priv fn State.give_last(mut s: State, give: |move Job| -> ()) needs { std.sys.Cl
     // What was allowed or taken back while the file was being read or written.
     let _ = s.keep_choices()
     s.keep_scripts()
+    s.give_owed(true, give)
+}
+
+/// `last`: the questions are thrown away. Else they keep their place, for the window may go on, and an area that waits for an answer would wait for ever.
+priv fn State.give_owed(mut s: State, last: bool, give: |move Job| -> ()) {
     let some = s.has_lined() || s.flags.wanted || s.wiki.jobs.any(|j| j is .Past { .. })
-    for job in move std.mem.replace(mut s.wiki.jobs, []) { if job.is_owed() || job is .Past { .. } { give(.Wiki(move job)) } }
-    for job in move std.mem.replace(mut s.tasks.jobs, []) { if job.is_owed() { give(.Tasks(move job)) } }
-    for job in move std.mem.replace(mut s.today.jobs, []) { if job.is_owed() { give(.Today(move job)) } }
-    for job in move std.mem.replace(mut s.map.keeps, []) { if job.owed { give(.Notes(move job)) } }
-    for job in move s.sent.take_keeps() { if job.owed() { give(.Lines(move job)) } }
+    for job in move std.mem.replace(mut s.wiki.jobs, []) { if job.is_owed() || job is .Past { .. } { give(.Wiki(move job)) } else if !last { s.wiki.jobs.push(move job) } }
+    for job in move std.mem.replace(mut s.tasks.jobs, []) { if job.is_owed() { give(.Tasks(move job)) } else if !last { s.tasks.jobs.push(move job) } }
+    for job in move std.mem.replace(mut s.today.jobs, []) { if job.is_owed() { give(.Today(move job)) } else if !last { s.today.jobs.push(move job) } }
+    for job in move std.mem.replace(mut s.map.keeps, []) { if job.owed { give(.Notes(move job)) } else if !last { s.map.keeps.push(move job) } }
+    for job in move s.sent.take_keeps() { if job.owed() { give(.Lines(move job)) } else if !last { s.sent.put_back(move job) } }
     for job in move s.chat.take_keeps() { give(.Draft(move job)) }
-    for job in move std.mem.replace(mut s.settings.keeps, []) { if job.owed() { give(.Settings(move job)) } }
-    for job in move std.mem.replace(mut s.jobs, []) { if job.is_owed() { give(move job) } }
-    for job in move std.mem.replace(mut s.secrets.jobs, []) { if job.is_owed() { give(.Secrets(move job)) } }
+    for job in move std.mem.replace(mut s.settings.keeps, []) { if job.owed() { give(.Settings(move job)) } else if !last { s.settings.keeps.push(move job) } }
+    for job in move std.mem.replace(mut s.jobs, []) { if job.is_owed() { give(move job) } else if !last { s.jobs.push(move job) } }
+    for job in move std.mem.replace(mut s.secrets.jobs, []) { if job.is_owed() { give(.Secrets(move job)) } else if !last { s.secrets.jobs.push(move job) } }
     if some { give(s.put_flag()) }
 }
 
@@ -182,10 +209,23 @@ priv fn buttons_id() -> ui.Id { ui.key("window").child("over").child("frame").ch
 fn keep_editing_id() -> ui.Id { buttons_id().child("edit") }
 fn close_anyway_id() -> ui.Id { buttons_id().child("now") }
 
+/// Two sentences for what holds the window in Secrets: what is the matter, and what "Close anyway" loses. All names stand in one of them, for the button lets all of them go.
+/// Whoever got no answer does not know whether it is saved, so nothing here says that it is not.
+priv fn vault_words(h: secrets.Held) -> (str, str) {
+    let all = std.text.join(h.names, ", ")
+    let first = if h.why == "" { "Still changing ${all} in your vault" } else { h.why.clone() }
+    let rest = if h.why != "" && h.names.len() > 1 { "It is about ${all}. " } else { "" }
+    let behind = if h.behind.len() > 0 { "The last change of ${std.text.join(h.behind, ", ")} has not begun. " } else { "" }
+    (first, "${rest}${behind}${if h.why == "" { "The disk is slow. " } else { "" }}Close anyway loses what the vault does not have by then.")
+}
+
 /// Above everything, and only when it takes long. Neither Enter nor Esc means "Close anyway" (#938).
 fn draw_leaving(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
     let .Some(l) = s.leaving else { return }
+    let held: Option<secrets.Held> = if l.step == .Storing || l.step == .Undecided { s.secrets.held() } else { .None }
+    let (vault, loses) = if held is .Some(h) { vault_words(h) } else { ("", "") }
     let said = match l.step {
+        .Storing | .Undecided => vault
         .Checking => return
         .Opening => "Still opening Today"
         .Unfinished => s.finish_warning()
@@ -198,9 +238,10 @@ fn draw_leaving(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
     look.above(mut v, look.veil(), .Left) { mut v =>
         v.col("frame", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.col("leaving", ui.Box { w: .Fixed(std.num.clamp(v.width() - 24.0, 0.0, 420.0)), h: .Hug, gap: 12.0, pad: ui.Insets.all(20.0), style: v.style(look.panel()) }) { mut v =>
-                let refused = if saving { s.nowhere() != "" } else { l.step == .Refused || l.step == .Unfinished }
+                let refused = if saving { s.nowhere() != "" } else { l.step == .Refused || l.step == .Undecided || l.step == .Unfinished }
                 look.tell(mut v, "what", said, look.TEXT, if refused { look.red() } else { look.ink() })
-                let why = if l.step == .Unfinished && s.quick.is_some() { "Finish or cancel your note first." }
+                let why = if loses != "" { loses }
+                    else if l.step == .Unfinished && s.quick.is_some() { "Finish or cancel your note first." }
                     else if l.step == .Unfinished && s.unfinished is .Some(.Subject) { "The subject contains a password. Removing the subject keeps the words of your reply." }
                     else if l.step == .Unfinished { "Add the missing || or remove the unfinished entry. Esc returns to where you were." }
                     else if !saving && s.decision_refused() is .Some(_) { "We’ll retry every two seconds. To give it up, keep editing and cancel it in Secrets." }
@@ -215,10 +256,11 @@ fn draw_leaving(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
                     else {
                         if l.step == .Unfinished && s.quick.is_some() { look.button(mut v, "edit", "Back to note", false, .KeepEditing) }
                         else if l.step == .Unfinished { look.button(mut v, "edit", s.finish_action(), false, .FinishPassword) }
+                        else if l.step == .Undecided { look.act(mut v, "edit", "Go to Secrets", .ToSecrets) }
                         else { look.button(mut v, "edit", "Keep editing", false, .KeepEditing) }
                         // Blood hears such a key only at the button that has the keys, so each button has its own.
                         v.on_key(.Escape, ui.Mods {}, .KeepEditing)
-                        if l.step == .Opening { look.button(mut v, "now", "Close anyway", false, .LeaveNow); v.on_key(.Escape, ui.Mods {}, .KeepEditing) }
+                        if l.step.can_go() { look.button(mut v, "now", "Close anyway", false, .LeaveNow); v.on_key(.Escape, ui.Mods {}, .KeepEditing) }
                     }
                 }
             }
