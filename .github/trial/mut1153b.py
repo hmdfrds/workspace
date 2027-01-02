@@ -6,4 +6,5 @@ mutlib.run([
 (V,'script: o.script, view: o.view','script: o.script'),
 (V,'acts: u.acts.clone(), view: u.view.clone()','acts: u.acts.clone()'),
 (A,' && o.view is .None',''),
+('pkg/pages/keeper.blood',' view: .None,',''),
 ],['pkg/pages'])
