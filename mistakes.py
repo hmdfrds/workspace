@@ -13,7 +13,7 @@ M = [
  ('8 the second click answers', 'brainstorm.blood', '    s.fresh = true\n', '    s.fresh = false\n'),
  ('8b an old clock ends the wait of a new question', 'brainstorm.blood', 'if turn == s.turns { s.fresh = false }', '{ let _ = turn; s.fresh = false }'),
  ('9a a beginning once more is another one', 'given.blood', 'given: [], at: x.press.at.clone()', 'given: [], at: s.time.clone()'),
- ('9b a press once more is another one', 'person.blood', 'if again && before.has(seen, d) { .Nothing }', 'if false && again && before.has(seen, d) { .Nothing }'),
+ ('9b a press once more is another one', 'person.blood', 'if before.presses.any(|x| x.ms == p.at.ms) { return .Nothing }', 'if false { return .Nothing }'),
  ('9c whoever types on has pressed it still', 'typed.blood', 's.typed[ix].press = .None; s.typed[ix].back = false; s.strokes', 's.typed[ix].back = false; s.strokes'),
  ('10 no save after a name', 'typed.blood', 's.strokes += 1; s.due = true; return } }', 's.strokes += 1; return } }'),
  ('11a no reason on the page', 'draw.blood', 'look.tell(mut v, "why", x.wrong, look.TEXT, look.soft())', 'let _ = x'),
@@ -55,26 +55,44 @@ M = [
  ('35d the row waits for the disk', 'given.blood', '{ s.rows[ix] = listed(s.opened, r) }', '{ let _ = ix }'),
  ('36 two halves of a password are joined', 'brainstorm.blood', 'if left && right {', 'if left && right && false {'),
  ('36b the text that knows of it does not stay', 'typed.blood', '    t.text.now(below(below(before, t.text.page.text), after))\n', '    t.text = editor.State { field: true, ..editor.State.of("", below(below(before, t.text.page.text), after)) }\n'),
- ('37 the old reason stays', 'given.blood', '    s.said = look.Notice {}\n    let _ = s.line_up', '    let _ = s.line_up'),
+ ('37 the old reason stays', 'given.blood', '    s.said = look.Notice {}\n    let at = s.moment()\n    let _ = s.line_up', '    let at = s.moment()\n    let _ = s.line_up'),
  ('38 any beginning opens its page', 'given.blood', 'over is .Some(x) && x.nr == s.begins {', 'over is .Some(_) && s.opened == "" {'),
- ('39 the day is not known', 'given.blood', 'pressed(r, x.press.seen, d, x.press.at.day, x.again)', 'pressed(r, x.press.seen, d, "", x.again)'),
+ ('39 the day is not known', 'person.blood', 'match did(before, p.seen, d, p.at.day) {', 'match did(before, p.seen, d, "") {'),
  ('40 the press is not in the file', 'typed.blood', 'words: t.safe.clone(), press: press.clone() }', 'words: t.safe.clone(), press: if false { press.clone() } else { .None } }'),
  ('41 a row stays unread', 'keeper.blood', ' && !seen.bad.contains(x.name))', ')'),
- ('42 a second password without an end does not say where it is', 'brainstorm.blood', '    let _ = s.waits_again(of == s.opened, field, press, PASSWORD)\n', '    let _ = (of, field, press)\n    s.said.trouble = PASSWORD.clone()\n'),
+ ('42 a second password without an end does not say where it is', 'brainstorm.blood', '    s.typed[ix].why = why\n', '    let _ = why\n    s.typed[ix].why = PASSWORD.clone()\n'),
  ('43 a reason from elsewhere does not say from where', 'given.blood', '{ if here { why.clone() }', '{ if here || true { why.clone() }'),
- ('43b a press without words does not say why', 'given.blood', 'else { s.said.trouble = about(here, x.press, why); return .None }', 'else { return .None }'),
+ ('43b a press without words does not say why', 'given.blood', 'else { s.tells(about(here, x.press, why)); return .None }', 'else { return .None }'),
  ('5b the newest letters of a press are not in the file', 'brainstorm.blood', '    t.safe = t.text.page.text.clone()\n', ''),
  ('32f the next one overtakes it', 'given.blood', '        met.push(x.name.clone())\n        if x.job != 0 || x.rests { continue }\n', '        if x.job != 0 || x.rests { continue }\n        met.push(x.name.clone())\n'),
  ('32g a press does not wake what rests', 'given.blood', 'if s.sent[ix].name == name { s.sent[ix].rests = false }', 'if s.sent[ix].name == name && false { s.sent[ix].rests = false }'),
- ('32h the window waits for what rests', 'given.blood', 's.sent.any(|x| !s.sent.any(|y| y.name == x.name && y.rests))', 's.sent.len() > 0'),
+ ('32h the window waits for what rests', 'given.blood', '!s.sent.any(|y| y.name == x.name && y.rests))', 'true)'),
  ('33c two refused ones stand the wrong way round', 'typed.blood', 'if t.back && s.typed[ix].back {', 'if false {'),
  ('36c what stood in the file before is lost', 'typed.blood', '    t.safe = below(below(before, t.safe), after)\n', ''),
  ('44 a save that is refused goes over the reason', 'given.blood', '        if s.unkept { s.kept = .None }', '        if s.unkept { s.kept = .None; s.said.trouble = NOT_KEPT.clone() }'),
- ('45 an open page that cannot be read is silent', 'given.blood', 'if s.now is .Some(_) { x.wrong.clone() } else { "" }', 'if false { x.wrong.clone() } else { "" }'),
- ('46 the piece of the empty field is taken over', 'typed.blood', 'if s.typed[ix].words() == "" { t.text.keys', 'if s.typed[ix].words() == "" { t.to = s.typed[ix].to.clone(); t.text.keys'),
- ('47 a password lies in what the press is about', 'brainstorm.blood', 'about: s.called(), at: s.time.clone() })', 'about: if field is .First { s.typed[ix].words() } else { s.called() }, at: s.time.clone() })'),
+ ('45 an open page that cannot be read is silent', 'given.blood', '{ all = also(all, x.wrong) }', '{ let _ = x }'),
+ ('46 the piece of the empty field is taken over', 'typed.blood', '|| s.typed[ix].is_same() { t.text.keys', '|| s.typed[ix].is_same() { t.to = s.typed[ix].to.clone(); t.text.keys'),
+ ('47 a password lies in what the press is about', 'brainstorm.blood', 'about: s.called(), at })\n    match', 'about: if field is .First { s.typed[ix].words() } else { s.called() }, at })\n    match'),
+ ('48 a file that cannot be read says that it has nothing', 'keeper.blood', 'let bytes = try { files.raw(path)? } catch { std.sys.IoError { .. } => return if again { .Unknown } else { .Not } }', 'let _ = again\n        let bytes = try { files.raw(path)? } catch { std.sys.IoError { .. } => return .Not }'),
+ ('48b a folder that cannot be made says that there is none', 'keeper.blood', 'catch { std.sys.IoError { .. } => return if again { .Unknown } else { .Not } }\n    let r = Record', 'catch { std.sys.IoError { .. } => { let _ = again; return .Not } }\n    let r = Record'),
+ ('49 one that the agent has written in is another one', 'keeper.blood', '&& x.presses.any(|p| p.ms == at.ms)', '&& x.presses.any(|p| p.ms == at.ms) && x.rev == 1'),
+ ('50 an older answer goes over a newer one', 'person.blood', '    if before.said_since(p.at.ms, d) { return .Refused(SINCE.clone()) }\n', ''),
+ ('50b an old press stands behind the new ones', 'given.blood', '&& x.press.at.ms > press.at.ms && x.job == 0 && !x.again', '&& false'),
+ ('50c an old press goes before the one that is out', 'given.blood', '&& x.press.at.ms > press.at.ms && x.job == 0 && !x.again', '&& x.press.at.ms > press.at.ms'),
+ ('51 two presses have one moment', 'given.blood', 's.latest = std.num.max(s.time.ms, s.latest + 1)', 's.latest = std.num.max(s.time.ms, s.latest)'),
+ ('51b a moment can be older than the page', 'given.blood', 'for x in r.presses { s.latest = std.num.max(s.latest, x.ms + 1) }', '{ let _ = r }'),
+ ('52 an old version forgets what was taken', 'person.blood', 'presses: before.presses.clone(), ', ''),
+ ('53 a field that was opened again has the words twice', 'typed.blood', ' || s.typed[ix].is_same() { t.text.keys', ' { t.text.keys'),
+ ('54 a number of the window is used', 'brainstorm.blood', '            if field is .Change { id } && !s.has_number(id) { return .None }\n', ''),
+ ('55 the second reason goes over the first', 'given.blood', '{ all = also(all, t.reason()) }', '{ all = t.reason() }'),
+ ('55b a finished password is still a reason', 'typed.blood', 'if t.why.ends_with(PASSWORD) && !asks.has_password() { "" }', 'if t.why.ends_with(PASSWORD) && !asks.has_password() && false { "" }'),
+ ('55c pressed once more the reason stays', 'brainstorm.blood', '    s.typed[ix].why = ""\n', ''),
+ ('56 the window closes over a press that is in no file', 'given.blood', 'x.words is .None || ', ''),
+ ('56b and over words that the disk refused', 'given.blood', ' || s.keeping != 0 || s.unkept }', ' || s.keeping != 0 }'),
+ ('57 the next page stands scrolled', 'brainstorm.blood', '    s.rolls.page = look.Roll {}\n', ''),
+ ('58 all wait for the one that rests', 'given.blood', 'if met.contains(x.name) { continue }', 'if met.len() > 0 { continue }'),
 ]
-ONLY = ('10', '47')
+ONLY = ()
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
@@ -89,7 +107,7 @@ if sys.argv[1] == 'check':
     print(len(M), 'mistakes,', bad, 'without a place'); sys.exit(bad > 0)
 part, parts = int(sys.argv[2]), int(sys.argv[3])
 def tests():
-    r = subprocess.run('blood test pkg/brainstorm -k "area:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
+    r = subprocess.run('blood test pkg/brainstorm -k "area:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
     o = r.stdout + r.stderr; n = re.search(r'picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=\d+ refused=(\d+)', o)
     return o, n.groups() if n else None, sorted({(x, 'seen') for x in re.findall(r"rerun: blood test '(?:brainstorm\.)?(.*?)' --engine", o)})
 o, n, _ = tests(); print('RIGHT CODE', n, flush=True)
