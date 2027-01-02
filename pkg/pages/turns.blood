@@ -5,6 +5,9 @@
 ///     Starts ──it says "ready"──▶ Rests ──a question──▶ Has ──it answers──▶ Rests ──IDLE_MS, its place is needed, or it is spent──▶ ended
 ///        └── it dies, or START_MS ──▶ gone, and the first question that waits for it fails
 ///
+/// What another page has called takes none of these places while it is at work (calls.blood), for the one that waits for it has one already. It has processes of its own. One that rests counts like all others, and goes when
+/// its place is needed: so the next call mostly finds one, and a page that goes through twenty others leaves no twenty processes behind. What is called is served first (`Book.in_turn`).
+///
 /// Tests: pages_tests.blood, book_acts_tests.blood and orders_tests.blood.
 namespace pages
 
@@ -12,8 +15,9 @@ namespace pages
 @derive(Copy)
 pub enum Does { Starts { since: i64 }, Rests { since: i64 }, Has { run: u64 } }
 
-/// A process of a page. `sum`: of the script that it has loaded (`Used.sum`). "": it seals. `act`: it does what changes something, and answers no questions.
-pub struct Hand { id: u64, page: str, sum: str, act: bool = false, does: Does }
+/// A process of a page. `sum`: of the script that it has loaded (`Used.sum`). "": it seals. `act`: it does what changes something, and answers no questions. `called`: only for
+/// other pages.
+pub struct Hand { id: u64, page: str, sum: str, act: bool = false, called: bool = false, does: Does }
 
 /// So many questions to one page are answered at once, and as many acts done. The others wait [choice]: one process takes about 60 MB.
 const MOST: u64 = 4
@@ -29,7 +33,7 @@ const IDLE_MS: i64 = 30_000
 const START_MS: i64 = 20_000
 
 /// Whether this question is answered by such a process.
-fn Run.needs(r: Run, h: Hand) -> bool { r.page == h.page && r.sum != "" && r.sum == h.sum && r.act == h.act }
+fn Run.needs(r: Run, h: Hand) -> bool { r.page == h.page && r.sum != "" && r.sum == h.sum && r.act == h.act && r.above is .Some(_) == h.called }
 
 /// The runs of the same act of its page that came earlier and are not over. One act is done by one at a time, in the order of the calls: else two presses on "start the server" start two
 /// (#1113, part 12 of the design). Other acts of the page go on beside it, and so does every question.
@@ -41,30 +45,38 @@ fn Book.same_before(b: Book, r: Run) -> Vec<u64> {
 
 fn Book.end(mut b: Book, id: u64) { b.hands.retain(|h| h.id != id); b.leave(id); b.orders.push(.Work(.End { id })) }
 
-priv fn Book.start(mut b: Book, page: str, sum: str, act: bool, move does: Does) -> u64 {
+priv fn Book.start(mut b: Book, page: str, sum: str, act: bool, called: bool, move does: Does) -> u64 {
     b.ids += 1
-    b.hands.push(Hand { id: b.ids, page: page.clone(), sum: sum.clone(), act, does })
+    b.hands.push(Hand { id: b.ids, page: page.clone(), sum: sum.clone(), act, called, does })
     b.ids
 }
 
 /// The question or the act goes to its process.
 fn Book.give(mut b: Book, ix: u64, id: u64) {
     let .Call { name, values, folders, .. } = b.runs[ix].what else { return }
-    b.orders.push(.Work(.Give { id, line: "{\"run\":${b.runs[ix].n},\"of\":\"${if b.runs[ix].act { "acts" } else { "asks" }}\",\"name\":\"${name}\",\"values\":${values},\"folders\":${folders}}" }))
+    b.orders.push(.Work(.Give { id, line: "{\"run\":${b.runs[ix].n},\"of\":\"${if b.runs[ix].act { "acts" } else { "asks" }}\",\"name\":\"${name}\",\"values\":${values},\"folders\":${folders}${if b.runs[ix].above is .Some(_) { ",\"called\":true" } else { "" }}}" }))
 }
 
-/// In the order in which they came.
+/// The runs in the order in which they are served: first what other pages have called, then the door, each in the order in which they came. What is called waits for no place, so this holds up nobody. The other way round a
+/// question that waits for a place would end the process that was just started for a called run, each time anew, and that run would never begin (`Book.has_room`).
+priv fn Book.in_turn(b: Book) -> Vec<u64> {
+    let all = [ix for ix in 0..b.runs.len() if b.runs[ix].above is .Some(_)]
+    for ix in 0..b.runs.len() { if b.runs[ix].above is .None { all.push(ix) } }
+    all
+}
+
+/// Each one that waits gets a process that rests, or one starts for it when there is room.
 fn Book.hand_out(mut b: Book, now: i64) {
     b.clear_up(now)
     // The processes that start already, and for which question each of them is.
     let coming: Vec<u64> = [h.id for h in b.hands if h.does is .Starts { .. }]
-    for ix in 0..b.runs.len() {
+    for ix in b.in_turn() {
         if !(b.runs[ix].stage is .Waits) { continue }
         let (n, page) = (b.runs[ix].n, b.runs[ix].page.clone())
         match b.runs[ix].what {
             .Use { .. } => {
                 if !b.has_room("", false) { continue }
-                let id = b.start(page, "", false, .Has { run: n })
+                let id = b.start(page, "", false, false, .Has { run: n })
                 b.orders.push(.Work(.Seal { id, page }))
                 b.runs[ix].stage = .Works { id, since: now }
             }
@@ -79,25 +91,36 @@ fn Book.hand_out(mut b: Book, now: i64) {
                 }
                 if coming.find_index(|id| b.hands.any(|h| h.id == id && b.runs[ix].needs(h))) is .Some(at) { let _ = coming.remove(at) ?? 0; continue }
                 // None that does an act is free again.
-                if (!b.runs[ix].act && now - b.runs[ix].asked < BUSY_MS && b.hands.any(|h| b.runs[ix].needs(h))) || !b.has_room(page, b.runs[ix].act) { continue }
-                let id = b.start(page, b.runs[ix].sum.clone(), b.runs[ix].act, .Starts { since: now })
+                if (!b.runs[ix].act && now - b.runs[ix].asked < BUSY_MS && b.hands.any(|h| b.runs[ix].needs(h))) || !(b.runs[ix].above is .Some(_) || b.has_room(page, b.runs[ix].act)) { continue }
+                let id = b.start(page, b.runs[ix].sum.clone(), b.runs[ix].act, b.runs[ix].above is .Some(_), .Starts { since: now })
                 b.orders.push(.Work(.Begin { id, page, script: used.script.clone(), act: b.runs[ix].act }))
             }
             .Told => {}
         }
     }
+    // One that was called has come to rest, and all places were taken.
+    while b.taken() > MOST_ALL && b.rest_ends(|_| true) {}
+}
+
+/// The places that are taken.
+fn Book.taken(b: Book) -> u64 { b.hands.count(|h| !h.called || h.does is .Rests { .. }) }
+
+/// Of those that rest and are `meant`, the one that has rested longest ends. False: there is none.
+priv fn Book.rest_ends(mut b: Book, meant: |Hand| -> bool) -> bool {
+    let (oldest, id) = (i64.MAX, 0u64)
+    for h in b.hands { if h.does is .Rests { since } && since < oldest && meant(h) { oldest = since; id = h.id } }
+    if id == 0 { return false }
+    b.end(id)
+    true
 }
 
 /// Room for one more that answers for this page or acts for it, or that seals (""). When all places are taken, the process that rests longest gives its own up: what rests has another script or
 /// is of another page, or it would have been given the question. So after a page is put to use again, those with the old script hold up nobody.
 priv fn Book.has_room(mut b: Book, page: str, act: bool) -> bool {
-    let full = page != "" && b.hands.count(|h| h.page == page && h.sum != "" && h.act == act) >= MOST
-    let acts = act && b.hands.count(|h| h.act) >= MOST_ACTS
-    if !full && !acts && b.hands.len() < MOST_ALL { return true }
-    let (oldest, id) = (i64.MAX, 0u64)
-    for h in b.hands { if h.does is .Rests { since } && since < oldest && (!full || h.page == page) && (!(full || acts) || h.act == act) { oldest = since; id = h.id } }
-    if id == 0 { return false }
-    b.end(id)
+    let full = page != "" && b.hands.count(|h| !h.called && h.page == page && h.sum != "" && h.act == act) >= MOST
+    let acts = act && b.hands.count(|h| !h.called && h.act) >= MOST_ACTS
+    if (full || acts) && !b.rest_ends(|h| !h.called && (!full || h.page == page) && h.act == act) { return false }
+    while b.taken() >= MOST_ALL { if !b.rest_ends(|_| true) { return false } }
     true
 }
 
