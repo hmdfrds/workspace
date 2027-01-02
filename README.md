@@ -66,7 +66,7 @@ back, also of what the AI took away.
 | `draft-recovery.json` | the last safe edit when Chat could not read or replace its draft. [How it comes back](docs/design/agents.md#2-chat) |
 | `round.json` | the start of the last comparison, with the store, chat, first and latest message IDs, time and Git marks |
 | `seen.json` | every page and every board of the wiki as you saw it last, so that the program can show what changed since; without it every page counts as seen |
-| `written.json` | what the program wrote into the pages in the last minute, by check sums, so that your words stay yours when the power goes; most of the time it is not there |
+| `written.json` | what the program wrote into the pages and the history does not have yet, by check sums, so that your words stay yours when the power goes; most of the time it is not there |
 | `unsaved-…-Wiki.json`, `-Today`, `-Tasks`, `-Map` | Each file keeps one writer’s words for one page. Keep these files with the folder. The next start saves what it can. If even the copy does not fit, Workspace tells you when you close it. |
 | `Tasks/20261224-163012.md` | a task with a page of its own, named after the moment it was made |
 | `Wiki/…`, `Wiki/SUMMARY.md` | the pages, and their order as [mdBook](https://rust-lang.github.io/mdBook/format/summary.html) reads it |
@@ -107,7 +107,7 @@ back, also of what the AI took away.
   The first five are grounds: all of them dark or all bright, or no words could be read on them, and Settings says so.
   A file named like one of the five, such as `Themes/Slate.json`, takes its place. A theme changes colours and never a word.
 - **History**: every change of a page, a board, a day, a task and the map is kept, with who made it, by the installed `git` (the one in WSL where Windows has none) in a store of its own
-  (`History` in the folder of the workspace). A minute after the last letter, and when the program closes, a worker keeps what is new; writing
+  (`History` in the folder of the workspace). A minute after the last letter, every five minutes while you write on, and when the program closes, a worker keeps what is new; writing
   never waits for it, and without git everything else works as before. "The AI" stands there only when a step of the AI or of a helper
   shows it: a tool that named the page, or a command that named it and ran in that moment. A script that changes pages without naming them
   is "another program". "History" above a page of the wiki shows its versions, the newest first, with what was different in each, and "Put this
