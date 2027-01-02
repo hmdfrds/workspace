@@ -75,6 +75,7 @@ flowchart LR
 ```
 
 - **Which release?** Going down from the commit, the first one that stands on a line says it: a main line first, then the oldest release that has it. When one release was cut from another, both begin with the same commit, and the numbers in their names say which is older (`pkg/repo/releases.blood`). That names the right line for 96 to 100 % of the merges in two projects. Where it errs, work stays "pushed".
+- **The first repairs of a release** are cut where it leaves the main line, for it has no commit of its own yet. Then nobody can tell for which of the two they were made, and both are asked. Of 2,672 merges into the releases of two projects 8 began there, and 89 of 1,546 into their main lines ([counted](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1125-fresh-release)). A port to that release can then finish work for the main line; the other way each of those 8 would be "pushed" for ever.
 - **Two questions, two words.** Where a commit is kept (here, on the server, on no branch) and what the lines have of it are kept apart (`pkg/repo/made.blood`). What a line has goes first.
 - **Its branch came as one commit** is asked before the files of the line, for "its lines are in develop" finishes no work. Is the branch deleted, then each commit that is asked about counts as an end: of two that came as one, the first is found with the second.
 - **Did it come more than once**, because it was taken back in between, then each time is looked at, and one that still stands is enough.
