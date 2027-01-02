@@ -29,7 +29,8 @@ If the match went away, the answer stays in sight. If you have started typing or
 | in another chat, in Windows or in a named Linux | Return to that conversation to read the answer or reply. |
 | not sent | The line never left Workspace. Give it again with Ctrl+Enter. |
 | delivery unconfirmed | Workspace saved the request and is waiting for confirmation from the chat. |
-| with the AI | OpenCode received the request. There is work left to do. |
+| waits for the AI | OpenCode has the request. The AI gets it with its next step. |
+| with the AI | The request stands in the conversation. There is work left to do. |
 | asks you | A helper needs a decision. Open the actual question, even if a helper of a helper asked. |
 | needs you · … | The lead says what it needs you to do. |
 | put off · … | The lead says why it set this aside. |
@@ -49,7 +50,7 @@ If the match went away, the answer stays in sight. If you have started typing or
 
 The same words twice on one day are one request, as they are [one card in Tasks](tasks.md): the AI gets the words and not their place, so both lines have the same mark and the second is not sent again (#1012). On another day, or with other words, it is another request.
 
-**Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. Click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
+**Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. With the next connection Workspace [asks OpenCode](conversation.md#an-order), and the line says what became of it. Until then click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
 
 Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. A line that was not sent keeps its words and loses the colour, until the tick is taken back (#1028). **×** takes the line out of this list. It leaves the words on the day.
 

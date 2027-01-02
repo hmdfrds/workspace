@@ -1,0 +1,64 @@
+# Conversations
+
+A conversation is a name, one small file, and what opencode says of it. That is the agreed design of [#516](https://github.com/hmdfrds/workspace/issues/516), worked out in [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md) by ten seats, their testers and a critic. It is built in steps. This page says what stands, and the round says why.
+
+| Step | | State |
+|---|---|---|
+| [#1227](https://github.com/hmdfrds/workspace/issues/1227) | An order stays until it has begun | built, for Lead |
+| [#1228](https://github.com/hmdfrds/workspace/issues/1228) and on | One file for each conversation, its state from one function, Stop with a number, several at once | open |
+
+## An order
+
+An **order** is what you send to the AI. opencode answers it with 200 and puts it into its **inbox**. It has **begun** when it stands as a message in the conversation.
+
+**What was wrong.** The program took the 200 as the receipt and forgot the order. When opencode died just then, the order lay asleep in the inbox: 18 of 80, and 12 of 12 when the conversation was at rest ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1226-stop-that-holds), opencode 2.6.4). No start woke it. The chat said "Stopped", though nobody had stopped.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Sent: Enter, once it is on the disk
+  Sent --> Waits: 200, or a look finds it in the inbox
+  Waits --> Begun: it stands in the conversation
+  Sent --> Begun: a look finds the message
+  Waits --> Waits: it sleeps. Taken out, and given again
+  Sent --> Back: the line is lost, or opencode does not have it
+  Waits --> Back: somebody took it back in opencode's own screen
+  Back --> Sent: Send again, after one more look
+  Begun --> [*]
+```
+
+1. **Only the message itself takes the order away from us.** Until then its words stay in `draft.json`, or its line in `conversations.json` (`pkg/chat/posted.blood`, `pkg/sent/delivery.blood`). In the reports of the plugin the two are different things: `Waits` and `Begun` (`pkg/talk/receipts.blood`).
+2. **After every connection each open order is looked up, once** (`pkg/chat/looked.blood`). First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing.
+3. **What sleeps is taken out and given again under the same id** (`pkg/opencode/orders.blood`): all that is ours is taken out, each is looked up once more, and then they go in their order. This happens in the look and nowhere else, so nothing can go round in a circle.
+4. **Nothing is given again** in a pause, after a Stop, beside work that goes on, or when it is older than three days. That one waits for "Go on".
+5. **While our own request is under way nobody asks where the order is.** It could still arrive behind the answer.
+6. **opencode does not have it**: the words are above the field again, and the line in Sent says "not sent". Sending it again makes no second one.
+
+### Right after opencode has died at work
+
+opencode takes cut work up again by itself, but leaves out a conversation in which something has already begun. With thirty conversations an order that left at that moment cost the cut work, 20 of 20. So when the last turn has no end and nobody is at work, the order goes with `resume: false`: it waits, and the work that is taken up carries it along. If nobody takes the work up within ten seconds, the order is taken out and given again, unless you stopped or paused meanwhile (`begin` in `pkg/opencode/orders.blood`).
+
+| An order right after a start | Cut work with one conversation | With thirty, one second or more after the start |
+|---|---|---|
+| leaves at once | goes on | lost, on Windows and Linux, with 2.6.4 and 2.7.0 |
+| leaves with `resume: false` (built) | goes on | goes on, 20 of 20 on each |
+
+### What was not taken
+
+| | Why not |
+|---|---|
+| Wake what sleeps with one call (`interrupt` with `resume`, as "Go on" does) | In the first moment after a start it loses the cut work, 10 of 10. A moment too late it ends the order that has just begun, 12 of 12 |
+| Demand opencode 2.7.0, which begins accepted orders by itself | What waits at a Stop sleeps there too, and every computer would need the update |
+| Hold an order back for ten seconds after each start | You would wait for nothing nearly every time |
+
+### What is left
+
+- opencode as a plain `serve`, which the program never starts itself, takes no work up again. An order that already lay beside cut work there waits until the next one comes. "Cut off" in [#1228](https://github.com/hmdfrds/workspace/issues/1228) says so.
+- An order typed into opencode's own screen is not ours, and stays where it is.
+
+### Tests
+
+| | |
+|---|---|
+| `pkg/opencode/orders_tests.blood` | every step against an opencode that is played: lost answers, an order that begins in the very moment, Stop meanwhile |
+| `pkg/chat/looked_tests.blood`, `app/orders_tests.blood` | what the window keeps, asks and says |
+| `app/orders_live_tests.blood` | the whole window with a real opencode, 2.6.4 and 2.7.0, that is killed: twelve times around an order, six times at work, three times together with the program |
