@@ -181,7 +181,7 @@ disk refuses, and holds after each step that every caller hears one answer, from
 | After a fault that nobody caught a process is not used again | Something of an earlier question still went on there, and nobody knows what else does. [Node says the same](https://nodejs.org/api/process.html#warning-using-uncaughtexception-correctly) |
 | Two at most wait at the door for pages | The door has four places. With all of them taken nobody could say `stop`: [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/full-door/README.md). With a third one the oldest hears its number at once |
 | After 20 seconds a caller hears the number | Whoever asks through the door gives up after 30 |
-| What nobody waited for in 5 minutes is ended | An AI that went on does not come back. An act that has begun goes on |
+| What nobody waited for in 5 minutes is ended | An AI that went on does not come back. An act that has begun goes on, and so does one that was pressed on a page ([below](#what-a-page-on-the-screen-asks)) |
 | An answer is kept for 10 minutes | It can be fetched again, and more than once |
 | Nothing is flushed in the loop that runs the calls | A flush can take four seconds ([saving.md](saving.md)), and every other question would wait for it |
 | A long question goes in pieces of 16 KB, the next one when the last was read | Blood has no time limit for writing to a process, and a full pipe would hold up everybody |
@@ -223,8 +223,9 @@ What was done with it last:
 | No time limit breaks off an act that has begun. Only `ws pages stop` does, for it or for the act that has called it, a fault of its own that it does not catch, and the end of Workspace | Half a deed is worse than one that takes long. `ws pages about` shows it with its number as long as it runs |
 | Whoever stops it hears that nobody knows how far it came | They have most likely stopped to wait for it, and would hear it nowhere else |
 | Each act has a new process, which ends with its answer | What an act has left behind can fail later, and the engine cannot say whose fault it was: it would break off the next one. So an act has to `await` everything |
-| One that still waits for its turn when nobody waits for it any more does not begin | After five minutes nobody expects it |
-| The same act of a page is done by one at a time, in the order of the calls. What another page has called goes first (below) | Two presses on "start the server" would start two. Other acts and all questions go on beside it. Whoever waits hears behind which run, and can stop that one. The values make no difference: two that delete different branches of one project would still meet at the same lock of git. So an act that goes on for ever keeps the next one out, and that one is ended after five minutes as above. What has to keep running has [a way of its own](#a-program-that-stays-up) |
+| One that still waits for its turn when nobody waits for it any more does not begin. What was pressed on a page does ([below](#what-a-page-on-the-screen-asks)) | After five minutes nobody expects it |
+| One that still waits for its turn when another version is put to use does not begin either, whoever asked | It was asked for in the version before, and the new one may be there because of a fault in just this act. One that names the new version already does begin. What has begun goes on with the script that it began with. A `used.json` that somebody changes by hand meanwhile is not noticed |
+| The same act of a page is done by one at a time, in the order of the calls. What another page has called goes first (below) | Two presses on "start the server" would start two. Other acts and all questions go on beside it. Whoever waits hears behind which run, and can stop that one. The values make no difference: two that delete different branches of one project would still meet at the same lock of git. So an act that goes on for ever keeps the next one out, and that one is ended after five minutes as above, or waits until somebody stops the first when it was pressed on a page. What has to keep running has [a way of its own](#a-program-that-stays-up) |
 | Acts have places of their own: four for a page, eight for all. What another page has called takes none (below) | One may take an hour. At least four places stay for questions. Whoever waits hears behind which runs |
 | One that throws is told as "could not do all of it" | It may have done a part before |
 | The list does not wait for the disk to flush | A flush takes up to seconds on a busy disk ([saving.md](saving.md)), a line without one [0.3 ms](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/began/README.md). It survives that the program is killed. A loss of the power can take the last seconds of the list along |
@@ -380,6 +381,39 @@ flowchart LR
 | Who is stopped stops all below. The answer names each act that had begun. `ws pages run` is back when their lists have it | Somebody who stops "cleanup finish" does not know that it is just deleting a branch |
 | Who ends by itself does not. An act below that has begun comes to its end. The answer of the one above names its run, and there its answer can be fetched. One that has not begun does not begin | Half a deed is worse than one that takes long |
 
+## What a page on the screen asks
+
+A page that somebody sees asks and acts with `ws.ask` and `ws.do`, as one at the door does (#1153). It is a caller of its own kind, as a run above is, for what is right at the door is wrong here. The book has the rules
+([`sight.blood`](../../pkg/pages/sight.blood)); the window that hands such a call over comes with a later step.
+
+```mermaid
+sequenceDiagram
+    participant V as the page, version 4
+    participant B as the book
+    participant P as the process
+    V->>B: ask "merged" (call 1)
+    B-->>V: it is run 100000
+    B->>P: give
+    P->>B: a list
+    B-->>V: the same list
+    V->>B: do "delete" (call 2)
+    Note over V: closed
+    P->>B: done
+    B-->>V: done, for the window, which keeps the typed words
+```
+
+| Rule | Why |
+|---|---|
+| Nobody puts it off after 20 seconds, and it takes no place at the door | Whoever asks through the door gives up after 30, and a page waits as long as it is there. An act of a minute would show "Running, run 100000" in place of its answer, and three questions at once would drive each other out |
+| It hears the number of its run first, also when that still waits for its turn | With that it can be stopped |
+| Its answer is whole, a list as a list. What the book adds for a reader, such as an act further down that is not over, comes beside it | The answer is for code, and the line above the page is for the person |
+| It names its version, also with an ask, and the fingerprint of its script. When another one is in use now, it gets a no | The new one may answer in another shape, and nobody has tried the two together. The page is opened anew then. The number alone would not do: numbers begin anew when somebody deletes `used.json` |
+| An ask waits as long as its page is open. One that hangs is ended by nobody else, and four of them take all places of that page until it is closed or somebody stops one | Somebody sees it and can close it. At the door nobody would |
+| It only asks and acts. To put a page to use or to stop a run is refused | That is for the window and for the door |
+| When it is closed, its asks end | Nobody hears the answer, and its process is free for others |
+| When it is closed, its acts go on, also one that still waits for its turn, however long. Only when another version is put to use meanwhile it does not begin (above), and then the window hears the no and has to show it, for the page is gone | Whoever pressed "Delete" and went on to the next page wants it deleted, and nobody would be told that it was not. The window still hears how it ends: it keeps the words that the act has taken along, and forgets them when it has worked. Else they would stand there again at the next opening, and who presses once more does it twice |
+| The answer to an ask is gone when it was handed on, that of an act stays for 10 minutes | It looks again every few seconds, and that would push out what somebody at the door still wants to fetch |
+
 ## How a page starts a program
 
 `ws.run(words, { in: PROJECT })` takes a list of words and never a line, so no space and no quote of a name has a meaning. One function in `pkg/script/hand.blood` finds the program and hands the words on (#1195).
@@ -458,7 +492,7 @@ Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `sight.blood` what a page on the screen asks, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side, and `view.blood` makes `page.html` ready |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 

@@ -52,7 +52,7 @@ Eight rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn. Only then `State.work` makes the wishes |
 | What the disk refused is said with the reason when it is full, and else with the page as the person knows it, never with the file that is made beside it (`files.reason`, `pkg/files/reason_tests.blood`) | On a full disk the line named a file with a number for a name, and nobody could know what to do (#1062) |
 
-**A look at the wiki gives way.** With 5,000 pages that nobody has read since the computer started, one look takes half a minute, and a save behind it waited so long ([#1158](https://github.com/hmdfrds/workspace/issues/1158)). So a look is no job that runs to its end. The worker holds it open and reads one folder or one file between two jobs (`files.Reading`, `work_behind` in `app/behind.blood`):
+**A look at the wiki gives way, and so does the reading for Search.** With 5,000 pages that nobody has read since the computer started, one look takes half a minute, and a save behind it waited so long ([#1158](https://github.com/hmdfrds/workspace/issues/1158)). So a look is no job that runs to its end. The worker holds it open and reads one folder or one file between two jobs (`files.Reading`, `work_behind` in `app/behind.blood`):
 
 ```mermaid
 stateDiagram-v2
@@ -67,9 +67,10 @@ stateDiagram-v2
 - **The news waits for the same look.** Whether a file on the list is another one than you saw last is judged with the next look, and until then nothing is told about it. The window can hold words that the answer does not know, or the other way round. So leaving a page takes as seen what the last look noted as news of it, word for word (`Told`, `pkg/wiki/seen.blood`), and not what stands there by then.
 - **The answer names only what is different**: pages with other words, and what is gone. The times of the files stay with the keeper. A look in which nothing changed builds no list and goes through no page. Behind something that was done here the next look goes through all pages in the window, for a save can have taken words of somebody else in; what that costs with 5,000 pages is not measured (`app/years.ps1` measures a program at rest).
 - **What was seen the last time comes first, as an answer of its own** (`wiki.Msg.Past`). A window that closes before the first look is over has it then, and waits for no reading of all pages. Otherwise the own words of the last minute would be told as somebody else's at the next start.
+- **Search reads behind the look at the wiki** (`SearchReading` in `app/finding.blood`): a file for each step, then the order of the pages in one step, then one page made ready for each step. What is typed goes to the disk before it, also behind a save that is still on its way, or a word of the page that one comes from would not be found. Two kinds of pages are found with the words that the disk has: one that is held back because it may hold a password that is half typed, and one whose new words the disk refused. The message that opens Search only notes this wish: the save comes in `State.work`, when the passwords are out of the words. When Search is opened once more, the new reading takes the place of the old one: nobody waits for that. The pages come from the disk and not from what the window holds. The council left that to a measurement: with 5,000 pages all was there 1.6 s after the letter on one core, in the middle of five, and the limit for the other way was 1.9 s. Right at a start it took 2.5 s, once.
 - Everything that can happen, before each step of a look and with its answer in time or late, is one test: `pkg/wiki/between_tests.blood`.
 
-Zed lets what a person does go before the next folder of its scan (`worktree.rs`:5451), SQLite copies a database in steps between which others write ([Online Backup API](https://www.sqlite.org/backup.html)), and a snapshot of Debezium lets the log win over what was read ([incremental snapshots](https://debezium.io/documentation/reference/stable/connectors/postgresql.html#postgresql-incremental-snapshots)). Days, tasks and Search still read in one go.
+Zed lets what a person does go before the next folder of its scan (`worktree.rs`:5451), SQLite copies a database in steps between which others write ([Online Backup API](https://www.sqlite.org/backup.html)), and a snapshot of Debezium lets the log win over what was read ([incremental snapshots](https://debezium.io/documentation/reference/stable/connectors/postgresql.html#postgresql-incremental-snapshots)). Days and tasks still read in one go.
 
 **The flag.** Several areas write files, and all of it goes through one line with one worker. So nobody counts receipts for each area. Behind each batch in which somebody did something goes a flag, and when the flag is back, everything before it is over, whether it worked or not (`app/kept.blood`). A PostgreSQL client knows the end of a pipeline in the same way: it counts the answers to its Syncs, and "counting command completion responses is unreliable" ([protocol flow, "Pipelining"](https://www.postgresql.org/docs/18/protocol-flow.html), read on 31 December 2026). What the program only remembers for itself, as who wrote a page and what was seen, gets no flag: nobody has to wait for it. An area that is moved later only says which of its jobs a person waits for.
 
@@ -164,12 +165,12 @@ Only a match tells History about the change. A different file or a missing one s
 
 **A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses can wait in `unsaved-…-Map.json` for the next start.
 
-**The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). One draft waits for a slow disk, the newest.
+**The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). [Each conversation has a keeper and a file of its own](conversation.md#one-file-for-each). One draft waits for a slow disk, the newest.
 
 - What the last time left comes back with a receipt. Only the window can put it together with what was typed meanwhile, so until it has heard of these words nothing goes over the file. A draft that was given before that says so itself (`Keep.heard`).
-- When the disk refuses, the keeper puts the draft into `draft-recovery.json`, as before ([agents.md](agents.md#2-chat)).
+- When the disk refuses, the keeper puts the draft into the file beside it, `Chats/lead.recovery.json` ([agents.md](agents.md#2-chat)).
 
-**A message to the AI** must be in `draft.json` with its ID before anybody sends it, or it could be lost or go twice. So Enter puts it into the same line, behind the pages, and the flag behind it says that both are through (`pkg/chat/sending.blood`):
+**A message to the AI** must be in the file of its conversation with its ID before anybody sends it, or it could be lost or go twice. So Enter puts it into the same line, behind the pages, and the flag behind it says that both are through (`pkg/chat/sending.blood`):
 
 ```mermaid
 sequenceDiagram
@@ -180,7 +181,7 @@ sequenceDiagram
   P->>W: Enter
   W->>P: the message stands in the conversation, the field is empty
   W->>K: the pages, the draft with the message, a flag
-  K->>W: receipt: draft.json has it
+  K->>W: receipt: the file has it
   K->>W: the flag
   W->>O: the message
 ```
