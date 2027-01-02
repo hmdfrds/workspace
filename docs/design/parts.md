@@ -1,6 +1,6 @@
 # The shared parts
 
-Every button, row and card is to come from one set, `pkg/look/control.blood`, and no area builds its own (#969, Firda's yes of 31 December 2026). The areas move over one after the other: on 2 January 2027 they made 97 controls by themselves, and a test holds the number of each area, so whoever takes one away writes the lower one down.
+Every button, row and card is to come from one set, `pkg/look/control.blood`, and no area builds its own (#969, Firda's yes of 31 December 2026). The areas move over one after the other. How many controls each of them still makes by itself stands in one place, `OWN_CONTROLS` in `app/borders_tests.blood`, and the test there fails for one more and for one fewer, so whoever takes one away writes the lower number down.
 
 ```mermaid
 flowchart TB
