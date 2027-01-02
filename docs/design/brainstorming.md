@@ -7,7 +7,7 @@ Why it is built this way, with everything that was tried and left out: [council 
 
 **In one sentence:** a brainstorm is one file that holds only what was said and what was handed in, and everything else is worked out from it at each look.
 
-**Built so far: the record with its rules and its keeper, the tools of its agent, the page for everybody else, and what the window does with a press and with typed words.** Nobody sees it in the window yet, and no agent has the tools yet. [The order](#the-order) says what comes next.
+**Built so far: the record with its rules and its keeper, the tools of its agent, the page for everybody else, and the first screen with its questions, its answers and what was shown.** The program has no way to it yet, for it comes with the agent. No agent has the tools yet. [The order](#the-order) says what comes next.
 
 ```mermaid
 flowchart TB
@@ -141,8 +141,11 @@ pkg/brainstorm/
   told.blood       the page for its agent and for others, and what comes back /
 
   brainstorm.blood what the window holds of it, and what each press and key does   \
-  given.blood      what goes to the keeper and comes back, and the page meanwhile  |  the area, as every other one
-  typed.blood      every text that is typed and not given                          /  (docs/STRUCTURE.md)
+  given.blood      what goes to the keeper and comes back, and the page meanwhile  |
+  typed.blood      every text that is typed and not given                          |  the area, as every other one
+  draw.blood       what stands where by how much room there is, and the fields     |  (docs/STRUCTURE.md)
+  list.blood, page.blood, questions.blood, decided.blood, shown.blood              /
+                   one part of the screen each
   keeper.blood     the only file with a right: it reads and writes the files, and knows the time
 ```
 
@@ -164,6 +167,8 @@ Arrows go downwards only: the area stands on the core, and the keeper does what 
 | a key in a kind | the key, **with a default** | `first.json`, and the test that takes each key away |
 | something the person can do | case in `Deed` | the compiler |
 | a way to show something | block in `pkg/editor/blocks.blood` | nothing changes here, for a shown piece is Markdown |
+| a field to write in | case in `Field` | the compiler: what a press of it gives (`State.send`), and where it lies (`State.field_id`) |
+| a part of the page | a file with one function, and a line in `page` of `page.blood` | nobody: `draw_tests.blood` goes through the ten brainstorms of the drawing and looks for its words |
 
 ## The order
 
