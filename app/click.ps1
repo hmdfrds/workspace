@@ -57,7 +57,7 @@ $process = Start-Process $Program -PassThru
 try {
     $window = Wait-Window $process
     # "Tasks" in the menu, and the first two tasks of the list. The newest stands first.
-    $menu, $first, $second = (Get-Point $window 55 94), (Get-Point $window 330 165), (Get-Point $window 330 313)
+    $menu, $first, $second = (Get-Point $window 55 55), (Get-Point $window 330 165), (Get-Point $window 330 313)
     $opened = 0
     foreach ($round in 1..$Rounds) {
         $newest, $pressed = Get-ChildItem "$folder/Tasks/*.md" | Sort-Object Name -Descending | Select-Object -First 2
