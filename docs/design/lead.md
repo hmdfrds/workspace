@@ -1,6 +1,6 @@
 # Lead shows, says and points
 
-Lead opens a page over yours, and when you asked a question, its answer stands above the page in one sentence. Later it also marks what it means, takes you through several places, and floats in a corner instead of taking a column (#516).
+Lead opens a page over yours, and when you asked a question, its answer stands above the page in one sentence. On a written page it marks the words that say it. Later it takes you through several places, and floats in a corner instead of taking a column (#516).
 
 ![The sentence above the page](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/1168-after.png?raw=true)
 
@@ -10,12 +10,12 @@ How it was decided: [round 1](https://github.com/hmdfrds/workspace-evidence/blob
 
 - **Lead never draws.** It names a page, words on it, and one sentence. The page finds the words and marks them while it draws them. So there are no coordinates that are wrong after the next letter, and a new page or a new form costs one answer in one place.
 - **Nothing of yours is touched.** What Lead shows lies over your page. Back, Esc or the first letter brings yours back.
-- **Exactly once, or no mark.** A mark at a wrong place is worse than none. Lead hears which words were not found, and you see it in the bar.
+- **Exactly once, or no mark.** A mark at a wrong place is worse than none. Lead hears why words cannot be marked, and nothing opens until it has better ones, or asks without.
 - **You lead.** Lead goes on by itself and asks for nothing, and it stops as soon as you take over.
 
 ## The sentence (#1168, built)
 
-`show_answer` takes an address and `answer`: one line of at most 120 letters. `show` takes an address alone.
+`show_answer` takes an address and `answer`: one line of at most 120 letters. `show` takes an address alone. `show_words` marks words as well (["Marks"](#marks-1238-built)).
 
 ```mermaid
 flowchart LR
@@ -48,11 +48,12 @@ flowchart LR
   B["behind what Lead reads for you, until it has called show:<br>did they ask to see something?"] --> R
   R --> S["show: a page that you named"]
   R --> A["show_answer: the page, the task or the change<br>on which it stands, and the answer above it"]
+  R --> M["show_words: the same, and the words of a page<br>that say it are marked"]
   R --> L["neither: a link is enough"]
 ```
 
 - **The rule stands where it is needed, and not in the long text.** `lead_tool.blood` puts it beside each of your messages and behind what Lead has read for you. In the long text it was forgotten: after some reading the wish lies far behind. The page of a task is asked for in the same way, in the report of a helper ([tasks.md](tasks.md), section 7).
-- **Nothing is asked for twice.** When Lead has called `show` or `show_answer` for your message, nothing asks for it again, also when nothing was opened: the window's answer says why, and what Lead does then. A helper's report is no message of yours: nothing asks there to show something, nor behind what Lead reads because of it. What does stand in the report asks Lead to read a page again. So the page that you read by then stays.
+- **Nothing is asked for twice.** When Lead has called one of the three for your message, nothing asks for it again, also when nothing was opened: the window's answer says why, and what Lead does then. A helper's report is no message of yours: nothing asks there to show something, nor behind what Lead reads because of it. What does stand in the report asks Lead to read a page again. So the page that you read by then stays.
 - **You never see it, and it is not kept.** It is made for each request from what is in the chat. It stands always at the same places, so a request begins as the one before did, and the provider does not read everything anew.
 - **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
 - **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
@@ -87,6 +88,48 @@ What is not proven:
 - "Can cheese be sent back?" Asked as a plain question, twice of three times Haiku answered in the chat that the wiki has nothing about it, and once of these added "usually yes". The page says no. It looked for the word and not for what cheese is.
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
+
+## Marks (#1238, built)
+
+"An order of more than thirty kilos goes into two parcels", and the page is open. Now the words that say it are marked there, as somebody does with a finger.
+
+```mermaid
+flowchart LR
+  L["Lead: this page, this answer, these words"] --> W["the file is read, and the words are looked for"]
+  W -->|"cannot be marked"| A["nothing opens. Lead hears which of four it is, and the lines"]
+  W -->|"there, once"| P["the page opens when the hands rest,<br>with the words in the picture"]
+  P --> R["the row that draws the words draws the mark below them"]
+  R --> H["Lead hears the row: | Ubi | [18] | 7 |"]
+  P -->|"the page is changed"| F["looked for again"] --> R
+  F -->|"not there any more"| B["the bar says it"]
+```
+
+- **The state holds words, never a place.** Where they stand is looked up once for each text (`pkg/editor/marks.blood`), and the row that draws the words draws the mark, at the same call as the places of Ctrl+F. So scrolling, another width and larger letters cannot move it. The finder is the one of #1170 (`pkg/passage`). In a page of 10,000 lines (720 KB) it takes 12 to 14 ms, and 32 to 35 ms when the words are not there, once for each text, and 15 to 17 µs before each other picture ([ten looks](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1238-lead-marks/times.txt), built as the program is). While somebody writes there is no mark that could be looked for: it is gone with their first letter.
+- **Words, and the words directly beside them.** That was [measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/lead-marks-words/README.md): right in 71 of 80, and the program never marked anything else than the words.
+- **Four things can be wrong**, and each has its own sentence: the words are not there, they are there several times, they are not beside what was given, or they are in the file and are no words of the page (the address of a link, the head of a page, the kind of a piece of code). The lines are those of the file, also of a task, whose head nobody sees on its page. The words are not said again in it, for a password can be among them. What is behind a password is not found and not quoted.
+- **Words that cannot be marked open nothing.** Round 1 wanted the page to open and the bar to say what is missing. But Lead tries again at once, with better words, and then the page would jump under your eyes. The file is read before the page opens anyway, so Lead can hear it first. The price: when Lead gives up after that, the page stays closed.
+- **Lead hears the row.** "Marked in line 7" hides half of the wrong marks, for the wrong cell stood in the right row.
+- **A third command**, and no words that may be left out in the second one, for the reason under "Show me". It is for Today, Tasks and the Wiki. For a change or a place on the Map it says that words cannot be marked there yet.
+- **A wash and a line.** The wash alone is hardly seen in some of the themes.
+- **A mark is always seen: what is drawn in place of its words gives way.** Of a footnote only as much of the first line is drawn as fits into one row, of a coloured note not its sign, of a difference not the names of its files, of a picture or a board none of the words behind it, and of a replaced decision only "1 earlier". When a mark lies there, these lines are shown as they are written, as they are for the caret (`Sheet.gives_way`, `pkg/editor/blocks.blood`). Your caret stays where it is. Before, the finder had a list of its own of what is drawn, and was wrong in both directions: Lead heard "Marked in line 4" and nothing was marked, or "nobody sees them" of a picture that was missing, whose words stood there (first review of #1254). Now only the page that is laid out decides whether a mark is seen. The finder keeps one rule about it, for the order and not for the answer: words behind a picture, a board or an answer are taken only when they stand nowhere else. And [one test](../../pkg/editor/seen_marks_tests.blood) marks every word of every kind of block, with what it shows and without it, and looks at the picture.
+- **It goes with the visit**: Back, Open, Esc or the first letter. Clicks, keys and the selection do the same as without it.
+
+**Does Lead use it, and rightly?** [Two rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1238-lead-marks), the bar written down before each. The numbers of the second one, Claude Haiku and Claude Sonnet together:
+
+| | both notes of "Show me" name `show_words` | only the help of the tool does |
+|---|---|---|
+| asked about a page or a task, and something opened | 84 of 88 | 83 of 88 |
+| of these with a mark | **80** | 15 |
+| marked, and not the words that say it | 1, and 1 half | 0 |
+| a plain question opened something | 0 of 24 | 0 of 24 |
+
+In the first round each first try of the smaller model was refused, 62 of 62. It had left out the words beside, for it needed none, and the program asked for them. Then it made some up. And `before` was a word of `edit` too, so Lead read the description of that one. Now they can be left out, they have names of their own, and a test says that a name means the same in every command.
+
+Not proven: a long page, and words that stand on it several times. The made-up pages of this trial are short. All of it ran in the program `claude`, and not in opencode.
+
+One mark for each page in this step. Several, with their numbers, and the outline for a cell or a picture are step 5: the draft showed that a number above the first letter cannot be read on an outline.
+
+Tests: [named_tests.blood](../../pkg/passage/named_tests.blood), [pointed_tests.blood](../../pkg/markdown/pointed_tests.blood), [marks_tests.blood](../../pkg/editor/marks_tests.blood), [seen_marks_tests.blood](../../pkg/editor/seen_marks_tests.blood), [marked_tests.blood](../../app/marked_tests.blood).
 
 ## Who changed it (#1217, built)
 

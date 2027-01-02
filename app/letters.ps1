@@ -31,10 +31,8 @@ try {
         if ($kind -eq 2) { Send-Key $window 13; $written += "`n" }
         foreach ($letter in "round$([char](96 + $round))abcdefghijklmnopqrstuvwxyz".ToCharArray()) { Send-Letter $window $letter; $written += $letter }
     }
-    Start-Sleep 3
-    $there = [IO.File]::ReadAllText($file).Replace("`r", '').TrimEnd("`n")
-    if ($there -cne $written) { throw "The file has other letters than were typed.`nTyped:`n$written`nIn the file:`n$there" }
-    '{0} times a page came over the one that was written on, and all {1} letters stand in the file' -f $Rounds, $written.Length
+    $late = Wait-Page $file $written
+    '{0} times a page came over the one that was written on, and all {1} letters stand in the file, {2:n2} s after the last one' -f $Rounds, $written.Length, $late
 } finally {
     Stop-Program $process
     # Only the folder that was made above.
