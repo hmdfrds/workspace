@@ -40,49 +40,99 @@ priv fn same_checkout(a: str, b: str) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// A branch which existed at the start, a main line, a different checkout,
+/// A finished branch as git has it now: its end, and the checkout that says whether all is committed. `on` and `at` are the branch and the commit that this checkout
+/// stands on: its own, or the main line of the project when it is checked out nowhere.
+@derive(Eq)
+struct Own { branch: str, tip: str, folder: str, on: str, at: str }
+
+/// A branch which existed at the start, a main line,
 /// or an extra commit, even from the same second, cannot take this route.
-fn still_own(env: Vec<str>, s: Start, done: repo.Finished) -> bool needs { std.sys.Fs, std.sys.Process } {
+/// Where the work lies and where it ends is asked of git, never of the AI (#1067).
+fn own_branch(env: Vec<str>, s: Start, done: repo.Finished) -> Option<Own> needs { std.sys.Fs, std.sys.Process } {
     let t = s.choice.target
-    let name = done.tip.branch
-    let tip = done.tip.sha
-    if done.store_id == "" || done.store_id != store_id(t) || s.choice.how == repo.Finish.Wait || !branch_name(name) || !repo.is_full_sha(tip) || !repo.is_full_sha(s.base) || tip.len != s.base.len || s.base == tip || done.commits.len() == 0 { return false }
-    if s.taken.contains(name.lower()) || t.base.lower() == name.lower() || ["main", "master", "trunk", "develop", "dev"].any(|n| n == name.lower()) || repo.is_release(name) { return false }
-    let main = native_path(t.store, t.path) ?? return false
-    let project = native_path(t.store, done.project) ?? return false
-    if wsl.place_of(t.store) is .Some(p) && done.linux != "" && done.linux != p.distro { return false }
-    let folder = if done.linux == "" { native_path(t.store, done.folder) ?? return false } else { done.folder.clone() }
-    if !same_project(env, t) || tip_at(env, t.store, t.base) != .Some(s.base.clone()) { return false }
-    let row = local_git(env, t.store, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(worktreepath)", "refs/heads/${name}"]) ?? return false
-    let prefix = "refs/heads/${name}\t${tip}\t"
-    if !row.starts_with(prefix) || row.len == prefix.len || row.contains("\n") { return false }
-    let path = row[prefix.len..row.len].clone()
-    if path.contains("\u{fffd}") || (path.contains("\\") && wsl.place_of(t.store) is .Some(_)) { return false }
+    let name = done.branch
+    if done.store_id == "" || done.store_id != store_id(t) || s.choice.how == repo.Finish.Wait || !branch_name(name) || !repo.is_full_sha(s.base) || done.commits.len() == 0 { return .None }
+    if s.taken.contains(name.lower()) || t.base.lower() == name.lower() || ["main", "master", "trunk", "develop", "dev"].any(|n| n == name.lower()) || repo.is_release(name) { return .None }
+    let main = native_path(t.store, t.path) ?? return .None
+    let project = native_path(t.store, done.project) ?? return .None
+    if !same_project(env, t) || tip_at(env, t.store, t.base) != .Some(s.base.clone()) { return .None }
+    let row = local_git(env, t.store, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(worktreepath)", "refs/heads/${name}"]) ?? return .None
+    let parts = [x.clone() for x in row.split("\t")]
+    if parts.len() != 3 || parts[0] != "refs/heads/${name}" || row.contains("\n") { return .None }
+    let tip = parts[1].clone()
+    if !repo.is_full_sha(tip) || tip.len != s.base.len || tip == s.base { return .None }
+    // Many a helper goes back to the main line behind its commit (`git switch main`). Then what was not committed lies in the project's own checkout, for git takes it
+    // along (git-switch(1)). What was stashed, or thrown away with a checkout of its own, nobody sees. Firda said yes to that (#1067, 2 January 2027). A checkout of its own that
+    // git still knows can hold something open, wherever it stands by now: then the work stays here (`never_elsewhere`).
+    let nowhere = parts[2] == ""
+    let path = if nowhere { main.clone() } else { parts[2].clone() }
+    if path.contains("\u{fffd}") || (path.contains("\\") && wsl.place_of(t.store) is .Some(_)) { return .None }
     path = path.replace("\\", "/")
     // The commit list uses the first checkout it found for the whole
     // repository. It can be a third checkout. Verify it in Git's own list.
-    if !same_checkout(project, main) && !same_checkout(project, path) {
-        let trees = local_git(env, t.store, ["worktree", "list", "--porcelain", "-z"]) ?? return false
-        let found = false
-        for v in trees.split("\u{0}") {
-            if v.starts_with("worktree ") && same_checkout(v[9..v.len].clone(), project) { found = true; break }
-        }
-        if !found { return false }
+    let listed = same_checkout(project, main) || same_checkout(project, path)
+    if !listed {
+        let trees = local_git(env, t.store, ["worktree", "list", "--porcelain", "-z"]) ?? return .None
+        if !trees.split("\u{0}").any(|v| v.starts_with("worktree ") && same_checkout(v[9..v.len].clone(), project)) { return .None }
     }
-    if done.linux != "" && wsl.place_of(t.store) is .None {
-        let native = wsl.from_drive(folder)
-        if native == folder || wsl.drive(native) != folder || !same_checkout(native, path) { return false }
-    } else if !same_checkout(folder, path) { return false }
-    let current = branch_at(env, t.store) ?? return false
-    if current != (if same_checkout(path, main) { name.clone() } else { t.base.clone() }) { return false }
-    let history = local_git(env, t.store, ["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", tip.clone(), "^${s.base}"]) ?? return false
-    complete(history, done, s.base)
+    if nowhere && !never_elsewhere(env, t.store, done.commits) { return .None }
+    let current = branch_at(env, t.store) ?? return .None
+    if current != (if !nowhere && same_checkout(path, main) { name.clone() } else { t.base.clone() }) { return .None }
+    let history = local_git(env, t.store, ["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", tip.clone(), "^${s.base}"]) ?? return .None
+    if !complete(history, done, tip, s.base) { return .None }
+    let (on, at) = if nowhere { (t.base.clone(), s.base.clone()) } else { (name.clone(), tip.clone()) }
+    .Some(Own { branch: name.clone(), tip, folder: path, on, at })
+}
+
+/// No checkout beside the project's own one ever stood on one of these commits. Git writes down every commit that a checkout stood on, and tells it for all of them at once
+/// (git-log(1), "--walk-reflogs", with "--all"). So this knows it also after a switch, in the middle of a rebase, and when the checkout was moved or a Linux made it: then git calls it
+/// prunable, although it is there. Git forgets a checkout with `git worktree remove`. Where nothing is written down for one nobody knows, and the answer is no.
+/// Test: "a branch that its helper left in a checkout of its own stays ..." in branch_tests.blood.
+priv fn never_elsewhere(env: Vec<str>, store: str, commits: Vec<str>) -> bool needs { std.sys.Process } {
+    let trees = local_git(env, store, ["worktree", "list", "--porcelain", "-z"]) ?? return false
+    let moves = local_git(env, store, ["log", "--walk-reflogs", "--all", "--format=%H %gD"]) ?? return false
+    let told: Vec<str> = []
+    for row in moves.lines() {
+        // "<id> worktrees/task/HEAD@{3}". The project's own one is only "HEAD".
+        let at = row.find(" worktrees/") ?? continue
+        if commits.any(|c| c == row[0..at]) { return false }
+        let name = row[at..row.rfind("@{") ?? return false].clone()
+        if !told.contains(name) { told.push(name) }
+    }
+    // The project itself is in the list too.
+    let all = 0u64
+    for x in trees.split("\u{0}") { if x.starts_with("worktree ") { all += 1 } }
+    told.len() + 1 == all
+}
+
+const NOT_ALL: str = "not all of it is committed"
+const UNSEEN: str = "cannot check its files"
+
+/// Why the work there is not finished, and "" when it is: a file that git knows is changed and not committed. What git does not know is no reason, for only
+/// commits are sent, and every run of tests leaves some behind (`__pycache__`, #1067). A project can name a program that git starts to compare a file
+/// (gitattributes(5), "filter"). None is started here: then nobody looks, and the work stays. One that the person installed for all projects is theirs, and
+/// runs, as everywhere (pkg/vcs/work.blood, `own_filters`). Files in a project inside the project are not looked at, for that would start
+/// the filters that its own settings name (pkg/vcs/settings.blood, `SWITCHES`). Another commit in there is a change.
+fn Own.unfinished(own: Own, env: Vec<str>, store: str) -> str needs { std.sys.Process } {
+    // Each name behind the word for where it stands (git-config(1), `--show-scope`). What a file brings in counts as that file.
+    let names = local_git(env, store, ["config", "--list", "--show-scope", "--name-only", "-z"], own.folder) ?? return UNSEEN.clone()
+    let from = ""
+    for n in names.split("\u{0}") {
+        if from == "" { from = n.clone(); continue }
+        if (from == "local" || from == "worktree") && n.starts_with("filter.") && (n.ends_with(".clean") || n.ends_with(".process")) { return UNSEEN.clone() }
+        from = ""
+    }
+    let text = local_git(env, store, ["status", "--porcelain=v2", "--branch", "--untracked-files=no", "--ignore-submodules=dirty"], own.folder) ?? return UNSEEN.clone()
+    let all = [l.clone() for l in text.lines()]
+    // The checkout says itself which one it is. Without its own `.git` git answers for the project around it.
+    if !all.contains("# branch.oid ${own.at}") || !all.contains("# branch.head ${own.on}") { return UNSEEN.clone() }
+    if all.any(|l| !l.starts_with("# ")) { NOT_ALL.clone() } else { "" }
 }
 
 /// Every parent must lead to the original base through exactly the commits
 /// of this assignment. A merge or an unrelated branch fails that test.
-fn complete(history: str, done: repo.Finished, base: str) -> bool {
-    let want = done.tip.sha.clone()
+fn complete(history: str, done: repo.Finished, tip: str, base: str) -> bool {
+    let want = tip.clone()
     let n = 0u64
     for row in history.lines() {
         let ids = [s.clone() for s in row.split(" ")]
