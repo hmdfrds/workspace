@@ -865,3 +865,82 @@ test "the next look is a minute after the last one, also when that failed, and f
     for back in [600_000i64, 940_000, 998_000] { assert due(1_000_000, back) }
     assert !due(0, 999_500)
 }
+
+/// The disk does a refused move right before somebody asks for this name.
+priv layer Lands(ask: str, from: str, to: str): std.sys.Fs needs { std.sys.Fs } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        if path.ends_with(ask) && std.sys.Fs.exists(from)? { std.sys.Fs.rename(from, to)? }
+        std.sys.Fs.exists(path)?
+    }
+    ..
+}
+
+/// What `files.move_to` tells when the disk said no. `over`: what lay at the new name.
+priv fn said_no(s: State, from: str, to: str, over: Option<Vec<u8>> = .None) -> Vec<files.Act> {
+    let page = std.bytes.of_str("A")
+    [files.Act { path: "${s.folder}/${from}", was: .Some(page.clone()), to: "${s.folder}/${to}", sure: false }, files.Act { path: "${s.folder}/${to}", was: over.clone(), now: .Some(page), from: "${s.folder}/${from}", sure: false }]
+}
+
+/// The program was killed, and its marks are all that the next one has.
+priv fn killed(s: State) -> State { let next = State { folder: s.folder.clone() }; next.look_back(s.all_marks()); next }
+
+/// The look lists `Tasks` first and `Tasks/Deleted` some time later. Then the disk does it between the two, or between the two names when they are read again.
+test "a refused move that comes while the pages are being read is by whoever asked for it (#1328)" {
+    provide { std.sys.Host } {
+        let (task, bin) = ("Tasks/1.md", "Tasks/Deleted/1.md")
+        let ways: Vec<(str, str)> = [(task.clone(), bin.clone()), (bin.clone(), task.clone())]
+        for (from, to) in ways { for ask in ["/Tasks/Deleted", "/${to}"] { for dead in [false, true] {
+            let how = "${from}, ${ask}, ${dead}"
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = State { folder: dir.path().replace("\\", "/") }
+            write(s.folder, from, "A")?
+            write(s.folder, "Tasks/Deleted/0.md", "other")?
+            let now = clock()
+            keeps_it(mut s, here(), now)
+            s.note(said_no(s, from, to), now + 1000)
+            if dead { s = killed(s) }
+            provide { Lands(ask, "${s.folder}/${from}", "${s.folder}/${to}") } { keeps_it(mut s, here(), now + 70_000) }
+            assert std.sys.Fs.exists("${s.folder}/${to}")? && !std.sys.Fs.exists("${s.folder}/${from}")?
+            keeps_it(mut s, here(), now + 140_000)
+            std.test.assert_eq_str("old, ${how}", lines(s.folder, from)?, "before: A | you: gone")
+            std.test.assert_eq_str("new, ${how}", lines(s.folder, to)?, "you: A")
+        } } }
+    }
+}
+
+/// Git has each version once, however often somebody looks while the move can still come.
+test "while a refused move stays open what another program writes at its new name is kept once (#1328)" {
+    provide { std.sys.Host } {
+        let (page, bin) = ("Wiki/a.md", "Wiki/Deleted/a.md")
+        for dead in [false, true] { for late in [false, true] {
+            let how = "${dead}, ${late}"
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = State { folder: dir.path().replace("\\", "/") }
+            write(s.folder, bin, "A")?
+            let now = clock()
+            keeps_it(mut s, here(), now)
+            if late {
+                // They wrote it after the look had read, and the person asked after that.
+                s.look(now + 70_000)
+                let read = move std.mem.replace(mut s.jobs, [])
+                for j in move read { assert s.on(do_job(move j, here(), |_| [], hour)) is .Some(.Settle) }
+                write(s.folder, page, "B")?
+                s.note(said_no(s, bin, page, .Some(std.bytes.of_str("B"))), now + 70_001)
+                s.enter()
+                s.works(here())
+            } else {
+                s.note(said_no(s, bin, page), now + 1000)
+                write(s.folder, page, "B")?
+            }
+            if dead { s = killed(s) }
+            for n in 2..5i64 { keeps_it(mut s, here(), now + n * 70_000) }
+            std.test.assert_eq_str("open, ${how}", lines(s.folder, page)?, "other: B")
+            std.sys.Fs.rename("${s.folder}/${bin}", "${s.folder}/${page}")?
+            for n in 5..7i64 { keeps_it(mut s, here(), now + n * 70_000) }
+            std.test.assert_eq_str("new, ${how}", lines(s.folder, page)?, "other: B | you: A")
+            std.test.assert_eq_str("old, ${how}", lines(s.folder, bin)?, "before: A | you: gone")
+        } }
+    }
+}
