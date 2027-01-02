@@ -1,6 +1,6 @@
 # The window follows the text size of Windows, at the start and while it is open, and a click still lands on the letter that was clicked (#1160; pkg/desktop/letters.blood). A page is clicked
 # at 100 percent in a small window. Then the size is another one, the window larger by as much, and the same place is clicked: what is typed has to stand in the same place. Red when it does
-# not, when the window grows by itself, or when the line that one reads goes away. It changes a setting of Windows and opens a real window, so GitHub runs it; the setting is put back.
+# not, when the window grows by itself or comes to the front, when the line that one reads goes away, or when a maximised or a snapped window is laid out for another size than it has. It changes a setting of Windows and opens a real window, so GitHub runs it; the setting is put back.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [string]$Pictures = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
@@ -10,6 +10,12 @@ Add-Type -Namespace Workspace -Name Sides -MemberDefinition @'
 [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect rect);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint how);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr to, uint how);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] public static extern bool IsWindowArranged(IntPtr window);
+[DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint how, UIntPtr more);
+// The key of Windows and the arrow to the left, which snap the window in front to the left half.
+public static void Snap() { foreach (var k in new[] { new[] { 0x5B, 1 }, new[] { 0x25, 1 }, new[] { 0x25, 3 }, new[] { 0x5B, 3 } }) { keybd_event((byte)k[0], 0, (uint)k[1], UIntPtr.Zero); System.Threading.Thread.Sleep(50); } }
 public static string Of(IntPtr window) { Rect r; GetWindowRect(window, out r); return r.Left + " " + r.Top + " " + r.Right + " " + r.Bottom; }
 public static int[] Inside(IntPtr window) { Rect r, i; GetWindowRect(window, out r); GetClientRect(window, out i); return new int[] { i.Right, i.Bottom, r.Right - r.Left - i.Right, r.Bottom - r.Top - i.Bottom }; }
 '@
@@ -59,14 +65,17 @@ function Wait-Sign([IntPtr]$Window, [string]$Sign, [bool]$There) {
     $place
 }
 
+function Send-Press([IntPtr]$Window, [int]$At) {
+    Send-Message $Window 7 0 0          # WM_SETFOCUS
+    Send-Message $Window 0x200 0 $At    # WM_MOUSEMOVE
+    Send-Message $Window 0x201 1 $At    # WM_LBUTTONDOWN
+    Send-Message $Window 0x202 0 $At    # WM_LBUTTONUP
+    Start-Sleep 1
+}
+
 # Clicks a place as the program counts it, types a sign there, and tells where in the page it came.
 function Find-Click([IntPtr]$Window, [string]$Sign, [double]$Letters, [int]$Down = 260) {
-    $at = Get-Point $Window 245 $Down $Letters    # in the page, which is narrow between the menu and the chat
-    Send-Message $Window 7 0 0          # WM_SETFOCUS
-    Send-Message $Window 0x200 0 $at    # WM_MOUSEMOVE
-    Send-Message $Window 0x201 1 $at    # WM_LBUTTONDOWN
-    Send-Message $Window 0x202 0 $at    # WM_LBUTTONUP
-    Start-Sleep 1
+    Send-Press $Window (Get-Point $Window 245 $Down $Letters)    # in the page, which is narrow between the menu and the chat
     Send-Letter $Window $Sign
     $place = Wait-Sign $Window $Sign $true
     Send-Key $Window 8                  # Backspace
@@ -74,8 +83,20 @@ function Find-Click([IntPtr]$Window, [string]$Sign, [double]$Letters, [int]$Down
     $place
 }
 
+# The chat is at the right edge of the window, as it is now: a click there does not come into the page. Before the sign is looked for, another one is typed in the page, and the file has that one.
+function Test-Chat([IntPtr]$Window, [double]$Letters, [string]$When) {
+    $null = Find-Click $Window '~' $Letters
+    $was = Read-Shared $file
+    $scale = [Workspace.Screen]::GetDpiForWindow($Window) / 96 * $Letters
+    Send-Press $Window (Get-Point $Window ([Workspace.Sides]::Inside($Window)[0] / $scale - 60) 330 $Letters)
+    Send-Letter $Window '^'
+    $null = Find-Click $Window '~' $Letters
+    if ((Read-Shared $file) -cne $was) { Save-Picture $Window "no chat, $When"; throw "${When}: where the chat has to be there is the page" }
+}
+
 # At the start, and then while it is open. 200 is more than the window can do, and gives 160.
 $process = $null
+$other = $null
 try {
     Set-TextSize 100
     $process = Start-Process $Program -PassThru
@@ -119,15 +140,43 @@ try {
     Set-TextSize 100
     Send-Message $window 7 0 0
     Start-Sleep 2
-    # Maximised it stays as large as the screen.
-    $null = [Workspace.Screen]::ShowWindow($window, 3)
+    # Maximised, and snapped to the left half, it stays as it is, and the page is laid out for the points that it has now. There and back.
+    foreach ($how in 'snapped', 'maximised') {
+        if ($how -eq 'maximised') { $null = [Workspace.Screen]::ShowWindow($window, 3) } else {
+            $null = [Workspace.Sides]::SetForegroundWindow($window)
+            Start-Sleep 1
+            [Workspace.Sides]::Snap()
+            Start-Sleep 2
+            if (-not [Workspace.Sides]::IsWindowArranged($window)) { throw 'The window could not be snapped' }
+        }
+        Start-Sleep 1
+        $stood = [Workspace.Sides]::Of($window)
+        foreach ($percent in 150, 100) {
+            Set-TextSize $percent
+            Send-Message $window 7 0 0
+            Start-Sleep 2
+            if (($now = [Workspace.Sides]::Of($window)) -ne $stood) { throw "$how at $percent percent, the window went from $stood to $now" }
+            Save-Picture $window "$how $percent"
+            # In the half of GitHub's small screen there is no room for a page at 150.
+            if ($how -eq 'maximised') { Test-Chat $window ($percent / 100) "$how at $percent percent" }
+            "$how at $percent percent: $now, arranged $([Workspace.Sides]::IsWindowArranged($window))"
+        }
+    }
+    # Somebody moves the slider in another window, and that one stays in front.
+    $null = [Workspace.Screen]::ShowWindow($window, 9)
+    $other = Start-Process notepad.exe -PassThru
+    $front = Wait-Window $other
+    $null = [Workspace.Sides]::SetForegroundWindow($front)
     Start-Sleep 1
-    $stood = [Workspace.Sides]::Of($window)
+    if ([Workspace.Sides]::GetForegroundWindow() -ne $front) { throw 'The other window did not come to the front' }
     Set-TextSize 150
-    Send-Message $window 7 0 0
     Start-Sleep 2
-    if (($now = [Workspace.Sides]::Of($window)) -ne $stood) { throw "Maximised, the window went from $stood to $now" }
-    Save-Picture $window 'maximised'
+    Save-Picture $window 'behind another window'
+    if ([Workspace.Sides]::GetForegroundWindow() -ne $front) { throw 'With larger letters the window came to the front' }
+    Stop-Program $other
+    $other = $null
+    $null = Find-Click $window '~' 1.5
+    'behind another window it gets larger letters and stays behind'
     Stop-Program $process
     # Started with larger letters, it stands where it stood.
     @{ window = [pscustomobject]@{ left = 10; top = 10; right = 810; bottom = 560; maximised = $false } } | ConvertTo-Json | Set-Content "$folder/settings.json"
@@ -139,7 +188,7 @@ try {
     Save-Picture $window 'started at 150'
     'maximised and after a start with 150 percent the window is as large as before'
 } finally {
-    if ($process) { Stop-Program $process }
+    foreach ($open in $process, $other) { if ($open) { Stop-Program $open } }
     if ($null -eq $before) { Remove-ItemProperty $key TextScaleFactor -ErrorAction SilentlyContinue } else { Set-TextSize $before }
     # Only the folder that was made above.
     if ((Split-Path $folder -Leaf) -eq $name) { Remove-Trial $folder }

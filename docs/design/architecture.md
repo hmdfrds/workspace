@@ -646,7 +646,7 @@ flowchart LR
 Whoever needs larger letters has told Windows so: Settings, Accessibility, Text size. The window follows it, at the start and while it is open (#1160, `State.follow_letters` in `app/main.blood`).
 
 - **The whole window grows, not only its letters.** Every row is as high as its letters and every column as wide as its words, so letters alone would be cut off. It is the same as a larger display scale, for this one window. What fits into it gets less.
-- **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised it stays as large as the screen.
+- **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now.
 - **Up to 160 percent.** Blood allows no more, and Windows goes up to 225.
 - **The number is read from the registry** (`pkg/desktop/letters.blood`) at each look, as for "Animation effects". Windows gives it to other programs by WinRT, which reads the same one.
 - Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer.
