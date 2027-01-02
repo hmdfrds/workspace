@@ -1,0 +1,223 @@
+/// An opencode that is played: it has an inbox, a conversation, and dies or answers badly when a test says so. So each step between the two can be met. The real one,
+/// killed in the middle, is in app/orders_live_tests.blood.
+namespace opencode
+
+priv struct Waiting { id: str, body: str, at: i64 }
+
+/// `lose`: how many answers to a prompt get lost, each after opencode took it (`kept`) or before. `takes`: a prompt begins at once. `up_after`: cut work is taken up when somebody has asked this
+/// often who is at work, 0: never. `late`: this order begins just before it can be taken out. `held`: what the plugin says.
+priv struct Server {
+    inbox: Vec<Waiting> = [], stands: Vec<str> = [], busy: i64 = 1, idle: i64 = 2, working: bool = false, takes: bool = true, up_after: u64 = 0, asked: u64 = 0,
+    lose: u64 = 0, kept: bool = true, status: u16 = 503, late: str = "", held: str = "idle", deaf: str = "", log: Vec<str> = []
+}
+
+priv fn order(id: str, resume: bool = true) -> Waiting { Waiting { id: id.clone(), body: prompt_of(id, "Words of ${id}", [], "", "", !resume), at: 0 } }
+
+priv fn Server.item(s: Server, w: Waiting) -> str {
+    let text = try { word(std.json.Doc.parse(w.body)?.root(), "text") } catch { std.json.Bad { .. } => "" }
+    "{\"id\":${std.json.encode(w.id)},\"sessionID\":\"ses_1\",\"type\":\"user\",\"delivery\":\"steer\",\"time\":{\"created\":${w.at}},\"payload\":{\"text\":${std.json.encode(text)}}}"
+}
+
+/// All that waits goes into the conversation, and the turn ends at once.
+priv fn Server.take_up(mut s: Server) { for w in s.inbox { s.stands.push(w.id.clone()) }; s.inbox = []; s.idle = s.busy + 1 }
+
+priv fn Server.answer(mut s: Server, method: http.Method, path: str, body: str, now: i64) -> (u16, str) {
+    if s.deaf != "" && path.contains(s.deaf) { return (503, "{}") }
+    if path == "/api/session/ses_1" { return (200, "{\"data\":{\"id\":\"ses_1\",\"time\":{\"busy\":${s.busy},\"idle\":${s.idle}}}}") }
+    if path == "/api/session/active" {
+        s.asked += 1
+        if s.up_after != 0 && s.asked >= s.up_after && s.busy > s.idle { s.take_up(); s.working = true }
+        return (200, if s.working { "{\"data\":{\"ses_1\":{}}}" } else { "{\"data\":{}}" })
+    }
+    if path.contains("/api/rpc/workspaceChat/control") {
+        return (200, "{\"output\":{\"ok\":true,\"version\":4,\"instance\":\"run\",\"serial\":${s.asked + 4},\"chat\":\"ses_1\",\"ticket\":\"first\",\"state\":\"${s.held}\",\"usage\":null,\"stopped\":null}}")
+    }
+    if path == "/api/session/ses_1/inbox" {
+        return (200, "{\"data\":[${std.text.join([s.item(w) for w in s.inbox], ",")}]}")
+    }
+    if path.starts_with("/api/session/ses_1/inbox/") {
+        let id = path[25..path.len()].clone()
+        s.log.push("out ${id}")
+        if s.late == id { s.take_up() }
+        s.inbox.retain(|w| w.id != id)
+        return (204, "")
+    }
+    if path.starts_with("/api/session/ses_1/message/") {
+        let id = path[27..path.len()]
+        return if s.stands.any(|x| x == id) { (200, "{\"data\":{\"id\":\"${id}\",\"type\":\"user\"}}") } else { (404, "{\"_tag\":\"MessageNotFoundError\",\"message\":\"none\"}") }
+    }
+    if path == "/api/session/ses_1/prompt" {
+        let (id, text, quiet) = try { let doc = std.json.Doc.parse(body)?; (word(doc.root(), "id"), word(doc.root(), "text"), body.contains("\"resume\":false")) } catch { std.json.Bad { .. } => ("", "", false) }
+        s.log.push("${if quiet { "park" } else { "say" }} ${id}")
+        let lost = s.lose > 0
+        if lost { s.lose -= 1 }
+        if !lost || s.kept {
+            if !s.stands.contains(id) && !s.inbox.any(|w| w.id == id) { s.inbox.push(Waiting { id: id.clone(), body: body.clone(), at: now }) }
+            if s.takes && !quiet { s.take_up() }
+        }
+        if lost { return (s.status, "{\"message\":\"not now\"}") }
+        return (200, "{\"data\":{\"id\":${std.json.encode(id)},\"type\":\"user\",\"sessionID\":\"ses_1\",\"payload\":{\"text\":${std.json.encode(text)}}}}")
+    }
+    (404, "{}")
+}
+
+/// Its answers go through the stand-in of the library, one route for each request.
+priv layer Played(place: std.sync.Shared<std.sync.Mutex<Server>>): http.Client needs { http.Client, http.ClientStubCtrl, std.sys.Clock } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let path = req.url.replace("http://127.0.0.1:1", "")
+        let body = match req.body { .Json { data } => data.clone(), _ => "" }
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let method = req.method
+        let (status, text) = std.sync.Shared.with_mutex<Server, (u16, str)>(place, |mut s: Server| -> (u16, str) { s.answer(method, path, body, now) })
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(method, .Any, status, text)
+        http.Client.open(req)?
+    }
+    ..
+}
+
+/// A second passes at each look, so that ten of them are over in a moment.
+priv layer Hurried(at: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sync.Shared.with_mutex<u64, u64>(at, |mut n: u64| -> u64 { n += 1_000_000_000; n }) }
+    ..
+}
+
+/// What was told, in words that can be compared.
+priv fn in_words(all: Vec<talk.Told>) -> str {
+    let said = [match t {
+        .Waits(r) => "waits ${r.id}", .Begun(r) => "begun ${r.id}", .Gone(r) => "gone ${r.id}", .Unconfirmed { id, .. } => "nobody knows ${id}"
+        .Failed { what: .Say { id, .. }, .. } => "refused ${id}", .Observed { .. } => "seen", .Looked { gone, .. } => "looked${if gone.len() > 0 { ", gone ${std.text.join(gone, " ")}" } else { "" }}", _ => "?"
+    } for t in all]
+    std.text.join(said, ", ")
+}
+
+/// The same worker as in the program: what it told, and what opencode was asked to do.
+priv fn through(move s: Server, asks: Vec<talk.Ask>) -> (str, str, Server) needs { std.sys.Clock, std.tasks.Tasks } {
+    let place: std.sync.Shared<std.sync.Mutex<Server>> = std.sync.Shared.new_mutex<Server>(move s)
+    let time = std.sync.Shared.new_mutex<u64>(0)
+    let told: Vec<talk.Told> = []
+    provide { http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), Hurried(time), Played(place) } {
+        let door = talk.Door { url: "http://127.0.0.1:1", password: "x", folder: "shop" }
+        for a in asks { do_ask(door, "ses_1", a, |move t: talk.Told| { told.push(move t) }) }
+    }
+    let after = std.sync.Shared.with_mutex<Server, Server>(place, |mut s: Server| -> Server { s.clone() })
+    std.sync.Shared.release_mutex<Server>(move place)
+    std.sync.Shared.release_mutex<u64>(move time)
+    (in_words(told), std.text.join(after.log, ", "), after)
+}
+
+priv fn say(id: str, again: bool = false) -> talk.Ask { .Say { id: id.clone(), text: "Words of ${id}", again } }
+priv fn look(ids: Vec<str>) -> talk.Ask { .Look { ids: ids.clone(), connection: 7 } }
+
+test "an answer 200 says that the order waits, and not that it stands in the conversation (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (told, did, _) = through(Server {}, [say("m1")])
+        std.test.assert_eq_str(told, "waits m1", "what is told")
+        std.test.assert_eq_str(did, "say m1", "what is asked")
+    }
+}
+
+test "a lost answer is looked up, and nothing is sent a second time (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (kept, takes, want) in [(true, true, "begun m1"), (true, false, "waits m1"), (false, true, "nobody knows m1")] {
+            for status in [503u16, 408, 425, 429] {
+                let (told, did, _) = through(Server { lose: 1, kept, takes, status }, [say("m1")])
+                std.test.assert_eq_str(told, want, "kept ${kept}, begins ${takes}, ${status}")
+                std.test.assert_eq_str(did, "say m1", "one request")
+            }
+        }
+        let (told, _, _) = through(Server { lose: 1, kept: false, status: 400 }, [say("m1")])
+        std.test.assert_eq_str(told, "refused m1", "a refusal")
+    }
+}
+
+test "\"Send again\" looks first, and sends only what opencode does not have (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (stands, waits, want, sent) in [(true, false, "begun m1", ""), (false, true, "waits m1", ""), (false, false, "waits m1", "say m1")] {
+            let (told, did, _) = through(Server { stands: if stands { ["m1"] } else { [] }, inbox: if waits { [order("m1")] } else { [] } }, [say("m1", true)])
+            std.test.assert_eq_str(told, want, "stands ${stands}, waits ${waits}")
+            std.test.assert_eq_str(did, sent, "what is sent")
+        }
+        // Without an answer to the look nothing leaves.
+        let (told, did, _) = through(Server { deaf: "/inbox" }, [say("m1", true)])
+        std.test.assert_eq_str(told, "nobody knows m1", "no answer")
+        std.test.assert_eq_str(did, "", "nothing is sent")
+    }
+}
+
+test "what sleeps is taken out and given again once, in its order (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let asleep = Server { inbox: [Waiting { at: now, ..order("m1") }, Waiting { at: now, ..order("m2") }] }
+        let (told, did, after) = through(asleep.clone(), [look(["m1", "m2", "m3"])])
+        std.test.assert_eq_str(told, "waits m1, waits m2, seen, looked, gone m3", "what is told")
+        std.test.assert_eq_str(did, "out m1, out m2, say m1, say m2", "what is asked")
+        assert after.stands == ["m1", "m2"] && after.inbox.len() == 0
+        // Not ours: what somebody else typed there stays where it is.
+        let (_, other, _) = through(asleep.clone(), [look(["m2"])])
+        std.test.assert_eq_str(other, "out m2, say m2", "only what was asked for")
+    }
+}
+
+test "an order that begins just before it is taken out is never given twice (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let (told, did, after) = through(Server { late: "m1", inbox: [Waiting { at: now, ..order("m1") }] }, [look(["m1"])])
+        std.test.assert_eq_str(told, "waits m1, begun m1, seen, looked", "what is told")
+        std.test.assert_eq_str(did, "out m1", "what is asked")
+        assert after.stands == ["m1"]
+    }
+}
+
+test "what a person or the plugin holds, what works, and what is old stays where it is (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        for (held, age) in [("paused", 0i64), ("stopped", 0), ("open", 0), ("idle", 73 * 3_600_000)] {
+            let (told, did, _) = through(Server { held: held.clone(), inbox: [Waiting { at: now - age, ..order("m1") }] }, [look(["m1"])])
+            std.test.assert_eq_str(told, "waits m1, looked", "${held}, ${age}")
+            std.test.assert_eq_str(did, "", "nothing is taken out")
+        }
+    }
+}
+
+test "without an answer a look says of no order that it is gone (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for deaf in ["/inbox", "/message/"] {
+            let (told, _, _) = through(Server { deaf: deaf.clone() }, [look(["m1"])])
+            std.test.assert_eq_str(told, "looked", deaf)
+        }
+    }
+}
+
+test "taken out and not given again: nobody knows, and each order that is missing is named (#1227)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let (told, _, _) = through(Server { lose: 2, kept: false, inbox: [Waiting { at: now, ..order("m1") }, Waiting { at: now, ..order("m2") }] }, [look(["m1", "m2"])])
+        std.test.assert_eq_str(told, "waits m1, waits m2, nobody knows m1, nobody knows m2, seen, looked", "what is told")
+    }
+}
+
+test "beside cut work an order begins nothing, and goes along with the work (#1227, #1226)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (told, did, after) = through(Server { busy: 5, idle: 2, up_after: 3 }, [say("m1")])
+        std.test.assert_eq_str(told, "waits m1", "what is told")
+        std.test.assert_eq_str(did, "park m1", "what is asked")
+        assert after.stands == ["m1"]
+        // Nobody takes the work up: after ten seconds it is given like any other.
+        let (_, late, done) = through(Server { busy: 5, idle: 2, held: "open" }, [say("m1")])
+        std.test.assert_eq_str(late, "park m1, out m1, say m1", "after ten seconds")
+        assert done.stands == ["m1"]
+        // Unless the person stopped or paused meanwhile.
+        for held in ["paused", "stopping", "stopped"] {
+            let (_, none, _) = through(Server { busy: 5, idle: 2, held: held.clone() }, [say("m1")])
+            std.test.assert_eq_str(none, "park m1", held)
+        }
+    }
+}
+
+test "what is given again has its words, its pictures and its question (#1227)" {
+    let item = r#"{"id":"m1","sessionID":"ses_1","type":"user","delivery":"steer","time":{"created":9},"payload":{"text":"Look","files":[{"data":"AAAA","mime":"image/png","name":"a.png"}],"metadata":{"workspaceReply":"m0"}}}"#
+    let one = lying(std.json.Doc.parse(item)?.root())
+    assert one.id == "m1" && one.at == 9
+    std.test.assert_eq_str(one.body, prompt_of("m1", "Look", [talk.Picture { name: "a.png", uri: "data:image/png;base64,AAAA" }], "", "m0"), "the same request")
+}
