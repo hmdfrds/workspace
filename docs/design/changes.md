@@ -307,14 +307,17 @@ One page, one click away. Nothing unfolds in the list itself.
    - Below them stands in yellow in which projects nobody could look, because git gave no answer or the project cannot be read (#900).
    - It is no "Must read": 13 of the 139 found in Artemis and ThingsBoard are still in the UI today, so nobody was hurt by them. In 126 (91 %) the people took the field out of the UI too, 18 times only later.
    - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
-   **What only got a lock** (#1126, 2 January 2027, `new_locks` in `pkg/repo/guards.blood`) stands first among the rest:
 
-   > Access rule of Orders.all: none → @PreAuthorize("hasRole('SHOP')")
+   **What only got a lock** (#1126, 3 January 2027, `new_locks` in `pkg/repo/guards.blood`) stands first among the rest:
 
-   - It is no fact and no alarm, for no rule went. But some people are refused from then on, and the change looked calm. Once more methods of one class than three got one, they are one line with each right once.
+   > New access rule on Orders.all: @PreAuthorize("hasRole('SHOP')")
+
+   - It is no fact and no alarm, for no rule went. But something more is asked from then on, and the change looked calm: "The rules found nothing in it." stood above it. Above "Also different" that sentence is gone. Once more methods of one class than three got one, they are one line with each right once.
    - Why: [36 first locks of eight public projects](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1126-new-lock/README.md) were read by hand. 11 could stop a screen. Others closed a hole: until then anybody signed in could take any role, or have money paid back. In six of the 11 the lock, the button and the table of rights did not have the same name for the right, so the name has to stand in the line.
    - In Java the line would have been right in 30 of 31. Of the five routes of Angular it was right in one: the guard had stood in the page before, or in the file that the route loads, or it only leads elsewhere. So routes get no line.
-   - Where the class had a rule already, that one stands on the left: "@Secured("A") of Loans → @Secured("B")". The new one takes its place, and it can let more people in.
+   - Only what came is said, and always with its name, however long. What stands there beside it is for Spring to decide: two kinds of lock hold together, and one over a method takes the place of the same kind over its class ([Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)). A line with a rule on the left said the wrong thing there. When the class had the same rule already, nothing is different and nothing is said.
+   - `permitAll()` in a lock opens something, so it is a fact, as `@PermitAll` is.
+
    **"Words on the screen"** (#204, 29 December 2026, `pkg/changes/screen.blood`) stands above it: up to three texts of the base language that were reworded, came or went, the old one above the new one, then "and 6 more". A click opens the line.
 
    - It is compared key by key (`pkg/repo/screen.blood`), in English, for JSON and `.properties`. A text that only moved to another key is no change. When the old words still stand under another key, the line says so. A long pair begins shortly before the first word that is another one, for three rows can be the same on both sides.
