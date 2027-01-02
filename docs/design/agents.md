@@ -88,7 +88,7 @@ The [two releases tested](https://github.com/hmdfrds/workspace-evidence/blob/d46
 
 ### Coming back after three days
 
-Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
+Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message, or of the last order, whichever is later: the plugin writes down when each conversation was last given something. An order that had just begun when the computer went off lies in the inbox and is no message yet, so before [#1301](https://github.com/hmdfrds/workspace/issues/1301) it was taken for old work. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
 
 [Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready. If a correction is still waiting, **Go on** releases it. A separate next-turn message stays in OpenCode’s queue. A [usage limit](#a-usage-limit) keeps its own deadline.
 
