@@ -4,7 +4,7 @@
 namespace wiki
 
 /// What the window hears, in this order: an answer of the worker, files that another job of the line wrote, and a page that was read alone.
-priv enum Heard { Answer(Msg), Acts(Vec<files.Act>), Paper { path: str, text: str } }
+priv enum Heard { Answer(Msg), Acts(Vec<files.Act>), Paper { path: str, text: str, asked: u64 } }
 
 @derive(Copy, Eq, Show)
 priv enum Happens { Type, Board, Move, Make, Drop, DropAndBack, Refused, Tag, Alone, Theirs, TheirOrder, TheirsNew, TheirsGone }
@@ -33,7 +33,7 @@ priv fn Play.hear(mut p: Play) {
         match move h {
             .Answer(m) => { let _ = p.s.on(move m, mut ui.Cmds.new<Msg>()) }
             .Acts(all) => p.s.done_to_files(all)
-            .Paper { path, text } => p.s.take_page(path, .Some(text))
+            .Paper { path, text, asked } => p.s.take_page(path, .Some(text), asked)
         }
     }
 }
@@ -69,7 +69,7 @@ priv fn Play.does(mut p: Play, what: Happens, path: str) needs { std.sys.Fs } fa
         .Refused => provide { refused.Held("/${path}", false, true) } { p.s.show(path); p.s.type("My "); p.s.wants.push(.Keep { path: path.clone() }); p.work() }
         .Tag => { let acts: Vec<files.Act> = []; let was = std.sys.Fs.read_text(file)?; let _ = files.write(file, was, "${was}#paid\n", mut acts)?; p.heard.push(.Acts(move acts)) }
         // The AI writes it and shows it at once.
-        .Alone => { std.sys.Fs.write(file, std.bytes.of_str("# Shown\n"))?; p.heard.push(.Paper { path: path.clone(), text: "# Shown\n" }) }
+        .Alone => { std.sys.Fs.write(file, std.bytes.of_str("# Shown\n"))?; p.heard.push(.Paper { path: path.clone(), text: "# Shown\n", asked: p.s.moment }) }
         .Theirs => std.sys.Fs.write(file, std.bytes.of_str("# Theirs\n"))?
         .TheirOrder => std.sys.Fs.write("${p.s.folder}/Wiki/SUMMARY.md", std.bytes.of_str("- [D](d.md)\n- [B](b.md)\n- [A](a.md)\n- [C](m/c.md)\n"))?
         .TheirsNew => std.sys.Fs.write("${p.s.folder}/Wiki/e.md", std.bytes.of_str("# E\n"))?
@@ -439,25 +439,58 @@ test "a page that is touched while the very first look goes on is there with its
     }
 }
 
-test "an older page that comes late is put right by the next look, and is no news (#1158)" {
+test "an older page that comes late goes over nothing that was written here since it was asked for, and is no news (#1158)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         for asks in [false, true] {
             let dir = std.test.TempDir.new()?
             defer std.test.TempDir.close_quiet(move dir)
             let p = known_long(dir.path())?
             // It was read, then words were typed and saved, and now it comes.
+            let asked = p.s.moment
             p.s.show("a.md")
             p.s.type("My ")
             p.s.wants.push(.Keep { path: "a.md" })
             p.work()
             p.hear()
             if asks { p.begin() }
-            p.s.take_page("a.md", .Some("# A\n\nOne.\n\nTwo.\n"))
+            p.s.take_page("a.md", .Some("# A\n\nOne.\n\nTwo.\n"), asked)
+            assert p.s.pages[0].text.contains("My ") && p.s.page.page.text.contains("My ")
             while p.k.reads() { p.step() }
             p.hear()
             assert !p.s.has_news()
             p.look()
             assert !p.s.has_news() && p.s.pages[0].text.contains("My ") && p.s.page.page.text.contains("My ")
+        }
+    }
+}
+
+/// Lead asks for a page, and it is deleted: the page alone comes in another line than the deletion, so each can be there first, and looks can pass in between.
+test "a page that was deleted here does not come back with an answer that was asked for before, and one that is there again does (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for (after_click, receipt, looks) in [(false, false, 0u64), (false, true, 0), (false, true, 1), (false, true, 2), (true, false, 0), (true, true, 0), (true, true, 1)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known(dir.path())?
+            let case = "asked after the click ${after_click}, receipt first ${receipt}, looks ${looks}"
+            let asked = p.s.moment
+            p.waits = true
+            p.does(.Drop, "d.md")?
+            if after_click { asked = p.s.moment }
+            // It was read just before the deletion reached the disk.
+            let old = std.sys.Fs.read_text("${p.s.folder}/Wiki/d.md")?
+            p.waits = false
+            if receipt { p.work(); p.hear() }
+            for _ in 0..looks { p.look() }
+            p.s.take_page("d.md", .Some(old), asked)
+            std.test.assert_msg(p.s.page_at("d.md") is .None, case)
+            p.work()
+            p.hear()
+            p.look()
+            std.test.assert_msg(p.s.page_at("d.md") is .None && !p.s.has_news(), "afterwards, ${case}")
+            // Somebody writes it once more, and then it is asked for.
+            put_file(p.s.folder, "d.md", "# D\nagain\n")?
+            p.s.take_page("d.md", .Some("# D\nagain\n"), p.s.moment)
+            std.test.assert_msg(p.s.page_at("d.md") is .Some(_), "written again, ${case}")
         }
     }
 }

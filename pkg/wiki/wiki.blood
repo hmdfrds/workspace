@@ -69,8 +69,11 @@ pub struct State {
     /// The page that was deleted last and can come back, by its path, "" for none.
     dropped: str = ""
     /// The files that were touched here since the last question for all of them, by their path below `Wiki`: a wish was given for it, something was done to it (`files.Act`), or it
-    /// was read alone. An answer leaves them as they are here, and the next question has them read again (`State.touch`, #1158).
-    since: std.Map<str, Touched> = std.Map.new<str, Touched>()
+    /// was read alone. An answer leaves them as they are here, and the next question has them read again (`State.touch`, #1158). Each has the number of its touch: `moment` counts them, and a
+    /// question keeps the number at which it was asked, `asked` the last one for all files. So an answer knows what came after its own question, whichever way it comes (`State.after`).
+    since: std.Map<str, Touch> = std.Map.new<str, Touch>()
+    moment: u64 = 0
+    asked: u64 = 0
     /// All files are read once at a time, however long that takes, and once more when somebody asked meanwhile (`State.ask`, #887).
     asking: bool = false
     again: bool = false
@@ -433,7 +436,7 @@ fn State.turn_to(mut s: State, id: str) {
 
 /// Sends for all files.
 ///
-///     quiet ──`ask`, and `since` is emptied──▶ asking ──answer──▶ quiet: all is taken in but what is in `since`
+///     quiet ──`ask`, which keeps the `moment`──▶ asking ──answer──▶ quiet: all is taken in but what was touched after it
 ///                                              asking ──`ask`──▶ asked once more, when the answer was taken in
 pub fn State.ask(mut s: State) {
     if s.asking { s.again = true; return }
@@ -441,7 +444,8 @@ pub fn State.ask(mut s: State) {
     s.again = false
     // First, for what is new in the pages is looked for against it.
     if s.seen.file != File.Taken { s.jobs.push(.Past { folder: s.folder.clone(), marks: if s.seen.file == File.Unread { .Some(s.seen.marks.clone()) } else { .None } }) }
-    let again = std.mem.replace(mut s.since, std.Map.new<str, Touched>()).keys()
+    let again = s.touched()
+    s.asked = s.moment
     // What was done here changes what is new, too: a save takes the words of somebody else in, or the old words are put back. So these are judged with this answer, also when it brings no other word.
     if again.len() > 0 { s.seen.due = true }
     s.jobs.push(.Read { folder: s.folder.clone(), again })
@@ -453,26 +457,36 @@ pub fn State.refresh(mut s: State) { s.ask() }
 /// What was done here to a file since the last question for all of them: it is as the window has it, or it was deleted.
 @derive(Copy, Eq)
 enum Touched { Here, Away }
+@derive(Copy)
+priv struct Touch { how: Touched, at: u64 }
 
 /// What is at this path counts as it is here, until all files are asked for again. Until then nobody judges either whether it is new (`find_news`): the window can have older words than the file.
 /// A page whose deletion is on its way is away, also when the window only now hears that its last words were saved.
-fn State.touch(mut s: State, path: str, how: Touched = Touched.Here) { s.since.insert(path.clone(), if s.leaving.any(|p| p.path == path) { .Away } else { how }) }
+fn State.touch(mut s: State, path: str, how: Touched = Touched.Here) {
+    s.moment += 1
+    s.since.insert(path.clone(), Touch { how: if s.leaving.any(|p| p.path == path) { .Away } else { how }, at: s.moment })
+}
+/// What was done here to this file after a question that was asked at `moment`: its answer can have read the file before that.
+fn State.after(s: State, path: str, moment: u64) -> Option<Touched> { match s.since.lookup(path) { .Some(t) => if t.at > moment { .Some(t.how) } else { .None }, .None => .None } }
+/// The same since the last question for all files.
+fn State.later(s: State, path: str) -> bool { s.moment > s.asked && s.after(path, s.asked) is .Some(_) }
+fn State.touched(s: State) -> Vec<str> { if s.moment == s.asked { [] } else { [path.clone() for path in s.since.keys() if s.later(path)] } }
 
 /// An answer without the files that were touched here since the question: it can have read them before that. One that the window does not have yet is taken all the same, for it is there, and
 /// its newest words come with the next answer. The same for the page of the person and for what Lead shows (`State.for_visit` in app/shown.blood), for that one asks for nothing itself.
 pub fn State.untouched(s: State, move files: Files) -> Files {
-    if s.since.len() == 0 { return files }
-    files.pages.retain(|p| match s.since.lookup(p.path) { .None => true, .Some(how) => how == Touched.Here && s.page_at(p.path) is .None })
-    files.gone.retain(|p| !s.since.contains(p))
-    files.odd.retain(|p| !s.since.contains(p))
-    files.lost.retain(|p| !s.since.contains(p))
-    for path in files.boards.keys() { if s.since.lookup(path) is .Some(how) && (how == Touched.Away || s.boards.contains(path)) { let _ = files.boards.remove(path) } }
-    if s.since.contains(ORDER) { files.order = .None }
+    if s.moment == s.asked { return files }
+    files.pages.retain(|p| match s.after(p.path, s.asked) { .None => true, .Some(how) => how == Touched.Here && s.page_at(p.path) is .None })
+    files.gone.retain(|p| !s.later(p))
+    files.odd.retain(|p| !s.later(p))
+    files.lost.retain(|p| !s.later(p))
+    for path in files.boards.keys() { if s.after(path, s.asked) is .Some(how) && (how == Touched.Away || s.boards.contains(path)) { let _ = files.boards.remove(path) } }
+    if s.later(ORDER) { files.order = .None }
     files
 }
 
 /// What Lead shows: a copy that asks for nothing. It hears what the page of the person takes in, so a list of its own would only get old.
-pub fn State.to_show(s: State) -> State { State { since: std.Map.new<str, Touched>(), ..s.clone() } }
+pub fn State.to_show(s: State) -> State { State { since: std.Map.new<str, Touch>(), ..s.clone() } }
 
 /// Takes in what the worker read. It was read while the program went on, so what was touched here since the question stays as it is, and so does what is typed and not saved yet.
 priv fn State.take_in(mut s: State, move files: Files, mut cmds: ui.Cmds<Msg>) {
