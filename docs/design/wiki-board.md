@@ -42,9 +42,19 @@ flowchart LR
   api -->|3. mail| person[Customer]
 ```
 
-- The program draws the number as it stands in the text. It counts nothing by itself, so whoever puts a step in between counts anew.
+- The program draws the number as it stands in the text. It counts nothing by itself.
+- **A step that comes in between later gets a letter**, `2a.` between 2 and 3, as a paragraph that comes into a law later does. All other numbers stay, so the board is changed by one line, and "old and new" shows one green arrow.
+
+![Above: the step 2a is one green arrow. Below: the same counted anew, and every later arrow is yellow with two numbers](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/pictures/1138-a-step-in-between.png?raw=true)
+
+| Option | Why not |
+|---|---|
+| count anew | An arrow with other words is a second arrow. So each later one needs two lines, `a -> b: null` and the new one, and `null` takes away every arrow between the two. Told to do so, Claude Haiku drew none of five right, and Claude Sonnet wrote every later arrow anew |
+| the program counts | The order would have to be told to it in some other way, and D2 has no word for it |
+| **a letter** | chosen. After many changes the numbers look patched. Then somebody draws the board anew |
+
 - One single chain without a fork needs no numbers. It can be read in one way only.
-- The AI is told so, because it does not do it by itself: without the sentence 5 of 20 drawings of steps showed their order, with it 19 of 20, also after a step was added ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1138-sentences/README.md), #1138).
+- The AI is told so, because it does not do it by itself: without the sentence 5 of 20 drawings of steps showed their order, with it 18 of 20, and 18 of 20 after a step was added. A step that came into a board of the wiki was one new arrow at the right place in 9 of 10 ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1138-sentences/README.md), #1138).
 - `sequence_diagram` is not drawn, so it does not help here.
 
 ## A picture in an answer
