@@ -230,13 +230,70 @@ test "whoever checks a change is told what was given below its line, and not the
 The page: Tasks/${WEIGH_FILE}
 Call the bank: It stands in `Today/2026-12-24.md`. What is set in below it there belongs to the wish.
 Order paper: It stands in `Today/2026-12-24.md`. What is set in below it there belongs to the wish.")
-        // With a page Lead is sent to that one and not to the day, unless something was sent along.
-        std.test.assert_eq_str("a page and nothing more", rest_of(sent.Wished { sha: "a", page: "Today/2026-12-24.md", words: "Weigh", file: WEIGH_FILE.clone() }), "The page: Tasks/${WEIGH_FILE}")
         // A task is its own page.
         std.test.assert_eq_str("a task", rest_of(sent.Wished { sha: "a", page: "Tasks/${WEIGH_FILE}", words: "Weigh", file: WEIGH_FILE.clone() }), "The page: Tasks/${WEIGH_FILE}")
         // What was given stands on the disk as a fact and not as a copy.
         let kept = std.sys.Fs.read_text("${d.s.sent.folder}/conversations.json")?
-        std.test.assert_msg(kept.contains("\"more\":true") && !kept.contains("before noon"), kept)
+        std.test.assert_msg(kept.contains("Call the bank") && !kept.contains("before noon"), kept)
+    }
+}
+
+/// A line with a page that has made a change, and the question that checks it.
+priv fn to_check(dir: str) -> (desk.Desk<State, Msg>, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } fails { std.sys.IoError } {
+    let (d, cmds) = (handoff(dir)?, ui.Cmds.new<Msg>())
+    d.s.give_line(d.s.today.day, "Weigh a parcel", "", mut cmds)
+    let _ = said_to_ai(mut d)
+    d.s.sent.here.lines[0].made = [repo.Made { number: 1, helper: "", sha: "aaaa", name: "shop", path: "C:/shop", title: "Done" }]
+    let question = "Check this change with `checker`:\n${rest_of(d.s.sent.wishes()[0])}"
+    (move d, question)
+}
+
+test "a question about a change is not sent while the AI cannot read the places that it names, and waits in the field (#1270)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let secret = "\n- [ ] db ||hunter2||"
+        for (what, says) in [
+            ("nothing", ""), ("day", "There is a password in Today/2026-12-24.md."), ("page", "There is a password in Tasks/${WEIGH_FILE}."),
+            ("half", "Finish typing in Tasks/${WEIGH_FILE} first."), ("refused", "Tasks/${WEIGH_FILE} could not be saved."),
+            ("reply", "There is a password in Today/2026-12-24.md."), ("no text", "Could not read this task: Tasks/${WEIGH_FILE}"), ("day refused", "Today/2026-12-24.md could not be saved."),
+            // Nothing of these keeps the AI from reading.
+            ("typed", ""), ("done", ""), ("no title", ""), ("gone", ""), ("another question", "")
+        ] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let (d, question) = to_check(dir.path())?
+            let (day, page) = ("${dir.path()}/Today/2026-12-24.md", "${dir.path()}/Tasks/${WEIGH_FILE}")
+            match what {
+                "day" | "another question" | "reply" => std.sys.Fs.write(day, std.bytes.of_str("- [ ] Weigh a parcel${secret}"))?
+                "page" => std.sys.Fs.write(page, std.bytes.of_str("${WEIGH}${secret}"))?
+                "done" => std.sys.Fs.write(page, std.bytes.of_str("---\ndone: yes\n---\n${WEIGH}"))?
+                "no title" => std.sys.Fs.write(page, std.bytes.of_str("Use the small scales."))?
+                "gone" => std.sys.Fs.remove(page)?
+                "no text" => std.sys.Fs.write(page, [0xffu8, 0xfeu8, 0u8])?
+                "day refused" => { d.s.today.page.page.text = "- [ ] Weigh a parcel\n  - Small"; d.s.today.page.page.changes += 1 }
+                "typed" | "refused" | "half" => {
+                    d.send(.Go(.Tasks))
+                    d.send(.Tasks(.Open { file: WEIGH_FILE.clone() }))
+                    d.send(.Tasks(.Page(.Page { top: 0.0, stroke: .Write { text: if what == "half" { " ||hun" } else { " two" } } })))
+                    assert d.s.tasks.tasks[0].unsaved
+                }
+                _ => {}
+            }
+            if what == "another question" { question = "Explain this change:" }
+            // The same words can also go as an answer to the line.
+            let line = d.s.sent.here.lines[0].clone()
+            if what == "reply" { d.s.wants.push(.Say { draft: chat.Draft { words: question.clone(), line: line.number, about: line.words.clone(), original: line.original().clone() }, source: d.s.chat.talk.origin() }) }
+            else { ui.dispatch(mut d.scene, mut d.s, Msg.Chat(.Ask { text: question.clone() })) }
+            let k = keepers_of(d.s)
+            if what.ends_with("refused") { provide { refused.Disk(if what == "refused" { "/${WEIGH_FILE}" } else { "/2026-12-24.md" }, .Not) } { settled_by(mut d, mut k) } } else { settled_by(mut d, mut k) }
+            let all = outgoing(d)
+            // The window has taken the note from the chat by now.
+            std.test.assert_msg(if says == "" { !d.s.note.contains("Not sent") } else { d.s.note.contains("Not sent. ${says}") }, "${what}: ${d.s.note}")
+            std.test.assert_msg((all.len() == 1) == (says == ""), what)
+            // What did not go waits where it can be sent again.
+            std.test.assert_eq_str(what, d.s.chat.draft.page.text, if says == "" { "" } else { question })
+            // The words were on the disk before the AI was asked to read them.
+            if what == "typed" { assert std.sys.Fs.read_text(page)?.contains(" two") }
+        }
     }
 }
 
@@ -262,6 +319,24 @@ test "a line of a day goes with the place where it stands, and not while that da
         let all = outgoing(d)
         assert all.len() == 1
         std.test.assert_eq_str("message", all[0].1, "Bring a box\nA blue one\nThe line: Today/2026-12-24.md\n\n(line 1)")
+    }
+}
+
+test "a line that has a page is looked at on its day too, and a password there stops it (#1270)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        for (held, says) in [("- [ ] db ||hunter2||", "Not sent. There is a password in Today/2026-12-24.md."), ("  - in a box", "")] {
+            let d = handoff(dir.path())?
+            let k = keepers_of(d.s)
+            // Another program has written it, and this window has not looked since.
+            std.sys.Fs.write("${dir.path()}/Today/2026-12-24.md", std.bytes.of_str("- [ ] Weigh a parcel\n${held}"))?
+            on_page(mut d, .Give)
+            settled_by(mut d, mut k)
+            let all = [x.1.clone() for x in outgoing(d)]
+            std.test.assert_eq_str("sent", std.text.join(all, " / "), if says == "" { "Weigh a parcel\nThe page: Tasks/${WEIGH_FILE}\nThe line: Today/2026-12-24.md\n\n(line 1)" } else { "" })
+            if says != "" { std.test.assert_eq_str("said", d.s.note, says) }
+        }
     }
 }
 
