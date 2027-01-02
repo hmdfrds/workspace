@@ -54,6 +54,7 @@ flowchart LR
   - While somebody writes on the page, holds the mouse, or has Search or a quick note open, what was found waits. It comes after one second without a letter. After twenty seconds the call ends and Lead gives the link in its answer.
   - It comes at one place in the loop only, right behind the look at who has the keys (`State.look_at_keys`, #1306). What it waited for moves them: Esc in Search, a click into another field. Before, it could come in that same pass, and the next letters went to the old field or nowhere.
   - The first key that writes brings the own page back, and then the same key is handed on. So it stands where the caret was. Keys that only look (PageDown, Ctrl+C) stay with Lead's page.
+  - In Secrets the window takes one key at a time even when nothing covers it, so that a word from an input method is never taken for letters of a password (#1173).
   - Whoever writes to the AI is not on the page, so it comes at once and the field keeps the keys.
   - [The test](../../app/hands_tests.blood) writes a sentence without a pause in each kind of field and lets the page come in between.
   - An input method (Japanese, Chinese, Korean) is on over Lead's page too, for the field below it. So the first letter that goes home is part of the word ([how](page-blocks.md#a-word-that-is-not-finished), #949).
