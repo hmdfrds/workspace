@@ -57,14 +57,15 @@ export default {
 Lead has the same seven in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
 
 **Whoever wrote a page checks it once more before it is put to use**, and the guide says so. A program that does it for them was tried with 413 faults planted in 46 pages, and is not built ([#1152](https://github.com/hmdfrds/workspace/issues/1152),
-[the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1152-press-trial), 2 January 2027). Each bar was written down first:
+[the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1152-press-trial), 2 January 2027):
 
 | Tried | The bar | What came out |
 |---|---|---|
-| The program presses every act of the old and the new version, and shows what came out differently | 1 fault in 10 more than what the agent tries by itself | 43 of 207 against 96, when the page was changed on purpose beside the fault. The wished change is in the table too |
-| The agent names its tries, and gets a table of what they gave in both versions | 10 more of 32 faults repaired than by checking once more | 30 against 27. None of 20 right pages was spoiled either way |
+| The program presses every act of the old and the new version, and shows what came out differently | 1 fault in 10 more than what the agent tries by itself | The same page with and without a fault: 290 of 413 against 215. In use, with a wished change beside the fault: 43 of 207 against 96, for most faults sit in what the change has added, and no old version has that |
+| The agent names its tries, and gets a table of what they gave in both versions | 10 more of 40 faults repaired than by checking once more | 36 against 34 |
+| The program presses, and only for a rule that was lost with the change, such as "never delete a branch that is not merged". There it shows more than the agent's tries, 13 of 26 against 7 | 3 of the 26 that it shows and an agent that checks once more does not repair | 0. Checking once more repaired 25 of 26 |
 
-Not shown: whether an agent sees as much right after writing. There it was asked afresh.
+The numbers in use were measured when the first ones were known already, and the last row after the review of this answer. Not shown: the faults were planted, one at a time. The agent was asked afresh, with the world of the page beside it. Neither the line in the guide was tried, nor an agent that has just written the page.
 
 ## What runs is what was put to use
 
