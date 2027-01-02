@@ -180,7 +180,7 @@ flowchart LR
 ```
 
 1. **The guard decides, also when no window is open.** It runs in opencode, as one file for all conversations of ours. Whose a session is it learns from the name of the file in its metadata, and only the id in that file proves it: a copy made in opencode carries the same name. Your own sessions have no guard.
-2. **It asks twice**: before a step takes words out of the inbox, and before each request to the model. That an order has arrived is enough for the first, and for the second it has to stand there.
+2. **It asks twice**: before a step takes words out of the inbox, and before each request to the model. That an order has arrived is enough for the first, and for the second it has to stand there. So in a pause and after a Stop what arrives stays in the inbox. The chat shows it all the same, when it arrives: the report of a helper, and what you write in opencode's own screen (`read_waiting`, `pkg/opencode/read.blood`).
 3. **Two places know the number**, the guard's own store and the file, and the later one counts. So a Stop holds when one of them was out of reach. A file that is gone or cannot be read counts as a Stop, and the chat says which of the two it is.
 4. **The window tells the same again until it is so** (`State.next`, `pkg/talk/control.blood`): a second after a click that did not get through, ten seconds while the guard is away. Nothing of that can come too late, for the guard ends nobody whose work is newer than that Stop.
 5. **After a Stop each order that had not begun is looked up once.** A correction that you gave while the AI was writing goes on with the new number. Every other one is taken out of the inbox, and its words are above the field. What a Stop ended is worked out from the conversation: a turn that was interrupted, with a later number behind it. Nobody keeps a list of it.
@@ -196,7 +196,7 @@ flowchart LR
 | The guard does not answer | with the reason. Nothing is sent | Stop, for what runs at this moment |
 | The file is gone, or cannot be read | nothing goes on. With a file that is gone the next order writes it anew | Stop, for what runs at this moment |
 
-**Measured** with opencode 2.6.4 and 2.7.0. Without the guard a stopped conversation was at work again, and the order after the Stop was lost in some of the same rounds ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1226-stop-that-holds)). With our guard each of 256 rounds was right, and each mistake made on purpose was seen ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1229-guard)). Why it is built this way, and what was refused, stands in [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md), sections 13, 19 and 22.
+**Measured** with opencode 2.6.4 and 2.7.0. Without the guard a stopped conversation was at work again, and the order after the Stop was lost in some of the same rounds ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1226-stop-that-holds)). With our guard each of 1,280 rounds was right, and each mistake made on purpose was seen ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1229-guard)). Why it is built this way, and what was refused, stands in [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md), sections 13, 19 and 22.
 
 | What was not taken | Why not |
 |---|---|
