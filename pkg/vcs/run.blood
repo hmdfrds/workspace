@@ -81,11 +81,21 @@ priv fn told_here(env: repo.Env, path: str, q: Question, words: Vec<str>, limit:
             return Ran { status: out.status, out: out.stdout.clone(), said: std.text.from_utf8_lossy(out.stderr), cut: out.truncated }
         }
         let child = std.sys.spawn_stdin(command(env, path, words, q.own)?)?
-        // Git stops reading when it has something to complain about. What it says comes with `close`.
+        // Git stops reading when it has something to complain about. What it says comes at its end.
         try { child.write_all(q.input)? } catch { std.sys.IoError { .. } => {} }
-        let out = std.sys.PipeChild.close(move child)?
-        Ran { status: out.status, out: [b for b in std.bytes.of_str(out.stdout)], said: out.stderr.clone() }
+        ended(move child)?
     } catch { std.sys.IoError { kind, .. } => fail no_answer(env, kind).error() }
+}
+
+/// The answer of a git that had something to read, as the bytes that it wrote. `close` alone makes a text of them, and then a file with other signs in it is longer than git said, so the one
+/// behind it would begin in the wrong place.
+priv fn ended(move child: std.sys.PipeChild) -> Ran needs { std.sys.Process } fails { std.sys.IoError } {
+    child.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let wrong: Option<std.sys.IoKind> = try { while child.read_some(mut out)? > 0 { if out.len() > wsl.MOST_TOLD { fail std.sys.io(.Other(std.os.EFBIG), "git") } }; .None } catch { std.sys.IoError { kind, .. } => .Some(kind) }
+    if wrong is .Some(kind) { std.sys.PipeChild.abort(move child); fail std.sys.io(kind, "git") }
+    let end = std.sys.PipeChild.close(move child)?
+    Ran { status: end.status, out: std.bytes.Bytes.into_vec(move out), said: end.stderr.clone() }
 }
 
 /// The same for up to `wsl.ASKED_AT_ONCE` questions in a Linux, side by side. One that hangs takes nothing from the others.
@@ -157,13 +167,6 @@ priv fn refused(env: repo.Env, path: str, status: std.sys.Exit, said: str) -> st
     complaint(path, said)
 }
 
-/// The same as bytes, for what is no text.
-pub fn run_raw(env: repo.Env, path: str, args: [str]) -> Vec<u8> needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
-    let r = told_one(env, path, Question { args: [a.clone() for a in args] })?
-    if !(r.status is .Code(0)) { fail repo.Error { why: refused(env, path, r.status, r.said) } }
-    r.out.clone()
-}
-
 /// The lines of all files that fit one of `patterns`, or only the pieces that fit (`pieces`): for each the file, a zero byte,
 /// the text and a new line. `ends` are the kinds of files, like `.ts`; none means all. Files that are not committed count
 /// too, because an AI has just written them. The settings of the person at this computer do not change the answer. `files`: only these, as in `grep_at`.
@@ -216,10 +219,14 @@ priv fn without_commit(found: str, sha: str) -> str {
 
 /// What git works on goes in through the input, the commits to start from for example: a command line on Windows ends at 32,767
 /// letters. `own` as in `worded`.
-priv fn feed(env: repo.Env, path: str, args: [str], input: str, own: Vec<str> = []) -> str needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
-    let r = told_one(env, path, Question { args: [a.clone() for a in args], input: input.clone(), own: own.clone() })?
-    if !(r.status is .Code(0)) { fail repo.Error { why: refused(env, path, r.status, r.said) } }
-    std.text.from_utf8_lossy(r.out)
+priv fn feed(env: repo.Env, path: str, args: [str], input: str, own: Vec<str> = []) -> str needs { std.sys.Clock, wsl.Programs } fails { repo.Error } { std.text.from_utf8_lossy(feed_raw(env, path, args, input, own)?) }
+
+/// The same as bytes, for what is no text.
+priv fn feed_raw(env: repo.Env, path: str, args: [str], input: str, own: Vec<str> = []) -> Vec<u8> needs { std.sys.Clock, wsl.Programs } fails { repo.Error } {
+    // Taken apart and not cloned: of file contents it can be tens of megabytes.
+    let Ran { status, out, said, .. } = told_one(env, path, Question { args: [a.clone() for a in args], input: input.clone(), own: own.clone() })?
+    if !(status is .Code(0)) { fail repo.Error { why: refused(env, path, status, said) } }
+    out
 }
 
 /// Blood keeps so many bytes of what a program says, and a line tells as many (`tell`, pkg/wsl/frame.blood).

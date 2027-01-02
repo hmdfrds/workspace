@@ -27,9 +27,10 @@ If the match went away, the answer stays in sight. If you have started typing or
 | On the line | What Workspace knows |
 |---|---|
 | in another chat, in Windows or in a named Linux | Return to that conversation to read the answer or reply. |
-| not sent | The line never left Workspace. Give it again with Ctrl+Enter. |
+| not sent | The line never left Workspace, or opencode does not have it. Give it again with Ctrl+Enter. |
 | delivery unconfirmed | Workspace saved the request and is waiting for confirmation from the chat. |
-| with the AI | OpenCode received the request. There is work left to do. |
+| waits for the AI | OpenCode has the request. The AI gets it with its next step. |
+| with the AI | The request stands in the conversation. There is work left to do. |
 | asks you | A helper needs a decision. Open the actual question, even if a helper of a helper asked. |
 | needs you · … | The lead says what it needs you to do. |
 | put off · … | The lead says why it set this aside. |
@@ -47,9 +48,9 @@ If the match went away, the answer stays in sight. If you have started typing or
 
 **In Tasks** opens the task.
 
-The same words twice on one day are one request, as they are [one card in Tasks](tasks.md): the AI gets the words and not their place, so both lines have the same mark and the second is not sent again (#1012). On another day, or with other words, it is another request.
+The same words twice on one day are one request, as they are [one card in Tasks](tasks.md): the AI gets the words and the day, and not which of the two lines it was, so both have the same mark and the second is not sent again (#1012). On another day, or with other words, it is another request.
 
-**Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. Click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
+**Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. With the next connection Workspace [asks OpenCode](conversation.md#an-order), and the line says what became of it. Until then click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. The ID stays with a line that opencode does not have, too. If it comes after all, it is the same line, and nothing is there twice. If an unconfirmed request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
 
 Reading an ordinary answer removes its row. Reading a request, a matched edit or a branch that needs work leaves it in the list. A tick ends a task. Work still running and questions still open can stay. A line that was not sent keeps its words and loses the colour, until the tick is taken back (#1028). **×** takes the line out of this list. It leaves the words on the day.
 
@@ -141,7 +142,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Key | What happens |
 |---|---|
 | Enter | Next line |
-| Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. Use Reply on a sent line. |
+| Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. What is set in below the line belongs to it, also when you did not select it or write it later ([how](tasks.md#7-what-the-ai-is-told), #1250). For a line that has a page in Tasks the page counts instead (#1270). Use Reply on a sent line. |
 | F6 | Switch between the page and the chat field. Both selections and the unsent draft stay. |
 | Esc | Back out of a change in stages. On Today reveal the caret, and the next Tab leads on to the next part of the window, also out of a list (#1096). |
 | Alt+Left | Return from a link or a result with the selection and scroll in place. Skip pages that are gone. |

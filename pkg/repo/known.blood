@@ -1,0 +1,189 @@
+/// By what a change is known again on another line: its number, as in "cherry picked from commit ...", or its plain title. A name is only a hint, for of 4,023 copies with the same author,
+/// second and title 137 did not carry the whole change; the code has the word after it (arrival.blood). The decision, what was refused and the measurements: docs/design/arrival.md (#1117).
+/// Pure: everything here comes out of one reading of the history. Tests: known_tests.blood.
+namespace repo
+
+/// A line whose commits are known by name. `place`: for each commit where it stands among those of the line, the oldest first. `picked`: who says that it was copied from this commit.
+/// `titles`: the commits with this plain title. `undone`: what was taken back there and did not come again. `dark`: the newest time of a commit
+/// of it whose parents were not read. What the line got before that time nobody knows.
+pub struct LineNames { line: Branch, place: Vec<u64>, picked: std.Map<str, Vec<u64>>, titles: std.Map<str, Vec<u64>>, undone: std.Map<str, bool>, dark: Option<i64> = .None }
+
+/// A commit of the line that could be the change. `before`: its first parent, empty where that is not on this computer. `at`: when it came to the line. `back`: it was taken back there.
+/// `number`: one of the two names the other by its number. Whoever made the copy wrote that down, so it is never chance.
+@derive(Eq)
+pub struct Hint { sha: str, before: str, at: i64, back: bool = false, number: bool = false }
+
+/// One change that is looked for on one line, with all that the names say of it. `has`: the line has this very commit, and `at` since when. `back`: it was taken back there.
+/// `dark`: what was read of the line ends after the change was written, so a copy of it could lie behind that.
+@derive(Eq)
+pub struct Look { sha: str, before: str, has: bool = false, at: i64 = 0, back: bool = false, hints: Vec<Hint> = [], dark: bool = false }
+
+pub fn History.known(h: History, move line: Branch) -> LineNames {
+    let mine = [ix for ix in 0..h.commits.len() if line.has(ix)]
+    // Where its step stands on the line, then its time. The log has the newest first, so of two with one second the later one is the older.
+    mine.sort_by(|a, b| {
+        let (x, y) = (line.on[line.with[a]], line.on[line.with[b]])
+        if x != y { x.cmp(y) } else if h.commits[a].at != h.commits[b].at { h.commits[a].at.cmp(h.commits[b].at) } else { b.cmp(a) }
+    })
+    let place = [NOWHERE for _ in h.commits]
+    let picked = std.Map.new<str, Vec<u64>>()
+    let titles = std.Map.new<str, Vec<u64>>()
+    for n in 0..mine.len() {
+        let ix = mine[n]
+        place[ix] = n
+        for sha in picked_from(h.commits[ix].text) { picked.push_entry(sha.clone(), ix) }
+        let title = bare_title(first_line(h.commits[ix].text))
+        if title != "" { titles.push_entry(title, ix) }
+    }
+    let undone = h.undone(line, mine, place)
+    LineNames { dark: h.dark_until(line, mine), line: move line, place, picked, titles, undone }
+}
+
+/// A commit of the line is older than what came behind it, so what was not read is older than the commit at which the reading ends.
+priv fn History.dark_until(h: History, line: Branch, mine: Vec<u64>) -> Option<i64> {
+    // Not even its end was among the newest that were read.
+    if line.chain.len() == 0 { return .Some(i64.MAX) }
+    let dark: Option<i64> = .None
+    for ix in mine {
+        let c = h.commits[ix]
+        // Git says of the last one in a shallow clone that it has no parent, as of the first one of all.
+        let ends = if c.parents.len() == 0 { h.cut } else { c.parents.any(|p| !h.at.contains(p)) }
+        if ends && !(dark is .Some(at) && at >= c.at) { dark = .Some(c.at) }
+    }
+    dark
+}
+
+/// What the names say of the commit at this place.
+pub fn History.look(h: History, k: LineNames, ix: u64) -> Look {
+    let c = h.commits[ix]
+    let a = Look { sha: c.sha.clone(), before: h.before(ix) }
+    if k.line.has(ix) {
+        a.has = true
+        a.at = h.commits[k.line.with[ix]].at
+        a.back = h.is_back(k, ix, ix)
+        return a
+    }
+    a.dark = k.dark is .Some(at) && std.num.min(c.at, c.wrote) <= at
+    let found: Vec<(u64, bool)> = []
+    let numbers: Vec<str> = [c.sha.clone()]
+    for sha in picked_from(c.text) { numbers.push(sha.clone()) }
+    for sha in numbers {
+        // The newest of them first.
+        if k.picked.get_view(sha) is .Some(some) { for back in 1..some.len() + 1 { let at = some[some.len() - back]; if !found.any(|f| f.0 == at) { found.push((at, true)) } } }
+        if h.at.lookup(sha) is .Some(at) && k.line.has(at) && !found.any(|f| f.0 == at) { found.push((at, true)) }
+    }
+    // The one that was written nearest in time. "Fix typo" comes again and again, and a robot writes the same title every month.
+    if k.titles.get_view(bare_title(first_line(c.text))) is .Some(some) {
+        let near = some[0]
+        for at in some[..] { if apart(h.commits[at].wrote, c.wrote) < apart(h.commits[near].wrote, c.wrote) { near = at } }
+        if !found.any(|f| f.0 == near) { found.push((near, false)) }
+    }
+    a.hints = [Hint { sha: h.commits[f.0].sha.clone(), before: h.before(f.0), at: h.commits[k.line.with[f.0]].at, back: h.is_back(k, ix, f.0), number: f.1 } for f in found if f.0 != ix]
+    a
+}
+
+/// What landed on one line and did not come to the other one with the same commits, the newest first. A merge that took nothing over brought nothing (`History.land`), so what git calls
+/// contained behind it is here too.
+pub fn History.beyond(h: History, line: Branch, other: Branch) -> Vec<Landing> {
+    let all = [l.clone() for l in line.landings if l.own.any(|ix| !other.has(ix))]
+    // Of those with one time, as a rebase makes them, the later one stays in front.
+    all.reverse()
+    all.sort_by(|a, b| h.commits[b.commit].at.cmp(h.commits[a.commit].at))
+    all
+}
+
+/// Merges on the line that took over only what the other line has anyway. No row stands for them, and the page says how many they are.
+pub fn Branch.up_to_date(line: Branch, other: Branch) -> u64 {
+    [l.commit for l in line.landings if l.merge && !other.has(l.commit) && !l.own.any(|ix| !other.has(ix))].len()
+}
+
+/// The same questions for all that one landing brought. A merge is younger than its commits, and a copy can be as old as those.
+pub fn History.look_row(h: History, k: LineNames, l: Landing) -> RowLook {
+    let own = [h.look(k, ix) for ix in l.own]
+    let whole = h.look(k, l.commit)
+    whole.dark = whole.dark || own.any(|x| x.dark)
+    RowLook { own, whole, merge: l.merge }
+}
+
+/// Nothing where the reading ends, and nobody can say what such a commit changed.
+priv fn History.before(h: History, ix: u64) -> str { if h.parent(ix, 0) is .Some(p) { h.commits[p].sha.clone() } else { "" } }
+
+/// A revert names the change, its copy, or the step that brought it.
+priv fn History.is_back(h: History, k: LineNames, ix: u64, copy: u64) -> bool {
+    k.undone.contains(h.commits[ix].sha) || k.undone.contains(h.commits[copy].sha) || k.undone.contains(h.commits[k.line.with[copy]].sha)
+}
+
+/// The words of git itself (git-revert(1)).
+priv const REVERTS: str = "This reverts commit "
+
+/// The commits that were taken back on the line. `mine`: its commits, the oldest first, and `place` where each stands there.
+priv fn History.undone(h: History, line: Branch, mine: Vec<u64>, place: Vec<u64>) -> std.Map<str, bool> {
+    // The commit that takes back, what it names by number, and by title.
+    let reverts: Vec<(u64, Vec<str>, str)> = []
+    let wanted = std.Map.new<str, Vec<u64>>()
+    for ix in mine {
+        let text = h.commits[ix].text
+        let named = shas_behind(text, REVERTS)
+        // 77 of 605 reverts quote only a title, as a server writes them, and 11 of 451 name a number that the line never had, for the work was rebased or squashed.
+        let title = if named.any(|sha| h.at.lookup(sha) is .Some(at) && line.has(at)) { "" } else { quoted_title(first_line(text)) }
+        if title != "" { wanted.insert(title.clone(), []) }
+        if named.len() > 0 || title != "" { reverts.push((ix, named, title)) }
+    }
+    let undone = std.Map.new<str, bool>()
+    if reverts.len() == 0 { return undone }
+    if wanted.len() > 0 { for ix in mine {
+        let (first, second) = (bare_title(first_line(h.commits[ix].text)), if h.commits[ix].parents.len() > 1 { bare_title(second_line(h.commits[ix].text)) } else { "" })
+        if wanted.contains(first) { wanted.push_entry(first.clone(), ix) }
+        // A merge has the title of its pull request below its first line.
+        if second != "" && second != first && wanted.contains(second) { wanted.push_entry(second, ix) }
+    } }
+    // The newest first: a revert that was itself taken back counts for nothing.
+    for back in 1..reverts.len() + 1 {
+        let (ix, named, title) = reverts[reverts.len() - back].clone()
+        if undone.contains(h.commits[ix].sha) { continue }
+        for sha in named { undone.insert(sha.clone(), true) }
+        if title == "" { continue }
+        // The nearest one before it that has the title.
+        let nearest: Option<u64> = .None
+        if wanted.get_view(title) is .Some(some) { for at in some[..] { if place[at] < place[ix] { nearest = .Some(at) } } }
+        if nearest is .Some(at) { undone.insert(h.commits[at].sha.clone(), true) }
+    }
+    undone
+}
+
+/// "[Port 9_x] [Security]: Fix the login (#12) (backport #34)." and "Fix the login" are the same title. Anything in brackets goes in front and every number behind: a port has the one of the
+/// first pull request and its own (464 commits of Keycloak).
+priv fn bare_title(title: str) -> str {
+    let t = undotted(title)
+    loop {
+        let open = std.text.rfind(t, "(") ?? break
+        if open == 0 || !t.ends_with(")") { break }
+        let inside = t[open + 1..t.len - 1].lower()
+        if inside.starts_with("backport ") { inside = inside[9..inside.len].clone() }
+        if !inside.starts_with("#") || to_number(inside[1..inside.len]) == 0 { break }
+        let rest = undotted(t[0..open])
+        if rest == "" { break }
+        t = rest
+    }
+    while t.starts_with("[") {
+        let end = std.text.find(t, "]") ?? break
+        let rest = t[end + 1..t.len].trim()
+        if rest.starts_with(":") { rest = rest[1..rest.len].trim() }
+        if rest == "" { break }
+        t = rest.clone()
+    }
+    t.lower()
+}
+
+/// The title that a revert takes back: `Revert "T" (#15)`, `revert: T`, `revert(build): T`. Nothing when it is none.
+priv fn quoted_title(title: str) -> str {
+    let t = bare_title(title)
+    if !t.starts_with("revert") { return "" }
+    let rest = t[6..t.len].clone()
+    let open = (if rest.starts_with(":") { rest[1..rest.len] } else { rest[0..rest.len] }).trim()
+    if open.len > 2 && open.starts_with("\"") && open.ends_with("\"") { return bare_title(open[1..open.len - 1]) }
+    // The words of Conventional Commits.
+    if rest.starts_with("(") { let end = std.text.find(rest, ")") ?? return ""; rest = rest[end + 1..rest.len].clone() }
+    if rest.starts_with("!") { rest = rest[1..rest.len].clone() }
+    if rest.starts_with(":") { bare_title(rest[1..rest.len]) } else { "" }
+}
