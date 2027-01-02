@@ -19,7 +19,8 @@
 ///        └──the disk says no──▶ unread ──read with a later look, and what is new is told──▶ taken
 ///     damaged ──▶ it goes aside, that is said, and every page counts as seen ──▶ taken
 ///
-/// What was done here before it is taken is taken in with it (`meanwhile`).
+/// What was done here before it is taken is taken in with it (`meanwhile`). There a change waits too of which nobody knows whether the disk has it (`files.Act.sure`): what stands in the file
+/// at the next change of that page, or when the pages are read and it is another one, decides it, by the rule of the history (`files.arrived`, #1288).
 ///
 /// It is written with every look at the files, one at a time, and at the end; what was typed here in the seconds before a crash is known from the
 /// marks (files/marks.blood). Tests: seen_tests.blood.
@@ -41,7 +42,7 @@ pub struct Seen {
     /// `seen.json`, and whether something is known of the pages. Without the file the first look at them is the beginning.
     file: File = File.Waiting
     begun: bool = false
-    /// What this program did to the pages before the file was read.
+    /// What this program did to the pages before the file was read, and after that only what is not sure.
     meanwhile: Vec<files.Act> = []
     /// Pages and boards that could not be read at that first look. As they are when they can be, they count as seen like the others (#904). Known until the program ends.
     held: Vec<str> = []
@@ -159,6 +160,7 @@ fn State.find_news(mut s: State, lost: Vec<str>) {
         let now = if s.page_at(path) is .Some(ix) { s.pages[ix].saved_words() } else { s.boards.lookup(path) ?? continue }
         if files.name_of(std.bytes.of_str(now)) == m.now { s.seen.put(path, now) }
     }
+    s.settle_waiting(lost)
     s.find_gone()
     for ix in 0..s.pages.len() {
         let p = s.pages[ix].clone()
@@ -179,6 +181,32 @@ fn State.find_news(mut s: State, lost: Vec<str>) {
         if !s.seen.untold.contains(p.path) { s.seen.untold.push(p.path.clone()) }
         if s.here && !s.compares && s.written() == .Some(ix) && !s.seen.late.contains(p.path) { s.seen.late.push(p.path.clone()) }
     }
+}
+
+/// The pages are read: what stands there says which of the changes without an answer have arrived.
+priv fn State.settle_waiting(mut s: State, lost: Vec<str>) {
+    for a in std.mem.replace(mut s.seen.meanwhile, []) {
+        let path = s.below_wiki(a) ?? continue
+        let next: Option<str> = .None
+        let open = lost.contains(path)
+        if s.page_at(path) is .Some(ix) {
+            // A page that could not be read says nothing, and one in which somebody types is decided by its save.
+            open = s.pages[ix].shut || s.pages[ix].unsaved
+            next = .Some(s.pages[ix].saved_words())
+        } else { next = s.boards.lookup(path) }
+        // Only the second look believes that a page is gone (`missed`).
+        // As long as the old words stand there it can still come.
+        if open || next == read_as_text(a.was) || next is .None && a.now is .Some(_) && s.seen.texts.contains(path) && !s.seen.missed.contains(path) { s.seen.meanwhile.push(a.clone()); continue }
+        if files.has_arrived(read_as_text(a.was), read_as_text(a.now), next) { let _ = s.take_own(path, a) }
+    }
+}
+
+/// The page or the board that this change is of, by its path below `Wiki`.
+priv fn State.below_wiki(s: State, a: files.Act) -> Option<str> {
+    let root = "${s.folder}/Wiki/"
+    if !a.path.starts_with(root) { return .None }
+    let path = a.path[root.len..a.path.len].clone()
+    if is_page(path) || holds_board(path) { .Some(path) } else { .None }
 }
 
 /// Pages that were seen and are not there any more. What was deleted here is no longer in `texts` (`own`).
@@ -269,34 +297,48 @@ pub fn State.own(mut s: State, acts: Vec<files.Act>) -> Vec<str> {
     let clear: Vec<str> = []
     if s.seen.file == File.Unread || s.seen.file == File.Waiting && !s.seen.begun { for a in acts { s.seen.later(a) }; return clear }
     if !s.seen.begun { return clear }
-    let root = "${s.folder}/Wiki/"
     for a in acts {
-        if !a.path.starts_with(root) || !(is_page(a.path[root.len..a.path.len]) || holds_board(a.path[root.len..a.path.len])) { continue }
-        let path = a.path[root.len..a.path.len].clone()
-        let (seen, was, now) = (s.seen.texts.lookup(path), read_as_text(a.was), read_as_text(a.now))
-        // Another program had taken it away, and what was typed here is all that is left of it.
-        if seen is .Some(_) && was is .None && now is .Some(_) && is_page(path) && !s.seen.back.contains(path) { s.seen.back.push(path.clone()) }
-        if seen == was || was is .None || now is .None {
-            match now { .Some(text) => s.seen.put(path, text), .None => { let _ = s.seen.texts.remove(path); s.seen.forget(path); s.seen.changed = true } }
-            clear.push(a.path[s.folder.len + 1..a.path.len].clone())
-            continue
-        }
-        let .Some(old) = seen else { continue }
-        let .Some(before) = was else { continue }
-        let .Some(text) = now else { continue }
-        // In one line with the other one's words it cannot be told apart, and the place is shown with both.
-        if files.both(before, old, text) is .Some(own) { s.seen.texts.insert(path.clone(), own); s.seen.changed = true }
-        // It was told already, and is not told again for a letter that was typed here.
-        if s.seen.news.lookup(path) is .Some(told) && told.starts_with(before) { s.seen.news.insert(path.clone(), "${text}${told[before.len..told.len]}") }
+        let path = s.below_wiki(a) ?? continue
+        // Whoever made this change read the page first.
+        for w in s.seen.take_waiting(a.path) { if files.arrived(w.was, w.now, a.was) { let _ = s.take_own(path, w) } }
+        // The next reading has to go through all pages, also when none is another one.
+        if !a.sure { s.seen.meanwhile.push(a.clone()); s.print = ""; continue }
+        if s.take_own(path, a) { clear.push(a.path[s.folder.len + 1..a.path.len].clone()) }
     }
     clear
 }
 
-/// Somebody types for as long as the file cannot be read, so one unbroken line of saves of a page is one.
+/// What waits for this page, once.
+priv fn Seen.take_waiting(mut n: Seen, path: str) -> Vec<files.Act> {
+    let all = std.mem.replace(mut n.meanwhile, [])
+    n.meanwhile = [a.clone() for a in all if a.path != path]
+    [a.clone() for a in all if a.path == path]
+}
+
+/// Our own change stands in the file. True: nothing in the page is news after it.
+priv fn State.take_own(mut s: State, path: str, a: files.Act) -> bool {
+    let (seen, was, now) = (s.seen.texts.lookup(path), read_as_text(a.was), read_as_text(a.now))
+    // Another program had taken it away, and what was typed here is all that is left of it.
+    if seen is .Some(_) && was is .None && now is .Some(_) && is_page(path) && !s.seen.back.contains(path) { s.seen.back.push(path.clone()) }
+    if seen == was || was is .None || now is .None {
+        match now { .Some(text) => s.seen.put(path, text), .None => { let _ = s.seen.texts.remove(path); s.seen.forget(path); s.seen.changed = true } }
+        return true
+    }
+    let .Some(old) = seen else { return false }
+    let .Some(before) = was else { return false }
+    let .Some(text) = now else { return false }
+    // In one line with the other one's words it cannot be told apart, and the place is shown with both.
+    if files.both(before, old, text) is .Some(own) { s.seen.texts.insert(path.clone(), own); s.seen.changed = true }
+    // It was told already, and is not told again for a letter that was typed here.
+    if s.seen.news.lookup(path) is .Some(told) && told.starts_with(before) { s.seen.news.insert(path.clone(), "${text}${told[before.len..told.len]}") }
+    false
+}
+
+/// Somebody types for as long as the file cannot be read, so one unbroken line of saves of a page is one. One that is not sure stands for itself.
 priv fn Seen.later(mut n: Seen, a: files.Act) {
     let last: Option<u64> = .None
     for ix in 0..n.meanwhile.len() { if n.meanwhile[ix].path == a.path { last = .Some(ix) } }
-    if last is .Some(ix) && n.meanwhile[ix].now == a.was { n.meanwhile[ix].now = a.now.clone(); return }
+    if last is .Some(ix) && n.meanwhile[ix].sure && a.sure && n.meanwhile[ix].now == a.was { n.meanwhile[ix].now = a.now.clone(); return }
     n.meanwhile.push(a.clone())
 }
 
