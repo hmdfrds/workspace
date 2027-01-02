@@ -132,7 +132,7 @@ flowchart LR
 ```
 
 - **Two pictures of a task, each with one owner.** The keeper has what the files hold, the window what stands on the screen. Whatever another program or an AI changed comes with the next receipt. A task with newer words here keeps them, and they go over it with the next save.
-- **What the disk refuses.** Typed words stay, with a line that says so, and every look tries again. A task that could not be deleted is on the board again, and one that could not come back is among the deleted ones. If that is because another task has its place by now, the board shows that one at once. If you clicked once more meanwhile, only the last click counts.
+- **What the disk refuses.** Typed words stay, with a line that says so, and every look tries again. A task that could not be deleted is on the board again, and one that could not come back is among the deleted ones. If you clicked once more meanwhile, only the last click counts.
 - **An AI asks the keeper too.** Its request stands behind everything that you did until then. So it never works with a file that is older than what you see. A card that it deletes while you look at the board stays in its place, as after your own click, and says “deleted (AI)” with **Undo** (#1180).
 
 ### A tick on the day
