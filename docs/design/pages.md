@@ -98,10 +98,10 @@ it, line by line, with its comments and with code that nobody uses. An "or" with
 
 ## What a person sees
 
-`page.html` beside `actions.ts` is what a person sees: plain HTML, CSS and JavaScript or TypeScript, with any number of files and nothing of our own to learn (#1153). **The window does not show it yet**; `use` takes it already, so what
+`page.html` beside `actions.ts` is what a person sees: plain HTML, CSS and JavaScript or TypeScript, with any number of files and nothing of our own to learn (#1153). "Pages" in the menu shows it ([below](#the-page-in-the-window)). `use` takes it together with `actions.ts`, so what
 is seen and what answers it are always of one version. A page with a `page.html` may offer nothing else.
 
-The browser part will run only code that lies in a file of the page, so that words which somebody else wrote, such as the title of an issue, can never become code on it
+The browser part runs only code that lies in a file of the page, so that words which somebody else wrote, such as the title of an issue, can never become code on it
 ([J9](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/round-1.md)). Nobody has to write a page that way. `use` does it, and changes nothing but addresses ([view.blood](../../pkg/script/view.blood)):
 
 | In `page.html` | In the version |
@@ -142,6 +142,40 @@ It is fetched under the name of the browser. esm.sh looks who asks and gave the 
 `HTMLRewriter` of the engine reads the HTML as a browser does, and its own reader of code says what is imported. After a change of an address it is asked again, so an import that is written in a strange way is refused and not missed. Tried on
 [249 public pages](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html) of one collection: 215 went through as they are. 33 were refused for an `onclick` of their own and went through without it, and one for
 its own `content-security-policy`. Half of them took under 25 ms, the slowest 1.7 s. Those pages were not opened in a browser: clones of other projects are only read here.
+
+## The page in the window
+
+"Pages" in the menu has the list, and a press opens one. The page is drawn by the browser part of Windows ([browser.md](browser.md)), in a hole of our own picture, and around it everything is as it was.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Reading: open
+  Reading --> Opening: its version is there
+  Reading --> Bare: nobody has put it to use, or it has no page.html
+  Opening --> Shown: it has drawn
+  Opening --> Failed: nothing for 30 s, or no browser part
+  Shown --> Failed: its process is gone, it said too much, or it took more than 1 GB
+  Failed --> Reading: open again
+  Shown --> [*]: somebody goes elsewhere
+```
+
+**A page on the screen holds nothing that somebody would miss.** So there is one cure for everything: close it and open it again. What was typed is kept by the window, and what was done by the book.
+
+| What | How | Why |
+|---|---|---|
+| Its address | `http://NAME.localhost/`, and every file of it comes out of the version in the memory of the window, or from the folder when it is a picture, a film or data | Nothing listens on the network. `http`, because a page from `https` may load nothing from an older server in the house |
+| A script that lies in the folder and is in no version | has no address, and the answer says what to do | It would run, and nobody has put it to use |
+| It lives as long as it is seen | Whoever goes to another place closes it. Coming back takes about half a second | One that lived on would go on working unseen |
+| What was typed | The window has it by the name or id of the field, and gives it back when the page opens again. A word goes when the act that took it along has worked. Fields for passwords are never kept | Somebody looks something up in the wiki in the middle of a sentence. The words are not on the disk yet: they end with the program |
+| `ws.live(draw)` | draws at the start, and again when an act of the page or one of its servers has ended, whoever began it. Never while somebody presses or is in the middle of an open word | One line does what each page would do in its own way, and mostly wrongly |
+| Whose hand it was | A call in the task of a real press is by "You", any other one "by itself", and the list of acts says which | 20 of 20 cases in [the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window) |
+| The line above the page | What goes on, with a button that stops it, and what did not work, until it works or somebody has read it | A page that forgets to show an error would say nothing. Nobody has to build this |
+| A link | to a place of Workspace opens there, one to the web opens in the browser of Windows, both only after a press | No page sends anybody anywhere by itself |
+| The keys | The page has them exactly while its place in our picture has them. Seven keys that work everywhere stay with the window (`OURS` in [page_view.blood](../../app/page_view.blood)) | One truth. Whatever gives the keys back after Search gives them back to the page too, and knows nothing of it |
+| Memory | The process of the page is ended when it takes more than 1 GB, as a script is | One script had 20 GB within a minute. A strange page in a frame has a process of its own, and nobody looks at that one |
+| Its look | Elements that the page gives no look of its own have the colours and letters of the window. Each rule of the page is stronger | A page of ten lines looks as if it belonged here |
+
+What an AI shows is a second window without a place for a page, so there is none in it.
 
 ## The way of a question
 
@@ -383,7 +417,7 @@ flowchart LR
 ## What a page on the screen asks
 
 A page that somebody sees asks and acts with `ws.ask` and `ws.do`, as one at the door does (#1153). It is a caller of its own kind, as a run above is, for what is right at the door is wrong here. The book has the rules
-([`sight.blood`](../../pkg/pages/sight.blood)); the window that hands such a call over comes with a later step.
+([`sight.blood`](../../pkg/pages/sight.blood)), and [page_view.blood](../../app/page_view.blood) hands such a call over.
 
 ```mermaid
 sequenceDiagram
@@ -493,13 +527,18 @@ Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/
 |---|---|
 | [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `sight.blood` what a page on the screen asks, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side, and `view.blood` makes `page.html` ready |
+| [`pkg/custom`](../../pkg/custom/custom.blood) | what a person sees: the list, the page that is open as states, the words that were typed, and our script inside of each page. It touches no disk but in `shelf.blood`, and knows no browser |
+| [`pkg/browser`](../../pkg/browser/browser.blood) | Microsoft's browser part. It knows no pages |
+| [`app/page_view.blood`](../../app/page_view.blood) | joins the two with the book: where the page lies, who has the keys, and what goes where |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 
 Like the chat: `talk` is the thing itself as data, `opencode` does the work outside, and the program wires them.
 
 ## Not yet
 
-- The window does not show `page.html`, and so the guide of `ws pages` does not name it (#1153). `@import` and `url(…)` in a style, pictures, workers, the addresses that a page may ask, an `import()` whose address is only known while it runs, and what a library of the web fetches by itself are for the step that shows it.
+- What was typed ends with the program. It comes onto the disk with the next step (#1153), and so do a place of its own in the menu, an icon, and links to a page.
+- An AI cannot see or press in an open page (#1153).
+- `@import` in a style and an `import()` whose address is only known while it runs were not tried in the window.
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
