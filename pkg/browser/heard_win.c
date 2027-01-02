@@ -81,7 +81,7 @@ void workspace_view_empty(void) { while (queue.first) { Item *item = queue.first
 // 200 this way).
 void workspace_view_to_window(void) {
     g.keys = 0; g.press = ++g.presses;
-    for (Item *item = queue.first; item; item = item->next) if (item->kind == TOOK) item->kind = 0;
+    for (Item *item = queue.first; item; item = item->next) if (item->kind == TOOK || item->kind == LED) item->kind = 0;
     if (g.window) SetFocus(g.window);
 }
 // Whether a button is held over the page, and not over a part of ours that is cut out of it.
@@ -129,6 +129,9 @@ uint32_t workspace_view_key(uint32_t code) {
     return sign >= 'A' && sign <= 'Z' ? sign + ('a' - 'A') : sign;
 }
 
+// With Ctrl, Shift and Alt as the bits 16, 17 and 18.
+uint32_t workspace_view_held(uint32_t code) { return workspace_view_key(code) | (GetKeyState(VK_CONTROL) < 0 ? 1u << 16 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 1u << 17 : 0) | (GetKeyState(VK_MENU) < 0 ? 1u << 18 : 0); }
+
 static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from, ICoreWebView2AcceleratorKeyPressedEventArgs *args) {
     (void)from;
     UINT key = 0; COREWEBVIEW2_KEY_EVENT_KIND kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP; COREWEBVIEW2_PHYSICAL_KEY_STATUS state = { 0 };
@@ -136,7 +139,7 @@ static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from,
     ICoreWebView2AcceleratorKeyPressedEventArgs_get_KeyEventKind(args, &kind);
     ICoreWebView2AcceleratorKeyPressedEventArgs_get_PhysicalKeyStatus(args, &state);
     if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) return S_OK;
-    uint32_t held = workspace_view_key(key) | (GetKeyState(VK_CONTROL) < 0 ? 1u << 16 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 1u << 17 : 0) | (GetKeyState(VK_MENU) < 0 ? 1u << 18 : 0);
+    uint32_t held = workspace_view_held(key);
     for (uint64_t ix = 0; ix < g.many_ours; ix++) if (g.ours[ix] == held) {
         ICoreWebView2AcceleratorKeyPressedEventArgs_put_Handled(args, TRUE);
         // At the press, and not again and again while it is held.
