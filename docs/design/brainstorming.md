@@ -124,6 +124,8 @@ The same model went through a page of 34,860 bytes three times and named 12 of 1
 
 One keeper. It reads the newest file, applies one deed of the person or everything that waits from the agent, and writes only while the file is still the one it read (`files.replace_seen`). When somebody was quicker it reads and applies again. No two texts are ever joined. What was handed in together is one write and one line in the history, which hears whether the person or the AI did it. It hears of each change once, also when the disk would not say whether it has it: then the change is kept aside until the next look at the file says it (`files.Unsure`).
 
+**A look at all of them reads one file a step, and a press goes in between** ([saving.md](saving.md), #1158). Two answers come of it. The first comes at once: the open page, and after a start the words that were typed and not given. So nobody waits for the files of the others. The second has the list. What the keeper itself wrote meanwhile it reads once more at the end, for the look may have read those files before that, and its answer comes behind theirs: an older state never goes over a newer one.
+
 A part is a file of its own and holds a copy of each word of the person that it is said to rest on. Of a word of which nobody has said it yet it hears nothing: the part is marked in the whole meanwhile. A word that the whole takes back, also because an old version of it went back, is taken back in the part. The keeper compares them after each write of the whole and once at the start, so a loss of power between two files only makes a word arrive later.
 
 ## A press, before the disk has answered

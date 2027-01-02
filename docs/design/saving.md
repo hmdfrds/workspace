@@ -52,7 +52,7 @@ Eight rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn. Only then `State.work` makes the wishes |
 | What the disk refused is said with the reason when it is full, and else with the page as the person knows it, never with the file that is made beside it (`files.reason`, `pkg/files/reason_tests.blood`) | On a full disk the line named a file with a number for a name, and nobody could know what to do (#1062) |
 
-**A look at the wiki gives way, and so does the reading for Search.** With 5,000 pages that nobody has read since the computer started, one look takes half a minute, and a save behind it waited so long ([#1158](https://github.com/hmdfrds/workspace/issues/1158)). So a look is no job that runs to its end. The worker holds it open and reads one folder or one file between two jobs (`files.Reading`, `work_behind` in `app/behind.blood`):
+**A look at the wiki gives way, and so do the reading for Search and the look at the brainstorms** ([brainstorming.md](brainstorming.md), "Who writes"). With 5,000 pages that nobody has read since the computer started, one look takes half a minute, and a save behind it waited so long ([#1158](https://github.com/hmdfrds/workspace/issues/1158)). So a look is no job that runs to its end. The worker holds it open and reads one folder or one file between two jobs (`files.Reading`, `work_behind` in `app/behind.blood`):
 
 ```mermaid
 stateDiagram-v2

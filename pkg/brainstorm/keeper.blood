@@ -9,8 +9,9 @@ pub fn place_of(folder: str) -> str { "${folder}/Brainstorms" }
 
 /// It lives with the worker for files. `folder`: that of the workspace. `acts`: what it did to the files and for whom, which the history takes.
 /// `unsure`: what the history hears later. It hears of each change once: told twice that there was nothing before, it takes the second one for another file (pkg/history/plan.blood, `put`).
-/// `stamps`: the files as the last look found them. `first`, `second`: the files of the words that nobody gave yet, `gave`: the answer that took words out of them to the window, `warned`: it was said that they cannot be read.
-pub struct Keeper { folder: str = "", acts: Vec<files.Act> = [], unsure: files.Unsure = files.Unsure {}, stamps: Vec<files.Stamp> = [], first: Slot = Slot {}, second: Slot = Slot {}, gave: u64 = 0, warned: bool = false }
+/// `stamps`: the files as the last look found them. `first`, `second`: the files of the words that nobody gave yet, `gave`: the answer that took words out of them to the window, `warned`: it was said that they cannot be read. `looking`: the look that is going on.
+/// `written`: the files that this keeper wrote meanwhile. The look may have read them before that, and its answer comes behind theirs, so they are read once more at its end.
+pub struct Keeper { folder: str = "", acts: Vec<files.Act> = [], unsure: files.Unsure = files.Unsure {}, stamps: std.Map<str, files.Stamp> = std.Map.new<str, files.Stamp>(), first: Slot = Slot {}, second: Slot = Slot {}, gave: u64 = 0, warned: bool = false, looking: Option<Looking> = .None, written: Vec<str> = [] }
 
 /// `Said`: what the rules say, and the disk has it. In all other cases nothing is taken: `Touched` and `Other` as in `Read`, `Gone`: there is no such file, so somebody threw it away, `Not`: it cannot be read or written and is as it was,
 /// `Unknown`: the disk did not say whether it has it. To press, begin or hand in the same once more does no harm then (`pressed` in person.blood).
@@ -27,6 +28,7 @@ pub fn Keeper.begin(mut k: Keeper, at: Moment, new: Record, again: bool = false)
         let path = "${place_of(k.folder)}/${file}"
         let words = text_of(r)
         let made = files.create(path, words, false, mut k.unsure, mut k.acts)
+        if made != files.Creation.Taken { k.wrote(file) }
         match made {
             .Saved => return .Said(file)
             .NotFlushed => return .Unknown
@@ -74,7 +76,9 @@ priv fn Keeper.change<T: std.Storable>(mut k: Keeper, file: str, ai: bool, again
         let r = match read(text) { .Is(r) => r.clone(), .Touched => return .Touched, .Other => return .Other }
         let said = change(r)
         let .Some(n) = next(said) else { return .Said(said) }
-        match files.replace_seen(path, text, text_of(n), ai, mut k.unsure, mut k.acts) {
+        let wrote = files.replace_seen(path, text, text_of(n), ai, mut k.unsure, mut k.acts)
+        k.wrote(file)
+        match wrote {
             .Saved => return .Said(said)
             .Changed => {}
             .Unreadable | .Refused => return .Not
@@ -119,18 +123,21 @@ priv fn Kept.why<T: std.Storable>(k: Kept<T>) -> str {
     }
 }
 
+/// Whether this file is a brainstorm. Those that the program uses for a moment begin with a dot or end otherwise (files.beside_for_now).
+priv fn belongs(file: str) -> bool { file.ends_with(".json") && !file.starts_with(".") }
+priv fn name_of(file: str) -> str { file[0..file.len - 5].clone() }
+
 /// The names of all of them, the newest first: a name is the moment in which it was begun. None: the folder cannot be read. Only a name from here is ever opened, so no word from outside is a path.
 pub fn names(folder: str) -> Option<Vec<str>> needs { std.sys.Fs } {
     try {
         if !std.sys.Fs.exists(place_of(folder))? { return .Some([]) }
-        // Its own files for a moment begin with a dot or end otherwise (files.beside_for_now).
-        let all = [e.name[0..e.name.len - 5].clone() for e in std.sys.Fs.list(place_of(folder))? if e.name.ends_with(".json") && !e.name.starts_with(".") && e.kind is .File]
+        let all = [name_of(e.name) for e in std.sys.Fs.list(place_of(folder))? if belongs(e.name) && e.kind is .File]
         all.sort()
         .Some([all[all.len() - 1 - ix].clone() for ix in 0..all.len()])
     } catch { std.sys.IoError { .. } => .None }
 }
 
-/// What the window asked for (given.blood). `now`: milliseconds.
+/// What the window asked for (given.blood). `now`: milliseconds. A look only begins with it, and goes on with `Keeper.step`.
 pub fn do_job(move j: Job, now: i64, mut k: Keeper) -> Msg needs { std.sys.Fs } { .Done(k.fulfil(move j, now)) }
 
 /// The moment of a press, for `State.time`. `now`: milliseconds.
@@ -145,7 +152,7 @@ fn Keeper.fulfil(mut k: Keeper, move j: Job, now: i64) -> Receipt needs { std.sy
     let r = Receipt { nr: j.nr }
     if k.first.known is .None || k.second.known is .None { k.take_unsent(mut r) }
     match move j.wish {
-        .Look { open } => k.look_at_all(open, now, mut r)
+        .Look { open } => { k.looks(j.nr); r.more = true; if open != "" { k.page_of(open, mut r) } }
         .Begin { words, given, at, again } => match k.begin(at, start(words, given, at.day), again) {
             .Said(file) => { let name = file[0..file.len - 5].clone(); r.became = .Begun { name: name.clone() }; k.page_of(name, mut r) }
             no => r.became = no.became()
@@ -164,26 +171,61 @@ fn Keeper.fulfil(mut k: Keeper, move j: Job, now: i64) -> Receipt needs { std.sy
 
 priv fn Keeper.page_of(k: Keeper, name: str, mut r: Receipt) needs { std.sys.Fs } { if look(k.folder, name) is .Said(page) { r.page = .Some((name.clone(), page.clone())) } }
 
-/// Hundreds of files are not read again to find the one that changed (files/changed.blood). The open one is always told.
-priv fn Keeper.look_at_all(mut k: Keeper, open: str, now: i64, mut r: Receipt) needs { std.sys.Fs } {
-    let seen = k.unsure.changed_in(place_of(k.folder), k.stamps, now, mut k.acts, ".json")
-    if seen.wrong { r.wrong = "The brainstorms could not be read: ${place_of(k.folder)}"; return }
-    // The files that the program uses for a moment begin with a dot (files.beside_for_now).
-    let all = [n[0..n.len - 5].clone() for n in seen.names if !n.starts_with(".")]
-    for (stamp, text) in seen.read {
-        if stamp.name.starts_with(".") { continue }
-        k.stamps.retain(|x| x.name != stamp.name)
-        k.stamps.push(stamp.clone())
-        let name = stamp.name[0..stamp.name.len - 5].clone()
-        r.rows.push(match read(text) { .Is(page) => listed(name, page), .Touched | .Other => Listed { name, wrong: NOT_OURS.clone() } })
-    }
-    for n in seen.odd { if !n.starts_with(".") { r.rows.push(Listed { name: n[0..n.len - 5].clone(), wrong: NOT_OURS.clone() }) } }
-    for n in seen.bad { if !n.starts_with(".") { r.rows.push(Listed { name: n[0..n.len - 5].clone(), wrong: "It cannot be read now." }) } }
-    // One that could not be read is read at the next look, also when its stamp is the same then: until that its row says why.
-    k.stamps.retain(|x| seen.names.contains(x.name) && !seen.bad.contains(x.name) && !seen.odd.contains(x.name))
-    r.names = .Some(all)
-    if open != "" { k.page_of(open, mut r) }
+/// One look at all of them, a file at a time, with the saves in between (docs/design/saving.md, #1158). `nr`: of the wish. `rows`: what was found so far. `gone`: what was written
+/// here meanwhile and was not there any more at the end.
+struct Looking { nr: u64, files: files.Reading, rows: Vec<Listed> = [], gone: Vec<str> = [] }
+
+/// Begins one. The page that is open and the words of the last time do not wait for it: they come at once (`Receipt.more`). The window asks for one at a time, so an older one is of another folder.
+priv fn Keeper.looks(mut k: Keeper, nr: u64) {
+    let known = match move std.mem.replace(mut k.looking, .None) { .Some(_) => std.Map.new<str, files.Stamp>(), .None => std.mem.replace(mut k.stamps, std.Map.new<str, files.Stamp>()) }
+    k.written = []
+    k.looking = .Some(Looking { nr, files: k.unsure.reading(place_of(k.folder), move known) })
 }
+priv fn Keeper.wrote(mut k: Keeper, file: str) { if k.reads() && !k.written.contains(file) { k.written.push(file.clone()) } }
+
+/// Something is being read, and `step` goes on with it.
+pub fn Keeper.reads(k: Keeper) -> bool { k.looking is .Some(_) }
+
+/// Goes on for one file. The list comes with the last step. Hundreds of files are not read again to find the one that changed (files/changed.blood), and one that could not be read is read at the next look, also
+/// when its stamp is the same then: until that its row says why.
+pub fn Keeper.step(mut k: Keeper, now: i64) -> Option<Msg> needs { std.sys.Fs } {
+    let .Some(l) = move std.mem.replace(mut k.looking, .None) else { return .None }
+    match k.unsure.step(mut l.files, now, belongs, mut k.acts) {
+        .On => {}
+        .Read { path, text } => l.rows.push(match read(text) { .Is(page) => listed(name_of(path), page), .Touched | .Other => Listed { name: name_of(path), wrong: NOT_OURS.clone() } })
+        .Odd { path } => l.rows.push(Listed { name: name_of(path), wrong: NOT_OURS.clone() })
+        .Bad { path } => l.rows.push(Listed { name: name_of(path), wrong: NOT_NOW.clone() })
+        .Over => {
+            let file = k.written.pop() ?? ""
+            if file == "" { return .Some(.Done(k.looked(move l))) }
+            let name = name_of(file)
+            l.rows.retain(|x| x.name != name)
+            match look(k.folder, name) {
+                .Said(page) => l.rows.push(listed(name, page))
+                .Gone => l.gone.push(name)
+                .Touched | .Other => l.rows.push(Listed { name, wrong: NOT_OURS.clone() })
+                .Not | .Unknown => l.rows.push(Listed { name, wrong: NOT_NOW.clone() })
+            }
+        }
+    }
+    k.looking = .Some(move l)
+    .None
+}
+priv fn Keeper.looked(mut k: Keeper, move l: Looking) -> Receipt {
+    let Looking { nr, files: read_, rows, gone, .. } = move l
+    let r = Receipt { nr, acts: std.mem.replace(mut k.acts, []) }
+    let wrong = read_.wrong != ""
+    let (known, _) = files.Reading.rest(move read_)
+    k.stamps = move known
+    if wrong { r.wrong = "The brainstorms could not be read: ${place_of(k.folder)}"; return r }
+    // One that began meanwhile has a row and was not in the folder when it was listed.
+    let all = [name_of(file) for file in k.stamps.keys() if !gone.contains(name_of(file))]
+    for x in rows { if !all.contains(x.name) { all.push(x.name.clone()) } }
+    r.rows = move rows
+    r.names = .Some(all)
+    r
+}
+const NOT_NOW: str = "It cannot be read now."
 const NOT_OURS: str = "Another program or a later version of Workspace wrote in its file, so it is not read."
 
 priv fn Kept.became<T: std.Storable>(k: Kept<T>) -> Became { match k { .Unknown => .Unsure, .Said(_) | .Touched | .Other | .Gone | .Not => .Refused { why: k.to_person() } } }
