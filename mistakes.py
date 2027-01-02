@@ -64,7 +64,7 @@ M = [
  ('43 a reason from elsewhere does not say from where', 'given.blood', 'if of != s.opened {', 'if of != s.opened && false {'),
  ('43b it is settled, and the reason stays', 'given.blood', 's.said.trouble.ends_with(NOT_SURE)', 's.said.trouble == NOT_SURE'),
 ]
-ONLY = ('7a', '19', '32b', '32c', '33', '42', '43', '43b')
+ONLY = ('none',)
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
