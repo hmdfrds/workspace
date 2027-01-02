@@ -1,0 +1,177 @@
+/// A reading of all files goes on while the program does (#1158, docs/design/saving.md): before every step of it, and after its last one, something happens here or at the hands of another
+/// program. This is the test that would break it on the first day. What the window shows right after the answer is as new as what was done here, and after the looks that follow it is what
+/// lies on the disk, with nothing told as news that was done here.
+namespace wiki
+
+/// What the window hears, in this order: an answer of the worker, files that another job of the line wrote, and a page that was read alone.
+priv enum Heard { Answer(Msg), Acts(Vec<files.Act>), Paper { path: str, text: str } }
+
+@derive(Copy, Eq, Show)
+priv enum Happens { Type, Board, Move, Make, Drop, DropAndBack, Refused, Tag, Alone, Theirs, TheirOrder, TheirsNew, TheirsGone }
+
+priv const ALL: Vec<Happens> = [.Type, .Board, .Move, .Make, .Drop, .DropAndBack, .Refused, .Tag, .Alone, .Theirs, .TheirOrder, .TheirsNew, .TheirsGone]
+
+priv struct Play { s: State, k: Keeper = Keeper {}, heard: Vec<Heard> = [] }
+
+/// Everything that the window gives away is done, but for the looks.
+priv fn Play.work(mut p: Play) needs { std.sys.Fs } {
+    while p.s.work() || p.s.jobs.any(|j| !(j is .Read { .. })) {
+        let reads: Vec<Job> = []
+        for job in move std.mem.replace(mut p.s.jobs, []) { if job is .Read { .. } { reads.push(move job) } else if p.k.take(move job) is .Some(m) { p.heard.push(.Answer(move m)) } }
+        p.s.jobs = move reads
+    }
+}
+
+priv fn Play.hear(mut p: Play) {
+    for h in move std.mem.replace(mut p.heard, []) {
+        match move h {
+            .Answer(m) => { let _ = p.s.on(move m, mut ui.Cmds.new<Msg>()) }
+            .Acts(all) => p.s.done_to_files(all)
+            .Paper { path, text } => p.s.take_page(path, .Some(text))
+        }
+    }
+}
+
+priv fn Play.step(mut p: Play) needs { std.sys.Fs } { if p.k.step(LATER) is .Some(m) { p.heard.push(.Answer(move m)) } }
+
+priv fn Play.begin(mut p: Play) needs { std.sys.Fs } {
+    p.s.ask()
+    for job in move std.mem.replace(mut p.s.jobs, []) { if p.k.take(move job) is .Some(m) { p.heard.push(.Answer(move m)) } }
+}
+
+/// A whole look, as the program does it every 20 seconds.
+priv fn Play.look(mut p: Play) needs { std.sys.Fs } {
+    p.s.keep_all()
+    p.work()
+    p.hear()
+    p.begin()
+    while p.k.reads() { p.step() }
+    p.hear()
+    p.work()
+    p.hear()
+}
+
+priv fn Play.does(mut p: Play, what: Happens, path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let file = "${p.s.folder}/Wiki/${path}"
+    match what {
+        .Type => { p.s.show(path); p.s.type("My "); p.s.wants.push(.Keep { path: path.clone() }); p.work() }
+        .Board => { p.s.wants.push(.Board { path: "pay.board", known: "shop -> bank", text: "shop -> post" }); p.work() }
+        .Move => { p.s.wants.push(.Move { id: path.clone(), step: .Up }); p.work() }
+        .Make => { p.s.adding = true; p.s.draft = "New"; p.s.wants.push(.New { under: "" }); p.work() }
+        .Drop => { p.s.wants.push(.Drop { id: path.clone() }); p.work() }
+        .DropAndBack => { p.s.wants.push(.Drop { id: path.clone() }); p.work(); p.hear(); p.s.ask_back(); p.work() }
+        .Refused => provide { refused.Held("/${path}", false, true) } { p.s.show(path); p.s.type("My "); p.s.wants.push(.Keep { path: path.clone() }); p.work() }
+        .Tag => { let acts: Vec<files.Act> = []; let was = std.sys.Fs.read_text(file)?; let _ = files.write(file, was, "${was}#paid\n", mut acts)?; p.heard.push(.Acts(move acts)) }
+        // The AI writes it and shows it at once.
+        .Alone => { std.sys.Fs.write(file, std.bytes.of_str("# Shown\n"))?; p.heard.push(.Paper { path: path.clone(), text: "# Shown\n" }) }
+        .Theirs => std.sys.Fs.write(file, std.bytes.of_str("# Theirs\n"))?
+        .TheirOrder => std.sys.Fs.write("${p.s.folder}/Wiki/SUMMARY.md", std.bytes.of_str("- [D](d.md)\n- [B](b.md)\n- [A](a.md)\n- [C](m/c.md)\n"))?
+        .TheirsNew => std.sys.Fs.write("${p.s.folder}/Wiki/e.md", std.bytes.of_str("# E\n"))?
+        .TheirsGone => std.sys.Fs.remove(file)?
+    }
+}
+
+/// What the window holds, in few words.
+priv fn held(s: State) -> str {
+    let boards = s.boards.keys()
+    boards.sort()
+    "${std.text.join(["${p.path}=${p.text.trim().replace("\n", "|")}${if p.odd { "?" } else { "" }}" for p in s.pages], " ")} ${std.text.join(["${b}=${s.boards.lookup(b) ?? ""}" for b in boards], " ")} ${shape(s.order)}"
+}
+
+/// A folder that nobody has changed for long. The window knows it, and all of it is read once more.
+priv fn known(folder: str) -> Play needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_file(folder, "SUMMARY.md", "- [A](a.md)\n- [B](b.md)\n- [C](m/c.md)\n- [D](d.md)\n")?
+    for (path, text) in [("a.md", "# A\n"), ("b.md", "# B\n![](pay.board)\n"), ("m/c.md", "# C\n"), ("d.md", "# D\n"), ("pay.board", "shop -> bank")] { put_file(folder, path, text)? }
+    let p = Play { s: wiki_in(folder) }
+    for _ in 0..2 { p.look() }
+    let _ = p.s.tell()
+    p.k.known = std.Map.new<str, files.Stamp>()
+    p
+}
+
+/// False: the reading has not so many steps.
+priv fn plays(what: Happens, path: str, at: u64, soon: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let p = known(dir.path())?
+    let when = "${what} on ${path} before step ${at}, heard ${if soon { "at once" } else { "late" }}"
+    p.begin()
+    for _ in 0..at { if !p.k.reads() { return false }; p.step() }
+    p.does(what, path)?
+    // Heard at once, or only when the whole reading is over, as in a window that is busy.
+    if soon { p.hear() }
+    let tree = shape(p.s.order)
+    let words = if p.s.page_at(path) is .Some(ix) { p.s.pages[ix].text.clone() } else { "" }
+    while p.k.reads() { p.step() }
+    p.hear()
+    let after = if p.s.page_at(path) is .Some(ix) { p.s.pages[ix].text.clone() } else { "" }
+    match what {
+        .Type | .Refused => std.test.assert_eq_str("the words, ${when}", after, words)
+        .Drop => std.test.assert_msg(p.s.page_at(path) is .None && shape(p.s.order) == tree, "it came back, ${when}: ${held(p.s)}")
+        .DropAndBack => std.test.assert_msg(after != "", "it is away, ${when}: ${held(p.s)}")
+        .Make => std.test.assert_msg(p.s.page_at("new.md") is .Some(_) && shape(p.s.order) == tree, "the new one is away, ${when}: ${held(p.s)}")
+        .Move => std.test.assert_eq_str("the order, ${when}", shape(p.s.order), tree)
+        .Board => std.test.assert_eq_str("the board, ${when}", p.s.boards.lookup("pay.board") ?? "", "shop -> post")
+        .Alone => std.test.assert_eq_str("what was shown, ${when}", after, "# Shown\n")
+        _ => {}
+    }
+    assert !p.s.asking
+    for _ in 0..3 { p.look() }
+    // The same as in a window that has only just been opened.
+    let fresh = Play { s: wiki_in(p.s.folder) }
+    fresh.look()
+    std.test.assert_eq_str("the disk, ${when}", held(p.s), held(fresh.s))
+    assert !p.s.pages.any(|x| x.unsaved)
+    let title = match path { "a.md" => "A", "d.md" => "D", _ => "C" }
+    std.test.assert_eq_str("news, ${when}", told(mut p.s), match what { .Theirs => "Theirs", .Alone => "Shown", .TheirsNew => "+E", .TheirsGone => "${title} is gone", _ => "" })
+    true
+}
+
+test "whatever happens before any step of a reading, no newer word goes back and the next looks have all of it (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        // The first file that is read, one in a folder below, and the last page.
+        let steps = 0u64
+        for what in ALL { for path in ["a.md", "d.md", "m/c.md"] { for soon in [true, false] {
+            if path != "a.md" && (what == .Board || what == .Make || what == .TheirOrder || what == .TheirsNew) { continue }
+            let at = 0u64
+            while plays(what, path, at, soon)? { at += 1 }
+            steps = at
+        } } }
+        // Two folders, four pages, a board and the order, and the moment behind the last of them.
+        std.test.assert_eq_str("steps", "${steps}", "10")
+    }
+}
+
+/// Many things one after the other, each at any moment.
+test "a reading that is passed by many things at any moment ends, and brings no older word back (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let rng = std.rand.seeded(1158)
+        for round in 0..40u64 {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known(dir.path())?
+            let did = ""
+            p.begin()
+            let steps = 0u64
+            while p.k.reads() {
+                if rng.below(2) == 0 {
+                    let what = ALL[rng.below(7)]
+                    let path = ["a.md", "d.md", "m/c.md"][rng.below(3)].clone()
+                    // What is away cannot be changed.
+                    if p.s.page_at(path) is .Some(_) || what == .Board || what == .Make { p.does(what, path)?; did.push(" ${steps}:${what} ${path}") }
+                }
+                if rng.below(2) == 0 { p.hear() }
+                p.step()
+                steps += 1
+                assert steps < 20
+            }
+            p.hear()
+            for path in ["a.md", "d.md", "m/c.md"] { if p.s.page_at(path) is .Some(ix) && did.contains("Type ${path}") { std.test.assert_msg(p.s.pages[ix].text.contains("My "), "round ${round}:${did}: ${held(p.s)}") } }
+            for _ in 0..3 { p.look() }
+            let fresh = Play { s: wiki_in(p.s.folder) }
+            fresh.look()
+            std.test.assert_eq_str("round ${round}:${did}", held(p.s), held(fresh.s))
+            std.test.assert_eq_str("news of round ${round}:${did}", told(mut p.s), "")
+        }
+    }
+}
