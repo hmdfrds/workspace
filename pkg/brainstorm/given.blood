@@ -1,0 +1,287 @@
+/// What the window gives to the keeper, and what it hears (keeper.blood, docs/design/saving.md). Nobody waits for the disk, which can take seconds: a press stands on the screen at once. The
+/// window applies it with the very function with which the keeper does (`did`), to the page as it has it. What the keeper says then counts, for the agent can have handed in meanwhile.
+///
+///     the page on the disk ──every press in the line, in its order──▶ the page on the screen
+///
+/// `seen`: each press says which page the person saw. That is the last one from the disk and never one that the window worked out, for a number that it makes up can belong to a change of the agent.
+///
+/// **The line** (`State.sent`): of each brainstorm one press is out at a time, and the next one goes when the disk has answered. When the disk does not say whether it has it, the very same press is
+/// given again with the next look, and everything behind it waits. A press is known by its moment, which the record keeps (`pressed` in person.blood), so it counts once, however often it is given.
+/// Stripe asks its clients for the same: a request without an answer is sent again with the same key (docs.stripe.com/api/idempotent_requests).
+/// Tests: given_tests.blood.
+namespace brainstorm
+
+/// One of them in the list, without its page: hundreds can lie there. `when`: the day of the decision. `wrong`: why it cannot be read.
+@derive(Eq)
+pub struct Listed { name: str, title: str = "", stand: Stand = Stand.Fresh, again: bool = false, done: bool = false, when: str = "", wrong: str = "" }
+
+/// Until its agent has given it a title, it is called by the words with which it was begun.
+fn Record.called(r: Record) -> str { (if r.title == "" { words(newest(r.problem)) } else { r.title.clone() }).replace("\n", " ") }
+
+/// How many of its parts are accepted comes with the parts (docs/design/brainstorming.md, "The order", 6).
+fn listed(name: str, r: Record) -> Listed {
+    Listed { name: name.clone(), title: r.called(), stand: r.stand(0), again: r.look_again(), done: r.is_done(0), when: match r.decision() { .Some(d) => d.at.clone(), .None => "" } }
+}
+
+pub enum Wish {
+    /// What other programs, the agent among them, have written. `open`: this page is wanted whole.
+    Look { open: str }
+    /// This page alone, while a look goes on.
+    Page { name: str }
+    /// `at`: of the press and not of the disk, so the same beginning once more is no second brainstorm. `again`: it was given before, and nobody knows whether the disk has it.
+    Begin { words: str, given: Vec<Given>, at: Moment, again: bool }
+    Press { name: str, press: Press, deed: Deed, again: bool }
+    /// What is typed and not given. `heard`: the last answer that the window had then. Words of the last time that came later are not in it.
+    Words { words: Vec<Unsent>, heard: u64 }
+}
+pub struct Job { folder: str, nr: u64, wish: Wish }
+/// Somebody did this, so it is done also after the window is closed.
+pub fn Job.is_owed(j: Job) -> bool { !(j.wish is .Look { .. } | .Page { .. }) }
+
+pub enum Became {
+    /// It is there, or it was already.
+    Done
+    Begun { name: str }
+    /// Nothing was taken, and why: in the words of the page, or what the disk said.
+    Refused { why: str }
+    /// The disk does not say whether it has it.
+    Unsure
+}
+const NOT_SURE: str = "The disk does not say yet whether it has what you pressed. It is asked again and again."
+
+/// `page`: this one reads so now. None: it was not asked for, or cannot be read. `names`: all that there are, the newest first, after a look. `rows`: those that are other ones than at the last look.
+/// `unsent`: what the last time left, with the first answer. `wrong`: the folder could not be read. `more`: the look goes on, and its list comes with a second answer.
+pub struct Receipt {
+    nr: u64
+    became: Became = Became.Done
+    page: Option<(str, Record)> = .None
+    names: Option<Vec<str>> = .None
+    rows: Vec<Listed> = []
+    unsent: Vec<Unsent> = []
+    acts: Vec<files.Act> = []
+    wrong: str = ""
+    note: str = ""
+    more: bool = false
+}
+
+/// When something was pressed: in milliseconds, the day as the page shows it, and the name of a brainstorm that is begun then. No two presses in one brainstorm have the same `ms`, and a later one has
+/// the greater (`State.moment`).
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Moment { ms: u64 = 0, day: str = "", name: str = "" }
+
+/// A press: the page that the person saw, the ready answer that was pressed or "", and its moment, which makes it the same one when it is given again. It lies in the file of the unsent words, so it
+/// is the same one after a restart too. `about`: what its brainstorm was called, for the day on which somebody reads the reason on another page.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Press { seen: u32, ready: str = "", about: str = "", at: Moment = Moment {} }
+
+/// One press in the line. `name`: its brainstorm, "" for one that begins. `deed`: None begins it. `job`: the wish with which it is out, 0 while it waits. `again`: it was out before, and nobody knows
+/// whether the disk has it. `rests`: until the next look, for a disk that is asked without a pause says nothing sooner. `unsure`: the disk said that it does not know, and the page says so.
+/// `words`: what goes back into its field when it is refused.
+struct Sent { nr: u64, name: str, deed: Option<Deed>, press: Press, words: Option<Typed>, job: u64 = 0, again: bool = false, rests: bool = false, unsure: bool = false }
+
+fn State.wish(mut s: State, move wish: Wish) -> u64 {
+    s.number += 1
+    s.jobs.push(Job { folder: s.folder.clone(), nr: s.number, wish })
+    s.number
+}
+
+/// One look at a time: it can have begun before the last change, so whoever asks meanwhile gets one more after it.
+pub fn State.refresh(mut s: State) {
+    // What the disk did not take is given to it again with each look, as with every other page (docs/design/saving.md).
+    if s.kept is .None { s.due = true }
+    for ix in 0..s.sent.len() { s.sent[ix].rests = false }
+    if s.looking != 0 { s.again = true; return }
+    s.again = false
+    let open = s.opened.clone()
+    s.looking = s.wish(.Look { open })
+}
+
+/// The moment of a new press. It is later than all that this window has given and than all that the page has, also when somebody set the clock back.
+fn State.moment(mut s: State) -> Moment {
+    s.latest = std.num.max(s.time.ms, s.latest + 1)
+    if s.disk is .Some(r) { for x in r.presses { s.latest = std.num.max(s.latest, x.ms + 1) } }
+    Moment { ms: s.latest, ..s.time.clone() }
+}
+
+/// A press that needs no words, about the page that is open.
+fn State.give(mut s: State, move deed: Deed) {
+    let seen = match s.disk { .Some(r) => r.rev, .None => return }
+    s.goes_on()
+    let at = s.moment()
+    let _ = s.line_up(s.opened.clone(), .Some(deed), Press { seen, about: s.called(), at }, .None)
+}
+
+/// Into the line, and on the screen at once. Its number. What was pressed the last time can come later than what was pressed since (`State.take_unsent`), and stands before all of it that was not out.
+fn State.line_up(mut s: State, name: str, deed: Option<Deed>, press: Press, move words: Option<Typed>, again: bool = false) -> u64 {
+    s.number += 1
+    let nr = s.number
+    // Somebody is at it, so what rests is asked again now.
+    for ix in 0..s.sent.len() { if s.sent[ix].name == name { s.sent[ix].rests = false } }
+    let ix = s.sent.find_index(|x| x.name == name && x.press.at.ms > press.at.ms && x.job == 0 && !x.again) ?? s.sent.len()
+    // The place is never behind the end.
+    try { s.sent.insert(ix, Sent { nr, name: name.clone(), deed: deed.clone(), press: press.clone(), words, again })? } catch { std.NotFound { .. } => {} }
+    s.show()
+    nr
+}
+
+/// The first press of each brainstorm goes, when none of it is out.
+fn State.go_on(mut s: State) {
+    let met: Vec<str> = []
+    for ix in 0..s.sent.len() {
+        let x = s.sent[ix].clone()
+        if met.contains(x.name) { continue }
+        met.push(x.name.clone())
+        if x.job != 0 || x.rests { continue }
+        s.sent[ix].job = match x.deed {
+            .Some(d) => s.wish(.Press { name: x.name.clone(), press: x.press.clone(), deed: d.clone(), again: x.again })
+            .None => s.wish(.Begin { words: match x.words { .Some(t) => t.words(), .None => "" }, given: [], at: x.press.at.clone(), again: x.again })
+        }
+    }
+}
+
+/// What the open one is called, for a reason that is read elsewhere.
+fn State.called(s: State) -> str { match s.now { .Some(r) => listed(s.opened, r).called(), .None => "" } }
+
+/// The page on the screen: that of the disk, and on it every press in the line. What the rules refuse there is refused by the keeper too, and that says it. Its row in the list says the same.
+fn State.show(mut s: State) {
+    let .Some(r) = s.disk.clone() else { s.now = .None; return }
+    for x in s.sent { if x.name == s.opened && x.deed is .Some(d) { if pressed(r, x.press, d) is .Done(next) { r = next.clone() } } }
+    if s.rows.find_index(|x| x.name == s.opened && x.wrong == "") is .Some(ix) { s.rows[ix] = listed(s.opened, r) }
+    s.now = .Some(r)
+}
+
+/// All on the screen that an answer of the keeper can change. `own`: the entries whose number only the window gave, for they cannot be changed yet (`State.has_number`).
+@derive(Eq)
+struct Sight { opened: str, side: Side, begins: bool, listed: bool, now: Option<Record>, own: Vec<str>, rows: Vec<Listed>, typed: Vec<str>, trouble: str, note: str }
+fn State.sight(s: State) -> Sight {
+    let own = match s.now { .Some(r) => [e.id.clone() for e in r.entries if !s.has_number(e.id)], .None => [] }
+    let n = s.report()
+    Sight { opened: s.opened.clone(), side: s.side.clone(), begins: s.begins != 0, listed: s.listed, now: s.now.clone(), own, rows: s.rows.clone(), typed: ["${t.owner()} ${t.text.page.text}" for t in s.typed], trouble: n.trouble.clone(), note: n.note.clone() }
+}
+
+/// Nothing on the screen is another one after it, so the program draws nothing for it (docs/design/saving.md): a save of the typed words, a look that found nothing new, a press that stands there already.
+/// It is tried and not guessed from the answer: a rule for each kind of answer forgot what hangs on the disk alone (#1274). The tests in draw_tests.blood hold it against the real picture (`works`).
+pub fn State.is_unseen(s: State, r: Receipt) -> bool {
+    let next = s.clone()
+    let _ = next.land(r.clone())
+    next.sight() == s.sight()
+}
+
+/// What the keeper said. What comes back: who gets the keys, when words came back and nobody writes in another field.
+fn State.land(mut s: State, move r: Receipt) -> Option<ui.Id> {
+    let before = s.sight()
+    // The list of a look comes behind the answers to what was pressed meanwhile.
+    s.heard = std.num.max(s.heard, r.nr)
+    for a in r.acts { s.acts.push(a.clone()) }
+    let left = r.unsent.len() > 0
+    s.take_unsent(std.mem.replace(mut r.unsent, []))
+    if r.note != "" { s.note = r.note.clone() }
+    // Only a look reads the folder, so nothing else can say that it can be read again.
+    if r.nr == s.looking && !r.more { s.looking = 0; s.unread = r.wrong.clone() }
+    for x in r.rows { s.put_row(x) }
+    if r.names is .Some(all) { s.listed = true; s.rows.retain(|x| all.contains(x.name)); s.sort_rows(); if s.opened != "" && !all.contains(s.opened) { s.gone() } }
+    if r.nr == s.keeping {
+        s.keeping = 0
+        // The next letter, the next look and the end of the program try it again.
+        s.unkept = r.became is .Refused { .. }
+        if s.unkept { s.kept = .None }
+    }
+    let over = s.answered(r)
+    if r.became is .Begun { name } && over is .Some(x) && x.nr == s.begins { s.begins = 0; s.opened = name.clone(); s.side = .First }
+    if r.page is .Some((name, page)) {
+        s.put_row(listed(name, page))
+        s.sort_rows()
+        if name == s.opened {
+            // Whoever reads a question hears that it is gone: another one stands in its place at once.
+            if s.asked(true) is .Some(id) && id != "" && page.place(id) is .Some(p) && page.entries[p].gone != "" { s.note = "The AI took question ${id[1..id.len]} back." }
+            s.disk = .Some(page.clone())
+        }
+    }
+    s.show()
+    // Only now: words that come back are put to the question as it reads on the new page.
+    let to_keys: Option<ui.Id> = .None
+    if over is .Some(x) {
+        if r.became is .Refused { why } { to_keys = s.refused(x, r, why) }
+        // It is no longer unsent. Without this it would be given again after the power was lost.
+        s.strokes += 1
+        s.due = true
+    }
+    if s.sight() != before { s.landed = true }
+    // The keeper writes nothing that lacks the words it just handed out.
+    if left { s.kept = .None; s.due = true }
+    if s.again && s.looking == 0 { s.refresh() }
+    to_keys
+}
+
+/// The press that this answer is for, when it is out of the line by it. One of which the disk does not say whether it has it stays at its place.
+priv fn State.answered(mut s: State, r: Receipt) -> Option<Sent> {
+    let ix = s.sent.find_index(|x| x.job != 0 && x.job == r.nr) ?? return .None
+    if r.became is .Unsure { s.sent[ix].job = 0; s.sent[ix].again = true; s.sent[ix].rests = true; s.sent[ix].unsure = true; return .None }
+    try { .Some(s.sent.remove(ix)?) } catch { std.NotFound { .. } => .None }
+}
+
+/// Nothing was taken of it. Its words wait in their field again, and here is why. What was typed for a question that reads otherwise by now is not put under it: whoever presses once more has read
+/// the new words, and they are those of the page that came with the refusal, for by now another brainstorm can be open, and its first question is called q1 too.
+priv fn State.refused(mut s: State, x: Sent, r: Receipt, why: str) -> Option<ui.Id> {
+    let here = if x.name != "" { x.name == s.opened } else { s.opened == "" && (s.begins == 0 || s.begins == x.nr) }
+    if x.nr == s.begins { s.begins = 0 }
+    let .Some(t) = x.words.clone() else { s.tells(about(here, x.press, why)); return .None }
+    let field = t.field.clone()
+    if field is .Answer { id } | .Change { id } { if r.page is .Some((name, page)) { if name == x.name && page.question(id) is .Some(q) { t.to = q.words.clone() } } }
+    t.back = true
+    let typed = t.words() != ""
+    let (keys, reason) = s.waits_again(here, field, x.press, why)
+    // A ready answer alone has no words that could wait with the reason.
+    if !typed { if here { s.tells(reason) } } else { t.why = [Reason { why: reason }]; s.take_back(move t) }
+    // Whoever pressed a digit presses the next one too.
+    if !keys { .None } else if !typed && field is .Answer { .. } { .Some(s.keys_beside(false)) } else { .Some(s.field_id(field)) }
+}
+
+/// A reason says what it is about when that is not on the screen.
+fn about(here: bool, p: Press, why: str) -> str { if here { why.clone() } else { "${if p.about == "" { "Another brainstorm" } else { p.about }}: ${why}" } }
+
+/// What was not done and has no words that wait for it. It stands there until the next press or another page (`State.goes_on`).
+fn State.tells(mut s: State, why: str) { s.troubles.push(why.clone()) }
+fn State.goes_on(mut s: State) { s.troubles = []; s.note = "" }
+
+/// Words that were pressed wait in their field again. The side opens at their question, but nobody who writes in another field is taken away from there, and the page of another brainstorm stays: there
+/// it is said once, and the reason waits with the words. What comes back: whether their field may have the keys, and the reason for `Typed.why`.
+fn State.waits_again(mut s: State, here: bool, field: Field, p: Press, why: str) -> (bool, str) {
+    if !here { s.tells(about(here, p, why)); return (false, why.clone()) }
+    let busy = s.writes_elsewhere(field)
+    if field is .Answer { id } {
+        if !busy { s.side = .At(id.clone()) } else if s.now is .Some(r) && r.waits().contains(id) { return (false, "Question ${id[1..id.len]}: ${why}") }
+    }
+    (!busy, why.clone())
+}
+
+/// What stands above every part. Each reason is kept where it comes from and is worked out here, so none writes over another: that of words that wait in a field goes when they are pressed once more,
+/// deleted or thrown away, and that of the disk when the disk does it. All that is so now is said.
+pub fn State.report(s: State) -> look.Notice {
+    let all = s.troubles.clone()
+    for t in s.typed { if t.of == s.opened && !(t.field is .First && s.begins != 0) { for why in t.reasons() { all.push(why.clone()) } } }
+    for x in s.sent { if x.unsure { all.push(about(x.name == s.opened && (x.name != "" || x.nr == s.begins), x.press, NOT_SURE)) } }
+    if s.unkept { all.push(NOT_KEPT.clone()) }
+    // The page stands there as it was read last.
+    if s.now is .Some(_) { if s.rows.find(|x| x.name == s.opened) is .Some(x) { all.push(x.wrong.clone()) } }
+    all.push(s.unread.clone())
+    // The same sentence once.
+    let each: Vec<str> = []
+    for why in all { if why != "" && !each.contains(why) { each.push(why.clone()) } }
+    look.Notice { trouble: std.text.join(each, " "), note: s.note.clone() }
+}
+
+priv fn State.put_row(mut s: State, row: Listed) { match s.rows.find_index(|x| x.name == row.name) { .Some(ix) => s.rows[ix] = row.clone(), .None => s.rows.push(row.clone()) } }
+/// The newest first: a name is the moment in which it was begun.
+priv fn State.sort_rows(mut s: State) { s.rows.sort_by(|a, b| b.name.cmp(a.name)) }
+
+/// Somebody threw it away in another program. What was typed in it stays, for it can come back.
+priv fn State.gone(mut s: State) { s.tells("This brainstorm is not there any more."); s.opened = ""; s.disk = .None }
+
+const NOT_KEPT: str = "What you are typing is not on the disk yet."
+
+/// Something that a person did or typed is not on the disk yet, for whoever closes the window. A press with words that rests, or waits behind one that does, is in the file of the unsent words and goes on
+/// at the next start. One without words is in no file (`State.unsent`).
+pub fn State.saving(s: State) -> bool { s.sent.any(|x| x.words is .None || !s.sent.any(|y| y.name == x.name && y.rests)) || s.due || s.keeping != 0 || s.unkept }

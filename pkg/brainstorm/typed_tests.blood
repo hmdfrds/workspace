@@ -1,0 +1,422 @@
+/// Words that are typed and not given (typed.blood).
+namespace brainstorm
+
+test "typed: half a sentence in each of two brainstorms is there after a restart, and what was given is not" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+    let a = begun(mut s, mut k, "Problem A", ["a"])
+    types(mut s, .Say, "half a sentence to A")
+    types(mut s, .Answer { id: "q1" }, "an answer in")
+    let b = begun(mut s, mut k, "Problem B", [])
+    assert a != b
+    types(mut s, .Say, "half a sentence to B")
+    let _ = tells(mut s, .New)
+    types(mut s, .First, "a third one")
+    let _ = tells(mut s, .Open { name: a.clone() })
+    settles(mut s, mut k)
+    assert s.words_in(.Say) == "half a sentence to A" && s.words_in(.Answer { id: "q1" }) == "an answer in"
+    let _ = tells(mut s, .Give { field: .Say })
+    settles(mut s, mut k)
+    // Nobody types on, and the power is lost.
+    let (t, l) = restarted(dir.path())
+    assert t.words_in(.First) == "a third one" && t.typed.len() == 3
+    let _ = tells(mut t, .Open { name: a.clone() })
+    settles(mut t, mut l)
+    assert t.words_in(.Say) == "" && t.words_in(.Answer { id: "q1" }) == "an answer in"
+    let _ = tells(mut t, .Open { name: b.clone() })
+    settles(mut t, mut l)
+    assert t.words_in(.Say) == "half a sentence to B"
+    // The answer still knows the words of its question.
+    let _ = tells(mut t, .Open { name: a.clone() })
+    settles(mut t, mut l)
+    let _ = tells(mut t, .Give { field: .Answer { id: "q1" } })
+    settles(mut t, mut l)
+    assert words(newest(on_disk(l, a).said("q1") ?? [])) == "an answer in"
+} }
+
+test "typed: a password is in no file, and the press goes as soon as its name stands there" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+    let name = begun(mut s, mut k, "A problem", [])
+    let unsent = "${dir.path()}/unsent.json"
+    types(mut s, .Say, "the login is ")
+    s.keep_all()
+    settles(mut s, mut k)
+    // Half typed: the file keeps the words before it.
+    types(mut s, .Say, "||hunter2")
+    s.keep_all()
+    settles(mut s, mut k)
+    assert std.sys.Fs.read_text(unsent)?.contains("the login is ") && !std.sys.Fs.read_text(unsent)?.contains("hunter2")
+    let _ = tells(mut s, .Give { field: .Say })
+    settles(mut s, mut k)
+    assert s.report().trouble.contains("password") && on_disk(k, name).told.len() == 0 && s.words_in(.Say) == "the login is ||hunter2"
+    types(mut s, .Say, "hunter2||")
+    let _ = tells(mut s, .Give { field: .Say })
+    // The vault has not answered: nothing goes anywhere.
+    let found = s.values()
+    assert found.all.len() == 1 && found.all[0].value == "hunter2hunter2"
+    settles(mut s, mut k)
+    assert on_disk(k, name).told.len() == 0 && !std.sys.Fs.read_text(unsent)?.contains("hunter2")
+    s.named(found.all[0], "login")
+    settles(mut s, mut k)
+    let told = on_disk(k, name).told
+    std.test.assert_eq_str("told", std.text.join([t.words.clone() for t in told], " | "), "the login is ||•••• login||")
+    assert !std.sys.Fs.read_text("${place_of(dir.path())}/${name}.json")?.contains("hunter2")
+} }
+
+test "typed: whoever types on after a press has not given it, and two texts for one field are both kept" {
+    let s = State { opened: "a", disk: .Some(start("x", [], "")) }
+    s.show()
+    types(mut s, .Say, "one")
+    let _ = tells(mut s, .Give { field: .Say })
+    assert s.typed[0].press is .Some(_)
+    types(mut s, .Say, " more")
+    assert s.typed[0].press is .None && s.words_in(.Say) == "one more"
+    let t = s.typed.remove(0)?
+    types(mut s, .Say, "later")
+    s.take_back(move t)
+    assert s.typed.len() == 1 && s.words_in(.Say) == "one more\nlater"
+}
+
+/// The next start: another window and another keeper.
+fn restarted(folder: str) -> (State, Keeper) needs { std.sys.Fs } {
+    let (s, k) = (State { folder: folder.clone() }, Keeper {})
+    s.refresh()
+    settles(mut s, mut k)
+    (s, k)
+}
+
+test "typed: a damaged file of unsent words is kept beside, and a disk that takes none is told and tried again" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let path = "${dir.path()}/unsent.json"
+    std.sys.Fs.write(path, std.bytes.of_str("{\"words\":[{\"of\":"))?
+    let (s, k) = restarted(dir.path())
+    assert s.note.contains("damaged") && !std.sys.Fs.exists(path)?
+    types(mut s, .First, "a")
+    provide { refused.Disk("/unsent.json", .Not) } { provide { refused.Disk("/unsent-copy.json", .Not) } {
+        s.keep_all()
+        settles(mut s, mut k)
+    } }
+    assert s.report().trouble == NOT_KEPT
+    // Nobody types on. The next look at the files gives them again.
+    s.refresh()
+    settles(mut s, mut k)
+    assert s.report().trouble == "" && restarted(dir.path()).0.words_in(.First) == "a"
+} }
+
+test "typed: what the disk refuses in the first file is in the second, for each way of saying no, and the newer one counts" { provide { std.sys.Host } {
+    for no in [refused.No.Not, refused.No.Done, refused.No.Unseen] {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let copy = "${dir.path()}/unsent-copy.json"
+        let (s, k) = restarted(dir.path())
+        types(mut s, .First, "one")
+        s.keep_all()
+        settles(mut s, mut k)
+        provide { refused.Disk("/unsent.json", no) } {
+            types(mut s, .First, " two")
+            s.keep_all()
+            settles(mut s, mut k)
+        }
+        assert s.report().trouble == ""
+        // On a copy: two programs never have one folder (`files.alone`), and the one that runs here goes on.
+        let beside = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move beside)
+        for e in std.sys.Fs.list(dir.path())? { if e.name.ends_with(".json") { std.sys.Fs.write("${beside.path()}/${e.name}", std.sys.Fs.read("${dir.path()}/${e.name}")?)? } }
+        std.test.assert_eq_str("${no}: after a restart", restarted(beside.path()).0.words_in(.First), "one two")
+        types(mut s, .First, " three")
+        s.keep_all()
+        settles(mut s, mut k)
+        // The first file has all of it, the second is gone, and our own half written one is taken for nobody else's.
+        assert !std.sys.Fs.exists(copy)?
+        // `.unseen` is the sign of the refused disk itself.
+        std.test.assert_eq_str("${no}: the files", std.text.join([e.name.clone() for e in std.sys.Fs.list(dir.path())? if !e.name.ends_with(".unseen")], " "), "unsent.json")
+        std.test.assert_eq_str("${no}: then", restarted(dir.path()).0.words_in(.First), "one two three")
+    }
+} }
+
+test "typed: words that could not be read at the start are not written over, and come behind nothing that was typed since" { provide { std.sys.Host } {
+    for closes in [true, false] {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (a, k) = restarted(dir.path())
+        types(mut a, .First, "the old words")
+        a.keep_all()
+        settles(mut a, mut k)
+        let (s, l) = (State { folder: dir.path().clone() }, Keeper {})
+        provide { refused.Held("/unsent.json", true, true) } {
+            s.refresh()
+            settles(mut s, mut l)
+            assert s.note.contains("not lost") && s.words_in(.First) == ""
+            types(mut s, .First, "new ones")
+            s.keep_all()
+            settles(mut s, mut l)
+        }
+        // The window closes here: each file has its part, and the next start puts them together. Or it goes on: the save in whose turn the old words are read at last does not go over them.
+        if !closes {
+            types(mut s, .First, " more")
+            s.keep_all()
+            settles(mut s, mut l)
+            std.test.assert_eq_str("together", s.words_in(.First), "the old words\nnew ones more")
+        }
+        std.test.assert_eq_str("after a restart", restarted(dir.path()).0.words_in(.First), if closes { "the old words\nnew ones" } else { "the old words\nnew ones more" })
+    }
+} }
+
+test "typed: words of the last time are left out only when the very same lines stand there already" {
+    for (there, old, all) in [("I know", "no", "no\nI know"), ("no", "no", "no"), ("so\nno\nyes", "no", "so\nno\nyes")] {
+        let s = State { opened: "a", disk: .Some(start("x", [], "")) }
+        s.show()
+        let ix = s.field(.Say)
+        s.typed[ix].text.write(there.clone())
+        s.take_unsent([Unsent { of: "a", field: .Say, words: old.clone() }])
+        std.test.assert_eq_str(old, s.words_in(.Say), all)
+    }
+}
+
+test "typed: what another program wrote into the file is kept beside" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = restarted(dir.path())
+    types(mut s, .First, "mine")
+    s.keep_all()
+    settles(mut s, mut k)
+    std.sys.Fs.write("${dir.path()}/unsent.json", std.bytes.of_str("theirs"))?
+    types(mut s, .First, " too")
+    s.keep_all()
+    settles(mut s, mut k)
+    assert s.note.contains("Another program") && restarted(dir.path()).0.words_in(.First) == "mine too" && std.sys.Fs.list(dir.path())?.len() == 2
+} }
+
+/// Everything that the disk holds of one brainstorm. A file that cannot be read ends the test: it would look like one without a password.
+priv fn both(dir: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all = ""
+    for path in ["${dir}/unsent.json", "${place_of(dir)}/${name}.json"] {
+        if std.sys.Fs.exists(path)? { all = "${all}${std.sys.Fs.read_text(path)?}" }
+    }
+    all
+}
+
+/// The page of the window has the password as one, and the words alone do not, as soon as somebody goes back and writes a space behind the first strokes (#1201).
+test "typed: a password that waits for its name is in no file while somebody writes in it, and as soon as it has one the words are saved" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+    let name = begun(mut s, mut k, "A problem", [])
+    types(mut s, .Say, "pw ")
+    s.paste("||x1||")
+    assert s.values().all.len() == 1
+    let ix = s.typed_at(name, .Say) ?? { assert false; return }
+    s.typed[ix].text.page.caret = 5
+    s.typed[ix].text.page.anchor = 5
+    s.paste(" ")
+    assert s.words_in(.Say) == "pw || x1||"
+    settles(mut s, mut k)
+    assert !both(dir.path(), name)?.contains("x1")
+    // Pressed too, and nobody has asked the vault yet.
+    let _ = tells(mut s, .Give { field: .Say })
+    settles(mut s, mut k)
+    assert !both(dir.path(), name)?.contains("x1") && on_disk(k, name).told.len() == 0
+    // Whoever types on has not given it. Then the name comes, and nobody types another letter.
+    types(mut s, .Say, " and")
+    s.rest()
+    let found = s.values()
+    assert found.all.len() == 1
+    s.named(found.all[0], "db")
+    settles(mut s, mut k)
+    assert both(dir.path(), name)?.contains("•••• db") && !both(dir.path(), name)?.contains("x1")
+} }
+
+test "typed: a sentence that was pressed at once is in the file while the disk works on it" { provide { std.sys.Host } {
+    for begins in [true, false] {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+    types(mut s, .First, "A problem")
+    let _ = tells(mut s, .Give { field: .First })
+    let _ = s.work()
+    // The beginning comes to the disk or not, and the power is lost before anybody hears of it. The next start begins it, and it is one.
+    assert s.jobs.len() == 2
+    for j in std.mem.replace(mut s.jobs, []) { if begins || j.wish is .Words { .. } { let _ = do_job(j.clone(), 0, mut k) } }
+    let (t, _) = restarted(dir.path())
+    assert t.words_in(.First) == "" && t.sent.len() == 0 && names(dir.path()) == .Some(["20270102-120000"]) && t.rows.len() == 1
+    }
+} }
+
+test "typed: while a save is out no second one goes, and the next has the newest words" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = restarted(dir.path())
+    types(mut s, .First, "one")
+    s.due = true
+    let _ = s.work()
+    let out = std.mem.replace(mut s.jobs, [])
+    for w in [" two", " three"] { types(mut s, .First, w); s.due = true; let _ = s.work() }
+    assert out.len() == 1 && s.jobs.len() == 0 && s.saving()
+    for j in out { for m in done(j.clone(), 0, mut k) { let _ = tells(mut s, m.clone()) } }
+    let _ = s.work()
+    assert s.jobs.len() == 1
+    settles(mut s, mut k)
+    assert !s.saving() && restarted(dir.path()).0.words_in(.First) == "one two three"
+} }
+
+/// A vault that refuses is asked again and again, so a press can wait for as long as somebody goes on elsewhere.
+test "typed: a press that waits for the vault goes into its own brainstorm and counts for the page that stood there, whatever is open by then" { provide { std.sys.Host } {
+    for elsewhere in ["another", "a new one"] {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        let b = begun(mut s, mut k, "Problem B", [])
+        let a = begun(mut s, mut k, "Problem A", [])
+        for field in [Field.Problem, .Own, .Say] {
+            let ix = s.field(field)
+            s.typed[ix].text.keys = true
+            s.paste("log in with ||x1||")
+            s.typed[ix].text.keys = false
+            let _ = tells(mut s, .Give { field: field.clone() })
+        }
+        let seen = on_disk(k, a).rev
+        hands(mut s, mut k, [yes_or_no("meanwhile")])
+        let _ = tells(mut s, if elsewhere == "another" { .Open { name: b.clone() } } else { .New })
+        settles(mut s, mut k)
+        assert s.typed.count(|t| t.press is .Some(_)) == 3
+        for v in s.values().all { s.named(v, "db") }
+        let _ = s.work()
+        assert s.sent.len() == 3 && s.sent.all(|x| x.name == a && x.press.seen == seen)
+        settles(mut s, mut k)
+        let r = on_disk(k, a)
+        std.test.assert_eq_str(elsewhere, "${words(newest(r.problem)).contains("db")} ${r.told.len()} ${r.entries.len()} ${on_disk(k, b).rev} ${s.typed.count(|t| t.words() != "")}", "true 1 2 1 0")
+    }
+} }
+
+test "typed: one that was pressed and waits for the vault counts as answered, and comes back to the side when a second password in it has no end" {
+    let s = State { opened: "a", disk: .Some(with(start("x", [], ""), [yes_or_no("a"), yes_or_no("b")])) }
+    s.show()
+    types(mut s, .Answer { id: "q1" }, "log in with ")
+    s.paste("||x1||")
+    let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+    assert s.asked(false) == .Some("q2") && !s.typed[0].text.halfway()
+    s.typed[0].text.now("log in with ||x1|| and ||x")
+    let _ = s.work()
+    assert s.asked(false) == .Some("q1") && s.report().trouble == PASSWORD && s.typed[0].press is .None
+}
+
+test "typed: a second name that is not finished brings its question back, but not to somebody who writes" {
+    for writes in [false, true] {
+        let s = State { opened: "a", disk: .Some(with(start("x", [], ""), [yes_or_no("a"), yes_or_no("b")])) }
+        s.show()
+        types(mut s, .Answer { id: "q1" }, "log in with ||x1||")
+        let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+        let _ = tells(mut s, .Ask { id: "q2" })
+        if writes { types(mut s, .Answer { id: "q2" }, "half a") }
+        s.typed[0].text.now("log in with ||x1|| and ||x")
+        let _ = s.work()
+        std.test.assert_eq_str("${writes}", "${s.asked(false) ?? "-"}|${s.report().trouble}", if writes { "q2|Question 1: ${PASSWORD}" } else { "q1|${PASSWORD}" })
+    }
+}
+
+test "typed: the reason for a first sentence with a password does not say the password on the page of another one" {
+    let s = State { opened: "", rows: [Listed { name: "b", title: "The bakery" }], listed: true }
+    types(mut s, .First, "log in with ||x1||")
+    let _ = tells(mut s, .Give { field: .First })
+    let _ = tells(mut s, .Open { name: "b" })
+    s.typed[0].text.now("log in with ||x1|| and ||x")
+    let _ = s.work()
+    assert s.report().trouble.ends_with(PASSWORD) && s.report().trouble != PASSWORD && !s.report().trouble.contains("x1")
+}
+
+test "typed: what is on its way stays in the file when something else is saved meanwhile" {
+    let s = State { opened: "a", disk: .Some(start("x", [], "")) }
+    s.show()
+    types(mut s, .Say, "one")
+    let _ = tells(mut s, .Give { field: .Say })
+    let _ = s.work()
+    let _ = tells(mut s, .Done(Receipt { nr: s.keeping }))
+    types(mut s, .Own, "two")
+    s.jobs = []
+    s.keep_all()
+    let _ = s.work()
+    assert s.sent.len() == 1 && s.jobs.len() == 1
+    if s.jobs[0].wish is .Words { words, .. } { std.test.assert_eq_str("", std.text.join([w.words.clone() for w in words], " "), "two one") } else { assert false }
+}
+
+test "typed: words that come back in front of a password that somebody types leave it one, and two such texts are not joined" {
+    let s = State { opened: "a", disk: .Some(start("x", [], "")) }
+    s.show()
+    types(mut s, .Say, "one")
+    let _ = tells(mut s, .Give { field: .Say })
+    let _ = s.work()
+    types(mut s, .Say, "pw ")
+    s.paste("||x1||")
+    let _ = s.values()
+    s.typed[0].text.page.caret = 5
+    s.typed[0].text.page.anchor = 5
+    s.paste(" ")
+    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Refused { why: "The disk refused it." } }))
+    assert s.words_in(.Say) == "one\npw || x1||" && s.typed[0].has_password() && !s.unsent().any(|u| u.words.contains("x1")) && s.unsent()[0].words.starts_with("one")
+    // The same when a text whose field is gone goes into it, from either side.
+    for sides in [("a ||x1||", "b", "a ||x1||\nb"), ("a", "b ||x1||", "a\nb ||x1||"), ("a ||x1||", "b ||x2||", "")] {
+        let (left, right, joined_) = sides.clone()
+        let t = State { opened: "a", disk: .Some(start("x", [], "")) }
+        t.show()
+        for (field, text) in [(Field.Answer { id: "q9" }, left.clone()), (Field.Say, right.clone())] { let ix = t.field(field); t.typed[ix].text.keys = true; t.paste(text.clone()); t.typed[ix].text.keys = false }
+        let _ = tells(mut t, .Reuse { of: "a", field: .Answer { id: "q9" } })
+        if joined_ == "" { assert t.typed.len() == 2 && t.report().trouble == PASSWORD && t.words_in(.Say) == right }
+        // What stood in the file before still does.
+        else { assert t.unsent()[0].words.contains(if right == "b" { "b" } else { "a" }); assert t.typed.len() == 1 && t.words_in(.Say) == joined_ && t.typed[0].has_password() && !t.unsent().any(|u| u.words.contains("x1")) }
+    }
+}
+
+test "typed: the words are in the file before the press that takes them goes, and the next start gives it again when nobody heard of it" { provide { std.sys.Host } {
+    for arrived in [true, false] {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        let name = begun(mut s, mut k, "A problem", ["a", "b"])
+        types(mut s, .Answer { id: "q1" }, "mine")
+        let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+        // A ready answer alone is a press too.
+        rests(mut s)
+        let _ = tells(mut s, .Give { field: .Answer { id: "q2" }, ready: "No" })
+        let _ = s.work()
+        assert s.jobs.len() == 2 && s.jobs[0].wish is .Words { .. }
+        // The power is lost behind the words, or behind the first press, and the window hears of neither.
+        for j in std.mem.replace(mut s.jobs, []) { if arrived || j.wish is .Words { .. } { let _ = do_job(j.clone(), 0, mut k) } }
+        let (t, l) = restarted(dir.path())
+        let _ = tells(mut t, .Open { name: name.clone() })
+        settles(mut t, mut l)
+        let r = on_disk(l, name)
+        std.test.assert_eq_str("${arrived}", "${std.text.join([x.words.clone() for x in r.said("q1") ?? []], "+")}|${words(newest(r.said("q2") ?? []))}|${t.typed.len()}|${t.sent.len()}", "mine|No|0|0")
+        // And never again.
+        let (u, _) = restarted(dir.path())
+        assert u.sent.len() == 0 && on_disk(l, name) == r
+    }
+} }
+
+test "typed: what was typed and the open page do not wait until all others were read, and the list that comes behind an answer undoes nothing" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+    let name = begun(mut s, mut k, "A problem", ["a"])
+    types(mut s, .Say, "half a")
+    s.keep_all()
+    settles(mut s, mut k)
+    let (t, l) = (State { folder: dir.path().clone() }, Keeper {})
+    let _ = tells(mut t, .Open { name: name.clone() })
+    let _ = t.work()
+    for j in std.mem.replace(mut t.jobs, []) { let _ = tells(mut t, do_job(j.clone(), 0, mut l)) }
+    assert l.reads() && t.looking != 0 && !t.listed && t.now is .Some(_) && t.words_in(.Say) == "half a"
+    // The folder and its file are read, and then somebody answers.
+    for _ in 0..2 { assert l.step(0) is .None }
+    t.time.ms += 500
+    let _ = tells(mut t, .Give { field: .Answer { id: "q1" }, ready: "Yes" })
+    let _ = t.work()
+    for j in std.mem.replace(mut t.jobs, []) { let _ = tells(mut t, do_job(j.clone(), 0, mut l)) }
+    let (heard, row) = (t.heard, t.rows.find(|x| x.name == name) ?? { assert false; return })
+    assert t.sent.len() == 0 && row.stand != Stand.Questions(1)
+    while l.reads() { if l.step(0) is .Some(m) { let _ = tells(mut t, move m) } }
+    assert t.listed && t.looking == 0 && t.heard == heard && t.rows.len() == 1 && t.rows[0] == row && on_disk(l, name).answer("q1") == "Yes"
+} }

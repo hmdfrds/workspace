@@ -1,0 +1,384 @@
+/// Brainstorm: a person and an agent work out the solution to a software problem together (#1083, docs/design/brainstorming.md). Here is what the area knows and how it answers. Read this first.
+/// What was said and handed in stands in record.blood, and every rule about it in the files that the design lists under "Files"; this file decides nothing about it.
+///
+///     Msg ──on──▶ State ──draw──▶ draw.blood: list.blood · page.blood · questions.blood · decided.blood · shown.blood · left_over.blood
+///                   │ typed.blood: words that are not given yet
+///                   └ given.blood: presses ──Job──▶ keeper.blood ──Receipt──▶ Msg.Done
+///
+/// The window never touches a file, and the agent is not known here: what only the program can do leaves as `Out`.
+/// Tests: brainstorm_tests.blood, typed_tests.blood, given_tests.blood.
+namespace brainstorm
+
+pub struct State {
+    /// The folder of the workspace, and where this area stands in the window.
+    folder: str = ""
+    home: ui.Id = ui.Id.none()
+    /// All of them, the newest first, and whether the folder was read once.
+    rows: Vec<Listed> = []
+    listed: bool = false
+    /// The open one, by its name. "": the page for a new one. `disk`: as the keeper told it last. `now`: with every press since, and this is what stands on the screen (given.blood).
+    opened: str = ""
+    disk: Option<Record> = Option<Record>.None
+    now: Option<Record> = Option<Record>.None
+    side: Side = Side.First
+    /// What stood in each place after the last turn where a press cannot be taken back or moves what is under the hand, and since when (came.blood).
+    beside: Came = Came {}
+    gone: Came = Came {}
+    pieces: Came = Came {}
+    told: Came = Came {}
+    /// In a narrow window the list lies over the page while this is true.
+    over: bool = false
+    rolls: Rolls = Rolls {}
+
+    /// Every text that is typed and not given. `strokes`: how often something in them became another one. `due`: they have to go to the disk, and go with the next `work` in which no other save
+    /// of them is out (docs/design/saving.md). `kept`: what the file has of it, None when that is not known. `heard`: the last answer of the keeper.
+    typed: Vec<Typed> = []
+    strokes: u64 = 0
+    due: bool = false
+    pace: editor.Pace = editor.Pace {}
+    kept: Option<Vec<Unsent>> = .Some([])
+    heard: u64 = 0
+    /// The last save of them that has no answer yet, 0 for none.
+    keeping: u64 = 0
+
+    /// What goes to the keeper, the number of the last wish and press, and the line of presses without an answer (given.blood).
+    jobs: Vec<Job> = []
+    number: u64 = 0
+    sent: Vec<Sent> = []
+    /// Now (`moment_at` in keeper.blood). The program says it in every turn, before anything that somebody did.
+    pub time: Moment = Moment {}
+    /// The input that is being answered is a key that somebody holds down. The program says it with each input: Windows marks a repeat, and Blood gives the mark to whatever hears the key itself, but
+    /// to no button and no shortcut (0.0.28, pkg/ui/window/core.blood:78, pkg/ui/step.blood:3033).
+    pub held: bool = false
+    /// The moment of the last press (`State.moment`).
+    latest: u64 = 0
+    /// The look that is on its way, 0 for none, and whether one more is wanted after it.
+    looking: u64 = 0
+    again: bool = false
+    /// The number of the press with which the page for a new one begins one, 0 for none. It opens when it is there, unless somebody went elsewhere.
+    begins: u64 = 0
+    /// There is news since the last `work`.
+    landed: bool = false
+    /// What was not done and has no words that wait for it (`State.tells`), and a note. `unkept`: the disk did not take the unsent words. `unread`: why the folder could not be read. (`State.report`)
+    troubles: Vec<str> = []
+    note: str = ""
+    unkept: bool = false
+    unread: str = ""
+    /// What this area did to its files, until the program takes it for the history.
+    acts: Vec<files.Act> = []
+}
+
+/// The open question. `First`: the first one that waits, where there is room beside the page. `At`: this one for as long as it waits, and then the next one (`State.asked`).
+@derive(Eq)
+pub enum Side { First, Shut, At(str) }
+
+pub enum Msg {
+    // From outside.
+    /// The place comes on the screen, or again as it was left.
+    Board
+    Again
+    Open { name: str }
+    /// Ctrl+N: the page for a new one.
+    New
+    Done(Receipt)
+    // What somebody did.
+    Type { field: Field, m: editor.Msg }
+    /// Something was pressed in a shown piece, which is only read.
+    Read(editor.Msg)
+    Rolled { part: Pane, to: look.Rolled }
+    /// Typing paused.
+    Keep { stroke: u64 }
+    /// Enter in this field or its button. `ready`: a ready answer was pressed, and what stands in the field goes with it.
+    Give { field: Field, ready: str = "" }
+    /// "You decide", or "I do not know: find out".
+    Leave { id: str }
+    /// A question comes to the side, and goes from there.
+    Ask { id: str }
+    Shut
+    /// The problem or an answer gets a field in its place, and loses it again with everything that is typed there.
+    Change { field: Field }
+    NoChange { field: Field }
+    /// Words whose field is gone (left_over.blood): into a field that is there, or away for good.
+    Reuse { of: str, field: Field }
+    Drop { of: str, field: Field }
+    /// The next words to the AI are about this piece, or about nothing.
+    About { id: str }
+    NoAbout
+    Away { id: str, away: bool }
+    Stop
+    /// Esc: the last thing that was opened goes, and never a word that somebody typed.
+    Back
+    /// In a narrow window: the list, and back.
+    List
+}
+
+/// Somebody pressed something, and it happens. All else is words, something that scrolls, or comes from the program.
+fn Msg.is_press(m: Msg) -> bool {
+    match m {
+        .Open { .. } | .New | .Give { .. } | .Leave { .. } | .Ask { .. } | .Shut | .Change { .. } | .NoChange { .. } | .Reuse { .. } | .Drop { .. } | .About { .. } | .NoAbout | .Away { .. } | .Stop | .Back | .List => true
+        .Board | .Again | .Done(_) | .Type { .. } | .Read(_) | .Rolled { .. } | .Keep { .. } => false
+    }
+}
+
+/// What only the program can do.
+pub enum Out {
+    Page(editor.Out)
+    /// The agent of this one has to stop at once. That the person wants nothing more stands in the record too, and goes there by itself.
+    Stop { name: str }
+}
+
+/// Answers. Nothing here touches the disk: that is asked for in `jobs`.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    // One press of a key is one press, however long it is held: by its first repeat something else can stand there. Windows waits a quarter of a second to a whole one before that
+    // (learn.microsoft.com, "SystemParametersInfoW", SPI_GETKEYBOARDDELAY), so no time tells the two apart.
+    if s.held && msg.is_press() { return .None }
+    let out = s.hear(move msg, mut cmds)
+    let _ = s.look_again()
+    out
+}
+
+priv fn State.hear(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move msg {
+        .Board | .Again => cmds.focus(s.first_keys())
+        .Open { name } => { s.open(name); cmds.focus(s.page_id()) }
+        .New => { s.open(""); cmds.focus(s.field_id(.First)) }
+        .Done(r) => { let old = s.opened.clone(); let back = s.land(move r); if s.opened != old { cmds.focus(s.first_keys()) } else if back is .Some(f) { cmds.focus(f) } }
+        .Type { field, m } => return s.type_in(field, move m, mut cmds)
+        .Read(m) => { let text = editor.State {}; return match text.on(move m, mut cmds) { .Some(o) => .Some(.Page(move o)), .None => .None } }
+        .Rolled { part, to } => s.rolls.take(part, to, mut cmds)
+        .Keep { stroke } => if s.pace.due(stroke, s.strokes) { s.due = true }
+        .Give { field, ready } => s.press(field, ready, mut cmds)
+        .Leave { id } => if !s.beside.is_new(s.time.ms) {
+            s.side = .At(id.clone())
+            // The question is done, so nobody presses its words once more.
+            if s.typed_at(s.opened, .Answer { id: id.clone() }) is .Some(ix) { s.typed[ix].why = [] }
+            s.give(.Leave(id))
+            cmds.focus(s.keys_beside(false))
+        }
+        .Ask { id } => { s.side = .At(id); cmds.focus(s.keys_beside(false)) }
+        .Shut => { s.side = .Shut; cmds.focus(s.page_id()) }
+        .Change { field } => {
+            // A decision that the disk does not have yet has a number that only the window gave it. By then it can belong to another one.
+            if field is .Change { id } && !s.has_number(id) { return .None }
+            let text = match field { .Problem => s.said_at(PROBLEM), .Change { id } => s.said_at(id), .First | .Answer { .. } | .Own | .Say => return .None }
+            let _ = s.field(field, text)
+            cmds.focus(s.field_id(field))
+        }
+        .NoChange { field } => { s.forget(s.opened.clone(), field); cmds.focus(s.page_id()) }
+        .Drop { of, field } => if !s.gone.is_new(s.time.ms) { s.forget(of, field); cmds.focus(s.first_keys()) }
+        .Reuse { of, field } => if !s.gone.is_new(s.time.ms) { s.reuse(of, field, mut cmds) }
+        .About { id } => { let ix = s.field(.Say); s.typed[ix].to = id; cmds.focus(s.field_id(.Say)) }
+        .NoAbout => if s.typed_at(s.opened, .Say) is .Some(ix) { s.typed[ix].to = "" }
+        .Away { id, away } => if !s.pieces.is_new(s.time.ms) { s.give(.Away { id, away }) }
+        .Stop => if s.opened != "" { s.give(.Stop); return .Some(.Stop { name: s.opened.clone() }) }
+        .Back => {
+            // A change with words in it stays open, and only the keys go from it.
+            if s.over { s.over = false } else if s.typed.any(|t| t.of == s.opened && t.is_same()) { s.close_same() } else if !s.typed.any(|t| t.text.keys && t.is_change()) { s.side = .Shut }
+            cmds.focus(s.page_id())
+        }
+        .List => { s.over = !s.over; cmds.focus(if s.over { s.part_id(.List) } else { s.page_id() }) }
+    }
+    .None
+}
+
+/// Another one comes on the page. What is typed in the one before stays with it.
+fn State.open(mut s: State, name: str) {
+    s.over = false
+    s.begins = 0
+    if name == s.opened && name != "" { return }
+    s.leave_others(.None)
+    s.close_same()
+    s.opened = name.clone()
+    s.disk = .None
+    s.now = .None
+    s.side = .First
+    s.rolls.page = look.Roll {}
+    s.goes_on()
+    if name == "" { return }
+    // The look that is on its way was asked for another page, and this one does not wait for its end.
+    if s.looking != 0 { let _ = s.wish(.Page { name: name.clone() }) }
+    s.refresh()
+}
+
+priv fn State.type_in(mut s: State, field: Field, move m: editor.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let ix = s.field(field)
+    if m is .Keys(true) { s.leave_others(.Some(ix)) }
+    s.means(ix)
+    let before = s.typed[ix].text.page.changes
+    let out = s.typed[ix].text.on(move m, mut cmds)
+    if s.typed[ix].text.page.changes != before {
+        s.typed_on(ix)
+        s.pace.typed(mut cmds, s.strokes, |stroke| .Keep { stroke })
+    }
+    match move out {
+        .Some(.Send) => { s.press(field, "", mut cmds); .None }
+        .Some(o) => .Some(.Page(move o))
+        .None => .None
+    }
+}
+
+/// The words of the clipboard, after `editor.Out.Paste`: into the field that has the keys.
+pub fn State.paste(mut s: State, move text: str) {
+    for ix in 0..s.typed.len() { if s.typed[ix].text.keys { s.means(ix); s.typed[ix].text.write(move text); s.typed_on(ix); s.due = true; return } }
+}
+
+/// It goes into the line with the next `work`, when no password is in it any more. Nothing typed and no ready answer is no press: then the keys go into the field, which says what is missing. A button
+/// that is off would not ("Disabled buttons have poor contrast and can confuse some users, so avoid them if possible", design-system.service.gov.uk/components/button, read on 2 January 2027). From here on it is a press in this brainstorm and about the page
+/// that stands there now, however long the vault takes for a name.
+/// The next question is there at once, and whoever answers with the keyboard goes on (`State.keys_beside`).
+fn State.press(mut s: State, field: Field, ready: str, mut cmds: ui.Cmds<Msg>) {
+    if field is .Answer { .. } && s.beside.is_new(s.time.ms) { return }
+    let seen = match s.disk { .Some(r) => r.rev, .None => if field is .First { 0 } else { return } }
+    let ix = s.field(field)
+    s.typed[ix].text.rest()
+    s.means(ix)
+    if joined(ready, s.typed[ix].words()) == "" { cmds.focus(s.field_id(field)); return }
+    if s.unfinished(ix) { return }
+    s.goes_on()
+    let at = s.moment()
+    s.typed[ix].why = []
+    s.typed[ix].press = .Some(Press { seen, ready: ready.clone(), about: s.called(), at })
+    match field {
+        .Answer { id } => { s.side = .At(id.clone()); cmds.focus(s.keys_beside(ready == "")) }
+        // Its field goes away.
+        .Problem | .Change { .. } => cmds.focus(s.page_id())
+        .First | .Own | .Say => {}
+    }
+}
+
+/// A password without an end goes nowhere, and its field says so.
+priv fn State.unfinished(mut s: State, ix: u64) -> bool {
+    if markdown.unfinished_in(s.typed[ix].words()) is .None { return false }
+    let (of, field) = (s.typed[ix].of.clone(), s.typed[ix].field.clone())
+    let press = std.mem.replace(mut s.typed[ix].press, .None) ?? Press { seen: 0 }
+    let (_, why) = s.waits_again(of == s.opened, field, press, PASSWORD)
+    s.typed[ix].why = [Reason { why, password: true }]
+    true
+}
+const PASSWORD: str = "Finish or remove the password first."
+
+/// What was typed for a question that is gone goes on as a word to the AI, or as the first sentence of a new brainstorm when its own one is gone. The text that knows of a password in it is the one
+/// that stays (`Typed.between`), so two such texts are not joined.
+priv fn State.reuse(mut s: State, of: str, field: Field, mut cmds: ui.Cmds<Msg>) {
+    if s.typed_at(of, field) is .None { return }
+    if s.now is .None && s.opened != "" { s.open("") }
+    // Only now: what has the keys closes with the page, and then every place behind it is another one.
+    let from = s.typed_at(of, field) ?? return
+    let to = if s.opened == "" { Field.First } else { Field.Say }
+    let there = s.typed_at(s.opened, to)
+    let (left, right) = (s.typed[from].has_password(), match there { .Some(ix) => s.typed[ix].has_password(), .None => false })
+    if left && right { if there is .Some(ix) { s.typed[ix].why.retain(|x| !x.password); s.typed[ix].why.push(Reason { why: PASSWORD.clone(), password: true }) }; cmds.focus(s.field_id(to)); return }
+    let t = s.typed.remove(from) ?? return
+    let one = Typed { of: s.opened.clone(), field: to.clone(), text: editor.State { lines: to.blank("").lines, ..t.text.clone() }, safe: t.safe.clone() }
+    if left && s.typed_at(s.opened, to) is .Some(ix) && s.typed[ix].words() != "" {
+        let words = s.typed[ix].words()
+        one.to = s.typed[ix].to.clone()
+        one.why = s.typed[ix].why.clone()
+        one.between("", words)
+        s.typed[ix] = move one
+    } else { s.take_back(move one) }
+    s.strokes += 1
+    s.due = true
+    cmds.focus(s.field_id(to))
+}
+
+/// What was pressed, made into wishes once in each turn, after the passwords are out of the words (`State.pass` in app/sealing.blood). True when something can look different now.
+pub fn State.work(mut s: State) -> bool {
+    let (some, going) = (false, false)
+    for owner in [t.owner() for t in s.typed if t.press is .Some(_)] {
+        let ix = s.typed.find_index(|t| t.owner() == owner) ?? continue
+        // Behind a new name there can be the beginning of a second one.
+        if s.unfinished(ix) { some = true; continue }
+        // The vault has not answered yet.
+        if !s.typed[ix].has_password() { s.send(ix); going = true }
+    }
+    // One save at a time, but what goes now is in the file of what is not given before it goes: when the power is lost on the way, every letter of it is there.
+    if going || s.due && s.keeping == 0 { s.due = false; s.keep() }
+    s.go_on()
+    let other = s.look_again()
+    std.mem.replace(mut s.landed, false) || some || going || other
+}
+
+/// The words leave their field with the press. They come back when it is refused.
+priv fn State.send(mut s: State, ix: u64) {
+    let t = s.typed.remove(ix) ?? return
+    let .Some(press) = t.press.clone() else { s.typed.push(move t); return }
+    let keys = t.text.keys
+    s.strokes += 1
+    // Whoever writes to the AI or adds a decision goes on writing there.
+    if keys && (t.field is .Say || t.field is .Own) { s.typed.push(Typed { of: t.of.clone(), field: t.field.clone(), text: editor.State { keys, ..t.field.blank("") } }) }
+    // Without a password in them all of its words may lie in the file.
+    t.safe = t.text.page.text.clone()
+    let (of, deed) = (t.of.clone(), t.deed())
+    if deed is .None { press.about = t.words().replace("\n", " ") }
+    let nr = s.line_up(of, deed, press, .Some(move t))
+    if deed is .None { s.begins = nr }
+}
+
+/// The sentence of a brainstorm that the disk has not begun yet (tested in draw_tests.blood).
+pub fn State.beginning(s: State) -> Option<str> {
+    for x in s.sent { if x.nr == s.begins && x.words is .Some(t) { return .Some(t.words()) } }
+    .None
+}
+
+/// Who has the keys when a question comes to the side. Whoever has just typed an answer types the next one too. Whoever pressed a button gets the side itself, where 1 to 5 press the ready answers
+/// (draw.blood), and the field only when there are none: a digit that somebody types in a field is a letter there.
+fn State.keys_beside(s: State, typing: bool) -> ui.Id {
+    let id = s.asked(false) ?? ""
+    if id == "" || !typing && s.ready_at(id).len() > 0 { s.part_id(.Side) } else { s.field_id(.Answer { id }) }
+}
+fn State.ready_at(s: State, id: str) -> Vec<str> { if s.now is .Some(r) && r.question(id) is .Some(q) { [o.words.clone() for o in q.options] } else { [] } }
+priv fn number_in(id: str) -> u64 { std.num.parse_u64(id[1..id.len]) ?? 0 }
+
+/// The questions that wait for the person, in the order in which they were asked.
+pub fn Record.waits(r: Record) -> Vec<str> { [e.id.clone() for e in r.entries if e.gone == "" && e.body is .Asked { said, .. } && said.len() == 0] }
+
+/// The question at the side: its id, "" when none waits. None: the side is shut. `room`: there is room beside the page.
+/// It is worked out at each look and never kept: whoever answers one comes to the one after it, else to the first that waits, and new questions of the AI come by themselves.
+pub fn State.asked(s: State, room: bool) -> Option<str> {
+    let .Some(r) = s.now else { return .None }
+    // One that was answered and waits for a name from the vault is answered.
+    let waits = [x.clone() for x in r.waits() if !s.typed.any(|t| t.press is .Some(_) && t.of == s.opened && t.field == Field.Answer { id: x.clone() })]
+    match s.side {
+        .Shut => .None
+        .First => if room && waits.len() > 0 { .Some(waits[0].clone()) } else { .None }
+        .At(id) => {
+            if waits.contains(id) { return .Some(id.clone()) }
+            for x in waits { if number_in(x) > number_in(id) { return .Some(x.clone()) } }
+            .Some(if waits.len() > 0 { waits[0].clone() } else { "" })
+        }
+    }
+}
+
+/// The disk has this entry, so its number is its own.
+fn State.has_number(s: State, id: str) -> bool { s.disk is .Some(r) && r.place(id) is .Some(_) }
+
+/// What counts there now: the problem, or the answer to this question.
+fn State.said_at(s: State, id: str) -> str { match s.now { .Some(r) => words(newest(r.said(id) ?? [])), .None => "" } }
+
+/// "" when it is gone, or when nobody asked and the person said it by themselves.
+fn State.question_words(s: State, id: str) -> str {
+    let .Some(r) = s.now else { return "" }
+    let p = r.place(id) ?? return ""
+    if r.entries[p].gone == "" && r.entries[p].body is .Asked { ask: .Some(q), .. } { q.words.clone() } else { "" }
+}
+
+/// The words that are typed go to the disk, when they are other ones than it has.
+priv fn State.keep(mut s: State) {
+    let words = s.unsent()
+    if s.kept == .Some(words.clone()) { return }
+    s.kept = .Some(words.clone())
+    let heard = s.heard
+    s.keeping = s.wish(.Words { words, heard })
+}
+/// Before the window closes, and before a place is left. They go with the next `work`, for a password at the end of them is known only now, and has to go to the vault first.
+pub fn State.rest(mut s: State) { for ix in 0..s.typed.len() { s.typed[ix].text.rest() } }
+pub fn State.keep_all(mut s: State) { s.rest(); s.due = true }
+
+pub fn State.holds(s: State) -> bool { s.typed.any(|t| t.text.holds()) || s.rolls.list.holds() || s.rolls.page.holds() || s.rolls.side.holds() || s.rolls.told.holds() }
+pub fn State.let_go(mut s: State) { for ix in 0..s.typed.len() { s.typed[ix].text.let_go() }; s.rolls.list.let_go(); s.rolls.page.let_go(); s.rolls.side.let_go(); s.rolls.told.let_go() }
+
+pub fn State.page_id(s: State) -> ui.Id { s.part_id(.Page) }
+/// The key of a field in the window. Each question has its own, so that the keys never stay in the field of another one.
+fn Field.key(f: Field) -> str { match f { .First => "first", .Problem => "problem", .Own => "own", .Say => "say", .Answer { id } => "answer-${id}", .Change { id } => "change-${id}" } }
+priv fn State.first_keys(s: State) -> ui.Id { if s.opened == "" { s.field_id(.First) } else { s.page_id() } }
