@@ -43,7 +43,7 @@ pkg/
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
   desk/         works an area with keys and mouse, for tests only
-  trial/        small git repositories and the place for a folder in a Linux, for tests only; it stands on `wsl`
+  trial/        small git repositories, the place for a folder in a Linux and the end of a started opencode, for tests only; it stands on `wsl`
   odd/          texts damaged at random, for the tests of whatever reads text from outside
   refused/      a disk that says no to one file, for the tests of whatever saves something
   samples/      every shared button and row of `look` in every state and theme, a page to look at and the tests of them; it stands on `settings` for the themes ([design/parts.md](design/parts.md))
@@ -144,7 +144,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    page has a `_`; a test holds that, and names a page that `PAGES` lacks. `Place.written` says whether somebody writes a text on it, and what is about a text
    asks only that. A new folder of the workspace stands in `files.PAGES`, which tags, the history and the search for old passwords read, or with its reason in
    `app/folders_tests.blood`; a test names one that stands in neither. Nobody names these: if the area works on the disk, a line in `State.work`, `look`, `keep_all` and `end_writing` of
-   `app/work.blood` and in the lists of `app/kept.blood` and `app/leaving.blood`; if it writes pages, one in `State.gather_acts`; if it has slow work, one in `State.hand_out` and a `Job`.
+   `app/work.blood` and in the lists of `app/kept.blood` and `app/leaving.blood`; if it writes pages, one in `State.collect_writes`; if it has slow work, one in `State.hand_out` and a `Job`.
 3. **Rights are named.** A function that touches the disk, the network, the clock or another program says so in its
    signature (`needs { std.sys.Fs }`), and only a caller that has this right can call it. `caps` in `package.blood` says
    which rights a package may take by itself, and must cover the packages it stands on. The compiler refuses the rest.
