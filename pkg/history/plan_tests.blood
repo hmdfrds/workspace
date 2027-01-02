@@ -1,5 +1,96 @@
 namespace history
 
+/// A question settled by reading the file is not open again if Git
+/// could not keep the version. A failed read settles nothing.
+test "History decides an unconfirmed write by the first complete observation (#1235)" {
+    let path = "Tasks/box.md"
+    let held = store([(path.clone(), "A")])
+    for at in 0..4 {
+        let s = State { folder: "home" }
+        let u = files.Unsure {}
+        for p in ["home/Tasks/box.md", "elsewhere/Tasks/box.md", "home/secrets.json"] {
+            u.keep(files.Act { path: p.clone(), was: of("A"), now: of("B"), ai: true })
+        }
+        s.doubt(u, 10)
+        s.end_change()
+        assert s.done.len() == 1 && s.done[0].stage == .Unconfirmed && !s.marked && s.marks.len() == 0
+        let first: Vec<Found> = match at {
+            0 => [lies(path, "B", 11)]
+            1 => []
+            2 => [lies(path, "C", 11)]
+            _ => [lies(path, "${files.MARK}B", 11)]
+        }
+        observed(mut s.done, first)
+        assert s.done.len() == 1 && s.done[0].stage == .Alone
+        let left = std.mem.replace(mut s.done, [])
+        let _ = s.on(.Kept { at: 11, trouble: "the store is full", left })
+        let next: Vec<Found> = [lies(path, if at == 0 { "C" } else { "B" }, 12)]
+        observed(mut s.done, next)
+        let told = say(plan(held, s.done, next, false, 13))
+        if at == 0 { assert told == "ai Tasks/box.md: B at 10, other Tasks/box.md: C at 12" }
+        else { assert told == "other Tasks/box.md: B at 12" }
+    }
+}
+
+test "A later change tells History which words were there after an unanswered write (#1235)" {
+    let path = "Wiki/parcel.md"
+    for found in ["B", "C"] {
+        let s = State { folder: "home" }
+        let file = "home/Wiki/parcel.md"
+        let u = files.Unsure {}
+        u.keep(files.Act { path: file.clone(), was: of("A"), now: of("B") })
+        s.doubt(u, 10)
+        s.note([files.Act { path: file.clone(), was: of(found), now: of("D") }], 11)
+        s.note([files.Act { path: file.clone(), was: of("D"), now: of("E"), ai: true }], 12)
+        assert s.done.len() == 3 && s.done[0].stage == .Alone
+        let next: Vec<Found> = [lies(path, "E", 12)]
+        observed(mut s.done, next)
+        let first = if found == "B" { "you Wiki/parcel.md: B at 10" } else { "other Wiki/parcel.md: C at 11" }
+        assert say(plan(store([(path.clone(), "A")]), s.done, next, false, 16)) == "${first}, you Wiki/parcel.md: D at 11, ai Wiki/parcel.md: E at 12"
+    }
+}
+
+/// Another program wrote X, and Lead read it before its own write, which never came. Then somebody wrote D.
+test "what was read before a write that never came stays in the history (#1235)" {
+    let path = "Tasks/box.md"
+    for (first, held, was) in [(true, "", "A"), (false, "A", "X")] {
+        for later in ["D", ""] {
+            let s = State { folder: "home" }
+            s.doubt(files.Unsure { acts: [files.Act { path: "home/Tasks/box.md", was: of(was), now: of("C"), ai: true }] }, 10)
+            let next: Vec<Found> = if later == "" { [] } else { [lies(path, later, 12)] }
+            observed(mut s.done, next)
+            let start = if first { store([]) } else { store([(path.clone(), held.clone())]) }
+            let seen = if first { "before Tasks/box.md: A at 10" } else { "other Tasks/box.md: X at 10" }
+            std.test.assert_eq_str("${was}, then ${later}", say(plan(start, s.done, next, first, 13)), "${seen}, other Tasks/box.md: ${if later == "" { "gone at 13" } else { "D at 12" }}")
+        }
+    }
+}
+
+test "what was typed stays the person's when the write after it got no answer and never came (#1235)" {
+    let path = "Wiki/page.md"
+    let s = State { folder: "home" }
+    s.note([files.Act { path: "home/Wiki/page.md", was: of("A"), now: of("B") }], 10)
+    s.doubt(files.Unsure { acts: [files.Act { path: "home/Wiki/page.md", was: of("B"), now: of("C") }] }, 11)
+    assert s.done.len() == 2
+    let next: Vec<Found> = [lies(path, "B", 10)]
+    observed(mut s.done, next)
+    assert say(plan(store([(path.clone(), "A")]), s.done, next, false, 13)) == "you Wiki/page.md: B at 10"
+}
+
+/// An old version goes back while git still has the typing before, and git refuses that.
+test "the end of a change takes no border away from a write that was confirmed late (#17, #1235)" {
+    let file = "home/Wiki/page.md"
+    let s = State { folder: "home" }
+    s.note([files.Act { path: file.clone(), was: of("A"), now: of("B") }], 10)
+    let refused = s.enter_all()
+    s.doubt(files.Unsure { acts: [files.Act { path: file.clone(), was: of("B"), now: of("C") }] }, 11)
+    let next: Vec<Found> = [lies("Wiki/page.md", "C", 11)]
+    observed(mut s.done, next)
+    s.end_change()
+    let _ = s.on(.Kept { at: 12, trouble: "git says no", left: refused.clone() })
+    assert say(plan(store([("Wiki/page.md", "A")]), s.done, next, false, 13)) == "you Wiki/page.md: B at 10, you Wiki/page.md: C at 11"
+}
+
 priv fn of(text: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(text)) }
 priv fn did(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>, at: i64) -> Done { Done { path: path.clone(), was: was.clone(), now: now.clone(), at } }
 priv fn lies(path: str, text: str, at: i64) -> Found { let bytes = std.bytes.of_str(text); Found { path: path.clone(), name: files.name_of(bytes), bytes: .Some(bytes), at } }
@@ -44,6 +135,44 @@ test "nothing is joined to a change that was ended, and what comes after it is j
     s.note([wrote("the old words, typed", "the old words")], 2)
     s.note([wrote("the old words", "the old words, more")], 3)
     assert say(plan(store([("Wiki/a.md", "the old words")]), s.done, [lies("Wiki/a.md", "the old words, more", 3)], false, 9)) == "you Wiki/a.md: the old words, typed at 1, you Wiki/a.md: the old words, more at 3"
+}
+
+/// The worker has read, and git gets all that waits: these.
+priv fn State.enter_all(mut s: State) -> Vec<Done> {
+    s.read = .Some(Reading { disk: [], store: store([]), tip: "", since: 0, now: 1, marks: [], looks: [] })
+    s.enter()
+    for j in s.jobs { if j is .Enter { done, .. } { return done.clone() } }
+    []
+}
+
+/// Git refuses what was written first, and the rest is put behind it once more (`Msg.Kept`).
+test "words typed before an old version goes back stay a version of their own, also when git refused the ones before (#17, #1235)" {
+    for typed_on in [true, false] {
+        for goes_back in [true, false] {
+            let s = State { folder: "C:/w" }
+            // An older one went back before all this, and that is over.
+            s.end_change()
+            s.note([wrote("the old words", "the old words, typed")], 1)
+            // Git has the first words from here on.
+            let refused = s.enter_all()
+            if typed_on { s.note([wrote("the old words, typed", "the old words, typed on")], 2) }
+            let last = if typed_on { "the old words, typed on" } else { "the old words, typed" }
+            if goes_back { s.end_change(); s.note([wrote(last, "the old words")], 3) }
+            let _ = s.on(.Kept { at: 4, trouble: "git says no", left: refused.clone() })
+            let told = say(plan(store([("Wiki/a.md", "the old words")]), s.done, [lies("Wiki/a.md", if goes_back { "the old words" } else { last }, 3)], false, 9))
+            // Without an old version the typing is still one change.
+            let want = if goes_back { "you Wiki/a.md: the old words, typed at 1${if typed_on { ", you Wiki/a.md: the old words, typed on at 2" } else { "" }}, you Wiki/a.md: the old words at 3" } else { "you Wiki/a.md: ${last} at ${if typed_on { "2" } else { "1" }}" }
+            std.test.assert_eq_str("typed on ${typed_on}, goes back ${goes_back}", told, want)
+        }
+    }
+}
+
+test "in a new store only what is seen first of a page was there before (#1235)" {
+    // `new.md` was made here, so the one who wrote over it is somebody, although the store is new.
+    let all = plan(store([]), [did("Wiki/new.md", .None, of("n"), 6)], [lies("Wiki/new.md", "theirs", 7), lies("Wiki/old.md", "1", 2)], true, 9)
+    assert say(all) == "before Wiki/old.md: 1 at 2, you Wiki/new.md: n at 6, other Wiki/new.md: theirs at 7"
+    // And the one who took it away.
+    assert say(plan(store([]), [did("Wiki/new.md", .None, of("n"), 6)], [], true, 9)) == "you Wiki/new.md: n at 6, other Wiki/new.md: gone at 9"
 }
 
 test "the words of the person come before the words of somebody else, also when only these lie on the disk" {
