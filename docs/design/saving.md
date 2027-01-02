@@ -89,13 +89,13 @@ An old day, an old task or old notes of the map go back in the same line (`write
 stateDiagram-v2
   open --> checking: the cross
   checking --> open: Keep editing
-  checking --> leaving: all passwords have names
+  checking --> leaving: the vault has all passwords
   leaving --> gone: the last flag is back
   leaving --> gone: "Close anyway"
   gone --> [*]: the workers finish without a window
 ```
 
-- Once the passwords have names, a save still waiting after 1.2 seconds says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
+- Once the passwords have names, and the vault has what was decided in Secrets ([secrets.md](secrets.md)), a save still waiting after 1.2 seconds says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
 - **Somebody signs out or switches the computer off.** Windows asks each window first. Workspace says no, with the reason "Saving your pages", and closes as after the cross; Windows then goes on by itself (`pkg/desktop/session.blood`). When it takes about a second or longer, Windows shows the reason with "Sign out anyway" and "Cancel". Before, the window said yes and was ended at once: in a real sign-out 3 of 20 letters were lost on a quick disk and all 20 on a slow one, and now none (workspace-evidence, `docs/design/trials/938-session-end`). To say yes and to hold the next answer until all is saved, as Chromium does (`BrowserProcessImpl::EndSession`), was tried too: the thread of the window stands still meanwhile, and ours is the one that gives the last words away. Whoever ends the session by force still loses what was typed since the last save.
 - It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
 - Words that the disk refused hold nobody up when they stand in the list: the next start saves them. When the disk refused the list too, as a full one does, the window says that they are not saved, stays, and tries again every two seconds.

@@ -127,13 +127,15 @@ stateDiagram-v2
   Waiting --> Open: Review
   [*] --> Open: Type a password
   Open --> Saving: Save, Enter, or Generate and save
-  Open --> Waiting: another place, without the letters
+  Open --> Waiting: another place, without the letters, or with those that the disk refused
   Open --> [*]: Cancel or Esc. One's own ends in another place too
   Saving --> Waiting: the disk says no, with the letters and the reason
   Saving --> [*]: saved, not certain, or the name is taken
 ```
 
-**Save takes the form away**, as in Edit. A slow disk holds nobody: the page is there again, says what is being saved, and the keys are in the field for the next name. When the disk says no, nothing is lost: the page says why, and **Review request** (or **Review password**) opens the form with what was typed. It does not open by itself, for by then somebody may be writing elsewhere.
+**Save takes the form away**, as in Edit. A slow disk holds nobody: the page is there again, says what is being saved, and the keys are in the field for the next name. When the disk says no, what was typed is kept in the window: the page says why, and **Review request** (or **Review password**) opens the form with it, also after a look at another place. The next letter in the field takes the decision back. It does not open by itself, for by then somebody may be writing elsewhere.
+
+**At the close** a decision counts like a password in a page (#1095, [saving.md](saving.md)): the window waits until the vault has it. Refused, before the cross or after it, it says so with the reason, tries the same words again every two seconds, and has no "Close anyway". **Keep editing** leads back, and **Cancel** in Secrets gives it up. Words that were typed and never decided go with the window, as with Cancel. Tests: "Close in the same frame …" and "a password decided in Secrets …" in `app/leaving_tests.blood`.
 
 One pending request. While it waits, a person cannot begin one of their own: the page says so, and **Cancel** makes room. Asking again with the same name, method and details returns its ticket. A different offer is refused while this one waits. The last 200 answers belong to this window only. Cancel or Esc discards the entry before Save and is the refusal that the agent hears about. Going to another place decides nothing: the letters are gone, and the request waits in the menu as before. A late press or clipboard answer for it has no say in a later decision. A lost answer, restart or unknown ticket is no reason to try again automatically.
 
