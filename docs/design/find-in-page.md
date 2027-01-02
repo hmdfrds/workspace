@@ -12,7 +12,7 @@ Ctrl+F opens a small bar in the upper right corner of the page: the words, "2 of
 | Enter, Shift+Enter | the next place, the one before. After the last one comes the first |
 | Esc | closes the bar, from the page too. The words that were found stay marked, with the caret behind them |
 
-It works on a day, on the page of a task and on a page of the wiki. In the field of the chat Ctrl+F searches the page beside it. In Agents the key stays with opencode.
+It works on a day, on the page of a task and on a page of the wiki. In the field of the chat Ctrl+F searches the page beside it. In Agents the key stays with opencode. The lines of an opened change and of a file on the Map have the same bar ([find-in-changes.md](find-in-changes.md), "In the lines of an opened change").
 
 ## What is searched
 
