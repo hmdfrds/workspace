@@ -657,7 +657,7 @@ Whoever needs larger letters has told Windows so: Settings, Accessibility, Text 
 
 - **The whole window grows, not only its letters.** Every row is as high as its letters and every column as wide as its words, so letters alone would be cut off. It is the same as a larger display scale, for this one window. What fits into it gets less.
 - **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now. Windows tells a window its size only when it becomes another one, so one that is maximised or fills the screen (F11) is told by the program itself (`desktop.put_back`).
-- **Up to 160 percent.** Blood allows no more, and Windows goes up to 225.
+- **Up to 160 percent, and 200 is next.** Windows goes up to 225, and Blood allowed 160 until 0.0.28. 0.0.30 allows 200 (`pkg/ui/host/abi.blood:285`), which is what WCAG 2.2, 1.4.4 asks for. It was not raised together with the compiler (#1347) but is a change of its own: at 200 percent every place has to be looked at first, in a small window too.
 - **The number is read from the registry** (`pkg/desktop/letters.blood`) at each look, as for "Animation effects". Windows gives it to other programs by WinRT, which reads the same one.
 - Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer. These keys change something else: the letters of the pages, 16 or 17, as the buttons in Settings do ([acts.md](acts.md)).
 
