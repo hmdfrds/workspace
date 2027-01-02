@@ -137,7 +137,7 @@ M = [
  ('79 small letters fill the column', 'draw.blood', 'std.num.min(wide, if size < look.SMALL { TINY_WIDE } else { SMALL_WIDE })', 'wide'),
  ('80 a ready answer does not say its number', 'questions.blood', '"${ix + 1}. ${c.words}$', '"${c.words}$'),
 ]
-ONLY = ('27', '80')
+ONLY = ('80',)
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
@@ -152,7 +152,7 @@ if sys.argv[1] == 'check':
     print(len(M), 'mistakes,', bad, 'without a place'); sys.exit(bad > 0)
 part, parts = int(sys.argv[2]), int(sys.argv[3])
 def tests():
-    r = subprocess.run('blood test pkg/brainstorm pkg/editor -k "a field is sent by Enter" -k "in a field for several lines" -k "keeper: one that was no text" -k "area:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
+    r = subprocess.run('blood test pkg/brainstorm pkg/editor -k "a field is sent by Enter" -k "in a field for several lines" -k "keeper: one that was no text" -k "area:" -k "parts:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
     o = r.stdout + r.stderr; n = re.search(r'picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=\d+ refused=(\d+)', o)
     return o, n.groups() if n else None, sorted({(x, 'seen') for x in re.findall(r"rerun: blood test '(?:brainstorm\.|editor\.)?(.*?)' --engine", o)})
 o, n, _ = tests(); print('RIGHT CODE', n, flush=True)
