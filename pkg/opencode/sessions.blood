@@ -18,7 +18,7 @@ fn look_at(door: talk.Door, chat: str, since: i64, mut family: Family) -> talk.L
     let missing: Vec<str> = [chat.clone()]
     for w in all { if !missing.contains(w.top) { missing.push(w.top.clone()) } }
     for id in missing { if !tops.any(|t| t.row.at.chat == id) { tops.push(read_alone(door, id, mut family)?) } }
-    let questions = asked_in(door, [w.id.clone() for w in all], mut family, mut deaf)?
+    let questions = family.read_asks(door, [w.id.clone() for w in all], mut deaf)?
     let rows: Vec<talk.Row> = []
     for t in tops {
         let row = t.row.clone()
@@ -36,8 +36,8 @@ fn look_at(door: talk.Door, chat: str, since: i64, mut family: Family) -> talk.L
             if work.find_index(|w| w.id == id) is .Some(ix) { one.via = work[ix].via.clone() }
             row.asks.push(one)
         } } } }
-        // Nobody says yes here for the person's own ones: the window with the session does, when it was opened to do so (`--yolo`), and one without that is the person's wish.
-        if mine || t.kin.ours { row.asks = let_pass(door, row.asks) }
+        // Nobody says yes here for another one: the window with the session does, when it was opened to do so (`--yolo`), and one without that is the person's wish.
+        if mine { row.asks = let_pass(door, row.asks) }
         row.lost = family.cut.any(|c| c.top == row.at.chat && c.began > row.began)
         if !mine && row.idle <= since { row.viewed = std.num.max(row.viewed, row.idle) }
         rows.push(row)
@@ -50,10 +50,15 @@ fn look_at(door: talk.Door, chat: str, since: i64, mut family: Family) -> talk.L
 priv const EVERY: str = "/api/session?archived=false&limit=1000000"
 priv const NEWEST: str = "/api/session?parentID=null&archived=false&limit=100"
 
-/// The rows of all at the top, the newest first. The chat does not need them, so a version of opencode that does not answer this breaks only what stands beside it.
+/// The rows of all at the top, the newest first. The chat does not need them, so a version of opencode that answers this with an error breaks only what stands beside it. One session that opencode
+/// cannot read is enough for such an error (core/src/session/info.ts:11), and it can be an old one. Then the newest are asked for at once.
 /// `active`: a helper that is at work is not cut. It was asked before the list, so one that began in between has an event that says so.
 priv fn Family.read_tops(mut f: Family, door: talk.Door, chat: str, active: Vec<str>, mut deaf: bool) -> Vec<Top> needs { http.Client } fails { NoAnswer } {
-    let all = read_each(answer_to(door, if f.whole { NEWEST } else { EVERY })?, |n: std.json.DocNode| -> Option<Top> { read_top(n, door.linux) }, mut deaf)
+    let all: Vec<Top> = []
+    let odd = false
+    if !f.whole { all = read_each(answer_to(door, EVERY)?, |n: std.json.DocNode| -> Option<Top> { read_top(n, door.linux) }, mut odd); f.whole = true }
+    if all.len() == 0 { odd = false; all = read_each(answer_to(door, NEWEST)?, |n: std.json.DocNode| -> Option<Top> { read_top(n, door.linux) }, mut odd) }
+    if odd { deaf = true }
     for t in all { f.kin.insert(t.row.at.chat.clone(), t.kin.clone()) }
     let tops: Vec<Top> = []
     let have = std.Set.new<str>()
@@ -68,7 +73,6 @@ priv fn Family.read_tops(mut f: Family, door: talk.Door, chat: str, active: Vec<
         if one.kin.since > 0 && one.kin.above == "" { have.insert(id.clone()); tops.push(one) }
     }
     for t in f.tops { if !have.contains(t.row.at.chat) { tops.push(t.clone()) } }
-    f.whole = f.whole || all.len() > 0
     f.tops = tops.clone()
     tops
 }
@@ -82,25 +86,26 @@ priv fn read_alone(door: talk.Door, id: str, mut family: Family) -> Top needs { 
     top
 }
 
-/// An answer that says no is an answer: what it was asked for is not known then. No answer at all ends the connection, and the next one asks again.
+/// An error is an answer too: what it was asked for is not known then. No answer at all ends the connection, and the next one asks again.
 priv fn answer_to(door: talk.Door, path: str) -> str needs { http.Client } fails { NoAnswer } {
-    try { ask(door, .Get, path, "")? } catch { NoAnswer { uncertain: false, .. } => "", _ => ? }
+    try { ask(door, .Get, path, "")? } catch { NoAnswer { silent: false, .. } => "", _ => ? }
 }
 
-/// What those at work ask. opencode keeps its questions by the folder (packages/protocol/src/groups/permission.ts:29 and form.ts:12, v2.6.4), so two requests are enough for all that work in one.
-/// Only a conversation that is at work can wait for an answer, and its folder is open there already: asking opens none.
-priv fn asked_in(door: talk.Door, working: Vec<str>, mut family: Family, mut deaf: bool) -> Vec<talk.Question> needs { http.Client } fails { NoAnswer } {
-    let folders: Vec<str> = []
-    for id in working {
-        let .Some(one) = family.find(door, id)? else { deaf = true; continue }
-        if one.folder == "" || one.hidden { deaf = true; continue }
-        if !folders.contains(one.folder) { folders.push(one.folder.clone()) }
-    }
+/// What those at work ask. Each is asked once, and again after an event about its questions: only a conversation that is at work can wait for an answer. The list of a folder would be one request for
+/// many, but it leaves out who works in an environment, and opencode tells nobody who does (`PublicRef`, schema/src/location.ts:14, v2.6.4).
+priv fn Family.read_asks(mut f: Family, door: talk.Door, working: Vec<str>, mut deaf: bool) -> Vec<talk.Question> needs { http.Client } fails { NoAnswer } {
     let all: Vec<talk.Question> = []
-    for folder in folders {
-        let place = "?location%5Bdirectory%5D=${escaped(folder)}"
-        for q in read_each(answer_to(door, "/api/permission/request${place}")?, read_question, mut deaf) { all.push(q.clone()) }
-        for q in read_each(answer_to(door, "/api/form${place}")?, read_form, mut deaf) { all.push(q.clone()) }
+    let known = std.mem.replace(mut f.asks, std.Map.new<str, Vec<talk.Question>>())
+    for id in working {
+        let odd = false
+        let some: Vec<talk.Question> = if known.lookup(id) is .Some(k) { k.clone() } else {
+            let found = read_each(answer_to(door, "/api/session/${id}/permission")?, read_question, mut odd)
+            for q in read_each(answer_to(door, "/api/session/${id}/form")?, read_form, mut odd) { found.push(q.clone()) }
+            found
+        }
+        for q in some { all.push(q.clone()) }
+        // One that was not understood is asked again with the next look.
+        if odd { deaf = true } else { f.asks.insert(id.clone(), some) }
     }
     all
 }

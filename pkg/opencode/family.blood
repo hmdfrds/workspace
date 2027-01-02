@@ -1,13 +1,14 @@
-/// Where each conversation belongs: under which one it was started, and whether this program made it (docs/design/conversation.md, "Whose it is"). opencode says it once, when a conversation is made,
+/// Where each conversation belongs, which is the one that it was started under (docs/design/conversation.md, "Whose it is"). opencode says it once, when a conversation is made,
 /// and it stays true until an event says otherwise. So nobody is asked for it again at each look. Tests: sessions_tests.blood.
 namespace opencode
 
-/// `above`: the one that started it. `ours`: this program made it, and may answer for the person there. `hidden`: it lies in a place whose questions no list tells.
-struct Kin { above: str = "", title: str = "", since: i64 = 0, folder: str = "", ours: bool = false, hidden: bool = false }
+/// `above`: the one that started it.
+struct Kin { above: str = "", title: str = "", since: i64 = 0 }
 
-/// All that is known on this connection. `kin`: where each belongs, by its id. `tops`: the rows of those at the top, as they were read last. `whole`: the list with everything was read, so the newest are
-/// enough from now on. `again`: an event was about its row. `cut`: the helpers whose last turn had no end when the connection began, and who have not begun anew since.
-struct Family { kin: std.Map<str, Kin> = std.Map.new<str, Kin>(), tops: Vec<Top> = [], whole: bool = false, again: Vec<str> = [], cut: Vec<Cut> = [] }
+/// All that is known on this connection. `kin`: where each belongs, by its id. `tops`: the rows of those at the top, as they were read last. `whole`: the list with everything was asked for, so the newest
+/// are enough from now on. `again`: an event was about its row. `cut`: the helpers whose last turn had no end when the connection began, and who have not begun anew since. `asks`: what each of those at
+/// work waits for. An event about its questions takes it out, and then it is asked again.
+struct Family { kin: std.Map<str, Kin> = std.Map.new<str, Kin>(), tops: Vec<Top> = [], whole: bool = false, again: Vec<str> = [], cut: Vec<Cut> = [], asks: std.Map<str, Vec<talk.Question>> = std.Map.new<str, Vec<talk.Question>>() }
 
 /// A helper that was cut, the conversation at its top, and when its turn began.
 struct Cut { id: str, top: str, began: i64 }
@@ -18,13 +19,9 @@ struct Working { id: str, top: str, helper: Option<talk.Helper>, via: str }
 /// Where a conversation belongs. `Unclear`: opencode knows it, and what it says about it was not understood.
 enum Place { In(Working), Gone, Unclear }
 
-/// The word that the sessions of this program carry in their metadata. Helpers inherit it, and so does a copy that the person makes of one: that copy is the person's (packages/schema/src/session.ts,
-/// `fork`, and session-metadata.ts, v2.6.4).
-const OURS: str = "workspace"
-
 priv fn read_kin(n: std.json.DocNode, since: i64) -> Option<Kin> {
     if n.get("parentID") is .Some(p) && !p.is_null() && p.as_str() is .None { return .None }
-    .Some(Kin { above: word(n, "parentID"), title: word(n, "title"), since, folder: word_in(n, "location", "directory"), ours: has(n, "metadata", OURS) && !(n.get("fork") is .Some(f) && !f.is_null()), hidden: word_in(n, "location", "workspaceID") != "" })
+    .Some(Kin { above: word(n, "parentID"), title: word(n, "title"), since })
 }
 
 /// One session, as opencode answers it.
@@ -35,23 +32,25 @@ priv fn read_session(text: str, id: str) -> Option<Kin> {
     read_kin(n, moment(n, "created") ?? 0)
 }
 
-/// What an event says about it. One that is renamed, moved or marked anew is read again when it is needed. So is the row of one at the top: looking at it or taking it out of the archive does not
+/// What an event says about it. One that is renamed is read again when it is needed. So is the row of one at the top: looking at it or taking it out of the archive does not
 /// make it one of the newest (core/src/session/projector.ts:1082, v2.6.4).
 fn Family.hear(mut f: Family, event: std.json.DocNode) {
     let kind = word(event, "type")
     let id = word_in(event, "data", "sessionID")
+    // A form has its conversation one step further in (schema/src/form.ts:173, v2.6.4).
+    if kind.starts_with("permission.") || kind.starts_with("form.") { let _ = f.asks.remove(if id == "" && event.get("data") is .Some(d) { word_in(d, "form", "sessionID") } else { id.clone() }); return }
     if id == "" { return }
     if kind == "session.created" && event.get("data") is .Some(data) && read_kin(data, match event.get("created") { .Some(x) => x.as_i64() ?? 0, .None => 0 }) is .Some(one) { f.kin.insert(id, one); return }
-    if kind.starts_with("session.execution.") { f.cut.retain(|c| c.id != id) }
+    if kind.starts_with("session.execution.") || kind == "session.deleted" { f.cut.retain(|c| c.id != id) }
     if kind.starts_with("session.execution.") || ROW_CHANGES.any(|k| k == kind) {
         let count = f.tops.len()
         f.tops.retain(|t| t.row.at.chat != id)
         if (f.tops.len() < count || kind == "session.unarchived") && kind != "session.deleted" && kind != "session.archived" { f.again.push(id.clone()) }
     }
-    if kind == "session.renamed" || kind == "session.moved" || kind == "session.metadata.updated" || kind == "session.deleted" { let _ = f.kin.remove(id) }
+    if kind == "session.renamed" || kind == "session.deleted" { let _ = f.kin.remove(id) }
 }
 
-priv const ROW_CHANGES: [str; 7] = ["session.viewed", "session.renamed", "session.archived", "session.unarchived", "session.deleted", "session.moved", "session.metadata.updated"]
+priv const ROW_CHANGES: [str; 5] = ["session.viewed", "session.renamed", "session.archived", "session.unarchived", "session.deleted"]
 
 fn Family.find(mut f: Family, door: talk.Door, id: str) -> Option<Kin> needs { http.Client } fails { NoAnswer } {
     if f.kin.lookup(id) is .Some(one) { return .Some(one) }
@@ -69,7 +68,7 @@ fn Family.climb(mut f: Family, door: talk.Door, chat: str, id: str) -> Place nee
     while at != chat {
         if at == "" || at.starts_with(".") || escaped(at) != at || seen.contains(at) { return .Unclear }
         seen.push(at.clone())
-        let .Some(one) = try { f.find(door, at)? } catch { NoAnswer { gone: true, .. } => return .Gone, _ => ? } else { return .Unclear }
+        let .Some(one) = try { f.find(door, at)? } catch { NoAnswer { gone: true, .. } => return .Gone, NoAnswer { silent: false, .. } => return .Unclear, _ => ? } else { return .Unclear }
         if one.above == "" { break }
         if helper is .None { helper = .Some(talk.Helper { id: at.clone(), title: one.title.clone(), since: one.since }) }
         // The last one below the top.
