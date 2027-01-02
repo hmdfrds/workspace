@@ -50,6 +50,12 @@ extern service Trial {
     priv fn process_of(window: u64, @ptr mut to: [u32]) -> u32 = "GetWindowThreadProcessId";
     @target(os = "windows")
     priv fn seen(window: u64) -> i32 = "IsWindowVisible";
+    @target(os = "windows")
+    priv fn active() -> u64 = "GetActiveWindow";
+    @target(os = "windows")
+    priv fn in_front() -> u64 = "GetForegroundWindow";
+    @target(os = "windows")
+    priv fn kind(window: u64, @ptr mut to: [u16], room: i32) -> i32 = "GetClassNameW";
 }
 
 priv const AT: Place = Place { x: 10, y: 20, w: 300, h: 200 }
@@ -80,17 +86,30 @@ priv fn stands(window: u64) -> str needs { Trial } {
     "${all[0]} ${all[1]} ${all[2] - all[0]} ${all[3] - all[1]}"
 }
 
+/// The process of the browser whose page stands in this window. 0: none. The library puts a window of our own process around that of the browser, so it is the first one that is not ours.
+priv fn browser_of(window: u64) -> u32 needs { Trial } {
+    let (ours, its) = ([0u32], [0u32])
+    let _ = Trial.process_of(window, mut ours)
+    let at = window
+    loop {
+        // GW_CHILD
+        at = Trial.inside(at, 5)
+        if at == 0 { return 0 }
+        let _ = Trial.process_of(at, mut its)
+        if its[0] != ours[0] { return its[0] }
+    }
+}
+
 /// How many windows that one sees stand for themselves and belong to the browser of this page.
 priv fn windows_beside(window: u64) -> u64 needs { Trial } {
-    let (mine, its) = ([0u32], [0u32])
-    // GW_CHILD: our host, and the browser's own window in it.
-    let _ = Trial.process_of(Trial.inside(Trial.inside(window, 5), 5), mut mine)
+    let (browser, its) = (browser_of(window), [0u32])
+    assert browser != 0
     let (n, at) = (0u64, 0u64)
     loop {
         at = Trial.next_window(0, at, wide("Chrome_WidgetWin_1"), 0)
         if at == 0 { return n }
         let _ = Trial.process_of(at, mut its)
-        if its[0] == mine[0] && Trial.seen(at) != 0 { n += 1 }
+        if its[0] == browser && Trial.seen(at) != 0 { n += 1 }
     }
 }
 
@@ -160,12 +179,33 @@ priv fn turns(files: Vec<File>, missing: str, done: |str| -> bool) -> Vec<str> n
             if done(log[log.len() - 1]) { return log }
         }
         if done("") { return log }
-        if std.sys.Clock.now() - since > PATIENCE_NS { std.test.assert_eq_str(missing, std.text.join(log, "\n"), ""); return log }
+        if std.sys.Clock.now() - since > PATIENCE_NS { std.test.assert_eq_str(missing, "heard: ${std.text.join(log, "\n")}", ""); return log }
     }
 }
 
+/// Who has the keys: "ours" is the window itself. Of any other, what Windows knows, for whoever reads why a test is red.
+priv fn who(window: u64) -> str needs { Trial } {
+    let has = Trial.has_keys()
+    if has == window { return "ours" }
+    let (ours, its, name) = ([0u32], [0u32], Vec.filled(256, 0u16))
+    let _ = Trial.process_of(window, mut ours)
+    let said: Vec<str> = []
+    for (what, at) in [("keys", has), ("active", Trial.active()), ("in front", Trial.in_front())] {
+        if at == 0 { said.push("$what: nobody"); continue }
+        let _ = Trial.process_of(at, mut its)
+        let n = Trial.kind(at, mut name, 256)
+        said.push("$what: ${std.utf16.utf16_to_utf8_lossy(name[0..n.to_u64()])} ${if at == window { "(ours)" } else if its[0] == ours[0] { "of this program" } else { "of ${its[0]}" }}")
+    }
+    std.text.join(said, ", ")
+}
+
 /// Turns until our window has the keys.
-priv fn home(files: Vec<File>, window: u64) -> Vec<str> needs { Trial, Views, std.sys.Clock, std.test.Asserts } { turns(files, "the keys did not come back", |last: str| -> bool { last == "" && Trial.has_keys() == window }) }
+priv fn home(files: Vec<File>, window: u64) -> Vec<str> needs { Trial, Views, std.sys.Clock, std.test.Asserts } {
+    let since = std.sys.Clock.now()
+    let log = turns(files, "", |last: str| -> bool { last == "" && (Trial.has_keys() == window || std.sys.Clock.now() - since > PATIENCE_NS / 2) })
+    std.test.assert_eq_str("the keys came back", who(window), "ours")
+    log
+}
 
 priv fn page(script: str) -> Vec<File> {
     let tell = "const say = text => chrome.webview.postMessage(text)\n"
@@ -245,14 +285,14 @@ test "a page that loads itself anew is the same page, and one that says too much
         defer std.test.TempDir.close_quiet(move dir)
         in_window(dir.path(), loader()) { window =>
             open(7, "http://retro.localhost", AT)
-            let (since, process) = (std.sys.Clock.now(), 0u32)
-            while process == 0 && std.sys.Clock.now() - since < PATIENCE_NS { for c in turn() { if c.what is .Ready { process: p } { process = p } } }
             let files = page("if (location.search) { say('anew'); setInterval(() => { for (let n = 0; n < 10; n++) say('n'.repeat(1 << 20)) }, 20) } else { history.replaceState(null, '', '?tab=2'); location.reload() }")
             files.push(File { name: "localhost/?tab=2", kind: "text/html", body: files[0].body.clone() })
             let first = until(files, "anew")
-            std.test.assert_eq_str("until it is there again", std.text.join(first, "\n"), "asked 7: GET http://retro.localhost/\nasked 7: GET http://retro.localhost/main.js\nasked 7: GET http://retro.localhost/?tab=2\nasked 7: GET http://retro.localhost/main.js\nsaid 7: anew")
+            std.test.assert_eq_str("until it is there again", std.text.join(first, "\n"), "ready 7\nasked 7: GET http://retro.localhost/\nasked 7: GET http://retro.localhost/main.js\nasked 7: GET http://retro.localhost/?tab=2\nasked 7: GET http://retro.localhost/main.js\nsaid 7: anew")
+            let process = browser_of(window)
+            assert process != 0
             // A window that has other things to do for a while: what the page says waits.
-            since = std.sys.Clock.now()
+            let since = std.sys.Clock.now()
             let last: Vec<Came> = []
             while !last.any(|c: Came| c.what is .Failed { why: _ }) && std.sys.Clock.now() - since < PATIENCE_NS {
                 last = heard()
@@ -300,6 +340,7 @@ test "whoever leaves while a page opens leaves nothing behind, and the browser e
                 }
             }
             assert here == 2
+            assert browser_of(window) == process
             // SYNCHRONIZE
             let browser = Trial.process(0x10_0000, 0, process)
             assert browser != 0
@@ -409,7 +450,11 @@ test "the keys go to the page with a press in it or with `keys`, and come back w
         in_window(dir.path(), loader()) { window =>
             let files = page("say('here')")
             open(1, "http://a.localhost", AT)
+            // Given while it opens, they come as soon as it is there.
+            keys(1)
             let _ = until(files, "here")
+            let _ = turns(files, "the page did not get the keys when it was there", |last: str| -> bool { last == "" && Trial.has_keys() != window && Trial.has_keys() != 0 })
+            keys(0)
             // GW_CHILD: our host, and the browser's own window in it.
             let host = Trial.inside(window, 5)
             let inner = Trial.inside(host, 5)
@@ -425,7 +470,7 @@ test "the keys go to the page with a press in it or with `keys`, and come back w
             assert Trial.has_keys() != window
             // A press in our window, and only then the page says that it has the keys.
             let _ = Trial.send(window, 0x201, 1, 0)
-            assert Trial.has_keys() == window
+            std.test.assert_eq_str("who has them", who(window), "ours")
             let _ = Trial.send(window, 0x202, 0, 0)
             let _ = Trial.give_keys(inner)
             std.test.assert_eq_str("too late", std.text.join(home(files, window), "\n"), "")
@@ -441,7 +486,10 @@ test "the keys go to the page with a press in it or with `keys`, and come back w
             std.test.assert_eq_str("Tab", std.text.join(turns(files, "no Left", |last: str| -> bool { last.starts_with("left") }), "\n"), "left 1: false")
             // One that is not seen, or lies under Search, has no keys and gets none.
             place(1, AT, false)
-            assert Trial.has_keys() == window
+            std.test.assert_eq_str("who has them", who(window), "ours")
+            keys(1)
+            for _ in 0..5 { let _ = turn() }
+            std.test.assert_eq_str("who has them", who(window), "ours")
             // Seen again it has to get them anew, also when they were on their way to it.
             for asked in [false, true] {
                 if asked { keys(1); place(1, AT, false) }
@@ -453,7 +501,7 @@ test "the keys go to the page with a press in it or with `keys`, and come back w
             cover(1, true)
             keys(1)
             for _ in 0..5 { let _ = turn() }
-            assert Trial.has_keys() == window
+            std.test.assert_eq_str("who has them", who(window), "ours")
         }
     }
 }
