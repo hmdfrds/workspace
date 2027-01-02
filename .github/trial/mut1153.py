@@ -35,7 +35,7 @@ mutlib.run([
 (V,"words: [out, ...words]","words"),
 (H,"notes.push(code.slice(begins, at))","{}"),
 (V,"/^(data|blob):/i.test(src)","false"),
-(V,"if (!files.some(f => f.name === name)) files","files"),
+(V,"if (!files.some(f => f.name === name)) {","{"),
 (H,"[script, ...printed]","[script]"),
 (H,"[...notes, ...words]","[]"),
 (H,"  process.chdir(FOLDER)\n",""),
