@@ -27,7 +27,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The build of ws.exe failed.' }
 } finally { Pop-Location }
 $version | Out-File -Encoding ascii (Join-Path $to 'version.txt')
-# The names of its functions. Blood looks for them in the folder of the program when that dies, and writes them into the report (compiler/llvm/llvm_crash_unwind.blood:936 of v0.0.28).
+# The names of its functions. Blood looks for them in the folder of the program when that dies, and writes them into the report (compiler/llvm/llvm_crash_unwind.blood:938 of v0.0.30).
 Copy-Item -Force (Join-Path $target 'workspace.pdb') $to
 $tool = (Get-Command rust-objcopy, llvm-objcopy -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 # A window program. Without this, Windows opens a black console window next to it; the package file of Blood 0.0.21
@@ -47,7 +47,7 @@ if (-not $runtime) { throw 'vcruntime140.dll was not found in Visual Studio.' }
 Copy-Item -Force $runtime.FullName $to
 # The licence says itself that it goes with every copy (#51).
 Copy-Item -Force (Join-Path $PSScriptRoot '..\LICENSE') (Join-Path $to 'LICENSE.txt')
-# What belongs to others, in words and with their texts. Blood packs its three beside its `bin` (tools/install/package-windows.ps1:340 of v0.0.28). They are those of the Blood in PATH:
+# What belongs to others, in words and with their texts. Blood packs its three beside its `bin` (tools/install/package-windows.ps1:340 of v0.0.30). They are those of the Blood in PATH:
 # when that one hands over to the version that workspace.blood names, they are of the other one. On GitHub, where the releases are built, both are the same (.github/actions/setup).
 $texts = Join-Path $to 'Licences of the parts'
 New-Item -ItemType Directory -Force (Join-Path $texts 'Blood') | Out-Null

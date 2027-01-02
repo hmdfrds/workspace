@@ -48,7 +48,7 @@ private static string Cut(string raw) {
     return name.Length > 256 ? name.Substring(0, 256) : name;
 }
 
-// For each place in the program its function and how far behind its beginning, or null. This is Blood's own rule (compiler/llvm/llvm_crash_unwind.blood, v0.0.28: `push_win_pdata_fn_start`,
+// For each place in the program its function and how far behind its beginning, or null. This is Blood's own rule (compiler/llvm/llvm_crash_unwind.blood, v0.0.30: `push_win_pdata_fn_start`,
 // `push_win_sym_lookup`, `push_blood_demangle_ir`), so a report gets the names that it would have had. The nearest name before a place can be that of another function: it counts when the
 // function does not begin behind it, and only within 4 MiB. `faults` are the places that failed; all others are where a call comes back to, which can lie behind the end of the function that called,
 // so the byte before is asked for.

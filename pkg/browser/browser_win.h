@@ -16,7 +16,7 @@
 // What came, as browser.blood reads it.
 enum { SAID = 1, READY, FAILED, TOOK, LEFT, KEY, ASKED, GOES };
 
-// Messages to our own window, far above those of Blood (WM_APP + 1, shell_win.c:10 of v0.0.28).
+// Messages to our own window, far above those of Blood (WM_APP + 1, shell_win.c:10 of v0.0.30).
 enum { KEYS_TO_PAGE = WM_APP + 201, WARMED = WM_APP + 202, FAILS = WM_APP + 203 };
 
 typedef struct View View;

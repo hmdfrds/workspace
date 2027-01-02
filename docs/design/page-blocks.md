@@ -94,7 +94,7 @@ stateDiagram-v2
 - What is drawn is the same text as after the word is written. So a click lands where it was seen.
 - **One rule:** the input method has a word exactly when the page has it. When the page wrote it because of a click, the input method is told to forget it, or it would come twice.
 - Blood has the input method on only for its own fields of one line. [The hands](../../app/hands.blood) say where the next letter is written in all other places, and the words to choose from stand below it.
-- Blood's own field does it the same way (0.0.28, `pkg/ui/slab/field.blood:342`). **Refused:** the word in the text with a mark around it, as in a browser (CodeMirror 6.43.15, `src/docview.ts:79`). There whoever saves, joins or searches has to leave it out, and one that forgets writes half a word on the disk.
+- Blood's own field does it the same way (0.0.30, `pkg/ui/slab/field.blood:389`). **Refused:** the word in the text with a mark around it, as in a browser (CodeMirror 6.43.15, `src/docview.ts:79`). There whoever saves, joins or searches has to leave it out, and one that forgets writes half a word on the disk.
 
 ## The tests that would break it
 
@@ -107,4 +107,4 @@ stateDiagram-v2
 ## Limits
 
 - An old version of a page and "Changed since you last saw it" show their tables in the column of text: step 3 is left out there too.
-- The chat asks for the 20 newest pictures and boards; older ones are links. The window holds 1,024 pictures at most (Blood 0.0.28).
+- The chat asks for the 20 newest pictures and boards; older ones are links. The window holds 1,024 pictures at most (Blood 0.0.30).

@@ -1,6 +1,6 @@
 // How much a program takes with all that it has started. Tests: serve_tests.blood.
 //
-// A job object of Windows goes around it, and it is only for looking: to end all of it is the job of the one that Blood has around it, whose handle it keeps to itself (std/sys/process/capture.blood, 0.0.28). Windows lets one lie
+// A job object of Windows goes around it, and it is only for looking: to end all of it is the job of the one that Blood has around it, whose handle it keeps to itself (std/sys/process/capture.blood, 0.0.30). Windows lets one lie
 // inside the other since Windows 8 (learn.microsoft.com, "Nested Jobs"). What a process in it starts is in it too, also when its parent has ended since.
 //
 // It is put there just after the start, and what the program has started before that is not in it: 5 ms late it was one process in 5 of 5 starts, 40 ms late the server itself behind a .cmd

@@ -160,7 +160,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
 4. **No prefixes.** The package gives the name: `wiki.State`, `wiki.Page`, not `WikiState`, `wiki_page`. What works on a
    type is a method of it.
 5. **Small outside.** `priv` for everything that no other file needs. Without it a name is public in Blood
-   (`docs/style.md` of Blood 0.0.28, "Visibility").
+   (`docs/style.md` of Blood 0.0.30, "Visibility").
 6. **Files by concept**, about 100 to 500 lines. The file named like the package holds `State`, `Msg` and `on` and is the
    one to read first. No `utils`, no `common`.
 7. **Tests stand beside the code** as `*_tests.blood`, and every file says in its first lines which tests prove it.

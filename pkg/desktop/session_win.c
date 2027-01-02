@@ -1,4 +1,4 @@
-// The answer of the window when Windows asks whether the session may end, for session.blood. In C, for Windows calls it: Blood 0.0.28 answers itself and says yes
+// The answer of the window when Windows asks whether the session may end, for session.blood. In C, for Windows calls it: Blood 0.0.30 answers itself and says yes
 // (pkg/ui/win/shell_win.c:1983), and has no place where a program could say something else.
 #define UNICODE
 #include <windows.h>

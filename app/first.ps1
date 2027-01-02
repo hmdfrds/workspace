@@ -43,7 +43,7 @@ function Test-Small([string]$HomeFolder, [string]$What) {
     "${What}: it says so and ends"
 }
 
-# What stands in the window, as a screen reader gets it (pkg/ui/win/uia_win.c, Blood 0.0.28). Without spaces: a long line can go on below.
+# What stands in the window, as a screen reader gets it (pkg/ui/win/uia_win.c, Blood 0.0.30). Without spaces: a long line can go on below.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Get-Words([IntPtr]$Window) {
     $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
