@@ -25,6 +25,7 @@ flowchart LR
 | a **rule** of ours left something out | Not read: the oldest changes of shop (only the newest are counted). In the rest: Nothing changed since Fri | At least 12 files changed since Fri |
 
 - It stays one line, in the place of the ordinary one. On an ordinary morning nothing is different.
+- Below the map the last answer stays for the first second of a look that the clock begins (rule 14 of the Map).
 - What failed is always named. What a rule leaves out is named only beside "nothing", where it could make the sentence false.
 - The gap comes first, for a narrow window cuts the end.
 - What the person took out of the settings is no gap. A limit that always holds is none either: it stands in the words ("The reading is incomplete.").
@@ -39,7 +40,7 @@ Elasticsearch (`_shards.failed`), the Language Server Protocol (`isIncomplete`) 
 
 The line below the map ([#1127](https://github.com/hmdfrds/workspace/issues/1127)), `State.far` in `pkg/map/marks.blood`:
 
-1. **While Changes asks anything, nothing is final.** And whoever opens a page while git still answers for another one gets a look of its own at once, when that round does not bring what the page needs. One function knows that for the Map, for Changes and for a visit (`State.comes`, `pkg/changes/guest.blood`).
+1. **While Changes asks anything, nothing is final**, but for the second of rule 14. And whoever opens a page while git still answers for another one gets a look of its own at once, when that round does not bring what the page needs. One function knows that for the Map, for Changes and for a visit (`State.comes`, `pkg/changes/guest.blood`).
 2. **While the files of a project are asked for, the old ones do not count.**
 3. It goes over the projects it is about, not over those that came.
 4. A history that could not be read is a gap. One is none yet: in a comparison of two versions a git that gave no answer is taken for "has no such version" (`pkg/vcs/story.blood`), and the line says "Nothing" beside it. That comes with [#1124](https://github.com/hmdfrds/workspace/issues/1124), which writes that reading anew.
@@ -52,7 +53,7 @@ The line below the map ([#1127](https://github.com/hmdfrds/workspace/issues/1127
 11. When git does not say what is not committed, that is a gap of that project. When its own settings name a program for its files, it is a gap by rule. Both had a note that took the place of the whole line.
 12. With one person chosen, what others did for the same issue counts too, in whatever project. So a history that comes can change what counts in another project, and each project whose commits are other ones than it counted is counted again.
 13. What is not committed in a worktree is shown in its project. When somebody takes that project out of the settings meanwhile, it is a gap.
-14. **When the clock looks again, every 20 seconds, the last answer stays for the first second** (`State.looks_again`, `pkg/map/marks.blood`), and only then the line says "Reading what changed …". Nobody asked for that look, and mostly nothing moved. It holds for the line and for the text of the box under the mouse, whichever stands there. Who opens the map, comes back to the window or to a visit, or chooses another person, time, change or box asks something, and reads "Reading …" at once. An answer that was not whole when the clock came does not stay. Why: without it the line changed in every look, and stood there 0.2 s longer than before ([what was counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1127-the-map-says/README.md)), where 0.1 s was the limit set before the count. **The price:** for at most a second the line says what was true at the last look.
+14. **When the clock looks again, every 20 seconds, the last answer stays for the first second** (`State.looks_again`, `pkg/map/marks.blood`), and only then the line says "Reading what changed …". Nobody asked for that look, and mostly nothing moved. It holds for the line and for the text of the box under the mouse, whichever stands there. Who opens the map, comes back to the window or to a visit, or chooses another person, time, change or box asks something, and reads "Reading …" at once. An answer that was not whole when the clock came does not stay, and one that stays does so for that look alone: when another look begins within the second, a newer answer may have stood there. Why: without it the line changed in every look, and stood there 0.2 s longer than before ([what was counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1127-the-map-says/README.md)), where 0.1 s was the limit set before the count. **The price:** for at most a second the line says what was true at the last look.
 
 With the mouse on a box its own text takes the place of the line, so its number says itself how far it reaches: "3 changed so far", "at least 3 changed".
 
