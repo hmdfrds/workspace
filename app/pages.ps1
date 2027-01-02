@@ -1,6 +1,6 @@
 # A custom page in the finished program (#1057, #1076, #1089, #1181, #1182, docs/design/pages.md): an agent writes one, puts it to use, asks it and lets it act with ws.exe, and opencode's own engine runs it. The tests
 # of the parts stop before the pipe and the built programs. Red when an answer is another one, when the door is closed to "stop" because questions that hang have taken all its
-# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, when what the page remembers is not whole then (#1089), when an answer of 12 MB is not whole or holds the window (#1181), or when a page that asks Workspace for the tasks hears something else than a terminal (#1182). It opens a real
+# places, when something of a page is still there after the window was closed, when an act in whose middle the program was killed happens twice or is not told as unknown, when what the page remembers is not whole then (#1089), when what that program had in the temporary folder is still there after the next start (#1195), when an answer of 12 MB is not whole or holds the window (#1181), or when a page that asks Workspace for the tasks hears something else than a terminal (#1182). It opens a real
 # window, so GitHub runs it.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Most = 5)
 $ErrorActionPreference = 'Stop'
@@ -65,6 +65,11 @@ function Read-Notes {
     $file = [IO.File]::Open("$page/notes.txt", 'OpenOrCreate', 'Read', 'ReadWrite')
     try { [IO.StreamReader]::new($file).ReadToEnd() } finally { $file.Dispose() }
 }
+# What the Workspace of this trial has in the temporary folder once a page has run, and what one that was killed has left there (pkg/files/room.blood). Always inside @(): a function gives one folder as a text, and the
+# first of a text is a letter.
+$rooms = Join-Path ([IO.Path]::GetTempPath()) 'Workspace'
+$others = @(Get-ChildItem $rooms -Directory -Force -ErrorAction Ignore | ForEach-Object FullName)
+function Get-Rooms { @(Get-ChildItem $rooms -Directory -Force | ForEach-Object FullName | Where-Object { $_ -notin $others -and (Test-Path "$_/pages/hand.mjs") }) }
 function Get-Hands { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*hand.mjs*' -and $_.CommandLine -like "*$name*" }) }
 
 # Until the projects are known, which are looked for after the window is there.
@@ -84,6 +89,8 @@ try {
     Wait-Projects
     $null = Ask @('pages') 0 'nobody has put it to use yet'
     $null = Ask @('pages', 'use', 'shop', 'I want to see what is new') 0 'shop is in use as version 1.'
+    $room = @(Get-Rooms)
+    if ($room.Count -ne 1) { throw "The program has $($room.Count) folders for what runs, and not one" }
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 0 'The tax'
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop', 'loud=yes') 0 'The tax!'
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=none') 1 'There is no project "none"'
@@ -144,6 +151,8 @@ try {
     if (-not $process.WaitForExit(30000)) { throw 'The program does not close' }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (Get-Hands) { if ($clock.Elapsed.TotalSeconds -gt 5) { throw "$((Get-Hands).Count) processes of the page are left" }; Start-Sleep -Milliseconds 100 }
+    # Its lock may stay: when a worker does not come back in time the program ends at once, and the next start takes the folder away.
+    if (Test-Path $room[0]) { $more = @(Get-ChildItem $room[0] -Force | Where-Object Name -ne 'lock'); if ($more) { throw "What ran is left: $($more.FullName)" } }
     'closed: nothing of the page is left'
 
     # The program is killed in the middle of an act, as when Windows ends it. Afterwards the act is unknown, and nobody does it a second time.
@@ -164,10 +173,18 @@ try {
     $data = [IO.File]::ReadAllText("$page/data.json") | ConvertFrom-Json
     if ($data.all.Count -ne 50000 -or @($data.all | Where-Object { $_ -ne $data.n }).Count) { throw "What the page remembers is not whole after save $($data.n)" }
     "killed after save $($data.n): the data is whole"
+    $left = @(Get-Rooms)
+    if ($left.Count -ne 1) { throw "The killed program has left $($left.Count) folders, and not one: then the next lines say nothing" }
     $process = Start-Process $Program -PassThru
     $null = Wait-Window $process
     Wait-Projects
     $null = Ask @('pages', 'ask', 'shop', 'counted') 0 "$($data.n)"
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (Test-Path $left[0]) { if ($clock.Elapsed.TotalSeconds -gt 10) { throw "What the killed program had is still there: $($left[0])" }; Start-Sleep -Milliseconds 100 }
+    $room = @(Get-Rooms)
+    # Had it cleared its own at the start, the page would have made the folder anew, without a lock.
+    if ($room.Count -ne 1 -or -not (Test-Path "$($room[0])/lock")) { throw "The program that runs has lost its own folder: $room" }
+    'what the killed program had is cleared'
     $null = Ask @('pages', 'do', 'shop', '1', 'count') 0 "$($data.n + 1)"
     $null = Ask @('pages', 'about', 'shop') 0 'shop 1 half, by a terminal: nobody knows how it ended'
     $null = Ask @('pages', 'do', 'shop', '1', 'note', 'text=b') 0 'Wrote b'
