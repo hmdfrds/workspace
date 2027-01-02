@@ -38,7 +38,7 @@ static void put(uint32_t kind, uint32_t view, int64_t number, const char *text, 
 // Nothing comes of a view any more that is closed or has failed.
 static BOOL speaks(const View *v) { return v && !v->closed && !v->failed; }
 void workspace_view_put(uint32_t kind, const View *v, int64_t number) { if (speaks(v)) put(kind, v->n, number, NULL, 0); }
-// Its page ends at once and not when the window gets to it: what it goes on sending waits in the browser's part of our own memory, and the program died of that (0xe0000008, in the test of 2 January 2027).
+// Its page ends at once and not when the window gets to it: what it goes on sending piles up in the processes of the browser. Ours had 155 MB at most, all together more than 2 GB (docs/design/browser.md).
 // Posted, for this is called in the middle of a call of the browser.
 void workspace_view_fail(View *v, int64_t why) {
     if (!speaks(v)) return;
@@ -188,7 +188,7 @@ static BOOL of_page(const View *v, const wchar_t *address) {
 void workspace_view_reply(View *v, ICoreWebView2WebResourceRequestedEventArgs *args, int status, const wchar_t *heads, const uint8_t *body, uint64_t size) {
     IStream *stream = size && size <= UINT_MAX ? SHCreateMemStream(body, (UINT)size) : NULL;
     ICoreWebView2WebResourceResponse *response = NULL;
-    // Refused: too large, or a head that is none.
+    // Windows has no room for it, or it is too large.
     if ((size && !stream) || FAILED(ICoreWebView2Environment_CreateWebResourceResponse(v->env, stream, status, status < 300 ? L"OK" : L"No", heads, &response)))
         ICoreWebView2Environment_CreateWebResourceResponse(v->env, NULL, 500, L"No", L"", &response);
     if (response) { ICoreWebView2WebResourceRequestedEventArgs_put_Response(args, response); ICoreWebView2WebResourceResponse_Release(response); }
