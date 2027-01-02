@@ -226,11 +226,12 @@ Ten made-up pages, six of them old, 80 chats for each row, two models ([the tria
 
 - Who has the main line in the folder, or work on top of it, reads nothing of this.
 - **Every folder that the main line has left behind reads it, a task of yesterday too.** There it says the same and is as true: what was merged since is not in the folder.
-- **Where releases are merged forward** the two parted in several places (DSpace: two). A file counts only when the main line has it another way than in each of them.
+- **Where releases are merged forward** the two parted in several places (DSpace: two and three). A file counts when the main line has it another way than in each of them, or when the folder still has it as it was in one of them. What only the release changed again stays out.
 - **Gone is another thing than newer.** A file that the main line deleted or renamed is named as gone, for nobody can read it there.
 - **When git does not say it,** as in a clone without its history, Lead reads that what lies in the folder may not be how it is today, and how the main line is read. The answer then counts as incomplete.
 - **The number misses its bar** of 14 by one, and the folders did not help. It is built all the same, for without it 4 of 18 were right. What would end it is that Lead reads a file as the main line has it ([#1312](https://github.com/hmdfrds/workspace/issues/1312)).
 - A file that only the release changed is not named: the main line has nothing newer there. A fix that was taken over into the release is not named either.
+- **A limit: a page can also be ahead of the code.** It is corrected while the work is still on a branch, and a decision is written down at once ([wiki.md](wiki.md), rule 3). The sentence then calls a decision of yesterday old: 6 of 18 answers were wrong. Two other wordings were tried, 3 and 5 of 18, and the bar was 2. With the last one the smaller model opened the code less often. So the sentence stays, for without it 27 of 32 answers about old pages are wrong. What the program can know about it is [#1316](https://github.com/hmdfrds/workspace/issues/1316).
 - **Not proven:**
   - A large project, where the place in the code is harder to find.
   - What a real helper brings back. In the trial with a release it was played, and always right, so the table counts whether Lead asks for the main line.
