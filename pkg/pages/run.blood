@@ -33,8 +33,12 @@ pub struct Wait { from: u64, since: i64 }
 
 /// `left`: when somebody waited for it last. `sum`: of the script that answers (`Used.sum`), also when it is over. "": it puts the page to use. `act`: it changes something.
 /// `listed`: its first line is in the list, and its end is not. `open`: what its script wants of Workspace or of another page just now.
-/// `above`: another page has called it (calls.blood). `gave`: its answer for that one, as JSON. Everybody else reads `reply`, in words.
-pub struct Run { n: u64, page: str, sum: str = "", act: bool = false, above: Option<Above> = .None, gave: str = "", listed: bool = false, what: What, stage: Stage = .Waits, asked: i64, left: i64, waits: Vec<Wait> = [], open: Option<Open> = .None }
+/// `called`: by another page (calls.blood). `above`: who waits for it there, and nobody once that one has ended. `gave`: its answer for that one, as JSON. Everybody else reads `reply`, in words.
+/// `printed`: what its script has printed until now, for whoever hears that it did not work. `behind`: what stands behind the fault that ended it, when that came from another page.
+pub struct Run { n: u64, page: str, sum: str = "", act: bool = false, called: bool = false, above: Option<Above> = .None, gave: str = "", printed: str = "", behind: str = "", listed: bool = false, what: What, stage: Stage = .Waits, asked: i64, left: i64, waits: Vec<Wait> = [], open: Option<Open> = .None }
+
+/// So many lines of what it printed [choice].
+const PRINTED_MOST: u64 = 40
 
 /// A caller gives up after 30 s (pkg/door/ask.blood). The rest is for the way back [choice].
 const WAIT_MS: i64 = 20_000
@@ -61,13 +65,14 @@ fn Book.find(b: Book, n: u64) -> Option<u64> { b.runs.find_index(|r| r.n == n) }
 
 fn Book.begin(mut b: Book, a: Asked, page: str, move what: What, now: i64) {
     let (sum, act) = if what is .Call { used, deed, .. } { (used.sum(), deed is .Some(_)) } else { ("", false) }
-    b.runs.push(Run { n: b.next, page: page.clone(), sum, act, above: a.above, what: move what, asked: now, left: now, waits: if a.above is .Some(_) { [] } else { [Wait { from: a.from, since: now }] } })
+    b.runs.push(Run { n: b.next, page: page.clone(), sum, act, called: a.above is .Some(_), above: a.above, what: move what, asked: now, left: now, waits: if a.above is .Some(_) { [] } else { [Wait { from: a.from, since: now }] } })
     b.next += 1
 }
 
-/// It came to its end. An act that is in the list gets its second line first.
-fn Book.finish(mut b: Book, ix: u64, status: Status, text: str, now: i64) {
-    b.let_go(ix, now)
+/// It came to its end. An act that is in the list gets its second line first. What goes on without it is told, for nobody else would.
+fn Book.finish(mut b: Book, ix: u64, status: Status, text: str, now: i64) { let more = b.let_go(ix, false, now); b.ends(ix, status, "${text}${if more == "" { "" } else { "\n${more}" }}", now) }
+
+priv fn Book.ends(mut b: Book, ix: u64, status: Status, text: str, now: i64) {
     let reply = Reply { status, text: text.clone() }
     if b.runs[ix].stage is .Begins { id, lost } { if lost is .None { b.runs[ix].stage = .Begins { id, lost: .Some(reply) } }; return }
     if !b.runs[ix].listed { b.over(ix, reply, now); return }
@@ -76,8 +81,11 @@ fn Book.finish(mut b: Book, ix: u64, status: Status, text: str, now: i64) {
     b.runs[ix].stage = .Ends { reply }
 }
 
-/// Everybody who waits hears it.
-priv fn Book.over(mut b: Book, ix: u64, reply: Reply, now: i64) {
+/// Everybody who waits hears it. What was printed comes last, and only when it did not work.
+priv fn Book.over(mut b: Book, ix: u64, last: Reply, now: i64) {
+    let (behind, own) = (std.mem.replace(mut b.runs[ix].behind, ""), std.mem.replace(mut b.runs[ix].printed, ""))
+    let printed = "${behind}${if behind == "" || own == "" { "" } else { "\n" }}${own}"
+    let reply = if last.status is .Read || last.status is .Done || last.status is .Already { last.clone() } else { Reply { status: last.status, text: "${last.text}${beside(printed)}" } }
     for w in b.runs[ix].waits { b.orders.push(.Tell { from: w.from, reply: reply.clone() }) }
     b.runs[ix].waits = []
     b.runs[ix].open = .None
@@ -86,8 +94,13 @@ priv fn Book.over(mut b: Book, ix: u64, reply: Reply, now: i64) {
     b.runs[ix].what = .Told
     let gave = std.mem.replace(mut b.runs[ix].gave, "")
     let .Some(up) = b.runs[ix].above else { return }
-    b.answered(if reply.status is .Read { Given { run: up.run, call: up.call, gave } } else { Given { run: up.run, call: up.call, no: reply.text.clone(), status: "${reply.status}".replace("Status.", "") } }, now)
+    if reply.status is .Read || reply.status is .Done { b.answered(Given { run: up.run, call: up.call, gave }, now); return }
+    // Beside the fault and not in it, for its script may put words of its own behind that.
+    b.answered(Given { run: up.run, call: up.call, no: last.text.clone(), status: "${last.status}".replace("Status.", ""), printed: named(b.runs[ix].page, printed) }, now)
 }
+
+/// Each line with the name before it of whoever printed it, as `docker compose logs` does.
+fn named(name: str, printed: str) -> str { if printed.trim() == "" { "" } else { std.text.join(["${name} | ${l}" for l in printed.trim().split("\n")], "\n") } }
 
 /// What a called run gives back is JSON (hand.blood). For whoever reads it a text is a text.
 priv fn in_words(json: str) -> str { try { std.json.decode<str>(json)? } catch { std.json.Bad { .. } => if json == "null" { "" } else { json.clone() } } }
@@ -122,42 +135,55 @@ fn Book.close(mut b: Book, ix: u64, now: i64) {
 fn Book.stop(mut b: Book, ix: u64, why: str, now: i64) {
     let begun = b.runs[ix].begun()
     match b.runs[ix].stage { .Works { id, .. } | .Begins { id, .. } => b.end(id), .Waits | .Saves { .. } | .Ends { .. } | .Over { .. } => {} }
-    if begun { b.finish(ix, .Unknown, "${why} ${HOW_FAR}", now) } else { b.finish(ix, .Refused, if b.runs[ix].act { "${why} Nothing was done." } else { why }, now) }
+    let _ = b.let_go(ix, true, now)
+    if begun { b.ends(ix, .Unknown, "${why} ${HOW_FAR}", now) } else { b.ends(ix, .Refused, if b.runs[ix].act { "${why} Nothing was done." } else { why }, now) }
+}
+
+/// Its last lines are kept, as of a process (pkg/script/process.blood).
+priv fn Run.prints(mut r: Run, printed: str) {
+    if printed.trim() == "" { return }
+    let all = if r.printed == "" { printed.trim().clone() } else { "${r.printed}\n${printed.trim()}" }
+    let lines = all.split("\n")
+    r.printed = std.text.join([l.clone() for l in lines[lines.len() - std.num.min(lines.len(), PRINTED_MOST)..lines.len()]], "\n")
 }
 
 /// A process said a line. `spent`: something in it failed that nobody caught, so it is not used again: nobody knows what else goes on there (pkg/script/hand.blood).
+/// `printed`: what stands behind the fault of `failed`, when that came from another page.
 /// `call`: it is about a change of what the page remembers (data.blood), or with a `name` about something that it wants of Workspace (calls.blood). `of`: "acts" when that changes something.
 @derive(std.Json)
-struct Line { ready: bool = false, sealed: Option<Offer> = .None, broken: Option<str> = .None, run: u64 = 0, well: Option<str> = .None, failed: Option<str> = .None, spent: bool = false, call: u64 = 0, turn: bool = false, free: bool = false, save: Option<str> = .None, seen: str = "", of: str = "", name: str = "", words: Vec<str> = [] }
+struct Line { ready: bool = false, sealed: Option<Offer> = .None, broken: Option<str> = .None, run: u64 = 0, well: Option<str> = .None, failed: Option<str> = .None, printed: str = "", spent: bool = false, call: u64 = 0, turn: bool = false, free: bool = false, save: Option<str> = .None, seen: str = "", of: str = "", name: str = "", words: Vec<str> = [] }
 
 fn Book.said(mut b: Book, id: u64, line: str, printed: str, now: i64) {
     let at = b.hands.find_index(|h| h.id == id) ?? return
-    let l = try { std.json.decode<Line>(line)? } catch { std.json.Bad { .. } => { b.end_gone(id, "Its process said something that nobody understands.", now); return } }
-    if l.broken is .Some(why) { b.end_gone(id, "${why}${beside(printed)}", now); return }
+    let l = try { std.json.decode<Line>(line)? } catch { std.json.Bad { .. } => { b.end_gone(id, "Its process said something that nobody understands.", now, printed); return } }
+    if l.broken is .Some(why) { b.end_gone(id, why, now, printed); return }
     if l.ready { if b.hands[at].does is .Starts { .. } { b.hands[at].does = .Rests { since: now } }; return }
     // When a question is on its way to it already, that one is the last.
     let .Has { run } = b.hands[at].does else { if l.spent { b.end(id) }; return }
     let ix = b.find(run) ?? return
+    // Also before a call: it may fail after that.
+    b.runs[ix].prints(printed)
     if l.sealed is .Some(offer) { if b.runs[ix].what is .Use { .. } { b.end(id); b.sealed(ix, offer.clone(), now) }; return }
     if l.run != run { return }
     if l.call != 0 { if l.name != "" { b.reaches(ix, id, l) } else { b.changes(ix, id, l) }; return }
     b.hands[at].does = .Rests { since: now }
+    b.runs[ix].behind = l.printed.clone()
     let (page, act) = (b.runs[ix].page.clone(), b.runs[ix].act)
     if l.well is .Some(text) {
-        let says = if b.runs[ix].above is .Some(_) { b.runs[ix].gave = text.clone(); in_words(text) } else { text }
+        let says = if b.runs[ix].called { b.runs[ix].gave = text.clone(); in_words(text) } else { text }
         b.finish(ix, if act { .Done } else { .Read }, if says != "" { says } else if act { "Done." } else { "The answer is empty." }, now)
     }
     // Its script did not say this: it was still at work, as a program is that dies of such a fault.
-    else if act && l.spent { b.finish(ix, .Unknown, "${page} was broken off. ${HOW_FAR} ${l.failed ?? ""}${beside(printed)}", now) }
-    else { let why = l.failed ?? "it did not say why."; b.finish(ix, .Unavailable, if act { "${page} could not do all of it: ${why} Look what is there before you try again.${beside(printed)}" } else { "${page} could not answer: ${why}${beside(printed)}" }, now) }
+    else if act && l.spent { b.finish(ix, .Unknown, "${page} was broken off. ${HOW_FAR} ${l.failed ?? ""}", now) }
+    else { let why = l.failed ?? "it did not say why."; b.finish(ix, .Unavailable, if act { "${page} could not do all of it: ${why} Look what is there before you try again." } else { "${page} could not answer: ${why}" }, now) }
     // An act has its process for itself from beginning to end: so what an act has left behind never breaks off the next one.
     if l.spent || act { b.end(id) }
 }
 
-priv fn Book.end_gone(mut b: Book, id: u64, why: str, now: i64) { b.orders.push(.Work(.End { id })); b.gone(id, why, now) }
+priv fn Book.end_gone(mut b: Book, id: u64, why: str, now: i64, printed: str = "") { b.orders.push(.Work(.End { id })); b.gone(id, why, now, printed) }
 
 /// A process is no more. One that had not begun to work takes the first question that waits for it along: it would fail the next time too, and nobody starts it for ever.
-fn Book.gone(mut b: Book, id: u64, why: str, now: i64) {
+fn Book.gone(mut b: Book, id: u64, why: str, now: i64, printed: str = "") {
     let at = b.hands.find_index(|h| h.id == id) ?? return
     let hand = b.hands[at].clone()
     b.hands.retain(|h| h.id != id)
@@ -168,6 +194,7 @@ fn Book.gone(mut b: Book, id: u64, why: str, now: i64) {
         .Starts { .. } => b.runs.find_index(|r| r.stage is .Waits && r.needs(hand) && b.same_before(r).len() == 0)
     }
     let ix = run ?? return
+    b.runs[ix].prints(printed)
     if b.runs[ix].what is .Use { .. } { b.finish(ix, .Refused, "${b.runs[ix].page} is not in use: ${why}", now) }
     else if b.runs[ix].act { if b.runs[ix].begun() { b.finish(ix, .Unknown, "${b.runs[ix].page} was broken off. ${HOW_FAR} ${why}", now) } else { b.finish(ix, .Unavailable, "${b.runs[ix].page} did nothing: ${why}", now) } }
     else { b.finish(ix, .Unavailable, "${b.runs[ix].page} did not answer: ${why}", now) }
@@ -239,8 +266,8 @@ fn Book.where_it_stands(b: Book, ix: u64) -> str {
 /// The runs of the same act before it, or those that have taken all places that this one could have: one of them has to end, or to be stopped. None: its process is only on its way.
 priv fn Book.before(b: Book, r: Run) -> Vec<u64> {
     let same = b.same_before(r)
-    if same.len() > 0 || r.above is .Some(_) { return same }
-    let works = [x.clone() for x in b.runs if x.above is .None && (x.stage is .Works { .. } || x.stage is .Begins { .. })]
+    if same.len() > 0 || r.called { return same }
+    let works = [x.clone() for x in b.runs if !x.called && (x.stage is .Works { .. } || x.stage is .Begins { .. })]
     let near = [x.n for x in works if x.page == r.page && x.act == r.act && x.sum != "" && r.sum != ""]
     if near.len() >= MOST { return near }
     let acts = [x.n for x in works if x.act && r.act]
