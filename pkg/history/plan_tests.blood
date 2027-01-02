@@ -515,3 +515,104 @@ test "a page that was moved here since the reading is not where somebody else's 
         for e in all { if e.path == "Wiki/b.md" { std.test.assert_eq_str(what, e.to, to) } }
     }
 }
+
+/// Both halves of a move that the disk refused, as `files.move_to` tells it.
+priv fn refused_move(from: str, to: str, ai: bool = false) -> Vec<files.Act> {
+    [files.Act { path: "home/${from}", was: of("A"), to: "home/${to}", ai, sure: false }, files.Act { path: "home/${to}", now: of("A"), from: "home/${from}", ai, sure: false }]
+}
+
+/// "Wiki/a.md=A Wiki/b.md=B" as it lies on the disk.
+priv fn disk_of(all: str) -> Vec<Found> { [lies(x.split("=")[0], x.split("=")[1], 12) for x in all.split(" ") if x != ""] }
+
+/// A page goes into `Deleted`, and one comes out of it. The disk says no, and then this lies there, whoever did it.
+test "a refused move has the name of whoever asked for it only when the page went where it was sent, in this program and after the next start (#1328)" {
+    for (from, to) in [("Wiki/a.md", "Wiki/Deleted/a.md"), ("Tasks/Deleted/a.md", "Tasks/a.md")] { for ai in [false, true] {
+        let who = if ai { "ai" } else { "you" }
+        let held = store([(from.clone(), "A")])
+        for (then, told, open) in [
+            ("${from}=A", "", true)
+            ("${to}=A", "${who} ${from}: gone, ${who} ${to}: A", false)
+            ("", "other ${from}: gone", false)
+            ("${to}=B", "other ${to}: B, other ${from}: gone", false)
+            ("${from}=C", "other ${from}: C", false)
+            // A copy by another program: the move itself can still come.
+            ("${from}=A ${to}=A", "other ${to}: A", true)
+            ("${from}=C ${to}=A", "${who} ${from}: gone, ${who} ${to}: A, other ${from}: C", false)
+        ] {
+            let name = "${from} ${then}"
+            let s = State { folder: "home" }
+            s.note(refused_move(from, to, ai), 10)
+            let disk = disk_of(then)
+            // The next start knows only the names.
+            let after = plan(held, [], disk, false, 13, s.all_marks())
+            // A page that somebody wrote anew at the old name is one step for it, and the page that went is known from the new name.
+            if then != "${from}=C ${to}=A" { std.test.assert_eq_str("start, ${name}", without_times(after), if open || !told.starts_with(who) { told } else { "${who} ${to}: A, ${who} ${from}: gone" }) }
+            std.test.assert_eq_str("still open, ${name}", "${still_open(s.all_marks(), disk).len()}", if open { "2" } else { "0" })
+            observed(mut s.done, disk)
+            std.test.assert_eq_str(name, without_times(plan(held, s.done, disk, false, 13)), told)
+            assert s.done.len() == 2 && s.done.all(|d| (d.stage == .Unconfirmed) == open)
+            // Refused by git, it stays decided, whatever lies there by then.
+            if !open {
+                let left = std.mem.replace(mut s.done, [])
+                let _ = s.on(.Kept { at: 13, trouble: "full", left })
+                let as_it_was = s.done.len()
+                observed(mut s.done, disk_of("${from}=A"))
+                assert s.done.len() == as_it_was && s.done.all(|d| d.stage == .Alone)
+            }
+        }
+    } }
+}
+
+priv fn without_times(all: Vec<Entry>) -> str { std.text.join([x[0..std.text.rfind(x, " at ") ?? x.len].clone() for x in say(all).split(", ")], ", ") }
+
+/// What was done here after it says what stood at each name, for nobody reads the disk that often.
+test "what this program does after a refused move does not hide whose it was (#1328)" {
+    let (from, to) = ("Wiki/a.md", "Wiki/Deleted/a.md")
+    let held = store([(from.clone(), "A")])
+    // It came, and the person wrote the page anew at its free name.
+    for (then, told) in [("${from}=T ${to}=A", "you ${from}: gone, you ${to}: A, you ${from}: T"), ("${from}=T", "other ${from}: gone, you ${from}: T")] {
+        let s = State { folder: "home" }
+        s.note(refused_move(from, to), 10)
+        s.note([files.Act { path: "home/${from}", now: of("T") }], 11)
+        observed(mut s.done, disk_of(then))
+        std.test.assert_eq_str(then, without_times(plan(held, s.done, disk_of(then), false, 13)), told)
+        // The new name was not read after that: nobody can tell, and nothing waits behind it.
+        let t = State { folder: "home" }
+        t.note(refused_move(from, to), 10)
+        t.note([files.Act { path: "home/${from}", now: of("T") }], 11)
+        observed(mut t.done, [], [from.clone(), to.clone()])
+        assert t.done.len() == 3 && t.done[0].stage == .Alone && t.done[0].now == t.done[0].was && t.done[1].stage == .Unconfirmed
+    }
+    // It came and was brought back, all before anybody looked.
+    let b = State { folder: "home" }
+    b.note(refused_move(from, to), 10)
+    b.note([files.Act { path: "home/${to}", was: of("A"), to: "home/${from}" }, files.Act { path: "home/${from}", now: of("A"), from: "home/${to}" }], 11)
+    observed(mut b.done, disk_of("${from}=A"))
+    std.test.assert_eq_str("and back", without_times(plan(held, b.done, disk_of("${from}=A"), false, 13)), "you ${from}: gone, you ${to}: A, you ${to}: gone, you ${from}: A")
+    // It never came, and the person wrote on, or tried it again and again.
+    let w = State { folder: "home" }
+    for n in 0..5 { w.note(refused_move(from, to), 10 + n.to_i64()) }
+    assert w.done.len() == 2 && w.all_marks().len() == 2
+    w.note([files.Act { path: "home/${from}", was: of("A"), now: of("AB") }], 20)
+    observed(mut w.done, disk_of("${from}=AB"))
+    std.test.assert_eq_str("written on", without_times(plan(held, w.done, disk_of("${from}=AB"), false, 21)), "you ${from}: AB")
+    assert w.done.all(|d| d.stage != .Unconfirmed)
+    // Another place for the same page is another try.
+    let o = State { folder: "home" }
+    for to in ["Wiki/Deleted/a.md", "Wiki/Deleted/a-2.md"] { o.note(refused_move(from, to), 10) }
+    observed(mut o.done, disk_of("Wiki/Deleted/a-2.md=A"))
+    std.test.assert_eq_str("another place", without_times(plan(held, o.done, disk_of("Wiki/Deleted/a-2.md=A"), false, 21)), "you ${from}: gone, you Wiki/Deleted/a-2.md: A")
+}
+
+/// The person deletes a second task with the same name: the older one stood at the new name.
+test "a refused move that lands over an older page keeps that one too (#1328)" {
+    let (from, to) = ("Tasks/a.md", "Tasks/Deleted/a.md")
+    let all = refused_move(from, to)
+    all[1].was = of("old")
+    let s = State { folder: "home" }
+    s.note(all, 10)
+    let disk = disk_of("${to}=A")
+    observed(mut s.done, disk)
+    std.test.assert_eq_str("held", without_times(plan(store([(from.clone(), "A"), (to.clone(), "old")]), s.done, disk, false, 13)), "you ${from}: gone, you ${to}: A")
+    std.test.assert_eq_str("not held", without_times(plan(store([(from.clone(), "A")]), s.done, disk, false, 13)), "you ${from}: gone, other ${to}: old, you ${to}: A")
+}
