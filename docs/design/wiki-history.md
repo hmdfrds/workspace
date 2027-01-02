@@ -52,7 +52,7 @@ A git store in the folder `History` of the workspace folder, without any folder 
     F->>F: writes pages
     W->>H: Read
     H->>W: the pages and the store as they are
-    Note over W,F: behind everything that was given until now stands a flag
+    W->>F: a flag behind everything that was given until now
     F->>W: what it wrote, for each page
     F->>W: the flag
     W->>H: Enter, with everything the program did
