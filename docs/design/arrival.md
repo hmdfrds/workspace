@@ -34,7 +34,7 @@ flowchart TD
 ## The rule
 
 1. **The line has the commit**: there. A merge that took no file over brought nothing, although git calls everything behind it contained.
-2. **Names.** The number counts either way round, whichever of the two is the copy. The title counts without what a port puts around it: "[Port 9_x]" in front, "(#12)" or "(backport #12)" behind. Of several with one title the nearest in time is meant.
+2. **Names.** The number counts either way round, whichever of the two is the copy. The title counts without what a port puts around it: "[Port 9_x]" in front, "(#12)" or "(backport #12)" behind. Of several with one title the nearest in time is meant, and before it the nearest that nobody took back, for a change can come again.
 3. **The very same patch** (`git patch-id --stable`) is a copy. Else the first hint is held against the change line by line: 85 % and more is a copy.
 4. **Its branch came as one commit**: each row of it is there. Compare asks this for a branch of work, never for a main line or a release.
 5. **The files of the line today**, whole files, or what the named commit wrote, whichever is more. From 85 % on it is there, from 25 % in part. Under that a title was chance. **A number never is**: whoever made the copy wrote it down, so it stays "in part", also with few lines. Else somebody brings a security fix twice because it came without its tests.
@@ -76,7 +76,9 @@ flowchart LR
 
 - **Which release?** Going down from the commit, the first one that stands on a line says it: a main line first, then the oldest release that has it. When one release was cut from another, both begin with the same commit, and the numbers in their names say which is older (`pkg/repo/releases.blood`). That names the right line for 96 to 100 % of the merges in two projects. Where it errs, work stays "pushed".
 - **Two questions, two words.** Where a commit is kept (here, on the server, on no branch) and what the lines have of it are kept apart (`pkg/repo/made.blood`). What a line has goes first.
-- **Its branch came as one commit** is asked before the files of the line, for "its lines are in develop" finishes no work.
+- **Its branch came as one commit** is asked before the files of the line, for "its lines are in develop" finishes no work. Is the branch deleted, then each commit that is asked about counts as an end: of two that came as one, the first is found with the second.
+- **Did it come more than once**, because it was taken back in between, then each time is looked at, and one that still stands is enough.
+- **Where the reading ends before a commit**, behind the newest 200,000, nobody says "on no branch". What was known of it stays, or it says "not known".
 - **Git is asked once for the whole history** of a project, and not once for each commit: `git for-each-ref --contains` took 4.3 to 5.2 s for 200 commits in DSpace.
 - Nothing is asked while no branch of the project moved.
 
@@ -97,7 +99,7 @@ flowchart LR
 
 - **A pair is no answer.** It counts only while the line has the second commit and nobody took that back.
 - Can the file not be read, then nobody knows, and the old words stay. Refuses the disk to write, the next look proves it again.
-- **After a start the old words stand there until git was asked** (`Made.told`). They are words and no answer: nothing is finished or counted by them. The council wanted "still looking" there. But a list that says so for each line at every start tells less than what was true yesterday.
+- **After a start each commit is what it was when git was asked last** (`Made.remember`): its words, the lines that had it, and whether it was taken back. It counts only until git was asked again, and for a project that is no longer on this computer. So one commit that came to a line later does not open the others again. The council wanted "still looking" there. But a list that says so for each line at every start tells less than what was true yesterday.
 
 **In memory only: how far each open branch was followed** (`repo.Followed`). Whether a branch came as one commit is asked of each branch that is still open, whenever its line moves. What a branch brings never changes, and neither does what came on the line up to some commit. So the next look reads only the new commits of the line, in one `git log` for all branches together. Before, each open branch cost six or seven starts of git in each look: 2.4 s for DSpace, and 0.8 s now ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1125-one-look); the council's limit is 1.0 s).
 
