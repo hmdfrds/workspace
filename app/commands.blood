@@ -5,6 +5,7 @@ namespace workspace
 
 /// The only work a caller can leave for State.work. No screen or focus commands here.
 enum FileCall {
+    Secret(secrets.Query)
     List { due: bool }
     FromDay { day: str, line: str }
     Inspect(str)
@@ -20,11 +21,11 @@ enum Command { Invalid, Help, Projects, Changes(repo.Since), Branches, Survey, S
 enum LiveRead { Tasks { due: bool }, About(str) }
 
 @derive(Copy, Eq)
-priv enum Operation { Help, List { due: bool }, Projects, About, Changes, Branches, Survey, History, Then, Newest, Deleted, Show, ShowAnswer, ShowWords, FromDay, Inspect, Page(wiki.Do), Set(tasks.Do), Create, Edit, Append, Join, Pages, PagesAbout, PagesUse, PagesAsk, PagesDo, PagesRun, PagesStop, Brainstorms, BrainstormsRead, Settings }
+priv enum Operation { Help, RequestSecret, SecretStatus, List { due: bool }, Projects, About, Changes, Branches, Survey, History, Then, Newest, Deleted, Show, ShowAnswer, ShowWords, FromDay, Inspect, Page(wiki.Do), Set(tasks.Do), Create, Edit, Append, Join, Pages, PagesAbout, PagesUse, PagesAsk, PagesDo, PagesRun, PagesStop, Brainstorms, BrainstormsRead, Settings }
 
 priv struct Rule { op: Operation, name: str, spelling: str, help: str }
 
-priv const RULES: [Rule; 37] = [
+priv const RULES: [Rule; 39] = [
     Rule { op: .List { due: false }, name: "tasks", spelling: "tasks", help: "every open task, with its address" }
     Rule { op: .List { due: true }, name: "due", spelling: "tasks due", help: "the open tasks due by today" }
     Rule { op: .Projects, name: "projects", spelling: "projects", help: "the folder, branch and main line of each git repository, what is newer on the main line than in the folder, and the pages of the wiki about it" }
@@ -45,6 +46,8 @@ priv const RULES: [Rule; 37] = [
     Rule { op: .ShowAnswer, name: "show_answer", spelling: "show answer", help: "the same when they want to see something and did not name the page: the page, the task or the change on which it stands, with your answer above it. Never for a question without the wish to see something" }
     Rule { op: .ShowWords, name: "show_words", spelling: "show words", help: "the same for a page of Today, Tasks or the Wiki, and the words there that say it are marked" }
     Rule { op: .FromDay, name: "from_day", spelling: "tasks from", help: "add one task for an exact line of Today, once" }
+    Rule { op: .RequestSecret, name: "secret_request", spelling: "secrets request", help: "ask for a new secret in Secrets, by enter or generate. Give only the name and visible details. The person can Save or Cancel. Never send the password." }
+    Rule { op: .SecretStatus, name: "secret_status", spelling: "secrets status", help: "check the ticket of a request. Only done means saved. An unknown ticket tells nothing." }
     Rule { op: .Inspect, name: "inspect", spelling: "tasks inspect", help: "read one task and its current version, even if deleted" }
     Rule { op: .Create, name: "create", spelling: "tasks create", help: "create a task at a free timestamp address, starting with # Title" }
     Rule { op: .Edit, name: "edit", spelling: "tasks edit", help: "replace one exact passage of a task outside the header" }
@@ -71,7 +74,7 @@ priv const RULES: [Rule; 37] = [
 /// `Line`: it goes to a page, where `||` marks a password. `Sentence`: it is only drawn, so `||` of a program may stand in it. `Extra`: it can be left out and is empty
 /// then, and nothing but another one comes behind it. `Named`: a value of an act, which goes to the door as `--name=value`, and only the door knows what fits (acts.blood). A model leaves out what it does not need, and told that it is missing it makes something up (docs/design/trials/1238-lead-marks in workspace-evidence).
 @derive(Copy, Eq, std.Json)
-enum Shape { Name, Version, Line, Sentence, Passage, Text, Extra, Values, Named }
+enum Shape { Name, Version, Line, Sentence, Passage, Text, Extra, Values, Details, Named }
 
 @derive(std.Json)
 struct InputWord { name: str, shape: Shape, help: str, one_of: Vec<str> = [] }
@@ -100,6 +103,12 @@ priv fn Operation.fields(op: Operation) -> Vec<InputWord> {
         .PagesDo => [PAGE_NAME, InputWord { name: "number", shape: .Name, help: "The version of the page that you have read, a number from pages about. When it is another one now nothing is done." },
             InputWord { name: "act", shape: .Name, help: "Which of its acts." }, InputWord { name: "values", shape: .Values, help: "What the ask or the act takes, each as NAME=VALUE." }]
         .PagesRun | .PagesStop => [RUN_NUMBER]
+        .RequestSecret => [
+            InputWord { name: "secret", shape: .Name, help: "New name, using lower case letters, digits and dashes." }
+            InputWord { name: "method", shape: .Name, help: "enter for private entry by the person or generate for a password made locally.", one_of: ["enter", "generate"] }
+            InputWord { name: "details", shape: .Details, help: "Visible details only, such as host and user. Each value is one line." }
+        ]
+        .SecretStatus => [InputWord { name: "ticket", shape: .Name, help: "Ticket returned by secrets request." }]
         .About | .Inspect | .History | .Show | .Page(_) => [ADDRESS]
         .ShowAnswer => [ADDRESS, SAID_ABOVE]
         .ShowWords => [ADDRESS, SAID_ABOVE, InputWord { name: "words", shape: .Passage, help: "The words to mark, copied exactly from this page: five or more, or a whole cell of a table. They have to stand there once." },
@@ -116,11 +125,13 @@ priv fn Operation.fields(op: Operation) -> Vec<InputWord> {
     }
 }
 
+priv fn Shape.many(shape: Shape) -> bool { shape is .Values | .Details }
+
 priv fn InputWord.accepts(f: InputWord, word: str) -> bool {
     if word.contains("\0") || f.one_of.len() > 0 && !f.one_of.contains(word) { return false }
     match f.shape {
         .Name | .Sentence => word.trim() != "" && !word.contains("\r") && !word.contains("\n")
-        .Values => word.contains("=")
+        .Values | .Details => word.contains("=")
         .Line => word.trim() != "" && !word.contains("\r") && !word.contains("\n") && !word.contains("||")
         .Version => door.valid_version(word)
         .Passage => word != ""
@@ -139,8 +150,8 @@ const MOST_SAID: u64 = 120
 /// Whether something is another one after it. A new operation has to say so here.
 priv fn Operation.changes(op: Operation) -> bool {
     match op {
-        .FromDay | .Page(_) | .Set(_) | .Create | .Edit | .Append | .Join | .PagesUse | .PagesDo | .PagesStop => true
-        .Help | .Projects | .Changes | .Branches | .Survey | .List { .. } | .About | .Show | .ShowAnswer | .ShowWords | .History | .Then | .Newest | .Deleted | .Inspect | .Pages | .PagesAbout | .PagesAsk | .PagesRun | .Brainstorms | .BrainstormsRead | .Settings => false
+        .FromDay | .Page(_) | .Set(_) | .Create | .Edit | .Append | .Join | .PagesUse | .PagesDo | .PagesStop | .RequestSecret => true
+        .Help | .Projects | .Changes | .Branches | .Survey | .List { .. } | .About | .Show | .ShowAnswer | .ShowWords | .History | .Then | .Newest | .Deleted | .Inspect | .Pages | .PagesAbout | .PagesAsk | .PagesRun | .Brainstorms | .BrainstormsRead | .Settings | .SecretStatus => false
     }
 }
 
@@ -153,6 +164,8 @@ priv fn Operation.results(op: Operation) -> Vec<Vec<door.Status>> {
         .PagesDo => [.Done, .Running]
         .PagesRun => [.Read, .Partial, .Done, .Already, .Running]
         .PagesStop => [.Done, .Already]
+        .RequestSecret => [.Running]
+        .SecretStatus => [.Running, .Done]
         .Inspect => [.Read]
         .Show | .ShowAnswer | .ShowWords => [.Shown, .Missing]
         .FromDay | .Page(_) | .Set(_) | .Create | .Edit | .Append | .Join => [.Done, .Already]
@@ -179,7 +192,7 @@ fn tool_calls() -> Vec<ToolCall> {
 /// "ws changes new|yesterday|week|months"
 priv fn Rule.usage(r: Rule) -> str {
     let arguments = ""
-    for f in r.op.fields() { arguments.push(match f.shape { .Values => " [name=value ...]", .Extra => " [${f.name}]", _ => if f.one_of.len() > 0 { " ${std.text.join(f.one_of, "|")}" } else { " ${f.name}" } }) }
+    for f in r.op.fields() { arguments.push(match f.shape { .Values | .Details => " [name=value ...]", .Extra => " [${f.name}]", _ => if f.one_of.len() > 0 { " ${std.text.join(f.one_of, "|")}" } else { " ${f.name}" } }) }
     "ws ${r.spelling}${arguments}"
 }
 
@@ -217,8 +230,8 @@ fn command(words: Vec<str>) -> Command {
         let n = prefix.len()
         if words.len() < n || words[0..n] != prefix[0..n] { continue }
         let fields = r.op.fields()
-        let (given, many) = (words.len() - n, fields.any(|f| f.shape == .Values))
-        if given < fields.count(|f| !(f.shape is .Values | .Extra)) || given > fields.len() && !many { continue }
+        let (given, many) = (words.len() - n, fields.any(|f| f.shape.many()))
+        if given < fields.count(|f| !(f.shape.many() || f.shape == .Extra)) || given > fields.len() && !many { continue }
         for i in n..words.len() { if !fields[std.num.min(i - n, fields.len() - 1)].accepts(words[i]) { return .Invalid } }
         return match r.op {
             .Help => .Help
@@ -236,6 +249,11 @@ fn command(words: Vec<str>) -> Command {
             .ShowAnswer => .Show { address: addresses.read("", words[n]), answer: words[n + 1].trim().clone(), marks: [] }
             .ShowWords => .Show { address: addresses.read("", words[n]), answer: words[n + 1].trim().clone(), marks: [passage.Named { words: words[n + 2].clone(), before: (words.get(n + 3) ?? "").clone(), after: (words.get(n + 4) ?? "").clone() }] }
             .FromDay => .Files(.FromDay { day: words[n].clone(), line: words[n + 1].clone() })
+            .RequestSecret => {
+                let pairs = [w.clone() for w in words[n + 2..words.len()]]
+                .Files(.Secret(secrets.proposal(words[n], words[n + 1], pairs)))
+            }
+            .SecretStatus => .Files(.Secret(.Check(words[n].clone())))
             .Inspect => .Files(.Inspect(words[n].clone()))
             // The address of a part of a page is not one of the whole page.
             .Page(what) => { let to = addresses.read("", words[n]); if to.place() == "" { .Files(.Page { what, page: to.path() }) } else { .Invalid } }
@@ -275,6 +293,7 @@ fn called_by_page(name: str, words: Vec<str>, changes: bool) -> std.Result<Comma
     let .Some(at) = RULES.find_index(|r| r.spelling == name) else { return .Err("Workspace has no \"${name}\". Take a name from ws help, without the ws. ${another_page(changes)}") }
     let op = RULES[at].op
     if op is .Show | .ShowAnswer | .ShowWords { return .Err("The screen belongs to the person: a page cannot show something on it.") }
+    if op is .RequestSecret | .SecretStatus { return .Err("A page cannot ask for a secret.") }
     if op is .Help { return .Err("ws help is for whoever writes a page, and not for the page.") }
     if name.starts_with("pages") { return .Err(another_page(changes)) }
     if op.changes() != changes { return .Err(if changes { "${name} only looks: write ws.ask." } else { "${name} changes something: write ws.do, in an act." }) }
@@ -307,7 +326,7 @@ fn live_read(question: str) -> Option<LiveRead> {
                 let start = "${r.spelling} "
                 if question.starts_with(start) && command([r.spelling.clone(), question[start.len..question.len].clone()]) is .About(place) { return .Some(.About(place.clone())) }
             }
-            .Help | .Projects | .Changes | .Branches | .Survey | .History | .Then | .Newest | .Deleted | .Show | .ShowAnswer | .ShowWords | .FromDay | .Inspect | .Page(_) | .Set(_) | .Create | .Edit | .Append | .Join | .Pages | .PagesAbout | .PagesUse | .PagesAsk | .PagesDo | .PagesRun | .PagesStop | .Brainstorms | .BrainstormsRead | .Settings => {}
+            .Help | .Projects | .Changes | .Branches | .Survey | .History | .Then | .Newest | .Deleted | .Show | .ShowAnswer | .ShowWords | .FromDay | .Inspect | .Page(_) | .Set(_) | .Create | .Edit | .Append | .Join | .Pages | .PagesAbout | .PagesUse | .PagesAsk | .PagesDo | .PagesRun | .PagesStop | .Brainstorms | .BrainstormsRead | .Settings | .RequestSecret | .SecretStatus => {}
         }
     }
     .None

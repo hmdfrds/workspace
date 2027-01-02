@@ -357,7 +357,7 @@ stateDiagram-v2
 
 **Ctrl+Z goes on across it (#331),** as in CodeMirror 6, which keeps changes of others out of the undo list and carries each step across them (`src/history.ts:71` and `:276`, version 6.10.3). Each of your steps is held against each change of the other one (`pkg/markdown/across.blood`): it lies before (stays), behind (moves), or they touch (the step is dropped). Ctrl+Z never takes back what somebody else wrote.
 
-**After a power cut** the words are in the page, and only their author would be forgotten. So one small file, `written.json`, says of each page that the history does not have yet what this program wrote last (`pkg/files/marks.blood`). *Limit:* when somebody else wrote on the same page too before the next start, everything on it is shown as changed.
+**After a power cut** the words are in the page, and only their author would be forgotten. So one small file, `written.json`, says of each page that the history does not have yet which steps this program made, and for whom (`pkg/files/marks.blood`). *Limit:* when somebody else wrote on the same page too before the next start, everything on it is shown as changed.
 
 **What is left:** between the last look and the new name lie about 5 ms (`pkg/files/place.blood`). No system has a "rename only if nobody changed it" for programs that share no lock.
 

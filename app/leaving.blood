@@ -1,7 +1,7 @@
 /// The window was told to close, and stays until the disk has every word (#938). Before, it went at once and the program saved on without it: nobody saw that something was still on its
 /// way, and whoever then switched the computer off lost it.
 ///
-///     open ──the cross──▶ waiting for the vault ──all passwords have names──▶ leaving
+///     open ──the cross──▶ waiting for the vault ──it has all passwords──▶ leaving
 ///       ▲                          │
 ///       └──────"Keep editing"──────┘
 ///     the first read of Today is still out ──"Close anyway"──▶ gone, without what was typed since the start (#1102)
@@ -20,7 +20,7 @@ namespace workspace
 @derive(Eq)
 pub enum AtClose { Checking, Opening, Sealing, Refused, Unfinished, Saving(str) }
 
-/// `again` is for words that the disk refused twice. `now` means the person will not wait for that disk.
+/// `again`: when the disk is asked once more for what it refused. `now` means the person will not wait for that disk.
 pub struct Leaving { since: u64, step: AtClose = .Checking, again: u64 = 0, now: bool = false }
 
 /// As VS Code. A save takes 3 to 5 ms in the middle, so mostly nobody sees any of this.
@@ -39,10 +39,19 @@ fn State.leave(mut s: State, now: u64) {
 fn State.last_wishes(mut s: State, now: u64, give: |move Job| -> ()) -> bool needs { std.sys.Clock, std.sys.Random } {
     let l = s.leaving.clone() ?? return true
     if l.step is .Saving(_) { return true }
+    // What was decided in Secrets waits for no page, not even for the first read of the day (#1173).
+    for job in move s.secrets.decided(now >= l.again) { l.again = now + AGAIN; give(.Secrets(move job)) }
+    // It holds the window as one in a page does: until the vault has it, also behind "Close anyway". Only here can the close still be taken back.
+    if s.secrets.undone() is .Some(why) {
+        let step: AtClose = if why != "" { .Refused } else if now >= l.since + PATIENCE { .Sealing } else { .Checking }
+        s.leaving = .Some(Leaving { step, ..l })
+        return false
+    }
     if s.today.opening.is_some() {
         // Nothing may be written before the day is whole, and a disk that never answers must not hold the window (#1102).
         if l.now { s.leaving = .Some(Leaving { step: .Saving(""), ..l }); return true }
-        if now >= l.since + PATIENCE { s.leaving = .Some(Leaving { step: .Opening, ..l }) }
+        l.step = if now >= l.since + PATIENCE { .Opening } else { .Checking }
+        s.leaving = .Some(l)
         return false
     }
     let ready = s.ready_to_save(now, give)
@@ -58,7 +67,7 @@ fn State.last_wishes(mut s: State, now: u64, give: |move Job| -> ()) -> bool nee
     s.end_writing()
     s.hold_back()
     s.keep_all()
-    s.leaving = .Some(Leaving { step: .Saving(""), ..l })
+    s.leaving = .Some(Leaving { step: .Saving(""), again: 0, ..l })
     true
 }
 
@@ -83,12 +92,16 @@ fn State.may_go(mut s: State, told: std.sync.Channel<Msg>, now: u64, give: |move
             if nowhere != "" { l.step = .Saving("Your last words are not saved. ${nowhere}") }
             else if now >= l.since + PATIENCE { l.step = .Saving(match s.wiki.saving() + s.today.saving() + s.tasks.saving() { 0 => "Saving your pages", 1 => "Saving 1 page", n => "Saving ${n} pages" }) }
             s.leaving = .Some(l)
+            // It can stay like this until somebody ends the program.
+            s.gather_acts()
+            s.keep_marks()
             return false
         }
     }
     // What was on the screen is no news at the next start, and neither is what became of the files since the last look: a tag with another name, an old version that went back. Behind the
     // words, for it stands in the same line.
     s.gather_acts()
+    s.keep_last_marks()
     s.wiki.leave()
     s.wiki.keep_seen(true)
     s.give_last(give)
@@ -98,12 +111,15 @@ fn State.may_go(mut s: State, told: std.sync.Channel<Msg>, now: u64, give: |move
 /// What is said of words that are only on the screen: the disk took neither them nor the list for the next start. "" when there are none.
 priv fn State.nowhere(s: State) -> str { if s.today.nowhere { s.today.report().trouble } else if s.tasks.nowhere { s.tasks.unsaved.clone() } else if s.wiki.nowhere { s.wiki.unsaved.clone() } else if s.map.nowhere { s.map.saved.trouble.clone() } else if s.chat.nowhere() { "The draft of the chat could not be saved." } else if s.lost_note() is .Some(why) { "Your note is not on Today. ${why}" } else { "" } }
 
+/// Why a password that was decided in Secrets is not in the vault, when no other one holds the window.
+priv fn State.decision_refused(s: State) -> Option<str> { if s.sealing.failure() == "" && s.secrets.undone() is .Some(why) && why != "" { .Some(why) } else { .None } }
+
 /// Its day did not take it, for a password stands in it or the day cannot be read. No other try helps, and the window has no keys any more: only the person can do something with the words.
 priv fn State.lost_note(s: State) -> Option<str> { if s.quick is .Some(q) && q.step == NoteStep.Saving { .Some(q.trouble.clone()) } else { .None } }
 
 /// Only what writes something that a person did, and a flag behind it. Nobody needs an answer to a question any more, but for what was seen in the wiki the last time: a window that is closed while
 /// its first day is read has given nothing away yet (`State.ready_to_save`, #1102), and without this nobody could say at the next start whose words are new.
-priv fn State.give_last(mut s: State, give: |move Job| -> ()) needs { std.sys.Clock } {
+priv fn State.give_last(mut s: State, give: |move Job| -> ()) needs { std.sys.Clock, std.sys.Random } {
     // A choice that waited for the answer to the one before (pkg/settings/landing.blood).
     let _ = s.work_settings(std.sys.Clock.wall().ns / 1_000_000)
     // A last click can be Delete.
@@ -127,7 +143,7 @@ priv fn State.give_last(mut s: State, give: |move Job| -> ()) needs { std.sys.Cl
 /// What became of the last work. Everything else that the workers tell is for a window that goes on.
 fn State.hear_last(mut s: State, told: std.sync.Channel<Msg>) {
     while told.try_recv() is .Ok(msg) {
-        s.before_receipt(msg)
+        s.before_receipt()
         match move msg {
             .History(m) => { let _ = s.history.on(move m) }
             // What was seen the last time: without it nobody could say what is new after this.
@@ -144,7 +160,11 @@ fn State.hear_last(mut s: State, told: std.sync.Channel<Msg>) {
             .BoardDone(d) => s.board_done(move d)
             .WrittenAgain(w) => s.written_again(move w)
             .Renamed { acts, .. } => s.wiki.done_to_files(acts)
-            .Secrets(.Did(d)) => if s.secrets.on(.Did(move d), mut ui.Cmds.new<secrets.Msg>()) is .Some(.Renamed { old, new }) { s.name_in_notes(old, new) }
+            .Secrets(.Did(d)) => match s.secrets.on(.Did(move d), mut ui.Cmds.new<secrets.Msg>()) {
+                .Some(.Renamed { old, new }) => s.name_in_notes(old, new)
+                .Some(.Answer { number, outcome }) => s.secret_answer(number, outcome)
+                _ => {}
+            }
             .Secrets(.Moved(m)) => s.wiki.done_to_files(m.acts)
             .AllowedTold(t) => s.allowed_told(t)
             .DayRead(start) => s.day_read(move start)
@@ -170,7 +190,7 @@ fn draw_leaving(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
         .Opening => "Still opening Today"
         .Unfinished => s.finish_warning()
         .Sealing => "Putting your password away"
-        .Refused => "Your password couldn’t be saved."
+        .Refused => if s.decision_refused() is .Some(why) { why } else { "Your password couldn’t be saved." }
         .Saving(words) => words.clone()
     }
     if said == "" { return }
@@ -183,6 +203,7 @@ fn draw_leaving(mut v: ui.View<Msg>, s: State) needs { look.Theme } {
                 let why = if l.step == .Unfinished && s.quick.is_some() { "Finish or cancel your note first." }
                     else if l.step == .Unfinished && s.unfinished is .Some(.Subject) { "The subject contains a password. Removing the subject keeps the words of your reply." }
                     else if l.step == .Unfinished { "Add the missing || or remove the unfinished entry. Esc returns to where you were." }
+                    else if !saving && s.decision_refused() is .Some(_) { "We’ll retry every two seconds. To give it up, keep editing and cancel it in Secrets." }
                     else if !saving && refused { "We’ll retry every two seconds. Workspace closes as soon as your words are saved." }
                     else if saving && s.lost_note() is .Some(_) { "It goes with the window, so write it down first." }
                     else if l.step == .Opening { "The disk is slow. What you typed since the start can’t be saved until Today is open. Close anyway leaves it out." }

@@ -169,7 +169,7 @@ stateDiagram-v2
 | What was typed | The window has it by the name or id of the field, and gives it back when the page opens again. A word goes when the act that took it along has worked. Fields for passwords are never kept | Somebody looks something up in the wiki in the middle of a sentence. The words are not on the disk yet: they end with the program |
 | `ws.live(draw)` | draws at the start, and again when an act of the page or one of its servers has ended, whoever began it. Never while somebody presses or is in the middle of an open word | One line does what each page would do in its own way, and mostly wrongly |
 | Whose hand it was | A call in the task of a real press is by "You", any other one "by itself", and the list of acts says which | 20 of 20 cases in [the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window) |
-| The line above the page | What goes on, with a button that stops it, and what did not work, until it works or somebody has read it. An act that was not done is told also when its page is closed by then: there when it opens again, in the list, and as "1 to read" beside "Pages" in the menu | A page that forgets to show an error would say nothing. Nobody has to build this |
+| The line above the page | What goes on, with a button that stops it, and what did not work, until it works or somebody has read it. An act that was not done is told also when its page is closed by then: there when it opens again, in the list, and as "Pages (1)" in the menu | A page that forgets to show an error would say nothing. Nobody has to build this |
 | A link | to a place of Workspace opens there, one to the web opens in the browser of Windows, both only after a press | No page sends anybody anywhere by itself |
 | The keys | The page has them exactly while its place in our picture has them. The keys that work everywhere stay with the window (`OURS` in [page_view.blood](../../app/page_view.blood)): a test walks all places and compares, so a new one is not forgotten | One truth. Whatever gives the keys back after Search gives them back to the page too, and knows nothing of it |
 | Memory | The process of the page is ended when it takes more than 1 GB, as a script is | One script had 20 GB within a minute. A strange page in a frame has a process of its own, and nobody looks at that one |
@@ -340,7 +340,7 @@ const { version } = await ws.ask('tasks inspect', { address })
 await ws.do('tasks tick', { address, version })   // in an act
 ```
 
-A page does what an AI does at the door: the same names, the same checks, the same table ([commands.blood](../../app/commands.blood)). What is added there tomorrow, a page can do tomorrow too.
+A page does what an AI does at the door: the same names, the same checks, the same table ([commands.blood](../../app/commands.blood)). What is added there tomorrow, a page can do tomorrow too. The few things that are not for a page stand with their reason in the table below.
 
 ```mermaid
 sequenceDiagram
@@ -368,6 +368,7 @@ sequenceDiagram
 | One call of a script after the other | The second often needs what the first has changed. A script that writes them at once gets them one by one |
 | What another worker has to look for (`branches`, `changes`, `projects`, `wiki check`, the history) goes out one at a time, for all pages together. Tasks and pages of the wiki go at once | Two workers answer that. So one stays for the terminal and for the AI, however many pages ask |
 | `show`, `help` and `pages` are not for a page | The screen belongs to the person. Another page is asked by its name, as below |
+| `secrets request` and `secrets status` are not for a page either | It is a question to the person, and only one waits at a time. An AI asks it in a conversation, where it can say what the password is for. A page that runs by itself each hour would stand there each hour and take that one place. It loses nothing: the AI that writes the page asks for the password first, and the page holds its [name](secrets.md) |
 
 ## What a page asks of another page
 
