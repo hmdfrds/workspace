@@ -47,7 +47,7 @@ If the match went away, the answer stays in sight. If you have started typing or
 
 **In Tasks** opens the task.
 
-The same words twice on one day are one request, as they are [one card in Tasks](tasks.md): the AI gets the words and not their place, so both lines have the same mark and the second is not sent again (#1012). On another day, or with other words, it is another request.
+The same words twice on one day are one request, as they are [one card in Tasks](tasks.md): the AI gets the words and the day, and not which of the two lines it was, so both have the same mark and the second is not sent again (#1012). On another day, or with other words, it is another request.
 
 **Delivery unconfirmed** can mean the message arrived but the connection failed before the reply. Click its row in the menu to look in the original chat. Only you can retry. Give the same line again with the same selection and [picture contents](agents.md#sending-pictures) to reuse the saved message ID. If the request changed, first check the chat. Dismissing the row lets you give a new order. It cannot stop the earlier one.
 
@@ -143,7 +143,7 @@ Open the line, then **See result · taken by the AI** in its answer. The compute
 | Key | What happens |
 |---|---|
 | Enter | Next line |
-| Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. Use Reply on a sent line. |
+| Ctrl+Enter | Send the line without a list or box mark. For a selection, the first line names the request and the rest goes along. What is set in below the line belongs to it, also when you did not select it or write it later ([how](tasks.md#7-what-the-ai-is-told), #1250). For a line that has a page in Tasks the page counts instead (#1270). Use Reply on a sent line. |
 | F6 | Switch between the page and the chat field. Both selections and the unsent draft stay. |
 | Esc | Back out of a change in stages. On Today reveal the caret, and the next Tab leads on to the next part of the window, also out of a list (#1096). |
 | Alt+Left | Return from a link or a result with the selection and scroll in place. Skip pages that are gone. |
