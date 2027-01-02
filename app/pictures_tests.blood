@@ -155,9 +155,98 @@ test "where there is no page, a picture is not taken" {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let d = on_disk(dir.path(), [])?
-        d.send(.Go(.Tasks))
+        d.send(.Go(.Map))
         d.s.paste_held([.Png(square(4)?)])
         assert d.s.album.shown.len() == 0 && !std.sys.Fs.exists("${dir.path()}/Pictures")?
+    }
+}
+
+/// Ctrl+V as Windows says it (`WM_KEYDOWN`, pkg/ui/win/shell_win.c, Blood 0.0.28).
+priv fn paste_key(more: u32 = 0) -> ui.engine.HostEvent { ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: ui.engine.mac_mod_bits(ui.Mods { cmd: true, ctrl: true }) | more, a: 118, b: 0, t_ns: 0 } }
+
+test "a picture pasted into the title of a new task goes on its page, and the card shows it (#1286)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.send(.NewTask)
+        let button = d.s.tasks.home.child("new").child("pictures")
+        let whole = d.at(d.s.tasks.line_id()).w
+        d.s.paste_held([.Png(square(30)?)])
+        d.scene.invalidate()
+        d.show()
+        assert d.says(button).contains("1 picture") && d.at(d.s.tasks.line_id()).w < whole
+        // Nothing else on the clipboard is a picture, and the title says so as a page does.
+        d.s.paste_held([.File { path: "${dir.path()}/notes.txt" }])
+        assert d.s.note.contains("notes.txt")
+        d.s.paste_held([])
+        assert d.s.note == "The clipboard holds no words and no picture."
+        // Without a word there is no task, and the picture waits.
+        d.key(.Enter)
+        finish(mut d)
+        assert d.s.tasks.tasks.len() == 0 && d.words().contains("A task needs a few words beside its picture.") && d.says(button).contains("1 picture")
+        d.type("The total is cut off")
+        d.key(.Enter)
+        finish(mut d)
+        assert d.s.tasks.tasks.len() == 1
+        let text = d.s.tasks.tasks[0].text.clone()
+        let path = d.s.tasks.tasks[0].picture()
+        assert path.starts_with("Pictures/2") && text == "# The total is cut off\n\n![](../${path})\n"
+        assert std.sys.Fs.read("${dir.path()}/${path}")? == square(30)?
+        assert std.sys.Fs.read_text("${dir.path()}/Tasks/${d.s.tasks.tasks[0].file}")?.ends_with(text)
+        // Ctrl+N went back to the day. The next title begins without it, and the card has it.
+        d.send(.Go(.Tasks))
+        finish(mut d)
+        assert d.s.shots.shown.lookup(path) is .Some(.Ready(_)) && d.at(button).w == 0.0
+    }
+}
+
+test "a click takes the pictures out of a new task again, and the words stay (#1286)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        d.send(.NewTask)
+        d.type("Call the hall")
+        d.s.paste_held([.Png(square(8)?), .Png(square(9)?)])
+        d.scene.invalidate()
+        d.show()
+        let button = d.s.tasks.home.child("new").child("pictures")
+        assert d.says(button).contains("2 pictures")
+        let r = d.at(button)
+        press_and_release(mut d, r.x + r.w / 2.0, r.y + r.h / 2.0)
+        assert d.at(button).w == 0.0 && d.scene.focused() == d.s.tasks.line_id()
+        d.type(" today")
+        d.key(.Enter)
+        finish(mut d)
+        assert d.s.tasks.tasks.len() == 1 && d.s.tasks.tasks[0].text == "# Call the hall today\n"
+    }
+}
+
+test "only Ctrl+V in the title asks for the clipboard a second time, and words that come that way are not written twice (#1286)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = on_disk(dir.path(), [])?
+        // On a page the editor asks for it by itself.
+        d.s.feel_paste(paste_key(), d.scene.focused())
+        assert d.s.wants.len() == 0
+        d.send(.NewTask)
+        let title = d.s.tasks.line_id()
+        assert d.scene.focused() == title
+        d.s.feel_paste(paste_key(ui.engine.MOD_REPEAT), title)
+        d.s.feel_paste(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 118, b: 0, t_ns: 0 }, title)
+        d.s.feel_paste(paste_key(), d.s.tasks.list_id())
+        assert d.s.wants.len() == 0
+        d.s.feel_paste(paste_key(), title)
+        assert d.s.wants.len() == 1 && d.s.wants[0] is .Paste { chat } && !chat
+        d.s.wants = []
+        // The field has written them already.
+        d.type("Call the hall")
+        d.s.paste(false, "Call the hall")
+        d.key(.Enter)
+        finish(mut d)
+        assert d.s.tasks.tasks.len() == 1 && d.s.tasks.tasks[0].text == "# Call the hall\n"
     }
 }
 
@@ -360,5 +449,14 @@ test "live: Ctrl+V puts the picture of the clipboard on the page" {
         let paths = markdown.pictures_in("Today", d.s.today.page.page.text)
         assert paths.len() == 1 && state_of(d, paths[0]) == "2 x 1"
         assert image.decode(std.sys.Fs.read("${dir.path()}/${paths[0]}")?, image.Caps.default())?.w == 2
+        // The title of a new task (#1286). The desk has no window, so the key comes as the loop of the program gives it on.
+        d.send(.NewTask)
+        ctrl(mut d, 'v')
+        d.s.feel_paste(paste_key(), d.scene.focused())
+        finish(mut d)
+        d.type("With a picture")
+        d.key(.Enter)
+        finish(mut d)
+        assert d.s.tasks.tasks.len() == 1 && std.sys.Fs.read("${dir.path()}/${d.s.tasks.tasks[0].picture()}")? == std.sys.Fs.read("${dir.path()}/${paths[0]}")?
     }
 }
