@@ -201,7 +201,7 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
 - What takes long (`about`, `branches`, `changes`, `projects` and `wiki check` read all projects) has two workers for itself, so nobody at the screen waits for it.
 - **Such a question knows its end when it comes in** (`app/inquiry.blood`, #912): 24 seconds, for whoever asks waits 30. The end travels with it to every git that is started for it, as a deadline
-  does in [gRPC](https://grpc.io/docs/guides/deadlines/) and in Go. A project gets at most half of what is left, and after the end no git is started. So a project that hangs is named as the one that
+  does in [gRPC](https://grpc.io/docs/guides/deadlines/) and in Go. A project gets half of what is left while others wait behind it, and all of it when it is the last (`repo.Env.step`, #1245); after the end no git is started. So a project that hangs is named as the one that
   gave no answer, and the others are told. Before, it took the answer away for all, every time. Refused: to cancel the work. In Blood a git that runs goes on then, and one that is fed answers with
   nothing and calls it well (tried with 0.0.25).
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
