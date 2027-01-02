@@ -34,6 +34,16 @@ priv fn on_the_disk(folder: str) -> str needs { std.sys.Fs } {
 
 priv fn take(mut d: desk.Desk<State, Msg>, name: str) { d.send(.Settings(.Do(.Theme { name: name.clone(), was: "" }))) }
 
+/// Turns of the window, and the marks go to the disk. What the settings gave away stays where it is.
+priv fn marks_only(mut d: desk.Desk<State, Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    for _ in 0..3 {
+        while d.s.work(0) {}
+        let left: Vec<Job> = []
+        for job in move std.mem.replace(mut d.s.jobs, []) { match move job { .Marks { folder, all } => d.send(.History(.Marked { kept: files.put_marks(folder, all) })), other => left.push(move other) } }
+        d.s.jobs = move left
+    }
+}
+
 test "larger letters are written once, in Settings, and a button, a key, a terminal and a custom page do the same (#1120)" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
         let dir = std.test.TempDir.new()?
@@ -74,7 +84,25 @@ test "larger letters are written once, in Settings, and a button, a key, a termi
         assert called_by_page("settings", [], false) is .Ok(.Settings)
         // Its key stands in the list of keys, and nothing else has to be written for it.
         press_menu(mut d, "settings")
-        assert d.at(d.s.settings.page_id().child("keys").child("Ctrl+Plus")).h > 0.0 || d.words().contains("Larger letters")
+        for (key, words) in [("Ctrl+Plus", "Larger letters"), ("Ctrl+0", "Normal letters")] { std.test.assert_msg(d.at(d.s.settings.page_id().child("keys").child(key)).h > 0.0 || d.words().contains(words), key) }
+    }
+}
+
+test "the keys for the letters go on while the last choice is being saved, and after the disk refused it (#1120)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for no in [false, true] { for back in ["-", "0"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            let d = day_read(folder, "Call Ana", [])?
+            d.key(.Char { ch: '+' }, ui.Mods { cmd: true })
+            assert d.s.settings.reading.text == 17
+            if no { provide { refused.Disk("/settings.json", .Not) } { finish(mut d) }; assert d.s.settings.letters.failed && on_the_disk(folder) == "Dark 16" }
+            d.key(if back == "-" { ui.KeyIn.Char { ch: '-' } } else { ui.KeyIn.Char { ch: '0' } }, ui.Mods { cmd: true })
+            std.test.assert_eq_str("${back}, refused ${no}", "${d.s.settings.reading.text}", "16")
+            finish(mut d)
+            assert on_the_disk(folder) == "Dark 16" && !d.s.settings.letters.failed
+        } }
     }
 }
 
@@ -200,6 +228,61 @@ test "what an AI changed in the last moment before a kill is in the history too 
     }
 }
 
+/// What was said on the first day to be the test that breaks this (docs/design/acts.md): the theme from a terminal, the person takes another one, and the program is killed at any moment after that.
+test "what an AI changed has its line when the person chose another one at the same time and the program was killed (#1120)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for (ix, moment) in [(0u64, "the keeper wrote it"), (1, "the window heard of it"), (2, "its mark says so"), (3, "the choice is in the file")] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            let d = day_read(folder, "Call Ana", [])?
+            d.send(ask_window(7, ["settings", "theme", "--name=Light", "--was=Dark"]))
+            marks_only(mut d)
+            let given = std.mem.replace(mut d.s.settings.keeps, [])
+            assert given.len() == 1
+            let told = [settings.keep_settings(move k) for k in move given]
+            take(mut d, "Slate")
+            marks_only(mut d)
+            if ix > 0 {
+                for m in move told { d.send(.Settings(move m)) }
+                while d.s.work(0) {}
+                // The choice waits for the mark.
+                assert d.s.settings.keeps.len() == 0
+            }
+            if ix > 1 { marks_only(mut d); assert d.s.settings.keeps.len() == 1 }
+            if ix > 2 { assert settings_by(mut d) }
+            let next = day_read(folder, "Call Ana", [])?
+            std.test.assert_eq_str(moment, next.s.settings.theme, if ix > 2 { "Slate" } else { "Light" })
+            keep_now(mut next)
+            std.test.assert_eq_str("the lines, ${moment}", makers(folder, "Settings/Theme")?, "before ai")
+        }
+    }
+}
+
+test "the line of a killed program goes by what the file said at the start, whatever the person chooses before the wiki is read (#1120)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for (theme, choice, lines) in [("Light", "Dark", "before ai"), ("Dark", "Light", "")] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            std.sys.Fs.write("${folder}/settings.json", std.bytes.of_str("{\"theme\":\"${theme}\"}"))?
+            assert files.put_marks(folder, [files.Mark { path: "Settings/Theme", ai: true, deed: .Some(files.Deed { was: "Dark", now: "Light", at: std.sys.Clock.wall().ns / 1_000_000 }) }])
+            let d = on_day(folder, "Call Ana", [])?
+            // As at the start, before there is a window (main.blood).
+            d.s.settings.refresh()
+            take(mut d, choice)
+            while d.s.work(0) {}
+            assert settings_by(mut d)
+            d.s.look()
+            let _ = kept_by(mut d, mut keepers_of(d.s), true)
+            finish(mut d)
+            keep_now(mut d)
+            std.test.assert_eq_str("${theme}, then ${choice}", makers(folder, "Settings/Theme")?, lines)
+            assert on_the_disk(folder) == "${choice} 16"
+        }
+    }
+}
+
 test "what an AI changed stands in the history, and can be put back from there (#1120)" {
     provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
         // `kept`: the history looked before the program ended. Else it was killed a moment after the answer, and only the mark is there.
@@ -225,6 +308,8 @@ test "what an AI changed stands in the history, and can be put back from there (
             next.s.wants.push(.PutBack { path: "Settings/Theme", text: "Slate", order: "", restore: .Page })
             finish(mut next)
             assert next.s.settings.theme == "Slate" && on_the_disk(folder) == "Slate 16" && next.s.note == ""
+            // The history knows it, so that it offers the one of the AI again.
+            assert next.s.history.things.any(|t| t.0 == "Settings/Theme" && t.1 == "Slate")
             keep_now(mut next)
             std.test.assert_eq_str("the person", makers(folder, "Settings/Theme")?, "before ai")
             // One that is gone by now says so.

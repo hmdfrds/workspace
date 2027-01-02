@@ -3,9 +3,10 @@
 ///
 /// A click counts at once, and the file follows. A wish from the door is only shown when the disk has it, so one that fails leaves nothing behind for the person, and whoever asked may ask again:
 ///
-///     asked ──its mark is on the disk (`deeds`)──▶ out ──the keeper compared it with the file──▶ done  /  refused and told why
-///       └──────────the person chose the same thing meanwhile: it gives way, and its number hears that at once─────────┘
+///     asked ──its mark is on the disk (`deeds`), and the value is still the one from before──▶ out ──the keeper compared it with the file──▶ done  /  refused and told why
+///       └──the person chose the same thing meanwhile: it gives way, and its number hears that at once
 ///
+/// What is out cannot be called back. It ends as any other, with its answer and its line in the history, and the choice of the person goes after it.
 /// Of each thing one wish from the door is there at a time. Design: docs/design/acts.md. Tests: act_tests.blood, and app/acts_tests.blood through every door.
 namespace settings
 
@@ -33,7 +34,7 @@ fn Change.word(c: Change) -> str { match c { .TextSize { to } => "${to}", .Theme
 /// For the history, which keeps what came from outside (app/acts.blood). `Begins`: it is given to the keeper when this lies on the disk, so a program that is killed still knows whose it was.
 pub enum Deed { Begins { thing: str, was: str, now: str }, Done { thing: str, was: str, now: str }, Dropped { thing: str } }
 
-/// A wish from the door. `number`: who waits for the answer, or 0 when they had one already. `was`: the value before. `out`: with this number it went to the keeper, or 0.
+/// A wish from the door. `number`: who waits for the answer. `was`: the value before. `out`: with this number it went to the keeper, or 0.
 struct Wish { number: u64, change: Change, was: str, out: u64 = 0 }
 
 impl look.Acts<Change, Msg> for State {
@@ -48,6 +49,7 @@ impl look.Acts<Change, Msg> for State {
                 let own = s.letters.changes.text is .Some(_)
                 if to == s.reading.text && own && !s.letters.failed { return .Busy }
                 if to == s.reading.text && own && s.letters.conflict { return .No("Reading preferences changed elsewhere. Use saved, then choose again.") }
+                if s.wrong != "" { return .Unread("${s.wrong}.") }
                 if to == s.reading.text && !own && !s.letters.invalid { return .Already }
                 if (s.letters.changes != TypeEdits {}) || s.letters.out is .Some(_) { return .NotFromOutside("What the person chose for the letters is not saved yet. Nothing was changed.") }
             }
@@ -56,7 +58,9 @@ impl look.Acts<Change, Msg> for State {
                 if !s.available(name) { return .No("There is no such theme. There are: ${std.text.join(s.theme_names(), ", ")}.") }
                 if name == s.theme && s.saving is .Pending { return .Busy }
                 if name == s.theme && s.saving is .Unsaved && s.theme_conflict { return .No("The theme was changed elsewhere. Save this one instead, or use the saved one.") }
-                if name == s.theme && s.saved == Saved.Name(name.clone()) { return .Already }
+                if s.wrong != "" { return .Unread("${s.wrong}.") }
+                // Without a theme in the file the first one is used, and the disk has just that.
+                if name == s.theme && (s.saved == Saved.Name(name.clone()) || (s.saved is .NoKey || s.saved is .NoFile) && s.saving is .Idle) { return .Already }
                 if s.saving is .Pending || s.saving is .Unsaved { return .NotFromOutside("The person chose ${s.theme}, and it is not saved yet. Nothing was changed.") }
                 if was != s.theme { return .NotFromOutside("It is ${s.theme} now. Nothing was changed.") }
             }
@@ -70,11 +74,15 @@ impl look.Acts<Change, Msg> for State {
 
 /// The only way in, for a click, a key and the door. `asked`: the number of the question at the door, none for the person. No answer: it comes later, to the number in `told`, and to the person in the page.
 pub fn State.act(mut s: State, c: Change, asked: Option<u64>) -> Option<look.Answer> {
+    // Also when they choose what is shown already: they want it to stay.
+    if asked is .None { s.gives_way(c.thing(), "The person chose ${c.word()} meanwhile.") }
     match look.Acts.can(s, c) {
         .Yes => {}
         // The person looks at the screen, so what they press counts. Whoever asks at the door looked earlier.
         .NotFromOutside(why) => if asked is .Some(_) { return .Some(.No(why)) }
-        .Already => return .Some(.Already("It is so already."))
+        .Unread(why) => if asked is .Some(_) { return .Some(.Unavailable("${why} Nothing was changed.")) }
+        // Another value is on its way to the file, and this one goes after it.
+        .Already => if asked is .Some(_) || !s.out_for(c.thing()) { return .Some(.Already("It is so already.")) }
         .Busy => return .Some(.Unavailable("This is being saved."))
         .No(why) => return .Some(.No(why))
     }
@@ -83,20 +91,23 @@ pub fn State.act(mut s: State, c: Change, asked: Option<u64>) -> Option<look.Ans
 }
 
 priv fn State.ask_for(mut s: State, number: u64, c: Change) {
-    let was = match c { .TextSize { .. } => "${s.reading.text}", .Theme { .. } => s.theme.clone() }
+    let was = s.word_of(c.thing())
     s.deeds.push(.Begins { thing: c.thing(), was: was.clone(), now: c.word() })
     s.outside.push(Wish { number, change: c.clone(), was })
 }
 
+/// The person did something with this thing. What waits has not begun, and it ends here. What is out comes back, and until then the choice of the person waits (`State.work`).
+fn State.gives_way(mut s: State, thing: str, why: str) {
+    for w in s.outside { if w.out == 0 && w.change.thing() == thing { s.ends(w, .No(why.clone())) } }
+    s.outside.retain(|w| w.out != 0 || w.change.thing() != thing)
+}
+/// It was not done, and whoever asked hears why.
+priv fn State.ends(mut s: State, w: Wish, move answer: look.Answer) {
+    s.told.push((w.number, move answer))
+    s.deeds.push(.Dropped { thing: w.change.thing() })
+}
+
 priv fn State.choose_this(mut s: State, c: Change) {
-    // What waits has not begun. What is out comes back, and until then this choice waits (`State.work`).
-    for ix in 0..s.outside.len() {
-        if s.outside[ix].change.thing() != c.thing() || s.outside[ix].number == 0 { continue }
-        s.told.push((s.outside[ix].number, .No("The person chose ${c.word()} meanwhile.")))
-        s.deeds.push(.Dropped { thing: c.thing() })
-        s.outside[ix].number = 0
-    }
-    s.outside.retain(|w| w.number != 0 || w.out != 0)
     match c {
         .TextSize { to } => s.choose_type(TypeEdits { text: .Some(to), ..s.letters.changes })
         // The same once more compares with what was there when it was chosen first.
@@ -106,9 +117,17 @@ priv fn State.choose_this(mut s: State, c: Change) {
 
 /// Whether a wish from the door for this thing is with the keeper. A choice of the person goes after it, or it would take it for the writing of somebody else.
 fn State.out_for(s: State, thing: str) -> bool { s.outside.any(|w| w.out != 0 && w.change.thing() == thing) }
+/// The same, and until the disk knows that it was done: a program that is killed after the choice was written would find neither the value nor the word, and the line would be lost.
+fn State.waits(s: State, thing: str) -> bool { s.out_for(thing) || s.fresh.any(|t| t == thing) }
 
-/// What goes to the keeper now.
+/// What goes to the keeper now. While the mark was written a reading can have brought another value, by another program: then nobody asked for a change of that one.
 fn State.send_outside(mut s: State, mut k: Keep) {
+    let stay: Vec<Wish> = []
+    for w in std.mem.replace(mut s.outside, []) {
+        let now = s.word_of(w.change.thing())
+        if w.out == 0 && now != w.was { s.ends(w, .No("It is ${now} now. Nothing was changed.")) } else { stay.push(w.clone()) }
+    }
+    s.outside = stay
     for ix in 0..s.outside.len() {
         if s.outside[ix].out != 0 { continue }
         s.outside[ix].out = k.nr
@@ -125,28 +144,22 @@ fn State.land_outside(mut s: State, r: Noted) {
     for (c, why) in r.outside {
         let .Some(ix) = s.outside.find_index(|w| w.out == r.nr && w.change == c) else { continue }
         let w = s.outside.remove(ix) ?? continue
-        // Whoever chose the same thing meanwhile chose it over this one.
-        if why == "" { match c { .Theme { .. } => if s.saving is .Pending { s.theme_before = s.saved.clone() }, .TextSize { .. } => s.letters.chosen_over(s.file != "") } }
-        if w.number == 0 { continue }
-        if why == "" {
-            s.told.push((w.number, .Done("Done. It was ${w.was}.")))
-            s.deeds.push(.Done { thing: c.thing(), was: w.was.clone(), now: c.word() })
-            continue
-        }
-        let now = match c { .TextSize { .. } => "${s.reading.text}", .Theme { .. } => s.theme.clone() }
-        s.told.push((w.number, if now != w.was { .No("It is ${now} now. Nothing was changed.") } else { .Unavailable("${why} Nothing was changed.") }))
-        s.deeds.push(.Dropped { thing: c.thing() })
+        let now = s.word_of(c.thing())
+        if why != "" { s.ends(w, if now != w.was { .No("It is ${now} now. Nothing was changed.") } else { .Unavailable("${why} Nothing was changed.") }); continue }
+        // Whoever chose the same thing meanwhile chose it over this one. It was in the file all the same, so it has its line.
+        match c { .Theme { .. } => if s.saving is .Pending { s.theme_before = s.saved.clone() }, .TextSize { .. } => s.letters.chosen_over(s.file != "") }
+        s.told.push((w.number, .Done(if now == c.word() { "Done. It was ${w.was}." } else { "Done. It was ${w.was}. The person chose ${now} after it." })))
+        s.deeds.push(.Done { thing: c.thing(), was: w.was.clone(), now: c.word() })
+        s.fresh.push(c.thing())
     }
 }
 
 /// The disk did not take the marks of these, so nobody could say later whose they were. Those that went out already come back with their own answer.
 pub fn State.give_up(mut s: State, why: str) {
-    for w in s.outside {
-        if w.out != 0 { continue }
-        s.told.push((w.number, .Unavailable("${why} Nothing was changed.")))
-        s.deeds.push(.Dropped { thing: w.change.thing() })
-    }
+    for w in s.outside.clone() { if w.out == 0 { s.ends(w, .Unavailable("${why} Nothing was changed.")) } }
     s.outside.retain(|w| w.out != 0)
+    // Nor does the choice of the person wait for such a disk.
+    s.fresh = []
 }
 
 /// The things that an act changes, as the history calls them (`Change.thing`).
@@ -164,6 +177,7 @@ pub fn State.word_of(s: State, thing: str) -> str { if thing == "Theme" { s.them
 
 /// What is set, and which acts change it, for whoever asks at the door.
 pub fn State.told_all(s: State) -> str {
+    if s.wrong != "" { return "${s.wrong}, so nobody knows what is set. The window uses letters ${s.reading.text} and the theme ${s.theme}, and until the file can be read nothing can be changed from here." }
     let wait = if (s.letters.changes != TypeEdits {}) || s.saving is .Pending || s.saving is .Unsaved { "\nWhat the person chose is not saved yet, and until then it cannot be changed from here." } else { "" }
     "Text size: ${s.reading.text}, of ${SMALLER} and ${LARGER}. To change it: settings text-size, with to.\nTheme: ${s.theme}, of ${std.text.join(s.theme_names(), ", ")}. To change it: settings theme, with name, and with was: the one of now.${wait}"
 }
@@ -177,8 +191,9 @@ pub fn State.larger(s: State) -> look.Offer<Msg> {
 }
 pub fn State.smaller(s: State) -> look.Offer<Msg> {
     look.does(s, Change.TextSize { to: s.reading.text - 1 }).called("Smaller letters")
-        .at("Ctrl+Minus", [(.Char { ch: '-' }, ui.Mods { cmd: true }), (.Char { ch: '0' }, ui.Mods { cmd: true })])
+        .at("Ctrl+Minus", [(.Char { ch: '-' }, ui.Mods { cmd: true })])
 }
+pub fn State.normal(s: State) -> look.Offer<Msg> { look.does(s, Change.TextSize { to: SMALLER }).called("Normal letters").at("Ctrl+0", [(.Char { ch: '0' }, ui.Mods { cmd: true })]) }
 
 /// The keys of this area that count in the whole window.
-pub fn State.everywhere(s: State) -> Vec<look.Offer<Msg>> { [s.larger(), s.smaller()] }
+pub fn State.everywhere(s: State) -> Vec<look.Offer<Msg>> { [s.larger(), s.smaller(), s.normal()] }
