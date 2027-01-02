@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace and of other pages** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace and of other pages** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window comes next (#1153).
 
 ## A page
 
@@ -56,6 +56,17 @@ export default {
 
 Lead has the same seven in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
 
+**Whoever wrote a page checks it once more before it is put to use**, and the guide says so. A program that does it for them was tried with 413 faults planted in 46 pages, and is not built ([#1152](https://github.com/hmdfrds/workspace/issues/1152),
+[the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1152-press-trial), 2 January 2027):
+
+| Tried | The bar | What came out |
+|---|---|---|
+| The program presses every act of the old and the new version, and shows what came out differently | 1 fault in 10 more than what the agent tries by itself | The same page with and without a fault: 290 of 413 against 215. In use, with a wished change beside the fault: 43 of 207 against 96, for most faults sit in what the change has added, and no old version has that |
+| The agent names its tries, and gets a table of what they gave in both versions | 10 more of 40 faults repaired than by checking once more | 36 against 34. Only 6 were left to gain |
+| The program presses, and only for a rule that was lost with the change, such as "never delete a branch that is not merged". There it shows more than the agent's tries, 13 of 26 against 7 | 3 of the 26 that it shows and an agent that checks once more does not repair | 0. Checking once more repaired 25 of 26. 17 more faults in old lines, such as a wrong number, were not asked. The program shows 11 of them |
+
+The numbers in use were measured when the first ones were known already, and the last row after the review of this answer. Not shown: the faults were planted, one at a time. The agent was asked afresh, with the world of the page beside it. Neither the line in the guide was tried, nor an agent that has just written the page.
+
 ## What runs is what was put to use
 
 ```mermaid
@@ -70,18 +81,67 @@ stateDiagram-v2
 `use` puts `actions.ts` and everything that it imports into one piece, loads it once and asks what it offers. All of that is **one file**, `used.json`, which is there whole or not at all. So a file that is half
 written changes nothing, a version never has the code of one and the questions of another, and the version before stays in use when something is wrong.
 
-What a page imports from the internet is refused: it would be another thing tomorrow.
+What `actions.ts` imports from the internet is refused: it would be another thing tomorrow, and it would run on this computer with all rights.
 
-**A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. The engine hands over the texts that stand in the code, as somebody reads them, and each
-is asked by itself. The rest of the code is asked as it stands there: the engine writes an "or" with a space on both sides, and that is no password.
+**A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. Each file is asked as the agent wrote
+it, line by line, with its comments and with code that nobody uses. An "or" with a space behind it is no password.
 
 | Rule | Why |
 |---|---|
 | A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), 1 January 2027). `a\|\|b\|\|c` is no value either, for letters stand right behind its end. Two signs in one line with words between them look like a password of several words, so `id \|\|x from t where c\|\| y` is refused, and the answer says to write a space behind each |
 | It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
 | A page that is put to use again unchanged is asked too. It keeps its number, and the reason that is given now takes the place of the old one | What counts as a password can be another rule than on the day when it was put to use. And a password in the old reason could else never be taken out |
-| The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the code of those packages, 26 MB without the maps, the walk found [the same texts as acorn](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), each of them. Where it is wrong once about what a `/` does, a text counts as code and is asked all the same |
-| Comments that the engine takes away, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source. A comment that stays in the code, `/*! … */`, is asked |
+| No text is taken out of the code first | Until #1153 a walk of our own found the texts in what the engine had made. Each way of writing code that it read wrongly was a way past it |
+| Each file is asked twice: as it is written, and as somebody reads it who sees only its texts | The rule knows one text by itself. A `\|\|` right behind a letter or behind a closing quote is an "or" there, and in code a sign of the code can stand in that place: the `t` of `\t`, the quote that begins the text, the `}` of `${name}`. So in the second reading an escape is a space, such a sign has a space between itself and the `\|\|` (not where that ends a password), a quote has one before an option such as `-p`, and `${` ends the line. Of 1,107 files by AIs 6 are refused, three of them tests of this rule, and 7 of 2,688 in three public projects ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html)) |
+| What the engine made of the files is not asked, and no file that is called `….min.js` or `….min.mjs` | It is the same once more, with the code of strangers in it, and made small that is full of `a\|\|b`: of 293 such files 53 would be refused. Whoever published one has no password of ours in it. One that the agent made small itself is not asked either: given up, for the file that it was made from belongs beside the page |
+| A package in `node_modules` and what comes from the web are not asked, and they are not among the files of the version either | Somebody else has published them, so it is no password of ours, and they can be had again. A library that is copied beside the page under another name than `….min.js` or `….min.mjs` is asked like a file of the agent: better is its address, or `node_modules` |
+
+## What a person sees
+
+`page.html` beside `actions.ts` is what a person sees: plain HTML, CSS and JavaScript or TypeScript, with any number of files and nothing of our own to learn (#1153). **The window does not show it yet**; `use` takes it already, so what
+is seen and what answers it are always of one version. A page with a `page.html` may offer nothing else.
+
+The browser part will run only code that lies in a file of the page, so that words which somebody else wrote, such as the title of an issue, can never become code on it
+([J9](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/round-1.md)). Nobody has to write a page that way. `use` does it, and changes nothing but addresses ([view.blood](../../pkg/script/view.blood)):
+
+| In `page.html` | In the version |
+|---|---|
+| `<script>…</script>` | a file of its own, `page.html?1.js`, with the lines that it had, so a fault says `page.html:12`. No file of the folder can have such a name |
+| a module of the folder | stays a file of its own under its own name. In it the addresses of what it imports are the ones that the browser asks for, and TypeScript has lost its types. Its map names the lines |
+| `import data from "./data.json"` | `data.json?import`, a module. The file itself is still there for `fetch` |
+| `<script src="https://…">`, or an import from there | fetched and kept as `page.html?….js`: what was tried is what runs tomorrow, also without the internet. Its `integrity` is checked now |
+| `<script type="importmap">` | worked in, and gone |
+| `<link rel="stylesheet" href="look.css">` | kept. One from the web stays where it is |
+| `onclick="…"`, `href="javascript:…"`, an import or TypeScript in a script without `type="module"`, `<base>`, a `content-security-policy`, `scopes` in an import map | refused, each with its line. The browser would say nothing until somebody presses it, or do something else than here |
+| a file that is not there or not in the folder, a part of Node, a name that nobody exports, a fault in the code | refused, and the answer names the file, and the line where the engine tells one |
+| a text in a script that says the same as one of its imports, such as `'import "./more.ts"'` | gets the new address too. The engine lists what is imported and not where it stands |
+| everything else | as it was written, sign by sign |
+
+**The page runs as the browser would have run its files.** Two other ways were built first, and a review found both wrong (#1300):
+
+| Tried | What was wrong |
+|---|---|
+| A script with an import or TypeScript in it is made a module | A second script no longer saw what the first had named, and it ran later than before. Now the page is told to write `type="module"`, which is what the browser would want |
+| `Bun.build` puts all modules together, with what two of them share in a file of its own | The shared files ran before their turn. A library that is written for everywhere found the `module.exports` of the bundler around it, and no longer set its name for the page |
+| **Each module stays a file** | As [Vite](https://vite.dev/guide/why) serves a page while somebody works on it. 18 pages did the same in Microsoft Edge as folder and as version, with React, three.js, d3, Chart.js, Lit and Preact among them ([the kit](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html)) |
+
+One thing is another one, for that is the aim: a script that stood in the page has an address (`document.currentScript.src`).
+
+**Code from the internet may come in here and not in `actions.ts`, for the two run at different places.** In `page.html` it runs in the browser part, where it can do what the page itself can, and no more. On this computer it is only read:
+the engine lists what it imports, and nothing builds or runs it.
+
+| A stranger's script could | Why it cannot |
+|---|---|
+| name a file of this computer (`file:`), and `fetch` of the engine would read it into the page | Code from the web can only bring code from the web, unless the import map of the page leads it to a file of the page. Its own address for such a file is refused |
+| import JSON from a service that only this computer reaches | As in a browser: another place has to allow it, with [`access-control-allow-origin`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A little stricter than there: an address that hands on to another place needs that place's yes for a plain script too |
+
+It is fetched under the name of the browser. esm.sh looks who asks and gave the engine a build for Node, which cannot run in a page (2 January 2027).
+
+**A macro of Bun is refused, in `actions.ts` too** (`with { type: 'macro' }`). It runs while the code is put together, and the engine does not tell of its file. So nobody would ask that file for a password, and an old version could not come back.
+
+`HTMLRewriter` of the engine reads the HTML as a browser does, and its own reader of code says what is imported. After a change of an address it is asked again, so an import that is written in a strange way is refused and not missed. Tried on
+[249 public pages](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html) of one collection: 215 went through as they are. 33 were refused for an `onclick` of their own and went through without it, and one for
+its own `content-security-policy`. Half of them took under 25 ms, the slowest 1.7 s. Those pages were not opened in a browser: clones of other projects are only read here.
 
 ## The way of a question
 
@@ -398,15 +458,16 @@ Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/
 | | |
 |---|---|
 | [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
-| [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side |
+| [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side, and `view.blood` makes `page.html` ready |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 
 Like the chat: `talk` is the thing itself as data, `opencode` does the work outside, and the program wires them.
 
 ## Not yet
 
+- The window does not show `page.html`, and so the guide of `ws pages` does not name it (#1153). `@import` and `url(…)` in a style, pictures, workers, the addresses that a page may ask, an `import()` whose address is only known while it runs, and what a library of the web fetches by itself are for the step that shows it.
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
-- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the source of its files byte for byte. That is why `Custom` is no folder with pages for
+- The history of the workspace does not show the versions of a page, nor what acts did. It comes with the step that brings an old version back, out of `used.json` alone, which holds the files that it was made from as they were written (`source`; in the map of the engine JSON and plain text were missing). A file of `actions.ts` that is imported and not used can be missing. That is why `Custom` is no folder with pages for
   tags and the history (`app/folders_tests.blood`, [the round](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/folders/README.md), #1123).

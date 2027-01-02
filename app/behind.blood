@@ -29,6 +29,8 @@ pub enum Job {
     /// Reads the photos on the boards of a page that is copied, and packs it with its pictures (sending.blood).
     Photos { folder: str, paths: Vec<str> }
     Send(Sending)
+    /// Puts away what still waited from the last time, and then reads the day on which the window opens (`pkg/today/first.blood`).
+    ReadFirst { folder: str, day: std.time.Date, owner: bool }
     /// Reads the pages of the days, and the tasks with a page, that changed, and writes what a person did to them.
     Today(today.Job)
     Tasks(tasks.Job)
@@ -131,7 +133,7 @@ pub fn Job.queue(j: Job) -> Queue {
         .Secrets(job) if job.is_short() => .Files
         // Any folder can be typed for the old passwords, and to look through thousands of notes takes seconds (#836).
         .Open { .. } | .Show { .. } | .Edit { .. } | .Screen(_) | .Secrets(_) | .Picture { job: pictures.Job { from: .File { .. }, .. }, .. } => .Far
-        .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Photos { .. } | .Names { .. } | .Boards(_) | .Send(_) | .Today(_) | .Tasks(_) | .Wiki(_) | .EditBoard(_) | .Round { .. } | .WriteAgain { .. } | .Marks { .. } | .Notes(_) | .Draft(_) | .Lines(_) | .Settings(_) | .Setup(_) | .Flag { .. } | .Branch(.Keep(_)) | .Allowed { .. } | .Seal { .. } | .KeepPage(_) => .Files
+        .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Photos { .. } | .Names { .. } | .Boards(_) | .Send(_) | .ReadFirst { .. } | .Today(_) | .Tasks(_) | .Wiki(_) | .EditBoard(_) | .Round { .. } | .WriteAgain { .. } | .Marks { .. } | .Notes(_) | .Draft(_) | .Lines(_) | .Settings(_) | .Setup(_) | .Flag { .. } | .Branch(.Keep(_)) | .Allowed { .. } | .Seal { .. } | .KeepPage(_) => .Files
         .Map { job: .Uses { .. }, .. } | .Callers { .. } | .Fits { .. } | .Watch(_) | .Asks { .. } => .Code
         .Branch(.Check { .. }) | .Repo { .. } | .Map { .. } | .Linuxes | .History { .. } => .Git
     }
@@ -237,34 +239,62 @@ fn Job.retired(j: Job, a: Around) -> Option<u64> {
 
 /// What the worker of the files has to remember between two jobs: for each area the words that the disk did not take, and what else only it can know. A window has one of these, for as
 /// long as it is open.
-pub struct Keepers { wiki: wiki.Keeper = wiki.Keeper {}, days: today.Keeper = today.Keeper {}, tasks: tasks.Keeper = tasks.Keeper {}, notes: map.Keeper = map.Keeper {}, draft: chat.Keeper = chat.Keeper {}, lines: sent.Keeper = sent.Keeper {} }
+pub struct Keepers { wiki: wiki.Keeper = wiki.Keeper {}, days: today.Keeper = today.Keeper {}, tasks: tasks.Keeper = tasks.Keeper {}, notes: map.Keeper = map.Keeper {}, drafts: Vec<chat.Keeper> = [], lines: sent.Keeper = sent.Keeper {} }
 
 /// False: it needs no keeper (`do_job`).
-fn Keepers.takes(j: Job) -> bool { j is .Wiki(_) || j is .Today(_) || j is .Tasks(_) || j is .Notes(_) || j is .Draft(_) || j is .Lines(_) }
+fn Keepers.takes(j: Job) -> bool { j is .ReadFirst { .. } || j is .Wiki(_) || j is .Today(_) || j is .Tasks(_) || j is .Notes(_) || j is .Draft(_) || j is .Lines(_) }
 
+/// None: it began to read, and `step` goes on with it.
 fn Keepers.do_job(mut k: Keepers, move job: Job, now: i64) -> Option<Msg> needs { std.sys.Fs } {
     match move job {
-        .Wiki(j) => .Some(.Wiki(wiki.do_job(move j, mut k.wiki)))
+        .Wiki(j) => match k.wiki.take(move j) { .Some(m) => .Some(.Wiki(move m)), .None => .None }
+        .ReadFirst { folder, day, owner } => {
+            let start = k.days.first(folder, day, owner)
+            if owner { vcs.forget_exact(folder) }
+            .Some(.DayRead(move start))
+        }
         .Today(j) => .Some(.Today(today.do_job(move j, now, mut k.days)))
         .Tasks(j) => .Some(.Tasks(tasks.do_job(move j, now, mut k.tasks)))
         .Notes(j) => .Some(.Map(map.keep_notes(move j, mut k.notes)))
-        .Draft(j) => .Some(.Chat(chat.keep_words(move j, mut k.draft)))
+        .Draft(j) => .Some(.Chat(chat.keep_words(move j, mut k.drafts)))
         .Lines(j) => .Some(.Sent(sent.keep_lines(move j, now, mut k.lines)))
         _ => .None
     }
 }
 
+/// Whether something is being read a file at a time (`files.Reading`).
+fn Keepers.reads(k: Keepers) -> bool { k.wiki.reads() }
+
+/// Reads one file of it. The answer comes with the last one.
+fn Keepers.step(mut k: Keepers, now: i64) -> Option<Msg> needs { std.sys.Fs } { match k.wiki.step(now) { .Some(m) => .Some(.Wiki(move m)), .None => .None } }
+
+/// Does one job of its line.
+priv fn Keepers.work(mut k: Keepers, move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, wsl.Programs, std.tasks.Tasks, desktop.Shell, vault.Vault } {
+    if !Keepers.takes(job) { around.takes(move job, tell); return }
+    let (held, owed) = (job.holds(), job.is_owed())
+    if owed || !std.tasks.scope_cancelled() { if k.do_job(move job, std.sys.Clock.wall().ns / 1_000_000) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() } }
+    if held { around.free() }
+}
+
 /// One worker: takes work until the window closes. What was given away before that and not begun is left out, except what
-/// writes or sends something. It writes the pages of the wiki, the days, the tasks, the notes of the map, the draft of the chat and the lines of the AI too (`Keepers`). Only one worker ever gets such a job,
+/// writes or sends something. It writes the pages of the wiki, the days, the tasks, the notes of the map, the unsent words of each conversation and the lines of the AI too (`Keepers`). Only one worker ever gets such a job,
 /// the one with the line of the files, so nobody else writes what it writes.
+///
+/// To read a whole folder is no job, for a save would wait behind it, 33 s at the first start with 5,000 pages on one core (#1158, docs/design/saving.md):
+///
+///     nothing is read ──a job, or wait for one──▶ done ──it began to read──▶ reading
+///     reading ──a job, if one waits, and then one file──▶ reading ──the last file──▶ nothing is read
+///
+/// So a save waits for one file, and a line that is never empty cannot keep the reading from its end. When the window is gone nobody needs the answer, and it is left where it is.
 pub fn work_behind(jobs: std.sync.Channel<Job>, around: Around, tell: std.sync.Sink<Msg>) needs { desktop.Bell, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, wsl.Programs, std.tasks.Tasks, desktop.Shell, vault.Vault } {
     let keepers = Keepers {}
     loop {
-        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-        if !Keepers.takes(job) { around.takes(move job, tell); continue }
-        let (held, owed) = (job.holds(), job.is_owed())
-        if owed || !std.tasks.scope_cancelled() { if keepers.do_job(move job, std.sys.Clock.wall().ns / 1_000_000) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() } }
-        if held { around.free() }
+        let reads = keepers.reads() && !std.tasks.scope_cancelled()
+        let next: Option<Job> = .None
+        if reads { next = match jobs.try_recv() { .Ok(job) => .Some(move job), .Err(_) => .None } }
+        else { next = try { .Some(jobs.recv()?) } catch { std.sync.ChannelClosed { .. } => break } }
+        if move next is .Some(job) { keepers.work(move job, around, tell) }
+        if reads && keepers.step(std.sys.Clock.wall().ns / 1_000_000) is .Some(msg) { let _ = tell.try_send(move msg); around.wake() }
     }
 }
 
@@ -273,6 +303,7 @@ fn Job.is_owed(j: Job) -> bool {
     if j is .Picture { job, .. } { return !(job.from is .Disk) }
     if j is .Secrets(job) { return job.is_owed() }
     if j is .Wiki(job) { return job.is_owed() }
+    if j is .ReadFirst { .. } { return true }
     if j is .Today(job) { return job.is_owed() }
     if j is .Tasks(job) { return job.is_owed() }
     if j is .Notes(job) { return job.owed }
@@ -290,6 +321,7 @@ fn Job.holds(j: Job) -> bool {
         .Repo { .. } | .Callers { .. } | .Fits { .. } | .Ahead { .. } | .Watch(_) | .Asks { .. } | .Inquiry { .. } | .Map { .. } | .Reach(_) => false
         .Round { text, .. } => text is .Some(_)
         .Wiki(job) => job.is_owed()
+        .ReadFirst { .. } => true
         .Today(job) => job.is_owed()
         .Tasks(job) => job.is_owed()
         .Notes(job) => job.owed
@@ -383,7 +415,7 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Branch(j) => branch_behind(move j, around, tell)
         .Talk(j) => talk_behind(j, around, tell)
         // The scripts and the custom pages have workers of their own (`scripts_behind`, `pages_behind`), and the pages of the person have their keepers (`work_behind`).
-        .Script { .. } | .Page(_) | .Wiki(_) | .Today(_) | .Tasks(_) | .Notes(_) | .Draft(_) | .Lines(_) => {}
+        .Script { .. } | .Page(_) | .Wiki(_) | .ReadFirst { .. } | .Today(_) | .Tasks(_) | .Notes(_) | .Draft(_) | .Lines(_) => {}
     }
 }
 

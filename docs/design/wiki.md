@@ -217,7 +217,7 @@ A click on that line shows the page with red and green, the signs and colours of
 - **Below "Decided" the raw text is compared,** with addresses and titles. When somebody writes `= 8` into the link, the page still says "twelve hours" and the yellow line would go out. So this change has to be seen.
 - **Above it only what is drawn is compared.** A quote of code that was renewed below an unchanged sentence says nothing to you. Nor does the head.
 - "Put back" brings back the old words of one place, or a whole board. Ctrl+Z takes that back.
-- When you leave the page, it counts as seen. Not one that another program changed while it was open and that you did not look at since (#389).
+- When you leave the page, what the last look noted as news of it counts as seen, and what you wrote yourself. Not what another program changed while it was open and that you did not look at since (#389), and not what no look has judged yet ([saving.md](saving.md), "A look at the wiki gives way").
 - What was seen last stands in `seen.json` as whole texts: only a text can be shown again and put back. While that file cannot be read, nothing is told and nothing goes over it; a damaged one is put aside and said (#765). Without it every page counts as seen: a new workspace, or a copy. What you write on top of a change of somebody else is joined into it, so your own words are never news to you (`State.own`, `pkg/wiki/seen.blood`).
 - A board in a box of a diagram on the page counts too. It stands below the page, "In a box of the diagram above:".
 
@@ -463,6 +463,7 @@ sequenceDiagram
 Few rules on purpose. Another one comes only when a trial shows a miss it would have caught.
 
 - **From the main line (#301).** The folder of a project can have a release checked out, so the code for a page is read with `git show <main line>:<file>`, and never with `read` or `grep`. Which line that is, `projects` says; the AI gets no rule about names (#919). Tried with and without: [trials/wiki-releases/ai-rules](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-releases/ai-rules/README.md).
+- **An old page is not believed (#1223).** Behind each page that the leading AI reads or finds stands that the code decides how something is today. Without it 27 of 32 answers about old pages were wrong, with it 2 of 32. With a release in the folder `projects` also says which files are newer on the main line ([lead.md](lead.md), "An old page").
 - **When you changed one of these files,** newer rules are joined with your lines, and only what cannot be joined is said, once (#104).
 - **A page of commands** for work across projects, "start both with test data": 4 commands with it and 10 without until everything ran ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-last-four/README.md), #510). `about` names the files that the commands depend on, so it goes stale like every other page.
 

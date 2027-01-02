@@ -52,6 +52,7 @@ flowchart LR
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It comes by itself, and takes no letter from anybody** (#929). Nobody is asked first: whoever asked Lead has said yes already (30 December 2026). [The hands](../../app/hands.blood) decide when.
   - While somebody writes on the page, holds the mouse, or has Search or a quick note open, what was found waits. It comes after one second without a letter. After twenty seconds the call ends and Lead gives the link in its answer.
+  - It comes at one place in the loop only, right behind the look at who has the keys (`State.look_at_keys`, #1306). What it waited for moves them: Esc in Search, a click into another field. Before, it could come in that same pass, and the next letters went to the old field or nowhere.
   - The first key that writes brings the own page back, and then the same key is handed on. So it stands where the caret was. Keys that only look (PageDown, Ctrl+C) stay with Lead's page.
   - Whoever writes to the AI is not on the page, so it comes at once and the field keeps the keys.
   - [The test](../../app/hands_tests.blood) writes a sentence without a pause in each kind of field and lets the page come in between.
@@ -153,7 +154,7 @@ sequenceDiagram
 | `ws tasks append ADDRESS VERSION TEXT` | Add text as given, including line breaks. |
 | `ws tasks join ADDRESS VERSION SOURCE SOURCE_VERSION` | Copy the source body into this task. Keep both pages. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
-| `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. Below it the pages of the wiki about it, with the files they speak of and how many decisions stand there ([why](wiki.md#7-what-the-ai-is-told), #1049). An AI inside a Linux gets the paths of that Linux (#734) |
+| `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. When the main line went on after the folder left it: which files are newer there, and how they are read there ([why](lead.md#an-old-page-1223-built), #1223). Below it the pages of the wiki about it, with the files they speak of and how many decisions stand there ([why](wiki.md#7-what-the-ai-is-told), #1049). An AI inside a Linux gets the paths of that Linux (#734) |
 | `ws wiki check` | which pages of the wiki say something that the code no longer has, on which only the code has moved on, and what could not be looked at ([wiki.md](wiki.md), section 6) |
 | `ws wiki delete ADDRESS`, `ws wiki undo ADDRESS` | throws a page of the wiki away as the button does, and brings the last one back to its place. The answer names the pages that still link to it (`pkg/wiki/act.blood`, #905) |
 | `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
@@ -163,9 +164,10 @@ sequenceDiagram
 | `ws brainstorms`, `brainstorms read` | which brainstorms there are and where each stands, and one of them whole ([brainstorming.md](brainstorming.md)) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
 | `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE`, `ws show words ADDRESS SENTENCE WORDS [BEFORE] [AFTER]` | "On the screen: ...", or why not. The sentence stands above the page, and the words are marked on it ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
-| `ws help` | the commands of this build, from `app/commands.blood` |
+| `ws settings`, `settings text-size`, `settings theme` | what is set in this window, and a change of it: "Done. It was Dark." ([acts.md](acts.md)) |
+| `ws help` | the commands of this build, from `app/commands.blood` and `app/acts.blood` |
 
-One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
+One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers, and an area that has acts brings its own ([acts.md](acts.md)). It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
 Only the Show handler gets the controls of the screen. A live block in a page can ask about open tasks or a place on the map. It has no way to send a change through that reader.
 
 | Exit | Outcome | What it means |
@@ -301,6 +303,7 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 | what 10,000 lines add to the work of a letter, in yardsticks | 15 | **18.6 to 25.8** | 7.6 to 13.0 |
 
 - **The yardstick** is a fixed piece of work that the same machine does just before and after: to walk through 10,000 lines and their words. GitHub gives six kinds of processors, on which the same program needs up to twice as long. In milliseconds a slow program on a quick machine looked like a quick one on a slow machine, and about once in 70 builds a program without a fault was called too slow (#837).
+- **The first click goes to the left margin of Today** (#1102). `Enter-Page` in `app/window.ps1` uses the scale of the window. A fixed pixel can land in chat at 150%, and among the words a link or a tag can take the click. The first letter follows at once.
 - **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
 - **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
 - **A start that took too long is measured once more, and the lower one counts (#1077).** Whatever else runs on the machine only adds time: in 33 runs the start with 1,000 tasks took 0.4 s in the middle and once 2.05 s. The run says when it measured again.
@@ -577,7 +580,7 @@ stateDiagram-v2
 
 The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
 
-**The report says which version it was, and where the fault lay** (#1159). The build writes its commit and the day of it into `version.txt` beside the program, and each start writes that as the first line of `Crashes/last.log`. `git tag --contains <commit>` names the releases that have it. A fault of memory leaves addresses, and Blood writes the names of the functions instead when `workspace.pdb` lies beside the program, so it goes with every copy. Lines of the code are not in it: Blood 0.0.28 writes none. `app/fault.ps1` makes the finished program die on each build of GitHub and reads the report.
+**The report says which version it was, and where the fault lay** (#1159). The build writes its commit and the day of it into `version.txt` beside the program, and each start writes that as the first line of `Crashes/last.log`. `git tag --contains <commit>` names the releases that have it. A fault of memory leaves addresses, and Blood writes the names of the functions instead when `workspace.pdb` lies beside the program, so it goes with every copy. Lines of the code are not in it: Blood 0.0.28 writes none. Now and then the report has only numbers: 7 times of 1,920 while the program started, most likely because Windows loaded a library in the same moment, and then it gives Blood no names ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1327-names-of-a-crash/README.md)). After a stack overflow it always has only numbers, for Blood asks for no names then (`compiler/llvm/llvm_crash_unwind.blood`, `dbg_ovf_chk`, v0.0.28). With the program of that version `app/names.ps1` finds them later. `app/fault.ps1` makes the finished program die on each build of GitHub and reads the report, and tries that way too.
 
 Kept apart, the names would need the right file for each old report, and a program to put both together. In the folder they are 6 MB, which nothing reads before a fault. The file also names the home folder of the account that built it, so only a build of GitHub is given to others.
 
@@ -655,7 +658,7 @@ Whoever needs larger letters has told Windows so: Settings, Accessibility, Text 
 - **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now. Windows tells a window its size only when it becomes another one, so one that is maximised or fills the screen (F11) is told by the program itself (`desktop.put_back`).
 - **Up to 160 percent.** Blood allows no more, and Windows goes up to 225.
 - **The number is read from the registry** (`pkg/desktop/letters.blood`) at each look, as for "Animation effects". Windows gives it to other programs by WinRT, which reads the same one.
-- Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer.
+- Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer. These keys change something else: the letters of the pages, 16 or 17, as the buttons in Settings do ([acts.md](acts.md)).
 
 **On every pull request**, `app/text-size.ps1` sets Windows to 150, 200 and 100 percent while the built program is open: the window stands where it stood, a click lands on the same letter, and the line at the top is still there. It does so maximised, with F11, snapped and behind another window too. At 150 percent a window 800 pixels wide has room for the menu and the chat and none for the page, for the chat does not give way ([#502](https://github.com/hmdfrds/workspace/issues/502)).
 
