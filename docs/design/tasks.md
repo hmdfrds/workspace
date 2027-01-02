@@ -168,6 +168,35 @@ Only you ask for work. Creating a task leaves the work itself for later. Sending
 
 **Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
 
+**Add to the page while the AI works** (#1137). Just write. When a helper is done, its report asks Lead to read the page again before it answers, and what came in meanwhile belongs to the wish.
+
+```mermaid
+sequenceDiagram
+  You->>Lead: The mail has the number. The page: Tasks/...
+  Lead->>Helper: 47: number in the mail
+  You->>Page: Also in the subject.
+  Helper->>Lead: done
+  Note over Lead: the program, beside the report:<br>read Tasks/... again before you answer
+  Lead->>Page: reads it again
+  Lead->>Helper: 47: number in the subject
+  Lead->>You: 47: In the text and in the subject.
+```
+
+- **The program says it where it is needed**, and no rule in the long text for Lead does. [Measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1137-added-meanwhile/README.md) with two models, real helpers and a made-up shop:
+
+| | a later wish is kept |
+|---|---|
+| before | 0 of 10 |
+| one sentence among the rules for Lead | 5 of 16 |
+| **the same sentence in the report of the helper** | **17 of 17** |
+
+- **Nobody is sent to work for a mended word or a private note**: 0 of 7. In one of them the answer says that the note asks for nothing.
+- **The program reads nothing and keeps nothing for it.** The number in front of the helper's order names the line, and the message of the line names the page ([lead_tool.blood](../../app/lead_tool.blood)). So no words of the page go anywhere because of the note. The window may be closed.
+- **You see nothing of it.** It is made anew for each request and not stored in the chat.
+- **Not covered:** what you add after the answer needs "Reply". Words below a line in Today have no page that could be read again. When OpenCode has shortened a long chat and the message of the line is gone, there is no note.
+
+Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real OpenCode [live_tests.blood](../../app/live_tests.blood).
+
 **Stop** in the chat interrupts the [current work and its helpers](agents.md#pause-go-on-and-stop). It applies to the whole chat. Changes already made stay in place. You can give a different task next. Its answer belongs to its own line. An answer alone leaves the task open.
 
 Workspace saves the line number and the message ID together before [asking the chat to send](../../app/giving.blood). If that save fails, nothing goes out. A reply that could not be saved leaves the earlier answer in place. The copy of open lines for the AI can be made again. Its failure alone does not stop the request.
