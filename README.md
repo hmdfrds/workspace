@@ -62,6 +62,7 @@ back, also of what the AI took away.
 | `Today/2026-12-24.md` | the page of a day; a new one starts at midnight |
 | `conversations.json` | requests and answers grouped by OpenCode store and chat, with one sequence of line numbers for the folder |
 | `open-today.json` | the last saved list of open Today lines for the chat, made from `conversations.json` and the menu |
+| `arrived.json` | which commit brought a change whose own commit git may throw away, so that "in develop" stays true after its branch is deleted |
 | `Chats/lead.json` | the chat draft, its subject and messages that still need confirmation. Until January 2027 it was `draft.json`, which the first start moves here |
 | `Chats/lead.recovery.json` | the last safe edit when Chat could not read or replace its draft. [How it comes back](docs/design/agents.md#2-chat) |
 | `round.json` | the start of the last comparison, with the store, chat, first and latest message IDs, time and Git marks |

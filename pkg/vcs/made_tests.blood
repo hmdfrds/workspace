@@ -6,13 +6,20 @@ fn ran(number: u64, at: i64, text: str, folder: str = "") -> repo.Run { repo.Run
 
 /// "47 shop Pay here" for each commit, in the order of the lines.
 fn made_words(all: Vec<repo.Made>) -> str {
-    let rows = ["${m.number} ${m.name} ${m.title} ${match m.far { .Gone => "gone", .Alone => "alone", .Here => "here", .Server => "server", .Main => "in ${std.text.join(m.lines, "+")}", .Back => "back" }}" for m in all]
+    let rows = ["${m.number} ${m.name} ${m.title} ${if m.is_landed() { "in ${std.text.join(m.landed_in(), "+")}" } else if m.is_back() { "back" } else { match m.kept { .Gone => "gone", .Alone => "alone", .Here => "here", .Server => "server", .Unread => "unread" } }}" for m in all]
     rows.sort()
     std.text.join(rows, ", ")
 }
 
 fn ask_made(t: trial.Trial, runs: Vec<repo.Run>, known: Vec<repo.Made> = [], was: std.Map<str, str> = std.Map.new<str, str>()) -> (Vec<repo.Made>, std.Map<str, str>) needs { std.sys.Fs, wsl.Programs, std.sys.Clock } {
-    made(t.env, rooted([t.folder.clone()]), runs, known, was, |at| local(at))
+    let (all, stamps, _) = ask_proven(t, runs, known, was, [])
+    (all, stamps)
+}
+
+/// The same with what was proven before, and what was now.
+fn ask_proven(t: trial.Trial, runs: Vec<repo.Run>, known: Vec<repo.Made>, was: std.Map<str, str>, pairs: Vec<repo.Pair>) -> (Vec<repo.Made>, std.Map<str, str>, Vec<repo.Pair>) needs { std.sys.Fs, wsl.Programs, std.sys.Clock } {
+    let (all, stamps, proven, _) = made(t.env, rooted([t.folder.clone()]), runs, known, was, .Some(pairs.clone()), |at| local(at))
+    (all, stamps, proven)
 }
 
 test "while a long command runs, what others commit elsewhere is not its own" {
@@ -90,12 +97,14 @@ test "a rebase makes another commit of the same work" {
         std.test.assert_eq_str("before", made_words(first), "47 shop Export: both lists alone")
         let _ = t.run("shop", ["checkout", "-q", "main"])
         // The same title at another time is somebody else's.
-        let _ = t.commit("shop", "Export: both lists", "other.txt", "Ben", 1_700_000_150)?
+        t.write("shop/other.txt", "a list of all customers\n")?
+        let _ = t.run("shop", ["add", "."])
+        let _ = t.run("shop", ["commit", "-q", "-m", "Export: both lists"], "Ben", 1_700_000_150)
         let _ = t.run("shop", ["checkout", "-q", "47-export"])
         let _ = t.run("shop", ["rebase", "-q", "main"], "Ana", 1_700_000_200)
         let now = t.run("shop", ["rev-parse", "HEAD"])
         let (second, _) = ask_made(t, [], first, stamps)
-        assert now != old && second.len() == 1 && second[0].sha == now && second[0].was == old && second[0].far == repo.Far.Alone
+        assert now != old && second.len() == 1 && second[0].sha == now && second[0].was == old && second[0].kept == repo.Far.Alone
         // Without a branch it is gone.
         let _ = t.run("shop", ["checkout", "-q", "main"])
         let _ = t.run("shop", ["branch", "-q", "-D", "47-export"])
@@ -226,7 +235,7 @@ test "a branch that was merged as one commit is in main, with all its commits, a
         let _ = t.run("shop", ["merge", "-q", "--squash", "47-export"])
         let _ = t.run("shop", ["commit", "-q", "-m", "Export (#12)"], "Budi", 1_700_000_500)
         let _ = t.run("shop", ["push", "-q", "origin", "main"])
-        let (second, _) = ask_made(t, [], first, stamps)
+        let (second, _, proven) = ask_proven(t, [], first, stamps, [])
         std.test.assert_eq_str("merged", made_words(second), "47 shop Export in main, 47 shop Tests in main")
         // Work goes on in the branch: only what was there at the time came in.
         let _ = t.run("shop", ["checkout", "-q", "47-export"])
@@ -241,7 +250,10 @@ test "a branch that was merged as one commit is in main, with all its commits, a
         // git throws the old commits away after some weeks.
         let _ = t.run("shop", ["reflog", "expire", "--expire=now", "--all"])
         let _ = t.run("shop", ["gc", "-q", "--prune=now"])
-        std.test.assert_eq_str("and forgotten", made_words(ask_made(t, [], second).0), "47 shop Export in main, 47 shop Tests in main")
+        // After a start of the program too, for what nobody can prove any more was kept.
+        assert proven.len() == 2
+        std.test.assert_eq_str("and forgotten", made_words(ask_proven(t, [], std.json.decode<Vec<repo.Made>>(std.json.encode(first))?, std.Map.new<str, str>(), proven).0), "47 shop Export in main, 47 shop Tests in main")
+        std.test.assert_eq_str("not kept", made_words(ask_made(t, [], first).0), "47 shop Export server, 47 shop Tests server")
     }
 }
 
@@ -260,7 +272,7 @@ test "commits that came one by one are in their line, which is named once" {
         let _ = t.run("shop", ["cherry-pick", "47-export~1", "47-export"], "Budi", 1_700_000_500)
         let (all, _) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_200, "git commit", "/w/shop")])
         std.test.assert_eq_str("both", made_words(all), "47 shop Export in main, 47 shop Tests in main")
-        assert all.all(|m| m.lines == ["main"])
+        assert all.all(|m| m.landed_in() == ["main"])
     }
 }
 
@@ -284,10 +296,10 @@ test "each commit says what has to be read of it, once, and again after a rebase
         let (all, _) = ask_made(t, [ran(47, 1_700_000_100, "git commit", "/w/shop"), ran(47, 1_700_000_200, "git commit", "/w/shop")])
         assert all.len() == 2 && all[0].must == .Some("adds the column orders.note") && all[1].must == .Some("")
         // It is kept, and not looked for again.
-        let known: Vec<repo.Made> = [repo.Made { must: .Some("kept"), far: .Alone, ..all[0].clone() }]
+        let known: Vec<repo.Made> = [repo.Made { must: .Some("kept"), kept: .Alone, ..all[0].clone() }]
         assert ask_made(t, [], known).0[0].must == .Some("kept")
         // Written anew with more in it: what was read of the old one does not hold.
-        let last: Vec<repo.Made> = [repo.Made { must: .Some("kept"), far: .Alone, ..all[1].clone() }]
+        let last: Vec<repo.Made> = [repo.Made { must: .Some("kept"), kept: .Alone, ..all[1].clone() }]
         t.write("shop/src/main/resources/db/migration/V3__paid.sql", "alter table orders add paid int;\n")?
         let _ = t.run("shop", ["add", "-A"])
         let _ = t.run("shop", ["commit", "-q", "--amend", "--no-edit"], "Ana", 1_700_000_300)

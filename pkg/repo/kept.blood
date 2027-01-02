@@ -1,0 +1,108 @@
+/// Where a commit is kept and for which line it was made, out of one reading of the history (docs/design/arrival.md, "Today, Tasks, the chat and links", #1125). It takes the place of one
+/// `git for-each-ref --contains` for each commit, which took 4.3 to 5.2 s for 200 of them in DSpace. Pure. Tests: kept_tests.blood.
+namespace repo
+
+/// Everything behind these commits, with them, as git counts it.
+pub fn History.reached(h: History, from: Vec<u64>) -> Vec<bool> {
+    let reached = [false for _ in h.commits]
+    let todo = from.clone()
+    while todo.len() > 0 {
+        let ix = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if reached[ix] { continue }
+        reached[ix] = true
+        for nth in 0..h.commits[ix].parents.len() { if h.parent(ix, nth) is .Some(p) { todo.push(p) } }
+    }
+    reached
+}
+
+/// Which commits stand on each.
+pub fn History.children(h: History) -> Vec<Vec<u64>> {
+    let all: Vec<Vec<u64>> = [[] for _ in h.commits]
+    for ix in 0..h.commits.len() { for nth in 0..h.commits[ix].parents.len() { if h.parent(ix, nth) is .Some(p) { all[p].push(ix) } } }
+    all
+}
+
+/// Everything that stands on a commit, with it.
+pub fn History.over(h: History, children: Vec<Vec<u64>>, ix: u64) -> Vec<u64> {
+    let over = std.Map.new<u64, bool>()
+    let todo: Vec<u64> = [ix]
+    while todo.len() > 0 {
+        let at = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if over.contains(at) { continue }
+        over.insert(at, true)
+        for next in children[at] { todo.push(next) }
+    }
+    let all: Vec<u64> = [at for at in over.keys()]
+    all.sort()
+    all
+}
+
+/// The ends of the work that a commit stands in, for the question whether that came to `line` as one commit: the branches that end above it, and below each merge of the line into one of them what
+/// the branch was before, for the one commit can be older than that merge. The commit itself stands for a branch that was deleted. `over`: what stands on it. `ends`: where any branch ends.
+pub fn History.ends_of_work(h: History, over: Vec<u64>, ends: std.Map<u64, bool>, line: Branch, ix: u64) -> Vec<u64> {
+    let all = [at for at in over if ends.contains(at) || at == ix]
+    let own = std.Map.new<u64, bool>()
+    for at in over { own.insert(at, true) }
+    for at in over {
+        let .Some(before) = h.parent(at, 0) else { continue }
+        if !own.contains(before) || all.contains(before) { continue }
+        for nth in 1..h.commits[at].parents.len() { if h.parent(at, nth) is .Some(p) && line.reached[p] { all.push(before); break } }
+    }
+    all
+}
+
+/// The commit below the own ones of a branch that ends here: the first down its first parents that some line has, as git counts it. Nothing when it has none of its own.
+pub fn History.below_own(h: History, long: Long, end: u64) -> Option<u64> {
+    let at: Option<u64> = .Some(end)
+    while at is .Some(ix) { if long.lines.any(|l| l.reached[ix]) { return if ix == end { .None } else { at } }; at = h.parent(ix, 0) }
+    .None
+}
+
+/// For which line a commit was made, a place in `Long.lines`, and where it was cut from that: the first commit down its first parents that stands on a line, and the main line before a release. It names the
+/// right line for 96 to 100 % of the merges of two projects; where it errs, work stays "pushed" (round 1 of the council, section 2, in workspace-evidence).
+pub fn History.made_for(h: History, long: Long, from: u64) -> (u64, Option<u64>) {
+    let left: Option<u64> = .Some(from)
+    while left is .Some(ix) {
+        if long.lines.find_index(|l| l.on[ix] != NOWHERE) is .Some(first) {
+            let line = first
+            // A commit that several releases have was made for the oldest of them.
+            if first > 0 { for l in 0..long.lines.len() { if long.lines[l].on[ix] != NOWHERE { line = l } } }
+            return (line, left)
+        }
+        left = h.parent(ix, 0)
+    }
+    (0, .None)
+}
+
+/// The releases that a commit can have been made for, places in `Long.lines`; the main lines, the first `mains` of them, are asked for every commit. Work that was cut where a release leaves the main
+/// line, or another release, can be meant for either, for the new one had no commit of its own yet, and git keeps no trace of it. Then both are asked. So begin the first repairs of each release: 8 of
+/// 2,672 merges into the releases of two projects that cut each release from the main line (trials/1125-fresh-release in workspace-evidence).
+pub fn History.meant(h: History, long: Long, mains: u64, from: u64) -> Vec<u64> {
+    let (line, cut) = h.made_for(long, from)
+    let all: Vec<u64> = if line >= mains && line < long.lines.len() { [line] } else { [] }
+    let .Some(at) = cut else { return all }
+    if at == from { return all }
+    for n in mains..long.lines.len() { if n != line && long.leaves(mains, n, at) { all.push(n) } }
+    all
+}
+
+/// Whether the release `n` was cut at this commit: it has it, and what comes next on it stands on no main line and on no older release, which are the ones behind it (`History.long_lived`).
+fn Long.leaves(long: Long, mains: u64, n: u64, at: u64) -> bool {
+    let l = long.lines[n]
+    if l.on[at] == NOWHERE { return false }
+    let next = l.on[at] + 1
+    if next >= l.chain.len() { return true }
+    for o in 0..long.lines.len() { if (o < mains || o > n) && long.lines[o].on[l.chain[next]] != NOWHERE { return false } }
+    true
+}
+
+/// A rebase writes a commit anew, with the same title and the same second of its author ("git rebase", githooks(5) "post-rewrite"). Nothing when no branch has such a one. `kept`: what some branch has.
+pub fn History.written_anew(h: History, kept: Vec<bool>, old: u64) -> Option<u64> {
+    let c = h.commits[old]
+    if c.parents.len() > 1 { return .None }
+    let title = first_line(c.text)
+    for ix in 0..h.commits.len() { if kept[ix] && ix != old && h.commits[ix].wrote == c.wrote && first_line(h.commits[ix].text) == title { return .Some(ix) } }
+    .None
+}

@@ -30,7 +30,7 @@ function New-Years {
         Write-Old "$folder/Tasks/$([datetime]::new(2024, 1, 1).AddHours($n).ToString('yyyyMMdd-HHmmss')).md" "# Task $n`n`nwhat has to be done`n"
     }
     # Each line has a commit that is on the main line: they are what the window goes through.
-    $line = '{"number":NUMBER,"day":"DAY","words":"- [ ] do the thing NUMBER in the shop, and look at the parcel","word":"Landed","id":"msg_NUMBER","made":[{"number":NUMBER,"helper":"ses_x","path":"C:/work/shop","name":"shop","sha":"SHA","title":"Thing NUMBER","who":"Ana","at":1700000000,"day":"DAY","hour":9,"minute":5,"merge":false,"far":"Main","lines":["main"],"was":"","stuck":"","proved":null,"answer":"msg_aNUMBER","must":null,"store_id":""}]}'
+    $line = '{"number":NUMBER,"day":"DAY","words":"- [ ] do the thing NUMBER in the shop, and look at the parcel","word":"Landed","id":"msg_NUMBER","made":[{"number":NUMBER,"helper":"ses_x","path":"C:/work/shop","name":"shop","sha":"SHA","title":"Thing NUMBER","who":"Ana","at":1700000000,"day":"DAY","hour":9,"minute":5,"merge":false,"kept":"Server","told":"in main","lines":["main"],"was":"","stuck":"","proved":null,"answer":"msg_aNUMBER","must":null,"store_id":""}]}'
     $lines = for ($n = 7500; $n -gt 0; $n--) { $line.Replace('NUMBER', "$n").Replace('DAY', $today.AddDays(-[Math]::Floor($n / 10)).ToString('yyyy-MM-dd')).Replace('SHA', ($n * 7919).ToString('x40')) }
     Write-Old "$folder/conversations.json" ('{"next":7501,"here":{"source":{"chat":"ses_1","linux":""},"seen":"","lines":[' + ($lines -join ',') + '],"pending":[]},"parked":[],"torn":[]}')
     @{ window = Get-Place } | ConvertTo-Json | Set-Content "$folder/settings.json"

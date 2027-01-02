@@ -4,8 +4,8 @@
 /// real ones were found in this way (docs/design/today.md, section 6). Only a push asks for the printed line as well (pkg/sent/finished.blood, #1067). The decision: issue #90. Which tests ran on them: proved.blood. Tests: made_tests.blood.
 namespace vcs
 
-/// The answer to `repo.Job.Made`: what was looked at, and when the branches of each project moved last.
-priv fn made(env: repo.Env, roots: repo.Roots, runs: Vec<repo.Run>, known: Vec<repo.Made>, was: std.Map<str, str>, local: |i64| -> Option<std.time.DateTime>) -> (Vec<repo.Made>, std.Map<str, str>) needs { std.sys.Clock, std.sys.Fs, wsl.Programs } {
+/// The answer to `repo.Job.Made`: what was looked at, when the branches of each project moved last, what was proven, and the branches that are followed.
+priv fn made(env: repo.Env, roots: repo.Roots, runs: Vec<repo.Run>, known: Vec<repo.Made>, was: std.Map<str, str>, pairs: Option<Vec<repo.Pair>>, local: |i64| -> Option<std.time.DateTime>, last: Vec<repo.Followed> = []) -> (Vec<repo.Made>, std.Map<str, str>, Vec<repo.Pair>, Vec<repo.Followed>) needs { std.sys.Clock, std.sys.Fs, wsl.Programs } {
     let projects: Vec<repo.Project> = []
     if runs.len() > 0 { for f in find_all(roots) { for p in f.projects { projects.push(p.clone()) } } }
     let found = found_in(env, projects, runs, local)
@@ -13,6 +13,8 @@ priv fn made(env: repo.Env, roots: repo.Roots, runs: Vec<repo.Run>, known: Vec<r
     for k in known { if !projects.any(|p| p.path == k.path) && project_at(k.path) is .Some(p) { projects.push(p.clone()) } }
     let all: Vec<repo.Made> = []
     let stamps = std.Map.new<str, str>()
+    let proven: Vec<repo.Pair> = []
+    let follow = last.clone()
     for p in projects {
         let mine = [k.clone() for k in known if k.path == p.path]
         let fresh = [m.clone() for m in found if m.path == p.path && !mine.any(|k| k.number == m.number && k.sha == m.sha)]
@@ -27,45 +29,49 @@ priv fn made(env: repo.Env, roots: repo.Roots, runs: Vec<repo.Run>, known: Vec<r
         for m in fresh { mine.push(m.clone()) }
         // What cannot be read now is asked again the next time.
         let own = env.apart()
-        try { how_far(own, p, mut mine)?; own.sure()?; stamps.insert(p.path.clone(), stamp) } catch { repo.Error { .. } => { for m in mine { if fresh.any(|x| x.sha == m.sha) { all.push(m.clone()) } }; continue } }
+        try { let (some, now) = how_far(own, p, mut mine, pairs, last)?; own.sure()?; stamps.insert(p.path.clone(), stamp); for x in some { proven.push(x.clone()) }; follow_now(mut follow, p.path, now) } catch { repo.Error { .. } => { for m in mine { if fresh.any(|x| x.sha == m.sha) { all.push(m.clone()) } }; continue } }
         for m in mine { all.push(m.clone()) }
     }
-    (all, stamps)
+    (all, stamps, proven, follow)
 }
 
-/// Asks which branches have these commits of one project.
-priv fn how_far(env: repo.Env, p: repo.Project, mut all: Vec<repo.Made>) needs { std.sys.Clock, std.sys.Fs, wsl.Programs } fails { repo.Error } {
-    let own = read_refs(env, p.path)?
-    let (refs, mains, server) = (own.all.clone(), own.mains.clone(), own.server)
-    let held = Held {}
-    held.ask(env, p.path, [m.sha.clone() for m in all if m.far != repo.Far.Main])
+/// What is known of the other projects stays.
+priv fn follow_now(mut all: Vec<repo.Followed>, path: str, now: Vec<repo.Followed>) { all.retain(|f| f.path != path); for f in now { all.push(f.clone()) } }
+
+/// Where these commits of one project are, and what its lines have of them (past.blood). `pairs`: as in `repo.Pair`, and the new ones are given back. `last`: the branches that were followed
+/// before, and those of now are given back. `most`: as in `past_of`.
+priv fn how_far(env: repo.Env, p: repo.Project, mut all: Vec<repo.Made>, pairs: Option<Vec<repo.Pair>>, last: Vec<repo.Followed> = [], most: u64 = WHOLE) -> (Vec<repo.Pair>, Vec<repo.Followed>) needs { std.sys.Clock, std.sys.Fs, wsl.Programs } fails { repo.Error } {
+    let .Some(known) = pairs else { fail repo.Error { why: "what was proven before could not be read" } }
+    let past = past_of(env, p, [m.sha.clone() for m in all], most)?
     for ix in 0..all.len() {
-        // It stays there, and is only asked about because it can be taken back.
-        if all[ix].far == repo.Far.Main { continue }
-        let sha = all[ix].sha.clone()
-        let (far, lines) = far_of(held.by(sha)?, own)
-        if far == repo.Far.Gone {
-            match written_anew(env, p.path, all[ix]) {
-                .Some(next) => { held.ask(env, p.path, [next.clone()]); let now = far_of(held.by(next)?, own); far = now.0; lines = now.1.clone(); all[ix].was = sha.clone(); all[ix].sha = next; all[ix].proved = .None; all[ix].must = .None }
-                // Taken in as one commit of its own, and the branch deleted on the server: git cannot tell that any more, but it was there.
-                // The same for one that came in with such a commit (`taken_in`), when git has thrown its own away.
-                .None => if all[ix].far == repo.Far.Server || all[ix].far == repo.Far.Back { continue }
-            }
+        let kept = past.kept_at(all[ix].sha)
+        if kept == repo.Far.Gone && past.anew(all[ix].sha) is .Some(next) {
+            all[ix].was = all[ix].sha.clone()
+            all[ix].sha = next
+            all[ix].proved = .None
+            all[ix].must = .None
+            kept = past.kept_at(all[ix].sha)
         }
-        all[ix].far = far
-        all[ix].lines = lines.clone()
+        // Its branch was deleted on the server. It was there, and nobody can say more. Where the reading ends before it, it is what it was, when somebody has looked before.
+        if !(kept == repo.Far.Gone && all[ix].kept == repo.Far.Server) && !(kept == repo.Far.Unread && all[ix].told != "") { all[ix].kept = kept }
     }
-    let ends = [(r.name.clone(), r.sha.clone()) for r in refs if r.kind == (if server { repo.RefKind.Remote } else { repo.RefKind.Local }) && mains.contains(r.name)]
-    leave_hollow(env, p.path, ends, server, mut all)
-    taken_in(env, p.path, ends, held, mut all)
-    take_back(env, p.path, ends, mut all)
-    if server { tell_stuck(env, p.path, refs, mains, held, mut all) }
+    let (said, fresh, now) = past.say(env, p, [m.sha.clone() for m in all], known, last)
+    for ix in 0..all.len() {
+        if said[ix].len() == 0 && past.kept_at(all[ix].sha) == repo.Far.Unread { continue }
+        all[ix].on = repo.on_lines(said[ix])
+        // No branch has it, and a line has the change.
+        if all[ix].kept == repo.Far.Gone && !all[ix].is_open() { all[ix].kept = if past.server { .Server } else { .Alone } }
+        all[ix].stuck = ""
+    }
+    if past.server { tell_stuck(env, p.path, past, mut all) }
+    for m in mut all { m.remember() }
     read_musts(env, p.path, mut all)
+    (fresh, now)
 }
 
 /// What has to be read of each, once: the card below the answer says it (issue #199). A merge only brings others together.
 priv fn read_musts(env: repo.Env, path: str, mut all: Vec<repo.Made>) needs { std.sys.Clock, wsl.Programs } {
-    let shas = [m.sha.clone() for m in all if m.must is .None && !m.merge && m.far != repo.Far.Gone]
+    let shas = [m.sha.clone() for m in all if m.must is .None && !m.merge && m.kept != repo.Far.Gone]
     if shas.len() == 0 { return }
     let (_, musts, blind) = read_sizes(env, path, shas)
     for ix in 0..all.len() {
@@ -75,72 +81,11 @@ priv fn read_musts(env: repo.Env, path: str, mut all: Vec<repo.Made>) needs { st
     }
 }
 
-/// Their branch can have been merged as one commit (landed.blood, issue #294). Then all of them are in that line, though git finds none there. `lines`:
-/// the main lines and where they stand.
-priv fn taken_in(env: repo.Env, path: str, lines: Vec<(str, str)>, held: Held, mut all: Vec<repo.Made>) needs { std.sys.Clock, wsl.Programs } {
-    let asked = std.Map.new<str, bool>()
-    let ways: Vec<(str, str, str)> = []
-    for ix in 0..all.len() {
-        if all[ix].far == repo.Far.Main { continue }
-        // The ends of the branches that have it. When all of them were deleted it can have been the end itself.
-        let ends: Vec<str> = [all[ix].sha.clone()]
-        for end in held.ends(all[ix].sha) { ends.push(end.clone()) }
-        for end in ends {
-            if asked.contains(end) { continue }
-            asked.insert(end.clone(), true)
-            for (name, line) in lines { ways.push((end.clone(), line.clone(), name.clone())) }
-        }
-    }
-    let came = all_landed(env, path, [(w.0.clone(), w.1.clone()) for w in ways])
-    let landed = [(ways[n].0.clone(), ways[n].2.clone()) for n in 0..ways.len() if came[n] is .Some(_)]
-    // Whether they stand below such an end. The branches of the end have them all, so most others need no question.
-    let below: Vec<(u64, u64)> = []
-    for ix in 0..all.len() {
-        if all[ix].far == repo.Far.Main { continue }
-        let own = held.ends(all[ix].sha)
-        for n in 0..landed.len() { if held.ends(landed[n].0).all(|x| own.contains(x)) { below.push((ix, n)) } }
-    }
-    let told = ask_all(env, path, [behind(all[b.0].sha, landed[b.1].0) for b in below])
-    for k in 0..below.len() {
-        if told[k].why != "" { continue }
-        let (ix, name) = (below[k].0, landed[below[k].1].1.clone())
-        if all[ix].far != repo.Far.Main { all[ix].far = .Main; all[ix].lines = [] }
-        if !all[ix].lines.contains(name) { all[ix].lines.push(name) }
-    }
-}
-
 /// Whether the commit is `end` or one that it stands on.
 priv fn is_behind(env: repo.Env, path: str, sha: str, end: str) -> bool needs { std.sys.Clock, wsl.Programs } { sha == end || ask_all(env, path, [behind(sha, end)])[0].why == "" }
 
 /// The same as a question, for many at once. When it is not git ends with 1, which counts as an error here.
 priv fn behind(sha: str, end: str) -> Question { Question { args: ["merge-base", "--is-ancestor", sha.clone(), end.clone()] } }
-
-/// A rebase writes a commit anew, with the same title and the same second of its author ("git rebase", githooks(5) "post-rewrite"). None: there is
-/// no such commit on a branch. Git keeps the old one for weeks, so it can still be asked.
-priv fn written_anew(env: repo.Env, path: str, m: repo.Made) -> Option<str> needs { std.sys.Clock, wsl.Programs } {
-    if m.merge { return .None }
-    let old = try { run(env, path, ["show", "-s", "--format=%at %s", m.sha.clone()], 0)?.0.trim().clone() } catch { repo.Error { .. } => return .None }
-    let cut = old.find(" ") ?? return .None
-    let text = try { run(env, path, ["log", "--branches", "--remotes", "--since=${old[0..cut]}", "--format=%H %at %s"], 0)?.0 } catch { repo.Error { .. } => return .None }
-    for line in text.lines() { let at = line.find(" ") ?? continue; if line[at + 1..line.len].trim() == old { return .Some(line[0..at].clone()) } }
-    .None
-}
-
-/// `by`: the branches that have it, as `Held.by` gives them. `server`: the project has one, so a main line counts only as it is there.
-priv fn far_of(by: Vec<(str, str)>, own: Refs) -> (repo.Far, Vec<str>) {
-    let there = false
-    let names: Vec<str> = []
-    for (full, _) in by {
-        let remote = full.starts_with("refs/remotes/")
-        // Only another name for one of the others.
-        if remote && full.ends_with("/HEAD") { continue }
-        if remote { there = true }
-        if remote == own.server { names.push(own.called(full)) }
-    }
-    let lines = [m.clone() for m in own.mains if names.contains(m)]
-    let far = if lines.len() > 0 { repo.Far.Main } else if there { repo.Far.Server } else if by.len() == 0 { repo.Far.Gone } else if own.server { repo.Far.Here } else { repo.Far.Alone }
-    (far, lines)
-}
 
 /// One log of a project, and by which names a command can mean its folder. `rest`: the log of a branch, for the commits of a worktree that
 /// was removed together with its own log; its folder is only known from the command, as "shop-47" beside "shop" for example.

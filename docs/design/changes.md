@@ -336,7 +336,7 @@ One page, one click away. Nothing unfolds in the list itself.
 6. **Tests**, only for a line of yours, whose commands the program knows: "12 tests passed, npm test, 10:52", only when nothing changed after it. Else "No test seen since the last change". The card in the chat compares by project (below, "Tests on the card").
 7. **Conflicts**, only on an open branch and only when it is opened: "Cannot be merged into develop without a conflict: order-list.ts". `git merge-tree --write-tree` with the objects outside of the project (`outside`, `pkg/vcs/draft.blood:133`): even `--quiet` only avoids "writing most objects" (git-scm.com/docs/git-merge-tree). Without git 2.38 the line is not there.
 
-**Where it is** is said with the words of Today (`Far.say`, `pkg/repo/repo.blood:159`). A branch that was taken in as one commit says "merged into main on 12 December". That stays true whatever comes later. "For good" is not said: a later commit can take the work out again, and git still calls it landed [reader].
+**Where it is** is said with the words of Today (`Made.say`, `pkg/repo/made.blood`). A branch that was taken in as one commit says "merged into main on 12 December". That stays true whatever comes later. "For good" is not said: a later commit can take the work out again, and git still calls it landed [reader].
 
 ### "Tell me when it is in main" (issue #189, a trial)
 

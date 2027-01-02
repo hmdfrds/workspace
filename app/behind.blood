@@ -37,12 +37,15 @@ pub enum Job {
     Wiki(wiki.Job)
     /// Writes what a hand did to a board (boards.blood).
     EditBoard(BoardJob)
+    /// Keeps what was proven now (arrived.blood). It has no answer.
+    Pairs { folder: str, fresh: Vec<repo.Pair> }
     /// Reads the last comparison, or writes it (round.blood).
     Round { folder: str, text: Option<str> }
     /// An old version goes back into a file that nobody has open (past.blood).
     WriteAgain { folder: str, path: str, text: str }
     /// The page and a visit can ask the same question. Each receives only its own answer.
-    Repo { to: Receiver, job: repo.Job }
+    /// `folder`: where what was proven before is kept (arrived.blood).
+    Repo { to: Receiver, job: repo.Job, folder: str = "" }
     /// Looks for what a call wants to show (reach.blood).
     Reach(Reach)
     /// Looks who still asks for an endpoint that a commit took away.
@@ -133,7 +136,7 @@ pub fn Job.queue(j: Job) -> Queue {
         .Secrets(job) if job.is_short() => .Files
         // Any folder can be typed for the old passwords, and to look through thousands of notes takes seconds (#836).
         .Open { .. } | .Show { .. } | .Edit { .. } | .Screen(_) | .Secrets(_) | .Picture { job: pictures.Job { from: .File { .. }, .. }, .. } => .Far
-        .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Photos { .. } | .Names { .. } | .Boards(_) | .Send(_) | .ReadFirst { .. } | .Today(_) | .Tasks(_) | .Wiki(_) | .EditBoard(_) | .Round { .. } | .WriteAgain { .. } | .Marks { .. } | .Notes(_) | .Draft(_) | .Lines(_) | .Settings(_) | .Setup(_) | .Flag { .. } | .Branch(.Keep(_)) | .Allowed { .. } | .Seal { .. } | .KeepPage(_) => .Files
+        .Find { .. } | .Rename { .. } | .Picture { .. } | .Collect { .. } | .Photos { .. } | .Names { .. } | .Boards(_) | .Send(_) | .ReadFirst { .. } | .Today(_) | .Tasks(_) | .Wiki(_) | .EditBoard(_) | .Round { .. } | .Pairs { .. } | .WriteAgain { .. } | .Marks { .. } | .Notes(_) | .Draft(_) | .Lines(_) | .Settings(_) | .Setup(_) | .Flag { .. } | .Branch(.Keep(_)) | .Allowed { .. } | .Seal { .. } | .KeepPage(_) => .Files
         .Map { job: .Uses { .. }, .. } | .Callers { .. } | .Fits { .. } | .Watch(_) | .Asks { .. } => .Code
         .Branch(.Check { .. }) | .Repo { .. } | .Map { .. } | .Linuxes | .History { .. } => .Git
     }
@@ -316,7 +319,7 @@ fn Job.is_owed(j: Job) -> bool {
     if j is .Lines(job) { return job.owed() }
     if j is .Settings(job) { return job.owed() }
     if j is .Allowed { owed, .. } { return owed }
-    j is .Branch(.Before { .. }) || j is .Branch(.Keep(_)) || j is .Talk(_) || j is .Draft(_) || j is .EditBoard(_) || j is .WriteAgain { .. } || j is .Round { text: .Some(_), .. } || j is .Rename { .. } || j is .History { .. } || j is .Marks { .. }
+    j is .Branch(.Before { .. }) || j is .Branch(.Keep(_)) || j is .Talk(_) || j is .Draft(_) || j is .EditBoard(_) || j is .WriteAgain { .. } || j is .Round { text: .Some(_), .. } || j is .Pairs { .. } || j is .Rename { .. } || j is .History { .. } || j is .Marks { .. }
 }
 
 /// The program waits for this one at its end, once it has begun or when it is owed. The others only read, for a window that is gone, and a project that hangs
@@ -339,7 +342,7 @@ fn Job.holds(j: Job) -> bool {
         .Find { .. } | .Collect { .. } | .Photos { .. } | .Names { .. } | .Boards(_) | .Linuxes | .Ask { .. } | .Screen(_) | .Flag { .. } => false
         // A window in which nobody will choose any more. To stay with opencode ends when it is told to. The workers of the scripts and of the pages hold for all of theirs.
         .Choose { .. } | .Talk(.Follow { .. }) | .Script { .. } | .Page(_) => false
-        .Branch(_) | .Open { .. } | .Show { .. } | .Edit { .. } | .EditBoard(_) | .WriteAgain { .. } | .Rename { .. } | .Picture { .. } | .Send(_) | .Secrets(_) | .Talk(_) | .Draft(_) | .Setup(_) | .History { .. } | .Backup(_) | .Marks { .. } | .KeepPage(_) => true
+        .Branch(_) | .Open { .. } | .Show { .. } | .Edit { .. } | .EditBoard(_) | .WriteAgain { .. } | .Rename { .. } | .Picture { .. } | .Send(_) | .Secrets(_) | .Talk(_) | .Draft(_) | .Setup(_) | .History { .. } | .Backup(_) | .Marks { .. } | .Pairs { .. } | .KeepPage(_) => true
     }
 }
 
@@ -380,6 +383,7 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Rename { folder, what, old, new } => { let acts: Vec<files.Act> = []; let said = rename_all(folder, what, old, new, mut acts); let _ = tell.try_send(.Renamed { what, old, new, said, acts }) }
         .EditBoard(j) => { let _ = tell.try_send(.BoardDone(j.done())) }
         .Round { folder, text } => { let _ = tell.try_send(.RoundTold(round_job(folder, text))) }
+        .Pairs { folder, fresh } => keep_pairs(folder, fresh)
         .Allowed { file, text, .. } => { let _ = tell.try_send(.AllowedTold(allowed_job(file, text))) }
         .Seal { folder, wanted, value } => { let _ = tell.try_send(.Sealed(sealed_by(folder, wanted, value))) }
         .KeepPage(k) => { let _ = tell.try_send(.PageNews(.Kept(k.done()))) }
@@ -396,8 +400,10 @@ priv fn do_job(move job: Job, around: Around, tell: std.sync.Sink<Msg>) needs { 
         .Screen(j) => { let _ = tell.try_send(.Agents(j.done(around.out))) }
         .Setup(j) => { let _ = tell.try_send(.ChatFound(opencode.prepare(j))) }
         .Reach(r) => { let _ = tell.try_send(r.reply(r.look(around.env))) }
-        .Repo { to, job: j } => {
-            let answer = vcs.do_job(j, around.env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) })
+        .Repo { to, job: j, folder } => {
+            let answer = vcs.do_job(with_pairs(move j, folder), around.env, std.sys.Clock.wall().ns / 1_000_000_000, |at: i64| -> Option<std.time.DateTime> { local_time(at) })
+            let fresh = proven_in(answer)
+            if folder != "" && fresh.len() > 0 { let _ = tell.try_send(.Proven { folder, fresh }) }
             let _ = tell.try_send(to.wrap(git_told(move answer)))
         }
         .Callers { to, job: j } => {
@@ -439,7 +445,7 @@ fn of_history(move job: history.Job, door: Option<talk.Door>, chat: str, git: hi
 
 /// Settings asks what a typed folder holds, the lines of the page where their commits are, and the small window for the words that prove a sentence; all other questions for git are of Changes.
 priv fn git_told(move answer: repo.Answer) -> Msg {
-    match move answer { .Checked { turn, found } => .Settings(.Checked { turn, found: move found }), .Below { turn, all } => .Settings(.Below { turn, all: move all }), .Quotes { turn, all, sources, stamp } => .Aside(.Told { turn, all: move all, sources: move sources, stamp }), .Spot { turn, place } => .Card(.Told { turn, place: move place }), .Made { turn, all, stamps } => .Sent(.Made { turn, all: move all, stamps: move stamps }), .Matching { turn, all } => .Sent(.Matching { turn, all: move all }), other => .Changes(.Git(move other)) }
+    match move answer { .Checked { turn, found } => .Settings(.Checked { turn, found: move found }), .Below { turn, all } => .Settings(.Below { turn, all: move all }), .Quotes { turn, all, sources, stamp } => .Aside(.Told { turn, all: move all, sources: move sources, stamp }), .Spot { turn, place } => .Card(.Told { turn, place: move place }), .Made { turn, all, stamps, followed, .. } => .Sent(.Made { turn, all: move all, stamps: move stamps, followed: move followed }), .Matching { turn, all } => .Sent(.Matching { turn, all: move all }), other => .Changes(.Git(move other)) }
 }
 
 /// Seconds as the day and hour where the person is.

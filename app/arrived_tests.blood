@@ -1,0 +1,110 @@
+/// What is kept of changes that git can throw away: the file, and the way from the worker that asks git to the one that writes. What a pair says: pkg/repo/pairs_tests.blood.
+namespace workspace
+
+priv fn pair(change: str, by: str) -> repo.Pair { repo.Pair { store: "shop", change: change.clone(), by: by.clone() } }
+
+/// "a by b, c by d", or that the disk did not say it.
+priv fn pairs_said(folder: str) -> str needs { std.sys.Fs } { if pairs_in(folder) is .Some(all) { std.text.join(["${p.change} by ${p.by}" for p in all], ", ") } else { "not said" } }
+
+test "what was proven is kept once, and a damaged file is written anew (#1125)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = "${dir.path()}/new"
+        std.test.assert_eq_str("nothing yet", pairs_said(folder), "")
+        keep_pairs(folder, [pair("a", "b")])
+        keep_pairs(folder, [pair("a", "b"), pair("c", "d")])
+        std.test.assert_eq_str("two", pairs_said(folder), "a by b, c by d")
+        // Nothing new writes nothing.
+        provide { refused.Held("/arrived.json", false, true) } { keep_pairs(folder, [pair("c", "d")]) }
+        for bad in ["{", "[1]", "{\"pairs\":[{\"store\":1}]}"] {
+            std.sys.Fs.write("${folder}/arrived.json", std.bytes.of_str(bad))?
+            std.test.assert_eq_str(bad, pairs_said(folder), "")
+        }
+        keep_pairs(folder, [pair("e", "f")])
+        std.test.assert_eq_str("anew", pairs_said(folder), "e by f")
+    }
+}
+
+test "a file that cannot be read now is not written over, and git is told that nobody knows (#1125)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        keep_pairs(folder, [pair("a", "b")])
+        provide { refused.Held("/arrived.json", true, false) } {
+            std.test.assert_eq_str("held", pairs_said(folder), "not said")
+            keep_pairs(folder, [pair("c", "d")])
+            assert with_pairs(.Links { roots: repo.no_roots(), asked: [], known: [] }, folder) is .Links { pairs, .. } && pairs is .None
+        }
+        // The disk refuses the new one, and nothing of the old one is lost.
+        provide { refused.Held("/arrived.json", false, true) } { keep_pairs(folder, [pair("c", "d")]) }
+        std.test.assert_eq_str("as it was", pairs_said(folder), "a by b")
+        // Only the two questions that need it read the file, and none without a folder.
+        assert with_pairs(.Links { roots: repo.no_roots(), asked: [], known: [] }, folder) is .Links { pairs, .. } && pairs is .Some(all) && all.len() == 1
+        assert with_pairs(.Links { roots: repo.no_roots(), asked: [], known: [] }, "") is .Links { pairs, .. } && pairs is .Some(all) && all.len() == 0
+    }
+}
+
+test "the questions of Today, Tasks, the chat and the links go to the worker with the folder of that file (#1125)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        keep_pairs(folder, [pair("a", "b")])
+        let s = State.of(folder, THAT_DAY)
+        s.sent.reader.jobs.push(.Made { turn: 1, roots: repo.no_roots(), runs: [], known: [], stamps: std.Map.new<str, str>() })
+        s.changes.jobs.push(.Links { roots: repo.no_roots(), asked: [], known: [] })
+        let asked: Vec<(repo.Job, str)> = []
+        s.collect_jobs() { move job => if move job is .Repo { job: question, folder: with, .. } { asked.push((move question, with.clone())) } }
+        let (made, links) = (0u64, 0u64)
+        for (question, with) in move asked {
+            match with_pairs(move question, with) {
+                .Made { pairs, .. } => if pairs is .Some(all) && all.len() == 1 { made += 1 }
+                .Links { pairs, .. } => if pairs is .Some(all) && all.len() == 1 { links += 1 }
+                _ => {}
+            }
+        }
+        assert made == 1 && links == 1
+    }
+}
+
+/// The day on which the design without this failed: the branch is deleted, git throws the commit away, and the program starts anew (round 1 of the council, section 4.7).
+test "a link still says where its change is when git has thrown that away, also after a start (#1125)" {
+    provide { std.sys.Host, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()), wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let around = Around { env: vcs.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        std.sys.Fs.make_dir_all("${dir.path()}/projects")?
+        let t = trial.at("${dir.path()}/projects", around.env)?
+        t.start("shop")?
+        t.write("shop/pay.txt", "one\ntwo\n")?
+        let _ = t.commit("shop", "Start", "", "Ana", 1_700_000_000)?
+        let _ = t.run("shop", ["checkout", "-q", "-b", "47-cent"])
+        t.write("shop/pay.txt", "one\ntwo\nround up the last cent\nand say so on the bill\n")?
+        let sha = t.commit("shop", "Round the last cent", "", "Ana", 1_700_000_100)?
+        let _ = t.run("shop", ["checkout", "-q", "main"])
+        let _ = t.run("shop", ["merge", "-q", "--squash", "47-cent"])
+        let _ = t.run("shop", ["commit", "-q", "-m", "Cents (#12)"], "Budi", 1_700_000_200)
+        let _ = t.run("shop", ["branch", "-q", "-D", "47-cent"])
+        let folder = "${dir.path()}/workspace"
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let sink = told.sink()
+        defer std.sync.Sink.release(move sink)
+        let said: Vec<str> = []
+        for after in ["", "gc", "without the file"] {
+            if after == "gc" { let _ = t.run("shop", ["reflog", "expire", "--expire=now", "--all"]); let _ = t.run("shop", ["gc", "-q", "--prune=now"]) }
+            if after == "without the file" { std.sys.Fs.remove("${folder}/arrived.json")? }
+            // A window of its own each time: nothing is remembered.
+            let s = State.of(folder, THAT_DAY)
+            do_job(.Repo { to: .Page, job: .Links { roots: repo.Roots { folders: [t.folder.clone()], ..repo.no_roots() }, asked: ["Changes/shop/${sha[0..12]}"], known: [] }, folder: folder.clone() }, around, sink)
+            while told.try_recv() is .Ok(msg) {
+                if msg is .Changes(.Git(.Links { all, .. })) { for l in all { said.push(if l.made is .Some(m) { m.say() } else { "nowhere" }) } } else if msg is .Proven { .. } { said.push("proven") } else { said.push("something else") }
+                let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+                for j in move std.mem.replace(mut s.jobs, []) { if j is .Pairs { .. } { do_job(move j, around, sink) } }
+            }
+        }
+        assert said == ["proven", "in main", "in main", "nowhere"]
+    }
+}
