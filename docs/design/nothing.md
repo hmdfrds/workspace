@@ -70,4 +70,6 @@ With the mouse on a box its own text takes the place of the line, so its number 
 
 ## The other pages
 
-Each changes in a pull request of its own, and its old way goes with it: Search ([#1129](https://github.com/hmdfrds/workspace/issues/1129)), Settings ([#1128](https://github.com/hmdfrds/workspace/issues/1128)), "Used by" ([#1130](https://github.com/hmdfrds/workspace/issues/1130)), Changes, and then whatever is touched. What they need besides, one reader for folders and one word for the AI, is in the round.
+**Settings** has it: the number of projects in a folder ([changes.md, 3.2](changes.md#32-a-folder-with-many-repositories-added-2026-12-25), [#1128](https://github.com/hmdfrds/workspace/issues/1128)).
+
+Each other one changes in a pull request of its own, and its old way goes with it: Search ([#1129](https://github.com/hmdfrds/workspace/issues/1129)), "Used by" ([#1130](https://github.com/hmdfrds/workspace/issues/1130)), Changes, and then whatever is touched. What they need besides, one reader for folders and one word for the AI, is in the round.
