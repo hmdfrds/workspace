@@ -6,10 +6,13 @@ Every button, row and card is to come from one set, `pkg/look/control.blood`, an
 flowchart TB
   T["colours, letter sizes, spaces"] --> R["one recipe for every state: surface"]
   R --> B["act: a button with words"]
+  R --> G["sign_button: only a sign"]
   R --> O["row: a row or a card that is pressed as a whole"]
   B --> A["the areas"]
+  G --> A
   O --> A
   B --> S["pkg/samples: every part in every state and theme"]
+  G --> S
   O --> S
 ```
 
@@ -18,10 +21,11 @@ flowchart TB
 | Our own parts above Blood's plain toolkit | Blood's own parts know two looks, its dark and its light (`pkg/ui/kit/surface.blood:5`, v0.0.28). We have five themes and any other as a file | |
 | One recipe for all states | In twelve screens, 131 of 153 controls showed nothing when they were pressed ([counted](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/one-set-of-parts/README.md)) | "two states of a part can be told from each other ...", "the picture of the parts shows ..." |
 | A ground goes towards white or black, and not towards the ink. Lighter in a dark theme, and the other way when there is no room or its letters would be lost | In a dark theme the ink is as bright as the accent, and a strong button washed with it showed nothing. A theme from a file can have a white accent | the same two, also with six files whose accent or ground is at an end |
-| Letters in a part are `ink` or `soft` | The palette promises them 4.5 to 1 on every ground that a part has, also pressed (`Tones.palette`). `soft` in Light had 4.2 on a marked row that is pressed, and is a little darker now | "the words and signs can be read ..." |
+| Red, green and yellow may say something on a card | The palette promises them 4.5 to 1 on a card too, also pressed (`Tones.palette`). On a row that is marked or in use they are signs and not letters | "red, green and yellow can be read on a card that is pressed ..." |
+| Other letters in a part are `ink` or `soft` | The palette promises them 4.5 to 1 on every ground that a part has, also pressed (`Tones.palette`). `soft` in Light had 4.2 on a marked row that is pressed, and is a little darker now | "the words and signs can be read ..." |
 | The state is said in words too: "in use", "selected", "working" | Blood gives Windows neither `CHECKED` of a button nor `SELECTED`, and it does give the words (`pkg/ui/win/uia_win.c:419` and `:966`, v0.0.28). Not for a row that is the direct child of a `v.list`: there they are only its value (`:409`), so a list puts a column around each, as those of Changes do | "Blood tells a screen reader ..." |
 | `act` and `row` each have options of their own | With one set for both, half of them did nothing on the other part, and nobody was told | the compiler |
-| A button is called by its words, a row by a name that has to be given | The words in a row can be many or none | "Blood tells a screen reader what each part is ..." |
+| A button is called by its words. A row, and a button with only a sign, by a name that has to be given | The words in a row can be many or none, and a sign says nothing to who does not see it. In the chat eight buttons with a sign had no name before (#1291) | "Blood tells a screen reader what each part is ..." |
 | What is off has to say why, and what a click sends stands in the same call | An offer can take their place at one point ([council on acts](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/acts/round-1.md), 1.4) | the same |
 | Tab passes over what is off | As in Windows. Whether it is better to reach it waits for a trial with a screen reader (the same council, choice 3) | "Tab comes to every part that is not off ..." |
 | What goes to work or off while the keys are on it, also after a click, keeps them and does nothing | Blood takes the keys from what cannot be pressed any more, and the next Tab would begin at the top of the window. Web pages keep them in the same way ([WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/), "Focusability of disabled controls") | "what goes to work or off ..." |
@@ -33,7 +37,7 @@ flowchart TB
 
 **How to look at them:** `blood run samples.main` draws two pictures for each theme, one without its colours, into the folder it is started in. No state is painted by hand: a mouse and keys go to each part.
 
-**How an area moves over:** one pull request for each area, by whoever owns it, and its number in `OWN_CONTROLS` (`app/borders_tests.blood`) goes down. `look.button` and `look.choice` go with the last one that uses them. What one area alone needed so far (a field, a menu, a button with only a sign, a box to tick) comes into the set with the first area that moves it.
+**How an area moves over:** one pull request for each area, by whoever owns it, and its number in `OWN_CONTROLS` (`app/borders_tests.blood`) goes down. `look.button` and `look.choice` go with the last one that uses them. What one area alone needed so far (a field, a menu, a box to tick) comes into the set with the first area that moves it. The chat was the first one (#1291): it brought the button with only a sign, `opens` for what opens a list, and `tight` for a line that is pressed among sentences, 24 high.
 
 **Left open**
 - The reason why something is off is heard and not seen at the control: Blood reports no mouse over what takes no click. The area says it in words beside the control, until the offers of the council bring one line for it.
