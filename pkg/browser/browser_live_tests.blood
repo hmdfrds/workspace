@@ -1,4 +1,5 @@
-/// The real browser part, in a window that nobody sees. The mouse, the keys and input methods need a screen and a hand: they were tried in workspace-evidence, docs/design/trials/1153-window.
+/// The real browser part, in a window that nobody sees. A press and a key are told to it here as Windows tells them. The real mouse, real keys and input methods need a screen and a hand: they were tried in
+/// workspace-evidence, docs/design/trials/1153-window.
 namespace browser
 
 extern service Trial {
@@ -41,6 +42,14 @@ extern service Trial {
     priv fn give_keys(window: u64) -> u64 = "SetFocus";
     @target(os = "windows")
     priv fn has_keys() -> u64 = "GetFocus";
+    @target(os = "windows")
+    priv fn post(window: u64, message: u32, w: u64, l: i64) -> i32 = "PostMessageW";
+    @target(os = "windows")
+    priv fn next_window(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW";
+    @target(os = "windows")
+    priv fn process_of(window: u64, @ptr mut to: [u32]) -> u32 = "GetWindowThreadProcessId";
+    @target(os = "windows")
+    priv fn seen(window: u64) -> i32 = "IsWindowVisible";
 }
 
 priv const AT: Place = Place { x: 10, y: 20, w: 300, h: 200 }
@@ -58,7 +67,7 @@ priv fn in_window(store: str, loader: str, act: |u64| -> ()) needs { Trial, View
     // WS_POPUP
     let window = Trial.window(0, wide("STATIC"), wide("Workspace, trial of #1153"), 0x8000_0000, 0, 0, 400, 300, 0, 0, 0, 0)
     assert window != 0
-    assert begin(window, store, loader, [Key { code: 70, ctrl: true, shift: true }])
+    assert begin(window, store, loader, [Key { code: 70, ctrl: true, shift: true }, Key { code: 119 }])
     act(window)
     end()
     let _ = Trial.destroy(window)
@@ -69,6 +78,20 @@ priv fn stands(window: u64) -> str needs { Trial } {
     let all = Vec.filled(4, 0i32)
     let _ = Trial.sides(window, mut all)
     "${all[0]} ${all[1]} ${all[2] - all[0]} ${all[3] - all[1]}"
+}
+
+/// How many windows that one sees stand for themselves and belong to the browser of this page.
+priv fn windows_beside(window: u64) -> u64 needs { Trial } {
+    let (mine, its) = ([0u32], [0u32])
+    // GW_CHILD: our host, and the browser's own window in it.
+    let _ = Trial.process_of(Trial.inside(Trial.inside(window, 5), 5), mut mine)
+    let (n, at) = (0u64, 0u64)
+    loop {
+        at = Trial.next_window(0, at, wide("Chrome_WidgetWin_1"), 0)
+        if at == 0 { return n }
+        let _ = Trial.process_of(at, mut its)
+        if its[0] == mine[0] && Trial.seen(at) != 0 { n += 1 }
+    }
 }
 
 /// The messages of Windows that wait.
@@ -91,6 +114,9 @@ priv fn turn() -> Vec<Came> needs { Trial, Views } {
 struct File { name: str, kind: str, body: str }
 
 priv fn serve(files: Vec<File>, view: u32, wait: i64, address: str) needs { Views } {
+    // A head that is none.
+    if address.ends_with("/odd.txt") { answer(view, wait, 200, ["\u{1}: \u{1}", "no head"], std.bytes.of_str("a")); return }
+    for n in [0i32, 1000, 42, -5] { if address.ends_with("/odd$n") { answer(view, wait, n, [], std.bytes.of_str("a")); return } }
     match files.find(|f| address.ends_with(f.name)) {
         .Some(f) => answer(view, wait, 200, ["Content-Type: ${f.kind}", "Content-Security-Policy: script-src 'self'", "Cache-Control: no-store"], std.bytes.of_str(f.body))
         .None => answer(view, wait, 404, ["Content-Type: text/plain"], [])
@@ -98,26 +124,38 @@ priv fn serve(files: Vec<File>, view: u32, wait: i64, address: str) needs { View
 }
 
 /// Turns until the page says `word`, and answers what it asks for. Gives back what was heard, each as a line.
-priv fn until(files: Vec<File>, word: str) -> Vec<str> needs { Trial, Views, std.sys.Clock, std.test.Asserts } {
+priv fn until(files: Vec<File>, word: str) -> Vec<str> needs { Trial, Views, std.sys.Clock, std.test.Asserts } { turns(files, "the page never said \"$word\"", |last: str| -> bool { last.ends_with(": $word") || word == "failed" && last.starts_with("failed ") }) }
+
+/// Turns until `done`, which is asked after each thing that was heard and after each turn ("").
+priv fn turns(files: Vec<File>, missing: str, done: |str| -> bool) -> Vec<str> needs { Trial, Views, std.sys.Clock, std.test.Asserts } {
     let log: Vec<str> = []
     let since = std.sys.Clock.now()
     loop {
         for c in turn() {
             match c.what {
                 .Ready { .. } => log.push("ready ${c.view}")
-                .Failed { why } => { log.push("failed ${c.view}: $why"); if word == "failed" { return log } }
-                .Said { text } => { log.push("said ${c.view}: $text"); if text == word { return log } }
+                .Failed { why } => log.push("failed ${c.view}: $why")
+                .Said { text } => log.push("said ${c.view}: $text")
                 .Goes { address, hand } => log.push("goes ${c.view}: $address $hand")
+                // The small picture for a title that nobody sees. The browser asks for it when it likes.
+                .Asked { wait, address, .. } if address.ends_with("/favicon.ico") => { serve(files, c.view, wait, address); continue }
                 .Asked { wait, address, method, range } => {
                     log.push("asked ${c.view}: $method $address $range".trim())
                     serve(files, c.view, wait, address)
                 }
-                .Took | .Left { .. } | .Pressed { .. } => log.push("keys ${c.view}")
+                .Took => log.push("took ${c.view}")
+                .Left { back } => log.push("left ${c.view}: $back")
+                .Pressed { key } => log.push("pressed ${c.view}: ${key.code} ${key.ctrl}")
             }
+            if done(log[log.len() - 1]) { return log }
         }
-        if std.sys.Clock.now() - since > PATIENCE_NS { std.test.assert_eq_str("the page never said \"$word\"", std.text.join(log, "\n"), ""); return log }
+        if done("") { return log }
+        if std.sys.Clock.now() - since > PATIENCE_NS { std.test.assert_eq_str(missing, std.text.join(log, "\n"), ""); return log }
     }
 }
+
+/// Turns until our window has the keys.
+priv fn home(files: Vec<File>, window: u64) -> Vec<str> needs { Trial, Views, std.sys.Clock, std.test.Asserts } { turns(files, "the keys did not come back", |last: str| -> bool { last == "" && Trial.has_keys() == window }) }
 
 priv fn page(script: str) -> Vec<File> {
     let tell = "const say = text => chrome.webview.postMessage(text)\n"
@@ -129,7 +167,7 @@ test "a page is read out of the window, talks with it, and goes nowhere else (#1
     provide { std.sys.Host, Views, Trial } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        in_window(dir.path(), loader()) { _ =>
+        in_window(dir.path(), loader()) { window =>
             open(1, "http://retro.localhost", AT)
             let files = page("""
                 chrome.webview.addEventListener('message', async e => {
@@ -138,11 +176,23 @@ test "a page is read out of the window, talks with it, and goes nowhere else (#1
                   say('safe ' + isSecureContext)
                   say('status ' + (await fetch('/no.txt')).status)
                   say('part ' + (await fetch('/main.js', { headers: { Range: 'bytes=0-9' } })).status)
+                  say('odd ' + (await fetch('/odd.txt')).status)
+                  for (const n of [0, 1000, 42, -5]) say('odd' + n + ' ' + await fetch('/odd' + n).then(r => r.status, e => String(e)))
+                  // It would stay in the store and give out the files of an old version.
+                  say('worker ' + await navigator.serviceWorker.register('/main.js').then(() => 'in', () => 'refused'))
                   say('may ' + await Notification.requestPermission())
                   location.hash = 'two'
                   window.open('https://example.com/window')
-                  location.href = '/Tasks/12-login.md'
-                  setTimeout(() => { location.href = 'http://retro.localhost.example.com/'; setTimeout(() => say('end'), 300) }, 300)
+                  const later = go => new Promise(r => { go(); setTimeout(r, 300) })
+                  await later(() => { location.href = '/Tasks/12-login.md' })
+                  await later(() => { location.href = 'http://retro.localhost.example.com/' })
+                  // Two forms that no script stops: what was typed would be gone with the page.
+                  const form = document.body.appendChild(document.createElement('form'))
+                  form.innerHTML = '<input name=q value=a>'
+                  await later(() => form.requestSubmit())
+                  form.method = 'post'
+                  await later(() => form.requestSubmit())
+                  say('end')
                 })
                 document.onvisibilitychange = () => say(document.visibilityState)
                 say('here')
@@ -157,16 +207,21 @@ test "a page is read out of the window, talks with it, and goes nowhere else (#1
             let log = until(files, "end")
             std.test.assert_eq_str("until it is there", std.text.join(first, "\n"), "ready 1\nasked 1: GET http://retro.localhost/\nasked 1: GET http://retro.localhost/main.js\nsaid 1: here")
             // The browser asks for a page of the same place before it hears that nobody goes there. The answer is thrown away.
-            std.test.assert_eq_str("and then", std.text.join([l.clone() for l in log if !l.contains("favicon") && !l.starts_with("asked 1: GET http://retro.localhost/Tasks/")], "\n"), std.text.join([
+            std.test.assert_eq_str("and then", std.text.join([l.clone() for l in log if !l.starts_with("asked 1: GET http://retro.localhost/Tasks/") && !l.starts_with("asked 1: GET http://retro.localhost/?q=a") && !l.starts_with("asked 1: POST")], "\n"), std.text.join([
                 "said 1: heard it", "said 1: safe true"
                 "asked 1: GET http://retro.localhost/no.txt", "said 1: status 404"
                 "asked 1: GET http://retro.localhost/main.js bytes=0-9", "said 1: part 200"
+                "asked 1: GET http://retro.localhost/odd.txt", "said 1: odd 500"
+                "said 1: worker refused"
                 "said 1: may granted"
                 "goes 1: https://example.com/window false"
                 "goes 1: http://retro.localhost/Tasks/12-login.md false"
                 "goes 1: http://retro.localhost.example.com/ false"
+                "goes 1: http://retro.localhost/?q=a false", "goes 1: http://retro.localhost/ false"
                 "said 1: end"
             ], "\n"))
+            // The new window was told and not opened.
+            std.test.assert_eq_str("windows beside ours", "${windows_beside(window)}", "0")
         }
     }
 }
@@ -176,22 +231,35 @@ test "a page that loads itself anew is the same page, and one that says too much
     provide { std.sys.Host, Views, Trial } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        in_window(dir.path(), loader()) { _ =>
+        in_window(dir.path(), loader()) { window =>
             open(7, "http://retro.localhost", AT)
-            let files = page("if (location.search) { say('anew'); setInterval(() => { for (let n = 0; n < 2000; n++) say('n') }, 20) } else location.search = '?tab=2'")
+            let (since, process) = (std.sys.Clock.now(), 0u32)
+            while process == 0 && std.sys.Clock.now() - since < PATIENCE_NS { for c in turn() { if c.what is .Ready { process: p } { process = p } } }
+            let files = page("if (location.search) { say('anew'); setInterval(() => { for (let n = 0; n < 10; n++) say('n'.repeat(1 << 20)) }, 20) } else { history.replaceState(null, '', '?tab=2'); location.reload() }")
             files.push(File { name: "localhost/?tab=2", kind: "text/html", body: files[0].body.clone() })
-            assert until(files, "anew").contains("asked 7: GET http://retro.localhost/?tab=2")
+            let first = until(files, "anew")
+            assert first.contains("asked 7: GET http://retro.localhost/?tab=2")
             // A window that has other things to do for a while: what the page says waits.
-            let since = std.sys.Clock.now()
+            since = std.sys.Clock.now()
             let last: Vec<Came> = []
             while !last.any(|c: Came| c.what is .Failed { why: _ }) && std.sys.Clock.now() - since < PATIENCE_NS {
                 last = heard()
                 for _ in 0..10 { pump(); let _ = Trial.sleep(0, 0, 50, 0x4FF, 4) }
             }
-            // All that was heard before it, and then nothing more.
-            std.test.assert_eq_str("how often", "${last.len()}", "1001")
-            let why = match last[1000].what { .Failed { why } => why.clone(), _ => "" }
+            // 64 MB, each of them with 1 KB more. Then nothing more comes of it, however often the window looks.
+            std.test.assert_eq_str("how often", "${last.len()}", "64")
+            let why = match last[last.len() - 1].what { .Failed { why } => why.clone(), _ => "" }
             std.test.assert_eq_str("the last", why, "The page said too much at once")
+            for _ in 0..20 { assert turn().len() == 0 }
+            // It was stopped, though nobody has closed it: what it goes on sending would fill our memory outside of the queue.
+            assert Trial.inside(window, 5) == 0
+            // SYNCHRONIZE
+            let browser = Trial.process(0x10_0000, 0, process)
+            assert browser == 0 || Trial.ends(browser, 20_000) == 0
+            if browser != 0 { let _ = Trial.close(browser) }
+            // That browser is gone, so the next page needs another one, also while the failed one still stands in the list.
+            open(8, "http://other.localhost", AT)
+            assert until(page("say('here')"), "here").contains("said 8: here")
         }
     }
 }
@@ -264,6 +332,56 @@ test "when the browser breaks down every page says so, and one that is opened ag
     }
 }
 
+test "the keys go to the page with a press in it or with `keys`, and come back with a press beside it (#1153)" {
+    if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+    provide { std.sys.Host, Views, Trial } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        in_window(dir.path(), loader()) { window =>
+            let files = page("say('here')")
+            open(1, "http://a.localhost", AT)
+            let _ = until(files, "here")
+            // GW_CHILD: our host, and the browser's own window in it.
+            let host = Trial.inside(window, 5)
+            let inner = Trial.inside(host, 5)
+            assert inner != 0
+            let _ = Trial.give_keys(window)
+            // Nobody pressed there.
+            let _ = Trial.give_keys(inner)
+            std.test.assert_eq_str("by itself", std.text.join(home(files, window), "\n"), "")
+            // WM_PARENTNOTIFY with WM_LBUTTONDOWN: Windows tells our host of a press in the page.
+            let _ = Trial.send(host, 0x210, 0x201, 0)
+            let _ = Trial.give_keys(inner)
+            std.test.assert_eq_str("pressed in it", std.text.join(turns(files, "no Took", |last: str| -> bool { last == "took 1" }), "\n"), "took 1")
+            assert Trial.has_keys() != window
+            // A press in our window, and only then the page says that it has the keys.
+            let _ = Trial.send(window, 0x201, 1, 0)
+            assert Trial.has_keys() == window
+            let _ = Trial.send(window, 0x202, 0, 0)
+            let _ = Trial.give_keys(inner)
+            std.test.assert_eq_str("too late", std.text.join(home(files, window), "\n"), "")
+            // By our own wish, and then a key of ours and Tab. WM_KEYDOWN and WM_KEYUP with VK_F8 and VK_TAB
+            keys(1)
+            let _ = turns(files, "the page did not get the keys", |last: str| -> bool { last == "" && Trial.has_keys() != window && Trial.has_keys() != 0 })
+            let at = Trial.has_keys()
+            let _ = Trial.post(at, 0x100, 119, 0x42_0001)
+            let _ = Trial.post(at, 0x101, 119, 0xC042_0001)
+            std.test.assert_eq_str("F8", std.text.join(turns(files, "no Pressed", |last: str| -> bool { last.starts_with("pressed") }), "\n"), "pressed 1: 119 false")
+            let _ = Trial.post(at, 0x100, 9, 0xF_0001)
+            let _ = Trial.post(at, 0x101, 9, 0xC00F_0001)
+            std.test.assert_eq_str("Tab", std.text.join(turns(files, "no Left", |last: str| -> bool { last.starts_with("left") }), "\n"), "left 1: false")
+            // One that is not seen, or lies under Search, has no keys and gets none.
+            place(1, AT, false)
+            assert Trial.has_keys() == window
+            place(1, AT, true)
+            cover(1, true)
+            keys(1)
+            for _ in 0..5 { let _ = turn() }
+            assert Trial.has_keys() == window
+        }
+    }
+}
+
 test "the place of a page follows the window, also while its edge is pulled, and a covered page is deaf (#1153)" {
     if std.os.target_os() != 2 { std.test.skip("only on Windows") }
     provide { std.sys.Host, Views, Trial } {
@@ -286,12 +404,17 @@ test "the place of a page follows the window, also while its edge is pulled, and
             let _ = Trial.send(window, 0x232, 0, 0)
             let _ = Trial.size(window, 0, 0, 0, 500, 400, 0x16)
             std.test.assert_eq_str("let go", stands(child), "50 60 190 100")
+            // The picture of our next turn has it where it was before the pull.
+            place(1, Place { x: 50, y: 60, w: 200, h: 100 }, true)
+            std.test.assert_eq_str("its true place", stands(child), "50 60 200 100")
 
             let hole = Vec.filled(4, 0i32)
             assert Trial.holes(child, mut hole) == 0
             cut(1, Place { x: 100, y: 50, w: 100, h: 50 }, 12)
             // COMPLEXREGION
             assert Trial.holes(child, mut hole) == 3
+            // All around the part is still there.
+            assert hole[0] == 0 && hole[1] == 0 && hole[2] == 32000 && hole[3] == 32000
             cut(1, Place {}, 0)
             assert Trial.holes(child, mut hole) == 0
 
@@ -307,6 +430,9 @@ test "the place of a page follows the window, also while its edge is pulled, and
             assert Trial.has_keys() == window
 
             std.test.assert_eq_str("the end", std.text.join(until([], "failed"), "\n"), "failed 1: WebView2Loader.dll is not beside the program")
+            // Every `open` is answered.
+            open(2, "http://${"a".repeat(300)}.localhost", AT)
+            std.test.assert_eq_str("too long", std.text.join(until([], "failed"), "\n"), "failed 2: Windows could not open the page (80070057)")
             close(1)
             assert Trial.inside(window, 5) == 0
         }
