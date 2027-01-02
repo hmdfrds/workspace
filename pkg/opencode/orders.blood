@@ -1,0 +1,137 @@
+/// The way of an order into the conversation (docs/design/conversation.md, "An order"). An answer 200 says that opencode has it, and not that the AI got it: when opencode dies just then, the
+/// order lies in the inbox of a conversation at rest, and 2.6.4 begins nothing there by itself (issue #1227; trials/1226-stop-that-holds: 18 of 80).
+///
+///     sent ──▶ waits ──opencode takes it up──▶ stands in the conversation
+///       │        └──it sleeps──▶ taken out, looked up, given again under the same id
+///       └──no answer──▶ looked up: waits, stands, or nobody knows
+///
+/// Only opencode knows where an order is, and it is asked for what waits first and for the message second. The order leaves the one and becomes the other in one
+/// transaction (packages/core/src/session/inbox.ts, `projectDelivered`, v2.6.4), so nothing falls between the two questions. Asked the other way round, it can.
+/// Tests: orders_tests.blood, and with a real opencode that is killed app/orders_live_tests.blood.
+namespace opencode
+
+@derive(Copy, Eq)
+enum Where { Waits, Stands, Nowhere }
+
+/// An order that waits, with all that is needed to give it once more. `at`: when opencode got it, in milliseconds.
+priv struct Lying { id: str, at: i64, body: str }
+
+/// The same limit as in the plugin (policy.blood, `recent`): what is older waits for a click.
+priv const FRESH: i64 = 72 * 3_600_000
+
+priv fn is_said(door: talk.Door, chat: str, id: str) -> bool needs { http.Client } fails { NoAnswer } {
+    try { let _ = ask(door, .Get, "/api/session/${chat}/message/${id}", "")?; true } catch { NoAnswer { unknown: true, .. } => false, _ => ? }
+}
+
+/// A failure says nothing about the order.
+priv fn where_is(door: talk.Door, chat: str, id: str) -> Where needs { http.Client } fails { NoAnswer } {
+    if inbox(door, chat)?.people.any(|x| x.id == id) { return .Waits }
+    if is_said(door, chat, id)? { .Stands } else { .Nowhere }
+}
+
+fn Where.told(w: Where, r: talk.Receipt) -> talk.Told { match w { .Waits => .Waits(r.clone()), .Stands => .Begun(r.clone()), .Nowhere => .Gone(r.clone()) } }
+
+priv fn receipt(door: talk.Door, chat: str, id: str) -> talk.Receipt { talk.Receipt { id: id.clone(), chat: chat.clone(), linux: door.linux.clone() } }
+
+/// What waits, as it is sent once more. The text is already the one for the place where opencode runs. A picture comes back as its bytes and its kind.
+priv fn lying(n: std.json.DocNode) -> Lying {
+    let files: Vec<talk.Picture> = []
+    if n.get("payload") is .Some(p) && p.get("files") is .Some(list) && list.is_array() {
+        let it = list.elems()
+        while it.next(list) is .Some(f) { files.push(talk.Picture { name: word(f, "name"), uri: "data:${word(f, "mime")};base64,${word(f, "data")}" }) }
+    }
+    let original = if n.get("payload") is .Some(p) { word_in(p, "metadata", "workspaceReply") } else { "" }
+    Lying { id: word(n, "id"), at: moment(n, "created") ?? 0, body: prompt_of(word(n, "id"), word_in(n, "payload", "text"), files, "", original) }
+}
+
+/// Sends an order, once, and ends with exactly one report about it. `again`: it went out before, so first it is looked for.
+priv fn send_order(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    let .Say { id, text, files, original, again } = what else { return }
+    let mine = receipt(door, chat, id)
+    if again {
+        let there = try { where_is(door, chat, id)? } catch { NoAnswer { why, .. } => { tell(mine.unsure(why)); return } }
+        if there != Where.Nowhere { tell(there.told(mine)); return }
+    }
+    let parked = try { was_cut(door, chat)? } catch { NoAnswer { .. } => false }
+    let refused = try {
+        let reply = ask(door, .Post, "/api/session/${chat}/prompt", prompt_of(id, text, files, door.linux, original, parked))?
+        if accepted(reply, chat, id, text, door.linux) {
+            tell(.Waits(mine.clone()))
+            if parked { begin(door, chat, id, tell) }
+            return
+        }
+        NoAnswer { why: "", uncertain: true }
+    } catch { e => e }
+    if !refused.uncertain { tell(.Failed { what: .Say { id: id.clone(), text: text.clone() }, why: refused.why }); return }
+    // Perhaps only its answer was lost. That it is nowhere now proves nothing: the same opencode can still be busy with the request.
+    let there = try { where_is(door, chat, id)? } catch { NoAnswer { .. } => Where.Nowhere }
+    tell(if there == Where.Nowhere { mine.unsure(refused.why) } else { there.told(mine) })
+}
+
+/// Its last turn has no end, and nobody is at work: opencode died in the middle, and has not yet taken the work up again. An order that begins something now keeps the AI from
+/// being told to go on with it: opencode leaves a conversation out that is at work already (packages/core/src/session/execution/restart.ts, v2.6.4 and v2.7.0;
+/// trials/1226-stop-that-holds, "many later": 0 of 20 went on, and with `resume: false` all of them).
+priv fn was_cut(door: talk.Door, chat: str) -> bool needs { http.Client } fails { NoAnswer } {
+    let doc = try { std.json.Doc.parse(ask(door, .Get, "/api/session/${chat}", "")?)? } catch { std.json.Bad { .. } => fail NoAnswer { why: NOT_UNDERSTOOD.clone() }, _ => ? }
+    let .Some(n) = doc.root().get("data") else { return false }
+    (moment(n, "busy") ?? 0) > (moment(n, "idle") ?? 0) && !at_work(door, chat)?
+}
+
+priv fn at_work(door: talk.Door, chat: str) -> bool needs { http.Client } fails { NoAnswer } {
+    let .Some(all) = active_ids(ask(door, .Get, "/api/session/active", "")?) else { fail NoAnswer { why: NOT_UNDERSTOOD.clone() } }
+    all.contains(chat)
+}
+
+/// How long opencode has for taking up cut work. The latest of the trial began 2 s after the start, and one that runs as a plain `serve` never does.
+priv const TAKEN_UP: u64 = 10_000_000_000
+
+/// An order that was sent with `resume: false` begins with the work that opencode takes up. When nobody does that, it is given again like any other that sleeps.
+priv fn begin(door: talk.Door, chat: str, id: str, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    let until = std.sys.Clock.now() + TAKEN_UP
+    try {
+        while std.sys.Clock.now() < until {
+            if where_is(door, chat, id)? != Where.Waits || at_work(door, chat)? { return }
+            wait_a_bit(100)?
+        }
+        let all = [x.clone() for x in inbox(door, chat)?.lying if x.id == id]
+        post_again(door, chat, all, tell)?
+    } catch { NoAnswer { .. } => {} }
+}
+
+/// What became of these orders, after a connection. Of what sleeps, each is given again, and this is the only place where that happens by itself.
+priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, connection: u64, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    let gone: Vec<str> = []
+    let source = talk.Source { chat: chat.clone(), linux: door.linux.clone() }
+    try {
+        let there = inbox(door, chat)?
+        for id in ids {
+            if there.people.any(|x| x.id == id) { tell(.Waits(receipt(door, chat, id))) }
+            else if is_said(door, chat, id)? { tell(.Begun(receipt(door, chat, id))) }
+            else { gone.push(id.clone()) }
+        }
+        // At rest, and nobody holds it: not in a pause, not after a Stop, and not beside work that goes on, which takes it along.
+        let since = std.sys.Clock.wall().ns / 1_000_000 - FRESH
+        let asleep = [x.clone() for x in there.lying if ids.contains(x.id) && x.at >= since]
+        if asleep.len() > 0 && control(door, chat, "look")?.state == "idle" {
+            post_again(door, chat, asleep, tell)?
+            tell(.Observed { source: source.clone(), control: seen_control(door, chat)? })
+        }
+    } catch { NoAnswer { .. } => {} }
+    tell(.Looked { source, connection, gone })
+}
+
+/// All are taken out first and then given in their order. opencode says 204 also for one that has just begun, so only the look after it decides: one that stands is never given again.
+priv fn post_again(door: talk.Door, chat: str, all: Vec<Lying>, tell: |move talk.Told| -> ()) needs { http.Client } fails { NoAnswer } {
+    for x in all { let _ = ask(door, .Delete, "/api/session/${chat}/inbox/${x.id}", "")? }
+    for ix in 0..all.len() {
+        let x = all[ix]
+        try {
+            if is_said(door, chat, x.id)? { tell(.Begun(receipt(door, chat, x.id))); continue }
+            let _ = ask(door, .Post, "/api/session/${chat}/prompt", x.body)?
+        } catch { NoAnswer { why, .. } => {
+            // Taken out, and perhaps not back. Whoever gave them has to know that.
+            for y in all[ix..all.len()] { tell(receipt(door, chat, y.id).unsure(why)) }
+            return
+        } }
+    }
+}

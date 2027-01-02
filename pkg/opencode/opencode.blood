@@ -13,8 +13,8 @@
 /// Tests: opencode_tests.blood for requests, live_tests.blood for a real opencode, which runs only when asked to.
 namespace opencode
 
-/// `gone`: opencode answered that it does not have it. `starting` and `moved`: it is in the middle of something, and the next look can tell more.
-priv struct NoAnswer { why: str, gone: bool = false, uncertain: bool = false, starting: bool = false, moved: bool = false }
+/// `gone`: opencode answered that it does not have it. `unknown`: it knows the conversation, and not the message. `starting` and `moved`: it is in the middle of something, and the next look can tell more.
+priv struct NoAnswer { why: str, gone: bool = false, unknown: bool = false, uncertain: bool = false, starting: bool = false, moved: bool = false }
 
 /// Does a job on a worker and tells what comes out of it, on the same worker. `Follow` ends when its scope is cancelled.
 pub fn do_job(job: talk.Job, out: Outside, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
@@ -44,8 +44,10 @@ priv fn ask(door: talk.Door, method: http.Method, path: str, body: str, timeout:
     }
     let text = try { r.text()? } catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => "" }
     if !r.is_ok() {
-        let starting = r.status == 400 && try { let doc = std.json.Doc.parse(text)?; word(doc.root(), "type") == "rpc.unavailable" } catch { std.json.Bad { .. } => false }
-        fail NoAnswer { why: "opencode answered ${r.status}: ${reason(text)}", gone: r.status == 404, uncertain: r.status == 408 || r.status >= 500, starting }
+        let (kind, tag) = try { let doc = std.json.Doc.parse(text)?; (word(doc.root(), "type"), word(doc.root(), "_tag")) } catch { std.json.Bad { .. } => ("", "") }
+        // 425 and 429 are no refusal of the words either: later the same can be taken.
+        let uncertain = r.status >= 500 || r.status == 408 || r.status == 425 || r.status == 429
+        fail NoAnswer { why: "opencode answered ${r.status}: ${reason(text)}", gone: r.status == 404, unknown: r.status == 404 && tag == "MessageNotFoundError", uncertain, starting: r.status == 400 && kind == "rpc.unavailable" }
     }
     text
 }
@@ -189,10 +191,7 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
     }
     defer http.HttpStream.close(move events)
     let pieces = Pieces {}
-    let (said, mark) = read_page(door, chat, "", mut pieces)?
-    // What waits is none of the messages yet. Without it a word of the person would vanish from the screen.
-    let late: Vec<talk.Said> = try { inbox(door, chat)?.people } catch { NoAnswer { .. } => [] }
-    for one in late { if !said.any(|x| x.id == one.id) { said.push(one.clone()) } }
+    let (said, mark) = all_said(door, chat, mut pieces)?
     tell(.Ready { door: door.clone(), chat: chat.clone(), said, mark, control: first_control(door, chat) })
     tell(look_at(door, chat, since)?)
     let parser = http.SseParser.new()
@@ -206,6 +205,14 @@ priv fn stay(out: Outside, folder: str, chat: str, host: talk.Host, near: str, t
             }
         }
     }
+}
+
+/// The newest messages, and behind them what waits, which is none of them yet: without it a word of the person would vanish from the screen. What waits is read first (orders.blood).
+priv fn all_said(door: talk.Door, chat: str, mut pieces: Pieces) -> (Vec<talk.Said>, str) needs { http.Client } fails { NoAnswer } {
+    let late: Vec<talk.Said> = try { inbox(door, chat)?.people } catch { NoAnswer { .. } => [] }
+    let (said, mark) = read_page(door, chat, "", mut pieces)?
+    for one in late { if !said.any(|x| x.id == one.id) { said.push(one.clone()) } }
+    (said, mark)
 }
 
 /// What changes who is at work, who waits, or what the person has seen.
@@ -248,8 +255,12 @@ fn heard(door: talk.Door, chat: str, since: i64, doc: std.json.Doc, mut pieces: 
             // These do not say which message is new.
             let (said, _) = read_page(door, chat, "?limit=10&order=desc", mut pieces)?
             for one in said { tell(.One { said: one.clone(), source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } }) }
+        } else if kind == "session.inbox.cancelled" {
+            // Somebody took an order back in opencode's own screen, or we did and gave it again meanwhile.
+            let id = word_in(doc.root(), "data", "inboxID")
+            try { let there = where_is(door, chat, id)?; tell(there.told(receipt(door, chat, id))) } catch { NoAnswer { .. } => {} }
         } else if kind == "session.revert.committed" {
-            let (said, mark) = read_page(door, chat, "", mut pieces)?
+            let (said, mark) = all_said(door, chat, mut pieces)?
             let snapshot = first_control(door, chat)
             tell(.Ready { door: door.clone(), chat: chat.clone(), said, mark, control: snapshot })
         }
@@ -381,17 +392,19 @@ priv fn folder_in(text: str) -> str {
 }
 
 /// A message with its pictures, for `POST /api/session/<id>/prompt` (`PromptInput.FileAttachment`, packages/schema/src/prompt-input.ts, v2.6.4).
-/// The same snapshot reaches a server on Windows or in a Linux.
-fn prompt_of(id: str, text: str, files: Vec<talk.Picture>, linux: str, original: str = "") -> str {
+/// The same snapshot reaches a server on Windows or in a Linux. `parked`: nothing begins with it (`was_cut`, orders.blood).
+fn prompt_of(id: str, text: str, files: Vec<talk.Picture>, linux: str, original: str = "", parked: bool = false) -> str {
     // Only Reply carries the original message ID. OpenCode strips metadata
     // after the context hook, before it sends the request to the model.
     let topic = if original == "" { "" } else { ",\"metadata\":{\"workspaceReply\":${std.json.encode(original)}}" }
     let more = if files.len() == 0 { "" } else { ",\"files\":${std.json.encode(files)}" }
-    "{\"id\":${std.json.encode(id)},\"text\":${std.json.encode(if linux == "" { text.clone() } else { wsl.told(text, linux) })}${topic}${more}}"
+    "{\"id\":${std.json.encode(id)},\"text\":${std.json.encode(if linux == "" { text.clone() } else { wsl.told(text, linux) })}${topic}${more}${if parked { ",\"resume\":false" } else { "" }}}"
 }
 
 /// Does what the person asked for, and says when it did not work.
-priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock } {
+priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    if what is .Say { .. } { send_order(door, chat, what, tell); return }
+    if what is .Look { ids, connection } { look_up(door, chat, ids, connection, tell); return }
     if what is .Account(a) { tell(.Account(try { do_account(door, chat, a)? } catch { NoAnswer { why, .. } => talk.AccountTold.Failed { why, look: a is .Look, service: a.service() } })); return }
     // Nobody asked for this one by hand. Without an answer the card says nothing about tests.
     if what is .Tests { read, from } { try { let all = tests_since(door, chat, from)?; tell(.Tests { read, all }) } catch { NoAnswer { .. } => {} }; return }
@@ -405,24 +418,13 @@ priv fn do_ask(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.Told
     }
     try {
         match what {
-            .Say { id, text, files, original } => {
-                let reply = ask(door, .Post, "/api/session/${chat}/prompt", prompt_of(id, text, files, door.linux, original))?
-                if accepted(reply, chat, id, text, door.linux) {
-                    tell(.Accepted(talk.Receipt { id: id.clone(), chat: chat.clone(), linux: door.linux.clone() }))
-                } else { tell(.Unconfirmed { source: talk.Source { chat: chat.clone(), linux: door.linux.clone() }, id: id.clone() }) }
-            }
             .Seen { session, idle } => { let _ = ask(door, .Post, "/api/session/${session}/view", "{\"idle\":${idle}}")? }
             .Reply { session, question, yes } => reply(door, session, question, yes)?
             .Older { mark, connection } => {
                 let (said, next) = page_of(door, chat, "?limit=${PAGE_OF_TALK}&cursor=${mark}")?
                 tell(.Before { said, mark: next, connection, source: talk.Source { chat: chat.clone(), linux: door.linux.clone() } })
             }
-            .Tests { .. } | .Commits { .. } | .Pulled { .. } | .Background { .. } | .Account(_) => {}
+            .Say { .. } | .Look { .. } | .Tests { .. } | .Commits { .. } | .Pulled { .. } | .Background { .. } | .Account(_) => {}
         }
-    } catch { NoAnswer { why, uncertain, .. } => {
-        if what is .Say { id, text, .. } {
-            if uncertain { tell(.Unconfirmed { source: talk.Source { chat: chat.clone(), linux: door.linux.clone() }, id: id.clone(), why }) }
-            else { tell(.Failed { what: .Say { id: id.clone(), text: text.clone() }, why }) }
-        } else { tell(.Failed { what: what.clone(), why }) }
-    } }
+    } catch { NoAnswer { why, .. } => tell(.Failed { what: what.clone(), why }) }
 }
