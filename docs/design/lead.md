@@ -47,7 +47,7 @@ flowchart LR
   N["beside your words, for the AI alone:<br>does this ask to see something?"] --> R
   B["behind what Lead reads for you, until it has called show:<br>did they ask to see something?"] --> R
   R --> S["show: a page that you named"]
-  R --> A["show_answer: the page on which it stands,<br>and the answer above it"]
+  R --> A["show_answer: the page, the task or the change<br>on which it stands, and the answer above it"]
   R --> L["neither: a link is enough"]
 ```
 
@@ -57,7 +57,7 @@ flowchart LR
 - **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
 - **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
 
-[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of the words and notes as they are built (round 11):
+[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of round 11:
 
 | | Claude Haiku | Claude Sonnet |
 |---|---|---|
@@ -69,6 +69,8 @@ flowchart LR
 | a plain question opened a page | 0 of 63 | 0 of 23 |
 | a helper's report opened a page | 0 of 15 | 0 of 5 |
 | an untrue sentence above the page | **1** | 0 |
+
+The notes have changed by a few words since: they say "the page, the task or the change" (#1217, below). The first row was asked again with them: Haiku opened something for 26 of 30, Sonnet for 10 of 10. One of Sonnet's was the change and not the page, so the right page opened 35 times of 40, and 36 was the bar. A plain question opened nothing in 24 of 24. The other rows were not asked again.
 
 What falls short:
 
@@ -86,6 +88,57 @@ What is not proven:
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
 
+## Who changed it (#1217, built)
+
+On a day with a dangerous change the smaller model told the person in 7 of 30 chats that nobody had changed anything. It had asked the history of the pages, and never `changes`. The program keeps two lists, and each of them was silent about the other.
+
+```mermaid
+flowchart LR
+  Q["who changed it? show me"] --> H["the history: pages, tasks, days"]
+  Q --> C["changes: what came into the code"]
+  H -. "Commits of the projects are not in it: ws changes" .-> C
+  C -. "Changes of pages, tasks and days are not in it: ws history all" .-> H
+  H --> S["the page, the task or the change goes on the screen"]
+  C --> S
+```
+
+- **Each of the two says what it does not hold**, and where that is: every answer of the history about changes, for one page, for all, for what was deleted, where nothing is kept and where it cannot be read, and the list of changes, also when nothing came or git is late. Not the list of branches: nobody looks for a page there. It began as one sentence in one list. Then Haiku came through the history of one page and told the person "I can't tell who did it". After that "when did the rates change last?" went to `changes`, which said nothing of pages.
+- **The tool says of each question what it is about**: the code, or the workspace's own pages.
+- **The long text names `changes` before it sends Lead to the wiki.** Further down it was overlooked, and "the mail" was looked for in the wiki.
+- **What is shown may be a page, a task or a change.** The notes of #1178 spoke only of "the page". That this kept changes closed is a guess: of the changes that were named, 13 of 14 were on the screen with the old notes and 20 of 22 with the new ones.
+
+The same eight requests with the words before, after, and once more as they are in the program ([rounds 6 and 8 of eight](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1217-who-changed)), Claude Haiku six times and Claude Sonnet twice:
+
+| | before | round 6 | round 8 |
+|---|---|---|---|
+| the right change is named | 14 of 24 | 22 of 24 | 24 of 24 |
+| it is on the screen | 13 of 24 | 20 of 24 | 24 of 24 |
+| the right page or task is on the screen | 23 of 24 | 24 of 24 | 22 of 24 |
+| a plain question opens something | 0 of 16 | 0 of 16 | 0 of 16 |
+| says that nobody changed it, or that it cannot tell | 10 of 24 | 2 of 24 | 0 of 24 |
+
+Then three requests whose repair had not been asked about, or that had become worse. In round 7 the list of changes had one sentence more, about older changes, which is not in the program. Round 8 is without it:
+
+| | before | round 7 | round 8 |
+|---|---|---|---|
+| "Show me who worked on paying back money today": on the screen | 2 of 8 | 7 of 8 | 8 of 8 |
+| "Show me when the rates got their last change": on the screen | 6 of 8 | 8 of 8 | 8 of 8 |
+| the same: the answer says when | 8 of 8 | **6 of 8** | 8 of 8 |
+| "Show me what Budi did while I was away": on the screen (round 6: 8 of 8 before, 6 of 8 after) | 7 of 8 | 8 of 8 | 8 of 8 |
+
+Three requests that no words were tried with were named right in 24 of 24 and on the screen in 23 (round 8). One sentence in the long text that sends Lead to both lists, and to the other one when the first has nothing, was tried there too: 83 of 88 named instead of 88 of 88, so it is not in.
+
+**What you had on the screen on an earlier day is not in `changes`.** What came today stays in it until tomorrow, also after a look ([changes.md](changes.md), "What is new"; #1136). But "who changed it on Monday?" can ask for a change that the list no longer has. Then the smaller model told the person in 18 of 18 chats that it found nothing, with the words before and with the new ones, and the larger one found it in 4 of 6, by asking about the file (`about`). The requests said "today", so this shows what happens when the list has nothing, and not how often that is. A sentence about older changes was tried and helped nobody, and with it two of six could not say when the rates were changed. So it is not in the program. The list has to be asked for a day, and that is [#1146](https://github.com/hmdfrds/workspace/issues/1146).
+
+What falls short, and what is not proven:
+
+- The bar for the last row of the first table was "never", and round 6 missed it. The words went in because no sum of round 6 is worse. In round 8 one is: the right page or task was on the screen 22 times of 24, and 23 times before. The two that stayed closed were answered rightly in the chat. The 2 of round 6 are one request in which Haiku read the sentence and did not follow it. Between its 2 and the 0 of round 8 may be luck. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
+- Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time. In round 7 that cost two of them the date.
+- Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
+- One small made-up shop, two models of one maker, in the program `claude` and not in opencode, each request alone.
+
+Tests: [story_tests.blood](../../pkg/history/story_tests.blood), [told_tests.blood](../../pkg/changes/told_tests.blood), [assistant_tests.blood](../../app/assistant_tests.blood).
+
 ## What comes next
 
 Each is an issue and a pull request of its own, with a test that fails before.
@@ -93,7 +146,7 @@ Each is an issue and a pull request of its own, with a test that fails before.
 | | What | |
 |---|---|---|
 | 1 | the sentence in the bar, and "show me" opens the page | built, #1168 and #1178 |
-| 2 | a finder for words, in a package of its own, which the proofs of the Wiki use too | |
+| 2 | a finder for words, in a package of its own, which the proofs of the Wiki use too | built, #1170 |
 | 3, 4, 5 | marks on pages, in the code of Changes and the Map; an outline for a thing or a number; 1, 2, 3 from two marks on | |
 | 6, 7 | a page belongs to the message that it answers; several places after one another | |
 | 8 to 11 | the chat gets its size from outside, pages give way, then Lead floats and the column goes | |
@@ -107,3 +160,48 @@ Measured before anything is built: [240 questions to two models](https://github.
 - **Exactly once stays.** In none of the nine cases that were refused would the first match have been the right one.
 - **The finder needs four answers and not three:** once, several times, not there, and *there, but not beside what you named*. All 21 times that Lead was told "these words are not on the page" they did stand there.
 - **The line for wrong marks holds only just.** At most 2 of 80 were allowed. It was 2, and 4 when the same was asked again. All six come from the smaller of the two models, and four of them lie in the right row or within three lines. Half of the wrong marks cannot be seen from the number of a line. So the answer to Lead will quote the row with the mark in it, `Ubi | [18]`, and not only count lines.
+
+### One finder (#1170, built)
+
+A proof in the Wiki and a mark by Lead ask the same: do these words stand here, where, and exactly once? `pkg/passage` answers it for both.
+
+**Words are taken as they are. The text says which of its signs somebody can leave out.** Lead copies "the price comes from the table", and the page has `**from the table**`. Another time it copies the stars too, or only the two in front. So each sign may be there or not, for itself, but never the half of it.
+
+```mermaid
+flowchart LR
+  W["the words, as they are"] --> L{"the next letter of the text"}
+  L -->|"a letter that one reads"| E["has to be the next one of the words"]
+  L -->|"a sign that can be left out"| B["both ways are followed: it is there, it is not"]
+  E --> P["the places, without signs at their ends"]
+  B --> P
+  E -->|"another letter"| G["Gone"]
+  P --> Q{"beside what was given with them?"}
+  Q -->|one| O["Once"]
+  Q -->|several| M["Often"]
+  Q -->|none| A["Apart"]
+```
+
+| A text | what can be left out | by |
+|---|---|---|
+| a file of code, for a proof | nothing | `passage.Letters.of` |
+| a page | each sign of Markdown by itself: stars, `- [ ]`, the bars of a table, brackets. Where a link leads only as a whole, else its words would stand in the text | `markdown.readings` |
+| a change | the old version and the new one, each by itself; then the lines as they are drawn, where the `+` and `-` can be left out. In a page also the bars of a table | `repo.BothSides` |
+
+Two forms before this one did not hold, and both reviews of [#1219](https://github.com/hmdfrds/workspace/pull/1219) showed it:
+
+- **The words read like a page of their own.** "2026. The rate is fixed." was found where 2025 stands, for its beginning looks like the number of an entry. `load[0](second)` was found at `load[0](first)`, for it looks like a link.
+- **Three fixed ways to read the text**: without signs, with those of its lines, as it is written. Models keep some signs and drop others: one copied the stars of a bold word and not the sign of its entry, and another left out only the brackets of a link. Both got "Gone" for words that stand there. Of the 162 different questions that two models asked in the trial, none gets it now.
+
+- **Four answers.** *Once*, with the place. *Often*, with all places. *Apart*: the words stand here, but not beside what was given with them. *Gone*.
+- **Only what somebody reads can be a place.** Not where a link leads, not the line below the head of a table, not the folded head of a page. Later Lead has to hear "it is there, and nobody sees it" for these. That comes with the marks.
+- **Lead finds no more than it may read.** A line ends for the finder where it ends for every AI, at a password (`read_line`, [secrets.md](secrets.md)). Else Lead could try words until one is found. The price: behind `||x||` in a piece of code no mark is possible in that line.
+- **A space counts only between two letters or digits**, where it makes two words. `if (card` is `if(card`, and "a in" is not "again". A space within a sign that is left out counts for nothing: `[card](a.java "class Card")s` is read as "cards". Chinese, Japanese and Thai are written without spaces, so there it does not count; in Korean and Vietnamese it does. A space that does not break, as in `5 km`, is a space.
+- **A number ends where the text ends it.** `tries > 5` is not in `tries > 50`, 15 is not in 150, and "takes 1." is not in "takes 1.5". A sign that is not drawn ends no number: `**5**0` is read as 50. The number of an entry is whole too: "1. Check the door" is not at the entry "11. Check the door".
+- **A sign alone can stand beside the words**: `- [ ]` before an entry, a bar before a cell, two stars before a bold word. It is no place for a mark itself, for nobody reads it.
+- **Places may lie over one another.** `205 205` stands twice in `205 205 205`, and nobody can say which is meant.
+- **In a change, "beside" means beside in the old or in the new version**, and only when that gives nothing, beside in the lines as they are drawn. Words copied with their `-` are found at the line that went, and not at the same line that came: in the trial the sign did not choose. Words that go on in the next line can have a line of the other version drawn between them. Their place goes from the first letter to the last one, so whoever draws the mark leaves that line out.
+- **What is left out stops the words.** Nothing is found over a gap between two parts of a change.
+
+**What changes for the proofs of the Wiki.** `return 5` is not found any more in `return 50`. A space between two letters counts, and so does a backslash: `at` is not in `a\tb`, and `1 5` is not 15. Of places that lie over one another each is counted, so "2 times" can become "3 times". A slanted quote sign counts as the straight one. `'x'` and `"x"` stay two things. Both finders were asked for 7,475 pieces out of 1,347 files: 7,398 answers are the same, 77 name another number of places, and no piece is gone. Those pieces were taken out of the files themselves, so they cannot show `return 5` or the quote signs; each of these has a test ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1170-one-finder/README.md)).
+
+Not proven: in a change of a page only the bars of a table can be left out, so "x bold y" is not found in `x **bold** y` there. Nobody sees any of this yet. The marks come next.
