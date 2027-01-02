@@ -463,6 +463,7 @@ sequenceDiagram
 Few rules on purpose. Another one comes only when a trial shows a miss it would have caught.
 
 - **From the main line (#301).** The folder of a project can have a release checked out, so the code for a page is read with `git show <main line>:<file>`, and never with `read` or `grep`. Which line that is, `projects` says; the AI gets no rule about names (#919). Tried with and without: [trials/wiki-releases/ai-rules](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-releases/ai-rules/README.md).
+- **An old page is not believed (#1223).** Behind each page that the leading AI reads or finds stands that the code decides how something is today. Without it 27 of 32 answers about old pages were wrong, with it 2 of 32. With a release in the folder `projects` also says which files are newer on the main line ([lead.md](lead.md), "An old page").
 - **When you changed one of these files,** newer rules are joined with your lines, and only what cannot be joined is said, once (#104).
 - **A page of commands** for work across projects, "start both with test data": 4 commands with it and 10 without until everything ran ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/wiki-last-four/README.md), #510). `about` names the files that the commands depend on, so it goes stale like every other page.
 

@@ -45,17 +45,32 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Rand
     } } }
 }
 
-/// At startup only the window holding the lock can recover pages and boxes (#97, #1101).
-/// Even a read can take a live list. Check the owner here as well as at the
-/// entrance to the editor. A picture does neither kind of recovery.
-/// A port outside Windows needs its own window lock before enabling recovery.
-fn State.recover_waiting(mut s: State, opening: desktop.Opening) needs { std.sys.Fs } {
-    if opening != desktop.Opening.Owner {
-        s.note = files.waiting_note(s.folder)
-        return
-    }
-    s.note = files.save_waiting(s.folder, mut s.acts)
-    s.tasks.recover_boxes()
+/// Recover pages and linked boxes only for the first window (#97, #1101).
+/// Reading even one day can take seconds. The file worker takes the
+/// recovery list and the day, in that order, before any other job (#1102).
+fn State.start_day(mut s: State, opening: desktop.Opening) -> Job {
+    let owner = opening == desktop.Opening.Owner
+    if owner { s.tasks.recover_boxes() }
+    s.today.start_reading()
+    .ReadFirst { folder: s.folder.clone(), day: s.today.day, owner }
+}
+
+/// Only the first answer has the beginning of the day. The person
+/// may already have written on it or gone to another day.
+fn State.day_read(mut s: State, move start: today.First) {
+    if s.today.opening != .Some(start.day) { return }
+    if start.note != "" { s.note = if s.note == "" { start.note.clone() } else { "${s.note} ${start.note}" } }
+    for act in move std.mem.replace(mut start.acts, []) { s.acts.push(move act) }
+    // Whoever closed without waiting was told that the new words stay behind. Joined now, they could go out without the vault.
+    if s.leaving is .Some(l) && l.now { return }
+    s.today.arrived(move start)
+}
+
+/// The first message. What it plans counts from now, as in Blood's own session (`Session.sync_clock`): with a clock that still stands at zero
+/// the first tick takes all of it for long due, and "Opening Today" would flash at every start (#1102).
+fn begin(mut scene: ui.Scene<Msg>, mut s: State, now: u64) {
+    scene.rebase_clock(now)
+    ui.dispatch_with(mut scene, mut s, .Start, draw, on)
 }
 
 /// The program from its first look at the files to the end of its last worker. What it gives back is the number that Windows gets.
@@ -110,19 +125,13 @@ priv fn opened(home: files.Home, picture: str, day: std.time.Date, move around: 
     let _ = window.font(look.FACE_SLANT_BOLD, "${fonts}/segoeuiz.ttf", ui.FACE_REGULAR)
     s.settings.families = families(mut window, fonts)
     let scene = ui.Scene.new<Msg>(room.0, room.1)
-    // Before anything is read: words that could not be saved last time (files/unsaved.blood).
-    if picture == "" {
-        s.recover_waiting(opening)
-        s.say_home(home)
-    }
-    // The page that somebody types on at once. All others are read by a worker.
-    s.today.begin()
-    s.look()
-    if picture == "" {
-        vcs.forget_exact(folder)
-        s.begin_chat()
-    }
     let queues = Queues.new()
+    if picture == "" {
+        s.say_home(home)
+        queues.give(around, s.start_day(opening))
+    } else { s.today.begin() }
+    s.look()
+    if picture == "" { s.begin_chat() }
     let told = std.sync.Channel.new<Msg>(0)
     let tell = told.sink()
     // Nothing goes through these two: that one is closed is the message (crew.blood).
@@ -263,7 +272,7 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         moved = moves
         let _ = window.set_cursor(shape(scene, s, window.cursor))
         if s.rest_on(scene, std.sys.Clock.now()) { scene.invalidate(); some = true }
-        if !started { started = true; ui.dispatch_with(mut scene, mut s, .Start, draw, on); continue }
+        if !started { started = true; begin(mut scene, mut s, ui.WindowHost.now_ns()); continue }
         s.keep_keys(mut scene, s.hands.held is .Some(_))
         keep_method(mut window, scene, mut s, mut kept)
         for ix in 0..events.len() { events[ix].kind = 0 }
@@ -292,6 +301,10 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         if look_over_menu(mut scene, mut s) { some = true }
         // What is pressed stays where it is until it is let go (#990). All that follows can move it: an answer, a look at the files, a caller from outside.
         if s.hands.clicks(std.sys.Clock.now()) { continue }
+        // While the day opens the loop ends below, before its own pass. What was asked for before the day is there goes out here, before the day joins.
+        if s.today.opening.is_some() && s.leaving is .None {
+            if (s.pass(window.host_handle(), around) { move job => queues.give(around, move job) }) { scene.invalidate(); some = true }
+        }
         while told.try_recv() is .Ok(msg) { if s.unseen(msg) { let _ = receive_answer(mut s, move msg, ui.Cmds.new<Msg>()); continue }; some = true; ui.dispatch_with(mut scene, mut s, move msg, draw, receive_answer) }
         // Keep this loop, its connection and its terminals until the vault has answered. A cancelled close resumes here.
         if s.leaving is .Some(l) {
@@ -304,6 +317,7 @@ priv fn run(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, queue
         }
         if s.hears(silence.names()) { scene.invalidate(); some = true }
         for linux in silence.due(std.sys.Clock.now()) { queues.give(around, .Ask { linux: linux.clone() }) }
+        if s.today.opening.is_some() { continue }
         for o in outside.look(std.sys.Clock.now()) { some = true; if s.receive(o) is .Some(msg) { ui.dispatch_with(mut scene, mut s, move msg, draw, on) } }
         if s.may_come(std.sys.Clock.now()) { some = true; ui.dispatch_with(mut scene, mut s, .Comes, draw, on) }
         let room = scene.rect_of(agents_id()) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
