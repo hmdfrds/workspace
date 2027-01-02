@@ -74,7 +74,7 @@ M = [
  ('46 the piece of the empty field is taken over', 'typed.blood', 'if s.typed[ix].words() == "" { t.text.keys', 'if s.typed[ix].words() == "" { t.to = s.typed[ix].to.clone(); t.text.keys'),
  ('47 a password lies in what the press is about', 'brainstorm.blood', 'about: s.called(), at: s.time.clone() })', 'about: if field is .First { s.typed[ix].words() } else { s.called() }, at: s.time.clone() })'),
 ]
-ONLY = ('47', '43')
+ONLY = ('10', '47')
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
