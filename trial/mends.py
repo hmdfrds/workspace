@@ -9,7 +9,7 @@ A = "app/host.blood"
 ALL = [
     ("nothing goes out while a Stop ends the old work", C, ".Open | .Stopping | .Waiting | .Unfinished | .Gone => true, .Paused", ".Open | .Waiting | .Unfinished | .Gone => true, .Stopping | .Paused"),
     ("words do not go out after broken work", C, ".Waiting | .Unfinished | .Gone => true, .Paused", ".Waiting | .Gone => true, .Unfinished | .Paused"),
-    ("broken work has no Go on", C, ".Waiting | .Unfinished => act == Action.Go", ".Waiting => act == Action.Go"),
+    ("broken work has no Go on", C, ".Waiting | .Unfinished => act == Action.Go", ".Waiting => act == Action.Go\n        .Unfinished => false"),
     ("a Stop offers Go on for what it ended", C, "if s.broken_off && !waits && s.guard.works >= p.stop {", "if s.broken_off && !waits {"),
     ("an order on its way does not count", C, "if s.broken_off && !waits && s.guard.works >= p.stop {", "if s.broken_off && s.guard.works >= p.stop {"),
     ("who works is still called broken off", C, "if !s.guard.lies && !s.broken_off || s.working() || s.looking { return .Open }", "if !s.guard.lies && !s.broken_off || s.looking { return .Open }"),
