@@ -72,17 +72,17 @@ written changes nothing, a version never has the code of one and the questions o
 
 What `actions.ts` imports from the internet is refused: it would be another thing tomorrow, and it would run on this computer with all rights.
 
-**A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. The engine hands over the texts that stand in each file, as somebody reads them, and each
-is asked by itself. The rest of the code is asked as it stands there: the engine writes an "or" with a space on both sides, and that is no password.
+**A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. Each file is asked as the agent wrote
+it, line by line, with its comments and with code that nobody uses. An "or" with a space behind it is no password.
 
 | Rule | Why |
 |---|---|
 | A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), 1 January 2027). `a\|\|b\|\|c` is no value either, for letters stand right behind its end. Two signs in one line with words between them look like a password of several words, so `id \|\|x from t where c\|\| y` is refused, and the answer says to write a space behind each |
 | It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
 | A page that is put to use again unchanged is asked too. It keeps its number, and the reason that is given now takes the place of the old one | What counts as a password can be another rule than on the day when it was put to use. And a password in the old reason could else never be taken out |
-| The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the code of those packages, 26 MB without the maps, the walk found [the same texts as acorn](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), each of them. Where it is wrong once about what a `/` does, a text counts as code and is asked all the same |
-| Everything that the agent wrote and that stands in the version is asked: also comments, code that nobody uses, the words of `page.html` and its styles | `used.json` holds the files as they were written, so an old version can come back |
-| A package in `node_modules` and what comes from the web are not asked | Somebody else has published them, so it is no password of ours |
+| No text is taken out of the code first | Until #1153 a walk of our own found the texts in what the engine had made. Each way of writing code that it read wrongly was a way past it. As written, 3 of 522 files by AIs are refused, two of them because a password was put there for a test, and 2 of 249 pages by people ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html)). Those had `\|\|` without a space, and the answer says what to write |
+| What the engine made of the files is not asked | It is the same once more, with the code of strangers in it, and made small that is full of `a\|\|b` |
+| A package in `node_modules` and what comes from the web are not asked, and they are not among the files of the version either | Somebody else has published them, so it is no password of ours, and they can be had again. A library that is copied beside the page is asked like a file of the agent: better is its address, or `node_modules` |
 
 ## What a person sees
 
@@ -94,25 +94,30 @@ The browser part will run only code that lies in a file of the page, so that wor
 
 | In `page.html` | In the version |
 |---|---|
-| `<script>…</script>` | a file of its own, with the lines that it had, so a fault says `page.html:12` |
-| a script with an import, or in TypeScript | one piece with all that it imports, as a module. Its map names the lines of the agent's files |
-| `<script src="https://…">`, or an import from there | fetched and kept: what was tried is what runs tomorrow, also without the internet |
+| `<script>…</script>` | a file of its own, `page.html-1.js`, with the lines that it had, so a fault says `page.html:12` |
+| `<script type="module">` | made ready with all that it imports, TypeScript too. Its map names the lines of the agent's files. What two scripts import is one file, so both have the same one, as in the browser |
+| `<script src="https://…">`, or an import from there | fetched and kept: what was tried is what runs tomorrow, also without the internet. Its `integrity` is checked now |
 | `<script type="importmap">` | worked in, and gone |
-| `<link rel="stylesheet" href="look.css">` | kept |
-| `onclick="…"`, `href="javascript:…"` | refused, each with its line. The browser would say nothing until somebody presses it |
-| a file that is not there, a part of Node, a fault in the code | refused, with its line |
+| `<link rel="stylesheet" href="look.css">` | kept. One from the web stays where it is |
+| `onclick="…"`, `href="javascript:…"`, an import in a script without `type="module"`, `<base>`, a `content-security-policy`, `scopes` in an import map | refused, each with its line. The browser would say nothing until somebody presses it, or do something else than here |
+| a file that is not there or not in the folder, a part of Node, a fault in the code | refused, with its line |
 | everything else | as it was written, sign by sign |
 
+**A script stays what the page says that it is.** The first try made a module of a script that had an import or TypeScript in it. Then a second script no longer saw what the first had named, and it ran later than before. Now the page is told to
+write `type="module"`, which is what the browser would want.
+
 **Code from the internet may come in here and not in `actions.ts`, for the two run at different places.** In `page.html` it runs in the browser part, where it can do what the page itself can, and no more. While it is put together it lies
-on this computer, and two ways led out of it, both closed and both tried:
+on this computer, and three ways led out of it, each closed and tried:
 
 | Way | What closes it |
 |---|---|
-| Bun runs an import `with { type: 'macro' }` while it bundles, so a stranger's script could have started any program at `use`. `--no-macros` does not stop `Bun.build` (Bun 1.4.4) | Bun refuses macros for what lies in a `node_modules`, so that is where fetched code seems to lie |
+| Bun runs an import `with { type: 'macro' }` while it bundles, so a stranger's script could have started any program at `use`. `--no-macros` does not stop `Bun.build` (Bun 1.4.4) | Bun refuses macros for what lies in a `node_modules`, so that is where fetched code seems to lie. Those in files of the page itself run: they are the agent's own, as `actions.ts` is |
 | `fetch` reads `file:` too, so a stranger's script could have taken a file of this computer into the page | Code from the web can only bring code from the web |
+| A stranger's script could have imported JSON from a service that only this computer reaches | As in a browser: another place has to allow it, with [`access-control-allow-origin`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS), also when an address hands on to it |
 
 The engine does all of it: `HTMLRewriter` reads HTML as a browser does, and `Bun.build` puts code together. Tried on [249 public pages](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html) of one collection:
-216 went through as they are, and 33 were refused for an `onclick` of their own and went through without it. Half of them took under 23 ms, the slowest 1.1 s. Whether each of them then does in a browser what it did before is not tried.
+214 went through as they are. 33 were refused for an `onclick` of their own and went through without it, one for its own `content-security-policy` and one for an `import()` in a script without `type="module"`. Half of them took under 26 ms, the
+slowest 0.7 s. Whether each of them then does in a browser what it did before is not tried.
 
 ## The way of a question
 
@@ -436,7 +441,7 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 ## Not yet
 
-- The window does not show `page.html`, and so the guide of `ws pages` does not name it (#1153). `@import` and `url(…)` in a style, pictures, workers and the addresses that a page may ask are for the step that shows it.
+- The window does not show `page.html`, and so the guide of `ws pages` does not name it (#1153). `@import` and `url(…)` in a style, pictures, workers, the addresses that a page may ask, an `import()` whose address is only known while it runs, and what a library of the web fetches by itself are for the step that shows it.
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
