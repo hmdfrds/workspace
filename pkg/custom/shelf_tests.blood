@@ -1,8 +1,11 @@
 /// What a worker finds in a real folder.
 namespace custom
 
+/// Long after every file here is written.
+priv const NOW: i64 = 99_999_999_999_999
+
 priv fn asks(folder: str, name: str, range: str) -> str needs { std.sys.Fs } {
-    match do_job(.File { folder: folder.clone(), page: "shop", view: 1, wait: 2, name: name.clone(), kind: "text/csv", range: range.clone() }) {
+    match do_job(.File { folder: folder.clone(), page: "shop", view: 1, wait: 2, name: name.clone(), kind: "text/csv", range: range.clone() }, NOW) {
         .File { view: 1, wait: 2, status, heads, body } => "$status ${std.text.from_utf8_lossy(body)}${if heads.find(|h| h.starts_with("Content-Range")) is .Some(h) { " [$h]" } else { "" }}"
         _ => "something else"
     }
@@ -31,7 +34,7 @@ test "a film goes out in parts of 4 MB, and the head says how much there is (#11
         defer std.test.TempDir.close_quiet(move dir)
         std.sys.Fs.make_dir_all("${dir.path()}/Custom/shop")?
         std.sys.Fs.write("${dir.path()}/Custom/shop/a.mp4", std.bytes.of_str("0123456789".repeat(500_000)))?
-        assert do_job(.File { folder: dir.path(), page: "shop", view: 1, wait: 2, name: "a.mp4", kind: "video/mp4", range: "bytes=10-" }) is .File { status: 206, heads, body, .. } && body.len() == 4_194_304 && heads.contains("Content-Range: bytes 10-4194313/5000000") && heads.contains("Accept-Ranges: bytes")
+        assert do_job(.File { folder: dir.path(), page: "shop", view: 1, wait: 2, name: "a.mp4", kind: "video/mp4", range: "bytes=10-" }, NOW) is .File { status: 206, heads, body, .. } && body.len() == 4_194_304 && heads.contains("Content-Range: bytes 10-4194313/5000000") && heads.contains("Accept-Ranges: bytes")
     }
 }
 
@@ -45,9 +48,9 @@ test "a file that is wanted whole may have 64 MB, and a larger one is not read (
         // It has its size and nothing was written, so this costs no time.
         std.sys.Fs.truncate(fd, 67_108_865)?
         std.test.assert_eq_str("too large", asks(dir.path(), "a.csv", ""), "413 This file is larger than 64 MB.")
-        assert do_job(.File { folder: dir.path(), page: "shop", view: 1, wait: 2, name: "a.csv", kind: "text/csv", range: "bytes=0-" }) is .File { status: 206, body, .. } && body.len() == 4_194_304
+        assert do_job(.File { folder: dir.path(), page: "shop", view: 1, wait: 2, name: "a.csv", kind: "text/csv", range: "bytes=0-" }, NOW) is .File { status: 206, body, .. } && body.len() == 4_194_304
         std.sys.Fs.truncate(fd, 67_108_864)?
-        assert do_job(.File { folder: dir.path(), page: "shop", view: 1, wait: 2, name: "a.csv", kind: "text/csv", range: "" }) is .File { status: 200, body, .. } && body.len() == 67_108_864
+        assert do_job(.File { folder: dir.path(), page: "shop", view: 1, wait: 2, name: "a.csv", kind: "text/csv", range: "" }, NOW) is .File { status: 200, body, .. } && body.len() == 67_108_864
     }
 }
 
@@ -60,8 +63,56 @@ test "the list has every page, also one that is not in use and one that cannot b
         std.sys.Fs.write("$root/Custom/new/page.html", std.bytes.of_str("<p>"))?
         if shop().used is .Some(used) { std.sys.Fs.write("$root/Custom/shop/used.json", std.bytes.of_str(std.json.encode(used)))? }
         std.sys.Fs.write("$root/Custom/torn/used.json", std.bytes.of_str("{"))?
-        assert do_job(.Look { folder: root.clone() }) is .Shelf { all, why: "" } && all.len() == 3 && all.contains(Shelf { name: "new" }) && all.contains(Shelf { name: "shop", about: "The shop", version: 3, seen: true }) && all.any(|p: Shelf| p.name == "torn" && p.version == 0 && p.wrong != "")
-        assert do_job(.Read { folder: root.clone(), page: "shop", view: 4 }) is .Page { view: 4, page } && page.used is .Some(u) && u.number == 3
-        assert do_job(.Read { folder: root.clone(), page: "gone", view: 4 }) is .Page { page, .. } && page.used is .None && page.wrong == "There is no page gone any more."
+        assert do_job(.Look { folder: root.clone(), known: [] }, NOW) is .Shelf { all, why: "" } && all.len() == 3 && all.contains(Shelf { name: "new" }) && all.any(|p: Shelf| Shelf { stamp: .None, ..p.clone() } == Shelf { name: "shop", about: "The shop", version: 3, seen: true }) && all.any(|p: Shelf| p.name == "torn" && p.version == 0 && p.wrong != "")
+        assert do_job(.Read { folder: root.clone(), page: "shop", view: 4 }, NOW) is .Page { view: 4, page } && page.used is .Some(u) && u.number == 3
+        assert do_job(.Read { folder: root.clone(), page: "gone", view: 4 }, NOW) is .Page { page, .. } && page.used is .None && page.wrong == "There is no page gone any more."
+    }
+}
+
+/// The list as the menu asks for it, again and again.
+priv fn looked(root: str, known: Vec<Shelf>, now: i64 = NOW) -> Vec<Shelf> needs { std.sys.Fs } {
+    if do_job(.Look { folder: root.clone(), known: known.clone() }, now) is .Shelf { all, why: "" } { all.clone() } else { [] }
+}
+priv fn named(all: Vec<Shelf>) -> str { std.text.join(["${p.name} ${p.version}${if p.icon == "" { "" } else { " ${p.icon}" }}${if p.out { " out" } else { "" }}${if p.wrong == "" { "" } else { " wrong" }}" for p in all], ", ") }
+priv fn puts(root: str, page: str, number: u64, icon: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/Custom/$page")?
+    if shop(number).used is .Some(used) { std.sys.Fs.write("$root/Custom/$page/used.json", std.bytes.of_str(std.json.encode(pages.Used { icon: icon.clone(), ..used })))? }
+}
+
+test "a version is read again only when its file is another one, and whether it is out of the menu each time (#1352)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        for (page, icon) in [("notes", ""), ("shop", "chart"), ("torn", "")] { puts(root, page, 3, icon)? }
+        std.sys.Fs.write("$root/Custom/torn/used.json", std.bytes.of_str("{"))?
+        let all = looked(root, [])
+        std.test.assert_eq_str("first", named(all), "notes 3, shop 3 chart, torn 0 wrong")
+        // What it says of a file that did not change is taken from the last look: here that one says something else.
+        for ix in 0..all.len() { all[ix].about = "As it was"; all[ix].wrong = "" }
+        std.sys.Fs.write("$root/Custom/shop/menu.json", std.bytes.of_str("{\"shown\":false}"))?
+        let next = looked(root, all)
+        std.test.assert_eq_str("again", named(next), "notes 3, shop 3 chart out, torn 0 wrong")
+        assert next[0].about == "As it was" && next[1].about == "As it was"
+        // Another version, a page that came and one that went.
+        puts(root, "shop", 14, "bell")?
+        puts(root, "zoo", 1, "")?
+        std.sys.Fs.remove("$root/Custom/notes/used.json")?
+        std.test.assert_eq_str("changed", named(looked(root, next)), "notes 0, shop 14 bell out, torn 0 wrong, zoo 1")
+        // A file that was written a moment ago can be written once more in the same moment (`files.Stamp`), so it is read at the next look too.
+        let young = looked(root, [], 0)
+        for ix in 0..young.len() { young[ix].about = "As it was" }
+        assert !looked(root, young).any(|p| p.about == "As it was")
+    }
+}
+
+test "a folder that cannot be read says so, and one that nobody has made yet is empty (#1352)" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        assert do_job(.Look { folder: dir.path(), known: [] }, NOW) is .Shelf { all, why: "" } && all.len() == 0
+        // A file where the folder should be stands for a disk that does not answer.
+        std.sys.Fs.write("${dir.path()}/Custom", std.bytes.of_str(""))?
+        assert do_job(.Look { folder: dir.path(), known: [] }, NOW) is .Shelf { why: "The folder Custom cannot be read now", .. }
     }
 }
