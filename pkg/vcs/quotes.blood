@@ -5,7 +5,7 @@ namespace vcs
 
 /// The answers for one page (`held_of`): in the order of its questions and of its places, and the stamp for the next time (`repo.Job.Quotes`).
 priv fn quotes(env: repo.Env, roots: repo.Roots, all: Vec<repo.Quote>, deep: bool, stamp: str, local: |i64| -> Option<std.time.DateTime>, about: Vec<(str, str)> = [], now: i64 = 0) -> (Vec<repo.Stand>, Vec<repo.Source>, str) needs { std.sys.Clock, std.sys.Fs, wsl.Programs } {
-    let (held, next) = held_of(env, roots, [repo.Claims { all: all.clone(), about: about.clone() }], deep, stamp, local, now)
+    let (held, next, _) = held_of(env, roots, [repo.Claims { all: all.clone(), about: about.clone() }], deep, stamp, local, now)
     if held.len() == 0 { return ([], [], next) }
     (held[0].stands.clone(), held[0].sources.clone(), next)
 }
@@ -15,7 +15,9 @@ priv fn quotes(env: repo.Env, roots: repo.Roots, all: Vec<repo.Quote>, deep: boo
 ///
 /// `now`: the second it is, which only a `deep` look needs. One answer for each page, or none at all when no branch has moved since `stamp`; the new stamp is
 /// empty when something could not be read.
-fn held_of(env: repo.Env, roots: repo.Roots, pages: Vec<repo.Claims>, deep: bool, stamp: str, local: |i64| -> Option<std.time.DateTime>, now: i64 = 0) -> (Vec<repo.Answered>, str) needs { std.sys.Clock, std.sys.Fs, wsl.Programs } {
+///
+/// `silent`: these are not asked. They come back, with each that used up its share of the time: a later one is never longer, so asked again it would bring nothing and take pages from the others (#1245).
+fn held_of(env: repo.Env, roots: repo.Roots, pages: Vec<repo.Claims>, deep: bool, stamp: str, local: |i64| -> Option<std.time.DateTime>, now: i64 = 0, silent: Vec<repo.Silent> = []) -> (Vec<repo.Answered>, str, Vec<repo.Silent>) needs { std.sys.Clock, std.sys.Fs, wsl.Programs } {
     let folders = repo.folders_of(find_all(roots, true))
     let projects = folders.projects.clone()
     // The questions of all pages in one row, and of each the page it stands on.
@@ -47,13 +49,16 @@ fn held_of(env: repo.Env, roots: repo.Roots, pages: Vec<repo.Claims>, deep: bool
         for ix in own[n] { if !all[ix].then && at_file("x", answers[ix].file) != "" && !files.contains(answers[ix].file) { files.push(answers[ix].file.clone()) } }
         next.push("${projects[n].store} ${moved_at(projects[n].store)} ${heads_of(projects[n], files)}\n")
     }
-    if stamp != "" && stamp == next { return ([], next) }
-    for n in 0..projects.len() {
-        if own[n].len() + places[n].len() == 0 { continue }
+    if stamp != "" && stamp == next { return ([], next, silent.clone()) }
+    let still = silent.clone()
+    for x in silent { for n in 0..projects.len() { if projects[n].path == x.path { next = ""; unread(x.why, own[n], places[n], mut answers, mut sources) } } }
+    let asked = [n for n in 0..projects.len() if own[n].len() + places[n].len() > 0 && !silent.any(|x| x.path == projects[n].path)]
+    for nth in 0..asked.len() {
+        let n = asked[nth]
         // Not to be read now says nothing about later, so nothing counts as told: the next look asks again (#319).
-        let its = env.step()
+        let part = env.step(nth + 1 < asked.len())
         let l = try {
-            let l = look_at(its, projects[n])?
+            let l = look_at(part, projects[n])?
             // All names in one go, and then all files of today: what follows finds its answers there.
             let (names, texts, days): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
             for ix in own[n] { if !all[ix].then { texts.push(at_file(l.base.sha, answers[ix].file)); if repo.is_sha(all[ix].sha) { days.push(all[ix].sha.clone()) } } }
@@ -63,8 +68,11 @@ fn held_of(env: repo.Env, roots: repo.Roots, pages: Vec<repo.Claims>, deep: bool
             l.ask(names)?
             l.read(texts, days)?
             l
-        } catch { repo.Error { why, .. } => { next = ""; unread(why, own[n], places[n], mut answers, mut sources); env.take(its); continue } }
-        env.take(its)
+        } catch { repo.Error { why, .. } => {
+            used_up(mut still, part, projects[n], why)
+            next = ""; unread(why, own[n], places[n], mut answers, mut sources); env.take(part); continue
+        } }
+        env.take(part)
         for g in 0..pages.len() {
             let mine = [ix for ix in own[n] if of[ix] == g]
             let its = [ix for ix in places[n] if by[ix] == g]
@@ -73,10 +81,15 @@ fn held_of(env: repo.Env, roots: repo.Roots, pages: Vec<repo.Claims>, deep: bool
                 look_in(mut l, all, mine, mut answers, deep, now, local)?
                 sources_in(mut l, inside, its, mut sources, mine.any(|ix| !all[ix].then), deep, local)?
                 l.env.sure()?
-            } catch { repo.Error { why, .. } => { next = ""; unread(why, mine, its, mut answers, mut sources) } }
+            } catch { repo.Error { why, .. } => { used_up(mut still, part, projects[n], why); next = ""; unread(why, mine, its, mut answers, mut sources) } }
         }
     }
-    ([repo.Answered { stands: [answers[ix].clone() for ix in 0..all.len() if of[ix] == g], sources: [sources[ix].clone() for ix in 0..about.len() if by[ix] == g] } for g in 0..pages.len()], next)
+    ([repo.Answered { stands: [answers[ix].clone() for ix in 0..all.len() if of[ix] == g], sources: [sources[ix].clone() for ix in 0..about.len() if by[ix] == g] } for g in 0..pages.len()], next, still)
+}
+
+/// The project could not be read. When its share of the time is over, the pieces behind leave it out.
+priv fn used_up(mut still: Vec<repo.Silent>, part: repo.Env, p: repo.Project, why: str) needs { std.sys.Clock } {
+    if part.left(1) == 0 && !still.any(|x| x.path == p.path) { still.push(repo.Silent { path: p.path.clone(), why: why.clone() }) }
 }
 
 /// Nobody can say anything of these questions and places.
