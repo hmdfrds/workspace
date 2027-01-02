@@ -73,6 +73,12 @@ A git store in the folder `History` of the workspace folder, without any folder 
 
 **Your words are kept before the words of the AI.** When the AI writes a page that you have just changed, two versions go into the history: first the text that the program saved last, as yours, then the one on the disk, as the AI's. The first one does not lie on the disk any more; the program still has its bytes. The same when the program saves over something that somebody else had written: what stood there goes in first, by its own name.
 
+A task change or a move to Secrets can still be [in doubt](saving.md#how-it-works-now) when a worker answers. The window keeps the replies in the order they arrived, even at Close. If the next change started with the exact bytes we tried to write, that confirms our change. Other bytes end our claim. Keep the two changes separate.
+
+A reading already under way may have seen either version. The [rule for a save during a reading](https://github.com/hmdfrds/workspace/issues/1135) leaves that page for the next look. Once a whole reading can answer, compare the bytes before putting the versions into Git. A failed read settles nothing. If Git then refuses the versions, keep the answer for the next try.
+
+[Why this order](https://github.com/hmdfrds/workspace-evidence/blob/49def77e82459d717311b153760199dc034b3f3c/docs/design/trials/1235-next-look/earlier.md). An answer still in memory ends with this run. A version overwritten before we could see it may be lost to History. Identical bytes left by somebody else look the same.
+
 ## Measured
 
 The whole work of the worker in the finished program (release build, made-up pages, one run each, 2026-12-25), and looking at one page of 300:
