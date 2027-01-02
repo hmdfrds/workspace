@@ -1,6 +1,6 @@
 # The window follows the text size of Windows, at the start and while it is open, and a click still lands on the letter that was clicked (#1160; pkg/desktop/letters.blood). A page is clicked
 # at 100 percent in a small window. Then the size is another one, the window larger by as much, and the same place is clicked: what is typed has to stand in the same place. Red when it does
-# not, when the window grows by itself or comes to the front, when the line that one reads goes away, or when a maximised or a snapped window is laid out for another size than it has. It changes a setting of Windows and opens a real window, so GitHub runs it; the setting is put back.
+# not, when the window grows by itself or comes to the front, when the line that one reads goes away, or when a maximised, a snapped or a full window is laid out for another size than it has. It changes a setting of Windows and opens a real window, so GitHub runs it; the setting is put back.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [string]$Pictures = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/window.ps1"
@@ -140,9 +140,9 @@ try {
     Set-TextSize 100
     Send-Message $window 7 0 0
     Start-Sleep 2
-    # Maximised, and snapped to the left half, it stays as it is, and the page is laid out for the points that it has now. There and back.
-    foreach ($how in 'snapped', 'maximised') {
-        if ($how -eq 'maximised') { $null = [Workspace.Screen]::ShowWindow($window, 3) } else {
+    # Maximised, filling the screen by F11, and snapped to the left half, it stays as it is, and the page is laid out for the points that it has now. There and back.
+    foreach ($how in 'snapped', 'maximised', 'full screen') {
+        if ($how -eq 'maximised') { $null = [Workspace.Screen]::ShowWindow($window, 3) } elseif ($how -eq 'full screen') { Send-Key $window 0x7A } else {
             $null = [Workspace.Sides]::SetForegroundWindow($window)
             Start-Sleep 1
             [Workspace.Sides]::Snap()
@@ -158,10 +158,12 @@ try {
             if (($now = [Workspace.Sides]::Of($window)) -ne $stood) { throw "$how at $percent percent, the window went from $stood to $now" }
             Save-Picture $window "$how $percent"
             # In the half of GitHub's small screen there is no room for a page at 150.
-            if ($how -eq 'maximised') { Test-Chat $window ($percent / 100) "$how at $percent percent" }
+            if ($how -ne 'snapped') { Test-Chat $window ($percent / 100) "$how at $percent percent" }
             "$how at $percent percent: $now, arranged $([Workspace.Sides]::IsWindowArranged($window))"
         }
     }
+    Send-Key $window 0x7A
+    Start-Sleep 1
     # Somebody moves the slider in another window, and that one stays in front.
     $null = [Workspace.Screen]::ShowWindow($window, 9)
     $other = Start-Process notepad.exe -PassThru
