@@ -101,19 +101,19 @@ try {
         Save-Picture $window "$percent"
         "$percent percent: the same place is the same letter, $found"
     }
-    # Far down in the page, the line at the top is still there when the letters grow. As large as GitHub's screen allows, or there is no room for a page at 150.
+    # Far down in the page, the uppermost line is still there when the letters grow. Those below it need more rows by then. As large as GitHub's screen allows, or there is no room for a page at 150.
     $null = [Workspace.Sides]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1000, 700, 6)
     Start-Sleep 1
     foreach ($n in 1..6) { Send-Key $window 0x22; Start-Sleep -Milliseconds 200 }   # Page Down
     Start-Sleep 1
     function Get-Line([int]$Place) { $page.Substring(0, $Place).Split("`n").Count }
-    $line = Get-Line (Find-Click $window '~' 1.0 150)
+    $line = Get-Line (Find-Click $window '~' 1.0 14)
     if ($line -lt 20) { throw "The page was not turned, line $line is at the top" }
     Set-TextSize 150
     Send-Message $window 7 0 0
     Start-Sleep 2
     Save-Picture $window 'the line one reads'
-    $now = Get-Line (Find-Click $window '~' 1.5 150)
+    $now = Get-Line (Find-Click $window '~' 1.5 14)
     if ([Math]::Abs($now - $line) -gt 1) { throw "Line $line was at the top, and with larger letters it is line $now" }
     "line $line was at the top, and with larger letters it is line $now"
     Set-TextSize 100
