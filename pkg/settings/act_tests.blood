@@ -1,0 +1,183 @@
+/// A wish from the door beside the choices of the person, turn by turn (act.blood). The file is real.
+namespace settings
+
+priv const DOOR: Option<u64> = .Some(7)
+
+priv fn theme(name: str, was: str) -> Change { .Theme { name: name.clone(), was: was.clone() } }
+
+priv fn ready(folder: str) -> State needs { std.sys.Fs } { let s = State { folder: folder.clone() }; s.refresh(); s }
+
+/// The keeper does what lies there.
+priv fn State.keeps_all(mut s: State) needs { std.sys.Fs } {
+    for k in move std.mem.replace(mut s.keeps, []) { let _ = s.on(keep_settings(move k), mut ui.Cmds.new<Msg>()) }
+}
+
+/// Turns and answers until nothing is on its way any more.
+priv fn State.goes_on(mut s: State) needs { std.sys.Fs } { for _ in 0..6 { let _ = s.work(); s.keeps_all() } }
+
+priv fn heard(mut s: State) -> str { std.text.join(["${n} ${match a { .Done(why) => "done: ${why}", .Already(why) => "already: ${why}", .No(why) => "no: ${why}", .Unavailable(why) => "unavailable: ${why}" }}" for (n, a) in std.mem.replace(mut s.told, [])], " | ") }
+
+priv fn deeds_of(s: State) -> str { std.text.join([match d { .Begins { was, now, .. } => "begins ${was} ${now}", .Done { was, now, .. } => "done ${was} ${now}", .Dropped { .. } => "dropped" } for d in s.deeds], ", ") }
+
+test "a wish from the door goes out when its mark is on the disk, and is shown when it is done (#1120)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = ready(dir.path())
+        assert s.act(theme("Light", "Dark"), DOOR) is .None && deeds_of(s) == "begins Dark Light"
+        for _ in 0..3 { let _ = s.work(false) }
+        assert s.keeps.len() == 0 && s.theme == "Dark"
+        let _ = s.work()
+        assert s.keeps.len() == 1 && s.theme == "Dark" && s.told.len() == 0
+        s.keeps_all()
+        let _ = s.work()
+        assert s.theme == "Light" && s.saving is .Confirmed
+        std.test.assert_eq_str("the answer", heard(mut s), "7 done: Done. It was Dark.")
+        std.test.assert_eq_str("for the history", deeds_of(s), "begins Dark Light, done Dark Light")
+        // A mark that the disk refuses ends it, and nothing went out.
+        assert s.act(theme("Slate", "Light"), DOOR) is .None
+        s.give_up("Why.")
+        let _ = s.work()
+        assert s.keeps.len() == 0 && s.theme == "Light" && heard(mut s).contains("Why. Nothing was changed.") && deeds_of(s).ends_with("begins Light Slate, dropped")
+    }
+}
+
+test "what the person chooses while a wish from the door is being written counts, and nobody takes it for the writing of somebody else (#1120)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = ready(dir.path())
+        assert s.act(theme("Light", "Dark"), DOOR) is .None
+        let _ = s.work()
+        assert s.keeps.len() == 1
+        // Another one from the door does not go beside it.
+        assert s.act(theme("Porcelain", "Dark"), .Some(8)) is .Some(.No(why)) && why.starts_with("Another change")
+        assert s.act(theme("Slate", ""), .None) is .None && s.theme == "Slate"
+        // It cannot be called back any more, so nobody is told that it was.
+        assert s.told.len() == 0
+        s.goes_on()
+        assert s.theme == "Slate" && s.saving is .Confirmed && !s.theme_conflict
+        std.test.assert_eq_str("the answer", heard(mut s), "7 done: Done. It was Dark. The person chose Slate after it.")
+        assert ready(dir.path()).theme == "Slate" && deeds_of(s) == "begins Dark Light, done Dark Light"
+    }
+}
+
+/// What the person does with the same thing, while a wish waits for its mark and while it is with the keeper: another value, the one that is shown, and Reset.
+test "the person always wins over the door, also with the value that is shown and with Reset (#1120)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for out in [false, true] { for what in ["another", "shown", "reset"] { for raw in ["", r#"{"theme":"Dark","reading_size":16,"code_size":16}"#] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            if raw != "" { std.sys.Fs.write("${dir.path()}/settings.json", std.bytes.of_str(raw))? }
+            let s = ready(dir.path())
+            let when = "${what}, out ${out}, ${if raw == "" { "no file" } else { "a file" }}"
+            let (theirs, mine): (Change, Change) = if what == "another" { (theme("Light", "Dark"), theme("Slate", "")) } else { (Change.TextSize { to: 17 }, Change.TextSize { to: 16 }) }
+            assert s.act(theirs, DOOR) is .None
+            if out { let _ = s.work(); assert s.keeps.len() == 1 }
+            if what == "reset" { let _ = s.on(.ResetType, mut ui.Cmds.new<Msg>()) } else { let _ = s.act(mine, .None) }
+            s.goes_on()
+            let wanted = if what == "another" { "Slate 16" } else { "Dark 16" }
+            std.test.assert_eq_str(when, "${s.theme} ${s.reading.text}", wanted)
+            let next = ready(dir.path())
+            std.test.assert_eq_str("the file, ${when}", "${next.theme} ${next.reading.text} ${next.reading.code}", "${wanted} ${if what == "reset" || raw == "" { look.Preferences {}.code } else { 16 }}")
+            std.test.assert_msg(s.saving != .Unsaved && !s.letters.failed && !s.theme_conflict, when)
+            let all = heard(mut s)
+            std.test.assert_msg(if out { all.starts_with("7 done: Done. It was ") && all.contains(" after it.") } else { all.starts_with("7 no: The person ") && all.ends_with(" meanwhile.") }, "${when}: ${all}")
+            std.test.assert_msg(if out { deeds_of(s).contains(", done ") } else { deeds_of(s).ends_with(", dropped") }, "${when}: ${deeds_of(s)}")
+        } } }
+    }
+}
+
+test "the choice after a wish waits until the disk knows that it was done, but for a disk that takes no mark and at the close (#1120)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for how in ["marked", "refused", "closing"] { for letters in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = ready(dir.path())
+            assert s.act(if letters { Change.TextSize { to: 17 } } else { theme("Light", "Dark") }, DOOR) is .None
+            let _ = s.work()
+            assert s.act(if letters { Change.TextSize { to: 16 } } else { theme("Slate", "") }, .None) is .None
+            s.keeps_all()
+            for _ in 0..3 { let _ = s.work(false) }
+            assert s.keeps.len() == 0 && deeds_of(s).contains("done ")
+            if how == "refused" { s.give_up("Why.") }
+            let _ = s.work(how == "marked", how == "closing")
+            std.test.assert_msg(s.keeps.len() == 1, "${how}, letters ${letters}")
+            s.keeps_all()
+            let _ = s.work()
+            assert ready(dir.path()).theme == (if letters { "Dark" } else { "Slate" })
+        } }
+    }
+}
+
+test "another program changes the thing while the mark is being written: the wish does not go over it (#1120)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for letters in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = ready(dir.path())
+            assert s.act(if letters { Change.TextSize { to: 17 } } else { theme("Light", "Dark") }, DOOR) is .None
+            let theirs = if letters { r#"{"reading_size":17}"# } else { r#"{"theme":"Slate"}"# }
+            std.sys.Fs.write("${dir.path()}/settings.json", std.bytes.of_str(theirs))?
+            s.look()
+            s.keeps_all()
+            let _ = s.work(false)
+            assert s.told.len() == 0
+            let _ = s.work()
+            std.test.assert_eq_str("the answer", heard(mut s), "7 no: It is ${if letters { "17" } else { "Slate" }} now. Nothing was changed.")
+            assert s.keeps.len() == 0 && deeds_of(s).ends_with(", dropped") && std.sys.Fs.read_text("${dir.path()}/settings.json")? == theirs
+        }
+    }
+}
+
+test "a file that cannot be read is no value, and a theme that stands nowhere is the first one (#1120)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        // No file, and one without a theme.
+        for raw in ["", r#"{"mine":23}"#] {
+            if raw != "" { std.sys.Fs.write("${dir.path()}/settings.json", std.bytes.of_str(raw))? }
+            let s = ready(dir.path())
+            for c in [theme("Dark", "Dark"), Change.TextSize { to: 16 }] { std.test.assert_msg(s.act(c, DOOR) is .Some(.Already(_)) && s.deeds.len() == 0, "${raw} ${c}") }
+            assert s.told_all().starts_with("Text size: 16, of 16 and 17.")
+        }
+        std.sys.Fs.write("${dir.path()}/settings.json", std.bytes.of_str("{\"theme\":"))?
+        let s = ready(dir.path())
+        for c in [theme("Dark", "Dark"), theme("Light", "Dark"), Change.TextSize { to: 16 }, Change.TextSize { to: 17 }] {
+            std.test.assert_msg(s.act(c, DOOR) is .Some(.Unavailable(why)) && why.starts_with(s.wrong) && why.ends_with("Nothing was changed."), "${c}")
+        }
+        assert s.deeds.len() == 0 && s.told_all().contains("nobody knows what is set")
+        // The keys of the person go on, and they hear it from the save.
+        assert s.larger().can is .Unread(_) && s.act(.TextSize { to: 17 }, .None) is .None && s.reading.text == 17
+        // Only the theme is unknown. The letters are not, and they can be changed.
+        for raw in [r#"{"theme":"Dark","theme":"Light","reading_size":16}"#, r#"{"theme":7,"reading_size":16}"#] {
+            std.sys.Fs.write("${dir.path()}/settings.json", std.bytes.of_str(raw))?
+            let s = ready(dir.path())
+            for c in [theme("Dark", "Dark"), theme("Light", "Dark")] { std.test.assert_msg(s.act(c, DOOR) is .Some(.Unavailable(why)) && why.contains("theme") && why.contains("settings.json") && why.ends_with(" Nothing was changed."), "${raw} ${c}") }
+            assert s.deeds.len() == 0 && s.told_all().contains("Nobody knows which theme is set.") && !s.told_all().contains("Theme: ") && s.told_all().starts_with("Text size: 16,")
+            assert s.act(.TextSize { to: 17 }, DOOR) is .None
+        }
+    }
+}
+
+test "another program is faster than the door: nothing is done, and the answer says what it is now (#1120)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = ready(dir.path())
+        assert s.act(theme("Light", "Dark"), DOOR) is .None
+        let _ = s.work()
+        let theirs = r#"{"theme":"Slate","mine":23}"#
+        std.sys.Fs.write("${dir.path()}/settings.json", std.bytes.of_str(theirs))?
+        s.keeps_all()
+        let _ = s.work()
+        std.test.assert_eq_str("the answer", heard(mut s), "7 no: It is Slate now. Nothing was changed.")
+        assert s.theme == "Slate" && deeds_of(s) == "begins Dark Light, dropped" && std.sys.Fs.read_text("${dir.path()}/settings.json")? == theirs
+    }
+}
+
+test "a thing of the history has an act that puts it back, and nothing else has (#1120)" {
+    let s = State { folder: "C:/none" }
+    for t in THINGS { std.test.assert_msg(s.back_to(t, s.word_of(t)) is .Some(c) && c.thing() == t && c.word() == s.word_of(t) && s.word_of(t) != "", t) }
+    assert s.back_to("Text size", "large") is .None && s.back_to("Projects", "a") is .None && s.word_of("Projects") == ""
+}
