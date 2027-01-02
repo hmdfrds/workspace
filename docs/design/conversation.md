@@ -62,3 +62,6 @@ opencode takes cut work up again by itself, but leaves out a conversation in whi
 | `pkg/opencode/orders_tests.blood` | every step against an opencode that is played: lost answers, an order that begins in the very moment, Stop meanwhile |
 | `pkg/chat/looked_tests.blood`, `app/orders_tests.blood` | what the window keeps, asks and says |
 | `app/orders_live_tests.blood` | the whole window with a real opencode, 2.6.4 and 2.7.0, that is killed: twelve times around an order, six times at work, three times together with the program |
+| `pkg/opencode/live_tests.blood`, "killing opencode: " | an order right after a start, new or waiting there, while opencode still loads nine other folders with cut work |
+
+With one folder the cut work is taken up before the window is connected, so a wake that comes too early does no harm there, and the six deaths do not notice it. Ten folders are needed for that.
