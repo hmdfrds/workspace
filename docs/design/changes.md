@@ -146,7 +146,7 @@ In the picture below it **the title of a change gives way last** ([#1058](https:
 
 Where there is room for one half only, "Landed" and "Not landed yet" have a row of their own, at the same place in both halves. In a box of one row a title has all it needs up to 180 points [choice], and a longer one at least half of the box. Behind it stands what still fits, in this order: what must be read, the lines of a port, the project, who it was. The sign that something must be read always stands there.
 
-The bar of an opened change loses first the word behind the arrow, then the copy and the two arrows, which have keys, then "Write" and "Map". "Ask" and "Read latest" stay.
+The bar of an opened change loses first the word behind the arrow, then the copy and the two arrows, which have keys, then "Write" and "Map". "Ask" and "Read latest" stay. At the first and the last change the arrow that leads nowhere stays too and says so, and the same goes for the sign of the distance in use: the other one does not move, and the keys stay where they are (#969).
 
 This holds down to 355 points, which the middle has in a window of 900 with the menu and the chat beside it. Drawn by the program on 1 January 2027, with four lines, from far, with one line, an opened change, and the search:
 
