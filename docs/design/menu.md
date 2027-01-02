@@ -28,7 +28,7 @@ stateDiagram-v2
 |---|---|
 | Ctrl+Shift+B, not Ctrl+B | Ctrl+B is bold in most editors and stays free for it. In opencode 2.6.4 it moves the caret. Ctrl+Shift+B is used by neither. |
 | One list of entries | Both forms draw it, so a new place cannot be missing in one of them. |
-| No entry for Search | It is a window above every page and no place. Agreed in #521: Ctrl+Shift+F opens it, and a tag. The key stands in Settings. The price: the mouse alone cannot open it empty (#1154). |
+| No entry for Search | It is a window above every page and no place. Agreed in #521: Ctrl+Shift+F opens it, and a click on a tag on a page or in the chat; a tag in the menu leads to its tasks. The key stands in Settings. The price: the mouse alone cannot open it empty (#1154). |
 | One value, `settings.State.menu` | `State.menu_width` makes the points of it, and everything that counts with the width asks there. |
 | A page remembers how wide its lines were when it was scrolled | With other lines the same distance is another place in the text. So the first line in sight stays, also when the window is resized. Before, it moved then too. |
 | After a click on the button the keys go back to whoever had them | A click takes them, and a letter typed next must not be lost. `app/front.blood` knows whom to give them. |
