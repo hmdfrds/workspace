@@ -99,8 +99,9 @@ function Enter-Page([IntPtr]$Window) {
 }
 
 # A file as it is now, read so that the program can put a new one in its place meanwhile: an ordinary reading refuses that, and is refused itself while the program does it.
+function Open-Shared([string]$File) { [IO.StreamReader]::new([IO.FileStream]::new($File, 'Open', 'Read', 'ReadWrite, Delete')) }
 function Read-Shared([string]$File) {
-    $reader = [IO.StreamReader]::new([IO.FileStream]::new($File, 'Open', 'Read', 'ReadWrite, Delete'))
+    $reader = Open-Shared $File
     try { $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 

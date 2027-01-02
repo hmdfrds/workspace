@@ -26,9 +26,13 @@ try {
     $soon = Wait-Page $file "$typed`nthe end" 5
     if ($soon -gt 1) { throw "Letters that were there already took $soon s" }
 
-    # The program holds the page while it puts a new one in its place, with the right to delete it, and the page can be read all the same.
-    $held = [IO.FileStream]::new($file, 'Open', 'Read', 'ReadWrite, Delete', 4096, 'DeleteOnClose')
-    try { if ((Read-Page $file) -cne "$typed`nthe end") { throw 'A page that the program holds was read as another one' } } finally { $held.Dispose() }
+    # While a page is being read, the program can write into it and can take it away to put a new one in its place.
+    $open = Open-Shared $file
+    try {
+        [IO.File]::AppendAllText($file, 'more')
+        [IO.File]::Delete($file)
+    } finally { $open.Dispose() }
+    if (Test-Path -LiteralPath $file) { throw 'A page that was deleted while it was read is still there' }
 
     # Late ones: somebody writes into the page for two seconds, and only the last time it has all letters. Nobody keeps the other from the file.
     [IO.File]::WriteAllText($file, 'one')
