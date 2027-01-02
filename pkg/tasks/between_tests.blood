@@ -51,7 +51,7 @@ priv fn Play.look(mut p: Play) needs { std.sys.Clock, std.sys.Fs } {
     p.hear()
 }
 
-priv fn Play.type(mut p: Play, file: str) needs { std.sys.Clock, std.sys.Fs } { p.s.add(file, " mine"); p.s.wants.push(.Keep { file: file.clone() }); p.work() }
+priv fn Play.type(mut p: Play, file: str, words: str = " mine") needs { std.sys.Clock, std.sys.Fs } { p.s.add(file, words); p.s.wants.push(.Keep { file: file.clone() }); p.work() }
 
 priv fn Play.does(mut p: Play, what: Happens, file: str) needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let path = "${p.s.folder}/Tasks/${file}"
@@ -244,20 +244,165 @@ test "a look is closed by its own end and not by the answer to a save, and the d
         p.does(.Type, "20240102-090000.md")?
         p.hear()
         assert p.s.looking == look && p.s.answered > look && !p.s.tasks[1].unsaved
+        let saved = p.s.answered
         // A day was saved meanwhile.
-        p.s.check = true
+        p.s.check = .Some(look)
         p.s.waiting.ticks.push(FromBox { day: "2024-10-02", wish: "", count: 1, done: true, file: "20240101-090000.md", mark: "" })
         assert p.s.days_to_check(true).len() == 0
         // While the window closes nobody hears the end of a look.
         let closing = p.s.to_show()
         closing.looking = look
         assert closing.days_to_check(true, true) == ["2024-10-02"]
+        // On a slow disk somebody always wants one more, so the next look begins at once. The days wait for the one that was open and for no other.
+        p.s.refresh()
         while p.k.reads() { p.step() }
         for m in move std.mem.replace(mut p.heard, []) { let .Done(r) = m else { continue }; r.waiting = p.s.waiting.clone(); say(mut p.s, .Done(r.clone())) }
-        assert p.s.looking == 0 && p.s.days_to_check(false) == ["2024-10-02"]
+        assert p.s.answered >= saved
+        assert p.s.looking > look && p.s.days_to_check(false) == ["2024-10-02"] && p.s.days_to_check(false).len() == 0
+        while p.s.looking != 0 { p.begin(); while p.k.reads() { p.step() }; p.hear() }
         // What is owed is whole when the next job comes, also when the window goes then.
         p.s.look_now(true)
         p.begin()
         assert !p.k.reads() && p.heard.len() == 1
+    }
+}
+
+/// A file is away for just the moment when the names are read, as when somebody moves it out and back. It has the time that it had, so nothing says that it is another one.
+priv fn blinked(folder: str, file: str) -> Play needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let p = known(folder, true)?
+    // Now each file is known by its time.
+    p.look()
+    p.begin()
+    let path = "${folder}/Tasks/${file}"
+    std.sys.Fs.rename(path, "${folder}/away.md")?
+    p.step()
+    std.sys.Fs.rename("${folder}/away.md", path)?
+    assert p.k.reads() && p.k.task_at(file) is .None && p.s.task_at(file) is .Some(_)
+    p
+}
+
+test "a task whose file was away just when the names were read is there again, whatever breaks that look off, and is deleted when somebody says so (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } { provide { refused.Timed() } {
+        let (file, other) = ("20240103-090000.md", "20240101-090000.md")
+        for what in ["nothing", "a list for an AI", "another is made", "another is deleted and comes back", "it is deleted", "it is deleted, and nobody can read it"] {
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            let p = blinked("/home", file)?
+            match what {
+                "a list for an AI" => p.does(.All, other)?
+                "another is made" => p.does(.Make, other)?
+                "another is deleted and comes back" => p.does(.DropAndBack, other)?
+                "it is deleted" => p.does(.Drop, file)?
+                "it is deleted, and nobody can read it" => provide { refused.Held("/${file}", true, false) } { p.does(.Drop, file)? }
+                _ => {}
+            }
+            p.hear()
+            let refused = what.ends_with("nobody can read it")
+            std.test.assert_msg(p.s.said.trouble.contains(file) == refused, "${what}: '${p.s.said.trouble}'")
+            let gone = what == "it is deleted"
+            std.test.assert_msg(std.sys.Fs.exists("/home/Tasks/${file}")? != gone && std.sys.Fs.exists("/home/Tasks/Deleted/${file}")? == gone, "the file, ${what}")
+            // Only what needs all of them reads all of them.
+            std.test.assert_msg(p.k.reads() != (what == "a list for an AI"), "the look goes on, ${what}")
+            while p.k.reads() { p.step() }
+            p.hear()
+            for _ in 0..3 { p.look() }
+            std.test.assert_msg(p.s.task_at(file).is_some() != gone, "the board, ${what}: ${held(p.s)}")
+        }
+    } }
+}
+
+test "a box that is ticked on a day reaches its task, also when the file of that was away just when the names were read (#1158)" {
+    // A real disk: a tick is for exactly this file, and the one in memory gives a file no name of its own.
+    provide { std.sys.Clock.Test, std.sys.SystemEnv, std.sys.SystemFs } {
+        // A box belongs to the first page with its title from its own day on (homes.blood).
+        let (file, day) = ("20240103-090000.md", "2024-01-02")
+        let (open, done) = (markdown.boxes_in("- [ ] Task 3"), markdown.boxes_in("- [x] Task 3"))
+        for when in ["ticked then", "typed then"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let home = dir.path()
+            let p = if when == "ticked then" { blinked(home, file)? } else {
+                let p = known(home, true)?
+                p.look()
+                p.s.before_day(day, open, done)
+                p.work()
+                p.hear()
+                p.begin()
+                std.sys.Fs.rename("${home}/Tasks/${file}", "${home}/away.md")?
+                p.step()
+                std.sys.Fs.rename("${home}/away.md", "${home}/Tasks/${file}")?
+                p
+            }
+            if when == "ticked then" { p.s.before_day(day, open, done); p.work() } else { p.type(file, "\nmine") }
+            p.hear()
+            std.test.assert_eq_str("said, ${when}", p.s.said.note, "")
+            p.s.saved_day(day, done)
+            p.work()
+            p.hear()
+            let ix = p.s.task_at(file) ?? { std.test.assert_msg(false, "it is away, ${when}"); return }
+            std.test.assert_msg(p.s.tasks[ix].done != "" && p.s.tasks[ix].raw().contains("mine") == (when == "typed then"), "${when}: ${held(p.s)}, '${p.s.said.note}'")
+        }
+    }
+}
+
+test "a page that is shown stays as it was shown, also when these words stood here already and the look has read others (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } { provide { refused.Timed() } {
+        let (file, path) = ("20240102-090000.md", "/home/Tasks/20240102-090000.md")
+        let p = known("/home", true)?
+        std.sys.Fs.write(path, std.bytes.of_str("# Between"))?
+        p.begin()
+        for _ in 0..3 { p.step() }
+        assert p.k.tasks[1].raw() == "# Between"
+        std.sys.Fs.write(path, std.bytes.of_str("# Task 2"))?
+        p.s.take_page(file, "# Task 2")
+        // The wish for it waits in the line, and the look ends before.
+        while p.k.reads() { p.step() }
+        p.hear()
+        std.test.assert_eq_str("when the look is over", words_in(p.s, file), "# Task 2")
+        p.work()
+        p.hear()
+        std.test.assert_eq_str("when all is heard", words_in(p.s, file), "# Task 2")
+    } }
+}
+
+test "a page that was read alone and then deleted is gone, also when the window closes and only what is owed is done (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let p = known("/home", true)?
+        p.waits = true
+        p.does(.AloneAndDrop, SHOWN)?
+        let owed = 0u64
+        for job in move std.mem.replace(mut p.s.jobs, []) { if job.is_owed() { owed += 1; let _ = p.k.take(move job, FAR_ON) } }
+        assert owed == 1 && !std.sys.Fs.exists("/home/Tasks/${SHOWN}")? && std.sys.Fs.exists("/home/Tasks/Deleted/${SHOWN}")?
+    }
+}
+
+test "a folder that cannot be listed takes no task away (#1158)" {
+    let (s, k) = (on_folder("/w"), keeper_on("/w"))
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        hear(mut s, mut k, files.Seen { names: ["a.md"], read: [(files.Stamp { name: "a.md", at: 1, long: 1 }, "# Ship")] })
+        hear(mut s, mut k, files.Seen { wrong: true })
+        assert k.tasks.len() == 1 && s.tasks.len() == 1 && s.unread.trouble != ""
+    }
+}
+
+test "what becomes of one task is read from its one file, and the look goes on (#1158)" {
+    provide { std.sys.Clock.Test, std.sim.SimDisk, std.sys.SimFs } {
+        let (file, path) = ("20240102-090000.md", "/home/Tasks/20240102-090000.md")
+        for what in ["a card that changed before it is deleted with its box", "a save that nobody can confirm"] {
+            let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+            let p = known("/home", true)?
+            p.begin()
+            p.step()
+            let wanted = "# Theirs"
+            if what.starts_with("a card") {
+                std.sys.Fs.write(path, std.bytes.of_str(wanted))?
+                let box = on_days([Turned { day: "2024-01-02", which: markdown.Which { of: 1 }, line: "- [ ] Task 2", to: "- [x] Task 2" }])?
+                let .Some(.Done(r)) = p.k.take(Job { folder: "/home", nr: 90, owner: false, wish: .Drop { file: file.clone(), known: "# Task 2", all: box } }, FAR_ON) else { assert false; return }
+                std.test.assert_msg(r.became is .Moved { why, .. } && why.contains("changed"), what)
+                std.test.assert_msg(r.news == [(file.clone(), .Some(wanted.clone()))], "the window hears it at once, ${what}")
+            } else {
+                provide { refused.Disk("/${file}", .Unseen) } { std.test.assert_msg(p.k.write_seen(file, "# Task 2", wanted, true) is .Unknown { .. }, what) }
+            }
+            std.test.assert_msg(p.k.reads() && std.sys.Fs.exists(path)? && p.k.tasks[1].file == file && p.k.tasks[1].known == wanted, "${what}: ${p.k.tasks[1].raw()}")
+        }
     }
 }

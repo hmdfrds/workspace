@@ -113,7 +113,7 @@ from: {"id":"20260307-120201","day":"2026-03-05","words":"Explain the changes"}
 # Show a call to a removed address
 ```
 
-The worker lists file times and lengths, then reads new and changed files (`pkg/files/changed.blood`). It retries a failed read even at the same timestamp. A file that was written less than 3 seconds before the look is read once more at the next one, for some disks count time in steps of two seconds and a second change would look like the first (#951). [Reading and listing 1,000 files](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/tasks/design.md#6-where-each-fact-comes-from). When you change a box, Today finds the exact line again. The open editor handles its own undo. If the line is gone, the card follows the page.
+The worker lists the names, then looks at one file a step and reads those that are new or changed (`pkg/files/changed.blood`; [what may happen between two steps](saving.md)). A file is known by its time and length. It retries a failed read even at the same timestamp. A file that was written less than 3 seconds before the look is read once more at the next one, for some disks count time in steps of two seconds and a second change would look like the first (#951). [Reading and listing 1,000 files](https://github.com/hmdfrds/workspace-evidence/blob/5a75dcef924a61bd19d84cc2d3470fc4469248e2/docs/design/rounds/tasks/design.md#6-where-each-fact-comes-from). When you change a box, Today finds the exact line again. The open editor handles its own undo. If the line is gone, the card follows the page.
 
 Days and tasks share `Pictures/`. A card can show the first picture on its page. The board asks for up to 60 distinct pictures (`pkg/tasks/card.blood`).
 
