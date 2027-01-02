@@ -98,9 +98,10 @@ How the import of last night ended is so already, whatever anybody would like. A
 |---|---|
 | `finds` and `takes`, as council 2 had it | 10 of 10 |
 | the same two keys, which say what a fact is and that none is guessed | 5 of 17 |
-| **`kind` first, then the ready answers, then `left`** | **0 of 12** |
+| `kind` first, then the ready answers, then `left`, played by the trial | 0 of 12 |
+| **the same, as the program has it now** | **0 of 22** |
 
-A model writes the keys in their order, so what it has said first binds what it says next. These are few questions of one model. A question of fact can still have ready answers, for the person may know it. What is refused: a question that leaves `left` empty, and a choice that would take something that is none of its ready answers.
+A model writes the keys in their order, so what it has said first binds what it says next. These are few questions of one model, and one of its five choices was called a fact ("Is the budget truly zero?"), which invents nothing. The same trial went through a page of 34,860 bytes three times and named 12 of 12 lines that rest on the answer, and none of the 48 others. A question of fact can still have ready answers, for the person may know it. What is refused: a question that leaves `left` empty, and a choice that would take something that is none of its ready answers.
 
 `first.json` was written anew for this, and for the last time: nobody can begin a brainstorm in the program yet, so no file of a person has the old keys.
 
