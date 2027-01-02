@@ -25,8 +25,8 @@ Settings has it for the size of the letters and the theme. The other areas follo
 - **It is asked once more when the wish arrives.** A click from an older picture and a wish from an older look end there.
 - **The person wins.** What they press counts at once, also the value that is shown already and Reset: a wish from the door that still waits ends there, and hears it. While a choice of the person is not saved, the door changes nothing.
 - **`was` is compared twice.** A wish from the door names the value it saw. When that is another one as it arrives, or as it goes to the keeper, nothing is done and the answer says what it is now.
-- **What is out cannot be called back.** A wish that is with the keeper ends as any other: with its answer, "Done. It was Dark. The person chose Slate after it.", and with its line in the history. The choice of the person goes to the disk after it, once the mark says that it was done. Only then does a killed program always leave the line.
-- **A file that cannot be read is no value.** `Already` is said only of what the disk has. Without a readable file the door hears why, and nothing is changed.
+- **What is out cannot be called back.** A wish that is with the keeper ends as any other: with its answer, "Done. It was Dark. The person chose Slate after it.", and with its line in the history. The choice of the person goes to the disk after it, once the mark says that it was done. Only then does a killed program always leave the line. Two cases do not wait: a disk that takes no mark, for there the choice would wait for ever, and a window that is closing. It writes the line as it ends, so only a kill in the middle of that loses it.
+- **A file that cannot be read is no value.** `Already` is said only of what the disk has. Without a readable file the door hears why, and nothing is changed. The same for the theme alone, when the file names two or none that can be one.
 - **Done means the disk has it.** A wish from the door is not shown before, so one that fails leaves nothing behind.
 - **A wish from the door moves nobody:** the page, the keys, the scroll and an open preview stay.
 - **What only the person does has no act.** No command reads a password or allows a script.
@@ -43,7 +43,7 @@ An act stands there with its name and the names of its values, and its area has 
 
 ## Keys
 
-Ctrl+Plus, Ctrl+Minus and Ctrl+0 change the letters in the whole window, and stand in the list of keys in Settings, because the act brings its key along. A key is the person, so it counts wherever a click does, also while the last choice is being saved. One whose act cannot be done now is not bound and goes on to whoever else hears it, as in Windows. In Agents every key belongs to the terminal.
+Ctrl+Plus, Ctrl+Minus and Ctrl+0 change the letters in the whole window, and stand in the list of keys in Settings, because the act brings its key along. A key is the person, so it counts wherever a click does (`Can.counts`, one answer for both): also while the last choice is being saved, and for what is shown already. One whose act cannot be done now is not bound and goes on to whoever else hears it, as in Windows. In Agents every key belongs to the terminal.
 
 "Enlarge this day" of Today is gone. It was the same wish for one day, and it took the key away from the window.
 
