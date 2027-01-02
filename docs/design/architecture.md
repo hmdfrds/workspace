@@ -69,7 +69,7 @@ flowchart LR
   - During a lookup the visit stays on screen. Back or another choice ends that lookup. An independent click on the original page can still finish.
   - A first edit can reach the ordinary page only after it opens. The [tests](../../app/open_visit_tests.blood) also cover a second click before Git answers.
 - **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
-  has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
+  has read, and an AI can write a page and show it at once. Only a day without marks needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
 
 ```mermaid
 stateDiagram-v2
@@ -162,7 +162,7 @@ sequenceDiagram
 | `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws brainstorms`, `brainstorms read` | which brainstorms there are and where each stands, and one of them whole ([brainstorming.md](brainstorming.md)) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
-| `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
+| `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE`, `ws show words ADDRESS SENTENCE WORDS [BEFORE] [AFTER]` | "On the screen: ...", or why not. The sentence stands above the page, and the words are marked on it ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
