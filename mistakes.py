@@ -136,11 +136,11 @@ M = [
  ('78 a long answer below a piece is not cut', 'shown.blood', 'if t.len <= 60 { return t.clone() }', 'if t.len <= 6000 { return t.clone() }'),
  ('79 small letters fill the column', 'draw.blood', 'std.num.min(wide, if size < look.SMALL { TINY_WIDE } else { SMALL_WIDE })', 'wide'),
 ]
-ONLY = ()
+ONLY = ('27 left over stands last',)
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
-        u = t.replace('    left_over(mut v, s)\n', '', 1).replace('    decided(mut v, s, r, wide)\n', '    left_over(mut v, s)\n    decided(mut v, s, r, wide)\n', 1)
+        u = t.replace('    left_over(mut v, s, wide)\n', '', 1).replace('    decided(mut v, s, r, wide)\n', '    left_over(mut v, s, wide)\n    decided(mut v, s, r, wide)\n', 1)
         assert u != t; return p, t, u
     assert t.count(a) == 1, (name, t.count(a)); return p, t, t.replace(a, b)
 if sys.argv[1] == 'check':
