@@ -1,0 +1,206 @@
+/// What an AI hands in. There is no word for an answer or a decision here and no field in which one could stand, so none can speak for the person.
+/// Design: docs/design/brainstorming.md, "Two doors". Tests: hand_in_tests.blood, rests_tests.blood, worlds_tests.blood.
+namespace brainstorm
+
+/// One call gives one entry. `seen`: the number that the page had when it was read last. `id` "": a new one.
+pub struct Call { seen: u32, id: str = "", give: Give }
+
+/// An answer, a decision of the person or a word from above, and every line that rests on it.
+@derive(Eq, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct Touches {
+    /// An answer of the person, such as q1.
+    id: str
+    /// The ids of all lines that rest on it.
+    lines: Vec<str>
+}
+
+pub enum Give {
+    Question(Question)
+    Cause(Cause)
+    Way(Way)
+    Row(Row)
+    Advice(Advice)
+    Show(Piece)
+    Part(Part)
+    /// A fact that the person left open, found out.
+    Found { words: str, source: str }
+    /// Looked at again, and they stand as they are. None: everything was read, and nothing has to change.
+    Holds(Vec<str>)
+    /// What the lines rest on, from the side of the answers: so a small model says it best (trials/brainstorm-language in workspace-evidence).
+    Rests(Vec<Touches>)
+    /// Why it is taken away.
+    Gone(str)
+    Page { title: str, cut: str }
+}
+
+/// `record`: the page after it. `not`: what of it was not taken, and why. `Already`: it stands there, so the number of the page is the same, and its author has read further.
+pub enum Took { Done { record: Record, id: str, not: str }, Already { record: Record, id: str }, Refused(str) }
+
+pub fn take(before: Record, c: Call, at: str) -> Took {
+    if c.seen == 0 || c.seen > before.rev { return .Refused("The page is at ${before.rev} and never was at ${c.seen}. Read it first") }
+    if c.seen < before.halted || before.stopped() { return .Refused(STOPPED.clone()) }
+    let r = before.clone()
+    r.heard = std.num.max(r.heard, c.seen)
+    match c.give {
+        .Question(q) => {
+            if (q.finds == "") == (q.takes == "") { return .Refused("Say either what would show the answer, or what you take when it is left to you") }
+            // A condition names a ready answer word for word. What is left to the AI has to fit it too.
+            if q.takes != "" && q.options.len() > 0 && !q.options.any(|o| o.words == q.takes) { return .Refused("What you take has to be one of the ready answers, word for word: ${std.text.join([o.words.clone() for o in q.options], " | ")}") }
+            r.put(c, .Asked { ask: .Some(q.clone()), said: [] })
+        }
+        .Cause(x) => r.put(c, .Cause { it: x.clone() })
+        .Way(x) => r.put(c, .Way { it: x.clone() })
+        .Row(x) => r.put(c, .Row { it: x.clone() })
+        .Advice(x) => r.put(c, .Advice { it: x.clone() })
+        .Show(x) => r.put(c, .Shown { it: x.clone() })
+        .Part(x) => r.put(c, .Part { it: x.clone() })
+        .Found { words, source } => {
+            let p = r.place(c.id) ?? return .Refused("There is no ${c.id} on the page")
+            let now = newest(r.said(c.id) ?? []) ?? return .Refused("The person has not left ${c.id} open. Only they can answer it")
+            if !(now.how == How.Open || now.how == How.Found) { return .Refused("The person has not left ${c.id} open. Only they can answer it") }
+            if r.entries[p].body is .Taken { .. } { return .Refused("${c.id} stands in the larger brainstorm and is found out there. Show here what you found") }
+            if words == "" { return .Refused("Say what you found out") }
+            if words == now.words && source == now.source { return .Already { record: r, id: c.id.clone() } }
+            r.say(p, Said { rev: r.rev + 1, at: at.clone(), how: .Found, words: words.clone(), source: source.clone() })
+            r.done(c.id, "")
+        }
+        .Holds(ids) => r.hold(c.seen, ids)
+        .Rests(all) => r.rest(c.seen, all)
+        .Gone(why) => {
+            let p = r.place(c.id) ?? return .Refused("There is no ${c.id} on the page")
+            if r.fixed(p) || r.decision() is .Some(d) && d.way == c.id { return .Refused("${c.id} is the person's. It stays") }
+            if r.entries[p].gone != "" { return .Already { record: r, id: c.id.clone() } }
+            r.another(p)
+            r.entries[p].gone = if why == "" { "No reason given" } else { why.clone() }
+            r.entries[p].made = r.rev + 1
+            r.done(c.id, "")
+        }
+        .Page { title, cut } => {
+            // What is left empty stays as it is.
+            if (title == "" || title == r.title) && (cut == "" || cut == r.cut) { return .Already { record: r, id: "" } }
+            if title != "" { r.title = title.clone() }
+            if cut != "" { r.cut = cut.clone() }
+            r.done("", "")
+        }
+    }
+}
+
+/// The number of the page moves only when something on it is another one.
+priv fn Record.done(move r: Record, id: str, not: str) -> Took { r.rev += 1; .Done { record: r, id: id.clone(), not: not.clone() } }
+
+/// From the drawing, "How it works" 2.
+priv const MOST_WAITING: u64 = 5
+const STOPPED: str = "The person pressed Stop. Hand in nothing more and end your turn"
+
+/// Somebody has spoken there, so its words stay as they are.
+priv fn Record.fixed(r: Record, p: u64) -> bool { r.entries[p].body.said() is .Some(said) && said.len() > 0 }
+
+priv fn Record.there(r: Record, id: str) -> bool { id == PROBLEM || r.place(id) is .Some(p) && r.entries[p].gone == "" }
+
+/// What its own words speak of. Without it they say something that is not there.
+priv fn Entry.speaks_of(e: Entry) -> Vec<str> {
+    let all = e.body.ways()
+    for w in e.body.whens() { if !all.contains(w.question) { all.push(w.question.clone()) } }
+    all
+}
+
+priv fn Record.is_way(r: Record, id: str) -> bool { r.place(id) is .Some(p) && r.entries[p].body is .Way { .. } }
+
+/// The same words of the agent. Whether a question was answered meanwhile is not asked.
+priv fn same(a: Body, b: Body) -> bool { if a is .Asked { ask: x, .. } && b is .Asked { ask: y, .. } { x == y } else { a == b } }
+
+/// Who hands in several at once says beforehand which number a new one gets, for the next one names it. That number is meant as a new one.
+priv fn Record.put(move r: Record, c: Call, move body: Body) -> Took {
+    if c.id != "" && c.id == r.next(body.letter()) { return r.put(Call { id: "", ..c.clone() }, body) }
+    // Other words may rest on something else, so of a line that is written anew it has to be said anew.
+    let e = Entry { id: c.id.clone(), made: r.rev + 1, seen: c.seen, body }
+    for id in e.speaks_of() { if !r.there(id) { return .Refused("There is no ${id} on the page") } }
+    // What speaks of something else than a way, or of one way twice, would not be seen on the page.
+    let ways = e.body.ways()
+    for ix in 0..ways.len() {
+        let one = ways[ix].clone()
+        if !r.is_way(one) { return .Refused("${one} is no way") }
+        if (ways.find_index(|w| w == one) ?? ix) < ix { return .Refused("${one} stands there twice") }
+    }
+    for w in e.body.whens() {
+        let p = r.place(w.question) ?? return .Refused("${w.question} is no question")
+        if r.entries[p].body.said() is .None { return .Refused("${w.question} is no question") }
+        if r.entries[p].body is .Asked { ask: .Some(q), .. } && q.options.len() > 0 && !q.options.any(|o| o.words == w.answer) { return .Refused("${w.question} has no ready answer \"${w.answer}\". It has: ${std.text.join([o.words.clone() for o in q.options], " | ")}") }
+    }
+    if c.id == "" {
+        if r.entries.find_index(|o| o.gone == "" && same(o.body, e.body)) is .Some(ix) { let id = r.entries[ix].id.clone(); return .Already { record: r, id } }
+        if e.body is .Asked { .. } && r.waiting() >= MOST_WAITING { return .Refused("Five questions wait already. Ask the next one when they are answered") }
+        e.id = r.next(e.body.letter())
+        let id = e.id.clone()
+        r.entries.push(e)
+        return r.done(id, "")
+    }
+    let p = r.place(c.id) ?? return .Refused("There is no ${c.id} on the page. A new one has no id yet")
+    if r.entries[p].gone != "" || r.entries[p].body.letter() != e.body.letter() { return .Refused("There is no such ${c.id} on the page") }
+    if r.fixed(p) { return .Refused("The person has answered ${c.id}, so its words stay. Ask a new question") }
+    // Its own words once more: the line stands. A question is never marked.
+    if same(r.entries[p].body, e.body) { return if r.said(c.id) is .None { r.hold(c.seen, [c.id.clone()]) } else { .Already { record: r, id: c.id.clone() } } }
+    r.another(p)
+    r.entries[p] = e
+    r.done(c.id, "")
+}
+
+/// A question is about to ask something else, to take something else meanwhile, or to go. A line that stood on the old one, also when nobody had said so, is looked at again. One that was
+/// free of it may not be free of the new one.
+priv fn Record.another(mut r: Record, p: u64) {
+    let (id, made) = (r.entries[p].id.clone(), r.entries[p].made)
+    if r.said(id) is .None { return }
+    let persons = r.persons()
+    for ix in 0..r.entries.len() {
+        let e = r.entries[ix].clone()
+        if e.unsaid(persons).contains(id) && made <= std.num.max(e.made, e.seen) { r.entries[ix].on.push(id.clone()) }
+        r.entries[ix].free = [x.clone() for x in e.free if x != id]
+    }
+}
+
+/// It speaks of today, so whoever has not read everything that was said since cannot say it. Without names it says that nothing has to change.
+priv fn Record.hold(move r: Record, seen: u32, ids: Vec<str>) -> Took {
+    if ids.len() == 0 {
+        let left = r.open_lines()
+        return if left.len() == 0 { .Already { record: r, id: "" } } else { .Refused("These still have to be looked at: ${std.text.join(left, " ")}") }
+    }
+    if r.since(seen).len() > 0 { return .Refused("Something was said since ${seen}. Look at it first, then say this with ${r.rev}") }
+    let (done, not): (Vec<str>, Vec<str>) = ([], [])
+    for id in ids {
+        let p = r.place(id) ?? { not.push("there is no ${id}"); continue }
+        if r.said(id) is .Some(_) || r.entries[p].gone != "" { not.push("${id} is never marked"); continue }
+        let lost = [o.clone() for o in r.entries[p].speaks_of() if !r.there(o)]
+        if lost.len() > 0 { not.push("${id} rests on ${lost[0]}, which was taken away. Give it anew without it"); continue }
+        r.entries[p].seen = r.rev + 1
+        // A question that was taken away: it was told, and the line stands without it.
+        r.entries[p].on = [o.clone() for o in r.entries[p].on if r.there(o)]
+        done.push(id.clone())
+    }
+    if done.len() == 0 { return .Refused(std.text.join(not, "; ")) }
+    r.done(std.text.join(done, " "), std.text.join(not, "; "))
+}
+
+/// It answers what nobody had said yet, and it can add a reason. It takes none away: a small model that is asked about two lines leaves out all others. An answer that it does not speak of
+/// stays unsaid, and the page asks for it again. So does a line, or a question, that was written after `seen`: whoever has not read it has said nothing of it by leaving it out.
+priv fn Record.rest(move r: Record, seen: u32, all: Vec<Touches>) -> Took {
+    let (not, any): (Vec<str>, bool) = ([], false)
+    for a in all {
+        // Everything rests on the problem, so that says nothing new.
+        if a.id == PROBLEM { continue }
+        if !r.there(a.id) || r.said(a.id) is .None { not.push("there is no answer ${a.id}"); continue }
+        let read_ = r.place(a.id) is .Some(p) && r.entries[p].made <= seen
+        for id in a.lines { if !r.there(id) || r.said(id) is .Some(_) { not.push("there is no line ${id}") } }
+        for ix in 0..r.entries.len() {
+            let e = r.entries[ix].clone()
+            if e.gone != "" || e.body.said() is .Some(_) { continue }
+            if a.lines.contains(e.id) {
+                if e.on.contains(a.id) { continue }
+                r.entries[ix].on.push(a.id.clone())
+                r.entries[ix].free = [x.clone() for x in e.free if x != a.id]
+                any = true
+            } else if read_ && e.made <= seen && !e.on.contains(a.id) && !e.free.contains(a.id) { r.entries[ix].free.push(a.id.clone()); any = true }
+        }
+    }
+    if any { r.done("", std.text.join(not, "; ")) } else if not.len() > 0 { .Refused(std.text.join(not, "; ")) } else { .Already { record: r, id: "" } }
+}

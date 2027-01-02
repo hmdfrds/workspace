@@ -11,6 +11,29 @@ private delegate bool Visit(IntPtr window, IntPtr data);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint code, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] private static extern IntPtr SendMessageTimeoutW(IntPtr window, uint code, IntPtr w, IntPtr l, uint how, uint most, out IntPtr result);
+
+// The longest time in ms that the window did not answer between WatchPauses and LongestPause. A thread of its own asks, so nothing that is begun meanwhile is missed. WM_NULL does nothing, and its
+// answer comes when the thread of the window is free.
+private static System.Threading.Thread watcher;
+private static volatile bool watching;
+private static double longest;
+public static void WatchPauses(IntPtr window) {
+    longest = 0;
+    watching = true;
+    watcher = new System.Threading.Thread(() => {
+        while (watching) {
+            IntPtr result;
+            var one = System.Diagnostics.Stopwatch.StartNew();
+            SendMessageTimeoutW(window, 0, IntPtr.Zero, IntPtr.Zero, 0, 10000, out result);
+            longest = System.Math.Max(longest, one.Elapsed.TotalMilliseconds);
+            System.Threading.Thread.Sleep(1);
+        }
+    });
+    watcher.IsBackground = true;
+    watcher.Start();
+}
+public static double LongestPause() { watching = false; watcher.Join(); return longest; }
 
 public static IntPtr Find(uint process) {
     // Its own bit and not IsWindowVisible, which says no to every window on a desktop that nobody sees.
