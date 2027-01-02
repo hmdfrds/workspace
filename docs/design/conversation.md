@@ -5,7 +5,28 @@ A conversation is a name, one small file, and what opencode says of it. That is 
 | Step | | State |
 |---|---|---|
 | [#1227](https://github.com/hmdfrds/workspace/issues/1227) | An order stays until it has begun | built, for Lead |
-| [#1228](https://github.com/hmdfrds/workspace/issues/1228) and on | One file for each conversation, its state from one function, Stop with a number, several at once | open |
+| [#1323](https://github.com/hmdfrds/workspace/issues/1323) | One file for each conversation | built: the words and the orders |
+| [#1228](https://github.com/hmdfrds/workspace/issues/1228) and on | Its state from one function, Stop with a number, several at once | open |
+
+## One file for each
+
+What the program keeps of a conversation lies in one file, and its name follows from whose conversation it is (`talk.Whose`). Nothing else names it.
+
+```mermaid
+flowchart LR
+  W["the window"] -->|"words and orders, and whose"| K["a keeper for each conversation<br/>(pkg/chat/keeper.blood)"]
+  K --> L["Chats/lead.json"]
+  K --> B["Chats/brainstorm-ID.json"]
+  K -.->|"the disk says no"| R["the same name, .recovery.json"]
+```
+
+- **They do not wait for each other.** When the disk refuses the file of one, the others are saved. Each answer says whose it is, and only that conversation takes it.
+- **It holds** the field with its subject, and the orders that have not begun. Which session it is and the numbers of Stop come into it with #1229.
+- **No screen opens a second conversation yet.** The brainstorming page (#1083) is the first that will.
+
+**The two files from before.** Lead's words lay in `draft.json` and `draft-recovery.json`. Each is moved, not copied, just before it is read for the first time, so it lies in one place whenever the power goes. It goes over nothing: when its new name is taken, it stays where it is. While another program holds one, the chat names that file and asks for it again, and what you type meanwhile is kept as with any file that cannot be read ([agents.md](agents.md#2-chat)). Nobody but Lead takes them.
+
+Tests: `pkg/chat/apart_tests.blood` (two at the same time, the move with the power cut before and after every step, a file that is held, a name that is taken), `pkg/talk/whose_tests.blood`.
 
 ## An order
 
@@ -26,7 +47,7 @@ stateDiagram-v2
   Begun --> [*]
 ```
 
-1. **Only the message itself takes the order away from us.** Until then its words stay in `draft.json`, or its line in `conversations.json` (`pkg/chat/posted.blood`, `pkg/sent/delivery.blood`). What we tell the window of it are two different things: `Waits` and `Begun` (`pkg/opencode` says them, `pkg/talk/receipts.blood` says what they count for).
+1. **Only the message itself takes the order away from us.** Until then its words stay in [the file of its conversation](#one-file-for-each), or its line in `conversations.json` (`pkg/chat/posted.blood`, `pkg/sent/delivery.blood`). What we tell the window of it are two different things: `Waits` and `Begun` (`pkg/opencode` says them, `pkg/talk/receipts.blood` says what they count for).
 2. **After every connection each open order is looked up** (`pkg/chat/looked.blood`), one look at a time, and not before opencode has loaded our part of it. A look can have an order in its hand, and in that moment the order is nowhere. So the next look waits until the worker with the first one has ended, whatever becomes of the connection. First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing, and after ten seconds the same is asked again; for orders that lie there (`Cut`) their own ten seconds begin anew after that. An order that goes out once more begins anew too: it is looked up like a new one, and a look that began before it left says nothing about it. A look also brings the words of what it finds in the inbox, so nothing lies there unseen.
 3. **What sleeps is taken out and given again under the same id** (`pkg/opencode/orders.blood`): all that is ours is taken out, each is looked up once more, and then they go in their order. This happens in a look and nowhere else. If a request in the middle gets no answer, what may be out is given all the same, for the same id makes no second one; if that fails too, the order says "Not confirmed", its line in Sent "delivery unconfirmed", and the next look asks after it.
 4. **Nothing is given again** in a pause, after a Stop, beside work that goes on, or when it is older than three days. That one waits for "Go on". What opencode takes up by itself after a start is asked for its age by our plugin ([Coming back after three days](agents.md#coming-back-after-three-days), #1301).

@@ -1,0 +1,119 @@
+/// Each conversation has a file of its own (#1323), and Lead's words come out of the two files from before.
+namespace chat
+
+/// The worker does what these conversations gave away, and each of them hears every answer, as in the program.
+priv fn done(mut all: [State], mut keepers: Vec<Keeper>) needs { std.sys.Fs } {
+    let jobs: Vec<Keep> = []
+    for ix in 0..all.len { for j in move all[ix].take_keeps() { jobs.push(move j) } }
+    for j in move jobs {
+        let answer = keep_words(move j, mut keepers)
+        for ix in 0..all.len { let _ = all[ix].on(answer.clone(), mut ui.Cmds.new<Msg>()) }
+    }
+}
+
+/// Lead, and a brainstorm.
+priv fn two_in(folder: str) -> [State; 2] { [State { folder: folder.clone() }, State { folder: folder.clone(), whose: talk.Whose.Brainstorm { id: "7" } }] }
+
+test "two conversations keep their words at the same time, and a disk that refuses one does not touch the other (#1323)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let both = two_in(dir.path())
+        let keepers: Vec<Keeper> = []
+        for ix in 0..2u64 { both[ix].keep() }
+        done(mut both, mut keepers)
+        both[0].paste("for Lead")
+        both[1].paste("for the brainstorm")
+        for ix in 0..2u64 { both[ix].keep() }
+        provide { refused.Disk("/Chats/brainstorm-7.json", .Not) } { done(mut both, mut keepers) }
+        assert !both[0].saving.copied && both[0].note == "" && both[1].saving.copied && both[1].note == "Chat kept a recovery copy."
+        assert !std.sys.Fs.read_text("${dir.path()}/Chats/lead.json")?.contains("brainstorm") && std.sys.Fs.read_text("${dir.path()}/Chats/brainstorm-7.recovery.json")?.contains("for the brainstorm")
+        let next = two_in(dir.path())
+        let others: Vec<Keeper> = []
+        for ix in 0..2u64 { next[ix].keep() }
+        done(mut next, mut others)
+        std.test.assert_eq_str("after a start", "${next[0].begun().words} | ${next[1].begun().words}", "for Lead | for the brainstorm")
+    }
+}
+
+/// What Lead had before: a field, an order with a picture that nobody has confirmed, and words of their own that only the file beside it has.
+priv fn from_before(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let order = Posted { id: "m1", source: talk.Source { chat: "ses_1", linux: "" }, draft: Draft { words: "look at this" }, stand: .Above, pictures: "one photo" }
+    files.put("${folder}/draft.json", std.json.encode(Kept { field: Draft { words: "one" }, posted: [order] }))?
+    files.put("${folder}/draft-recovery.json", std.json.encode(PendingDraft { before: .None, next: Kept { field: Draft { words: "two" } } }))?
+}
+
+priv fn is_whole(what: str, folder: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    let t = opened_draft(folder)
+    let words: Vec<str> = [t.chat.begun().words.clone()]
+    for p in t.chat.posted { if p.id == "" { words.push(p.draft.words.clone()) } }
+    words.sort()
+    std.test.assert_eq_str(what, std.text.join(words, "\n\n"), "one\n\ntwo")
+    let orders = [p.clone() for p in t.chat.posted if p.id == "m1"]
+    std.test.assert_msg(orders.len() == 1 && orders[0].draft.words == "look at this" && orders[0].pictures == "one photo" && t.chat.jobs.len() == 0, what)
+    t.keep()
+    std.test.assert_msg(!std.sys.Fs.exists("${folder}/draft.json")? && !std.sys.Fs.exists("${folder}/draft-recovery.json")?, what)
+}
+
+/// The power goes at this step of the start that takes the files over. Gives back how many steps there are.
+priv fn taken_over(at: u64, late: bool, seed: u64) -> u64 needs { std.sys.Fs, std.sim.Disk, std.test.Asserts } fails { std.sys.IoError } {
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+    std.sys.Fs.make_dir_all("/w")?
+    from_before("/w")?
+    let _ = std.sim.Disk.run(std.sim.SimOp.Cut { at, before: !late })?
+    let t = opened_draft("/w")
+    t.keep()
+    let (count, stopped) = match std.sim.Disk.run(std.sim.SimOp.CutState)? { std.sim.SimOut.Cut { edges, hit } => (edges, hit), _ => (0u64, false) }
+    assert stopped == (at != 0)
+    let _ = std.sim.Disk.run(std.sim.SimOp.CutCrash { seed })?
+    for _ in 0..2 { is_whole("cut ${at}, late ${late}, seed ${seed}", "/w")? }
+    count
+}
+
+test "the words from before come along once, wherever the power goes meanwhile (#1323)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let count = taken_over(0, false, 0)?
+        assert count > 1
+        for at in 1..count + 1 { for late in [false, true] { for seed in 0..12u64 { let _ = taken_over(at, late, seed)? } } }
+    }
+}
+
+test "what is typed while somebody holds a file from before is kept, and that file is named (#1323)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        for (held, spare) in [("draft.json", true), ("draft-recovery.json", false)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            files.put("${dir.path()}/${held}", if held == "draft.json" { std.json.encode(Kept { field: Draft { words: "one" } }) } else { std.json.encode(PendingDraft { before: .None, next: Kept { field: Draft { words: "one" } } }) })?
+            let t = of_folder(dir.path())
+            provide { refused.Held("/${held}", true, true) } {
+                t.restore()
+                assert t.chat.note.contains("/${held}.") && t.keeper.last == Last.Unread
+                t.chat.paste("two")
+                t.keep()
+            }
+            // Beside the file that nobody could read there is nothing, as long as nobody knows what the one beside it holds.
+            assert t.keeper.screen_only == !spare && std.sys.Fs.exists(t.keeper.spare())? == spare
+            t.keep()
+            std.test.assert_eq_str(held, "${t.chat.begun().words} | ${opened_draft(dir.path()).chat.begun().words}", "one\n\ntwo | one\n\ntwo")
+        }
+    }
+}
+
+test "a file from before goes over nothing, and a brainstorm takes none (#1323)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let old = "${dir.path()}/draft.json"
+        files.put(old, std.json.encode(Kept { field: Draft { words: "one" } }))?
+        let storm = [State { folder: dir.path().clone(), whose: talk.Whose.Brainstorm { id: "7" } }]
+        let keepers: Vec<Keeper> = []
+        storm[0].keep()
+        done(mut storm, mut keepers)
+        assert storm[0].begun().words == "" && std.sys.Fs.exists(old)?
+        std.sys.Fs.make_dir_all("${dir.path()}/Chats")?
+        files.put("${dir.path()}/Chats/lead.json", std.json.encode(Kept { field: Draft { words: "newer" } }))?
+        let t = opened_draft(dir.path())
+        t.keep()
+        assert t.chat.begun().words == "newer" && std.sys.Fs.read_text(old)?.contains("one")
+    }
+}

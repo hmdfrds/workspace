@@ -130,12 +130,12 @@ Only a match tells History about the change. A different file or a missing one s
 
 **A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses can wait in `unsaved-…-Map.json` for the next start.
 
-**The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). One draft waits for a slow disk, the newest.
+**The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). [Each conversation has a keeper and a file of its own](conversation.md#one-file-for-each). One draft waits for a slow disk, the newest.
 
 - What the last time left comes back with a receipt. Only the window can put it together with what was typed meanwhile, so until it has heard of these words nothing goes over the file. A draft that was given before that says so itself (`Keep.heard`).
-- When the disk refuses, the keeper puts the draft into `draft-recovery.json`, as before ([agents.md](agents.md#2-chat)).
+- When the disk refuses, the keeper puts the draft into the file beside it, `Chats/lead.recovery.json` ([agents.md](agents.md#2-chat)).
 
-**A message to the AI** must be in `draft.json` with its ID before anybody sends it, or it could be lost or go twice. So Enter puts it into the same line, behind the pages, and the flag behind it says that both are through (`pkg/chat/sending.blood`):
+**A message to the AI** must be in the file of its conversation with its ID before anybody sends it, or it could be lost or go twice. So Enter puts it into the same line, behind the pages, and the flag behind it says that both are through (`pkg/chat/sending.blood`):
 
 ```mermaid
 sequenceDiagram
@@ -146,7 +146,7 @@ sequenceDiagram
   P->>W: Enter
   W->>P: the message stands in the conversation, the field is empty
   W->>K: the pages, the draft with the message, a flag
-  K->>W: receipt: draft.json has it
+  K->>W: receipt: the file has it
   K->>W: the flag
   W->>O: the message
 ```
