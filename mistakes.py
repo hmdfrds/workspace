@@ -8,7 +8,7 @@ M = [
  ('4 the field before keeps the keys', 'typed.blood', 's.typed[ix].text.rest(); s.typed[ix].text.keys = false', 's.typed[ix].text.rest()'),
  ('5 what goes now is not saved first', 'brainstorm.blood', '    if going.len() > 0 { s.due = true }\n', ''),
  ('6 saves pile up', 'brainstorm.blood', 'if s.due && (s.keeping == 0 || going.len() > 0) {', 'if s.due {'),
- ('7a the question of the brainstorm that is open', 'given.blood', 'if r.page is .Some((name, page)) { if name == t.of { if page.question(id) is .Some(q) { t.to = q.words.clone() } } }', 't.to = s.question_words(id)'),
+ ('7a the question of the brainstorm that is open', 'given.blood', 'if r.page is .Some((name, page)) { if name == of { if page.question(id) is .Some(q) { t.to = q.words.clone() } } }', 't.to = s.question_words(id)'),
  ('7b an empty field keeps the old question', 'typed.blood', '    s.typed[ix].to = to\n', '    let _ = to\n'),
  ('8 the second click answers', 'brainstorm.blood', '    s.fresh = true\n', '    s.fresh = false\n'),
  ('8b an old clock ends the wait of a new question', 'brainstorm.blood', 'if turn == s.turns { s.fresh = false }', '{ let _ = turn; s.fresh = false }'),
@@ -60,9 +60,11 @@ M = [
  ('39 the day is not known', 'given.blood', 'if did(r, x.seen, d, s.day) is .Done(next)', 'if did(r, x.seen, d, "") is .Done(next)'),
  ('40 the mark is not in the file', 'typed.blood', 'words: t.safe.clone(), mark: t.mark.clone() }', 'words: t.safe.clone() }'),
  ('41 a row stays unread', 'keeper.blood', ' && !seen.bad.contains(x.name))', ')'),
- ('42 a password without an end keeps its question closed', 'brainstorm.blood', 'if of == s.opened && !s.writes_elsewhere(field) && field is', 'if false && field is'),
+ ('42 a second password without an end does not say where it is', 'brainstorm.blood', '    let _ = s.waits_again(s.typed[ix].of.clone(), s.typed[ix].field.clone(), PASSWORD)\n', '    s.said.trouble = PASSWORD.clone()\n'),
+ ('43 a reason from elsewhere does not say from where', 'given.blood', 'if of != s.opened {', 'if of != s.opened && false {'),
+ ('43b it is settled, and the reason stays', 'given.blood', 's.said.trouble.ends_with(NOT_SURE)', 's.said.trouble == NOT_SURE'),
 ]
-ONLY = ()
+ONLY = ('7a', '19', '32b', '32c', '33', '42', '43', '43b')
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
