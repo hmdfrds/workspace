@@ -219,6 +219,7 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   permission. **Stop for this project** works even with the drive unplugged.
   Stop, Leave out and Remove take permission away, even on the last click before closing.
   A push already in progress may still arrive. A server can keep uploaded commits even if it refuses the name.
+- The tick stands at what is allowed for the server and branch that are shown, the bar at what is only looked at (#969).
 - Only the window holding `open.lock` can use the choice. Windows protects `branches.allowed` for the
   signed-in user. The choice names its purpose, workspace, project, server and starting branch.
   A copy in another workspace does nothing. A program running as this user can write another choice.
