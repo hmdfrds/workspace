@@ -11,7 +11,16 @@ private delegate bool Visit(IntPtr window, IntPtr data);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint code, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint how, UIntPtr more);
 [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeoutW(IntPtr window, uint code, IntPtr w, IntPtr l, uint how, uint most, out IntPtr result);
+
+// Real keys, held together, for the window in front: a message says nothing of Ctrl or of the key of Windows. Only on a machine where nobody sits.
+public static void Press(params byte[] keys) {
+    for (int n = 0; n < keys.Length; n++) { keybd_event(keys[n], 0, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(50); }
+    for (int n = keys.Length - 1; n >= 0; n--) { keybd_event(keys[n], 0, 3, UIntPtr.Zero); System.Threading.Thread.Sleep(50); }
+}
 
 // The longest time in ms that the window did not answer between WatchPauses and LongestPause. A thread of its own asks, so nothing that is begun meanwhile is missed. WM_NULL does nothing, and its
 // answer comes when the thread of the window is free.
@@ -82,6 +91,13 @@ function Send-Message([IntPtr]$Window, [int]$Code, [int]$W, [int]$L) {
 function Send-Letter([IntPtr]$Window, [char]$Letter) { Send-Message $Window 0x102 $Letter 1 }   # WM_CHAR
 
 function Send-Key([IntPtr]$Window, [int]$Key) { Send-Message $Window 0x100 $Key 1 }   # WM_KEYDOWN
+
+# Brings a window to the front, where real keys go.
+function Set-Front([IntPtr]$Window) {
+    $null = [Workspace.Screen]::SetForegroundWindow($Window)
+    Start-Sleep 1
+    if ([Workspace.Screen]::GetForegroundWindow() -ne $Window) { throw 'The window did not come to the front' }
+}
 
 # Where the messages of the mouse are, for a place as the program counts it: on a screen with larger letters that is another point, and with a larger text size (text-size.ps1) too.
 function Get-Point([IntPtr]$Window, [int]$X, [int]$Y, [double]$Letters = 1.0) {
