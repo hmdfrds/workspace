@@ -7,7 +7,7 @@ Why it is built this way, with everything that was tried and left out: [council 
 
 **In one sentence:** a brainstorm is one file that holds only what was said and what was handed in, and everything else is worked out from it at each look.
 
-**Built so far: the record with its rules and its keeper, the tools of its agent, and the page for everybody else.** Nobody sees it in the window yet, and no agent has the tools yet. [The order](#the-order) says what comes next.
+**Built so far: the record with its rules and its keeper, the tools of its agent, the page for everybody else, and what the window does with a press and with typed words.** Nobody sees it in the window yet, and no agent has the tools yet. [The order](#the-order) says what comes next.
 
 ```mermaid
 flowchart TB
@@ -95,6 +95,38 @@ One keeper. It reads the newest file, applies one deed of the person or everythi
 
 A part is a file of its own and holds a copy of each word of the person that it is said to rest on. Of a word of which nobody has said it yet it hears nothing: the part is marked in the whole meanwhile. A word that the whole takes back, also because an old version of it went back, is taken back in the part. The keeper compares them after each write of the whole and once at the start, so a loss of power between two files only makes a word arrive later.
 
+## A press, before the disk has answered
+
+One flush can take seconds ([saving.md](saving.md)), and the window never waits for one. So a press stands on the screen at once: the window applies it with the same function as the keeper (`did` in `person.blood`), to the page as it has it. Then the keeper applies it to the newest file, and what the file says counts.
+
+```mermaid
+sequenceDiagram
+  participant P as the person
+  participant W as the window
+  participant K as the keeper
+  P->>W: answers question 1, and then question 2
+  W->>W: shows the page with both
+  W->>K: answer 1, answer 2, each with the page that the person saw
+  Note over K: the agent has handed in meanwhile
+  K->>W: the page as the file holds it, twice
+  W->>W: shows it, with every press that still has no answer
+```
+
+- **Each press says which page the person saw**, and that is always the last one from the disk. A number that the window makes up for its own page can belong to a change of the agent.
+- **A press that is refused gives its words back** into their field, with the reason. When the question reads otherwise by now, the person sees the new words first and presses once more.
+- Figma shows a change before its server has it in the same way: "Property changes on the client are always applied immediately instead of waiting for acknowledgement from the server" ([figma.com, "How Figma's multiplayer technology works", 16 October 2019](https://www.figma.com/blog/how-figmas-multiplayer-technology-works/)).
+
+## Typed, and not given yet
+
+Every field of every brainstorm can hold half a sentence, and all of them are there after a restart. They lie in `unsent.json` in the folder of the workspace. Not in `Brainstorms`: nobody gave these words yet, so the history and other programs hear nothing of them, as with `draft.json` of the chat.
+
+- **One file for all fields.** A page has up to six kinds of them, and the last of them, "Tell the AI", is no other than the rest. The conversation (#516, its council, section 7) gives each conversation a file for its field. A brainstorm leaves that one empty, for two places would be two sets of rules for the fields of one page. What the council learnt about such a file holds here too:
+- **What the disk refuses goes into a second file** beside it, `unsent-copy.json` (#831). Both say when they were written, and the newer one counts. When the first could not even be read, the second says that too, and the next start puts both together.
+- **Words that were not read yet are never written over.** The keeper writes nothing until the window has heard of them. What was typed meanwhile comes behind them.
+- **What another program wrote there** goes beside (#864), and so does a damaged file.
+- **No part of a password is in it** (#387): a half typed one leaves the words before it there. A press with one waits until the vault has given it a name.
+- Pictures cannot be put into these fields yet. Council 2 (3.4, point 6) wants them, and they come with the screen.
+
 ## Files
 
 ```
@@ -107,10 +139,14 @@ pkg/brainstorm/
   hand_in.blood    what an agent hands in, and every refusal                  |
   tools.blood      the tools of the agent, and what one request of it wants    |
   told.blood       the page for its agent and for others, and what comes back /
-  keeper.blood     the only file with a right: it reads and writes the files
+
+  brainstorm.blood what the window holds of it, and what each press and key does   \
+  given.blood      what goes to the keeper and comes back, and the page meanwhile  |  the area, as every other one
+  typed.blood      every text that is typed and not given                          /  (docs/STRUCTURE.md)
+  keeper.blood     the only file with a right: it reads and writes the files, and knows the time
 ```
 
-Arrows go downwards only: `told` and `tools` stand on the two doors, which do not know each other; these on `stand`, `table`, `rests`; and all on `record`.
+Arrows go downwards only: the area stands on the core, and the keeper does what its jobs say. In the core `told` and `tools` stand on the two doors, which do not know each other; these on `stand`, `table`, `rests`; and all on `record`.
 
 | In plain words | Here |
 |---|---|

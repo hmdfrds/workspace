@@ -9,8 +9,8 @@ pub fn place_of(folder: str) -> str { "${folder}/Brainstorms" }
 
 /// It lives with the worker for files. `folder`: that of the workspace. `acts`: what it did to the files and for whom, which the history takes.
 /// `unsure`: what the history hears later. It hears of each change once: told twice that there was nothing before, it takes the second one for another file (pkg/history/plan.blood, `put`).
-/// `stamps`: the files as the last look found them. `told`: the words that the last time left were handed to the window.
-pub struct Keeper { folder: str = "", acts: Vec<files.Act> = [], unsure: files.Unsure = files.Unsure {}, stamps: Vec<files.Stamp> = [], told: bool = false }
+/// `stamps`: the files as the last look found them. `first`, `second`: the files of the words that nobody gave yet, `gave`: the answer that took words out of them to the window, `warned`: it was said that they cannot be read.
+pub struct Keeper { folder: str = "", acts: Vec<files.Act> = [], unsure: files.Unsure = files.Unsure {}, stamps: Vec<files.Stamp> = [], first: Slot = Slot {}, second: Slot = Slot {}, gave: u64 = 0, warned: bool = false }
 
 /// `Said`: what the rules say, and the disk has it. In all other cases nothing is taken: `Touched` and `Other` as in `Read`, `Gone`: there is no such file, so somebody threw it away, `Not`: it cannot be read or written and is as it was,
 /// `Unknown`: the disk did not say whether it has it. To press, hand in or begin the same once more does no harm then.
@@ -141,7 +141,7 @@ fn Keeper.fulfil(mut k: Keeper, move j: Job, now: i64) -> Receipt needs { std.sy
     let day = std.time.format_civil(local, "%Y-%m-%d")
     k.folder = j.folder.clone()
     let r = Receipt { nr: j.nr }
-    if !k.told { k.take_unsent(mut r) }
+    if k.first.known is .None || k.second.known is .None { k.take_unsent(mut r) }
     match move j.wish {
         .Look { open } => k.look_at_all(open, now, mut r)
         .Begin { words, given } => match k.begin(std.time.format_civil(local, "%Y%m%d-%H%M%S"), start(words, given, day)) {
@@ -154,7 +154,7 @@ fn Keeper.fulfil(mut k: Keeper, move j: Job, now: i64) -> Receipt needs { std.sy
             .Said(.Refused(why)) => { r.became = .Refused { why: "${why}." }; k.page_of(name, mut r) }
             no => r.became = .Refused { why: no.to_person() }
         }
-        .Words { text } => k.keep_unsent(text, mut r)
+        .Words { words, heard } => k.keep_unsent(words, heard, now, mut r)
     }
     r.acts = std.mem.replace(mut k.acts, [])
     move r
@@ -194,28 +194,83 @@ priv fn Kept.to_person<T: std.Storable>(k: Kept<T>) -> str {
     }
 }
 
-/// Words that nobody gave away yet (typed.blood). One file for all of them: they are few, and it is written whole.
-priv fn unsent_path(folder: str) -> str { "${folder}/unsent.json" }
+/// The words that nobody gave away yet (typed.blood), all in one file: they are few, and it is written whole. What the disk refuses there goes into a second file beside it, as in the
+/// chat (#831), or a file that somebody holds until the window closes would lose them. Both say when they were written, and the newer one counts.
+/// `at`: in milliseconds. `apart`: the first file could not be read when this was written, so what stands there is not in it.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+struct Unsaved { at: i64 = 0, apart: bool = false, words: Vec<Unsent> = [] }
 
-priv fn Keeper.take_unsent(mut k: Keeper, mut r: Receipt) needs { std.sys.Fs } {
-    let path = unsent_path(k.folder)
-    let bytes = try { files.raw(path)? } catch { std.sys.IoError { .. } => { r.note = "The words that were not sent could not be read. ${path}"; return } }
-    k.told = true
-    let .Some(there) = bytes else { return }
-    let text = files.text_in(there) ?? ""
-    try { r.unsent = std.json.decode<Vec<Unsent>>(text)? } catch { std.json.Bad { .. } => {
-        try { r.note = files.damaged_note("Words that were not sent", files.set_aside(path)?) } catch { std.sys.IoError { .. } => { k.told = false; r.note = "The words that were not sent could not be read. ${path}" } }
-    } }
+/// `known`: what this file held when we last read or wrote it, None before it could be read. `tried`: what we gave the disk last. It can have taken it and said no.
+pub struct Slot { known: Option<str> = .None, tried: str = "", left: Unsaved = Unsaved {} }
+const UNSENT: str = "unsent.json"
+const UNSENT_COPY: str = "unsent-copy.json"
+
+/// False: the disk does not let us read it now.
+priv fn Slot.look(mut s: Slot, path: str, mut note: str) -> bool needs { std.sys.Fs } {
+    if s.known is .Some(_) { return true }
+    try {
+        let text = match files.raw(path)? { .Some(bytes) => files.text_in(bytes) ?? "?", .None => "" }
+        if text != "" {
+            try { s.left = std.json.decode<Unsaved>(text)? } catch { std.json.Bad { .. } => { note = files.damaged_note("Words that were not sent", files.set_aside(path)?); text = "" } }
+        }
+        s.known = .Some(text)
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
-/// `text` "": nothing is typed any more. As long as the words of the last time could not be read, nothing is written over them.
-priv fn Keeper.keep_unsent(mut k: Keeper, text: str, mut r: Receipt) needs { std.sys.Fs } {
-    if !k.told { r.became = .Refused { why: NOT_KEPT.clone() }; return }
-    let acts: Vec<files.Act> = []
+/// False: the disk did not take it. What another program wrote there goes beside (#864).
+priv fn Slot.put(mut s: Slot, path: str, now: Unsaved, mut note: str) -> bool needs { std.sys.Fs } {
+    let text = "${std.json.encode(now)}\n"
     try {
-        let there = files.text_in(files.raw(unsent_path(k.folder))? ?? []) ?? ""
-        let next = if text == "" && there != "" { "[]\n" } else { text.clone() }
+        if s.tried != "" && files.text_in(files.raw(path)? ?? []) == .Some(s.tried.clone()) { s.known = .Some(s.tried.clone()) }
+        s.tried = text.clone()
         // Nobody gave these words, so the history hears nothing of them.
-        if there != next { let _ = files.write(unsent_path(k.folder), there, next, mut acts)? }
-    } catch { std.sys.IoError { .. } => r.became = .Refused { why: NOT_KEPT.clone() } }
+        let acts: Vec<files.Act> = []
+        let aside = files.write(path, s.known ?? "", text, mut acts)?
+        if aside != "" { note = files.aside_note(aside) }
+        s.known = .Some(text)
+        s.left = now.clone()
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// What the last time left, once. The second file is asked first, for only it can say that the first one is out of date.
+priv fn Keeper.take_unsent(mut k: Keeper, mut r: Receipt) needs { std.sys.Fs } {
+    let (one, two) = ("${k.folder}/${UNSENT}", "${k.folder}/${UNSENT_COPY}")
+    let fresh = k.second.known is .None
+    if !k.second.look(two, mut r.note) || !k.first.look(one, mut r.note) {
+        if !k.warned { r.note = "The words that were not sent cannot be read now. They are not lost, and are asked for again: ${one}" }
+        k.warned = true
+    }
+    if k.second.known is .None { return }
+    let newer = k.second.left.at > k.first.left.at
+    if fresh && newer { r.unsent = k.second.left.words.clone() }
+    if k.first.known is .Some(_) && (!newer || k.second.left.apart) { for u in k.first.left.words { r.unsent.push(u.clone()) } }
+    if r.unsent.len() > 0 { k.gave = r.nr }
+}
+
+priv fn Keeper.keep_unsent(mut k: Keeper, words: Vec<Unsent>, heard: u64, now: i64, mut r: Receipt) needs { std.sys.Fs } {
+    // The window puts both together and gives them again.
+    if heard < k.gave { return }
+    let (one, two) = ("${k.folder}/${UNSENT}", "${k.folder}/${UNSENT_COPY}")
+    if k.second.known is .Some(_) {
+        let stands = k.first.left.at >= k.second.left.at
+        if k.first.known is .Some(_) && stands && k.first.left.words == words { return }
+        // Later than both, also when somebody set the clock back.
+        let at = std.num.max(now, std.num.max(k.first.left.at, k.second.left.at) + 1)
+        if k.first.known is .Some(_) && k.first.put(one, Unsaved { at, words: words.clone() }, mut r.note) { k.drop_second(two); return }
+        if k.second.put(two, Unsaved { at: at + 1, apart: k.first.known is .None, words: words.clone() }, mut r.note) { return }
+    }
+    r.became = .Refused { why: NOT_KEPT.clone() }
+}
+
+/// It is out of date, and says so by its time when the disk does not let it go.
+priv fn Keeper.drop_second(mut k: Keeper, path: str) needs { std.sys.Fs } {
+    if k.second.known == .Some("") { return }
+    try {
+        let acts: Vec<files.Act> = []
+        if files.text_in(files.raw(path)? ?? []) == k.second.known { files.remove(path, mut acts)? }
+        k.second.known = .Some("")
+    } catch { std.sys.IoError { .. } => {} }
 }
