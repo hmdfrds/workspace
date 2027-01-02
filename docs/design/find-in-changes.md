@@ -21,6 +21,7 @@
 - One field for all: a title, the name of a file, a person, a branch that has not landed, a word in changed lines. Nobody has to say which of them is meant.
 - The words count as one piece, as they stand. Capital and small letters are the same.
 - A file that got another name is found by each of its names.
+- The row that Enter takes has a bar at its side. The one below the mouse is only a little lighter, and takes a click. The rows are the shared ones ([parts.md](parts.md)), here and in the menus of Changes and the Map (#1131).
 - It looks as far back as the picture goes, 90 days, and says so. "Further back" goes to 12 months, and then to everything.
 
 | Key | |
