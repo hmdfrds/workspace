@@ -297,7 +297,7 @@ One page, one click away. Nothing unfolds in the list itself.
 
 1. **Heading:** your sentence, or the title. Below it the project, who, when, where it is, the commit. A change that was opened from the picture has its title there, and when a line of your page or a task asked for it, that sentence stands on top of the rest with its day (#142). A click leads there, and "Check" gets it word for word. When helpers of two lines can have made the commit, nothing stands there.
 2. **The commit says:** the first five lines of its text, without the trailers. It is a claim, and the words above it say whose. It is the cheapest answer to "why". The AI is told to write one (issue #187): what is different now, then `Why:` with the reason it was given and `Also:` with what nobody asked for (`app/assistant.blood`, "How work goes", 5). `Also:` is what the AI says about itself. When it is missing, that proves nothing.
-3. **Facts with their proof:** the file and the changed line, as `pkg/changes/must.blood` draws them now, in grey. Without a fact: "The rules found nothing in it."
+3. **Facts with their proof:** the file and the changed line, as `pkg/changes/must.blood` draws them now, in grey. Without a fact, and without a lock, a setting or an address in 4: "The rules found nothing in it."
 4. **"Also different"** (`pkg/changes/also.blood`): what is no finding and still has a name, in grey, with its file. Settings with both values and new addresses (#328), and first of all the **fields that a UI still has** (#103, 28 December 2026):
 
    > OrderDTO no longer has total, but order.model.ts in ui still does
@@ -307,6 +307,17 @@ One page, one click away. Nothing unfolds in the list itself.
    - Below them stands in yellow in which projects nobody could look, because git gave no answer or the project cannot be read (#900).
    - It is no "Must read": 13 of the 139 found in Artemis and ThingsBoard are still in the UI today, so nobody was hurt by them. In 126 (91 %) the people took the field out of the UI too, 18 times only later.
    - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
+
+   **What only got a lock** (#1126, 3 January 2027, `new_locks` in `pkg/repo/guards.blood`) stands first among the rest:
+
+   > New access rule on Orders.all: @PreAuthorize("hasRole('SHOP')")
+
+   - It is no fact and no alarm, for no rule went. But something more is asked from then on, and the change looked calm: "The rules found nothing in it." stood above it. Above "Also different" that sentence is gone. Only when nothing but fields stands there it stays: they come later, and the rows above must not move for them. Once more methods of one class than three got one, they are one line with each right once.
+   - Why: [36 first locks of eight public projects](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1126-new-lock/README.md) were read by hand. 11 could stop a screen. Others closed a hole: until then anybody signed in could take any role, or have money paid back. In six of the 11 the lock, the button and the table of rights did not have the same name for the right, so the name has to stand in the line.
+   - In Java the line would have been right in 30 of 31. Of the five routes of Angular it was right in one: the guard had stood in the page before, or in the file that the route loads, or it only leads elsewhere. So routes get no line.
+   - Only what came is said, and always with its name, however long. What stands there beside it is for Spring to decide: two kinds of lock hold together, and one over a method takes the place of the same kind over its class ([Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)). A line with a rule on the left said the wrong thing there. When the class had the same rule already, nothing is different and nothing is said.
+   - `permitAll()` in a lock opens something, so it is a fact, as `@PermitAll` is.
+
    **"Words on the screen"** (#204, 29 December 2026, `pkg/changes/screen.blood`) stands above it: up to three texts of the base language that were reworded, came or went, the old one above the new one, then "and 6 more". A click opens the line.
 
    - It is compared key by key (`pkg/repo/screen.blood`), in English, for JSON and `.properties`. A text that only moved to another key is no change. When the old words still stand under another key, the line says so. A long pair begins shortly before the first word that is another one, for three rows can be the same on both sides.
@@ -538,7 +549,7 @@ Kept: for each project the last commit of every branch, by its name, on the last
 ## 11. What is not known
 
 - The rules know Spring, Jakarta, Angular and common folders of migrations. Code in another language is named: "No rule reads .py files. In the rest the rules found nothing." (`pkg/repo/unruled.blood`, #916). It stands in the opened change, in `ws changes` and `ws branches`, and in what the AI and a colleague get. Before, such a change looked like one that was read and found calm. In a project of such a language it stands behind every change; that is so [choice: true before quiet].
-- A lock on an endpoint that comes anew, without an old one going, is not told: the words of `Rule` such as `@PreAuthorize` count when they go (`Counts.Gone`, `pkg/repo/must.blood`). It can answer the UI with a 403.
+- A guard on a route of Angular that comes anew is not told, and the same goes for a lock in Kotlin, which nobody reads here. A method that gets another name or other parameters in the same change looks like a new one, so its new lock is not told either.
 - Seven titles, 800 points, 28 points, one day in five and five minutes are choices.
 - When the person has changed `lead.md`, the new part is missing there (`pkg/opencode/setup.blood`), and the program has to say so once, as for the lines of Today.
 - What an older git lacks stands in [architecture.md](architecture.md#what-git-is-told): below 2.38 no conflicts and nothing written by hand in a merge, and the program does not say so.
