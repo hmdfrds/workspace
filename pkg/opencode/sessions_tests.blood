@@ -6,9 +6,8 @@ priv fn here() -> talk.Door { talk.Door { url: "http://127.0.0.1:1", password: "
 /// Who is at work, and the list.
 priv fn server(active: str, list: str) needs { http.ClientStubCtrl } {
     http.ClientStubCtrl.on_get("/api/session/active", 200, "{\"data\":{${active}}}")
-    http.ClientStubCtrl.on(.Get, .Target { target: LIST.clone() }, 200, "{\"data\":[${list}]}")
+    for target in [EVERY, NEWEST] { http.ClientStubCtrl.on(.Get, .Target { target: target.clone() }, 200, "{\"data\":[${list}]}") }
 }
-priv const LIST: str = "/api/session?parentID=null&archived=false&limit=100"
 priv const SHOP: str = "location%5Bdirectory%5D=%2Fshop"
 /// A session in the folder /shop, with what else opencode says of it.
 priv fn in_shop(id: str, more: str = "") -> str { "{\"id\":\"${id}\",\"location\":{\"directory\":\"/shop\"}${more}}" }
@@ -22,9 +21,10 @@ priv fn form(session: str) -> str { "{\"id\":\"frm_${session}\",\"sessionID\":\"
 priv fn wish(session: str, what: str, more: str = "") -> str { "{\"id\":\"per_${session}\",\"sessionID\":\"${session}\",\"action\":\"read\",\"resources\":[\"${what}\"]${more}}" }
 
 /// What the chat knows after one look.
-priv fn looked(since: i64) -> talk.State needs { http.Client } {
+priv fn looked(since: i64) -> talk.State needs { http.Client } { let family = Family {}; looked_at(since, mut family) }
+/// The same for a look on a connection that knows something already.
+priv fn looked_at(since: i64, mut family: Family) -> talk.State needs { http.Client } {
     let s = talk.State { link: .Ready, chat: "ses_1", door: .Some(here()) }
-    let family = Family {}
     s.hear(.Line(try { look_at(here(), "ses_1", since, mut family)? } catch { NoAnswer { why, .. } => talk.Line.Down { why } }))
     s
 }
@@ -91,7 +91,7 @@ test "a question of a helper of the chat that wants words comes to the person" {
 test "an opencode that does not tell its sessions leaves the chat as it is, and that is said" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_1":{}}}"#)
-        http.ClientStubCtrl.on(.Get, .Target { target: LIST.clone() }, 404, "{}")
+        http.ClientStubCtrl.on(.Get, .Target { target: EVERY.clone() }, 404, "{}")
         is_there("ses_1")
         asked_there("", "")
         http.ClientStubCtrl.on_get("/api/info", 200, r#"{"version":"2.8.0"}"#)
@@ -119,7 +119,7 @@ test "an answer that cannot be read is said, and never counts as nobody asks (#9
     for kind in ["permission/request", "form"] {
         for text in ["{}", "{\"data\":{}}", "{\"data\":null}", "no", "{\"data\":[{\"id\":\"x\"}]}"] { odd.push(("/api/${kind}?${SHOP}", text.clone())) }
     }
-    for text in ["{}", "{\"data\":{}}", "{\"data\":[{\"title\":\"CSV\"}]}"] { odd.push((LIST.clone(), text.clone())) }
+    for text in ["{}", "{\"data\":{}}", "{\"data\":[{\"title\":\"CSV\"}]}"] { odd.push((EVERY.clone(), text.clone())) }
     // Whose helper it is, and in which place it asks.
     for text in ["{}", "{\"data\":{\"title\":\"csv\"}}", "{\"data\":{\"id\":\"ses_h\",\"parentID\":7}}", "{\"data\":{\"id\":\"ses_h\",\"parentID\":\"ses_1\"}}", "{\"data\":{\"id\":\"ses_h\",\"parentID\":\"ses_1\",\"location\":{\"directory\":\"/shop\",\"workspaceID\":\"wrk_1\"}}}"] { odd.push(("/api/session/ses_h", text.clone())) }
     for (at, text) in odd {
@@ -151,6 +151,48 @@ test "the program says yes only in the chat and in what it made itself, and not 
         let s = looked(0)
         std.test.assert_eq_str("yes", std.text.join([r.url.split("/session/")[1].split("/")[0].clone() for r in http.ClientStubCtrl.requests() if r.url.ends_with("/reply")], ", "), "ses_1, ses_storm, ses_h")
         std.test.assert_eq_str("beside", beside(s), "ses_storm Works seen, ses_copy Asks seen <x> yes, ses_own Asks seen <x> yes")
+    }
+}
+
+test "everything is read once, then the newest are enough, and one that was left for weeks keeps its row (#1228)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{}}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: EVERY.clone() }, 200, "{\"data\":[${in_shop("ses_1")},${in_shop("ses_storm", ",\"outcome\":\"succeeded\",\"time\":{\"created\":3,\"busy\":4,\"idle\":5}")},${in_shop("ses_old")}]}")
+        // A hundred others are newer than those two by now.
+        http.ClientStubCtrl.on(.Get, .Target { target: NEWEST.clone() }, 200, "{\"data\":[${in_shop("ses_new")},${in_shop("ses_1")}]}")
+        is_there("ses_storm", ",\"outcome\":\"succeeded\",\"time\":{\"created\":3,\"busy\":4,\"idle\":5,\"viewed\":6}")
+        let family = Family {}
+        std.test.assert_eq_str("first", beside(looked_at(0, mut family)), "ses_storm Ended, ses_old Fresh seen")
+        std.test.assert_eq_str("then", beside(looked_at(0, mut family)), "ses_new Fresh seen, ses_storm Ended, ses_old Fresh seen")
+        assert asked_at("limit=1000000") == 1 && asked_at("limit=100") == 2 && asked_at("/api/session/ses_") == 0
+        // To look at one does not make it one of the newest.
+        family.tells("session.viewed", "ses_storm\"")
+        family.tells("session.deleted", "ses_old\"")
+        std.test.assert_eq_str("looked at, and deleted", beside(looked_at(0, mut family)), "ses_new Fresh seen, ses_storm Ended seen")
+        assert asked_at("/api/session/ses_storm") == 1
+        let _ = beside(looked_at(0, mut family))
+        assert asked_at("/api/session/ses_storm") == 1
+    }
+}
+
+test "the work of a helper that was cut counts for its conversation, until that has begun a newer turn or the helper goes on (#1228)" {
+    let helper = ",\"parentID\":\"ses_a\",\"time\":{\"created\":11,\"busy\":12}"
+    for (what, began, active, event, want) in [
+        ("cut", "10", "", "", "Cut"),
+        ("the parent went on", "13", "", "", "Ended"),
+        ("it is at work", "10", "\"ses_h\":{}", "", "Helps"),
+        ("it goes on, and ends", "10", "", "session.execution.started", "Ended")] {
+        provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+            let tops = "${in_shop("ses_1")},${in_shop("ses_a", ",\"outcome\":\"succeeded\",\"time\":{\"created\":9,\"busy\":${began},\"idle\":15,\"viewed\":15}")}"
+            // Only the first list has the helpers.
+            http.ClientStubCtrl.on(.Get, .Target { target: NEWEST.clone() }, 200, "{\"data\":[${tops}]}")
+            server(active, "${in_shop("ses_h", helper)},${tops}")
+            asked_there("", "")
+            let family = Family {}
+            let _ = looked_at(0, mut family)
+            if event != "" { family.tells(event, "ses_h\"") }
+            std.test.assert_eq_str(what, beside(looked_at(0, mut family)), "ses_a ${want} seen")
+        }
     }
 }
 
@@ -186,7 +228,7 @@ priv fn after_events(events: Vec<(str, str)>) -> talk.State needs { http.Client,
     let family = Family {}
     for (kind, more) in events {
         let doc = std.json.Doc.parse("{\"type\":\"${kind}\",\"data\":{\"sessionID\":\"ses_1\",\"assistantMessageID\":\"msg_1\"${more}}}") ?? continue
-        try { heard(here(), "ses_1", 0, doc, mut family, mut pieces, |move t: talk.Told| { s.hear(move t) })? } catch { NoAnswer { .. } => {} }
+        try { heard(here(), "ses_1", ["ses_1"], 0, doc, mut family, mut pieces, |move t: talk.Told| { s.hear(move t) })? } catch { NoAnswer { .. } => {} }
     }
     s
 }
@@ -220,7 +262,7 @@ test "what the person looked at goes out with the end that was seen, and the eve
             let some: Vec<talk.Told> = []
             let pieces = Pieces {}
             let family = Family {}
-            heard(here(), "ses_1", 0, std.json.Doc.parse("{\"type\":\"${kind}\",\"data\":{\"sessionID\":\"ses_a\"}}")?, mut family, mut pieces, |move t: talk.Told| { some.push(move t) })?
+            heard(here(), "ses_1", ["ses_1"], 0, std.json.Doc.parse("{\"type\":\"${kind}\",\"data\":{\"sessionID\":\"ses_a\"}}")?, mut family, mut pieces, |move t: talk.Told| { some.push(move t) })?
             assert some.len() == want
         }
     }
@@ -229,7 +271,7 @@ test "what the person looked at goes out with the end that was seen, and the eve
 test "two conversations on one stream are both heard, each under its name (#1228)" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
         let family = Family {}
-        for (id, more) in [("ses_storm", ",\"metadata\":{\"workspace\":{}}"), ("ses_h", ",\"parentID\":\"ses_storm\",\"metadata\":{\"workspace\":{}}"), ("ses_own", "")] {
+        for (id, more) in [("ses_storm", ",\"metadata\":{\"workspace\":{}}"), ("ses_h", ",\"parentID\":\"ses_storm\",\"metadata\":{\"workspace\":{}}"), ("ses_rest", ",\"metadata\":{\"workspace\":{}}"), ("ses_own", "")] {
             family.hear(std.json.Doc.parse("{\"type\":\"session.created\",\"created\":7,\"data\":{\"sessionID\":\"${id}\"${more}}}")?.root())
         }
         http.ClientStubCtrl.on_get("/api/session/ses_storm/message/m_ses_storm", 200, r#"{"data":{"id":"m_ses_storm","type":"assistant","content":[{"type":"text","text":"The storm"}],"time":{"created":5,"completed":6}}}"#)
@@ -237,16 +279,16 @@ test "two conversations on one stream are both heard, each under its name (#1228
         let storm = talk.State { link: .Ready, chat: "ses_storm", door: .Some(here()) }
         let pieces = Pieces {}
         let all: Vec<str> = []
-        // Their words come mixed. A helper's words, and those of a session of the person, are not brought.
-        for (session, word) in [("ses_1", "The "), ("ses_storm", "A "), ("ses_h", "no "), ("ses_own", "no "), ("ses_1", "login"), ("ses_storm", "sto")] {
+        // Their words come mixed. Those of a helper, of one that nobody looks at and of a session of the person are not brought.
+        for (session, word) in [("ses_1", "The "), ("ses_storm", "A "), ("ses_h", "no "), ("ses_rest", "no "), ("ses_own", "no "), ("ses_1", "login"), ("ses_storm", "sto")] {
             let doc = std.json.Doc.parse("{\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"${session}\",\"assistantMessageID\":\"m_${session}\",\"ordinal\":0,\"delta\":\"${word}\"}}")?
-            heard(here(), "ses_1", 0, doc, mut family, mut pieces, |move t: talk.Told| { if t is .Of { at, .. } { all.push(at.chat.clone()) }; chat.hear(t.clone()); storm.hear(move t) })?
+            heard(here(), "ses_1", ["ses_1", "ses_storm"], 0, doc, mut family, mut pieces, |move t: talk.Told| { if t is .Of { at, .. } { all.push(at.chat.clone()) }; chat.hear(t.clone()); storm.hear(move t) })?
         }
         std.test.assert_eq_str("whose", std.text.join(all, ", "), "ses_1, ses_storm, ses_1, ses_storm")
         std.test.assert_eq_str("the chat", chat.said[0].words(), "The login")
         std.test.assert_eq_str("the other", storm.said[0].words(), "A sto")
         let end = std.json.Doc.parse(r#"{"type":"session.text.ended","data":{"sessionID":"ses_storm","assistantMessageID":"m_ses_storm"}}"#)?
-        heard(here(), "ses_1", 0, end, mut family, mut pieces, |move t: talk.Told| { chat.hear(t.clone()); storm.hear(move t) })?
+        heard(here(), "ses_1", ["ses_1", "ses_storm"], 0, end, mut family, mut pieces, |move t: talk.Told| { chat.hear(t.clone()); storm.hear(move t) })?
         assert chat.said.len() == 1 && storm.said.len() == 1 && storm.said[0].words() == "The storm" && http.ClientStubCtrl.requests().len() == 1
     }
 }
