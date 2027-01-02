@@ -19,21 +19,57 @@ fn answers(mut s: State, mut k: Keeper) -> Vec<Reply> needs { std.sys.Clock, std
 
 fn settle(mut s: State, mut k: Keeper) needs { std.sys.Clock, std.sys.Fs } { let _ = answers(mut s, mut k) }
 
+/// One wish in one go, as when nothing else waits for the worker. `now`: milliseconds.
+fn do_job(move j: Job, now: i64, mut k: Keeper) -> Msg needs { std.sys.Fs } {
+    if k.take(move j, now) is .Some(m) { return move m }
+    loop { if k.step(now) is .Some(m) { return move m } }
+}
+
+/// A folder that looks like this to a real look. What is only among the names is as it was. `words`: what `seen.read` says, by the path.
+priv layer Folder(seen: files.Seen, words: std.Map<str, str>): std.sys.Fs needs { std.sys.Fs } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } { true }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if seen.wrong { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        let all = [std.sys.DirEntry { name: name.clone(), kind: std.sys.FileKind.File } for name in seen.names]
+        for name in seen.bad { if !seen.names.contains(name) { all.push(std.sys.DirEntry { name: name.clone(), kind: std.sys.FileKind.File }) } }
+        all
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { let there = std.sys.Fs.stat("/")?; there.modified.ns = 1; there.len = 1; there }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if words.lookup(path) is .Some(text) { return std.bytes.of_str(text) }
+        if seen.odd.any(|name| path.ends_with("/${name}")) { return [0xff] }
+        fail std.sys.io(std.sys.IoKind.Denied, path)
+    }
+    ..
+}
+
+/// A look that finds this.
+fn Keeper.learn(mut k: Keeper, seen: files.Seen) needs { std.sys.Fs } {
+    let words = std.Map.new<str, str>()
+    for name in seen.names { k.known.insert(name.clone(), files.Stamp { name: name.clone(), at: 1, long: 1 }) }
+    for x in seen.read { k.reads_again(x.0.name); words.insert("${k.folder}/Tasks/${x.0.name}", x.1.clone()) }
+    for name in seen.odd { k.reads_again(name) }
+    for name in seen.bad { k.reads_again(name) }
+    provide { Folder(seen.clone(), words) } { let _ = k.look() }
+}
+
 /// The keeper saw this in the folder, and the window hears it.
-fn hear(mut s: State, mut k: Keeper, seen: files.Seen) {
+fn hear(mut s: State, mut k: Keeper, seen: files.Seen) needs { std.sys.Fs } {
     k.learn(seen)
     say(mut s, .Done(k.report(Receipt { nr: s.sent })))
 }
 
 /// #1129: the board names one of them, and Search needs them all.
 test "each task that could not be read has its name among the gaps, and the next good look takes it away" {
-    let (s, k) = (on_folder("C:/w"), keeper_on("C:/w"))
-    hear(mut s, mut k, files.Seen { names: ["a.md", "b.md", "c.md"], bad: ["a.md"], odd: ["b.md", "c.md"] })
-    assert s.gaps == [reading.failed("Tasks/a.md", "could not be read"), reading.failed("Tasks/b.md", "not plain text"), reading.failed("Tasks/c.md", "not plain text")]
-    hear(mut s, mut k, files.Seen { wrong: true })
-    assert s.gaps == [reading.failed("Tasks", "could not be read")]
-    hear(mut s, mut k, files.Seen {})
-    assert s.gaps == []
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k) = (on_folder("C:/w"), keeper_on("C:/w"))
+        hear(mut s, mut k, files.Seen { names: ["a.md", "b.md", "c.md"], bad: ["a.md"], odd: ["b.md", "c.md"] })
+        assert s.gaps == [reading.failed("Tasks/a.md", "could not be read"), reading.failed("Tasks/b.md", "not plain text"), reading.failed("Tasks/c.md", "not plain text")]
+        hear(mut s, mut k, files.Seen { wrong: true })
+        assert s.gaps == [reading.failed("Tasks", "could not be read")]
+        hear(mut s, mut k, files.Seen {})
+        assert s.gaps == []
+    }
 }
 
 fn say(mut s: State, move msg: Msg) { let _ = s.on(move msg, mut ui.Cmds.new<Msg>()) }
@@ -338,15 +374,26 @@ test "the words of a task that cannot be saved are there after the next start, a
     }
 }
 
-test "the next read asks for the failed file even if the timestamp has not changed (#91)" {
-    let good = files.Stamp { name: "b.md", at: 1, long: 6 }
-    let k = Keeper { tasks: [Task.of("a.md", "# Old"), Task.of("b.md", "# Good")], stamps: [files.Stamp { name: "a.md", at: 1, long: 5 }, good.clone()] }
-    k.learn(files.Seen { names: ["a.md", "b.md"], bad: ["a.md"] })
-    assert k.stamps == [good]
+test "a file that could not be read is asked for at the next look, whatever its time says (#91)" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        std.sys.Fs.make_dir_all("/w/Tasks")?
+        for (name, text) in [("a.md", "# First"), ("b.md", "# Good")] { std.sys.Fs.write("/w/Tasks/${name}", std.bytes.of_str(text))? }
+        let k = keeper_on("/w")
+        let far = 4_102_444_800_000
+        assert k.look(far) && k.tasks.len() == 2
+        // Another program writes it, and it has the same size and, on this disk, the same time.
+        std.sys.Fs.write("/w/Tasks/a.md", std.bytes.of_str("# Other"))?
+        k.reads_again("a.md")
+        provide { refused.Held("a.md", true, false) } { assert k.look(far) && k.unread_pages == ["a.md"] && k.tasks[0].title() == "First" }
+        assert k.look(far) && k.unread_pages.len() == 0 && k.tasks[0].title() == "Other"
+        // And one that was read is not read again.
+        std.sys.Fs.write("/w/Tasks/a.md", std.bytes.of_str("# Third"))?
+        assert k.look(far) && k.tasks[0].title() == "Other"
+    }
 }
 
 /// So many tasks, and what a look sees when nothing changed.
-priv fn many(n: u64) -> (State, Keeper, files.Seen) {
+priv fn many(n: u64) -> (State, Keeper, files.Seen) needs { std.sys.Fs } {
     let (s, k) = (State {}, Keeper {})
     let seen = files.Seen { read: [(files.Stamp { name: "2024${x + 100_000}.md", at: 1, long: 20 }, "# Task ${x}\n\nwhat has to be done\n") for x in 0..n] }
     seen.names = [x.0.name.clone() for x in seen.read]
@@ -356,17 +403,19 @@ priv fn many(n: u64) -> (State, Keeper, files.Seen) {
 }
 
 test "a look that finds nothing new leaves the cards alone, and one that read a task or misses one arranges them (#921)" {
-    let (s, k, seen) = many(3)
-    assert s.cards.len() == 3 && k.stamps.len() == 3
-    // Whoever arranges them would bring them back.
-    s.cards = []
-    hear(mut s, mut k, files.Seen { names: seen.names.clone() })
-    assert s.cards.len() == 0 && s.tasks.len() == 3 && k.stamps.len() == 3 && s.listed
-    let stamp = files.Stamp { name: seen.names[1].clone(), at: 2, long: 9 }
-    hear(mut s, mut k, files.Seen { names: seen.names.clone(), read: [(stamp.clone(), "# Changed")] })
-    assert s.cards.len() == 3 && s.tasks[1].title() == "Changed" && k.stamps.len() == 3 && k.stamps.contains(stamp)
-    hear(mut s, mut k, files.Seen { names: seen.names[1..3].to_vec() })
-    assert s.cards.len() == 2 && k.stamps.len() == 2
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (s, k, seen) = many(3)
+        assert s.cards.len() == 3
+        // Whoever arranges them would bring them back.
+        s.cards = []
+        hear(mut s, mut k, files.Seen { names: seen.names.clone() })
+        assert s.cards.len() == 0 && s.tasks.len() == 3 && s.listed
+        let stamp = files.Stamp { name: seen.names[1].clone(), at: 2, long: 9 }
+        hear(mut s, mut k, files.Seen { names: seen.names.clone(), read: [(stamp, "# Changed")] })
+        assert s.cards.len() == 3 && s.tasks[1].title() == "Changed"
+        hear(mut s, mut k, files.Seen { names: seen.names[1..3].to_vec() })
+        assert s.cards.len() == 2
+    }
 }
 
 test "tasks that are read once more without a change leave the screen as it was (#951)" {
@@ -392,7 +441,7 @@ test "tasks that are read once more without a change leave the screen as it was 
 
 // Three years are 2,000 tasks (#921).
 test "ten thousand tasks are held against their files within 100 ms, and the window hears it within 10 ms" {
-    provide { std.sys.Clock.Live } {
+    provide { std.sys.Clock.Live, std.sim.SimDisk, std.sys.SimFs } {
         let (s, k, seen) = many(10_000)
         let from = std.sys.Clock.now()
         k.learn(seen)
@@ -404,5 +453,12 @@ test "ten thousand tasks are held against their files within 100 ms, and the win
     }
 }
 
-/// What the keeper does with the tasks of three years at every look. Run it with `blood bench -k taken pkg/tasks`.
-pub fn bench_taken(mut b: std.perf.Bencher) -> u64 { let (_, k, seen) = many(2000); while b.step() { k.learn(files.Seen { names: seen.names.clone() }) }; k.tasks.len() }
+/// How the names of three years are held against the tasks at every look. Run it with `blood bench -k named pkg/tasks`.
+pub fn bench_named(mut b: std.perf.Bencher) -> u64 {
+    let names = ["2024${x + 100_000}.md" for x in 0..2000]
+    let k = Keeper { tasks: [Task.of(name, "# Task") for name in names] }
+    let r = files.Reading.of("", std.Map.new<str, files.Stamp>())
+    r.names = names.clone()
+    while b.step() { k.named(mut r) }
+    k.tasks.len()
+}
