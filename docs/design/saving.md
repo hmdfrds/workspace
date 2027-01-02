@@ -118,7 +118,7 @@ The fresh name is private during the move and cleanup. A program that finds it a
 
 **A write with no answer** ([#1235](https://github.com/hmdfrds/workspace/issues/1235)). A conditional writer keeps the author and the exact bytes on both sides of the edit. When the write reports an error it looks at the file again. If the look also fails, `files.Unsure` keeps that change. On a new file the name must have been offered. A name already taken proves nothing about our work. A successful link gives us the name even if the last flush fails.
 
-Only a match tells History about the change. A different file or a missing one settles it too. A failed look settles nothing. When Tasks or Secrets still cannot tell, their receipt passes that decision to [History](wiki-history.md#the-rule-that-matters). No retry of the write follows from that receipt.
+Only a match tells History about the change. A different file or a missing one settles it too: then we wrote nothing. A failed look settles nothing. When Tasks or Secrets still cannot tell, their receipt passes that decision to [History](wiki-history.md#the-rule-that-matters). No retry of the write follows from that receipt.
 
 **Tasks.** A task is changed by the person, by an AI, by the box on its day and by other programs. So the keeper alone knows what the files hold, and each receipt brings every file that is another one since the last receipt (`pkg/tasks/keeper.blood`, [tasks.md](tasks.md#who-writes-the-files)).
 
