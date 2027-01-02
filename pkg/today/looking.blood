@@ -1,0 +1,95 @@
+/// A look at the folder of the days that goes on, a file at a time, so that a save goes in between (#1158, docs/design/saving.md). The keeper that writes the days is the one that reads them
+/// here. So a day that it saves meanwhile goes out of what was read until then, and the window never hears words that are older than its own.
+///
+///     asked ──the names──▶ open ──a file a step──▶ open ──the last one──▶ told
+///                           open ──a day is saved──▶ open, and what was read of that day is gone
+///                           open ──asked once more──▶ the new look takes its place: the window still knows each file as it was before
+///
+/// What is on its way to the keeper when the answer comes is for the window: such a day is unsaved there (`State.take`).
+/// Tests: looking_tests.blood, boxes_tests.blood, first_tests.blood.
+namespace today
+
+/// `exact`: as in `Job.Read`. `saved`: files that were written here since it began; they can be new, and then the folder was listed without them.
+struct Looking { folder: str, exact: Vec<std.time.Date>, reading: files.Reading, days: Vec<Day> = [], odd: Vec<str> = [], bad: Vec<str> = [], saved: Vec<str> = [] }
+
+/// What the worker for files does for this area. None: it began to look, and `step` goes on with it. `now`: milliseconds.
+pub fn Keeper.take(mut k: Keeper, move j: Job, now: i64) -> Option<Msg> needs { std.sys.Fs } {
+    match move j {
+        .Read { folder, known, exact, owed } => {
+            let before = std.Map.new<str, files.Stamp>()
+            for s in known { before.insert(s.name.clone(), s.clone()) }
+            k.looking = .Some(Looking { reading: files.Reading.of("${folder}/Today", move before), folder, exact })
+            // Something waits for it, and the window may be gone.
+            if owed { loop { if k.step(now) is .Some(m) { return .Some(move m) } } }
+            .None
+        }
+        .Do { folder, nr, wish } => {
+            let r = k.fulfil(folder, nr, wish)
+            if wish is .Save { day, .. } { k.saved(day) }
+            .Some(.Done(move r))
+        }
+    }
+}
+
+pub fn Keeper.reads(k: Keeper) -> bool { k.looking is .Some(_) }
+
+/// Goes on for the names, or for one file. The answer comes with the last one.
+pub fn Keeper.step(mut k: Keeper, now: i64) -> Option<Msg> needs { std.sys.Fs } {
+    let .Some(l) = move std.mem.replace(mut k.looking, .None) else { return .None }
+    match l.reading.step(now, |_: str| false, |name: str| name.ends_with(".md")) {
+        .On => {}
+        // Files that are not named after a day are nobody's page.
+        .Read { path, text } => if day_of(path) is .Some(day) && l.reading.now.lookup(path) is .Some(stamp) { l.days.push(Day.of(day, text, stamp.clone())) }
+        .Odd { path } => l.odd.push(path.clone())
+        .Bad { path } => l.bad.push(path.clone())
+        .Over => return .Some(.Read(told(move l)))
+    }
+    k.looking = .Some(move l)
+    .None
+}
+
+/// The window hears of this day with the receipt.
+priv fn Keeper.saved(mut k: Keeper, day: std.time.Date) {
+    let .Some(l) = move std.mem.replace(mut k.looking, .None) else { return }
+    let name = "${name_of(day)}.md"
+    l.days.retain(|d| d.day != day)
+    l.odd.retain(|n| n != name)
+    l.bad.retain(|n| n != name)
+    l.saved.push(name)
+    k.looking = .Some(move l)
+}
+
+priv fn told(move l: Looking) -> Told needs { std.sys.Fs } {
+    let Looking { folder, exact, reading, days, odd, bad, saved } = move l
+    let wrong = reading.wrong != ""
+    let names = reading.now.keys()
+    for name in saved { if !names.contains(name) { names.push(name.clone()) } }
+    // The list is for Markdown files. A directory called like the day
+    // or a differently cased name on Windows will not be in that list.
+    let absent: Vec<std.time.Date> = []
+    if !wrong {
+        for day in exact {
+            let name = "${name_of(day)}.md"
+            if names.contains(name) { continue }
+            let words = try { original_day(folder, day)? } catch {
+                std.sys.IoError { .. } => { bad.push(name.clone()); continue }
+                std.Malformed { .. } => { odd.push(name.clone()); continue }
+            }
+            let .Some(text) = words else { absent.push(day); continue }
+            days.push(Day.of(day, text, files.Stamp { name: name.clone(), at: 0, long: text.len, young: true }))
+            names.push(name)
+        }
+    }
+    // One that only begins with a day holds words that would be seen nowhere (`beside_note`).
+    bad.retain(|n| day_of(n) is .Some(_))
+    odd.retain(|n| day_of(n) is .Some(_))
+    let unread = if wrong || bad.len() > 0 { look.Notice { trouble: "The days before could not be read: ${folder}/Today${if wrong { "" } else { "/${bad[0]}" }}" } }
+        else { look.Notice { note: if odd.len() > 0 { "This page is not plain text and is left out: ${odd[0]}" } else { beside_note([n.clone() for n in names if is_beside(n)]) } } }
+    let unreadable: Vec<std.time.Date> = []
+    for some in [bad, odd] { for n in some { if day_of(n) is .Some(day) { unreadable.push(day) } } }
+    let waits: Option<Vec<std.time.Date>> = match files.waiting_in(folder, "Today") {
+        .Some(all) => { let those: Vec<std.time.Date> = []; for path in all { if source_day(path) is .Some(day) { those.push(day) } }; .Some(those) }
+        .None => .None
+    }
+    Told { unread, days, absent, names, wrong, unreadable, waits }
+}
