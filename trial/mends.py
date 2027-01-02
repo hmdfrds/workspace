@@ -31,6 +31,8 @@ ALL = [
     ("a lost chat is not said", U, "let lost = !j.named", "let lost = false && !j.named"),
     ("a first start counts as a lost chat", U, " && known.wrote.contains(p.path)", ""),
     ("the field does not say why it waits", D, "        .Unfinished => return .Held(\"Stopped before it was done\")\n", "        .Unfinished => {}\n"),
+    ("a guard that does not answer is not said", "pkg/chat/panel.blood", "        .Away => \"${t.guard.why}.\"\n", "        .Away => t.deaf.clone()\n"),
+    ("a file that is gone is not said above the field", "pkg/chat/panel.blood", "        .Gone => \"The file of this chat is gone. Your next message brings it back.\"\n", "        .Gone => t.deaf.clone()\n"),
     ("the loss is not said in the chat", A, "if up.why == \"\" && up.lost { LOST.clone() } else { up.why.clone() }", "up.why.clone()"),
     ("the chat connects before its file was read", A, "        .Waiting => {}\n", "        .Waiting => s.join_chat()\n"),
     ("a click makes a chat without its texts", A, "if up.held || !s.chat.is_named() && up.old == \"\" && (up.why != \"\" || !s.finding.click)", "if up.held || !s.chat.is_named() && up.old == \"\" && !s.finding.click"),
