@@ -86,6 +86,8 @@ Not every password is seen. What stands right before the strokes decides, and wh
 
 ## Keeping the whole list
 
+Moving a password out of a note involves two files. Keeping the password in the vault proves nothing about the change to the note. If the note cannot be checked after a refusal, the message leaves that result open. [History](wiki-history.md#the-rule-that-matters) can still recognise the change as yours.
+
 [One reader](../../pkg/vault/file.blood) serves the list, each change and Undo ([#1212](https://github.com/hmdfrds/workspace/issues/1212)). Only the lists of former names and details may be absent. A name, including a former one, belongs to one secret. A detail has its own name within that secret. If a field cannot be kept, the file stays as it is. Renaming a secret does not require opening its value.
 
 The same description writes the file. Each change compares the bytes that were read, including the difference between a missing file and an empty one. As for a page, an outside writer can still act between the last comparison and the move. If the disk says no, only the exact new bytes count as saved. If the result cannot be checked, the person hears that.

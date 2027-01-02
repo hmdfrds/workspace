@@ -464,6 +464,8 @@ A git older than 2.40 is therefore named in Changes and for the AI, with its ver
 
 The same holds for files (#904). One that cannot be read at the first look is not one that is not there: Today offers no second page for a line then, the Map says that it lacks its notes, a page of the wiki is not told as new later, and a WSL that does not answer is not "no Linux" (`wsl.names`). [unread_tests.blood](../../app/unread_tests.blood) lets each read of a window that opens fail, and each one of the look after another program changed everything: a page shows what it shows else, or says what it lacks.
 
+**Whether a change has arrived on a line is judged once** (#1117). Seven places each had a way of their own, so two pages could say different things about one commit. Now names find a copy and its code proves it, in one place ([arrival.md](arrival.md)). Its answer can only be made there, and the border test names who may ask. Compare uses it; the other pages follow.
+
 **A picture that is still right is not made again** (#955). An open page of Changes asks every 20 seconds, and nearly always nothing moved. So each picture has a stamp for everything it was made of: where branches and tags stand, what is checked out, who looks and since when, which old releases are wanted, where a cut clone ends, and the day. The page brings the stamp along, and while it holds git reads no history and only the time of the last fetch comes back (`picture_stamp`, `pkg/vcs/tree.blood`). Whoever comes back to the page brings none and gets everything anew. An answer that git gave only in part has no stamp.
 
 **A project in which nothing moved is not asked at all** (#979). To find out that a stamp still holds took git three to five starts for each project, and inside a Linux 69 programs and threads. So one look every 20 seconds, for all pages together, first hears whether something moved: in the files, or where git keeps the branches (`repo.Heard`). Each answer keeps the question that it answered, with what was heard in it; when the next question would be the same to the letter, none is sent (`pkg/changes/unmoved.blood`). That holds for the pictures, the lists and the open work of a project, and for the main lines of all of them, on which the red alarm and "tell me when it is in main" stand. Those are asked for behind the look, with the list of projects that it has just read (`State.watch`); before, they read all folders once more, on every page.
@@ -644,6 +646,18 @@ flowchart LR
   large it is there. The second time it stays as it is told. Tried with a second screen at 200 %: put there once, a window of 2400 by 1600 points came back with
   4800 by 2180; twice, it is the same to the point, normal and maximised ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/105-real-hands)).
 - `app/quiet.ps1` gives the built program a place, makes its window large, closes it and reads what was kept, for every pull request.
+
+## How large the letters are
+
+Whoever needs larger letters has told Windows so: Settings, Accessibility, Text size. The window follows it, at the start and while it is open (#1160, `State.follow_letters` in `app/main.blood`).
+
+- **The whole window grows, not only its letters.** Every row is as high as its letters and every column as wide as its words, so letters alone would be cut off. It is the same as a larger display scale, for this one window. What fits into it gets less.
+- **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now. Windows tells a window its size only when it becomes another one, so one that is maximised or fills the screen (F11) is told by the program itself (`desktop.put_back`).
+- **Up to 160 percent.** Blood allows no more, and Windows goes up to 225.
+- **The number is read from the registry** (`pkg/desktop/letters.blood`) at each look, as for "Animation effects". Windows gives it to other programs by WinRT, which reads the same one.
+- Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer.
+
+**On every pull request**, `app/text-size.ps1` sets Windows to 150, 200 and 100 percent while the built program is open: the window stands where it stood, a click lands on the same letter, and the line at the top is still there. It does so maximised, with F11, snapped and behind another window too. At 150 percent a window 800 pixels wide has room for the menu and the chat and none for the page, for the chat does not give way ([#502](https://github.com/hmdfrds/workspace/issues/502)).
 
 ## What a new page costs
 

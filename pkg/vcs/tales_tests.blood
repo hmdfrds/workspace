@@ -1,0 +1,135 @@
+/// Small histories in words, so that a table can hold many of them, and a reader sees at once what happened. Used by arrival_tests.blood and compare_tests.blood.
+///
+///     # a fix is copied                         a new history: main and release begin with one file, a
+///     main x: Fix it | f=fix8                   a commit on main, called x here; the file f gets 8 lines that are found nowhere else
+///     release y: Fix it | f=fix8 | by Budi      a commit on release; "-f" in place of "f=..." takes the file away
+///     main < work: Merge it | g=two3            a merge of the branch work into main; the files are those of main but for the ones named here
+///     work @x: More                             a branch that is new begins at the end of main, or at the commit that is named
+///     ? x on release: in release as {y}         what has to come out
+///
+/// "{x}" stands for the whole number of a commit, in a question for its first 7 signs, and "//" for the end of a line. A file is made of pieces with "+" between them: "fix8", or the words
+/// themselves, as in "'one_line;another_line". "\0" begins a picture. "at 500" says when a commit was written, in seconds after the beginning.
+namespace vcs
+
+priv struct Step { branch: str, mark: str, base: str, other: str, title: str, files: str, who: str, at: i64 }
+
+struct Wish { mark: str, line: str, says: str }
+
+struct Tale { name: str, steps: Vec<Step> = [], wishes: Vec<Wish> = [], shas: std.Map<str, str> = std.Map.new<str, str>(), ends: std.Map<str, str> = std.Map.new<str, str>() }
+
+fn Tale.sha(t: Tale, mark: str) -> str { t.shas.lookup(mark) ?? "" }
+fn Tale.end(t: Tale, line: str) -> str { t.ends.lookup(line) ?? "" }
+
+priv const BEGAN: i64 = 1_700_000_000
+
+fn tales_of(lines: Vec<str>) -> Vec<Tale> {
+    let all: Vec<Tale> = []
+    for line in lines {
+        if line.starts_with("# ") {
+            all.push(Tale { name: line[2..line.len].clone(), steps: [Step { branch: "main", mark: "start", base: "", other: "", title: "start", files: "a=base20", who: "Ana", at: 0 }] })
+            continue
+        }
+        let last = all.len() - 1
+        let cut = line.find(": ") ?? line.len
+        let (head, rest) = (line[0..cut].clone(), line[std.num.min(cut + 2, line.len)..line.len].clone())
+        let words = [w.clone() for w in head.split(" ")]
+        if words[0] == "?" { all[last].wishes.push(Wish { mark: words[1].clone(), line: words[3].clone(), says: rest }); continue }
+        let parts = [p.trim().clone() for p in rest.split("|")]
+        let s = Step { branch: words[0].clone(), mark: "", base: "", other: "", title: parts[0].clone(), files: if parts.len() > 1 { parts[1].clone() } else { "" }, who: "Ana", at: 0 }
+        let ix = 1u64
+        while ix < words.len() {
+            if words[ix] == "<" { s.other = words[ix + 1].clone(); ix += 1 } else if words[ix].starts_with("@") { s.base = words[ix][1..words[ix].len].clone() } else { s.mark = words[ix].clone() }
+            ix += 1
+        }
+        if parts.len() > 2 {
+            let said = [w.clone() for w in parts[2].split(" ")]
+            for n in 0..said.len() { if said[n] == "by" { s.who = said[n + 1].clone() } else if said[n] == "at" { s.at = BEGAN + repo.to_number(said[n + 1]).to_i64() } }
+        }
+        all[last].steps.push(s)
+    }
+    all
+}
+
+/// Every name in braces as the number of its commit, or nothing while one of them is not made yet. Git 3 makes numbers of 64 signs, and a shorter one would name nothing.
+priv fn Tale.filled(t: Tale, text: str, long: u64) -> Option<str> {
+    let out = ""
+    let rest = text.clone()
+    loop {
+        let open = rest.find("{") ?? break
+        let shut = rest.find("}") ?? break
+        let sha = t.shas.lookup(rest[open + 1..shut]) ?? return .None
+        out.push("${rest[0..open]}${sha[0..std.num.min(long, sha.len)]}")
+        rest = rest[shut + 1..rest.len].clone()
+    }
+    .Some("${out}${rest}")
+}
+
+priv fn file_of(words: str) -> str {
+    let out = ""
+    for p in words.split("+") {
+        if p.starts_with("\0") { out.push(p); continue }
+        if p.starts_with("'") { let lines = p[1..p.len].clone(); for l in lines.split(";") { out.push("${l}\n") }; continue }
+        let bytes: [u8] = p
+        let n = 0u64
+        while n < bytes.len && !std.text.is_ascii_digit(bytes[n]) { n += 1 }
+        let name = p[0..n]
+        for ix in 0..repo.to_number(p[n..p.len]) { out.push("const ${name}_value_${ix} = compute(${ix}, \"${name}\")\n") }
+    }
+    out
+}
+
+/// The commit with this name, or the newest one of this branch: by its mark when this stream makes it, else by its number. `n`: which of the tales this is.
+priv fn Tale.commit_of(t: Tale, made: Vec<(u64, str, str)>, n: u64, mark: str, branch: str) -> str {
+    for back in 1..made.len() + 1 {
+        let k = made.len() - back
+        if made[k].0 == n && (if mark != "" { made[k].1 == mark } else { made[k].2 == branch }) { return ":${k + 1}" }
+    }
+    if mark != "" { t.sha(mark) } else { t.end(branch) }
+}
+
+/// Makes all of them in one project, each with branches of its own. A commit whose words name another one has to wait until that is made, so git is started once for each step of such a row.
+fn play(t: trial.Trial, name: str, mut all: Vec<Tale>) needs { std.sys.Fs, std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    t.start(name)?
+    let next = [0u64 for _ in all]
+    loop {
+        let said = ""
+        // Which tale, which name and which branch each mark of this stream belongs to.
+        let made: Vec<(u64, str, str)> = []
+        for n in 0..all.len() {
+            while next[n] < all[n].steps.len() {
+                let s = all[n].steps[next[n]]
+                let .Some(text) = all[n].filled(s.title.replace("//", "\n"), 64) else { break }
+                let at = BEGAN + 10 * (next[n].to_i64() + 1) + 1000 * next[n].to_i64()
+                let root = next[n] == 0
+                let from = if s.base != "" { all[n].commit_of(made, n, s.base, "") } else { all[n].commit_of(made, n, "", s.branch) }
+                if from == "" && !root { from = if s.branch == "release" { all[n].commit_of(made, n, "start", "") } else { all[n].commit_of(made, n, "", "main") } }
+                said.push("commit refs/heads/t${n}/${s.branch}\nmark :${made.len() + 1}\nauthor ${s.who} <${s.who.lower()}@example.com> ${if s.at == 0 { at } else { s.at }} +0000\ncommitter ${s.who} <${s.who.lower()}@example.com> ${at} +0000\ndata ${text.len}\n${text}\n")
+                if !root { said.push("from ${from}\n") }
+                if s.other != "" { said.push("merge ${all[n].commit_of(made, n, "", s.other)}\n") }
+                for f in s.files.split(" ") {
+                    if f == "" { continue }
+                    if f.starts_with("-") { said.push("D ${f[1..f.len]}\n"); continue }
+                    let cut = f.find("=") ?? continue
+                    let holds = file_of(f[cut + 1..f.len])
+                    said.push("M 100644 inline ${f[0..cut]}\ndata ${holds.len}\n${holds}\n")
+                }
+                said.push("\n")
+                made.push((n, s.mark.clone(), s.branch.clone()))
+                next[n] += 1
+            }
+        }
+        if made.len() == 0 { break }
+        let shas = t.stream(name, said)?
+        for k in 0..made.len() {
+            let (n, mark, branch) = made[k].clone()
+            if mark != "" { all[n].shas.insert(mark, shas[k].clone()) }
+            all[n].ends.insert(branch, shas[k].clone())
+        }
+    }
+    for n in 0..all.len() {
+        assert next[n] == all[n].steps.len()
+        // Nothing of its own happened there.
+        for line in ["main", "release"] { if all[n].end(line) == "" { let sha = all[n].sha("start"); all[n].ends.insert(line.clone(), sha) } }
+        for w in 0..all[n].wishes.len() { let says = all[n].filled(all[n].wishes[w].says, 7); assert says is .Some(_); all[n].wishes[w].says = says ?? "" }
+    }
+}
