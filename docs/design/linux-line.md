@@ -77,6 +77,7 @@ Up to four lines of one Linux rest, as many as the projects that are asked side 
 |---|---|
 | The Linux slept, or the resting line died | the question goes once more, over a new line: one start, as before. Only a line that had rested gets this second chance, and only before it has said `go`. The question is written after that, so nobody has asked it yet |
 | The Linux is frozen | the question ends when its time is over, and the page says that git gave no answer, as before |
+| A question without a line gets no answer (`wsl.answer`: where opencode keeps its address, how a folder is called in there) | it fails with the reason, and nobody takes that for a "no": not with the path of Windows in place of its own, not with "its settings hide the drives". Where no place is chosen and WSL names no Linux, the chat says that beside "opencode is not installed in Windows". `wsl.exe` ends with 1 too when the Linux goes away in the middle, so a program that may say "no" says it as a word (#1231) |
 | The line ends in the middle of an answer | it is not asked again; what is missing is said, as before |
 | The window closes | whoever still reads is cancelled, and every line is cut |
 | The program is killed | Windows ends `wsl.exe` with it (job object), the Linux ends the rest. Tried with the built program, killed 1.5, 2.5 and 3.5 s after its start while up to three gits ran: a second later nothing of it was left |
@@ -97,7 +98,7 @@ end 7 0               nothing of trip 7 is left
 
 - `go` is asked for alone, and the question is written when it has come. So a line that had died while it rested was never asked, and the second try cannot do something twice. That costs 0.36 ms for each trip (3.6 in place of 3.2 ms, 1,000 trips, both in turn and twice, on one core: [readings](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/linux-line/measured/go-alone.txt); the tables above are from before it).
 - What a question reads goes in first, as it is: the `sh` is told the length, and says `more 7` before each piece of 32,000 bytes. So a write never waits for an `sh` that does not read, for the pipe holds 64 KB, and no byte of an input is taken for an order. A text of orders that is longer than that goes the same way.
-- A full disk ends the line before the question begins, so no program gets half of its input. When it is full behind the complaint of a program, a part of that may be missing, and the question gets no answer: a `git grep` that could not read a file would else look like one that found nothing. One case stays open: when the place comes back between the lost complaint and the end of the program, nobody sees that it was lost.
+- A full disk ends the line before the question begins, so no program gets half of its input. When it is full behind the complaint of a program, a part of that may be missing, and the question gets no answer: a `git grep` that could not read a file would else look like one that found nothing. One case stays open: when the place comes back between the lost complaint and the telling of the answer, nobody sees that it was lost.
 - The text knows only what POSIX has, and `mktemp`, `head -c` and `/proc`. It was tried in dash, `bash --posix` and busybox, and by the council with the coreutils in Rust.
 
 ## Where it stands in the code

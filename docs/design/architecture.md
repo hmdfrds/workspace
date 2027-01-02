@@ -56,6 +56,7 @@ flowchart LR
   - Whoever writes to the AI is not on the page, so it comes at once and the field keeps the keys.
   - [The test](../../app/hands_tests.blood) writes a sentence without a pause in each kind of field and lets the page come in between.
   - An input method (Japanese, Chinese, Korean) is on over Lead's page too, for the field below it. So the first letter that goes home is part of the word ([how](page-blocks.md#a-word-that-is-not-finished), #949).
+- **Lead's answer stands above the page in one sentence** (#1168). Marks on the page, several places after one another and a Lead that floats come after it: [lead.md](lead.md).
 - **The window confirms the visit** (#779). Finding the address and reading the page are two steps. A third checks the final layout of this visit, after measuring the text. A hidden or minimized window, an overlay or too little room can prevent that confirmation.
 - **What the person decides there holds** (#918). "Tell me when it is in main", the x on lost work and "Leave it" name the thing and what is to be so ([a decision](../../pkg/changes/decision.blood)), so the
   page below takes the same one, and the visit stays. Before, only the copy knew of it: the row said "You are told", and after Back nobody waited. Writing still opens the page, for there the words have to stand under the caret.
@@ -78,6 +79,7 @@ stateDiagram-v2
     Waiting --> [*]: Refused, the person was busy for 20 s
     Looking --> [*]: Absent, there is no such page, commit or file
     Looking --> [*]: Unavailable, a project could not be read, or 20 s are over
+    Looking --> [*]: Refused, the notes of the map are seen at their places
     Arriving --> Drawing: the area has answered
     Arriving --> [*]: Refused, the person went on
     Arriving --> [*]: Unavailable, the time is up
@@ -159,7 +161,7 @@ sequenceDiagram
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
 | `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
-| `ws show ADDRESS` | "On the screen: ...", or why not. The whole visit has twenty seconds, including the read and the draw |
+| `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
@@ -178,10 +180,18 @@ For multiline text, `ws --stdin` takes one UTF-8 JSON array on a single line fol
 
 The shipped plugin checks OpenCode's edit permission for each destination. It refuses direct edits in Tasks and Today by Lead and helpers, even with an old grant in a custom profile. Other programs and commands run by a helper can still write files.
 
-[The wire format](../../pkg/door/message.blood) is one JSON value per pipe message, at most 65,536 bytes after encoding. Use the matching window, client and tool.
-The window rejects a different protocol before acting. A long list keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
+[The wire format](../../pkg/door/message.blood) is one JSON value per pipe message. A question has at most 65,536 bytes after encoding, and an answer 32 MB. Use the matching window, client and tool.
+The window rejects a different protocol before acting. An answer above 32 MB keeps whole lines and says `Partial`. A missing or damaged answer after dispatch means `Unknown`.
 
-For Lead, `ws.exe` fits the reply into 8 KiB, including the status and JSON escapes. The smaller limit keeps a [hundred-change example](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/agents-516/architecture-incoming.json) in one answer. A shorter list changes the exit code too.
+**A long answer reaches an AI whole** (#1181). The door cuts nothing, and how much an AI reads at once is the business of its own tool. Lead gets up to 32,000 bytes as they are. Of a longer one the [plugin](../../app/lead_tool.blood) gives it the first 4,000 signs and the place of a file with all of it, which it searches with `grep` and `read`. When Workspace itself could not find out everything, Lead hears that the file is not everything either, and sees the end, where it mostly stands what is missing. A long line is broken at a blank, and the next one begins with ↪. The status is then `Partial` for an answer, and stays what it was for a change. The files lie in the temporary folder of whoever runs OpenCode, inside of a Linux too, and go after seven days, when OpenCode starts or the next one is written. Until then tasks and pages lie in them as plain text, as they do in OpenCode's own list of what was said. Whoever sets a limit below 32,000 bytes in OpenCode (`tool_output.max_bytes`) gets `Unknown` for an answer between the two. Claude Code does the same with what a command prints, by itself.
+
+| Refused | Why |
+|---|---|
+| Lead asks again for the next part | 21 turns instead of 3 for 200 KB, and 35 times the cost ([240 runs with a model](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/long-answers), 1 January 2027) |
+| The window writes the file | It would need a store, a worker and the paths of each Linux. The plugin is already where OpenCode reads |
+| OpenCode's own file for what it cuts | The answer is one line of JSON, and `read` shows 2,000 signs of a line |
+| A task of more than 32,000 bytes with its `version` | Only who has read all of it may change it (#680) |
+
 OpenCode can still cut out the middle after the tool returns. Before a request or summary, the [plugin](../../app/lead_tool.blood) checks the Workspace results going to Lead. It replaces an unreadable result with `Unknown` in that request alone. The saved conversation, the output limit and other tools stay as they were.
 
 - **A named pipe of Windows** (`pkg/door`), only for the person who started the program and never from another computer. Its name is a new one at each start and stands in the second line of
@@ -334,7 +344,7 @@ stateDiagram-v2
 - **Nobody loses more than two seconds** when the power goes, also who writes without a pause (#729). One rule for Today, Wiki and Tasks (`pkg/editor/pace.blood`). The field of the chat keeps the same times (`pkg/chat/kept.blood`), looks every 0.3 s and can take 0.3 s longer.
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
-- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it.
+- **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it. One that ends with a sign, `||Zk1a!||`, counts as half typed until the next letter comes or the caret leaves the page or the word (#1201, [secrets.md](secrets.md)). So here a power cut takes more than two seconds: all that was typed on that page since. Taken earlier, a wrong piece of the line could go into Secrets and the password stay in the file.
 - The history has only the first of the two until now, a minute of quiet (`pkg/history/history.blood`): whoever writes without a pause gets no version meanwhile. The longest wait comes with #1135.
 
 ## Who waits, and for what
@@ -421,6 +431,7 @@ flowchart LR
   L["one list, before every command<br/>(pkg/vcs/settings.blood)"] -->|goes before them| G[git] --> A["the same answer<br/>on every computer"]
 ```
 
+- **No program that a project names for showing its files is started.** Git lets a project name programs that turn its files into text, and starts them also when it shows nothing and only searches (`git log -S`). Five questions lacked the switch against it, for it was written at each question (#1174). Now the same place adds it to every `log`, `diff` and `show`. A project inside the project has settings of its own, and with `diff.submodule=diff` git starts another git in there that hears none of it; so that setting is said for every git too. What is not committed in there is not looked at, for its settings can name filters. A file is not compared where the project itself names a filter, and that is said. Two other ways are still open and wait in #401: a hook in the settings of a project, which `read-tree` starts for the draft, and a driver under `[merge.evil]`.
 - **One list for every git**, and not a switch at each question, for the next question would lack it. Each of 71 settings was tried alone against 34 questions of all kinds: 12 changed answers. What is on the list has a test that fails without it.
 - **Of the environment only `GIT_CONFIG…`, `GIT_EXEC_PATH` and `GIT_DEFAULT_…` are let in.** `GIT_DIFF_OPTS` would even go before the switches of the program.
 - **Nothing is fetched**, by an old git neither: `GIT_NO_LAZY_FETCH` is known since 2.45, so `GIT_ALLOW_PROTOCOL=none` stands beside it. Tried with 2.54 on Windows and with 2.43 in a Linux.
@@ -562,6 +573,35 @@ stateDiagram-v2
 - **What it does not help against:** a page that ends the program at every start. The question then says that a page did it, and shows the report. The page has to be mended or moved away by hand.
 
 The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
+
+## Whose folder it is
+
+The program writes only into a folder that is its own. Before #1133 it took whatever was called `Workspace` in the home folder, put its files between those of a project, and deleted what was called `.changed` there.
+
+```mermaid
+flowchart TD
+  N{"WORKSPACE_FOLDER<br/>names one?"} -- yes --> T["that one"]
+  N -- no --> H{"does the home folder<br/>answer?"}
+  H -- no --> W["a small window says it,<br/>nothing is written"]
+  H -- yes --> L["look at Workspace, Workspace 2 … Workspace 9"]
+  L -- "one is its own" --> T
+  L -- "none is" --> F["the first that is<br/>missing or empty"]
+  L -- "one gives no answer,<br/>or all nine are somebody's" --> W
+  F --> S["the sign .workspace-folder,<br/>before anything else"]
+  T --> S
+```
+
+- **Its own** is a folder with the file `.workspace-folder`. One from before that file is known by what the program had written: `History/HEAD`, `Crashes/start`, `Crashes/last.log` (from 0.6.0 on), or a `chat.json` as `pkg/opencode/setup.blood` writes it (at every start from 0.9.0 on, before that only once opencode was connected). None of them is always there: without git there is no history, and a copy that was unpacked has no `Crashes`. A folder of 0.5.0 or older without git has none of them; it stays as it is, and the line above the page says where it lies. Names of pages say nothing; anybody can have a folder `Today`.
+- **Nobody is asked.** "Use it all the same" would be the fault with a yes to it. "Take another folder" would have to be remembered outside of that folder, and when that note is lost the program opens empty. So it takes the next name, says so once above the page, and Settings always says where the pages are, beside their copies. Whoever wants another disk names it in `WORKSPACE_FOLDER`.
+- **No clear answer is no "not there".** The pages can be behind a link to a disk that is away. So the program stops and writes nothing. The home folder is asked first, for Windows says of a share that does not answer that each thing on it is missing, after a wait.
+- **One rule for three programs:** `ws.exe` and `secret.exe` ask the same function and make nothing (`pkg/files/home.blood`).
+- A folder of somebody else that an older version has already taken counts as the program's own.
+
+[SiYuan](https://github.com/siyuan-note/siyuan/blob/v3.9.1/kernel/api/workspace.go#L38-L49) refuses a folder that is not its own too. That a program takes the next name by itself was found nowhere else. How it was decided: `docs/design/rounds/first-start` in workspace-evidence.
+
+**Which Linux:** `~/work` and `/home/ana/work` are in the one that Windows starts by itself. With Docker that can be one in which nobody works, and there the folder was looked for. Now it is the only other one; when there are several, the line says to write the whole path. The list of the Linux systems and this rule ask the same place (`nobodys` in `pkg/wsl/wsl.blood`).
+
+Tests: `pkg/files/home_tests.blood`, `app/home_tests.blood`, and the finished program with a home folder of a trial: `app/first.ps1`.
 
 ## Where the window stands
 

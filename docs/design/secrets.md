@@ -30,7 +30,32 @@ flowchart LR
 
 ## When `||words||` in a text is a password
 
-Any sign may stand before it. Only these say that it is none, and in doubt it is one, as #406 decided (`pkg/markdown/secrets.blood`):
+A line is read **once**, from left to right, and everybody who asks about a place of it looks into that one answer (`read_line`, [reader.blood](../../pkg/markdown/reader.blood), #1201): the page that draws it, the cells of a table, the vault, and whoever gives words to the AI. Until then five places asked at each `||` anew. They did not say the same, and a line of 100 KB was walked through for each sign again.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Nothing
+  Nothing --> Open: two strokes that can begin
+  Open --> Password: strokes that can only end
+  Open --> Doubt: strokes that could begin one too
+  Doubt --> Password: a name, a letter behind the next strokes, or the end of the line
+  Doubt --> Doubt: later strokes of the same kind
+  Open --> Said: a name or the end of the line, and nothing closed it
+  Password --> Nothing
+  Said --> Nothing: the page says it, the AI does not get it
+```
+
+**While you type.** If the caret stands between the two pairs in `||||`, typing the first letter must leave room for the next. The vault waits until the text or the position of the caret settles what the pairs mean.
+
+**After you leave the line.** When a pair is still missing, [the edit waits in memory](saving.md) (#1110). **Go to line** puts the caret where the pair belongs. That can be before a word next to a saved name. Finishing or removing the entry lets the page save. Other pages need not wait.
+
+**Code inside.** A backtick behind a space, with a word right behind it, begins a piece of code also in a password that is open; strokes in it close nothing. Any other backtick is a letter of the password.
+
+**A link is no part of the line.** The wiki quotes code in the title of a link, and `"if (user == null ||"` begins no password there. So the walk goes over a link as the page does, and over a web address and a reason (`@blocked(…)`) too: no backtick in them begins code. Two things end that: a whole password in the link, which then is none (#422), and strokes in its words or its address, which can begin one that has no end yet or ends behind it: the debate for #1110 asks for this. The title is left out, and so are words that are only signs: `[||](ops.md#or)` names a sign of a language. The AI gets such a line only up to the strokes, as before.
+
+**What a page keeps, or says to be open, others do not get.** They are cut off at it or before it. A test holds this for every line of up to five of the signs that matter, more than 60,000 lines. Whatever touches a name goes with it: it can be the rest of the same password.
+
+Any sign may stand before a password. Only these say that it is none, and in doubt it is one, as #406 decided:
 
 | | Example |
 |---|---|
@@ -38,7 +63,7 @@ Any sign may stand before it. Only these say that it is none, and in doubt it is
 | a space inside, next to one of the strokes | `a \|\| b` |
 | the end of code before it: `)`, `]`, `}`, a quote that ends, a backslash, a third stroke | `f(a)\|\|b\|\|` |
 | only signs between quotes | `first \|\|' '\|\| last` |
-| a relation in Mermaid's diagram of tables, between spaces or two names and with no other `\|\|` in its line | `loan \|\|--o{ item` |
+| the whole line has one relation of Mermaid's diagram of tables, between spaces or two names, and no other `\|\|` | `loan \|\|--o{ item` |
 | it stands in code on a page. In words from outside it is one there too | `` `\|\|x\|\|` `` |
 
 Chinese, Japanese, Korean, Thai and others put no space between a word and a password, so their letters beside it say nothing against it.
@@ -55,13 +80,30 @@ Until #1175 it was a list of signs that may stand before it, and each sign that 
 | one in a script without spaces, or in Georgian and a few others that have them | `\|\|名前\|\|役割\|\|` |
 | the operator `%\|\|%` of R twice in a line, and a norm in mathematics | `a %\|\|% b %\|\|% c`, `$\|\|p-c\|\|$` |
 | an empty cell behind a sign in a table | `\|5%\|\|6%\|\|` |
+| a relation of Mermaid with a name on one side only, or with `_` before it | `CAR }o--\|\|DRIVER`, `ORDER_\|\|--\|\|ITEM` |
 
-And two kinds of password are not seen: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`.
+Not every password is seen. What stands right before the strokes decides, and where that is the end of code it is read as code. Two that will stay so: `--` and `..` alone, and one that is written like the right side of a relation and has no end yet, `||--o{`. So look at the page: what was put away has its dots.
+
+## Keeping the whole list
+
+[One reader](../../pkg/vault/file.blood) serves the list, each change and Undo ([#1212](https://github.com/hmdfrds/workspace/issues/1212)). Only the lists of former names and details may be absent. A name, including a former one, belongs to one secret. A detail has its own name within that secret. If a field cannot be kept, the file stays as it is. Renaming a secret does not require opening its value.
+
+The same description writes the file. Each change compares the bytes that were read, including the difference between a missing file and an empty one. As for a page, an outside writer can still act between the last comparison and the move. If the disk says no, only the exact new bytes count as saved. If the result cannot be checked, the person hears that.
+
+The person and the command both edit the entry they saw. The comparison includes the name, former names, the sealed value and the details in their order. It lives in memory. An identical entry written again is indistinguishable. A different entry may change without getting in the way.
+
+A later reading for the screen cannot change what a click meant. Add still needs a free name when the clipboard answers. Replace needs the chosen entry. If only the details changed, the form shows what the file holds and a second Save is a new decision. A rename can go through with those details intact ([#925](https://github.com/hmdfrds/workspace/issues/925)). An address is taken apart only on the entry from which it came.
+
+Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. A form opened again before an answer takes the new rows only if nobody has changed them. Otherwise the second edit still compares with the details it showed. A name typed in that second form stays. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
 
 ## What has to hold
 
 | | Test |
 |---|---|
+| A damaged entry or a change during a save leaves the file alone | `pkg/vault/read_tests.blood` |
+| An edit, a clipboard answer and Undo still belong to the entry that was chosen | `pkg/secrets/version_tests.blood` and `pkg/command/command_tests.blood` |
+| Read damaged files and keep a complete detail, including unusual letters | `pkg/vault/odd_tests.blood` |
+| A refused save and a lost answer after saving are told apart | `pkg/secrets/keeper_tests.blood` |
 | In a small window nothing in the form is cut: "Cancel" and "Save" have a row of their own, the other buttons go on in the next one, and the name of a detail takes at most 30 % of its row (#1060) | `pkg/secrets/edit_tests.blood` |
 | Nothing is written before Save, and nothing at all by Escape or by going elsewhere | `pkg/secrets/edit_tests.blood` |
 | Undo brings back what the file held, also after the secret got another name | `pkg/secrets/edit_tests.blood` |

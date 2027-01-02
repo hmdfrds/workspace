@@ -50,8 +50,13 @@ pub fn State.look_now(mut s: State, owed: bool = false) {
     s.looking = s.wish(.Look { tell: std.mem.replace(mut s.taken, []), owed: owed || s.owing })
 }
 
-/// Somebody is typing a password into this task at the moment (`editor.State.halfway`).
-fn State.halfway(s: State, file: str) -> bool { s.opened == file && s.page.halfway() }
+/// The draft stays with the task when another one is opened.
+fn Task.waits_for_password(t: Task) -> bool { t.unsaved && markdown.unfinished_in(t.text) is .Some(_) }
+
+pub fn State.halfway(s: State, file: str) -> bool {
+    if s.opened == file { return s.page.halfway() }
+    s.task_at(file) is .Some(ix) && s.tasks[ix].waits_for_password()
+}
 
 /// Sends the words of one task to the disk. Nothing else in this area writes a page.
 fn State.save(mut s: State, file: str, why: files.Why, all: Vec<OnDay> = []) {
@@ -64,7 +69,7 @@ fn State.save(mut s: State, file: str, why: files.Why, all: Vec<OnDay> = []) {
     if raw.contains("||") {
         let body = s.tasks[ix].text
         let observed = markdown.Values {}
-        if s.opened == file { s.page.page.watch(file, mut observed) } else { s.left.pending.watch(file, body, mut observed) }
+        if s.opened == file { s.page.watch(file, mut observed) } else { s.left.pending.watch(file, body, mut observed) }
         let p = if s.opened == file { s.page.page.pending.clone() } else { s.left.pending.take(file, body) }
         s.staged.leave("save/${nr}", raw, p.part(0, body.len, raw.len - body.len))
     }
@@ -256,7 +261,9 @@ pub fn State.saved_day(mut s: State, day: str, boxes: Vec<markdown.BoxLine>) { s
 priv fn State.ask(mut s: State, number: u64, move ask: Ask) {
     s.keep_all()
     let reason: Option<(str, bool)> = match s.reason { .Some(r) => .Some((r.target.key.clone(), r.target.source.day != "")), .None => match s.changing { .Some(p) => .Some((p.target.key.clone(), p.target.source.day != "")), .None => .None } }
-    let _ = s.wish(.Ask { number, ask, person: Person { open: s.opened.clone(), halfway: s.page.halfway(), reason } })
+    let halfway: Vec<str> = [t.file.clone() for t in s.tasks if t.file != s.opened && t.waits_for_password()]
+    if s.opened != "" && s.page.halfway() { halfway.push(s.opened.clone()) }
+    let _ = s.wish(.Ask { number, ask, person: Person { open: s.opened.clone(), halfway, reason } })
 }
 
 pub fn State.ask_list(mut s: State, number: u64, due: bool) { s.ask(number, .List { due }) }
@@ -325,6 +332,8 @@ fn State.land(mut s: State, move r: Receipt) -> Option<Out> {
     if r.revised is .Some(x) { s.revised(x) }
     let gone = r.deleted_by_ai()
     for (file, live) in r.news { if s.hears(file, live, r.nr, gone == file) { again = true } }
+    let closed = [c.clone() for c in s.closed if s.still_ticked(c.file)]
+    s.closed = closed
     if again { s.show_all() }
     match r.answer { .Some((number, reply)) => .Some(.Answer { number, reply: reply.clone() }), .None => .None }
 }
@@ -365,9 +374,11 @@ priv fn State.became(mut s: State, r: Receipt) -> bool {
             // Somebody clicked once more since, and only what becomes of that counts.
             if !newest { return false }
             if away {
-                // Then its card is again what it was.
+                // Then its card is again what it was. One that was ticked here stays where it stands (#1186).
+                let was = if s.dropped.find_index(|d| d.task.file == file) is .Some(ix) { s.dropped[ix].was } else { Now.Open }
                 let _ = s.from_dropped(file)
-                s.kept.retain(|k| k.card.file != file)
+                s.kept.retain(|k| k.card.file != file || was != Now.Open)
+                for k in 0..s.kept.len() { if s.kept[k].card.key == file { s.kept[k].card.now = was; s.kept[k].emptied = [] } }
             } else {
                 let ix = s.task_at(file) ?? return true
                 let (was, by_ai) = (if s.tasks[ix].done == "" { Now.Open } else { Now.Done }, false)
@@ -424,11 +435,15 @@ priv fn Receipt.deleted_by_ai(r: Receipt) -> str {
 /// on the board nothing comes up. A box with the same words is a card of its own, for an AI changes no day.
 priv fn State.stays_deleted(mut s: State, ix: u64) {
     let file = s.tasks[ix].file.clone()
-    let below = s.over.any(|c| c.key == file)
-    let card = [c.clone() for c in if below { s.over } else { s.cards } if c.key == file]
-    s.to_dropped(ix, if card.len() > 0 { card[0].now } else { .Open }, true)
-    s.kept.retain(|k| k.card.file != file)
-    if card.len() > 0 { s.kept.push(Kept { card: Card { now: .Deleted, by_ai: true, turned: [], ..card[0].clone() }, below }) }
+    let k = s.find(file) ?? return
+    let stood = s.cards.any(|c| c.key == file) || s.over.any(|c| c.key == file)
+    s.to_dropped(ix, if stood { k.card.now } else { .Open }, true)
+    s.kept.retain(|x| x.card.file != file)
+    if !stood { return }
+    k.card.now = .Deleted
+    k.card.by_ai = true
+    k.emptied = []
+    s.kept.push(move k)
 }
 
 /// An AI changed a passage. On the page here it is one step, so that Ctrl+Z takes it back.
