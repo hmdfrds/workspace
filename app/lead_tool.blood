@@ -29,9 +29,8 @@ priv const TOOL: str = ".opencode/plugins/workspace.js"
 fn lead_tool(ws: str, folder: str) -> Vec<opencode.Paper> {
     if ws == "" { return [] }
     // As JSON, which is how JavaScript writes a text too.
-    let text = TOOL_JS.replace("@PROTOCOL@", std.json.encode(door.PROTOCOL)).replace("@CALLS@", std.json.encode(tool_calls()))
-        .replace("@WINDOWS@", std.json.encode(ws)).replace("@LINUX@", std.json.encode(wsl.drive(ws))).replace("@FOLDER@", std.json.encode(folder))
-        .replace("@BESIDE@", std.json.encode(BESIDE_MESSAGE)).replace("@BEHIND@", std.json.encode(BEHIND_READING)).replace("@BEHIND_A_PAGE@", std.json.encode(BEHIND_A_PAGE)).replace("@AGAIN@", std.json.encode(READ_AGAIN)).replace("@DAY_AGAIN@", std.json.encode(READ_DAY_AGAIN)).replace("@DAY_AGAIN_FOR_MORE@", std.json.encode(READ_DAY_AGAIN_FOR_MORE))
+    let text = TOOL_JS.replace("@CALLS@", std.json.encode(tool_calls()))
+        .replace("@BESIDE@", std.json.encode(BESIDE_MESSAGE)).replace("@BEHIND@", std.json.encode(BEHIND_READING)).replace("@BEHIND_A_PAGE@", std.json.encode(BEHIND_A_PAGE)).replace("@AGAIN@", std.json.encode(READ_AGAIN)).replace("@DAY_AGAIN@", std.json.encode(READ_DAY_AGAIN)).replace("@DAY_AGAIN_FOR_MORE@", std.json.encode(READ_DAY_AGAIN_FOR_MORE)).replace("@SHARED@", to_window(ws, folder))
     [opencode.Paper { path: TOOL, text, code: true }]
 }
 
@@ -43,16 +42,7 @@ fn State.texts(s: State, connected: bool) -> Vec<opencode.Paper> {
     all
 }
 
-priv const TOOL_JS: str = "// Written by the program Workspace at each start: what is changed here is gone then.
-import { execFile } from 'node:child_process'
-import { lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
-
-const PROGRAM = process.platform === 'win32' ? @WINDOWS@ : @LINUX@
-const FOLDER = @FOLDER@
-const PROTOCOL = @PROTOCOL@
-const CALLS = @CALLS@
+priv const TOOL_JS: str = "@SHARED@const CALLS = @CALLS@
 const BESIDE = @BESIDE@
 const BEHIND = @BEHIND@
 const BEHIND_A_PAGE = @BEHIND_A_PAGE@
@@ -149,77 +139,30 @@ const addNotes = session => async event => {
   event.messages = all
 }
 
-const say = (command, words, signal) => new Promise((done) => {
-  // From inside of a Linux in Windows a variable gets through only when WSLENV names it.
-  const env = { ...process.env, WORKSPACE_FOLDER: FOLDER, WSLENV: [process.env.WSLENV, 'WORKSPACE_FOLDER'].filter(Boolean).join(':') }
-  // ws.exe waits for 30 s itself.
-  const child = execFile(PROGRAM, ['--tool', PROTOCOL, '--stdin'], { env, signal, timeout: 40000, windowsHide: true, maxBuffer: 1 << 26 }, (error, out, err) => {
-    if (error && ['ENOENT', 'EACCES'].includes(error.code)) return done({ status: 'Unavailable', text: 'ws.exe did not start. Nothing was sent.' })
-    if (error && typeof error.code !== 'number') return done(unknown)
-    try {
-      const { protocol, result } = JSON.parse(out)
-      if (protocol !== PROTOCOL || typeof result.text !== 'string' || err.trim()) return done(unknown)
-      const needsVersion = command.versioned && result.status === 'Read'
-      if (needsVersion ? !version(result.version) : result.version !== undefined) return done(unknown)
-      const code = error?.code ?? 0
-      return done(command.results[code]?.includes(result.status) ? result : unknown)
-    } catch { return done(unknown) }
-  })
-  // A closed input says nothing about delivery. The exit and envelope above decide.
-  if (child.stdin) {
-    child.stdin.on('error', () => {})
-    child.stdin.end(JSON.stringify(words))
-  }
-})
-
-// The window runs in Windows. Whoever works inside of a Linux gets the paths of a report as they are there.
-// What inspect reads of a task has to stay byte for byte, for edit asks for its exact words.
-const inside = (command, result) => {
-  const linux = process.env.WSL_DISTRO_NAME
-  if (!linux || command.versioned) return result
-  return { ...result, text: result.text.replaceAll('//wsl.localhost/' + linux + '/', '/') }
+const say = async (command, words, signal) => {
+  const { result, code, gone } = await ask(words, signal)
+  if (gone) return { status: 'Unavailable', text: 'ws.exe did not start. Nothing was sent.' }
+  if (!result) return unknown
+  const needsVersion = command.versioned && result.status === 'Read'
+  if (needsVersion ? !version(result.version) : result.version !== undefined) return unknown
+  return command.results[code]?.includes(result.status) ? result : unknown
 }
 
-// Lead reads 32,000 bytes at once, below the 50 KiB where OpenCode cuts out the middle. What is longer goes into a file, and Lead gets its first 4,000 signs and the place [choice].
-// The file is where OpenCode runs, so inside of a Linux it has a path of that Linux. read shows no more than 2,000 signs of a line, so a longer one is broken at a blank, and the next begins with a sign that says so.
+// What inspect reads of a task has to stay byte for byte, for edit asks for its exact words.
+const inside = (command, result) => command.versioned ? result : { ...result, text: here(result.text) }
+
+// What is longer goes into a file, and Lead gets its first 4,000 signs and the place [choice].
 // Without its version: only who has read a whole task may change it.
-const OWN = 'workspace-answer-'
-const GOES_ON = '↪ '
 const sized = result => {
-  if (Buffer.byteLength(JSON.stringify(result)) <= 32000) return result
-  const pieces = result.text.split('\\n').map(line => line.match(/.{1,999}(?:\\s|$$)|.{1,1000}/gsu) ?? [''])
-  const broken = pieces.some(p => p.length > 1)
-  const text = pieces.map(p => p.join('\\n' + GOES_ON)).join('\\n')
+  if (Buffer.byteLength(JSON.stringify(result)) <= AT_ONCE) return result
+  const { text, broken, place, wrong } = keep(result.text)
   // What Workspace could not find out mostly stands at the end of its answer, and there Lead would not look.
   const half = result.status === 'Partial'
-  let rest, folder
-  try {
-    tidy()
-    folder = mkdtempSync(join(tmpdir(), OWN))
-    const file = join(folder, 'answer.txt')
-    writeFileSync(file, text)
-    const size = ' (' + Math.ceil(Buffer.byteLength(text) / 1024) + ' KB, ' + text.split('\\n').length + ' lines) is in ' + (process.platform === 'win32' ? file.replaceAll('\\\\', '/') : file) + '. '
-    rest = (half ? 'All that Workspace could find out' + size + 'That is not everything: what Workspace could not read or has no room for is named in the text, often at its end. ' : 'The whole answer' + size) + 'Search it with grep or read it with offset. '
+  const rest = wrong ? 'The rest could not be saved: ' + wrong + '.'
+    : (half ? 'All that Workspace could find out' + place + 'That is not everything: what Workspace could not read or has no room for is named in the text, often at its end. ' : 'The whole answer' + place) + 'Search it with grep or read it with offset. '
       + (broken ? 'A line that begins with ' + GOES_ON.trim() + ' goes on the one before it: search for single words, and join such lines when you copy them. ' : '') + 'Do not call this tool again for the rest of it.'
-  } catch (error) {
-    // Half a file would only take the room that is missing.
-    try { if (folder) rmSync(folder, { recursive: true }) } catch {}
-    rest = 'The rest could not be saved: ' + (error.code ?? error.message) + '.'
-  }
-  // Not half of a sign at either end.
-  const first = text.slice(0, 4000).replace(/[\\ud800-\\udbff]$$/, '')
-  const last = half ? '\\n\\n[...]\\n\\n' + text.slice(-1000).replace(/^[\\udc00-\\udfff]/, '') : ''
-  return { status: result.status === 'Read' ? 'Partial' : result.status, text: 'This is only the beginning. ' + rest + '\\n\\n' + first + last }
-}
-// After seven days nobody looks for one any more, as with OpenCode's own files. Looked at when OpenCode starts, and before each new one. Those of other people on this computer stay, for they cannot be deleted.
-const tidy = () => {
-  try {
-    for (const name of readdirSync(tmpdir())) {
-      if (!name.startsWith(OWN)) continue
-      const old = join(tmpdir(), name)
-      try { if (Date.now() - lstatSync(old).mtimeMs > 604800000) rmSync(old, { recursive: true }) } catch {}
-    }
-  } catch {}
+  const last = half ? '\\n\\n[...]\\n\\n' + ending(text, 1000) : ''
+  return { status: result.status === 'Read' ? 'Partial' : result.status, text: 'This is only the beginning. ' + rest + '\\n\\n' + beginning(text, 4000) + last }
 }
 
 // A page takes its values as words, name=value, and a list as the same name again and again.
@@ -245,14 +188,15 @@ const valid = ({ shape, one_of }, value) => {
 // Configuration adds the person's agents after agent transforms. Check each file when
 // OpenCode evaluates the actual edit, including every destination of a patch.
 // FileAccess gives location-relative names inside the folder. Workspace runs on Windows.
+const CLOSED = { tasks: 'Only the workspace tool can change a task.', today: 'Today belongs to the person.', brainstorms: 'A brainstorm is changed by the person and by its own agent, which hands in.' }
 const protectPages = event => {
   if (event.action !== 'edit') return
   for (const target of event.resources) {
     const local = win32.relative(FOLDER, win32.resolve(FOLDER, target))
     const area = local.split(win32.sep, 1)[0].toLowerCase()
-    if (area !== 'tasks' && area !== 'today') continue
+    if (!Object.hasOwn(CLOSED, area)) continue
     event.effect = 'deny'
-    event.message = area === 'tasks' ? 'Only the workspace tool can change a task.' : 'Today belongs to the person.'
+    event.message = CLOSED[area]
     return
   }
 }
