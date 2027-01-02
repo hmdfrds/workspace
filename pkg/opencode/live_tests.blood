@@ -52,8 +52,20 @@ priv struct Places { at: Vec<talk.Place> }
 /// What a session of ours says of itself (`Following.session`).
 priv fn ours() -> str { "\"metadata\":{\"workspace\":{\"file\":\"${LIVE}\"}}" }
 
+/// The tests give their session its id before it is there, and the program makes none for an id that it knows already.
+priv fn make_these(folder: str, places: [talk.Source], host: talk.Host, near: str, out: Outside) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if places.len() == 0 { return }
+    try {
+        let door = find_door(out, host, near)?
+        let at = std.json.encode(seen_from(folder, door.linux)?)
+        // opencode answers with the one that is there already, if there is one.
+        for p in places { if p.linux == door.linux { let _ = ask(door, .Post, "/api/session", "{\"id\":\"${p.chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${at}},${ours()}}")? } }
+    } catch { NoAnswer { .. } => {} }
+}
+
 /// Stays with this conversation. Without `places` its session is made.
 priv fn follows(folder: str, places: [talk.Source], host: talk.Host, near: str, out: Outside, tell: std.sync.Sink<talk.Told>) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    make_these(folder, places, host, near, out)
     do_job(.Follow { folder: folder.clone(), name: LIVE, places: places.to_vec(), host: host.clone(), near: near.clone() }, out, |move t: talk.Told| {
         if t is .Of { at, what: .Ready { .. } } { keep_place(folder, at) }
         let _ = tell.try_send(move t)
@@ -630,6 +642,45 @@ test "both places: Windows and a Linux each keep their own chat and sessions, an
     }
 }
 
+/// Somebody deletes the chat in opencode, once while the window looks on, and it is asked for again as after a start. Nobody makes another one until the person clicks.
+test "with opencode: a chat that was deleted there is called deleted, and only a click begins a new one (#1229)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
+        let out = outside()
+        assert out.url != "" || std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+        let dir = std.test.TempDir.new()?
+        let folder = dir.path().clone()
+        defer std.test.TempDir.close_quiet(move dir)
+        let _ = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?
+        let told = std.sync.Channel.new<talk.Told>(0)
+        let tell = told.sink()
+        let s = talk.State {}
+        let (seen, first): (Vec<str>, str) = ([], "")
+        for anew in ["", "", "click"] {
+            let places = [talk.Source { chat: p.chat.clone(), linux: p.linux.clone() } for p in s.places]
+            let gone = if anew == "" { "" } else { s.gone.clone() }
+            scope {
+                let one = fork { do_job(.Follow { folder: folder.clone(), name: LIVE, places: places.clone(), anew: gone.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+                let _ = until(mut s, told, |s| s.link == talk.Link.Joining)
+                let _ = until_for(mut s, told, 60, |s| s.link == talk.Link.Ready || s.gone != "")
+                if first == "" && s.link == talk.Link.Ready {
+                    first = s.chat.clone()
+                    if s.door.clone() is .Some(door) { try { let _ = ask(door, .Delete, "/api/session/${first}", "")? } catch { NoAnswer { why, .. } => seen.push(why) } }
+                    let _ = until(mut s, told, |s| s.gone != "")
+                }
+                seen.push("${s.link == talk.Link.Ready} ${if s.gone == first { "gone" } else { s.gone }}${if s.chat == first { ", the first" } else { ", another" }}, ${s.places.len()}")
+                // The one that is gone ends by itself.
+                if anew != "" { std.tasks.scope_token().cancel() }
+                std.tasks.Task.join_ok(move one)
+            }
+        }
+        if s.door.clone() is .Some(door) { try { let _ = ask(door, .Get, "/api/session/${first}", "")?; seen.push("made again") } catch { NoAnswer { gone: true, .. } => seen.push("still gone"), NoAnswer { why, .. } => seen.push(why) } }
+        std.sync.Sink.release(move tell)
+        std.sync.Channel.release(move told)
+        std.test.assert_eq_str("gone", std.text.join(seen, "; "), "false gone, the first, 1; false gone, the first, 1; true , another, 1; still gone")
+    }
+}
+
 /// What the server tells about models. It knows the ones of a folder only a moment after the folder was named for the first time: its own first, and
 /// those of the settings 0.1 to 0.2 seconds later (seen with 2.6.4 and 2.7.0).
 priv fn known(door: talk.Door, chat: str) -> (Option<talk.Chosen>, Vec<talk.Model>, u64) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
@@ -696,6 +747,7 @@ test "with opencode: our part written anew is known by itself, its buttons work,
         let greeted = std.sync.Channel.new<str>(0)
         let note = greeted.sink()
         let s = talk.State {}
+        make_these(folder, [talk.Source { chat: chat.clone(), linux: "" }], .Auto, "", out)
         scope {
             let one = fork { do_job(.Follow { folder: folder.clone(), name: LIVE, places: [talk.Source { chat: chat.clone(), linux: "" }], host: .Auto, near: "" }, out, |move t: talk.Told| {
                 if t is .Of { at, what: .Ready { .. } } { keep_place(folder, at) }
