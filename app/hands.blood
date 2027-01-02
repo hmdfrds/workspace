@@ -3,7 +3,7 @@
 ///
 /// The page has to be back first. A key that is sent once more afterwards is overtaken by the next one, for Windows hands over several at once. So while a
 /// page of Lead covers the own one, `take_keys` ends after each key, and the others wait in the queue of Blood's window (Blood 0.0.28, pkg/ui/win/shell_win.c, `drain_inbox`)
-/// until the own page is drawn.
+/// until the own page is drawn. In Secrets too, for a word of an input method is no letter of a password (`indirect`, #1173).
 ///
 /// The same queue keeps what comes while something that was pressed is still looked for (#1326; clicked.blood). Refused there: a list of our own for the keys. Windows and Blood have one each, and
 /// the words of an input method are not in what Blood hands over, so such a list would lose them.
@@ -74,6 +74,9 @@ fn State.goes_home(s: State, scene: ui.Scene<Msg>) -> bool {
     s.shown.len() > 0 && s.front() == Front.Page && s.shown[0].keys.id != ui.Id.none() && scene.focused() == ui.Id.none()
 }
 
+/// Lead's page goes before this input, and only then. In Secrets too the keys are taken one by one, and there a letter for the chat leaves everything where it is.
+fn State.goes_first(s: State, scene: ui.Scene<Msg>, writes: bool) -> bool { writes && s.goes_home(scene) }
+
 /// The page or the chat that has the keys: the word that an input method has not finished in it. None: it is none of them.
 priv fn State.word_in(s: State, id: ui.Id) -> Option<Option<editor.Word>> {
     if id == ui.Id.none() { return .None }
@@ -127,43 +130,62 @@ priv fn leave_method(mut window: ui.Window, scene: ui.Scene<Msg>, mut s: State, 
     if kept is .Some(_) && s.writes_at(scene) is .None { window.core.cancel_ime = true; s.hands.composing = false; kept = .None }
 }
 
+/// Blood makes the same message of a word from an input method as of a typed letter (Blood 0.0.28, pkg/ui/step.blood:3051).
+/// A private field takes typed letters and its own paste only, and the word may still belong to the field that was just left.
+/// So it goes through here, where the field that it reaches is known.
+fn indirect(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Secrets(.Request(.Write { ticket, what: .Write(_) })) {
+        return on(mut s, .Secrets(.Request(.Write { ticket: ticket.clone(), what: .Compose })), move cmds)
+    }
+    on(mut s, move msg, move cmds)
+}
+
+/// Is the next input looked at before it is handed on? It can belong to the page below (`goes_first`), or be a word that no private field may have (`indirect`).
+priv fn State.looks_first(s: State, scene: ui.Scene<Msg>) -> bool { s.goes_home(scene) || s.place == Place.Secrets }
+
 /// The next inputs of the window, which stand in `events` afterwards. False when it is to close. One after the other, for what one of them wants from the clipboard comes before the next
 /// (`State.settle_clipboard`). Blood's own way for several (`poll_inputs_with`) gives nobody a turn in between.
 priv fn take_keys(mut window: ui.Window, wait: u64, mut events: Vec<ui.engine.HostEvent>, mut scene: ui.Scene<Msg>, mut s: State, mut kept: Option<ui.Rect>) -> bool needs { ui.WindowHost, desktop.Clipboard, std.sys.Clock } {
     // Nobody asks the window meanwhile, so nothing wakes this either: one picture later it looks again.
     if s.holds() { std.sys.Clock.sleep(std.time.millis(SOON.to_i64())); return !scene.quit }
     let one: Vec<ui.engine.HostEvent> = [events[0]]
-    if !s.goes_home(scene) {
-        for ix in 0..events.len() {
+    for ix in 0..events.len() {
+        let next = if ix == 0 { wait } else { 0 }
+        if !s.looks_first(scene) {
             one[0].kind = 0
-            let open = window.poll_inputs_with(if ix == 0 { wait } else { 0 }, mut one, mut scene, mut s, ui.OutlineText {}, draw, on)
+            let open = window.poll_inputs_with(next, mut one, mut scene, mut s, ui.OutlineText {}, draw, on)
             if one[0].kind == 0 { return open }
             events[ix] = one[0]
             s.hands.feel(one[0], std.sys.Clock.now())
             if s.settle_clipboard(one[0], scene.focused(), window.host_handle()) { scene.invalidate() }
             if !open { return false }
-            if s.holds() { return true }
+            // What it led to is drawn before the next key goes there.
+            if s.looks_first(scene) || s.holds() { return true }
+            continue
         }
-        return true
-    }
-    for ix in 0..events.len() {
-        if window.poll_window(if ix == 0 { wait } else { 0 }, mut one, mut scene, ui.OutlineText {}) == 0 { return !scene.quit }
+        if window.poll_window(next, mut one, mut scene, ui.OutlineText {}) == 0 { return !scene.quit }
         events[ix] = one[0]
         s.hands.feel(one[0], std.sys.Clock.now())
-        let home = writes_now(one[0])
-        if home {
-            ui.dispatch_with(mut scene, mut s, .Hide, draw, on)
-            // The field has the keys once it is drawn, and what was marked in it comes with `keep_keys`.
-            let _ = scene.step_host_with(s, mut window, draw)
-            s.keep_keys(mut scene, false)
-            // The field has the input method now. Switched off in between it would forget the word that just began.
-            kept = .None
-        }
-        let open = window.route_event_with(one[0], mut scene, mut s, draw, on)
+        let (open, home) = take_one(mut window, one[0], mut scene, mut s)
+        // The field below has the input method since then. Switched off in between it would forget the word that just began.
+        if home { kept = .None }
         if s.settle_clipboard(one[0], scene.focused(), window.host_handle()) { scene.invalidate() }
         if !open { return false }
         // The mouse may bring many at once, and they need no picture in between. A key does, for it can open or close something.
         if home || ui.engine.ev_needs_routes(one[0]) || s.holds() { return true }
     }
     true
+}
+
+/// One input, and the own page before it when it is written there. Whether the window stays open, and whether the own page came back.
+fn take_one(mut window: ui.Window, e: ui.engine.HostEvent, mut scene: ui.Scene<Msg>, mut s: State) -> (bool, bool) needs { ui.WindowHost } {
+    let home = s.goes_first(scene, writes_now(e))
+    if home {
+        ui.dispatch_with(mut scene, mut s, .Hide, draw, on)
+        // The field has the keys once it is drawn, and what was marked in it comes with `keep_keys`.
+        let _ = scene.step_host_with(s, mut window, draw)
+        s.keep_keys(mut scene, false)
+    }
+    let open = if e.kind == ui.engine.EV_COMMIT { window.route_event_with(e, mut scene, mut s, draw, indirect) } else { window.route_event_with(e, mut scene, mut s, draw, on) }
+    (open, home)
 }
