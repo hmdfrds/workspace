@@ -80,9 +80,10 @@ it, line by line, with its comments and with code that nobody uses. An "or" with
 | A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), 1 January 2027). `a\|\|b\|\|c` is no value either, for letters stand right behind its end. Two signs in one line with words between them look like a password of several words, so `id \|\|x from t where c\|\| y` is refused, and the answer says to write a space behind each |
 | It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
 | A page that is put to use again unchanged is asked too. It keeps its number, and the reason that is given now takes the place of the old one | What counts as a password can be another rule than on the day when it was put to use. And a password in the old reason could else never be taken out |
-| No text is taken out of the code first | Until #1153 a walk of our own found the texts in what the engine had made. Each way of writing code that it read wrongly was a way past it. As written, 3 of 522 files by AIs are refused, two of them because a password was put there for a test, and 2 of 249 pages by people ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html)). Those had `\|\|` without a space, and the answer says what to write. One thing is changed before it is asked: an escape such as `\t` is a space there, or its letter would make an "or" of a `\|\|` right behind it |
-| What the engine made of the files is not asked | It is the same once more, with the code of strangers in it, and made small that is full of `a\|\|b` |
-| A package in `node_modules` and what comes from the web are not asked, and they are not among the files of the version either | Somebody else has published them, so it is no password of ours, and they can be had again. A library that is copied beside the page is asked like a file of the agent: better is its address, or `node_modules` |
+| No text is taken out of the code first | Until #1153 a walk of our own found the texts in what the engine had made. Each way of writing code that it read wrongly was a way past it |
+| Each file is asked twice: as it is written, and as somebody reads it who sees only its texts | The rule knows one text by itself. A `\|\|` right behind a letter or behind a closing quote is an "or" there, and in code a sign of the code can stand in that place: the `t` of `\t`, the quote that begins the text, the `}` of `${name}`. So in the second reading an escape is a space, such a sign has a space between itself and the `\|\|`, and `${` ends the line. Of 1,107 files by AIs 6 are refused, three of them tests of this rule, and 7 of 2,688 in three public projects ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html)) |
+| What the engine made of the files is not asked, and no file that is called `….min.js` | It is the same once more, with the code of strangers in it, and made small that is full of `a\|\|b`: of 293 such files 53 would be refused. Whoever published one has no password of ours in it |
+| A package in `node_modules` and what comes from the web are not asked, and they are not among the files of the version either | Somebody else has published them, so it is no password of ours, and they can be had again. A library that is copied beside the page under another name than `….min.js` is asked like a file of the agent: better is its address, or `node_modules` |
 
 ## What a person sees
 
@@ -102,6 +103,7 @@ The browser part will run only code that lies in a file of the page, so that wor
 | `<link rel="stylesheet" href="look.css">` | kept. One from the web stays where it is |
 | `onclick="…"`, `href="javascript:…"`, an import or TypeScript in a script without `type="module"`, `<base>`, a `content-security-policy`, `scopes` in an import map | refused, each with its line. The browser would say nothing until somebody presses it, or do something else than here |
 | a file that is not there or not in the folder, a part of Node, a name that nobody exports, a fault in the code | refused, and the answer names the file, and the line where the engine tells one |
+| a text in a script that says the same as one of its imports, such as `'import "./more.ts"'` | gets the new address too. The engine lists what is imported and not where it stands |
 | everything else | as it was written, sign by sign |
 
 **The page runs as the browser would have run its files.** Two other ways were built first, and a review found both wrong (#1300):
@@ -119,7 +121,7 @@ the engine lists what it imports, and nothing builds or runs it.
 
 | A stranger's script could | Why it cannot |
 |---|---|
-| name a file of this computer (`file:`), and `fetch` of the engine would read it into the page | Code from the web can only bring code from the web, unless the import map of the page leads it to a file of the page |
+| name a file of this computer (`file:`), and `fetch` of the engine would read it into the page | Code from the web can only bring code from the web, unless the import map of the page leads it to a file of the page. Its own address for such a file is refused |
 | import JSON from a service that only this computer reaches | As in a browser: another place has to allow it, with [`access-control-allow-origin`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A little stricter than there: an address that hands on to another place needs that place's yes for a plain script too |
 
 It is fetched under the name of the browser. esm.sh looks who asks and gave the engine a build for Node, which cannot run in a page (2 January 2027).

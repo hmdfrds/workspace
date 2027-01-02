@@ -147,6 +147,12 @@ const untyped = async (ending, shown, code) => {
 const TYPED = /\\.([cm]?ts|[jt]sx)$$/, CODE = /\\.([cm]?[jt]s|[jt]sx)$$/
 const reads = new Bun.Transpiler({ loader: 'js' }), typed = new Bun.Transpiler({ loader: 'ts' })
 const fault = (way, code) => { try { way.scanImports(code) } catch (e) { return { line: e.position?.line, message: e.message } } }
+// Data as a module. Read first, for behind `{}` another word would be code.
+const asModule = (json, shown) => {
+  const data = json.replace(/^\\ufeff/, '')
+  try { JSON.parse(data) } catch (e) { throw new Error(`$${shown} is no JSON: $${e.message}`) }
+  return `export default $${data}`
+}
 // What a file is called in an address. What the folder does not have has a ? in its name, as at Vite: page.html?1.js for the first script of page.html, and data.json?import for the JSON as a module, for with its own name a page fetches the JSON itself.
 const addressOf = at => { const [, path, rest] = /^([^?]*)(.*)$$/.exec(at); return '/' + path.split('/').map(p => encodeURIComponent(p).replaceAll(\"'\", '%27')).join('/') + rest }
 
@@ -167,14 +173,16 @@ const loader = (folder, imports, fetched) => {
   // Where an import leads: the address that the browser shall ask for. undefined: it stays as it is, for it may never run.
   const leads = (by, name, maybe, line) => {
     const no = why => { throw new Error(`$${why} ($${by.shown}$${by.web ? '' : line()})`) }, outside = `What it imports has to lie in its folder, and \"$${name}\" does not`
-    let to, path
+    let to, path, strange
     try {
       const all = whole(name, by.web ? by.address : PAGE + addressOf(by.at).slice(1)), way = mapped(imports, all ?? name)
       to = way === undefined ? all : way
       path = to?.startsWith(PAGE) ? decodeURIComponent(new URL(to).pathname.slice(1)) : undefined
+      // Only the import map of the page opens its folder to code from the web.
+      strange = by.web && path !== undefined && way === undefined
     } catch { no(`\"$${name}\" is no address`) }
     if (to === null) no(`The import map has no address for \"$${name}\"`)
-    if (to === undefined || path === undefined && !/^https?:/.test(to)) {
+    if (to === undefined || strange || path === undefined && !/^https?:/.test(to)) {
       if (maybe) return
       if (by.web) no(to ? `It wants \"$${name}\", and code from the web can only bring code from the web` : `It wants \"$${name}\", and no import map in page.html says where that is`)
       no(isBuiltin(name) ? `\"$${name}\" is there for asks and acts, and not for the page in the browser. Get what you need of it with ws.ask` : to ? `The browser does not import \"$${name}\"` : `There is no \"$${name}\" in the browser. Write its whole address, as in import ... from \"https://...\"`)
@@ -185,10 +193,9 @@ const loader = (folder, imports, fetched) => {
     const at = ownAt(path, () => no(`There is no \"$${name}\" in the folder of the page`))
     if (/^\\.\\.\\/|:/.test(at)) no(outside)
     if (/\\.json$$/i.test(at)) return once(at + '?import', async () => {
-      const data = text(folder, at).replace(/^\\ufeff/, '')
-      try { JSON.parse(data) } catch (e) { throw new Error(`$${at} is no JSON: $${e.message}`) }
+      const code = asModule(text(folder, at), at)
       names.add(at)
-      put({ at: at + '?import', shown: at }, `export default $${data}`)
+      put({ at: at + '?import', shown: at }, code)
     })
     if (!CODE.test(at)) no(`A script can import code and JSON, and not \"$${name}\". A style is named in page.html with <link rel=\"stylesheet\" href=\"...\">, and everything else comes with fetch`)
     return own(at)
@@ -226,14 +233,18 @@ const loader = (folder, imports, fetched) => {
       let got
       try { got = await fetched(address, by.address) } catch (e) { throw new Error(by.web ? e.message : `$${e.message} ($${by.shown}$${line()})`) }
       const module = { at, shown: got.address, address: got.address, web: true }
-      if (/json/i.test(got.kind)) return put(module, `export default $${got.text}`)
+      if (/json/i.test(got.kind)) return put(module, asModule(got.text, got.address))
       if (!/(java|ecma)script/i.test(got.kind)) throw new Error(`$${got.address} is no script$${/css/.test(got.kind) ? '. Name it in page.html with <link rel=\"stylesheet\" href=\"...\">' : `, but $${got.kind || 'nobody says what'}`}$${by.web ? '' : ` ($${by.shown}$${line()})`}`)
       const no = fault(reads, got.text)
       if (no) throw new Error(`$${no.message} ($${got.address}:$${no.line})`)
       // Some find what lies beside them by their own address.
-      const code = led(module, got.text), here = code.replace(/\\bimport\\.meta\\.url\\b/g, JSON.stringify(got.address))
-      // In a text it is no address, and the quotes would end that.
-      put(module, `$${fault(reads, here) ? code : here}\\n//# sourceURL=$${got.address}`)
+      let code = led(module, got.text)
+      for (const { index } of [...code.matchAll(/\\bimport\\.meta\\.url\\b/g)].reverse()) {
+        const now = code.slice(0, index) + JSON.stringify(got.address) + code.slice(index + 'import.meta.url'.length)
+        // In a text it is no address, and the quotes would end that.
+        if (!fault(reads, now)) code = now
+      }
+      put(module, `$${code}\\n//# sourceURL=$${got.address}`)
     })
   }
 
@@ -244,7 +255,14 @@ const loader = (folder, imports, fetched) => {
       for (let n = 0; n < work.length; n++) await work[n]
       const tied = new Map()
       for (const m of modules.values()) try { tied.set(addressOf(m.at), new vm.SourceTextModule(m.code, { identifier: m.shown })) } catch (e) { throw new Error(`$${e.message} ($${m.shown})`) }
-      for (const [at, m] of tied) if (m.status === 'unlinked') try { await m.link(to => tied.get(to)) } catch (e) { throw new Error(`$${e.message} ($${m.identifier})`) }
+      // First what is imported: so a fault names the file whose import is wrong, and not the one that brings that file in.
+      const seen = new Set(), tie = async m => {
+        if (!m || seen.has(m)) return
+        seen.add(m)
+        for (const to of m.dependencySpecifiers) await tie(tied.get(to))
+        if (m.status === 'unlinked') try { await m.link(to => tied.get(to)) } catch (e) { throw new Error(`$${e.message} ($${m.identifier})`) }
+      }
+      for (const m of tied.values()) await tie(m)
     },
   }
 }
@@ -287,6 +305,7 @@ export const view = async folder => {
     try { new vm.Script(text) } catch (e) {
       const no = fault(reads, text), at = `($${module.shown}$${module.web ? '' : ':' + (no?.line ?? one.line)})`
       if (no && fault(typed, text)) throw new Error(`$${no.message} $${at}`)
+      if (!no) try { new vm.SourceTextModule(text) } catch { throw new Error(`$${e.message} $${at}`) }
       throw new Error(`$${no ? 'TypeScript' : 'An import, or an await outside of a function,'} only works with <script type=\"module\"> $${at}`)
     }
     let all = []
