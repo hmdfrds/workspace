@@ -11,7 +11,7 @@ Each step is a [milestone](https://github.com/hmdfrds/workspace/milestones), wit
 | **3 Changes** | The new foundation: what changed, what must be read, what it touches (#92). | Two sentences about what the AI really changed (#64), projects in WSL feel slow (#515), a link that shows the state of its change (#197), your own rules for what stands out (#198). |
 | **4 Map** | The code from above, and what belongs together. | The new drawing: what is in work, a change, an answer (#312, #93). |
 | **5 Wiki** | Pages about the projects, written by you and the AI, with every older version. | What only real pages can show (#94), and the new drawings of glideboard (#350). |
-| **Custom pages** | Tools that the AI writes: questions and acts, for agents and a terminal (#1057, #1076, [pages.md](design/pages.md)). | Data that stays (#1089), a Linux, the try, and a page that one can see (#970). |
+| **Custom pages** | Tools that the AI writes: questions and acts, for agents and a terminal (#1057, #1076, [pages.md](design/pages.md)). | Data that stays (#1089), a Linux (#1151), and a page that one can see (#1153). |
 | **Brainstorming** | Nothing to see yet. The drawing has a yes (1 January 2027), and a brainstorm can be kept, with its rules, and read by every AI and in a terminal ([brainstorming.md](design/brainstorming.md)). | Its own agent, then the page (#1083). |
 | **6 Search** | One field over pages, tasks, days and tags (#95). | Three answers that are not quite true (#1129). |
 | **7 Chat and Agents** | The one conversation with the AI and its helpers, and opencode inside the window (#228). | Both thought through once more from the ground (#516). |
