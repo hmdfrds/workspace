@@ -145,7 +145,7 @@ sequenceDiagram
 
 - **Each press says which page the person saw**, and that is always the last one from the disk. A number that the window makes up for its own page can belong to a change of the agent.
 - **A press that is refused gives its words back** into their field, with the reason. When the question reads otherwise by now, the person sees the new words first and presses once more.
-- **Only the beginning of a brainstorm waits.** Its name is the time, and the keeper gives it. Until then the button is busy, and the sentence stays in its field.
+- **Only the beginning of a brainstorm waits.** Its name is the time, and the keeper gives it. Until then the button is busy, and the sentence stands there to be read.
 - **When the disk cannot say whether it has a press,** the words stay in their field with that reason. Pressed once more they are the same press, with the same page and the same time (`Tried` in `typed.blood`). So there is one of it, and not two, also a day later. Words that were typed on are a new one.
 - **A question takes a ready answer half a second after it came,** and not sooner. The next one stands where the last one stood, so the second click of a double click would answer it unread. Chromium holds its own questions back in the same way, "to prevent potentially unintentional user interaction with a UI element", for as long as a double click may take ([input_event_activation_protector.h](https://chromium.googlesource.com/chromium/src/+/main/ui/views/input_event_activation_protector.h)). Typed words are meant, so they go at once.
 - **Why something was not done stands above every part of the screen.** With little room only one part is there, and the reason belongs to whichever it is.
