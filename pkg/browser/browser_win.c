@@ -330,8 +330,10 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
         case WM_MOVE: for (View *v = g.views; v; v = v->next) if (v->controller) ICoreWebView2Controller_NotifyParentWindowPositionChanged(v->controller); break;
         // Small or hidden, Blood draws no picture any more (shell_win.c:4344 of v0.0.28), so nobody else would say it. Only a change counts: a page opens in a picture, so the window is seen then.
         case WM_WINDOWPOSCHANGED: {
+            UINT what = ((const WINDOWPOS *)l)->flags;
+            if (what & (SWP_HIDEWINDOW | SWP_SHOWWINDOW)) g.hidden = (what & SWP_HIDEWINDOW) != 0;
             LRESULT how = DefSubclassProc(window, code, w, l);
-            BOOL away = !IsWindowVisible(window) || IsIconic(window);
+            BOOL away = g.hidden || IsIconic(window);
             if (away != g.away) { g.away = away; for (View *v = g.views; v; v = v->next) tell_seen(v); }
             return how;
         }
@@ -375,6 +377,6 @@ void workspace_view_end(void) {
     RemoveWindowSubclass(g.window, heard, OURS);
     workspace_view_empty();
     // The three texts stay: the thread that goes ahead may still read two of them, and the program ends.
-    g.window = NULL; g.keys = 0; g.many_leads = 0; g.pulled = g.down = g.warming = FALSE;
+    g.window = NULL; g.keys = 0; g.many_leads = 0; g.pulled = g.down = g.warming = g.hidden = g.away = FALSE;
     CoUninitialize();
 }
