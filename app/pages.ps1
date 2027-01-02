@@ -73,6 +73,19 @@ function Ask([string[]]$Words, [int]$Code, [string]$Has) {
     Write-Host ('{0,5:n2} s  ws {1}' -f $took, ($Words -join ' '))
     [pscustomobject]@{ said = $said; took = $took }
 }
+# Starts the server of the page. Whoever asks hears within 20 s, and then the answer can be that the run still waits, with its number: the first start of node on a fresh machine of GitHub took longer than that (#1302).
+function Start-Api {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $words = 'pages', 'do', 'shop', '1', 'up', "port=$port"
+    while ($true) {
+        $said = (& $ws @words 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $said.Contains('api is up.')) { break }
+        if ($LASTEXITCODE -ne 1 -or $said -notmatch '^Run (\d+) \(shop up\) waits for api: ' -or $clock.Elapsed.TotalSeconds -gt 120) { throw "The server is not up after $($clock.Elapsed.TotalSeconds) s: $said" }
+        $words = 'pages', 'run', $Matches[1]
+        Write-Host "        $said"
+    }
+    Write-Host ('{0,5:n2} s  ws pages do shop 1 up port={1}' -f $clock.Elapsed.TotalSeconds, $port)
+}
 # While a page may be writing to it: one that is only shared for reading would make its write fail.
 function Read-Notes {
     $file = [IO.File]::Open("$page/notes.txt", 'OpenOrCreate', 'Read', 'ReadWrite')
@@ -138,7 +151,7 @@ try {
     $null = Ask @('pages', 'ask', 'shop', 'next') 0 '0 nothing 0'
 
     # A server stays when its act is over, whoever asks for the list sees it, and its number ends it with all that it has started.
-    $null = Ask @('pages', 'do', 'shop', '1', 'up', "port=$port") 0 'api is up.'
+    Start-Api
     if ((Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing).Content -ne 'from the shop') { throw 'The server says something else' }
     $list = Ask @('pages') 0 " at port $port, started by a terminal."
     if ($list.said -notmatch '(\d+)  shop api: up for ') { throw "The list does not name the server: $($list.said)" }
@@ -146,7 +159,7 @@ try {
     $null = Ask @('pages', 'run', $server) 0 'listens'
     $null = Ask @('pages', 'stop', $server) 0 'api of shop is down.'
     if (Test-Port) { throw 'It is told as down, and its port is not free' }
-    $null = Ask @('pages', 'do', 'shop', '1', 'up', "port=$port") 0 'api is up.'
+    Start-Api
 
     # A long answer comes whole, letter for letter, and the window goes on meanwhile. Three others ask at the same time, as agents do. 12 MB with their JSON are just below the 16 MB that a page may say at once.
     $null = New-Item -ItemType Directory "$top/said"
@@ -198,7 +211,7 @@ try {
     $process = Start-Process $Program -PassThru
     $null = Wait-Window $process
     Wait-Projects
-    $null = Ask @('pages', 'do', 'shop', '1', 'up', "port=$port") 0 'api is up.'
+    Start-Api
     $caller = Start-Process $ws 'pages', 'do', 'shop', '1', 'half' -PassThru -WindowStyle Hidden -RedirectStandardError "$top/said/half" -RedirectStandardOutput "$top/said/half.out"
     $null = $caller.Handle    # Else its exit code is lost.
     $clock = [Diagnostics.Stopwatch]::StartNew()
