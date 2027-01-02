@@ -131,7 +131,7 @@ Settings and Secrets measure content that wraps as it is drawn (`pkg/look/roll.b
 
 ## 3. Sessions in the menu
 
-`pkg/opencode/sessions.blood` reads up to 100 unarchived top-level sessions on the server, newest changes first. It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
+The list has the 100 unarchived top-level sessions of the server that changed last, and each other one that is at work (`State.beside`, `pkg/talk/rows.blood`; [whose it is](conversation.md#whose-it-is)). It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
 
 | Label | Meaning |
 |---|---|
@@ -139,6 +139,7 @@ Settings and Secrets measure content that wraps as it is drawn (`pkg/look/roll.b
 | **answered** | A session ended normally and has yet to be seen. |
 | **no answer** | It failed or was interrupted and has yet to be seen. |
 | with the AI | The session or a helper is working. It goes with the quieter rows. |
+| nothing | Its last turn was cut, for example by a restart. How an earlier turn ended is no news then. |
 
 An end counts as seen when OpenCode's viewing time reaches its idle time. Ends that predate the Workspace chat are left out. A click on × marks that end seen. A new end can appear again. Losing the connection removes session rows. When the server cannot report what its sessions ask, Workspace says so. The program keeps no second history of these sessions (`pkg/sent/sessions.blood`).
 
@@ -175,7 +176,9 @@ The chat ID lives in `chat.json`. A worker reads it, and until it answers the ch
 
 Our part says too that it is there, each time opencode has set it up (`rpc.workspaceChat.loaded`, `pkg/opencode/policy.blood`). That is needed because opencode tells of a loading only when its list of plugins reads differently (`core/src/state.ts:142`, v2.6.4 and v2.7.0), and it reads the same when a new Workspace has written our file anew. The window would keep the ticket of the part that is gone, and the first Stop would be refused.
 
-Our part names itself in its notice, and after the one of opencode it is asked who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+After either notice our part is asked who it is now (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+
+Our part names itself in its notice too, which spares the question when the window knows it. But the name alone proves nothing: on a busy computer the notice of a part that was replaced since came behind the greeting by the new one (11 of 84 runs on GitHub, #1307), and the same part was greeted twice ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1307-greetings)).
 
 The messages are told after one question to our part. What it cannot say at once follows by itself. Only that first question takes a new ticket. The later ones just look, so a Check that somebody presses in the meantime keeps a ticket that is good.
 

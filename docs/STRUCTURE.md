@@ -107,7 +107,7 @@ just asks for them ([design/search.md](design/search.md)).
 What the window asks every page (draw yourself, take the keys again, which text is open, where do pasted words go, what is wrong with you) stands in
 `app/pages.blood`, one function for each question, without a `_`. So a page that lacks an answer does not build.
 
-The operations in `app/commands.blood` supply the terminal help, Lead's tool, the reads allowed on a page and what a custom page can ask and do (`app/page_calls.blood`). The window dispatches
+What one can do with the things of an area that has acts comes from that area ([acts.md](design/acts.md), `app/acts.blood`). For all others the operations in `app/commands.blood` supply the terminal help, Lead's tool, the reads allowed on a page and what a custom page can ask and do (`app/page_calls.blood`). The window dispatches
 a checked request in `app/asked.blood`. Only the owning area decides what happened. The terminal prints words and Lead reads the outcome as data.
 
 What the AI shows is a second window state with the same pages, made for that one look (`app/shown.blood`), so no area has to know that it is shown.
@@ -125,6 +125,13 @@ Every area has the same outside, so that whoever knows one knows all of them:
 | `State.on(mut s, msg, mut cmds) -> Option<Out>` | how it answers. `Out` is what only the program can do: open a link, use the clipboard, ask the AI |
 | `State.jobs` and `do_job(job)` | all work on the disk and everything slow, done by a worker behind the window; the answer comes back as a `Msg`. Who writes files has a keeper that lives with the worker ([saving.md](design/saving.md)) |
 | `State.wants` and `State.work()` | what was clicked, made into jobs once in every turn, after the passwords are out of the words. It has no right to the disk |
+
+An area whose acts have moved to [acts.md](design/acts.md) has two more. Settings is the first one (#1120):
+
+| Name | What it is |
+|---|---|
+| `Change` | everything that one can do with its things, as a closed list with values. Each is a button, a key, and a command at the door |
+| `State.act(change, asked)` | the only way in, for a click and for the door. It asks `can` once more, and the answer comes back by the number of who asked |
 
 So drawing and answering never touch the disk, the network or the clipboard, and an area is tested without any of them.
 This is `ui.App` of Blood's own toolkit (`pkg/ui/step.blood`, 0.0.21) with one thing added: `Out`. An area has its own
