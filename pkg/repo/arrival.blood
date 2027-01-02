@@ -8,10 +8,19 @@ namespace repo
 @derive(Copy, Eq)
 pub enum Is { There, Copy, Lines, Part, Missing, Back, Unknown }
 
+/// What could not be read for an answer, and why. Nothing when `why` is empty. `silent`: git said nothing this time, so it can be asked again (`Arrival.is_silent`); else it is not on this computer, or
+/// too large, and that holds.
+@derive(Eq)
+pub struct Untold { why: str = "", silent: bool = false }
+
+/// The same for the answer. `No`: everything was read, and there was nothing to compare.
+@derive(Copy, Eq)
+priv enum Unseen { No, Absent, Silent }
+
 /// What a line has of a change. Nobody outside of this package can write one down, and it derives nothing that reads one out of a text (Blood: "only in its namespace", docs/guide/language.md),
 /// so what a page shows was proven. `by`: the commit of the line that brought it, or that names it, and `at` when that came. `found` of `all` lines are there.
 @derive(Eq)
-pub struct Arrival { priv change: str, priv line: str, priv is: Is, priv by: str, priv at: i64, priv found: u64, priv all: u64, priv why: str }
+pub struct Arrival { priv change: str, priv line: str, priv is: Is, priv by: str, priv at: i64, priv found: u64, priv all: u64, priv why: str, priv unseen: Unseen }
 
 pub fn Arrival.is(a: Arrival) -> Is { a.is }
 
@@ -21,8 +30,17 @@ pub fn Arrival.change(a: Arrival) -> str { a.change.clone() }
 /// The commit of the line, and when it came there; also of a part.
 pub fn Arrival.by(a: Arrival) -> Option<(str, i64)> { if a.by == "" { .None } else { .Some((a.by.clone(), a.at)) } }
 
+/// Git said nothing, so the next time it may say more.
+pub fn Arrival.is_silent(a: Arrival) -> bool { a.unseen == Unseen.Silent }
+
+/// Something that it hangs on could not be read, now or at all on this computer.
+pub fn Arrival.is_unread(a: Arrival) -> bool { a.unseen != Unseen.No }
+
+/// A commit of the line brought all of it, and is known.
+pub fn Arrival.has_commit(a: Arrival) -> bool { a.is == Is.There || a.is == Is.Copy }
+
 /// All of it is there.
-pub fn Arrival.is_whole(a: Arrival) -> bool { a.is == Is.There || a.is == Is.Copy || a.is == Is.Lines }
+pub fn Arrival.is_whole(a: Arrival) -> bool { a.has_commit() || a.is == Is.Lines }
 
 /// The only words for it in the program. "Not there" always has its numbers: 9 of 204 known ports were written anew, and one of them has 8 of 45 lines.
 pub fn Arrival.says(a: Arrival) -> str {
@@ -49,29 +67,44 @@ pub fn Look.by_name(l: Look, line: str, same: Vec<bool>) -> Option<Arrival> {
 }
 
 /// What the lines say, once the names alone do not know it. `pair`: how much of it the first hint wrote too. `now`: how much of it the files of the line have today.
-/// `silent`: why no line could be counted, when that was not the change itself.
-pub fn Look.by_lines(l: Look, line: str, same: Vec<bool>, pair: Share, now: Share, silent: str = "") -> Arrival {
+/// `lack`: what of that could not be read; the share that hangs on it is empty then.
+pub fn Look.by_lines(l: Look, line: str, same: Vec<bool>, pair: Share, now: Share, lack: Untold = Untold {}) -> Arrival {
     // `by_name` leaves the very patch only where that was taken back.
     let taken = l.back || same.any(|x| x)
-    if taken || l.hints.len() == 0 { return l.as_lines(line, now, taken, silent) }
-    let first = l.hints[0]
+    if taken { return l.as_lines(line, now, true, lack) }
+    let first: Option<Hint> = if l.hints.len() > 0 { .Some(l.hints[0].clone()) } else { .None }
+    if first is .Some(h) && pair.tells() == Told.There { return if h.back { l.as_lines(line, now, true, lack) } else { Arrival { found: pair.found, all: pair.all, ..l.as_copy(line, h) } } }
+    let today = l.as_lines(line, now, false, lack)
+    // What the files of the line say is the least that is there. All of its lines are all of them, whatever the rest would say; only a git that was silent may still name what brought them.
+    if lack.why != "" { return if today.is == Is.Lines && !lack.silent { Arrival { why: "but ${lack.why}", ..today } } else { l.unsaid(line, lack) } }
+    let .Some(first) = first else { return l.ended(line, today) }
     match pair.tells() {
-        .There => return if first.back { l.as_lines(line, now, true, silent) } else { Arrival { found: pair.found, all: pair.all, ..l.as_copy(line, first) } }
-        .Nothing => return Arrival { by: first.sha.clone(), at: first.at, ..l.as_unknown(line, silent) }
+        .There => {}
+        .Nothing => return l.unsaid(line, lack)
         // What that commit wrote, or what stands there today: whichever is more.
         .Check => if !first.back && (now.all == 0 || pair.found * now.all > now.found * pair.all) { return Arrival { is: .Part, by: first.sha.clone(), at: first.at, found: pair.found, all: pair.all, ..l.open(line) } }
         .Missing => {}
     }
-    let all = l.as_lines(line, now, false, silent)
-    if all.is != Is.Missing { return all }
+    if today.is != Is.Missing { return today }
     // Under a quarter a title was chance, but a number never is: a fix was brought over without its 164 lines of tests, and "not there" would make somebody bring it twice.
     for n in 0..l.hints.len() {
         let x = l.hints[n]
         if !x.number || x.back { continue }
         let s = if n == 0 { pair } else { now }
-        return Arrival { is: .Part, by: x.sha.clone(), at: x.at, found: s.found, all: s.all, ..all }
+        return Arrival { is: .Part, by: x.sha.clone(), at: x.at, found: s.found, all: s.all, ..today }
     }
-    all
+    l.ended(line, today)
+}
+
+/// With the commit that may have brought it.
+priv fn Look.unsaid(l: Look, line: str, lack: Untold) -> Arrival {
+    let none = l.as_unknown(line, lack)
+    if l.hints.len() > 0 { Arrival { by: l.hints[0].sha.clone(), at: l.hints[0].at, ..none } } else { none }
+}
+
+/// "Not there" needs the whole history of the line since the change was written: a copy of it could lie behind the place where the reading ends (`Look.dark`).
+priv fn Look.ended(l: Look, line: str, a: Arrival) -> Arrival {
+    if a.is == Is.Missing && l.dark { l.as_unknown(line, Untold { why: "what was read of ${line} ends after it was written" }) } else { a }
 }
 
 /// Its branch came as the one commit `by` (vcs/landed.blood), so each row of it is there. Nothing when that commit was taken back, which `r` is told, or when the line has the row by itself.
@@ -81,18 +114,21 @@ pub fn History.as_one(h: History, k: LineNames, l: Landing, mut r: RowLook, line
     .Some(Arrival { is: .Copy, by: by.sha.clone(), at: by.at, ..r.whole.open(line) })
 }
 
-/// Git gave no answer, or the question was too large.
-pub fn Look.as_unknown(l: Look, line: str, why: str) -> Arrival { Arrival { why: if why != "" { why.clone() } else if l.before == "" { "what was there before it is not on this computer" } else { "it has no lines to compare" }, ..l.open(line) } }
+/// Git gave no answer, the question was too large, or there is nothing to compare.
+pub fn Look.as_unknown(l: Look, line: str, lack: Untold) -> Arrival {
+    if lack.why != "" { return Arrival { why: lack.why.clone(), unseen: if lack.silent { .Silent } else { .Absent }, ..l.open(line) } }
+    if l.before == "" { Arrival { why: "what was there before it is not on this computer", unseen: .Absent, ..l.open(line) } } else { Arrival { why: "it has no lines to compare", ..l.open(line) } }
+}
 
-priv fn Look.open(l: Look, line: str) -> Arrival { Arrival { change: l.sha.clone(), line: line.clone(), is: .Unknown, by: "", at: 0, found: 0, all: 0, why: "" } }
+priv fn Look.open(l: Look, line: str) -> Arrival { Arrival { change: l.sha.clone(), line: line.clone(), is: .Unknown, by: "", at: 0, found: 0, all: 0, why: "", unseen: .No } }
 
 priv fn Look.as_copy(l: Look, line: str, h: Hint) -> Arrival { Arrival { is: .Copy, by: h.sha.clone(), at: h.at, ..l.open(line) } }
 
 /// `taken`: it was there, and somebody took it back.
-priv fn Look.as_lines(l: Look, line: str, now: Share, taken: bool, silent: str) -> Arrival {
+priv fn Look.as_lines(l: Look, line: str, now: Share, taken: bool, lack: Untold) -> Arrival {
     let a = Arrival { found: now.found, all: now.all, ..l.open(line) }
     match now.tells() {
-        .Nothing => l.as_unknown(line, if taken && silent == "" { "it was taken back there, and it has no lines to compare" } else { silent })
+        .Nothing => { let none = l.as_unknown(line, lack); if taken && none.unseen == Unseen.No { Arrival { why: "it was taken back there, and it has no lines to compare", ..none } } else { none } }
         // The same lines came again with another commit.
         .There => if !taken { Arrival { is: .Lines, ..a } } else if l.has { Arrival { is: .There, by: l.sha.clone(), at: l.at, ..a } } else { Arrival { is: .Lines, why: "what brought it was taken back", ..a } }
         .Check => Arrival { is: if taken { .Back } else { .Part }, ..a }
@@ -117,7 +153,13 @@ pub fn RowLook.says(r: RowLook, own: Vec<Arrival>, whole: Option<Arrival>) -> Ar
         return Arrival { change: r.whole.sha.clone(), is: .Lines, by: "", at: 0, why: if sure.by == "" { "" } else { "a part of it as ${short_sha(sure.by)}" }, ..sure }
     }
     let all = Arrival { change: r.whole.sha.clone(), ..match whole { .Some(w) => w.clone(), .None => own[0].clone() } }
+    if all.is_whole() { return all }
+    // Nobody knows yet what this one of its commits would have said.
+    for a in own { if a.is_silent() { return Arrival { change: r.whole.sha.clone(), ..a.clone() } } }
+    if all.is != Is.Missing { return all }
     // A commit of it that was found by a name keeps the row from a plain no. One that stands there by its lines alone does not: 16 rows would be called so by chance.
-    if all.is == Is.Missing && last is .Some(x) { return Arrival { is: .Part, by: x.by.clone(), at: x.at, ..all } }
+    if last is .Some(x) { return Arrival { is: .Part, by: x.by.clone(), at: x.at, ..all } }
+    // So does one that nobody can compare, for it is not here.
+    for a in own { if a.unseen == Unseen.Absent { return Arrival { change: r.whole.sha.clone(), ..a.clone() } } }
     all
 }

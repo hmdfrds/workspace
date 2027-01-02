@@ -14,7 +14,7 @@ flowchart TD
   B -- no --> T["in 9_x as 1a2b3c4"]
   B -- yes --> C
   C --> R["its lines are there / in part / not there / taken back"]
-  C -- "git is silent, nothing to compare, a cut clone" --> U["not known, and why"]
+  C -- "git is silent, nothing to compare,<br>or the reading ends before the change" --> U["not known, and why"]
 ```
 
 ## What it says
@@ -23,7 +23,7 @@ flowchart TD
 |---|---|
 | The line has the commit | in develop |
 | Another commit brought all of it | in 9_x as 1a2b3c4 |
-| All lines stand there, but no commit is known. This finishes no work | its lines are in 9_x, no commit of it is known |
+| All lines stand there, but no commit is known. This finishes no work | its lines are in 9_x, no commit of it is known; or: its lines are in 9_x, but 1a2b3c4, which may have brought it, has more than 500 files |
 | A part | 12 of 40 lines are in 9_x; or: in 9_x as 1a2b3c4, with 12 of its 40 lines |
 | No | not in 9_x, 8 of 45 lines are there |
 | Taken back | taken back in develop; or: taken back in develop, 11 of its 33 lines still stand |
@@ -40,6 +40,11 @@ flowchart TD
 5. **The files of the line today**, whole files, or what the named commit wrote, whichever is more. From 85 % on it is there, from 25 % in part. Under that a title was chance. **A number never is**: whoever made the copy wrote it down, so it stays "in part", also with few lines. Else somebody brings a security fix twice because it came without its tests.
 6. **Taken back**: a revert names it by number, or quotes its title. Then the lines have the last word. A revert that was itself taken back counts for nothing.
 
+7. **What could not be read is never a no**, and it takes nothing away from what was read.
+   - Three things can be missing, and each costs only what hangs on it: the change itself, the commit that may have brought it, or what the line has today. When the second is missing and all lines stand there, they are there.
+   - Some of it stays away: a commit with more than 500 files, or contents that a clone never fetched. Something else is only silent: a git that took too long. The answer says which of the two it is, and only the second is asked again by itself.
+   - **"Not there" needs the whole history of the line since the change was written.** Where the reading ends later than that, in a shallow clone or behind the newest 200,000 commits, a copy could lie behind the end. So it is not known.
+
 **A row with several commits** is asked commit by commit. All there: there, and only as sure as the least sure of them. Else all that it brought is asked as one.
 
 Code: [known.blood](../../pkg/repo/known.blood) (names), [arrival.blood](../../pkg/repo/arrival.blood) (the rule and the words), [vcs/arrival.blood](../../pkg/vcs/arrival.blood) (the one door to git).
@@ -49,6 +54,10 @@ Code: [known.blood](../../pkg/repo/known.blood) (names), [arrival.blood](../../p
 - Both histories are read whole. In DSpace 733 of 738 copies lie in the history that both versions have, because its releases are merged back. `git log new ^old` cannot see them, and names 1,373 commits; 432 are really not there.
 - The rows come at once. Then 50 at a time are looked at, the newest first, by one worker, only while somebody looks at the page, or at the Map, which counts the same rows. A row that is still open is never counted as missing, and until the last one the Map says "Reading what changed …".
 - The list shows what the older version lacks. What it has already is one click away, each row with its commit there.
+- **Lines without a commit stay with what is missing**, and the line above counts them by themselves ("28 by their lines alone"). They finish no work: 14 of 1,317 commits looked so before they had landed.
+- **An answer belongs to a commit and to the place where the older version stood**, never to a place in the list. So whatever comes to the newer version, nobody asks twice. When the older one moves, everything is asked anew.
+- **Where git said nothing it is asked again** at the next look, then after two, four and at most 64 of them, as on the Map (`reading.Hush`). What is not on this computer is asked again when something moved in the project. Until then the old answer stays.
+- A list that is empty says "every change" or "no change" only when all of it was read ([nothing.md](nothing.md)).
 - "Ask" gives the AI both halves with the same words.
 
 ## Why no page can go around it
