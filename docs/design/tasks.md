@@ -159,7 +159,7 @@ If the disk refuses a [list write](../../pkg/tasks/pending.blood), Tasks reads i
 
 A click that could not be recorded needs another click. For a task already accepted, changes to the list stay in memory and get another try. Its warning goes when the check or save succeeds. A refused move still says why it failed. [The window test](../../app/refused_tests.blood) tries both kinds of refusal at each write.
 
-The record keeps the file name, operation, dates, row numbers and fingerprints of the expected text. Undo of a reminder also keeps the removed dates, spaces and positions. The task body and the lines themselves stay out of the record.
+The record keeps the file name, operation, dates, which of the equal lines it was, and fingerprints of the expected text. Undo of a reminder also keeps the removed dates, spaces and positions. The task body and the lines themselves stay out of the record.
 
 These are separate file saves. You can see one finish before another. The checks cannot distinguish a file replaced with identical words and the same modification time. A newer unrelated edit can also stop a recovered change. [Tests on disk](../../app/linked_box_tests.blood) cover a refused move, a delayed save and restarts.
 
