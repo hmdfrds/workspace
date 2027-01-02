@@ -234,11 +234,18 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
     W -- no --> H
   ```
 
-- So the work stays here when one commit was made quietly (`-q`), amended, or made on a second branch or on none.
-  Lead tells its helpers to commit without `-q`.
+- So the work stays here when one commit was made quietly (`-q`), amended, or made on a second branch or on none. The same
+  when the line is not in what opencode kept: behind `| tail -3`, in the middle of a very long output, or with fewer than seven
+  letters of the id (`core.abbrev`). Lead tells its helpers to commit without `-q`.
+- A command that went on in the background (`git commit … && npm test`) ends in a message of its own, and the line is read there.
+  Git's log is searched for the first two minutes of it. A commit that comes later, behind long tests, stays here.
 - A changed file that is not committed keeps the work here too: “not all of it is committed”. Files that git does not know are
-  no reason, for every run of tests leaves some behind. When the project's settings name a program to compare files
-  (a `filter`), Workspace does not start it, and the line says “cannot check its files”.
+  no reason, for every run of tests leaves some behind. Git is asked with the settings of the person: with others it calls clean
+  files changed (`core.autocrlf`), or does not look at all (`safe.directory`). When the project's own settings name a program to
+  compare files (a `filter`), Workspace does not start it, and the line says “cannot check its files”. One that the person
+  installed for all projects runs, as in Changes.
+- A project inside the project (a submodule) counts by its commit. A changed file in there is no reason: to see it, git would start
+  the programs that its settings name.
 - Any program can print such a line. So a helper that only prints one, for a branch that fits everything else, would count as its maker.
 - The worker checks the saved choice, the repository, the branch, its checkout and every parent again.
   Only the named branch can be created. [Git's empty lease](https://git-scm.com/docs/git-push)
