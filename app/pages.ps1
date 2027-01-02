@@ -73,14 +73,17 @@ function Ask([string[]]$Words, [int]$Code, [string]$Has) {
     Write-Host ('{0,5:n2} s  ws {1}' -f $took, ($Words -join ' '))
     [pscustomobject]@{ said = $said; took = $took }
 }
-# Starts the server of the page. Whoever asks hears within 20 s, and then the answer can be that the run still waits, with its number: the first start of node on a fresh machine of GitHub took longer than that (#1302).
+# Starts the server of the page. Whoever asks hears within 20 s, and then the answer is how far the run is, with its number: the first start of node on a fresh machine of GitHub took longer than that (#1302).
+# A port that was open before we asked again, and that the program still does not see after its 20 s, is a fault of the program and not a slow node.
 function Start-Api {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $words = 'pages', 'do', 'shop', '1', 'up', "port=$port"
     while ($true) {
+        $open = Test-Port
         $said = (& $ws @words 2>&1 | Out-String).Trim()
         if ($LASTEXITCODE -eq 0 -and $said.Contains('api is up.')) { break }
-        if ($LASTEXITCODE -ne 1 -or $said -notmatch '^Run (\d+) \(shop up\) waits for api: ' -or $clock.Elapsed.TotalSeconds -gt 120) { throw "The server is not up after $($clock.Elapsed.TotalSeconds) s: $said" }
+        if ($open -and $said.Contains('nobody listens at port')) { throw "Somebody has listened at port $port since before this was asked: $said" }
+        if ($LASTEXITCODE -ne 1 -or $said -notmatch '(?s)^Run (\d+) \(shop up\) .*Get its answer with ws pages run \1[,.]' -or $clock.Elapsed.TotalSeconds -gt 120) { throw "The server is not up after $($clock.Elapsed.TotalSeconds) s: $said" }
         $words = 'pages', 'run', $Matches[1]
         Write-Host "        $said"
     }
