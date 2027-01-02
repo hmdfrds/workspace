@@ -10,12 +10,12 @@ M = [
  ('6 saves pile up', 'brainstorm.blood', 'if going || s.due && s.keeping == 0 {', 'if going || s.due {'),
  ('7a the question of the brainstorm that is open', 'given.blood', 'if name == x.name && page.question(id) is .Some(q) { t.to = q.words.clone() }', 'if name == x.name { t.to = s.question_words(id) } else { let _ = page }'),
  ('7b an empty field keeps the old question', 'typed.blood', '    s.typed[ix].to = to\n', '    let _ = to\n'),
- ('8 the second click answers', 'brainstorm.blood', '    s.came = .Some(s.time.ms)\n    true\n}\n\n/// A press', '    s.came = .None\n    true\n}\n\n/// A press'),
- ('8b words that stood there before answer a new question', 'brainstorm.blood', 'if field is .Answer { .. } && s.is_new() { return }', 'if field is .Answer { .. } && ready != "" && s.is_new() { return }'),
- ('8c whoever clicks on answers it after half a second', 'brainstorm.blood', '{ return false }\n    s.came = .Some(s.time.ms)\n    true', '{ return false }\n    true'),
- ('8d a clock that was set back holds everybody up', 'brainstorm.blood', 'if s.time.ms < at || s.time.ms - at >= SECOND_CLICK { return false }', 'if s.time.ms >= at && s.time.ms - at >= SECOND_CLICK { return false }'),
- ('8e a question that comes back between two messages is not new', 'brainstorm.blood', 'let other = s.look_beside()', 'let other = false'),
- ('8f whoever types has not read it', 'typed.blood', 's.beside = s.in_sight(); s.came = .None }', 's.beside = s.in_sight() }'),
+ ('8 the second click answers', 'came.blood', '    c.what = what.clone()\n    c.at = .Some(now)\n    true', '    c.what = what.clone()\n    c.at = .None\n    let _ = now\n    true'),
+ ('8b words that stood there before answer a new question', 'brainstorm.blood', 'if field is .Answer { .. } && s.beside.is_new(s.time.ms) { return }', 'if field is .Answer { .. } && ready != "" && s.beside.is_new(s.time.ms) { return }'),
+ ('8c whoever clicks on answers it after half a second', 'came.blood', '{ return false }\n    c.at = .Some(now)\n    true', '{ return false }\n    true'),
+ ('8d a clock that was set back holds everybody up', 'came.blood', 'if now < at || now - at >= SECOND_CLICK { return false }', 'if now >= at && now - at >= SECOND_CLICK { return false }'),
+ ('8e a question that comes back between two messages is not new', 'brainstorm.blood', 'let other = s.look_again()', 'let other = false'),
+ ('8f whoever types has not read it', 'came.blood', 'c.what = what.clone(); c.at = .None }', 'c.what = what.clone() }'),
  ('9a a beginning once more is another one', 'given.blood', 'given: [], at: x.press.at.clone()', 'given: [], at: s.time.clone()'),
  ('9b a press once more is another one', 'person.blood', 'if before.presses.any(|x| x.ms == p.at.ms) { return .Nothing }', 'if false { return .Nothing }'),
  ('9c whoever types on has pressed it still', 'typed.blood', '    s.typed[ix].press = .None\n    s.typed[ix].back = false\n', '    s.typed[ix].back = false\n'),
@@ -25,8 +25,8 @@ M = [
  ('11c the list does not say it', 'list.blood', 'return "Cannot be read"', 'return ""'),
  ('12 any answer clears the folder', 'given.blood', 'if r.nr == s.looking { s.looking = 0; s.unread = r.wrong.clone() }', 'if r.nr == s.looking { s.looking = 0 }; s.unread = r.wrong.clone()'),
  ('12b the folder is never told', 'given.blood', 's.looking = 0; s.unread = r.wrong.clone()', 's.looking = 0'),
- ('13 the next question stands scrolled', 'brainstorm.blood', '    s.rolls.side = look.Roll {}\n', ''),
- ('14 the keys are lost after an answer', 'brainstorm.blood', '{ s.side = .At(id.clone()); cmds.focus(s.keys_beside()) }\n        // Its', '{ s.side = .At(id.clone()) }\n        // Its'),
+ ('13 the next question stands scrolled', 'came.blood', 'if other { s.rolls.side = look.Roll {} }', ''),
+ ('14 the keys are lost after an answer', 'brainstorm.blood', '{ s.side = .At(id.clone()); cmds.focus(s.keys_beside(ready == "")) }', '{ s.side = .At(id.clone()) }'),
  ('15 Esc forgets a change', 'brainstorm.blood', 't.of == s.opened && t.is_same()) { s.close_same() }', 't.of == s.opened && t.is_change()) { s.typed.retain(|t| !t.is_change()) }'),
  ('17 every answer draws', 'given.blood', 'next.sight() == s.sight()', 'next.sight() == s.sight() && false'),
  ('17b a new page is not drawn', 'given.blood', 'now: s.now.clone(), own', 'now: .None, own'),
@@ -53,9 +53,9 @@ M = [
  ('33b words bring the keys with them', 'typed.blood', '    t.press = .None\n    t.text.keys = false\n', '    t.press = .None\n'),
  ('34 the side is not worked out', 'brainstorm.blood', '            for x in waits { if number_in(x) > number_in(id) { return .Some(x.clone()) } }\n            .Some(if waits.len() > 0 { waits[0].clone() } else { "" })', '            for x in waits { if number_in(x) > number_in(id) { return .Some(x.clone()) } }\n            .Some("")'),
  ('34b an answer that waits for the vault is asked again', 'brainstorm.blood', 'if !s.typed.any(|t| t.press is .Some(_) && t.of', 'if !s.typed.any(|t| false && t.press is .Some(_) && t.of'),
- ('35 a narrow window takes the second click', 'brainstorm.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.question_words(wide)}"'),
- ('35b new words under a number take the second click', 'brainstorm.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.asked(false) ?? ""}"'),
- ('35c the first letter makes it a new question', 'typed.blood', '; s.beside = s.in_sight(); s.came = .None }', '; s.came = .None }'),
+ ('35 a narrow window takes the second click', 'came.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.question_words(wide)}"'),
+ ('35b new words under a number take the second click', 'came.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.asked(false) ?? ""}"'),
+ ('35c the first letter makes it a new question', 'came.blood', 'fn Came.seen(mut c: Came, what: str) { c.what = what.clone(); c.at', 'fn Came.seen(mut c: Came, what: str) { let _ = what; c.at'),
  ('35d the row waits for the disk', 'given.blood', '{ s.rows[ix] = listed(s.opened, r) }', '{ let _ = ix }'),
  ('36 two halves of a password are joined', 'brainstorm.blood', 'if left && right {', 'if left && right && false {'),
  ('36b the text that knows of it does not stay', 'typed.blood', '    t.text.now(below(below(before, t.text.page.text), after))\n', '    t.text = editor.State { field: true, ..editor.State.of("", below(below(before, t.text.page.text), after)) }\n'),
@@ -63,7 +63,7 @@ M = [
  ('38 any beginning opens its page', 'given.blood', 'over is .Some(x) && x.nr == s.begins {', 'over is .Some(_) && s.opened == "" {'),
  ('39 the day is not known', 'person.blood', 'match did(before, p.seen, d, p.at.day) {', 'match did(before, p.seen, d, "") {'),
  ('40 the press is not in the file', 'typed.blood', 'words: t.safe.clone(), press: press.clone() }', 'words: t.safe.clone(), press: if false { press.clone() } else { .None } }'),
- ('41 a row stays unread', 'keeper.blood', ' && !seen.bad.contains(x.name))', ')'),
+ ('41 a row stays unread', 'keeper.blood', ' && !seen.bad.contains(x.name) &&', ' &&'),
  ('42 a second password without an end does not say where it is', 'brainstorm.blood', '[Reason { why, password: true }]', '[Reason { why: if why == "" { why } else { PASSWORD.clone() }, password: true }]'),
  ('43 a reason from elsewhere does not say from where', 'given.blood', '{ if here { why.clone() }', '{ if here || true { why.clone() }'),
  ('43b a press without words does not say why', 'given.blood', 'else { s.tells(about(here, x.press, why)); return .None }', 'else { return .None }'),
@@ -106,8 +106,37 @@ M = [
  ('62 short words hide in longer ones', 'typed.blood', '"\\n${s.typed[ix].words()}\\n".contains("\\n${u.words.trim()}\\n")', 's.typed[ix].words().contains(u.words)'),
  ('63 a change in which nobody typed is left over', 'left_over.blood', '|| t.is_same() ||', '|| false && t.is_same() ||'),
  ('64 the reason about a password takes the place of the others', 'brainstorm.blood', 's.typed[ix].why.retain(|x| !x.password); s', 's.typed[ix].why = []; s'),
+ ('65 an Enter that is held sends', '../editor/editor.blood', '{ if repeat { .Take } else { .Send(.Send) } }', '{ let _ = repeat; .Send(.Send) }'),
+ ('66 Enter sends half an answer', 'typed.blood', 'lines: f is .First | .Problem | .Answer { .. }, ', ''),
+ ('66b a word to the AI is not sent with Enter', 'typed.blood', 'lines: f is .First | .Problem | .Answer { .. }, ', 'lines: true, '),
+ ('66c words keep the Enter of the field they come from', 'brainstorm.blood', 'text: editor.State { lines: to.blank("").lines, ..t.text.clone() }', 'text: t.text.clone()'),
+ ('66d Ctrl+Enter makes a line too', '../editor/editor.blood', 'if w.lines { mods.cmd } else', 'if w.lines { false } else'),
+ ('67 a double click throws two texts away', 'brainstorm.blood', '.Drop { of, field } => if !s.gone.is_new(s.time.ms) {', '.Drop { of, field } => if true {'),
+ ('67b a double click uses the next text', 'brainstorm.blood', '.Reuse { of, field } => if !s.gone.is_new(s.time.ms) {', '.Reuse { of, field } => if true {'),
+ ('67c a double click puts two pieces away', 'brainstorm.blood', '.Away { id, away } => if !s.pieces.is_new(s.time.ms) {', '.Away { id, away } => if true {'),
+ ('68 the place of the text is looked up too soon', 'brainstorm.blood', '    if s.typed_at(of, field) is .None { return }\n    if s.now is .None && s.opened != "" { s.open("") }\n', '    let early = s.typed_at(of, field) ?? return\n    if s.now is .None && s.opened != "" { s.open("") }\n    if early >= s.typed.len() { return }\n'),
+ ('69 what was no text is never read again', 'keeper.blood', ' && !seen.odd.contains(x.name))', ')'),
+ ('70 a word from above has a number', 'decided.blood', 'if ours { "${id[1..id.len]}. ${short}" } else { short.clone() }', '"${id[1..id.len]}. ${short}"'),
+ ('70b nobody says which larger one', 'decided.blood', 'let larger = s.whole_of(r)', 'let larger = ""'),
+ ('71 a digit in a field presses an answer', 'draw.blood', ' && !s.typed.any(|t| t.text.keys) {\n', ' {\n'),
+ ('71b the digits press nothing', 'draw.blood', 'let ready = s.ready_at(id)\n', 'let ready: Vec<str> = []\n'),
+ ('71c the digit in front of another answer', 'draw.blood', 'ready: ready[ix].clone() })', 'ready: ready[0].clone() })'),
+ ('71d after a button the field has the keys', 'brainstorm.blood', '!typing && s.ready_at(id).len() > 0 {', 'false && !typing {'),
+ ('71e whoever types loses the keys', 'brainstorm.blood', '!typing && s.ready_at(id).len() > 0 {', 's.ready_at(id).len() > 0 {'),
+ ('72 an empty press says nothing', 'brainstorm.blood', '== "" { cmds.focus(s.field_id(field)); return }', '== "" { return }'),
+ ('73 the line above does not name the larger one', 'draw.blood', '"${if whole == "" { "" } else { "${whole} / " }}${r.called()}"', '"${if whole == "x" { "" } else { "" }}${r.called()}"'),
+ ('74 there is always something to decide', 'decided.blood', ' && s.words_in(.Own) == "" { return }', ' && s.words_in(.Own) == "" && false { return }'),
+ ('74b typed words lose their field', 'decided.blood', ' && s.words_in(.Own) == "" { return }', ' { return }'),
+ ('75 a long remark takes the page away', 'draw.blood', '    if rows <= TOLD_ROWS { for', '    if rows <= TOLD_ROWS + 100 { for'),
+ ('75b its beginning is in sight', 'came.blood', '{ s.rolls.told = look.Roll { far: END } }', '{ s.rolls.told = look.Roll {} }'),
+ ('75c its bar does not know how high it is', 'draw.blood', 'let e = s.rolls.told.measure(scene, told)', 'let _ = told; let e = false'),
+ ('76 Send stands below the field', 'draw.blood', 'v.row("row", ui.Box { align: .End, gap: look.WITHIN })', 'v.col("row", ui.Box { align: .End, gap: look.WITHIN })'),
+ ('77 nobody sees since when it counts', 'given.blood', 'when: match r.decision() { .Some(d) => d.at.clone(), .None => "" } }', 'when: "" }'),
+ ('77b today is a date', 'list.blood', 'if day == now { "today" } else {', 'if false { "today" } else {'),
+ ('78 a long answer below a piece is not cut', 'shown.blood', 'if t.len <= 60 { return t.clone() }', 'if t.len <= 6000 { return t.clone() }'),
+ ('79 small letters fill the column', 'draw.blood', 'std.num.min(wide, if size < look.SMALL { TINY_WIDE } else { SMALL_WIDE })', 'wide'),
 ]
-ONLY = ('8e',)
+ONLY = ()
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
@@ -122,9 +151,9 @@ if sys.argv[1] == 'check':
     print(len(M), 'mistakes,', bad, 'without a place'); sys.exit(bad > 0)
 part, parts = int(sys.argv[2]), int(sys.argv[3])
 def tests():
-    r = subprocess.run('blood test pkg/brainstorm -k "area:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
+    r = subprocess.run('blood test pkg/brainstorm pkg/editor -k "a field is sent by Enter" -k "in a field for several lines" -k "keeper: one that was no text" -k "area:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
     o = r.stdout + r.stderr; n = re.search(r'picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=\d+ refused=(\d+)', o)
-    return o, n.groups() if n else None, sorted({(x, 'seen') for x in re.findall(r"rerun: blood test '(?:brainstorm\.)?(.*?)' --engine", o)})
+    return o, n.groups() if n else None, sorted({(x, 'seen') for x in re.findall(r"rerun: blood test '(?:brainstorm\.|editor\.)?(.*?)' --engine", o)})
 o, n, _ = tests(); print('RIGHT CODE', n, flush=True)
 for i, m in enumerate(M):
     if i % parts != part or ONLY and m[0].split()[0] not in ONLY: continue
