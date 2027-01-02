@@ -75,7 +75,7 @@ The council refused one step for a good reason: a line then named only some answ
 | no more than 1 in 20 due lines missed at the end | kept: 5 of 108. Without the order to look at every line it is 9, so the order stays, at the end of the page |
 | in no more than 1 of 10 conversations | **missed**: 3 of 24. So step 4 puts the sentence beside the warning that council 2 set for this case: "lines that do not name it may be wrong too" |
 
-**Its weakest place:** a reason that the agent denies, also by leaving the line out of the list. Then the line stays quiet when that answer changes. No rule can find that. So the page tells the agent to look at every line whenever something is new, and shows the person below each line what it rests on.
+**Its weakest place:** a reason that the agent denies, also by leaving the line out of the list. Then the line stays quiet when that answer changes. No rule can find that. So the page tells the agent to look at every line whenever something is new, and shows the person below each line which of their answers it rests on. An answer that nobody gave yet has no words to show; when a mark comes because of it, the warning names it (4).
 
 ## Two doors
 
@@ -156,11 +156,30 @@ sequenceDiagram
 - **A number that only the window gave is used for nothing.** A decision of their own can be changed as soon as the disk has it, for by then its number can belong to another one.
 
   Two other rules were built first, and went. At first the words went back into the field at once, and the person was asked to press once more. That put one press into two places. Then a press was known by the page that was seen and its words, and "yes, no, yes" in one go ended as "no". Three reviews of #1274 found words that were lost or stood there twice because of that. So this rule was not chosen by several agents beforehand, as a new kind of data usually is: two others were built and broken by readers who had not written them, and a fifth reader followed this one through the keeper, the line, a restart, a clock that was set back and an old version, and found no press that is lost or counts twice.
-- **Nothing answers a question in the first half second after it came,** neither a button nor Enter. The next one stands where the last one stood and its field has the keys, so the second click or the second Enter would answer it unread, also with half a sentence that stood in its field before. A press that comes soon after such a one counts as little: somebody clicks on, or holds Enter. Whoever types in the field has read the question, and their words go at once. Chromium holds its own questions back in the same way, for as long as a double click may take, and with keys too: "Unintended if the user has been interacting with short intervals" ([default_input_protection_policy.cc](https://chromium.googlesource.com/chromium/src/+/main/ui/views/input_protection/default_input_protection_policy.cc), read on 2 January 2027). The half second counts for each question that comes into sight: the next one, one that somebody opened with little room, one whose words the agent changed, and one that comes back because its answer does not fit any more. It is worked out from the time of the turn, for a timer can get lost.
+- **What has just come under the hand takes no press for half a second** (`came.blood`). After an answer the next question stands where the last one stood, and after "Throw away" and "Put away" the next text or piece comes up to the same place. A second click or Enter would answer, throw away or put away what nobody has read. A press that comes soon after such a one counts as little, for somebody clicks on. Whoever types in the field has read the question, and their words go at once. Chromium holds its own questions back in the same way, for as long as a double click may take, and with keys too: "Unintended if the user has been interacting with short intervals" ([default_input_protection_policy.cc](https://chromium.googlesource.com/chromium/src/+/main/ui/views/input_protection/default_input_protection_policy.cc), read on 2 January 2027). It counts for each question that comes into sight: the next one, one that somebody opened with little room, one whose words the agent changed, and one that comes back because its answer does not fit any more. It is worked out from the time of the turn, for a timer can get lost.
+- **An Enter that is held sends nothing** (`pkg/editor/editor.blood`). Windows gives the first repeat after a quarter of a second to a whole one, so no wait would be right for it. Chromium counts a repeat as no press of its own there too.
 - **Which question stands at the side is worked out at each look** and kept nowhere (`asked` in `brainstorm.blood`). Only what the person did is kept: opened this one, or closed the side. So the side never says that nothing is open while new questions wait.
 - **Words that come back never take the keys from somebody who is typing.** They are in their field again, and the reason says for which question they are.
 - **Why something was not done stands above every part of the screen.** With little room only one part is there, and the reason belongs to whichever it is. Each reason is kept by itself where it comes from, that of refused words with the words, and all that are so now are worked out into that one line (`State.report`). So none writes over another or hides in it, and each goes with what it is about: when its words are pressed once more, deleted or thrown away, and when its question is left to the AI. When it is about something that is not on the screen, it says what.
 - Figma shows a change before its server has it in the same way: "Property changes on the client are always applied immediately instead of waiting for acknowledgement from the server" ([figma.com, "How Figma's multiplayer technology works", 16 October 2019](https://www.figma.com/blog/how-figmas-multiplayer-technology-works/)).
+
+## The screen and the drawing
+
+Each part of the screen has its source in [the drawing](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/drawings/brainstorming/proven-parts). On 2 January 2027 a reader who had not built it held the first screen against its 93 parts and against every finding of the research. Of these parts 19 were as drawn, 48 belong to a later step that names them, 4 had a reason here, and **22 were otherwise without one**. So they were built as drawn, and what stays otherwise stands here with its reason.
+
+| Otherwise than drawn | Why |
+|---|---|
+| Ctrl+Enter also gives the first sentence and a changed problem, and the spoken name of the button says so | They are fields for several lines too, and one rule for all of them is easier to keep. GitHub does it at every comment ([keyboard shortcuts](https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts), read on 2 January 2027) |
+| "Answer" is not off while the field is empty. A press leads to the field, as "Start" does in the drawing | "Disabled buttons have poor contrast and can confuse some users, so avoid them if possible" ([GOV.UK Design System](https://design-system.service.gov.uk/components/button/), read on 2 January 2027) |
+| 1 to 5 and not 1 to 4 | A question can have five ready answers |
+| After a button the side has the keys, so the digits go on. After typed words the next field has them | In the drawing nobody gives the keys to a field, and whoever works without a mouse would have to look for it |
+| What the words are about stands above the field with "Remove", and not in it | The record keeps which piece is meant. A name inside the words could be changed or cut by a letter, and then it means nothing |
+| What was told last scrolls from the sixth row on | A long remark would take the page away, which stands above it |
+| A title takes two lines in the list | The drawing ends one after 60 letters, which are two lines here. The line above the page has more of it, and the page all of a title |
+| "Nothing is drawn yet" in place of "The AI is drawing" | No agent is at work before the second half of 2. Then the words of the drawing come |
+| "Found" beside You, AI and Open | The agent can look up what was left open (`found`, council 2), and that is neither a choice of the AI nor open |
+| "Taken back" at an answer, "From" and the name of the larger one, without a number | The record knows both (`from_above`), and the drawing has no example. The numbers belong to the questions of this one |
+| "This brainstorm is not there any more.", "The AI took question 2 back.", "Cannot be read" | Something the person had before their eyes is gone, and it says so: "Communicate System Status" ([NN/g, empty states](https://www.nngroup.com/articles/empty-state-interface-design/), as in the drawing at "Nothing here yet") |
 
 ## Typed, and not given yet
 
@@ -193,6 +212,7 @@ pkg/brainstorm/
   brainstorm.blood what the window holds of it, and what each press and key does   \
   given.blood      what goes to the keeper and comes back, and the page meanwhile  |
   typed.blood      every text that is typed and not given                          |  the area, as every other one
+  came.blood       what has just come under the hand, and takes no press yet       |
   draw.blood       what stands where by how much room there is                     |  (docs/STRUCTURE.md)
   list.blood, page.blood, questions.blood, decided.blood, shown.blood, left_over.blood
                    one part of the screen each                                     /
@@ -239,7 +259,13 @@ Each is whole by itself. Each tool of the agent comes with its part of the scree
 - **2** also keeps every password out of the file, for everybody can read it: what an agent hands in with one in it is refused, with the words before it and never the password (council 2, 3.3). What the person types is emptied of them by the window, in 3.
 - **2** has one tool more than council 2 had: `rests`, with which the agent says on which answers its lines rest.
 - **3** comes in two pull requests. The first has the whole screen with its presses and typed words, tried by a hand and the keyboard in its tests, and nobody can come to it yet. The second brings it into the program and is the first that Firda can use. With it come files at the start, pictures in the fields, the menu, the history, a link, Search, and deleting as with a task. So does what needs an agent that is at work: the button Stop, and "The AI is working" where no question is open.
-- **4** brings the warning, and beside it the sentence that other lines may be wrong too ("What has to be looked at again"). "Changed since you last saw it" stands in that warning, and "3 ways are ready. Nothing is chosen yet." comes with the ways, so both are of step 4 too.
+- **With that second half of 3 come also,** each found missing here on 2 January 2027:
+  - **Sources open.** A place in the code opens there, another brainstorm opens here, and other words are only words. The same for material, which says what it is under the mouse. Only the program can open a file (`Out`), and checking a claim must not mean searching by hand.
+  - **An agent that ended without an answer, or was cut off.** The page says which, and offers "Go on" (council 2, 3.4). Nobody waits for something that does not come.
+  - **A file that somebody else wrote in** offers the last one that this program wrote, which the history keeps.
+  - **Material that is no file:** a page, a task, a place on the Map.
+- **Screens and diagrams as pieces.** A piece is Markdown and holds whatever a page of the wiki can show, so each new form comes to both at once. Diagrams take `.glide` with #350, and screens a page made by the AI, with #1153. Until then a diagram is a `board`. It goes with #350, and what was shown as one has to be turned into the new form there.
+- **4** brings the warning, and beside it the sentence that other lines may be wrong too ("What has to be looked at again"). "Changed since you last saw it" stands in that warning, and "3 ways are ready. Nothing is chosen yet." comes with the ways, so both are of step 4 too. So is "It shows a way that is not taken." below a piece, which needs a decision first.
 - **The conversation** with the agent is the one of #516. There is no second form of it here.
 - **6** also lets a line rest on an answer in another brainstorm: the entry `taken` then names the address of that answer. What a whole no longer says is taken back in its part (`from_above`), and a word from a third one is not the whole's to take back.
 
