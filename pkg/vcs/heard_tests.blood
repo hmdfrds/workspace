@@ -42,8 +42,14 @@ priv fn deeds() -> Vec<(str, str, str)> {
 }
 
 priv fn do_there(linux: str, folder: str, script: str) needs { std.sys.Process, std.test.Asserts } {
+    let why = done_there(linux, folder, script)
+    std.test.assert_msg(why == "", "${script}: ${why}")
+}
+
+/// Why it could not be done, or nothing.
+priv fn done_there(linux: str, folder: str, script: str) -> str needs { std.sys.Process } {
     let begin = "export GIT_AUTHOR_NAME=Ana GIT_AUTHOR_EMAIL=ana@example.com GIT_COMMITTER_NAME=Ana GIT_COMMITTER_EMAIL=ana@example.com\ncd \"$$1\" || exit 1\n"
-    try { let _ = wsl.answer(linux, "sh", ["-c", "${begin}${script}", "sh", folder.clone()])? } catch { wsl.Unanswered { why } => std.test.assert_msg(false, "${script}: ${why}") }
+    try { let _ = wsl.answer(linux, "sh", ["-c", "${begin}${script}", "sh", folder.clone()])?; "" } catch { wsl.Unanswered { why } => why }
 }
 
 /// Where they lie in the Linux, and what the program finds there.
@@ -65,25 +71,29 @@ priv fn words_of(all: Vec<repo.Heard>, name: str) -> repo.Heard {
 }
 
 test "linux: whatever moves in a project is heard, there and nowhere else (issue #979)" {
-    provide { std.sys.Host, wsl.Once } {
-        let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
-        if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
-        let env = env_of(std.sys.Env.vars_bytes())
-        let (made, found) = yard(linux)?
-        let was = listened(env, found)
-        assert was.len() == 3
-        for h in was { std.test.assert_msg(h.store != "" && h.folder != "", h.path) }
-        for (name, script, what) in deeds() {
-            do_there(linux, "${made}/Ana's shop", script)
-            let now = listened(env, found)
-            let said: Vec<str> = []
-            for (folder, store, files) in [("Ana's shop", "branches", "files"), ("side", "side", "side files"), ("ui", "ui", "ui files")] {
-                let (a, b) = (words_of(was, folder), words_of(now, folder))
-                if a.store != b.store { said.push(store.clone()) }
-                if a.folder != b.folder { said.push(files.clone()) }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let rest = wsl.rest()
+        defer wsl.cut_all(move rest)
+        provide { wsl.Kept(rest) } {
+            let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
+            if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
+            let env = env_of(std.sys.Env.vars_bytes())
+            let (made, found) = yard(linux)?
+            let was = listened(env, found)
+            assert was.len() == 3
+            for h in was { std.test.assert_msg(h.store != "" && h.folder != "", h.path) }
+            for (name, script, what) in deeds() {
+                do_there(linux, "${made}/Ana's shop", script)
+                let now = listened(env, found)
+                let said: Vec<str> = []
+                for (folder, store, files) in [("Ana's shop", "branches", "files"), ("side", "side", "side files"), ("ui", "ui", "ui files")] {
+                    let (a, b) = (words_of(was, folder), words_of(now, folder))
+                    if a.store != b.store { said.push(store.clone()) }
+                    if a.folder != b.folder { said.push(files.clone()) }
+                }
+                std.test.assert_eq_str(name, std.text.join(said, ", "), what)
+                was = now
             }
-            std.test.assert_eq_str(name, std.text.join(said, ", "), what)
-            was = now
         }
     }
 }
@@ -137,16 +147,12 @@ test "linux: where nobody can say it, nothing is said" {
     }
 }
 
-/// What is done beside the projects or in them, and whether the last list of projects still stands afterwards.
-priv fn moves_there() -> Vec<(str, str, bool)> {
-    [
+/// What is done in the projects, and beside them, and whether the last list of projects still stands afterwards.
+priv fn moves_there() -> Vec<Vec<(str, str, bool)>> {
+    let inside: Vec<(str, str, bool)> = [
         ("nothing", "true", true),
         ("a file that was changed", "echo four >> b.txt", true),
         ("a commit", "git add .; git commit -q -m Two", false),
-        ("another project", "git clone -q ../ui ../more", false),
-        ("a folder without git", "mkdir ../notes", false),
-        ("a file in it", "echo x > ../notes/a.txt", true),
-        ("it becomes a project", "git -C ../notes init -q -b main", false),
         ("another branch", "git switch -q -c open", false),
         ("a branch in a worktree", "git -C ../side switch -q -c other", false),
         ("a worktree elsewhere", "mkdir ../../far; git worktree add -q ../../far/one -b one", false),
@@ -157,57 +163,85 @@ priv fn moves_there() -> Vec<(str, str, bool)> {
         ("the second one is moved", "git worktree move ../../far/two ../../far/three", false),
         ("the first one goes", "mv ../../far/one ../../far/away; git worktree prune", false),
         ("a server", "git remote add origin https://example.com/ana/shop.git", false),
-        ("a project goes", "mv ../more ../../far/more", false),
+    ]
+    let beside: Vec<(str, str, bool)> = [
+        ("another project", "git clone -q ../ui ../more", false),
+        ("a folder without git", "mkdir ../notes", false),
+        ("a file in it", "echo x > ../notes/a.txt", true),
+        ("it becomes a project", "git -C ../notes init -q -b main", false),
+        ("a project goes", "mkdir ../../far; mv ../more ../../far/more", false),
         ("a hidden folder", "mkdir ../.hidden", false),
         ("it gets one", "git -C ../.hidden init -q -b main", false),
         ("one is not a project any more", "mv ../notes/.git ../notes/git", false),
         ("a link to a project outside", "ln -s ../far/more ../link", false),
         ("that one gets a commit", "git -C ../../far/more commit -q --allow-empty -m More", false),
     ]
+    [inside, beside]
+}
+
+/// What is wrong with the list after each of these moves, in a place of their own in the Linux. Then the folder, the list and what was heard at the end.
+priv fn wrong_lists(linux: str, env: repo.Env, moves: Vec<(str, str, bool)>) -> (Vec<str>, repo.Roots, Vec<repo.Found>, repo.Ears) needs { std.sys.Process, std.sys.Clock, wsl.Programs, std.sys.Fs } {
+    let wrongs: Vec<str> = []
+    // One folder deeper, so that there is something beside it.
+    let made = try { wsl.answer(linux, "sh", ["-c", YARD.replace("mktemp -d)\"", "mktemp -d)\"; mkdir work; cd work")])? } catch { wsl.Unanswered { why } => why }
+    let roots = rooted([wsl.Place { distro: linux.clone(), path: made.clone() }.outside()])
+    if !made.ends_with("/work") { return (["no place in the Linux: '${made}'"], roots, [], repo.Ears {}) }
+    let before = find_all(roots, true)
+    // The first time nobody knows what to hold it against.
+    let (was, none) = listen_to(env, roots, before, repo.Ears {}, 0)
+    if none.len() != 0 || was.folders.len() != 1 || was.folders[0].1 == "" { wrongs.push("the first time") }
+    for (name, script, stands) in moves {
+        let why = done_there(linux, "${made}/Ana's shop", script)
+        if why != "" { wrongs.push("${name}: ${why}") }
+        let (heard, held) = listen_to(env, roots, before, was, 0)
+        if (held == roots.folders) != stands { wrongs.push("${name}: ${held.len()}") }
+        let found = find_all(roots, true, before, held)
+        if found != find_all(roots, true) { wrongs.push("${name}: an old list") }
+        // The words belong to the list they were heard with, so the next look reads once more, and from then on it stands.
+        if !stands {
+            before = found
+            heard = listen_to(env, roots, before, heard, 0).0
+            if listen_to(env, roots, before, heard, 0).1 != roots.folders { wrongs.push("${name}: it is read again and again") }
+        }
+        was = heard
+    }
+    (wrongs, roots, before, was)
 }
 
 test "linux: the list of projects stands while nothing moved there, and is never an old one (issue #979)" {
-    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
-        let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
-        if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
-        let env = env_of(std.sys.Env.vars_bytes())
-        // One folder deeper, so that there is something beside it.
-        let made = wsl.answer(linux, "sh", ["-c", YARD.replace("mktemp -d)\"", "mktemp -d)\"; mkdir work; cd work")])?
-        assert made.ends_with("/work")
-        let roots = rooted([wsl.Place { distro: linux.clone(), path: made.clone() }.outside()])
-        let before = find_all(roots, true)
-        // The first time nobody knows what to hold it against.
-        let (was, none) = listen_to(env, roots, before, repo.Ears {}, 0)
-        assert none.len() == 0 && was.folders.len() == 1 && was.folders[0].1 != ""
-        for (name, script, stands) in moves_there() {
-            do_there(linux, "${made}/Ana's shop", script)
-            let (heard, held) = listen_to(env, roots, before, was, 0)
-            std.test.assert_msg((held == roots.folders) == stands, "${name}: ${held.len()}")
-            let found = find_all(roots, true, before, held)
-            std.test.assert_msg(found == find_all(roots, true), "${name}: an old list")
-            // The words belong to the list they were heard with, so the next look reads once more, and from then on it stands.
-            if !stands {
-                before = found
-                heard = listen_to(env, roots, before, heard, 0).0
-                std.test.assert_msg(listen_to(env, roots, before, heard, 0).1 == roots.folders, "${name}: it is read again and again")
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // As the program asks: over lines that stay open, not with a start of wsl.exe for each question (#1282).
+        let rest = wsl.rest()
+        defer wsl.cut_all(move rest)
+        provide { wsl.Kept(rest) } {
+            let linux = std.sys.Env.var("WORKSPACE_WSL") ?? ""
+            if linux == "" { std.test.skip("no Linux for tests: WORKSPACE_WSL names none") }
+            let env = env_of(std.sys.Env.vars_bytes())
+            let rows = moves_there()
+            // Side by side: one after the other they took 21 s at GitHub (#1282). What is wrong is only collected there, so that the test names it of both.
+            let ends = std.tasks.for_n_bounded<(Vec<str>, repo.Roots, Vec<repo.Found>, repo.Ears)>(rows.len(), PROJECTS_AT_ONCE, |ix| wrong_lists(linux, env, rows[ix]))
+            let wrongs: Vec<str> = []
+            for end in ends { for line in end.0 { wrongs.push(line.clone()) } }
+            std.test.assert_eq_str("lists", std.text.join(wrongs, "\n"), "")
+            for end in ends {
+                let (roots, before, was) = (end.1.clone(), end.2.clone(), end.3.clone())
+                // The same as the page asks it: with what it has heard the list comes back whole, and without it nobody listens.
+                match do_job(.Find { turn: 1, roots: roots.clone(), last: 0, before: before.clone(), was: .Some(was.clone()) }, env, 0, |_at: i64| -> Option<std.time.DateTime> { .None }) {
+                    .Found { found, heard, .. } => assert found == before && heard == was
+                    _ => assert false
+                }
+                match do_job(.Find { turn: 1, roots: roots.clone(), last: 0, before: before.clone() }, env, 0, |_at: i64| -> Option<std.time.DateTime> { .None }) {
+                    .Found { found, heard, .. } => assert found == before && heard == repo.Ears {}
+                    _ => assert false
+                }
+                // Ten minutes later, for another choice of folders, and with something that nobody could look into.
+                assert listen_to(env, roots, before, was, READ_AGAIN).1.len() == 0
+                assert listen_to(env, repo.Roots { folders: [], left_out: [] }, before, was, 0).0.folders.len() == 0
+                let hole = [repo.Found { unread: [repo.Unread { path: "x", why: "closed", what: .Hidden }], ..f.clone() } for f in before]
+                let odd = [repo.Found { wrong: "There is no git repository here", ..f.clone() } for f in before]
+                assert listen_to(env, roots, hole, was, 0).0.folders.len() == 0 && listen_to(env, roots, odd, was, 0).0.folders.len() == 0
             }
-            was = heard
         }
-        // The same as the page asks it: with what it has heard the list comes back whole, and without it nobody listens.
-        match do_job(.Find { turn: 1, roots: roots.clone(), last: 0, before: before.clone(), was: .Some(was.clone()) }, env, 0, |_at: i64| -> Option<std.time.DateTime> { .None }) {
-            .Found { found, heard, .. } => assert found == before && heard == was
-            _ => assert false
-        }
-        match do_job(.Find { turn: 1, roots: roots.clone(), last: 0, before: before.clone() }, env, 0, |_at: i64| -> Option<std.time.DateTime> { .None }) {
-            .Found { found, heard, .. } => assert found == before && heard == repo.Ears {}
-            _ => assert false
-        }
-        // Ten minutes later, for another choice of folders, and with something that nobody could look into.
-        assert listen_to(env, roots, before, was, READ_AGAIN).1.len() == 0
-        assert listen_to(env, repo.Roots { folders: [], left_out: [] }, before, was, 0).0.folders.len() == 0
-        let hole = [repo.Found { unread: [repo.Unread { path: "x", why: "closed", what: .Hidden }], ..f.clone() } for f in before]
-        let odd = [repo.Found { wrong: "There is no git repository here", ..f.clone() } for f in before]
-        assert listen_to(env, roots, hole, was, 0).0.folders.len() == 0 && listen_to(env, roots, odd, was, 0).0.folders.len() == 0
     }
 }
 

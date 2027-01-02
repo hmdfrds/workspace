@@ -46,4 +46,5 @@ flowchart TB
 - What is off and lies over something that hears the mouse by itself, as a field does, gives its click to that. So Send is off only while the field is empty, and a click on it goes to the field. While pictures are being read it is on, and a click says why nothing goes out, as Enter does.
 - What is at work is a group and no button for a screen reader, for Blood calls only what takes a click a button. It keeps its name and says "working". The same goes for what is off in a row or under somebody's fingers: it says "unavailable" and why.
 - The words in a chosen row keep their colour. A contrast theme of Windows needs another one there (#1047).
+- Blood reads no more than 512 bytes of the words for such a name (`pkg/ui/a11y.blood:811`, v0.0.28). In a longer card the end is not said, and the warnings stand there.
 - A screen reader was not tried.
