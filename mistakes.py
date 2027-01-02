@@ -136,7 +136,7 @@ M = [
  ('78 a long answer below a piece is not cut', 'shown.blood', 'if t.len <= 60 { return t.clone() }', 'if t.len <= 6000 { return t.clone() }'),
  ('79 small letters fill the column', 'draw.blood', 'std.num.min(wide, if size < look.SMALL { TINY_WIDE } else { SMALL_WIDE })', 'wide'),
 ]
-ONLY = ('27 left over stands last',)
+ONLY = ('27',)
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
