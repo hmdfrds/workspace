@@ -92,7 +92,7 @@ The person and the agent have two sets of commands that share no word. What the 
 
 ### A fact is never guessed
 
-How the import of last night ended is so already, whatever anybody would like. An agent that says "I take: it stopped" there writes an invented fact onto the page as soon as the person presses "You decide". Council 2 had two keys for the two cases, `finds` and `takes`, one of them empty. A real model (DeepSeek V4.1 Flash through opencode, 2 January 2027) filled in `takes` each time. So three forms were tried with the first turn of the same three problems, and a judge that saw neither the form nor the two keys said of each question what it is ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/brainstorm-opencode)):
+How the import of last night ended is so already, whatever anybody would like. An agent that says "I take: it stopped" there writes an invented fact onto the page as soon as the person presses "You decide". Council 2 had two keys for the two cases, `finds` and `takes`, one of them empty. A real model (DeepSeek V4.1 Flash through opencode, 2 January 2027) filled in `takes` each time. So three forms were tried with the first turn of the same three problems, and a judge that saw neither the form nor the two keys said of each question what it is ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/brainstorm-real-model)):
 
 | What the model is asked for | Questions of fact that it guessed |
 |---|---|
