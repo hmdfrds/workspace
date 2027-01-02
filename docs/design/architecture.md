@@ -577,7 +577,7 @@ The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the windo
 
 **The report says which version it was, and where the fault lay** (#1159). The build writes its commit and the day of it into `version.txt` beside the program, and each start writes that as the first line of `Crashes/last.log`. `git tag --contains <commit>` names the releases that have it. A fault of memory leaves addresses, and Blood writes the names of the functions instead when `workspace.pdb` lies beside the program, so it goes with every copy. Lines of the code are not in it: Blood 0.0.28 writes none. `app/fault.ps1` makes the finished program die on each build of GitHub and reads the report.
 
-Kept apart, the names would need the right file for each old report, and a program to put both together. In the folder they are 6 MB, which nothing reads before a fault.
+Kept apart, the names would need the right file for each old report, and a program to put both together. In the folder they are 6 MB, which nothing reads before a fault. The file also names the home folder of the account that built it, so only a build of GitHub is given to others.
 
 ## Whose folder it is
 
