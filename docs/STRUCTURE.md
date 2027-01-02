@@ -42,7 +42,7 @@ pkg/
   command/      a small program of its own, secret.exe: an AI uses a password without seeing it
   ws/           a small program of its own, ws.exe: hands a word to the open window and prints the answer
   desk/         works an area with keys and mouse, for tests only
-  trial/        small git repositories, for tests only; it stands on `wsl`, for one can lie in a Linux
+  trial/        small git repositories and the place for a folder in a Linux, for tests only; it stands on `wsl`
   odd/          texts damaged at random, for the tests of whatever reads text from outside
   refused/      a disk that says no to one file, for the tests of whatever saves something
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
@@ -164,6 +164,7 @@ other area until somebody read it (`State.lines` in `app/lines.blood`). What cou
    line in `do_deed`. `app/refused_tests.blood` lets the disk refuse those writes and work again (#850), and `app/unread_tests.blood` the reads of the start and of a look (#904).
    A test that needs what is not on every computer says so with `std.test.skip(reason)`, never with `return`: that would count as passed. One that
    needs a real Linux in Windows begins with "linux: " and asks for its name in `WORKSPACE_WSL`; GitHub runs all of those in a job of their own (#636).
+   A folder that it makes through the share goes into `trial.room`, for Ubuntu empties its `/tmp` when its services start (#1220).
 8. **No warning of `blood lint`** (job `lint` of `.github/workflows/tests.yml`, #972). Above all, a `catch`
    names the failures it expects (`std.sys.IoError { .. } | std.Malformed { .. }`) and never says `_`: a kind that comes later is then refused by
    the compiler and not hidden. What is only advice stops nobody. Blood can switch off a kind (`blood-lint.json`) and not a single place, so two are off:
