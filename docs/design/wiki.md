@@ -69,6 +69,8 @@ The menu left, then the tree of the pages, the page, and the chat right.
 
 **Without a page:** `No pages yet. Tell the AI in the chat what you decide: it keeps it here.`, with "Write the first page" and "New page". The first gives the chat a question that makes **one** page. It is there only when the AI is connected and not at work.
 
+**A name that was begun** stays when one goes elsewhere, to look something up on another page for example: the field goes, and the next "New page" has the words again, at the place where the page is asked for now (#1358). Esc in the field takes them away. They are gone when the program ends. Before, only a name with an unfinished password in it stayed.
+
 ### In a small window
 
 The list stands beside the page as long as the page keeps 480 points (#816). With less the page has all the room, and "Pages" at the left of its bar brings the list over it. It goes when a page or a heading is chosen, with Esc, and with a click beside it. Ctrl+N and Ctrl+Shift+O bring it too.
