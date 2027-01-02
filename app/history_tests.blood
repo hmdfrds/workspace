@@ -1,6 +1,82 @@
 /// That every area says what it did to a page, and that the history then has it under the right name. The window is played, git and the files are real.
 namespace workspace
 
+/// A task was changed and a tag got a new name in it, in the same
+/// run of the file worker. Even while closing, keep the answers in order.
+test "a rename after a task that got no answer reaches History behind it (#1235)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let s = State.of("C:/w", std.time.Date { year: 2026, month: 12, day: 27 })
+        let task = files.Act { path: "C:/w/${FIRST}", was: .Some(std.bytes.of_str("Before")), now: .Some(std.bytes.of_str("After #post")), ai: true }
+        let tag = files.Act { path: task.path.clone(), was: task.now.clone(), now: .Some(std.bytes.of_str("After #dispatch")) }
+        let told = std.sync.Channel.new<Msg>(0)
+        defer std.sync.Channel.release(move told)
+        let _ = told.try_send(.Tasks(.Done(tasks.Receipt { nr: 1, unsure: files.Unsure { acts: [task.clone()] } })))
+        let _ = told.try_send(.Renamed { what: Named.Tag, old: "post", new: "dispatch", said: [], acts: [tag.clone()] })
+        s.hear_last(told)
+        s.gather_acts()
+        assert s.history.done.len() == 2
+        let ai = s.history.done[0]
+        assert ai.ai && ai.stage == .Alone && ai.was == task.was && ai.now == tag.was
+        let you = s.history.done[1]
+        assert !you.ai && you.now == tag.now && you.was == task.now
+    }
+}
+
+/// A move and an AI change to the same page both got through. Neither
+/// has a receipt. History can be the next reader, also at Close.
+test "the last two writes without answers reach git in order, once each (#1235)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        for closing in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            let path = "${folder}/${FIRST}"
+            let d = on_day(folder, "Rest of the day", [(FIRST, "# Parcel\ndb password: made-up-sample")])?
+            keep_now(mut d)
+            let .Read(list) = secrets.do_job(.Look { home: folder.clone(), folder: folder.clone() }) else { assert false; return }
+            assert list.found.len() == 1 && list.found[0].path == FIRST
+            let start = secrets.Job.Move { home: folder.clone(), folder: folder.clone(), chosen: list.found.clone() }
+            let m = provide { refused.Disk(FIRST, refused.No.Away) } { secrets.do_job(start) }
+            assert m is .Moved(r) && r.acts.len() == 0 && r.unsure.acts.len() == 1 && r.wrong.len() == 1
+            assert std.sys.Fs.read_text(path)?.contains("||•••• db-password||")
+            std.sys.Fs.remove("${path}.unseen")?
+
+            // The second operation reads precisely what the person left.
+            let k = tasks.Keeper {}
+            let at = tasks.Observed { task: FIRST, version: "fresh" }
+            let read = tasks.Ask.Inspect { task: FIRST, fresh: at.version.clone() }
+            let seen = tasks.do_job(for_history(folder, 1, read), 1, mut k)
+            assert seen is .Done(a) && a.answer is .Some((_, .Seen(.Found { .. })))
+            let change = tasks.Ask.Change(.Append { at: at.clone(), text: "\nArrived" })
+            let edit = provide { refused.Disk(FIRST, refused.No.Away) } { tasks.do_job(for_history(folder, 2, change), 2, mut k) }
+            assert edit is .Done(r) && r.answer is .Some((_, .Changed { answer: .Unknown { .. }, .. })) && r.unsure.acts.len() == 1
+            assert std.sys.Fs.read_text(path)?.ends_with("Arrived")
+            std.sys.Fs.remove("${path}.unseen")?
+
+            // A stalled disk can answer long after the last chat tick.
+            d.s.chat.now = 1
+            let order: Vec<Msg> = [.Secrets(m.clone()), .Tasks(seen.clone()), .Tasks(edit.clone())]
+            if closing {
+                let told = std.sync.Channel.new<Msg>(0)
+                for item in order { let _ = told.try_send(item.clone()) }
+                d.s.hear_last(told)
+                std.sync.Channel.release(move told)
+            } else { for item in order { d.send(item) } }
+            d.s.gather_acts()
+            assert d.s.history.done.len() == 2
+            assert d.s.history.done[0].at > 1 && d.s.history.done[0].at == d.s.history.done[1].at
+            assert d.s.history.done[0].stage == .Alone && d.s.history.done[1].stage == .Unconfirmed
+            keep_now(mut d)
+            keep_now(mut d)
+            assert makers(folder, FIRST)? == "before you ai"
+        }
+    }
+}
+
+priv fn for_history(folder: str, nr: u64, ask: tasks.Ask) -> tasks.Job {
+    tasks.Job { folder: folder.clone(), nr, owner: true, wish: .Ask { number: nr, ask: ask.clone(), person: tasks.Person {} } }
+}
+
 /// Gives everything that waits to the history, as a worker does it. The AI did `steps`.
 fn keep_now(mut d: desk.Desk<State, Msg>, steps: Vec<talk.Wrote> = []) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, wsl.Programs, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault } {
     finish(mut d)
