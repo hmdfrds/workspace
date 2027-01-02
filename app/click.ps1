@@ -21,13 +21,10 @@ function Send-Click([IntPtr]$Window, [int]$At, [int]$Held) {
     Send-Message $Window 0x202 0 $At    # WM_LBUTTONUP
 }
 
-# Each task that is there, by its name, with its text. Read so that the program can put a new file in its place meanwhile.
+# Each task that is there, by its name, with its text.
 function Read-Tasks {
     $all = [ordered]@{}
-    foreach ($file in Get-ChildItem "$folder/Tasks/*.md") {
-        $reader = [IO.StreamReader]::new([IO.FileStream]::new($file, 'Open', 'Read', 'ReadWrite, Delete'))
-        try { $all[$file.Name] = $reader.ReadToEnd() } finally { $reader.Dispose() }
-    }
+    foreach ($file in Get-ChildItem "$folder/Tasks/*.md") { $all[$file.Name] = Read-Shared $file }
     $all
 }
 
