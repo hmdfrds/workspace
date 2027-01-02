@@ -7,7 +7,8 @@ A conversation is a name, one small file, and what opencode says of it. That is 
 | [#1227](https://github.com/hmdfrds/workspace/issues/1227) | An order stays until it has begun | built, for Lead |
 | [#1323](https://github.com/hmdfrds/workspace/issues/1323) | One file for each conversation | built: the words and the orders |
 | [#1228](https://github.com/hmdfrds/workspace/issues/1228) | What opencode says is heard for each conversation, and how one stands comes from one function | built. Nobody follows a second one yet |
-| [#1229](https://github.com/hmdfrds/workspace/issues/1229) and on | Its session and the numbers of Stop in that file, several at once on the screen | open |
+| [#1229](https://github.com/hmdfrds/workspace/issues/1229) and on | Its session and the numbers of Stop in that file, and a Stop that holds | built, for Lead |
+| [#1230](https://github.com/hmdfrds/workspace/issues/1230) | Several at once on the screen | open |
 
 ## One file for each
 
@@ -22,8 +23,9 @@ flowchart LR
 ```
 
 - **A disk that refuses the file of one does not touch the others.** One worker saves them all, one after the other, so a slow save does hold up the next. Each answer says whose it is, and only that conversation takes it.
-- **It holds** the field with its subject, and the orders that have not begun. Which session it is, the numbers of Stop and the word of the owner (`given`) come into it with #1229. Until then `chat.json` names the session.
+- **It holds** the field with its subject, and the orders that have not begun. Besides them which session it is in which opencode, with the numbers of [Stop and Pause](#stop-and-pause) (`at`), and one word of its owner (`given`): a screen that gives an order together with something of its own, such as the card that it was about, has both in one write or none.
 - **It is no page.** The history of the pages leaves `Chats` out, as it left out `draft.json`, and so does the search for old passwords, which reads notes. An unfinished password never gets into such a file ([saving.md](saving.md)). Once the words of whole conversations are kept there too, the search has to read them ([round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md), section 8, "Passwords").
+- **Nothing connects before it was read.** Otherwise a second session would be made beside the one that it names. `chat.json` named the session until #1229. It keeps only what the AI was last told of its instructions, and its old name goes as soon as the file of the conversation has one (`pkg/opencode/setup.blood`).
 - **No screen opens a second conversation yet.** The brainstorming page (#1083) is the first that will.
 
 **The two files from before.** Lead's words lay in `draft.json` and `draft-recovery.json`. Each is moved, not copied, just before it is read for the first time, so it lies in one place whenever the power goes (tried on Blood's simulated disk). A file of today counts for more: then the one from before goes aside as `draft (2).json`, and the chat says so. When somebody holds it, that is tried again with each save and after each start, and holds nothing back; until it is done an empty draft leaves an empty file, so that no start takes the old one for the newest. Left where it was, it would come back long after, when the draft is empty and its file gone. When there is no newer draft and another program holds one, the chat names that file and asks for it again. Until then nothing is sent. What you type meanwhile goes into the second file; when it is that one which cannot be read, it stays on the screen only, and the chat says so ([agents.md](agents.md#2-chat)). Nobody but Lead takes them.
@@ -76,9 +78,9 @@ One session that opencode cannot read is enough for an error instead of the whol
 
 | Left for later | Why |
 |---|---|
-| Gone, new, paused, stopped, a usage limit | They need the file of the conversation and the guard ([#1229](https://github.com/hmdfrds/workspace/issues/1229)) |
-| The name of a conversation (`talk.Whose`) beside its session | It names the file already. The two come together when the file holds the session (#1229) |
-| The state of Lead itself | The chat still says it in its own words (`pkg/chat/doing.blood`), for half of them are about Stop, Pause and the limit. They move to `stand` with the numbers (#1229). Nothing on the screen says "Starting" or "Cut" yet |
+| Gone, new, paused, stopped, a usage limit | The file and the guard say them now ([Stop and Pause](#stop-and-pause)), for the one conversation that is on the screen. They come to the rows with a screen that shows several (#1230) |
+| The name of a conversation (`talk.Whose`) beside its session | It names the file already, and the file names the session. A row finds its name that way once a second one is followed (#1230) |
+| The state of Lead itself | The chat still says it in its own words (`pkg/chat/doing.blood`), for half of them are about Stop, Pause and the limit. They move to `stand` with the rows above (#1230). Nothing on the screen says "Starting" or "Cut" yet |
 | Which opencode a line leads to | There is one line at a time. With "Auto" nobody knows the Linux before the door is found. A second line will bring it |
 
 **What is different now, besides the names.** A session of yours that works is in the list on the page also when it is archived or older than the newest hundred. One whose last turn was cut, or whose helper was, no longer shows the end before that as news. When opencode refuses to say what is asked, the page says so.
@@ -139,7 +141,7 @@ opencode has ten seconds for that. Then the window asks for a look, which takes 
 
 ### What is left
 
-- Cut work that nobody takes up again stays cut, and the next order begins a new turn after it. The program knows it now (`Cut` in "How one stands"), and the screen of [#1229](https://github.com/hmdfrds/workspace/issues/1229) will say it.
+- Cut work that nobody takes up again stays cut, and the next order begins a new turn after it. The program knows it now (`Cut` in "How one stands"), and the screen of [#1230](https://github.com/hmdfrds/workspace/issues/1230) will say it.
 - An order that you send in the few milliseconds in which earlier ones are taken out and given again stands before them.
 - An order older than three days beside cut work is not given again, and nothing offers "Go on" for it there. Where the turn of the old order itself had begun, "Go on" is there (#1301).
 - "Not sent" can be wrong, when opencode was still busy with the request. The same words keep their id, and make no second order. Another selection or another chat gets a new id, so then the AI can have both, each with the number of the line, and Sent knows only the second.
@@ -159,3 +161,49 @@ opencode has ten seconds for that. Then the window asks for a look, which takes 
 | `pkg/opencode/live_tests.blood`, "killing at work: " | an order right after a start, new or waiting there, while opencode still loads nine other folders with cut work |
 
 With one folder the cut work is taken up before the window is connected, so a wake that comes too early does no harm there, and the six deaths do not notice it. Ten folders are needed for that.
+
+## Stop and Pause
+
+**What was wrong.** opencode forgets a Stop. A report of a helper wakes the conversation, and after a start it takes up what was cut. Our guard in opencode knew one chat, and it and the window shared a ticket: whoever held the last one had pressed last. Was an answer lost, nobody knew who that was, and you had to press "Check".
+
+**A number, and it only goes up.** Stop, Pause and "Go on" are each the time of the last click. An order carries the number of the last Stop that it came after. Work goes on only when an order with the newest Stop stands in its conversation. So nobody ever lifts a Stop, and of two answers that pass each other the later click counts. Storage that several write to refuses a late writer in the same way, with a [fencing token](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) (Martin Kleppmann, "How to do distributed locking", 8 February 2016).
+
+```mermaid
+flowchart LR
+  C["a click"] --> N["its number"]
+  N --> F["the file of the conversation"]
+  N --> G["our guard in opencode<br/>(pkg/opencode/policy.blood)"]
+  F -->|"read before every step"| G
+  G --> Q{"stands an order here<br/>with the last Stop?"}
+  Q -->|yes| W["work goes on"]
+  Q -->|no| E["the turn ends"]
+```
+
+1. **The guard decides, also when no window is open.** It runs in opencode, as one file for all conversations of ours. Whose a session is it learns from the name of the file in its metadata, and only the id in that file proves it: a copy made in opencode carries the same name. Your own sessions have no guard.
+2. **It asks twice**: before a step takes words out of the inbox, and before each request to the model. That an order has arrived is enough for the first, and for the second it has to stand there.
+3. **Two places know the number**, the guard's own store and the file, and the later one counts. So a Stop holds when one of them was out of reach. A file that is gone or cannot be read counts as a Stop, and the chat says which of the two it is.
+4. **The window tells the same again until it is so** (`State.next`, `pkg/talk/control.blood`): a second after a click that did not get through, ten seconds while the guard is away. Nothing of that can come too late, for the guard ends nobody whose work is newer than that Stop.
+5. **After a Stop each order that had not begun is looked up once.** A correction that you gave while the AI was writing goes on with the new number. Every other one is taken out of the inbox, and its words are above the field. What a Stop ended is worked out from the conversation: a turn that was interrupted, with a later number behind it. Nobody keeps a list of it.
+6. **"Go on" is an order like any other**, "Go on with the work I paused". It wakes the AI the way every order does, and survives the same deaths. It is no line in Sent, and it stands in the chat as a note.
+
+| What the chat says | When | What can be pressed |
+|---|---|---|
+| nothing | work may go on | Pause and Stop while somebody works |
+| Paused | the last click was Pause | Go on, Stop |
+| Stopping | work from before the Stop is still seen | nothing, and you can write |
+| Stopped, a message is waiting | nobody works, and only you can let it go on | Go on |
+| Still loading | opencode has not loaded the guard yet | Stop, for what runs at this moment |
+| The guard does not answer | with the reason. Nothing is sent | Stop, for what runs at this moment |
+| The file is gone, or cannot be read | nothing goes on. With a file that is gone the next order writes it anew | Stop, for what runs at this moment |
+
+**Measured** with opencode 2.6.4 and 2.7.0. Without the guard a stopped conversation was at work again, and the order after the Stop was lost in some of the same rounds ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1226-stop-that-holds)). With our guard each of 256 rounds was right, and each mistake made on purpose was seen ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1229-guard)). Why it is built this way, and what was refused, stands in [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md), sections 13, 19 and 22.
+
+| What was not taken | Why not |
+|---|---|
+| A flag "stopped" that somebody lifts | Who lifts it, and when, is the ticket of before |
+| Only the file, or only the guard's own store | The disk can take seconds and another program can hold the file. opencode can be gone for three seconds, or be another one |
+| A guard for each conversation | Each new one would load all plugins of the folder anew |
+
+What is left: a Stop ends what runs, and cannot undo what a tool has done. A command that opencode itself leaves running goes on.
+
+Tests: `pkg/talk/control_tests.blood` (the numbers, and what can be pressed), `pkg/opencode/policy_tests.blood` (the guard in an opencode that is played), `pkg/opencode/control_tests.blood` and `live_tests.blood` (the same over the line, and with a real one), `pkg/chat/stop_tests.blood` (numbers and `given` in the file, with the power cut at every step), `pkg/chat/looked_tests.blood` (what becomes of orders after a Stop), `app/host_tests.blood` (the file is read before anything connects).
