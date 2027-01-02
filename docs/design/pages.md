@@ -79,7 +79,6 @@ is asked by itself. The rest of the code is asked as it stands there: the engine
 |---|---|
 | A value counts when both of its signs are there | `\|\|` is an ordinary sign in the texts of code: SQL joins with it, `split` separates with it. 163 texts in 16 packages from npm have it. The rule for words of a person took 105 of them for a password, and this one none ([measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), 1 January 2027). `a\|\|b\|\|c` is no value either, for letters stand right behind its end. Two signs in one line with words between them look like a password of several words, so `id \|\|x from t where c\|\| y` is refused, and the answer says to write a space behind each |
 | It is refused, and not put into Secrets by itself | Nobody knows what a text in code belongs to, so nobody could find it there by its name. The [name that it has in Secrets](secrets.md) may stand there |
-| A page that is put to use again unchanged is asked too. It keeps its number, and the reason that is given now takes the place of the old one | What counts as a password can be another rule than on the day when it was put to use. And a password in the old reason could else never be taken out |
 | The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the code of those packages, 26 MB without the maps, the walk found [the same texts as acorn](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), each of them. Where it is wrong once about what a `/` does, a text counts as code and is asked all the same |
 | Comments that the engine takes away, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source. A comment that stays in the code, `/*! … */`, is asked |
 
@@ -126,7 +125,7 @@ disk refuses, and holds after each step that every caller hears one answer, from
 | Nothing is flushed in the loop that runs the calls | A flush can take four seconds ([saving.md](saving.md)), and every other question would wait for it |
 | A long question goes in pieces of 16 KB, the next one when the last was read | Blood has no time limit for writing to a process, and a full pipe would hold up everybody |
 
-What a page prints with `console.log` is no answer. It is told beside the fault when a question fails, for whoever looks for the mistake. A fault names the line of the agent's own file: `no luck (actions.ts:6)`.
+What a page prints with `console.log` is no answer. It is told beside the fault when a question fails, for whoever looks for the mistake. When the fault came from another page, what that one printed stands there too, each line with its name before it, as [`docker compose logs`](https://docs.docker.com/reference/cli/docker/compose/logs/) writes them. It is a part of the fault, `e.printed`, as `stderr` is with a [program that fails in Node](https://nodejs.org/api/child_process.html#child_processexecfilefile-args-options-callback): so of several that fail it is told of the one that ended the run, and of none that the page has taken care of. One that is thrown anew with the old one as its `cause` keeps it, and one without loses it. When the page that asked is stopped or dies first, there is no such fault, and nothing of the other page is told. A fault names the line of the agent's own file: `no luck (actions.ts:6)`.
 When there is no room for everything, the fault stays and the print is cut.
 
 A question can leave something behind: it answers, and a timer of it fails while the next question runs in the same process. That next one is not to blame and gets its answer. For a promise the engine of
@@ -160,15 +159,15 @@ What was done with it last:
 | Rule | Why |
 |---|---|
 | An act names the version in which it was read | Somebody can put another one to use meanwhile, in which `delete` does something else. Then nothing is done, and the answer says what it does now |
-| No time limit breaks off an act that has begun. Only `ws pages stop` does, a fault of its own that it does not catch, and the end of Workspace | Half a deed is worse than one that takes long. `ws pages about` shows it with its number as long as it runs |
+| No time limit breaks off an act that has begun. Only `ws pages stop` does, for it or for the act that has called it, a fault of its own that it does not catch, and the end of Workspace | Half a deed is worse than one that takes long. `ws pages about` shows it with its number as long as it runs |
 | Whoever stops it hears that nobody knows how far it came | They have most likely stopped to wait for it, and would hear it nowhere else |
 | Each act has a new process, which ends with its answer | What an act has left behind can fail later, and the engine cannot say whose fault it was: it would break off the next one. So an act has to `await` everything |
 | One that still waits for its turn when nobody waits for it any more does not begin | After five minutes nobody expects it |
-| The same act of a page is done by one at a time, in the order of the calls | Two presses on "start the server" would start two. Other acts and all questions go on beside it. Whoever waits hears behind which run, and can stop that one. The values make no difference: two that delete different branches of one project would still meet at the same lock of git. So an act that goes on for ever keeps the next one out, and that one is ended after five minutes as above. What has to keep running gets a way of its own (#970, servers) |
-| Acts have places of their own: four for a page, eight for all | One may take an hour. At least four places stay for questions. Whoever waits hears behind which runs |
+| The same act of a page is done by one at a time, in the order of the calls. What another page has called goes first (below) | Two presses on "start the server" would start two. Other acts and all questions go on beside it. Whoever waits hears behind which run, and can stop that one. The values make no difference: two that delete different branches of one project would still meet at the same lock of git. So an act that goes on for ever keeps the next one out, and that one is ended after five minutes as above. What has to keep running gets a way of its own (#970, servers) |
+| Acts have places of their own: four for a page, eight for all. What another page has called takes none (below) | One may take an hour. At least four places stay for questions. Whoever waits hears behind which runs |
 | One that throws is told as "could not do all of it" | It may have done a part before |
 | The list does not wait for the disk to flush | A flush takes up to seconds on a busy disk ([saving.md](saving.md)), a line without one [0.3 ms](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/began/README.md). It survives that the program is killed. A loss of the power can take the last seconds of the list along |
-| When only the second line cannot be written, the caller hears the answer and that | The deed is done |
+| When only the second line cannot be written, the caller hears the answer and that. A page that has called it gets the answer alone | The deed is done, and the list tells that nobody knows how it ended |
 | Values and answers are short in the list, and [hidden values](secrets.md) (`\|\|…\|\|`) are not in it | It is for finding out what happened, and everybody can read the file |
 | A list that cannot be read is told as that, and a broken line spoils only itself | Whoever looks whether something was done must not think that nothing was |
 | At 1 MB the list moves to `acts.old.jsonl`, and the one that was there goes | That is more than a thousand acts |
@@ -278,6 +277,7 @@ sequenceDiagram
 
 ```ts
 const gone = await ws.ask('branches/merged', { project: 'shop' })   // what its run gives back: a list is a list
+await ws.do('branches/delete@4', { name: 'old' })                   // in an act. 4 is the version that somebody has read
 ```
 
 ```mermaid
@@ -295,11 +295,28 @@ It is a run of its own, with its own process, and the same checks as at the door
 | What is called takes no place while it is at work | Whoever waits keeps its own. If the one below needed one too, twelve pages that each ask another would wait for ever. When it has answered, its process counts like all others: a page that goes through twenty others leaves no twenty processes |
 | What is called is served before those at the door | Else a question that waits for a place would end the process that has just started for a called run, each time anew, and with twelve at work none of their calls would ever begin |
 | Refused is only an ask that is being answered further up already, also with other values. The page hears the whole way | Each call starts a run, so a circle would start one after the other until the memory is full, and nobody can see from outside whether its values come to an end. What a page wants to repeat is a function in its own script. To refuse whenever something is busy would fail by chance |
-| It lives no longer than the run that asked. When that is stopped or dies, everything below ends | Nobody is there any more to hear the answer |
+| An ask lives no longer than the run that asked. When that is stopped or dies, everything below ends | Nobody is there any more to hear the answer |
 | When the one below fails or is stopped, the page that asked gets a fault with its `status`, and can catch it | It may have another way |
 | The answer is whole, a list as a list | At the door it is for somebody who reads, here for code |
 | `ws pages run 7` says "waits for run 8 (branches merged)" | Else nobody knows which of them hangs |
 | Its answer is gone when it was handed on. Whoever looks at it hears which run gets it | An ask in a loop would push out the answers that somebody at the door still wants to fetch |
+
+An act of another page is a run like that too, and stands in the list of its own page: "delete name=old, by Lead, through cleanup finish". What is more:
+
+```mermaid
+flowchart LR
+  F["cleanup/finish<br/>run 7, at work"] -->|"ws.do('branches/delete@4')"| D["branches/delete<br/>run 9, called by 7"]
+  O["somebody at the door<br/>run 8, the same act"] -.->|waits behind run 9| D
+  D -.->|"ws.do('cleanup/finish@2')"| X["refused: nobody could go on"]
+```
+
+| Rule | Why |
+|---|---|
+| The version stands behind the name. When the page is another one now, nothing is done | As at the door: whoever wrote the call has read what that version does |
+| Of the same act, first comes the one that is at it, then what pages have called, then who waits at the door | Who waits at the door waits for a place too, and the page that calls holds one. In a model 122 of 1,000 worlds stood still with the other order. The price: pages that call the same act one after the other without a pause keep the door waiting as long as they do |
+| Whether a call closes a circle is asked once, when it is made | Who waits already waits for nobody new: what comes later goes behind it, or before somebody for whom nobody waits. Nothing has to be looked for again and again, and no time limit guesses it |
+| Who is stopped stops all below. The answer names each act that had begun. `ws pages run` is back when their lists have it | Somebody who stops "cleanup finish" does not know that it is just deleting a branch |
+| Who ends by itself does not. An act below that has begun comes to its end. The answer of the one above names its run, and there its answer can be fetched. One that has not begun does not begin | Half a deed is worse than one that takes long |
 
 ## How a page starts a program
 
@@ -332,7 +349,6 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 ## Not yet
 
-- A page can ask another one and cannot do an act of it (#1182).
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.
