@@ -1,0 +1,32 @@
+import sys; sys.path.insert(0,__file__.replace('\\','/').rsplit('/',1)[0])
+import mutlib
+D='pkg/backup/database.blood'; P='pkg/backup/pack.blood'; C='pkg/backup/copy.blood'
+mutlib.run([
+(D,'if end == "" && !(all.parts.len() > 0 && begins_one(all.parts[0])) { all','if false { all'),
+(D,'if end == "" && !(all.parts.len() > 0 && begins_one(all.parts[0])) { all','if end == "" { all'),
+(D,'if new.parts.len() > 0 && new == old {','if old.parts.len() > 0 {'),
+(D,'if new.parts.len() > 0 && new == old {','if old.parts.len() > 0 && new.parts.len() > 0 && new.parts[0] == old.parts[0] {'),
+(D,'["-journal", "-wal", ""] }','["-journal", ""] }'),
+(D,'["-journal", "-wal", ""] }','["-wal", ""] }'),
+(D,'if there.len > most { return Look {} }',''),
+(D,'if kind == std.sys.IoKind.NotFound && end != "" { [] } else { return Look {} }','[]'),
+(D,'if new.parts.len() > 0 && new == old {','if new == old {'),
+(D,'if !is_database(at)? {','if true {'),
+(D,'std.text.lower(at).ends_with(end)','at.ends_with(end)'),
+(D,'for end in ["-journal", "-wal", "-shm"]','for end in ["-journal", "-wal"]'),
+(D,'return try { is_database(at[0..at.len - end.len])? } catch { std.sys.IoError { kind, .. } => kind != std.sys.IoKind.NotFound }','return true'),
+(D,'kind != std.sys.IoKind.NotFound }','false }'),
+(D,'parts()[ix] == "" || part.len() > 0','true'),
+(P,' || comes_along("${folder}/${path}")',''),
+(D,'priv const UNTIL: u64 = 5_000_000_000','priv const UNTIL: u64 = 20_000_000'),
+(C,'!(taken("${folder}/${path}", stop)? is .Left { .. })','true'),
+(D,'        old = new\n',''),
+(D,'if begins_one(part) { names_another(part) } else { somebody }','if begins_one(part) { names_another(part) } else { false }'),
+(D,'if begins_one(part) { names_another(part) } else { somebody }','if begins_one(part) { false } else { somebody }'),
+(D,'if begins_one(part) { names_another(part) } else { somebody }','somebody || (begins_one(part) && names_another(part))'),
+(D,'&& journal[0..8] == magic() }','}'),
+(D,'0x4000_0002, 510','0x4000_0001, 1'),
+(D,'if stop() || std','if std'),
+(D,'        if new.parts.len() == 0 { std.sys.Clock.sleep(std.time.millis(BETWEEN)) }\n',''),
+(P,'            p.add(folder, path, stop)\n            // After it: what `stop` broke off is not missing, for there is no copy.\n            if stop() { return .None }\n','            if stop() { return .None }\n            p.add(folder, path, stop)\n'),
+],['pkg/backup','-k','#1184'])
