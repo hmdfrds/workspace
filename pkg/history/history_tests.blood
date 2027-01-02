@@ -40,7 +40,14 @@ priv fn types(mut s: State, path: str, known: str, text: str, now: i64) needs { 
 /// What the worker does with everything that waits, `now`.
 priv fn keeps_it(mut s: State, git: Git, now: i64, steps: Vec<talk.Wrote> = []) needs { std.sys.Fs, std.sys.Process } {
     s.look(now)
-    for j in move std.mem.replace(mut s.jobs, []) { let told = do_job(move j, git, |_| steps.clone(), hour); let _ = s.on(move told) }
+    s.works(git, steps)
+}
+
+/// A worker does all jobs. Nothing is on its way, so what it read is kept at once.
+priv fn State.works(mut s: State, git: Git, steps: Vec<talk.Wrote> = []) needs { std.sys.Fs, std.sys.Process } {
+    while s.jobs.len() > 0 {
+        for j in move std.mem.replace(mut s.jobs, []) { if s.on(do_job(move j, git, |_| steps.clone(), hour)) is .Some(.Settle) { s.enter() } }
+    }
 }
 
 priv fn clock() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
@@ -234,7 +241,7 @@ test "what was typed in the last minute is kept when the program ends" {
         types(mut s, "Tasks/1.md", "", "# Call the shop\n", 1_000_000)?
         s.close(1_000_001)
         assert s.jobs.len() == 1
-        for j in move std.mem.replace(mut s.jobs, []) { let told = do_job(move j, here(), |_| [], hour); let _ = s.on(move told) }
+        s.works(here())
         assert s.trouble == "" && lines(s.folder, "Tasks/1.md")? == "you: # Call the shop\n"
     }
 }
@@ -312,12 +319,13 @@ test "a mark stays until its words are kept, also while a worker is at it" {
         let s = State { folder: dir.path().replace("\\", "/") }
         types(mut s, "Wiki/a.md", "", "one", 1000)?
         s.look(100_000)
-        let jobs = std.mem.replace(mut s.jobs, [])
-        assert jobs.len() == 1
+        for j in move std.mem.replace(mut s.jobs, []) { assert s.on(do_job(move j, here(), |_| [], hour)) is .Some(.Settle) }
+        s.enter()
+        assert s.jobs.len() == 1
         types(mut s, "Wiki/b.md", "", "two", 100_500)?
         s.keep_marks()
         assert files.marks_in(s.folder).len() == 2
-        for j in move jobs { let _ = s.on(do_job(move j, here(), |_| [], hour)) }
+        s.works(here())
         s.keep_marks()
         assert [m.path.clone() for m in files.marks_in(s.folder)] == ["Wiki/b.md"]
         // The disk refuses them once: not again at every turn, but at the next look.
@@ -377,13 +385,35 @@ test "a page that is written here while the job waits for a worker is never anot
         s.keep_marks()
         // And one of these is really by somebody else.
         write(s.folder, "Wiki/d.md", "theirs")?
-        for j in move jobs { let _ = s.on(do_job(move j, here(), |_| [], hour)) }
-        assert s.trouble == "" && lines(s.folder, "Wiki/b.md")? == "" && lines(s.folder, "Wiki/d.md")? == "before: one | other: theirs"
+        s.jobs = jobs
+        s.works(here())
+        assert s.trouble == "" && lines(s.folder, "Wiki/d.md")? == "before: one | other: theirs"
         keeps_it(mut s, here(), now + 140_000)
         assert s.trouble == ""
         std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: one | you: two")
         std.test.assert_eq_str("b", lines(s.folder, "Wiki/b.md")?, "you: two")
         std.test.assert_eq_str("c", lines(s.folder, "Wiki/c.md")?, "before: one | you: gone")
+    }
+}
+
+/// The reading has to hear what the program changed: such a page looks as if nobody had touched it, so its words would not be read, and a change without words is a page that is gone.
+test "a page that was written here and then put back as it was, with its old time, is no page that is gone" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "one")?
+        let now = clock()
+        let old = std.sys.Fs.stat("${s.folder}/Wiki/a.md")?.modified
+        // Late enough that this time counts as known from here on (`files.Stamp.settled`).
+        keeps_it(mut s, here(), now + 10_000)
+        types(mut s, "Wiki/a.md", "one", "two", now + 20_000)?
+        // As a program does that brings back an older copy of a folder.
+        write(s.folder, "Wiki/a.md", "one")?
+        std.sys.Fs.set_times("${s.folder}/Wiki/a.md", .At(old), .At(old))?
+        keeps_it(mut s, here(), now + 90_000)
+        assert s.trouble == ""
+        std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: one | you: two | other: one")
     }
 }
 
@@ -534,4 +564,178 @@ test "a page that is not there any more brings the last order that named it (#10
         let all = versions(git, s.folder, gone, hour)?
         assert all[0].gone && do_job(.Show { folder: s.folder.clone(), path: gone.clone(), version: all[0].clone() }, git, |_| [], hour) is .Seen { order, .. } && order == second
     }
+}
+
+/// #1135: until then a minute without a save was asked for, however long that took, and so there were no versions at all. The same for an AI that lets the program
+/// write, for that is a save like any other.
+test "a page that is changed every half minute for a quarter of an hour has a version every five minutes" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "0")?
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        for n in 1i64..31 {
+            types(mut s, "Wiki/a.md", "${n - 1}", "${n}", now + n * 30_000)?
+            // Somebody else writes another page meanwhile.
+            if n == 3 { write(s.folder, "Wiki/b.md", "theirs")? }
+            keeps_it(mut s, here(), now + n * 30_000 + 1)
+        }
+        assert s.trouble == ""
+        std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: 0 | you: 10 | you: 20 | you: 30")
+        std.test.assert_eq_str("b", lines(s.folder, "Wiki/b.md")?, "other: theirs")
+        // A minute of quiet is enough as before.
+        types(mut s, "Wiki/a.md", "30", "31", now + 910_000)?
+        keeps_it(mut s, here(), now + 969_999)
+        assert lines(s.folder, "Wiki/a.md")?.ends_with("you: 30")
+        keeps_it(mut s, here(), now + 970_000)
+        assert lines(s.folder, "Wiki/a.md")?.ends_with("you: 30 | you: 31")
+    }
+}
+
+/// #1135, and #388 once more: with a longest wait a look comes in the middle of the writing, when a save is on its way.
+test "what is saved, moved and deleted in the moment of the look is the person's, also when somebody writes without a pause" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        for name in ["a", "b", "c", "d", "e"] { write(s.folder, "Wiki/${name}.md", "${name}, one")? }
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        types(mut s, "Wiki/a.md", "a, one", "a, two", now + 299_000)?
+        // The worker reads after these, and the history has not heard of them. Nobody here takes d away.
+        s.look(now + 300_000)
+        let late: Vec<files.Act> = []
+        let _ = files.write("${s.folder}/Wiki/a.md", "a, two", "a, three", mut late)?
+        let _ = files.write("${s.folder}/Wiki/b.md", "b, one", "b, two", mut late)?
+        files.move_to("${s.folder}/Wiki/c.md", "${s.folder}/Wiki/Deleted/c.md", mut late)?
+        std.sys.Fs.remove("${s.folder}/Wiki/d.md")?
+        for j in move std.mem.replace(mut s.jobs, []) { assert s.on(do_job(move j, here(), |_| [], hour)) is .Some(.Settle) }
+        assert s.jobs.len() == 0
+        s.note(move late, now + 300_010)
+        // This one was read as it was before. And somebody else writes over a page of theirs.
+        types(mut s, "Wiki/e.md", "e, one", "e, two", now + 300_020)?
+        write(s.folder, "Wiki/b.md", "b, theirs")?
+        s.enter()
+        // What is typed from here on is of the next time.
+        types(mut s, "Wiki/a.md", "a, three", "a, four", now + 300_030)?
+        s.works(here())
+        assert s.trouble == ""
+        std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: a, one | you: a, three")
+        std.test.assert_eq_str("b", lines(s.folder, "Wiki/b.md")?, "before: b, one | you: b, two")
+        std.test.assert_eq_str("c", lines(s.folder, "Wiki/c.md")?, "before: c, one | you: gone")
+        std.test.assert_eq_str("c, deleted", lines(s.folder, "Wiki/Deleted/c.md")?, "you: c, one")
+        std.test.assert_eq_str("d", lines(s.folder, "Wiki/d.md")?, "before: d, one | other: gone")
+        std.test.assert_eq_str("e", lines(s.folder, "Wiki/e.md")?, "before: e, one | you: e, two")
+        keeps_it(mut s, here(), now + 600_000)
+        std.test.assert_eq_str("a, then", lines(s.folder, "Wiki/a.md")?, "before: a, one | you: a, three | you: a, four")
+        std.test.assert_eq_str("b, then", lines(s.folder, "Wiki/b.md")?, "before: b, one | you: b, two | other: b, theirs")
+    }
+}
+
+/// #1135. What a worker read is thrown away at the end: nothing more is saved then, so the pages are read once more with everything that was done.
+test "the program ends before the reading, behind it, before it is kept or after that: nothing is lost and nothing is there twice" {
+    provide { std.sys.Host } {
+        for steps in [0u64, 1, 2, 3] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let s = State { folder: dir.path().replace("\\", "/") }
+            write(s.folder, "Wiki/a.md", "one")?
+            let now = clock()
+            keeps_it(mut s, here(), now)
+            types(mut s, "Wiki/a.md", "one", "two", now + 1000)?
+            s.look(now + 70_000)
+            if steps > 0 { for j in move std.mem.replace(mut s.jobs, []) { let _ = s.on(do_job(move j, here(), |_| [], hour)) } }
+            if steps > 1 { s.enter() }
+            if steps > 2 { for j in move std.mem.replace(mut s.jobs, []) { let _ = s.on(do_job(move j, here(), |_| [], hour)) } }
+            types(mut s, "Wiki/a.md", "two", "three", now + 70_010)?
+            // A reading that had not begun by then is not done any more. What is to be kept is (`Job.holds`), and before the last look.
+            s.jobs = [j for j in move std.mem.replace(mut s.jobs, []) if j is .Enter { .. }]
+            s.close(now + 70_020)
+            s.works(here())
+            assert s.trouble == ""
+            std.test.assert_eq_str("after ${steps}", lines(s.folder, "Wiki/a.md")?, if steps > 1 { "before: one | you: two | you: three" } else { "before: one | you: three" })
+        }
+    }
+}
+
+/// #1135: the last reading can fail, and then nothing takes the place of the one before. That one is older than what was saved since, and nobody knows any more which pages those are (`own`).
+test "what was read before the end is not kept when the last reading fails" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "one")?
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        types(mut s, "Wiki/a.md", "one", "two", now + 1000)?
+        s.look(now + 70_000)
+        for j in move std.mem.replace(mut s.jobs, []) { let _ = s.on(do_job(move j, here(), |_| [], hour)) }
+        types(mut s, "Wiki/a.md", "two", "three", now + 70_010)?
+        s.close(now + 70_020)
+        provide { Shut("a.md") } { for j in move std.mem.replace(mut s.jobs, []) { let _ = s.on(do_job(move j, here(), |_| [], hour)) } }
+        // As the end of the program does (`State.keep_rest` in app/crew.blood).
+        s.enter()
+        s.works(here())
+        assert s.trouble.contains("cannot be read") && s.done.len() == 1
+        std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: one")
+    }
+}
+
+/// #1135: until then a page had to be a minute old, so one that is written all the time had no version.
+test "a page that another program writes every few seconds is kept at each look" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        let now = clock()
+        for n in 0..3i64 {
+            let at = now + n * 70_000
+            write(s.folder, "Wiki/a.md", "line ${n}")?
+            std.sys.Fs.set_times("${s.folder}/Wiki/a.md", .Omit, .At { value: std.time.Timestamp { ns: (at - 2000) * 1_000_000 } })?
+            keeps_it(mut s, here(), at)
+        }
+        std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: line 0 | other: line 1 | other: line 2")
+    }
+}
+
+/// #1135: the pages are read while `done` still lies in the window, so a reading that fails has nothing to give back.
+test "a reading that fails and a store that refuses lose nothing, and what came meanwhile is joined to it" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let s = State { folder: dir.path().replace("\\", "/") }
+        write(s.folder, "Wiki/a.md", "one")?
+        let now = clock()
+        keeps_it(mut s, here(), now)
+        types(mut s, "Wiki/a.md", "one", "two", now + 1000)?
+        provide { Shut("a.md") } { keeps_it(mut s, here(), now + 70_000) }
+        assert s.trouble.contains("cannot be read") && s.done.len() == 1 && s.read is .None
+        // Git of another window has the store: the pages are read, and the version is refused.
+        s.look(now + 140_000)
+        for j in move std.mem.replace(mut s.jobs, []) { assert s.on(do_job(move j, here(), |_| [], hour)) is .Some(.Settle) }
+        write(s.folder, "History/${PAGES}.lock", "")?
+        s.enter()
+        types(mut s, "Wiki/a.md", "two", "three", now + 140_010)?
+        s.works(here())
+        assert s.trouble.starts_with("git says: ") && s.done.len() == 1
+        std.sys.Fs.remove("${s.folder}/History/${PAGES}.lock")?
+        keeps_it(mut s, here(), now + 210_010)
+        assert s.trouble == "" && s.done.len() == 0
+        std.test.assert_eq_str("a", lines(s.folder, "Wiki/a.md")?, "before: one | you: three")
+    }
+}
+
+/// Whether a look is due `now`, when the one before was at 1,000,000.
+priv fn due(last: i64, now: i64) -> bool { let s = State { folder: "C:/w", looked: 1_000_000, last }; s.look(now); s.jobs.len() == 1 }
+
+test "the next look is a minute after the last one, also when that failed, and five while somebody writes" {
+    assert !due(0, 1_059_999) && due(0, 1_060_000)
+    assert !due(1_299_000, 1_299_999) && due(1_299_000, 1_300_000)
+    // What was noted in this very turn can have a time a little after that of the turn.
+    assert !due(1_060_005, 1_060_000)
+    // The clock was set back, by much or by little: nothing waits for it to come round again.
+    for back in [600_000i64, 940_000, 998_000] { assert due(1_000_000, back) }
+    assert !due(0, 999_500)
 }

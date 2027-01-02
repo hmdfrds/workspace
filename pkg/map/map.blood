@@ -17,6 +17,15 @@ pub struct Spot { ground: u64, box: u64 }
 /// and `users_from` are the first names in the rows "Uses" and "Used by".
 pub struct Opened { trail: Vec<str> = [], uses_from: u64 = 0, users_from: u64 = 0, spot: Spot, path: str, lines: Vec<repo.Line> = [], note: repo.LineNote = .None, reading: Option<u64> = .None, top: f32 = -1.0, hand: look.Hand = look.Hand {} }
 
+/// How it stands with the files of a commit. `Once`: the question is out, or has its answer. `Refused`: git said that it cannot, and that holds until something moves in the project, or ten minutes.
+/// `Silent`: it said nothing, so it is asked again, less and less often (docs/design/architecture.md, as in calls/broken.blood).
+@derive(Copy, Eq)
+pub enum Asked { Once, Refused, Silent }
+
+/// How many looks in a row git said nothing about a project, and how many it is still left alone.
+@derive(Copy, Eq)
+pub struct Hush { times: u64, looks: u64 }
+
 pub struct State {
     /// The folder of the workspace, and where the map stands in the window: at the same place as Changes, because both
     /// draw into `changes.frame`. Both come from the program.
@@ -25,11 +34,14 @@ pub struct State {
     grounds: Vec<Ground> = []
     /// The worktrees of these projects: the map does not show them, and an address can name one (#740).
     trees: Vec<repo.Project> = []
-    /// The files of a commit. A commit never changes, so none is asked for twice. In `asked` and in `traced` a question stands with false when git gave no answer: whoever comes
-    /// back asks it again (#900).
+    /// The files of a commit. A commit never changes, so an answer is for good. `asked` says how it stands with each question (`Asked`), and `hushed` how long git is left alone
+    /// that said nothing, by the path of the project.
     touched: std.Map<str, Vec<repo.File>> = std.Map.new<str, Vec<repo.File>>()
-    asked: std.Map<str, bool> = std.Map.new<str, bool>()
-    /// A missing place is looked up in this map's own projects. A visit must not inherit a wait for another map.
+    asked: std.Map<str, Asked> = std.Map.new<str, Asked>()
+    hushed: std.Map<str, Hush> = std.Map.new<str, Hush>()
+    /// What the line below the map said when the clock began a look, for the first second of it (`State.looks_again`).
+    held: Option<Held> = .None
+    /// A missing place is looked up in this map's own projects. A visit must not inherit a wait for another map. False: git gave no answer, so whoever comes back asks again (#900).
     traced: std.Map<str, bool> = std.Map.new<str, bool>()
     only: Vec<changes.Only> = []
     title: str = ""
@@ -92,6 +104,8 @@ pub struct State {
     /// The map of what is shown over the page (`State.to_show`), and the projects that it asked for.
     guest: bool = false
     sought: Vec<str> = []
+    /// It shows all projects and not only the one it began with.
+    all: bool = false
 }
 
 pub enum Msg {
@@ -100,12 +114,15 @@ pub enum Msg {
     Beside
     /// It is drawn now, so that it can take the keys.
     Drawn
+    /// The look that the clock began is a second old.
+    Late
     /// From outside: what `do_job` has read.
     Ground { ground: Ground }
     Uses { store: str, stamp: str, uses: Uses, lost: bool = false }
-    /// `lost`: git gave no answer; of commits, those for which it gave none.
+    /// `lost`: git gave no answer.
     Gone { project: str, old: str, new: str, lost: bool = false }
-    Touched { files: Vec<(str, Vec<repo.File>)>, lost: Vec<str> = [] }
+    /// `lost`: the commits without an answer. `silent`: because git said nothing, and not because it cannot.
+    Touched { path: str, files: Vec<(str, Vec<repo.File>)>, lost: Vec<str> = [], silent: bool = false }
     Lines { opening: u64, lines: Vec<repo.Line>, note: repo.LineNote }
     /// From outside: a place that was just looked for and found (reach.blood).
     Brought { ground: Ground, box: u64 }
@@ -162,6 +179,8 @@ pub enum Out {
 priv const STEPS: u64 = 16
 /// How long the mouse has to stay on a box before its lines come. On the way across the map none of them flicker up.
 priv const REST: i64 = 150
+/// A git that says nothing is left alone for one look, then two, four and so on, at most for two to the power of this: about 21 minutes, as in calls/broken.blood [choice].
+priv const LONGEST: u64 = 6
 /// Commits of one project whose files are read. More are left out, and the map says so.
 priv const COMMITS: u64 = 1_000
 
@@ -170,6 +189,7 @@ pub fn State.ground_id(s: State) -> ui.Id { s.home.child("changes").child("main"
 /// The map of what is shown over the page (app/shown.blood). It has no project yet: the one that is looked for comes with the answer, as it is now (`Msg.Brought`). A copy of all boxes took
 /// 140 ms for 534,266 of them, and that long the window stood still (#670).
 pub fn State.to_show(s: State) -> State {
+    // An answer that is on its way comes to both (`State.route`), so it is not asked for again. What got none is, as soon as somebody stands in front of it (`State.come_here`).
     State { guest: true, folder: s.folder.clone(), home: s.home, touched: s.touched.clone(), asked: s.asked.clone(), page: s.page.clone(), notes: s.notes.clone() }
 }
 
@@ -182,6 +202,7 @@ priv fn State.seek_rest(mut s: State, c: changes.State) { if s.grounds.len() > 0
 /// A visit begins without projects and asks for each once.
 priv fn State.seek_all(mut s: State, c: changes.State) {
     if !s.guest { return }
+    s.all = true
     let all = projects_of(c)
     for ix in 0..all.len() {
         let store = all[ix].store.clone()
@@ -191,8 +212,11 @@ priv fn State.seek_all(mut s: State, c: changes.State) {
     }
 }
 
-/// The projects are known (`changes.Out.Found`): read their ground.
+/// The projects are known (`changes.Out.Found`): read their ground. A history in which nothing moved is not asked for again (#979), and it may have come while another page was open, so what its
+/// commits changed is asked for here too.
 pub fn State.read(mut s: State, c: changes.State) {
+    for path in s.hushed.keys() { if s.hushed.lookup(path) is .Some(h) && h.looks > 0 { s.hushed.insert(path.clone(), Hush { looks: h.looks - 1, ..h }) } }
+    s.touch(c)
     if s.guest { return }
     let shown = projects_of(c)
     // A project that was taken out of the settings goes, and the others keep their order.
@@ -230,17 +254,41 @@ priv fn moved_spot(now: Vec<str>, before: Vec<str>, spot: Option<Spot>) -> Optio
     match now.find_index(|store| store == before[x.ground]) { .Some(ix) => .Some(Spot { ground: ix, box: x.box }), .None => .None }
 }
 
-/// Changes has one more story (`changes.Out.Story`): asks for the files of its commits, those that are not known yet.
+/// Asks for the files of every commit that can count and was not asked for yet: the newest of each history, by their place in it, so that it stays the same ones however often it is called. One
+/// change that is shown alone comes first, for somebody looks at it.
 pub fn State.touch(mut s: State, c: changes.State) {
-    for x in c.stories {
-        let shas: Vec<str> = []
-        for e in x.entries {
-            if shas.len() >= COMMITS { break }
-            if !e.cut && !s.asked.contains(e.sha) { shas.push(e.sha.clone()) }
-        }
-        s.ask(x.path, move shas)
-    }
+    for o in s.only.clone() { s.ask_only(o, false) }
+    for x in c.stories { s.ask_newest(x, false) }
     s.mark(c)
+}
+
+/// Changes has one more story (`changes.Out.Story`). So something moved in that project, or the last answer is ten minutes old (pkg/changes/unmoved.blood), and git may know by now what it
+/// refused. Where nobody listens a story comes with each look and says nothing about that.
+pub fn State.touch_one(mut s: State, c: changes.State, store: str) {
+    if c.stories.find_index(|x| x.store == store) is .Some(ix) {
+        let x = c.stories[ix]
+        for o in s.only.clone() { if o.path == x.path { s.ask_only(o, x.asked != "") } }
+        s.ask_newest(x, x.asked != "")
+    }
+    s.mark_moved(c, store)
+}
+
+/// `again`: also what git refused.
+priv fn State.ask_newest(mut s: State, x: repo.Story, again: bool) { s.ask(x.path, [e.sha.clone() for e in x.entries[0..std.num.min(x.entries.len(), COMMITS)] if !e.cut && s.wants(x.path, e.sha, again)]) }
+
+/// A change that is shown alone can be older than the newest ones of its history.
+priv fn State.ask_only(mut s: State, o: changes.Only, again: bool) { if s.wants(o.path, o.sha, again) { s.ask(o.path, [o.sha.clone()]) } }
+
+/// Nobody asked for it yet, or git said nothing and was left alone long enough.
+priv fn State.wants(s: State, path: str, sha: str, again: bool) -> bool {
+    match s.asked.lookup(sha) { .None => true, .Some(.Silent) => if s.hushed.lookup(path) is .Some(h) { h.looks == 0 } else { true }, .Some(.Refused) => again, .Some(.Once) => false }
+}
+
+/// Without those that got no answer.
+priv fn once(all: std.Map<str, Asked>) -> std.Map<str, Asked> {
+    let some = std.Map.new<str, Asked>()
+    for sha in all.keys() { if all.lookup(sha) == .Some(Asked.Once) { some.insert(sha.clone(), Asked.Once) } }
+    some
 }
 
 /// The questions that got an answer, or still wait for one.
@@ -252,7 +300,7 @@ priv fn answered(all: std.Map<str, bool>) -> std.Map<str, bool> {
 
 priv fn State.ask(mut s: State, path: str, move shas: Vec<str>) {
     if shas.len() == 0 { return }
-    for sha in shas { s.asked.insert(sha.clone(), true) }
+    for sha in shas { s.asked.insert(sha.clone(), Asked.Once) }
     s.jobs.push(.Touched { path: path.clone(), shas })
 }
 
@@ -277,9 +325,12 @@ pub fn State.let_go(mut s: State) {
 priv fn State.come_here(mut s: State, c: changes.State) {
     // A note is looked for when its project has been read again (`State.settle_notes`).
     s.traced = answered(s.traced)
-    let some = s.asked.len()
-    s.asked = answered(s.asked)
-    if s.asked.len() < some { s.touch(c) }
+    s.asked = once(s.asked)
+    s.hushed = std.Map.new<str, Hush>()
+    // Whoever opens it waits for the answer, and is told so at once.
+    s.wants_new()
+    // A history that came while another page was open was told to nobody here, and the round that brought it may still go on, so that no list of projects comes either (#1127).
+    s.touch(c)
     for g in s.grounds { if g.blind || g.lost { s.jobs.push(.Uses { project: g.project.clone(), stamp: g.stamp.clone() }) } }
 }
 
@@ -288,6 +339,7 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
         .Here => { s.come_here(c); cmds.after(std.time.millis(20), .Drawn) }
         .Beside => s.come_here(c)
         .Drawn => if !c.menu.has_field() { cmds.focus(s.ground_id()) }
+        .Late => s.held = .None
         .Ground { ground } => {
             // A visit asks once for each missing project. The page below can ask again on each refresh.
             if s.guest { if !s.sought.contains(ground.project.store) { return .None } } else {
@@ -301,7 +353,7 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
                 // Nothing moved, but the one it was compared with went meanwhile, with its project.
                 if ground.same && !s.grounds.any(|g| g.project.store == ground.project.store) { s.ask_ground(all[ix], place, c); return .None }
             }
-            if !ground.same { s.take_ground(move ground, c) } else { s.line_up(c) }
+            if !ground.same { s.take_ground(move ground, c) } else { s.line_up(c, .None) }
         }
         .Brought { ground, box } => {
             s.put()
@@ -325,10 +377,18 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
             s.grounds[ix].uses = placed(s.grounds[ix], uses)
             s.join_calls()
         }
-        .Touched { files, lost } => {
-            for f in files { s.touched.insert(f.0.clone(), f.1.clone()) }
-            for sha in lost { s.asked.insert(sha.clone(), false) }
-            s.mark(c)
+        .Touched { path, files, lost, silent } => {
+            for f in files { s.touched.insert(f.0.clone(), f.1.clone()); s.asked.insert(f.0.clone(), Asked.Once) }
+            // Another clone may have told it already.
+            for sha in lost { if !s.touched.contains(sha) { s.asked.insert(sha.clone(), if silent { Asked.Silent } else { Asked.Refused }) } }
+            // Several questions about one project can be out, and all of them together are one silence.
+            let was = s.hushed.lookup(path) ?? Hush { times: 0, looks: 0 }
+            if !silent { let _ = s.hushed.remove(path) } else if was.looks == 0 { s.hushed.insert(path.clone(), Hush { times: was.times + 1, looks: 1 << std.num.min(was.times, LONGEST) }) }
+            // Two clones of one project have the same commits, so the answer can be about both.
+            let about = std.Map.new<str, bool>()
+            for f in files { about.insert(f.0.clone(), true) }
+            for sha in lost { about.insert(sha.clone(), true) }
+            for n in 0..s.grounds.len() { if s.has_one(c, s.grounds[n], about) { s.mark_one(c, n) } }
         }
         .Lines { opening, lines, note } => {
             let .Some(f) = s.file else { return .None }
@@ -342,9 +402,8 @@ priv fn State.answer(mut s: State, move msg: Msg, c: changes.State, mut cmds: ui
             s.target = .None
             s.file = .None
             s.view = whole()
-            for o in only { if !s.asked.contains(o.sha) { s.ask(o.path, [o.sha.clone()]) } }
             s.only = only
-            s.mark(c)
+            s.touch(c)
         }
         .Noted(r) => s.land(move r)
         .Grab { x, y } => { s.grab = .Some((x, y)); s.moved = false; s.flight += 1 }
@@ -448,15 +507,16 @@ priv fn State.take_ground(mut s: State, move ground: Ground, c: changes.State) {
             s.grounds[ix].asked = ground.asked.clone()
             s.grounds[ix].blind = ground.blind
             s.grounds[ix].note = ground.note.clone()
+            s.grounds[ix].unknown = ground.unknown.clone()
             s.grounds[ix].wrong = ""
         } else { s.replace(ix, move ground) }
         .None => s.grounds.push(move ground)
     }
-    s.line_up(c)
+    s.line_up(c, .Some(project))
 }
 
-/// The projects in the order that Changes has them in now, and everything on them from what is known.
-priv fn State.line_up(mut s: State, c: changes.State) {
+/// The projects in the order that Changes has them in now, and everything on them from what is known. `new`: the one that was read anew.
+priv fn State.line_up(mut s: State, c: changes.State, new: Option<str>) {
     let found = c.facts.found
     s.trees = repo.folders_of(found).trees.clone()
     if !in_order(found, s.grounds) {
@@ -464,7 +524,7 @@ priv fn State.line_up(mut s: State, c: changes.State) {
         s.grounds.sort_by(|a, b| changes.order(found, a.project.path).cmp(changes.order(found, b.project.path)))
         s.renumber(before)
     }
-    s.mark(c)
+    if new is .Some(store) && s.grounds.find_index(|g| g.project.store == store) is .Some(n) { s.mark_one(c, n) }
     s.settle_notes()
 }
 

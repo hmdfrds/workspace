@@ -57,7 +57,7 @@ $process = Start-Process $Program -PassThru
 try {
     $window = Wait-Window $process
     # "Tasks" in the menu, and the first two tasks of the list. The newest stands first.
-    $menu, $first, $second = (Get-Point $window 55 94), (Get-Point $window 330 165), (Get-Point $window 330 313)
+    $menu, $first, $second = (Get-Point $window 55 55), (Get-Point $window 330 165), (Get-Point $window 330 313)
     $opened = $again = $unclear = 0
     # A round that cannot tell is done once more, with a task and letters of its own (#1244). `$try` counts them all.
     for ($round = $try = 1; $round -le $Rounds; $try++) {
