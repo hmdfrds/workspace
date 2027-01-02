@@ -3,6 +3,12 @@
 # The input indicator can be a visible window of this process too (#692).
 # Exactly one visible, unminimised window must have a maximise button.
 Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
+[DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, [Out] int[] rect);
+public static string Client(IntPtr window) {
+    int[] r = new int[4];
+    if (!GetClientRect(window, r)) return "unknown";
+    return r[2] + "x" + r[3];
+}
 private delegate bool Visit(IntPtr window, IntPtr data);
 [DllImport("user32.dll")] private static extern bool EnumWindows(Visit visit, IntPtr data);
 [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
