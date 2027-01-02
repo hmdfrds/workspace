@@ -27,7 +27,7 @@ stateDiagram-v2
 ```
 
 1. **Only the message itself takes the order away from us.** Until then its words stay in `draft.json`, or its line in `conversations.json` (`pkg/chat/posted.blood`, `pkg/sent/delivery.blood`). In the reports of the plugin the two are different things: `Waits` and `Begun` (`pkg/talk/receipts.blood`).
-2. **After every connection each open order is looked up** (`pkg/chat/looked.blood`), one look at a time. First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing.
+2. **After every connection each open order is looked up** (`pkg/chat/looked.blood`), one look at a time, and not before opencode has loaded our part of it. First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing.
 3. **What sleeps is taken out and given again under the same id** (`pkg/opencode/orders.blood`): all that is ours is taken out, each is looked up once more, and then they go in their order. This happens in a look and nowhere else. If a request in the middle gets no answer, what may be out is given all the same, for the same id makes no second one; if that fails too, the order says "Not confirmed".
 4. **Nothing is given again** in a pause, after a Stop, beside work that goes on, or when it is older than three days. That one waits for "Go on".
 5. **That an order was taken out says nothing by itself.** We do it, and so can you in opencode's own screen. opencode's word for it only asks for one more look, and only a look says that an order is gone. That look gives nothing again, so nothing goes round in a circle.
