@@ -47,6 +47,7 @@ pkg/
   desk/         works an area with keys and mouse, for tests only
   trial/        small git repositories, the place for a folder in a Linux and the end of a started opencode, for tests only; it stands on `wsl`
   odd/          texts damaged at random, for the tests of whatever reads text from outside
+  front/        one window in front at a time, for the tests that open one which a person sees
   refused/      a disk that says no to one file, for the tests of whatever saves something
   samples/      every shared button and row of `look` in every state and theme, a page to look at and the tests of them; it stands on `settings` for the themes ([design/parts.md](design/parts.md))
   logo/         the drawings of the logo, and the small program that makes `app/workspace.ico` of them
