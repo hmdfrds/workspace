@@ -36,8 +36,7 @@ pub struct State {
     both_large: str = ""
     /// What "Put back" did there, the newest last: "" for a place on the page, or a board with the text it had. Ctrl+Z takes it back (`State.put_again`).
     put: Vec<(str, str)> = []
-    /// Asked for from outside, before its file was read, and whether the keys stay where the person writes.
-    wanted: str = ""
+    /// The keys stay where the person writes.
     beside: bool = false
     /// Branches that are closed.
     closed: Vec<str> = []
@@ -77,8 +76,6 @@ pub struct State {
     /// All files are read once at a time, however long that takes, and once more when somebody asked meanwhile (`State.ask`, #887).
     asking: bool = false
     again: bool = false
-    /// The reading that is under way began before somebody wanted the page `wanted`: it cannot tell that there is none.
-    early: bool = false
     /// What is wanted and not done yet (given.blood), and work that is waiting for a worker.
     wants: Vec<Want> = []
     jobs: Vec<Job> = []
@@ -290,8 +287,7 @@ pub fn State.reveal(mut s: State, id: str) {
 pub fn State.show(mut s: State, id: str) {
     s.reveal(id)
     if s.open == id { return }
-    // Whoever waits for another page does not look at this one.
-    if s.here && s.wanted == "" { s.saw() }
+    if s.here { s.saw() }
     s.compares = false
     s.rest()
     if s.written() is .Some(ix) { s.left.put(s.pages[ix].path, s.page.page) }
@@ -307,12 +303,9 @@ pub fn State.title(s: State, l: Line) -> str {
     if l.words != "" { plain(l.words) } else { l.path.clone() }
 }
 
-/// Choosing a place ends the earlier wish to see a page, even when
+/// Choosing a place ends the earlier wish to come back to a page, even when
 /// the new place is on the very same page. A scroll alone leaves it.
-fn State.chose_place(mut s: State) {
-    s.wanted = ""
-    s.awaits = .None
-}
+fn State.chose_place(mut s: State) { s.awaits = .None }
 
 /// A search result, a heading or a link on the page already open.
 pub fn State.turn_there(mut s: State, at: u64, caret: bool, guest: bool) {
@@ -330,13 +323,12 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         | .Page(.Find { .. }) | .Page(.Page { .. }) => s.chose_place()
         _ => {}
     }
-    // A row or a page that was only asked for now is drawn with the next picture, and takes the keys after that.
-    let soon = std.time.millis(20)
+    // A row or a page that was only asked for now is drawn with the next picture, and has the keys with it (#1326).
     match move msg {
         .Here(here) => { if !here { s.leave() }; s.here = here; s.lists = false; s.beside = false; if here { s.ask(); cmds.focus(s.tree_id()) } }
         .Open { path, beside, changed } => {
-            // The page before was only on the screen when the wiki was.
-            if s.order.at(path) is .Some(_) { s.turn_to(path); s.compare(changed); if !beside { cmds.after(soon, .Write) } } else { s.wanted = path; s.early = s.asking }
+            // The page before was only on the screen when the wiki was. One that nobody has read yet is looked for on the disk before this (app/clicked.blood).
+            if s.order.at(path) is .Some(_) { s.turn_to(path); s.compare(changed); if !beside { cmds.send(.Write) } } else { s.said.note = "There is no page ${path} in the wiki." }
             s.here = true
             s.lists = false
             s.dismiss_title()
@@ -373,7 +365,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Page(m) => {
             if m is .Page { .. } || m is .Bar { to: .Some(_), .. } { s.below.follow = true }
             let out = s.write(move m, mut cmds) ?? return .None
-            if s.compares && out is .Board { path, m } && s.both.shown.contains(path) { if s.on_both(path, m.clone()) { cmds.after(soon, .Write) }; return .None }
+            if s.compares && out is .Board { path, m } && s.both.shown.contains(path) { if s.on_both(path, m.clone()) { cmds.send(.Write) }; return .None }
             return .Some(.Page(move out))
         }
         .Write => if s.here && !s.adding { s.lists = false; cmds.focus(if s.compares { s.compare_id() } else { s.page_id() }) }
@@ -410,7 +402,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Check => {
             return .Some(.Ask { text: "Check the page ${s.link_here() ?? return .None} against the code with `checker`. Tell me what is not true any more, then correct it." })
         }
-        .Compare(on) => { s.compare(on); cmds.after(soon, .Write) }
+        .Compare(on) => { s.compare(on); cmds.send(.Write) }
         .CompareAt { top, wide } => { s.compared_at = .Some((top, wide)); s.compared_type = .None }
         .CompareBar { hand, to, wide } => { s.hand = hand; if to is .Some(top) { return s.on(.CompareAt { top, wide }, mut cmds) } }
         .PutBack(place) => s.put_place_back(place)
@@ -491,9 +483,9 @@ pub fn State.to_show(s: State) -> State { State { since: std.Map.new<str, Touch>
 
 /// Takes in what the worker read. It was read while the program went on, so what was touched here since the question stays as it is, and so does what is typed and not saved yet.
 priv fn State.take_in(mut s: State, move files: Files, mut cmds: ui.Cmds<Msg>) {
-    let early = s.early
     s.asking = false
-    s.early = false
+    // A page that somebody opened before the first answer keeps the keys.
+    let chosen = s.order.at(s.open) is .Some(_)
     s.unread = files.trouble.clone()
     if files.trouble != "" && !files.loose { if s.again { s.ask() }; return }
     let files = s.untouched(move files)
@@ -505,16 +497,12 @@ priv fn State.take_in(mut s: State, move files: Files, mut cmds: ui.Cmds<Msg>) {
         s.find_news(lost)
         if s.compares { s.join_boards() }
     }
-    if s.wanted != "" && (!early || s.order.at(s.wanted) is .Some(_)) {
-        if s.order.at(s.wanted) is .Some(_) { s.turn_to(s.wanted.clone()); if !s.beside { cmds.after(std.time.millis(20), .Write) } } else { s.said.note = "There is no page ${s.wanted} in the wiki." }
-        s.wanted = ""
-    }
     if s.order.at(s.open) is .None {
         let first = s.order.lines.find_index(|l| l.page)
         s.show(match first { .Some(ix) => s.order.lines[ix].id.clone(), .None => "" })
     }
     if s.written() is .Some(ix) { s.page.now(s.pages[ix].text.clone()) }
-    if !s.ready { s.ready = true; if s.here && !s.adding && !s.beside { cmds.focus(s.tree_id()) } }
+    if !s.ready { s.ready = true; if s.here && !s.adding && !s.beside && !chosen { cmds.focus(s.tree_id()) } }
     // Only now: the next question takes a new `asked`, and this answer had to be held against its own.
     if s.again { s.ask() }
 }
