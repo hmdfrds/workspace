@@ -52,8 +52,8 @@ flowchart LR
   R --> L["neither: a link is enough"]
 ```
 
-- **The rule stands where it is needed, and not in the long text.** `lead_tool.blood` puts it beside each of your messages and behind what Lead has read for you. In the long text it was forgotten: after some reading the wish lies far behind.
-- **Nothing is asked for twice.** When Lead has called one of the three for your message, nothing asks for it again, also when nothing was opened: the window's answer says why, and what Lead does then. A helper's report is no message of yours: nothing stands behind it, nor behind what Lead reads because of it. So the page that you read by then stays.
+- **The rule stands where it is needed, and not in the long text.** `lead_tool.blood` puts it beside each of your messages and behind what Lead has read for you. In the long text it was forgotten: after some reading the wish lies far behind. The page of a task is asked for in the same way, in the report of a helper ([tasks.md](tasks.md), section 7).
+- **Nothing is asked for twice.** When Lead has called one of the three for your message, nothing asks for it again, also when nothing was opened: the window's answer says why, and what Lead does then. A helper's report is no message of yours: nothing asks there to show something, nor behind what Lead reads because of it. What does stand in the report asks Lead to read a page again. So the page that you read by then stays.
 - **You never see it, and it is not kept.** It is made for each request from what is in the chat. It stands always at the same places, so a request begins as the one before did, and the provider does not read everything anew.
 - **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
 - **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
@@ -139,7 +139,7 @@ On a day with a dangerous change the smaller model told the person in 7 of 30 ch
 flowchart LR
   Q["who changed it? show me"] --> H["the history: pages, tasks, days"]
   Q --> C["changes: what came into the code"]
-  H -. "Commits of the projects are not in it: ws changes" .-> C
+  H -. "Commits of the projects are not in it: ws changes months" .-> C
   C -. "Changes of pages, tasks and days are not in it: ws history all" .-> H
   H --> S["the page, the task or the change goes on the screen"]
   C --> S
@@ -171,7 +171,9 @@ Then three requests whose repair had not been asked about, or that had become wo
 
 Three requests that no words were tried with were named right in 24 of 24 and on the screen in 23 (round 8). One sentence in the long text that sends Lead to both lists, and to the other one when the first has nothing, was tried there too: 83 of 88 named instead of 88 of 88, so it is not in.
 
-**What you had on the screen on an earlier day is not in `changes`.** What came today stays in it until tomorrow, also after a look ([changes.md](changes.md), "What is new"; #1136). But "who changed it on Monday?" can ask for a change that the list no longer has. Then the smaller model told the person in 18 of 18 chats that it found nothing, with the words before and with the new ones, and the larger one found it in 4 of 6, by asking about the file (`about`). The requests said "today", so this shows what happens when the list has nothing, and not how often that is. A sentence about older changes was tried and helped nobody, and with it two of six could not say when the rates were changed. So it is not in the program. The list has to be asked for a day, and that is [#1146](https://github.com/hmdfrds/workspace/issues/1146).
+**An older change is asked for with its time (#1146).** What came today stays in the list until tomorrow, also after a look (#1136). What came before the day on which you looked last is not new, so "who changed it on Monday?" found nothing in it. `changes` now always takes a time: `new`, `yesterday`, `week` or `months` ([changes.md](changes.md), section 8). Before that the smaller model told the person in 18 of 18 chats that it found nothing (#1217). Asked for something older, both models named the right change in 48 of 48 chats, before in 12, and in 23 of 24 with the words as they stand now ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1146-since-when/README.md)).
+
+A sentence that sends Lead to `about` for older changes is not in the program. It was tried twice. In round 7 two of six could not say when the rates were changed. In #1146 it made the last change of an old file known in 16 of 16 and not 11, and it drew "when did the rates change?" from the page to the code in 15 of 16 and not 7.
 
 What falls short, and what is not proven:
 

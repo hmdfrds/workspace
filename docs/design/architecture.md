@@ -104,7 +104,7 @@ stateDiagram-v2
   - The page watches the main lines for both. Before a visit sends a batch of commit sizes or a check across branches, it compares the full question with the page’s pending one. Only identical questions share an answer. A comparison can therefore stay open under a visit that checks different branches. Measurements from `ws changes` and `ws branches` add to the page's cache and finish neither batch.
   - Before a worker starts a queued read, it checks that its visit is still open. Pasting a file still finishes. A search for callers checks again between projects whether its view still needs it. The page and visit can stop independently. [Tests](../../app/change_reply_tests.blood) return the same two questions in reverse order.
 - **Its map has only the project that was found.** The worker brings it with the answer, as it is now, so nothing is copied from the map below, and that one stays as it is. The other projects are read once
-  somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
+  somebody goes out of this one (`pkg/map/map.blood`, `seek_rest`). One change alone brings its own projects and no other, however far somebody goes out, until all changes are shown again. When none of them is on the map it brings all, and the line below the map says why (#1237). Refused: a copy of all boxes, which held the window up for 140 ms with 534,266 of them; and boxes that both maps share, for then what is
   shown would change the map below.
 - **Reading a preview keeps Back** (#802). A code card or a footnote stays with [the visit](../../app/shown.blood) that opened it. Escape closes the whole file, the preview and the visit in that order. Back returns to the original field and selection, including when a new visit replaced a file or a find bar. The chat can keep the keys throughout.
   - [The preview](../../pkg/aside/aside.blood) knows where it came from. Only the ordinary page can offer edits or checks. Ask on a card puts a link after the draft in the actual chat, even if some words were selected. It sends nothing.
@@ -159,7 +159,7 @@ sequenceDiagram
 | `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
 | `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. Each answer about changes, that of `ws history ADDRESS` too, says that commits are not in it: a model took them for "nobody changed the code" ([lead.md](lead.md), #1217). No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
-| `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
+| `ws changes new`, `yesterday`, `week` or `months` | `new`: what came into the projects since the last day on which the person looked. Else what was made since that time (`months` is 90 days), for git does not know when it came. Each change under its day with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws brainstorms`, `brainstorms read` | which brainstorms there are and where each stands, and one of them whole ([brainstorming.md](brainstorming.md)) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
 | `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE`, `ws show words ADDRESS SENTENCE WORDS [BEFORE] [AFTER]` | "On the screen: ...", or why not. The sentence stands above the page, and the words are marked on it ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
@@ -574,6 +574,29 @@ stateDiagram-v2
 - **What it does not help against:** a page that ends the program at every start. The question then says that a page did it, and shows the report. The page has to be mended or moved away by hand.
 
 The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
+
+**The report says which version it was, and where the fault lay** (#1159). The build writes its commit and the day of it into `version.txt` beside the program, and each start writes that as the first line of `Crashes/last.log`. `git tag --contains <commit>` names the releases that have it. A fault of memory leaves addresses, and Blood writes the names of the functions instead when `workspace.pdb` lies beside the program, so it goes with every copy. Lines of the code are not in it: Blood 0.0.28 writes none. `app/fault.ps1` makes the finished program die on each build of GitHub and reads the report.
+
+Kept apart, the names would need the right file for each old report, and a program to put both together. In the folder they are 6 MB, which nothing reads before a fault. The file also names the home folder of the account that built it, so only a build of GitHub is given to others.
+
+### What a killed one leaves behind
+
+While it runs the program has a folder of its own in the temporary folder of the computer: work that is not committed, as git keeps it, and what the scripts of pages run from and print. It goes when the program ends, or all but what a worker still has open. Whoever is killed cannot clear anything, and a password can stand in what a script printed. So the next start does it (#1195, [`room.blood`](../../pkg/files/room.blood)).
+
+```mermaid
+stateDiagram-v2
+  [*] --> held: the program starts, and locks a file in it
+  held --> [*]: the program ends
+  held --> left: it is killed, or a worker still has a file open there. Nobody has the lock
+  left --> [*]: a next start gets the lock, and clears it
+```
+
+| | Why |
+|---|---|
+| A lock says who lives | Two programs can run at once. A number of a process is given to another one later, and an age says nothing of a program that runs for weeks. The Rust compiler clears its own folders [in this way](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_incremental/persist/fs/index.html) |
+| The lock goes last, and while it is held | What could not be cleared is found again at the next start. Whoever had just made the folder and gets the lock too late sees that the file is gone, and takes a new one |
+| A worker does it, beside all others | Much can be left, and no start waits for it |
+| Where the disk has no locks nothing is cleared | Nobody knows there who lives |
 
 ## Whose folder it is
 

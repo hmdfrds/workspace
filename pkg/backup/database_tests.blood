@@ -1,0 +1,305 @@
+/// Tests of database.blood. A program of node writes into a real database, with the SQLite that node brings, and stops in the middle: so it is always the same moment that is copied. What happens between two looks a
+/// test plays itself.
+namespace backup
+
+/// A database with 20,000 rows that say 0, and then all of them say 1. With `wal` and `exclusive` that is finished, and with `wal` it stands only in the file beside the database. With `delete`, `two` and `memory` it is not, and
+/// most of it stands in the file already, for only 300 of its 1,545 pages have place in memory. Each time it is full SQLite flushes twice: 10 flushes here.
+/// With ten pages there were 512, and once half a minute was not enough on a machine of GitHub, as it seems (run 53252002786).
+/// With `two` the journal also gets the end that SQLite writes when one change is in two databases (`writeSuperJournal` in sqlite3.c). Its name is one that SQLite makes (`-mj%06X9%02X`): since 3.54.0 it takes no other for one (`pagerIsSuperJrnlName` in pager.c), and node 22.24 has 3.54.1.
+priv const WRITES: str = "import { DatabaseSync } from 'node:sqlite'
+import { appendFileSync } from 'node:fs'
+const [, , path, mode] = process.argv
+process.on('uncaughtException', e => { console.log(e.message); process.exit(1) })
+const db = new DatabaseSync(path)
+if (mode === 'exclusive') db.exec('pragma locking_mode=exclusive')
+db.exec('pragma journal_mode=' + (mode === 'wal' || mode === 'memory' ? mode : 'delete') + '; pragma wal_autocheckpoint=0; create table rows (n int, what text); begin')
+const put = db.prepare('insert into rows values (0, ?)')
+for (let i = 0; i < 20000; i++) put.run('x'.repeat(300))
+db.exec('commit')
+if (['delete', 'two', 'memory'].includes(mode)) db.exec('pragma cache_size=300; begin')
+db.exec('update rows set n = 1')
+if (mode === 'two') {
+  const name = Buffer.from(path + '-mj0123AB9CD'), end = Buffer.alloc(12)
+  end.writeUInt32BE(name.length, 0)
+  end.writeUInt32BE(name.reduce((sum, b) => sum + b, 0), 4)
+  appendFileSync(path + '-journal', Buffer.concat([Buffer.from([0, 4, 0, 1]), name, end.subarray(0, 8), Buffer.from('d9d505f920a163d7', 'hex')]))
+}
+console.log('now')
+setInterval(() => {}, 1000)
+"
+
+/// "ok 20000 of 0": nothing in it is damaged, and what all rows say. Opened as every program does, so what lies beside it counts.
+priv const READS: str = "import { DatabaseSync } from 'node:sqlite'
+try {
+  const db = new DatabaseSync(process.argv[2])
+  const whole = Object.values(db.prepare('pragma integrity_check(1)').get())[0]
+  console.log(whole + ' ' + db.prepare('select n, count(*) c from rows group by n').all().map(r => r.c + ' of ' + r.n).join(', '))
+} catch (e) { console.log('cannot be read: ' + e.message) }
+"
+
+priv fn said_by(room: str, at: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write("${room}/reads.mjs", std.bytes.of_str(READS))?
+    let cmd = std.sys.command("node")
+    for a in ["${room}/reads.mjs", at.clone()] { std.sys.arg(mut cmd, a) }
+    std.sys.PipeChild.close(move std.sys.spawn_stdin(cmd)?)?.stdout.trim().clone()
+}
+
+/// Comes back when the program is where it stops.
+priv fn writes(room: str, path: str, mode: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write("${room}/writes.mjs", std.bytes.of_str(WRITES))?
+    let cmd = std.sys.command("node")
+    for a in ["${room}/writes.mjs", path.clone(), mode.clone()] { std.sys.arg(mut cmd, a) }
+    // As long as this test takes.
+    cmd.timeout_ns = 0
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })?
+    let got = std.bytes.Bytes.new()
+    // Half a minute, for a computer that builds is slow. What is copied before that moment would prove something else, so the test ends here.
+    while std.text.from_utf8_lossy(got.view_of()).trim() != "now" {
+        let (more, late): (u64, bool) = try { (child.read_stdout_within(mut got, 30_000_000_000)?, false) } catch { std.sys.IoError { .. } => (0, true) }
+        if more == 0 {
+            (move child).abort()
+            fail std.sys.IoError { path: if late { "node did not come to the moment that is copied within half a minute (${mode})" } else { "node ended before the moment that is copied (${mode}): ${std.text.from_utf8_lossy(got.view_of()).trim()}" }, kind: if late { .TimedOut } else { .Invalid } }
+        }
+    }
+    child
+}
+
+test "a database that somebody is changing is whole in the copy, in both ways of SQLite and after the program was killed, and the person's own file is as it was (#1184)" {
+    provide { std.sys.Host } {
+        // What is unfinished never was, and what is finished stands in the second file. Any name, in letters that are not those of the computer.
+        for (mode, killed, name, inside, says) in [("delete", false, "data.db", "data.db, data.db-journal, notes-wal", "ok 20000 of 0"), ("delete", true, "data.db", "data.db, data.db-journal, notes-wal", "ok 20000 of 0"), ("wal", false, "Größe 表.sqlite", "Größe 表.sqlite, Größe 表.sqlite-wal, notes-wal", "ok 20000 of 1")] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let room = dir.path().replace("\\", "/")
+            let rows = "${room}/w/Custom/rows"
+            let at = "${rows}/${name}"
+            for folder in [rows.clone(), "${room}/drive", "${room}/alone"] { std.sys.Fs.make_dir_all(folder)? }
+            // It only has such a name.
+            std.sys.Fs.write("${rows}/notes-wal", std.bytes.of_str("mine"))?
+            let writer: Vec<std.sys.IoChild> = [writes(room, at, mode)?]
+            defer { for w in move writer { (move w).abort() } }
+            if killed { for w in move std.mem.replace(mut writer, []) { (move w).abort() } }
+            let (before, names_before) = (std.sys.Fs.read(at)?, names(rows)?)
+            // The old way: the file can be read, and what was read is no whole database, or an old one.
+            std.sys.Fs.write("${room}/alone/a.db", before)?
+            let alone = said_by(room, "${room}/alone/a.db")?
+            std.test.assert_msg(!alone.starts_with("ok 20000 of"), alone)
+            std.test.assert_eq_str("the copy", why(do_job(Job { folder: "${room}/w", to: "${room}/drive", computer: "PC", day: TODAY.clone() }, never)), "made")
+            assert std.sys.Fs.read(at)? == before && names(rows)? == names_before
+            unpack("${room}/drive/Workspace of PC/${TODAY}.zip", "${room}/back")?
+            std.test.assert_eq_str("in it", names("${room}/back/Custom/rows")?, inside)
+            std.test.assert_eq_str("its rows", said_by(room, "${room}/back/Custom/rows/${name}")?, says)
+        }
+    }
+}
+
+test "a database that a program holds and that has no journal, and one whose journal names a third file, is named and tried again (#1184)" {
+    provide { std.sys.Host } {
+        for (mode, killed) in [("memory", false), ("exclusive", false), ("two", true)] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let room = dir.path().replace("\\", "/")
+            let at = "${room}/w/data.db"
+            for folder in ["${room}/w", "${room}/drive", "${room}/alone"] { std.sys.Fs.make_dir_all(folder)? }
+            let writer: Vec<std.sys.IoChild> = [writes(room, at, mode)?]
+            defer { for w in move writer { (move w).abort() } }
+            if killed { for w in move std.mem.replace(mut writer, []) { (move w).abort() } }
+            let job = Job { folder: "${room}/w", to: "${room}/drive", computer: "PC", day: TODAY.clone() }
+            provide { std.sys.Clock.Test } { std.test.assert_eq_str(mode, why(do_job(job, never)), "made data.db") }
+            unpack("${room}/drive/Workspace of PC/${TODAY}.zip", "${room}/back")?
+            assert !std.sys.Fs.exists("${room}/back/data.db")? && !std.sys.Fs.exists("${room}/back/data.db-journal")?
+            if killed {
+                // Both files as they lie there, which was one moment, and still it is no whole database.
+                for end in ["", "-journal"] { std.sys.Fs.write("${room}/alone/a.db${end}", std.sys.Fs.read("${at}${end}")?)? }
+                let alone = said_by(room, "${room}/alone/a.db")?
+                std.test.assert_msg(!alone.starts_with("ok 20000 of"), alone)
+            } else {
+                for w in move std.mem.replace(mut writer, []) { (move w).abort() }
+                provide { std.sys.Clock.Test } { std.test.assert_eq_str("${mode}, when it has ended", why(do_job(job, never)), "made") }
+            }
+        }
+    }
+}
+
+/// Somebody writes after each part that is read: first the journal, then the database, and so on, `times` times. `/seen` has a line for each state in which both lay there.
+priv layer Busy(times: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let got = std.sys.Fs.read(path)?
+        let seen = std.text.from_utf8_lossy(std.sys.Fs.read("/seen")?).clone()
+        let n = std.text.split(seen, "\n").len()
+        if n > times || !path.contains("data.db") { return got }
+        std.sys.Fs.write(if n % 2 == 1 { "/w/data.db-journal" } else { "/w/data.db" }, std.bytes.of_str("${BEGINS}${n}"))?
+        std.sys.Fs.write("/seen", std.bytes.of_str("${seen}\n${state()?}"))?
+        got
+    }
+    ..
+}
+priv fn state() -> str needs { std.sys.Fs } fails { std.sys.IoError } { "${shown(std.sys.Fs.read("/w/data.db")?)} ${shown(std.sys.Fs.read("/w/data.db-journal")?)}" }
+priv fn shown(bytes: Vec<u8>) -> str { std.text.from_utf8_lossy(bytes).replace(BEGINS, "#") }
+
+test "what is copied of a database lay there like this at one moment, and one that is never still is named (#1184)" {
+    for times in 0u64..14 {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            std.sys.Fs.make_dir_all("/w")?
+            for (path, text) in [("/w/data.db", "${BEGINS}a"), ("/w/data.db-journal", "b"), ("/w/data.db-wal", "")] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+            std.sys.Fs.write("/seen", std.bytes.of_str(state()?))?
+            let got = provide { Busy(times) } { taken("/w/data.db", never)? }
+            let .Files { all } = got else { assert false; return }
+            let ends = std.text.join([x.0.clone() for x in all], " ")
+            let pair = "${shown(all[1].1)} ${shown(all[0].1)}"
+            std.test.assert_msg(ends == "-journal " && std.text.split(std.text.from_utf8_lossy(std.sys.Fs.read("/seen")?), "\n").any(|l| l == pair), "after ${times}: ${ends}: ${pair}")
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        // Each question for the time takes half a second of it.
+        std.sys.Clock.Test.set_step(std.time.millis(500))
+        for folder in ["/w", "/drive"] { std.sys.Fs.make_dir_all(folder)? }
+        for (path, text) in [("/w/data.db", "${BEGINS}a"), ("/w/data.db-journal", "b"), ("/seen", "")] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+        let job = Job { folder: "/w", to: "/drive", computer: "PC", day: TODAY.clone() }
+        provide { Busy(1_000_000) } { std.test.assert_eq_str("never still", why(do_job(job, never)), "made data.db") }
+        unpack("/drive/Workspace of PC/${TODAY}.zip", "/back")?
+        assert !std.sys.Fs.exists("/back/data.db-journal")? && !std.sys.Fs.exists("/back/data.db")?
+        // It is tried again, and everything is packed again only when that helps.
+        provide { Busy(1_000_000) } { std.test.assert_eq_str("not yet", why(do_job(job, || true)), "made data.db") }
+        std.test.assert_eq_str("still", why(do_job(job, never)), "made")
+        // The program ends while it waits for a file: then there is no copy, and not one that lacks it.
+        let asked = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex<u64>(move asked)
+        let before = std.sys.Clock.Test.reading()
+        provide { Busy(1_000_000) } { std.test.assert_eq_str("it ends", why(do_job(Job { day: "2027-01-01", ..job }, || std.sync.Shared.with_mutex<u64, bool>(asked, |mut n: u64| -> bool { n += 1; n > 1 }))), "the program ended") }
+        assert !std.sys.Fs.exists("/drive/Workspace of PC/2027-01-01.zip")? && std.sys.Clock.Test.reading() - before < UNTIL / 2
+    }
+}
+
+/// As long as `/passing` holds a number, which each try makes smaller, the journal cannot be opened, or it is too large.
+priv layer Passing(large: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let at = std.sys.Fs.stat(path)?
+        if large && path.ends_with("-journal") && passing()? { at.len = 70_000_000 }
+        at
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if !large && path.ends_with("-journal") && passing()? { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+priv fn passing() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let left = std.sys.Fs.read("/passing")?
+    if left.len() == 0 { return false }
+    std.sys.Fs.write("/passing", [b for b in left[1..left.len()]])?
+    true
+}
+
+test "a journal that cannot be opened or is too large for a moment is looked at again, and the database does not go without it (#1184)" {
+    for large in [false, true] { for (times, kind) in [(1u64, "file"), (7, "file"), (9_999, "left")] {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            std.sys.Fs.make_dir_all("/w")?
+            for (path, text) in [("/w/data.db", "${BEGINS}a"), ("/w/data.db-journal", "b"), ("/passing", "x".repeat(times))] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+            let got = provide { Passing(large) } { taken("/w/data.db", never)? }
+            // Nothing behind "left": it is tried again in ten minutes.
+            std.test.assert_eq_str("${times}", match got { .Files { all } => if all.len() == 2 { "file" } else { "without it" }, .Left { why } => "left${why}" }, kind)
+        }
+    } }
+}
+
+/// What is met when the lock is looked at, one sign for each time: "h" somebody holds it. `/locks` has the signs that are still to come, and then nobody does.
+priv layer Locks: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if at == 0 { return std.sys.Fs.read_at(fd, at, len, mut into)? }
+        assert at == 1_073_741_826 && len == 510
+        let all = std.sys.Fs.read("/locks")?
+        if all.len() == 0 { return 0 }
+        std.sys.Fs.write("/locks", [b for b in all[1..all.len()]])?
+        if std.text.from_utf8_lossy(all).starts_with("h") { fail std.sys.io(std.sys.IoKind.WouldBlock, "") }
+        0
+    }
+    ..
+}
+
+test "the program ends while it waits for the last file of all: there is no copy, and not one that lacks it (#1184)" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        for folder in ["/w", "/drive"] { std.sys.Fs.make_dir_all(folder)? }
+        // Somebody holds it, and it has nothing beside it that would be asked after it.
+        for (path, text) in [("/w/data.db", "${BEGINS}a"), ("/locks", "h".repeat(9_999))] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+        let asked = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex<u64>(move asked)
+        provide { Locks } { std.test.assert_eq_str("it ends", why(do_job(Job { folder: "/w", to: "/drive", computer: "PC", day: TODAY.clone() }, || std.sync.Shared.with_mutex<u64, bool>(asked, |mut n: u64| -> bool { n += 1; n > 1 }))), "the program ended") }
+        assert !std.sys.Fs.exists("/drive/Workspace of PC/${TODAY}.zip")?
+    }
+}
+
+test "two looks are one moment only when nobody held the database between them, or a journal tells what is half done (#1184)" {
+    // How often it was looked at, of a database in which nothing changes. With the journal of a change beside it nobody has to let it go.
+    let (none, journal): (Vec<u8>, Vec<u8>) = ([], [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    for (locks, beside, looks) in [("--", none.clone(), 2u64), ("-h--", none.clone(), 4), ("h--", none.clone(), 3), ("-hh-h--", none.clone(), 7), ("hh--", journal.clone(), 2), ("hh--", [0u8 for _ in journal], 4)] {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            std.sys.Fs.make_dir_all("/w")?
+            for (path, text) in [("/w/data.db", "${BEGINS}a"), ("/locks", "${locks}${"-".repeat(20)}")] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+            std.sys.Fs.write("/w/data.db-journal", beside)?
+            assert provide { Locks } { taken("/w/data.db", never)? } is .Files { .. }
+            std.test.assert_eq_str(locks, "${locks.len + 20 - std.sys.Fs.read("/locks")?.len()}", "${looks}")
+        }
+    }
+}
+
+/// Somebody writes, and what stands there is the same again. Each time that the database is asked how it is takes one sign from `/moves`, and the time of its last write is their number.
+priv layer Written: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let there = std.sys.Fs.stat(path)?
+        if !path.ends_with(".db") { return there }
+        let left = std.sys.Fs.read("/moves")?
+        there.modified.ns = left.len().to_i64()
+        if left.len() > 0 { std.sys.Fs.write("/moves", [b for b in left[1..left.len()]])? }
+        there
+    }
+    ..
+}
+
+test "without a journal two looks are one moment only when nobody has written in between, though the same stands there again (#1184)" {
+    // The same half of a change twice, which was taken back in between: 4 of 25 copies were so before the time counted. The first sign goes before the first look.
+    for (beside, rest) in [(Vec<u8>.new(), 0u64), ([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7, 0, 0, 0, 0, 0, 0, 0, 0, 1], 3)] {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            std.sys.Fs.make_dir_all("/w")?
+            for (path, text) in [("/w/data.db", "${BEGINS}a"), ("/moves", "xxxxxx")] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+            std.sys.Fs.write("/w/data.db-journal", beside)?
+            assert provide { Written } { taken("/w/data.db", never)? } is .Files { .. }
+            std.test.assert_eq_str("${beside.len()}", "${std.sys.Fs.read("/moves")?.len()}", "${rest}")
+        }
+    }
+}
+
+test "what lies beside a database comes with it or not at all, whatever its capital letters are, and what only has such a name is a file (#1184)" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        for folder in ["/w/a", "/drive"] { std.sys.Fs.make_dir_all(folder)? }
+        let big = "${BEGINS}${"x".repeat(900)}"
+        for (path, text) in [("/w/a/data.db", big.clone()), ("/w/a/data.db-wal", big), ("/w/a/data.db-shm", "s"), ("/w/a/b-wal", "mine"), ("/w/a/c.md", "# C"), ("/w/a/c.md-journal", "mine"), ("/w/a/d", ""), ("/w/a/d-shm", "mine"), ("/w/a/e", "SQLite format 3")] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+        assert comes_along("/w/a/data.db-wal") && comes_along("/w/a/data.db-SHM") && comes_along("/w/a/data.db-journal") && !comes_along("/w/a/data.db") && !comes_along("/w/a/data.db-old")
+        // Each part may be as large as any file.
+        assert taken("/w/a/data.db", never, 1_000)? is .Files { .. } && taken("/w/a/data.db", never, 900)? is .Left { .. } && taken("/w/a/c.md", never, 2)? is .Left { .. }
+        // One that is there and cannot be read now may be one.
+        provide { Shut } { assert comes_along("/w/a/data.db-wal") && !comes_along("/w/a/no.db-wal") }
+        std.test.assert_eq_str("the copy", why(do_job(Job { folder: "/w", to: "/drive", computer: "PC", day: TODAY.clone() }, never)), "made")
+        unpack("/drive/Workspace of PC/${TODAY}.zip", "/back")?
+        std.test.assert_eq_str("in it", names("/back/a")?, "b-wal, c.md, c.md-journal, d, d-shm, data.db, data.db-wal, e")
+        // The database is too large, and what belongs to it does not go alone.
+        provide { Large } { std.test.assert_eq_str("large", why(do_job(Job { folder: "/w", to: "/drive", computer: "PC", day: "2026-12-30" }, never)), "made a/data.db${TOO_LARGE}") }
+        unpack("/drive/Workspace of PC/2026-12-30.zip", "/large")?
+        std.test.assert_eq_str("without it", names("/large/a")?, "b-wal, c.md, c.md-journal, d, d-shm, e")
+    }
+}
+priv layer Large: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let at = std.sys.Fs.stat(path)?
+        if path.ends_with("data.db") { at.len = 70_000_000 }
+        at
+    }
+    ..
+}
+priv layer Shut: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.ends_with("data.db") { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}

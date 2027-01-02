@@ -4,28 +4,30 @@
 //
 //   "CALL <tool> {…}"                 -> uses that tool, then "Tool said: …"
 //   "LINES" on a task                -> the line numbers visible in this request
-//   A task adds "The page: Tasks/…" between its title and (line 47).
+//   A task adds "The page: Tasks/…" between its title and (line 47), and a line of a day "The line: Today/…".
 //   lead, "why …" with (line 47)      -> "47: Because …"
 //   lead, "<what> in <folder>" (…)    -> an order "47: <what>" to a helper, then, when that is done, "47: Done."
 //   helper, "WORK 47 <what> in <folder>" -> one commit in that folder
 //   "WATCH <chat id>" in an order   -> GET /requests/<chat id> counts its requests and open slow replies
 //   "LIMIT <message id>"             -> a four-second usage limit, then the number of the request
 //   "SLOW" as the last word heard     -> "word 1 word 2 …", ten in a second for half a minute, or until opencode hangs up
-//   "NOTES"                          -> how many notes of the program this request had: in the words of a message, and as a message of their own (app/lead_tool.blood)
+//   "NOTES"                          -> how many notes of the program this request had: in the words of a message, and as a message of their own (app/lead_tool.blood). Those in the
+//                                       report of a helper are counted apart, with the page that they name
 //   anything else                     -> "Stand-in reply to: …"
 import http from 'node:http'
 
 const words = m => typeof m?.content === 'string' ? m.content : (m?.content || []).map(c => c.text || '').join(' ')
-const assigned = text => text.match(/([^\n]*)(?:\nThe page: Tasks\/[^\n]+)?\n\n\(line (\d+)\)/)
+const assigned = text => text.match(/([^\n]*)(?:\nThe (?:page: Tasks|line: Today)\/[^\n]+)?\n\n\(line (\d+)\)/)
 // What the program adds for Lead is no word of anybody: it is counted, and the rest is answered as if it were not there.
 const NOTE = /<note from="the program, not the person">.*?<\/note>/gs
 function without_notes(messages) {
-  const notes = { beside: 0, alone: 0 }
+  const notes = { beside: 0, alone: 0, again: [] }
   const rest = messages.flatMap(m => {
     const text = words(m), found = m.role === 'user' ? text.match(NOTE)?.length ?? 0 : 0
     if (!found) return [m]
     const own = text.replace(NOTE, '').trim()
-    notes[own ? 'beside' : 'alone'] += found
+    if (text.startsWith('<background-result ')) notes.again.push(...text.match(NOTE).map(n => n.match(/read ((?:Tasks|Today)\/.+) again/)?.[1]))
+    else notes[own ? 'beside' : 'alone'] += found
     return own ? [{ ...m, content: own }] : []
   })
   return { messages: rest, notes }
@@ -42,7 +44,7 @@ function work(order, done) {
 // v2.6.4), and they can come together. So all that is new since the AI spoke last gets its answer, not only the last of it (issue #671).
 function answer(messages, notes) {
   const last = messages.at(-1)
-  if (last?.role === 'user' && words(last).trim() === 'NOTES') return { said: [`Notes: ${notes.beside} beside words, ${notes.alone} alone.`], calls: [] }
+  if (last?.role === 'user' && words(last).trim() === 'NOTES') return { said: [`Notes: ${notes.beside} beside words, ${notes.alone} alone.${notes.again.map(page => ` In a report: ${page}.`).join('')}`], calls: [] }
   if (last?.role === 'user' && assigned(words(last))?.[1] === 'LINES') {
     const lines = messages.filter(m => m.role === 'user').map(m => assigned(words(m))?.[2]).filter(Boolean)
     return { said: [`${lines.at(-1)}: Orders ${lines.join(', ')}.`], calls: [] }
