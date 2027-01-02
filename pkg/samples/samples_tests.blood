@@ -17,56 +17,97 @@ priv fn all_drawn() -> Vec<(u64, u64)> {
 }
 priv fn works(pose: Pose) -> bool { pose != Pose.Off && pose != Pose.Busy }
 
-test "every part has a name, is 24 by 24 at least, and only what works takes a click" {
+test "a screen reader hears what each part is, its state and why it is off, it is 24 by 24 at least, and only what works takes a click" {
     let d = open(themes()[0])
     for (part, ix) in all_drawn() {
-        let (id, label) = (part_id(part, ix), "${PARTS[part]}, ${POSES[ix]}")
+        let (id, pose, label) = (part_id(part, ix), POSES[ix], "${PARTS[part]}, ${POSES[ix]}")
         let r = d.at(id)
         std.test.assert_msg(r.w >= 24.0 && r.h >= 24.0, "${label}: ${r.w} by ${r.h}")
-        std.test.assert_msg((d.scene.control(id) is .Some(_)) == works(POSES[ix]), "${label}: takes a click or not")
-        std.test.assert_msg(d.name(id).starts_with(WORDS[part]), "${label}: is called '${d.name(id)}'")
+        std.test.assert_msg((d.scene.control(id) is .Some(_)) == works(pose), "${label}: takes a click or not")
+        let name = if part < 4 { WORDS[part].clone() } else { "${WORDS[part]}, 3 open" }
+        // What is at work takes no click, and Blood calls only what takes one a button.
+        let told = match pose { .Off => "button, ${WHY}", .Busy => "group, working", _ => "button" }
+        let is = "${if pose == Pose.Used || pose == Pose.Both { ", checked" } else { "" }}${if is_marked(pose) { ", selected" } else { "" }}${if pose == Pose.Off { ", dimmed" } else { "" }}"
+        std.test.assert_eq_str(d.scene.a11y.speak(id), "${name}, ${told}${is}")
     }
 }
 
-/// The ground, the edge, the signs and the words as they are painted in this state. `grey`: without the colours of words and signs, as somebody sees it who cannot tell them apart.
-priv fn looks(d: desk.Desk<Page, Msg>, part: u64, ix: u64, grey: bool) -> str {
-    let id = part_id(part, ix)
-    let n = d.scene.slab.shown.find(id) ?? return ""
-    let s = d.scene.slab.shown.style[n]
-    let ground = match POSES[ix] { .Mouse => s.hover_bg, .Press | .Keys => s.pressed_bg, _ => s.bg }
-    let ink = if d.scene.slab.shown.find(id.child("t")) is .Some(i) && !grey { said(d.scene.slab.shown.style[i].color) } else { "" }
-    let bar = if d.scene.slab.shown.find(id.child("mark")) is .Some(i) { said(d.scene.slab.shown.style[i].bg) } else { "" }
-    let signs = std.text.join([d.says(id.child(key)) for key in ["i", "t", "used", "busy"]], "/")
-    "${said(ground)} ${if POSES[ix] == Pose.Keys { "ring" } else { "" }} ${s.opacity} ${ink} ${bar} ${signs}"
+/// Puts a part into a state, as a hand or the keys do.
+priv fn puts(mut d: desk.Desk<Page, Msg>, id: ui.Id, touch: Touch) {
+    let r = d.at(id)
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    match touch {
+        .None => {}
+        .Mouse => d.give(.Move { x, y })
+        .Press => { d.give(.Move { x, y }); d.give(.Down { x, y }) }
+        .Keys => d.give(.Focus { id })
+    }
 }
-priv fn said(c: Option<ui.Color>) -> str { if c is .Some(x) { "${x.r} ${x.g} ${x.b} ${x.a}" } else { "none" } }
+priv fn lets_go(mut d: desk.Desk<Page, Msg>) { d.give(.Cancel); d.give(.Move { x: 2.0, y: 2.0 }) }
 
-test "no two states of a part look the same, in any theme, also for somebody who sees no colours" {
+/// `c` over the page, which is what is seen of a wash.
+priv fn on_page(c: ui.Color, choice: settings.Choice) -> ui.Color {
+    let below = ui.Color.from_rgb(choice.colors.ink.page, 1.0)
+    ui.Color { r: below.r + (c.r - below.r) * c.a, g: below.g + (c.g - below.g) * c.a, b: below.b + (c.b - below.b) * c.a, a: 1.0 }
+}
+
+/// A part as somebody sees it who cannot tell one colour from another: how bright its ground is, and everything that is there or not.
+struct Seen { ground: f32, rest: str, pose: Pose }
+priv fn seen(mut d: desk.Desk<Page, Msg>, choice: settings.Choice, part: u64, ix: u64) -> Option<Seen> {
+    let (id, touch) = (part_id(part, ix), touch_of(POSES[ix]))
+    puts(mut d, id, touch)
+    d.show()
+    let shown = d.scene.slab.shown
+    let n = shown.find(id)?
+    let s = shown.style[n]
+    let ground = match touch { .Mouse => s.hover_bg, .Press | .Keys => s.pressed_bg, .None => s.bg }
+    let edge = s.border_w > 0.0 && s.pressed_border is .Some(_) && (touch == Touch.Press || touch == Touch.Keys)
+    let bar = shown.find(id.child("mark")) is .Some(i) && shown.style[i].bg is .Some(_)
+    let signs = std.text.join([d.says(id.child(key)) for key in ["i", "t", "used", "busy"]], "/")
+    // Blood draws the ring outside only for the keys, and only where a style asks for it.
+    let ring = shown.focus_anchor.to_u64() == n
+    lets_go(mut d)
+    .Some(Seen { ground: light(on_page(ground ?? ui.Color.clear(), choice)), rest: "ring ${ring}, edge ${edge}, ${s.opacity}, bar ${bar}, ${signs}", pose: POSES[ix] })
+}
+/// Less than this nobody sees between two grounds. What is pressed goes 1.25 from its ground, and what the mouse is on 1.15 (pkg/look/theme.blood), so these two are 1.087 apart.
+const LEAST: f32 = 1.08
+priv fn apart(a: f32, b: f32) -> f32 { (std.num.max(a, b) + 0.05) / (std.num.min(a, b) + 0.05) }
+
+test "two states of a part can be told from each other in every theme, without any colour" {
     for choice in themes() {
         let d = open(choice)
-        for grey in [false, true] {
-            for part in 0..PARTS.len() {
-                let seen: Vec<(str, Pose)> = []
-                for (p, ix) in all_drawn() {
-                    if p != part { continue }
-                    let how = looks(d, part, ix, grey)
-                    for (other, pose) in seen { std.test.assert_msg(other != how, "${choice.name}, ${PARTS[part]}: ${pose} and ${POSES[ix]} are both ${how}") }
-                    seen.push((how, POSES[ix]))
-                }
+        for part in 0..PARTS.len() {
+            let all: Vec<Seen> = []
+            for (p, ix) in all_drawn() {
+                if p != part { continue }
+                let .Some(one) = seen(mut d, choice, part, ix) else { std.test.fail_msg("${PARTS[part]}, ${POSES[ix]} is not there"); return }
+                for other in all { std.test.assert_msg(other.rest != one.rest || apart(other.ground, one.ground) >= LEAST, "${choice.name}, ${PARTS[part]}: ${other.pose} and ${one.pose} are both ${one.rest}, and their grounds ${apart(other.ground, one.ground)} apart") }
+                all.push(move one)
             }
         }
     }
 }
 
-/// Puts a part into the state of this column, as a hand or the keys do.
-priv fn puts(mut d: desk.Desk<Page, Msg>, part: u64, ix: u64) {
-    let r = d.at(part_id(part, ix))
-    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
-    match POSES[ix] {
-        .Mouse => d.give(.Move { x, y })
-        .Press => { d.give(.Move { x, y }); d.give(.Down { x, y }) }
-        .Keys => d.give(.Focus { id: part_id(part, ix) })
-        _ => {}
+/// The colour of one point of the picture.
+priv fn point(of: image.Image, x: f32, y: f32) -> ui.Color {
+    let at = ((y * 2.0).to_u64() * of.w.to_u64() + (x * 2.0).to_u64()) * 4
+    ui.Color.srgb(of.pixels[at], of.pixels[at + 1], of.pixels[at + 2], 1.0)
+}
+
+test "the picture of the parts shows what the mouse, a press and the keys do to them" {
+    for choice in themes() {
+        if choice.name != "Dark" && choice.name != "Light" { continue }
+        let d = open(choice)
+        let made = provide { ui.WindowHost } { picture(choice) }
+        for part in 0..PARTS.len() {
+            // Inside the edge and before the words.
+            let of = [{ let r = d.at(part_id(part, ix)); light(point(made, r.x + 3.0, r.y + r.h / 2.0)) } for ix in 0..4u64]
+            for (a, b) in [(0u64, 1u64), (1, 2), (0, 3)] { std.test.assert_msg(apart(of[a], of[b]) >= LEAST, "${choice.name}, ${PARTS[part]}: ${POSES[a]} and ${POSES[b]} are ${apart(of[a], of[b])} apart in the picture") }
+            let r = d.at(part_id(part, 3))
+            // The ring of Blood lies outside, where the page is at rest.
+            let ring = [light(point(made, r.x - k.to_f32() * 0.5, r.y + r.h / 2.0)) for k in 1..10u64].any(|l| apart(l, light(on_page(ui.Color.clear(), choice))) >= 3.0)
+            std.test.assert_msg(ring, "${choice.name}, ${PARTS[part]}: no ring in the picture")
+        }
     }
 }
 
@@ -74,9 +115,12 @@ test "the words and signs can be read in every theme, also under the mouse, pres
     for choice in themes() {
         let d = open(choice)
         for (part, ix) in all_drawn() {
-            puts(mut d, part, ix)
-            std.test.assert_eq_str("${choice.name}, ${PARTS[part]}, ${POSES[ix]}", std.text.join(d.weak(), ", "), "")
-            d.give(.Cancel)
+            if !works(POSES[ix]) { continue }
+            for touch in [Touch.None, .Mouse, .Press, .Keys] {
+                puts(mut d, part_id(part, ix), touch)
+                std.test.assert_eq_str("${choice.name}, ${PARTS[part]}, ${POSES[ix]}", std.text.join(d.weak(), ", "), "")
+                lets_go(mut d)
+            }
         }
     }
 }
@@ -85,12 +129,12 @@ test "the words and signs can be read in every theme, also under the mouse, pres
 priv fn light(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
 priv fn ratio(a: ui.Color, b: ui.Color) -> f32 { let (x, y) = (light(a), light(b)); (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05) }
 
-test "Tab comes to every part that works, each shows a ring of 3 to 1, and Enter and Space press it" {
+test "Tab comes to every part that is not off, each shows a ring of 3 to 1, and Enter and Space press it unless it is at work" {
     for choice in themes() {
         let d = open(choice)
         let first = true
         for (part, ix) in all_drawn() {
-            if !works(POSES[ix]) { continue }
+            if POSES[ix] == Pose.Off { continue }
             let (id, label) = (part_id(part, ix), "${choice.name}, ${PARTS[part]}, ${POSES[ix]}")
             if first { d.give(.Focus { id }); first = false } else { d.key(.Tab) }
             std.test.assert_msg(d.scene.focused() == id, "${label} was not reached")
@@ -99,16 +143,14 @@ test "Tab comes to every part that works, each shows a ring of 3 to 1, and Enter
             let n = d.scene.slab.shown.find(id) ?? { assert false; return }
             let s = d.scene.slab.shown.style[n]
             if part >= 4 {
-                let (Option.Some(edge), Option.Some(ground)) = (s.pressed_border, s.pressed_bg) else { std.test.fail_msg("${label} has no edge"); return }
-                // A row at rest is clear, and its ground lies over the page.
-                let below = ui.Color.from_rgb(choice.colors.ink.page, 1.0)
-                let real = ui.Color { r: below.r + (ground.r - below.r) * ground.a, g: below.g + (ground.g - below.g) * ground.a, b: below.b + (ground.b - below.b) * ground.a, a: 1.0 }
+                let (Option.Some(edge), Option.Some(ground)) = (s.pressed_border, if s.pressed_bg is .Some(_) { s.pressed_bg } else { s.bg }) else { std.test.fail_msg("${label} has no edge"); return }
+                let real = on_page(ground, choice)
                 std.test.assert_msg(s.border_w >= 2.0 && ratio(edge, real) >= 3.0, "${label}: the edge has ${ratio(edge, real)}")
             }
             let before = d.s.pressed
             d.key(.Enter)
             d.key(.Space)
-            std.test.assert_msg(d.s.pressed == before + 2, "${label}: Enter and Space pressed it ${d.s.pressed - before} times")
+            std.test.assert_msg(d.s.pressed == before + if works(POSES[ix]) { 2 } else { 0 }, "${label}: Enter and Space pressed it ${d.s.pressed - before} times")
         }
     }
 }
@@ -133,12 +175,66 @@ test "the small signs of a row are there for the mouse and for the keys, and its
     assert d.at(part_id(5, 0).child("words")).x - d.at(part_id(5, 0)).x == d.at(row.child("words")).x - r.x
 }
 
+test "nothing moves when another value is chosen" {
+    let d = open(themes()[0])
+    for part in 1..PARTS.len() {
+        let (rest, used) = (part_id(part, 0), part_id(part, 4))
+        let words = if part < 4 { "t" } else { "words" }
+        std.test.assert_msg(d.at(rest).w == d.at(used).w && d.at(rest).h == d.at(used).h && d.at(rest.child(words)).x - d.at(rest).x == d.at(used.child(words)).x - d.at(used).x, "${PARTS[part]} moves")
+    }
+}
+
+/// Save between two others. `state`: 0 it can be pressed, 1 it is at work, 2 it is off.
+struct Work { state: u64 = 0, pressed: u64 = 0, keys: look.Keys = look.Keys {} }
+impl desk.Looks<Msg> for Work { fn again(mut w: Work, scene: ui.Scene<Msg>) -> bool { w.keys.measure(scene) } }
+impl ui.App<Msg> for Work {
+    fn draw(s: Work, mut v: ui.View<Msg>) { provide { look.Theme.WithReading(look.DARK.palette(), look.Reading {}, s.keys) } {
+        v.col("root", ui.Box {}) { mut v =>
+            look.act(mut v, "before", "Open", .Pressed)
+            look.act(mut v, "save", "Save", .Pressed, can: match s.state { 1 => .Busy, 2 => .No(WHY), _ => .Yes })
+            look.row(mut v, "line", "Loans", .Pressed, look.Line { can: match s.state { 1 => .Busy, 2 => .No(WHY), _ => .Yes } }) { mut v, _at => look.brief(mut v, "t", "Loans", ui.FACE_REGULAR, look.ink()) }
+            look.act(mut v, "after", "Close", .Pressed)
+        }
+    } }
+    fn on(mut s: Work, _msg: Msg, mut _cmds: ui.Cmds<Msg>) { s.pressed += 1 }
+}
+
+test "what goes to work or off while the keys are on it keeps them, does nothing, and Tab goes on from there" {
+    for (key, next) in [("save", "line"), ("line", "after")] { for state in 1..3u64 {
+        let d = desk.of<Work, Msg>(Work {})
+        let (id, label) = (ui.key("root").child(key), "${key}, ${state}")
+        d.give(.Focus { id })
+        d.key(.Enter)
+        d.s.state = state
+        d.scene.invalidate()
+        d.show()
+        d.show()
+        std.test.assert_msg(d.scene.focused() == id, "${label} lost the keys")
+        d.key(.Enter)
+        d.key(.Space)
+        std.test.assert_msg(d.s.pressed == 1 && d.scene.focused() == id, "${label} was pressed ${d.s.pressed} times")
+        d.s.state = 0
+        d.scene.invalidate()
+        d.show()
+        d.key(.Enter)
+        std.test.assert_msg(d.s.pressed == 2 && d.scene.focused() == id, "${label} cannot be pressed again")
+        d.s.state = state
+        d.scene.invalidate()
+        d.show()
+        d.show()
+        d.key(.Tab)
+        // The next one is off too in the second state, and Tab passes it over.
+        let to = if state == 2 { "after" } else { next }
+        std.test.assert_msg(d.scene.focused() == ui.key("root").child(to), "Tab does not go on from ${label}")
+    } }
+}
+
 /// Three buttons in as many rows as `act_width` says they need.
 struct Rows { room: f32, busy: bool }
 impl desk.Looks<Msg> for Rows { fn again(mut _t: Rows, _scene: ui.Scene<Msg>) -> bool { false } }
 impl ui.App<Msg> for Rows {
     fn draw(s: Rows, mut v: ui.View<Msg>) { provide { look.Theme.Of(look.DARK.palette()) } {
-        let all = [look.As { can: if s.busy { .Busy } else { .Yes }, sign: "pencil" }, look.As {}, look.As { used: true }]
+        let all = [look.Act { can: if s.busy { .Busy } else { .Yes }, sign: "pencil" }, look.Act {}, look.Act { used: .Some(true) }]
         let wide = [look.act_width(mut v, "Compare", as) for as in all]
         v.col("root", ui.Box {}) { mut v =>
             for line in look.rows_of(wide, look.WITHIN, s.room) { v.row_at("line", line[0], ui.Box { gap: look.WITHIN }) { mut v => for ix in line { look.act(mut v, "b${ix}", "Compare", .Pressed, all[ix]) } } }
