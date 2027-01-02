@@ -74,7 +74,7 @@ flowchart LR
   X --> E
 ```
 
-- **Which release?** Going down from the commit, the first one that stands on a line says it: a main line first, then the oldest release that has it. That names the right line for 96 to 100 % of the merges in two projects. Where it errs, work stays "pushed".
+- **Which release?** Going down from the commit, the first one that stands on a line says it: a main line first, then the oldest release that has it. When one release was cut from another, both begin with the same commit, and the numbers in their names say which is older (`pkg/repo/releases.blood`). That names the right line for 96 to 100 % of the merges in two projects. Where it errs, work stays "pushed".
 - **Two questions, two words.** Where a commit is kept (here, on the server, on no branch) and what the lines have of it are kept apart (`pkg/repo/made.blood`). What a line has goes first.
 - **Its branch came as one commit** is asked before the files of the line, for "its lines are in develop" finishes no work.
 - **Git is asked once for the whole history** of a project, and not once for each commit: `git for-each-ref --contains` took 4.3 to 5.2 s for 200 commits in DSpace.
