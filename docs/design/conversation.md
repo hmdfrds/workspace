@@ -22,6 +22,7 @@ flowchart LR
 
 - **They do not wait for each other.** When the disk refuses the file of one, the others are saved. Each answer says whose it is, and only that conversation takes it.
 - **It holds** the field with its subject, and the orders that have not begun. Which session it is and the numbers of Stop come into it with #1229.
+- **It is no page.** The history of the pages leaves `Chats` out, as it left out `draft.json`, and so does the search for old passwords, which reads notes. An unfinished password never gets into such a file ([saving.md](saving.md)). Once the words of whole conversations are kept there too, the search has to read them ([round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md), section 8, "Passwords").
 - **No screen opens a second conversation yet.** The brainstorming page (#1083) is the first that will.
 
 **The two files from before.** Lead's words lay in `draft.json` and `draft-recovery.json`. Each is moved, not copied, just before it is read for the first time, so it lies in one place whenever the power goes. It goes over nothing: when its new name is taken, it stays where it is. While another program holds one, the chat names that file and asks for it again, and what you type meanwhile is kept as with any file that cannot be read ([agents.md](agents.md#2-chat)). Nobody but Lead takes them.
