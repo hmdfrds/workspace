@@ -133,7 +133,7 @@ stateDiagram-v2
   Saving --> [*]: saved, not certain, or the name is taken
 ```
 
-**Save takes the form away**, as in Edit. A slow disk holds nobody: the page is there again, says what is being saved, and the keys are in the field for the next name. When the disk says no, what was typed is kept in the window: the page says why, and **Review request** (or **Review password**) opens the form with it, also after a look at another place. The next letter in the field takes the decision back. It does not open by itself, for by then somebody may be writing elsewhere.
+**Save takes the form away**, as in Edit. A slow disk holds nobody: the page is there again, says what is being saved, and its list has the keys, after **Cancel** too. In the field for a new name a second Enter, or one that is still held down, would save the clipboard under the name that stands there. When the disk says no, what was typed is kept in the window: the page says why, and **Review request** (or **Review password**) opens the form with it, also after a look at another place. The next letter in the field takes the decision back. It does not open by itself, for by then somebody may be writing elsewhere.
 
 **At the close** a decision counts like a password in a page (#1095, [saving.md](saving.md)): the window waits until the vault has it. Refused, before the cross or after it, it says so with the reason, tries the same words again every two seconds, and has no "Close anyway". **Keep editing** leads back, and **Cancel** in Secrets gives it up. Words that were typed and never decided go with the window, as with Cancel. Tests: "Close in the same frame …" and "a password decided in Secrets …" in `app/leaving_tests.blood`.
 
