@@ -175,6 +175,7 @@ Each part of the screen has its source in [the drawing](https://github.com/hmdfr
 | After a button the side has the keys, so the digits go on. After typed words the next field has them | In the drawing nobody gives the keys to a field, and whoever works without a mouse would have to look for it |
 | What the words are about stands above the field with "Remove", and not in it | The record keeps which piece is meant. A name inside the words could be changed or cut by a letter, and then it means nothing |
 | What was told last scrolls from the sixth row on | A long remark would take the page away, which stands above it |
+| Words that can be pressed begin 4 points after the text above them | Under the mouse every part has a ground (parts.md), and it must not begin at the first letter (`look.LINE_PAD`). Blood lets nothing stand out of its column: it takes negative spacing away (`pkg/ui/view_ergonomics_tests.blood:535`, 0.0.28) |
 | A title takes two lines in the list | The drawing ends one after 60 letters, which are two lines here. The line above the page has more of it, and the page all of a title |
 | "Nothing is drawn yet" in place of "The AI is drawing" | No agent is at work before the second half of 2. Then the words of the drawing come |
 | "Found" beside You, AI and Open | The agent can look up what was left open (`found`, council 2), and that is neither a choice of the AI nor open |
