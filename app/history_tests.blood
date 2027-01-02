@@ -8,7 +8,11 @@ fn keep_now(mut d: desk.Desk<State, Msg>, steps: Vec<talk.Wrote> = []) needs { s
     d.s.history.close(std.sys.Clock.wall().ns / 1_000_000)
     // Without anything of the person all pages are looked at all the same, when the last time is long ago.
     if d.s.history.jobs.len() == 0 { d.s.history.last = 0; d.s.history.looked = 0; d.s.history.look(std.sys.Clock.wall().ns / 1_000_000) }
-    for j in move std.mem.replace(mut d.s.history.jobs, []) { let told = history.do_job(move j, history.Git { env: env.all.clone() }, |_| steps.clone(), |at| local_time(at)); d.send(.History(move told)) }
+    // Twice: the pages are read, and what is new is kept when everything that was saved before has answered.
+    while d.s.history.jobs.len() > 0 {
+        for j in move std.mem.replace(mut d.s.history.jobs, []) { let told = history.do_job(move j, history.Git { env: env.all.clone() }, |_| steps.clone(), |at| local_time(at)); d.send(.History(move told)) }
+        finish(mut d)
+    }
 }
 
 /// Who made the entries of a page, the oldest first.
@@ -55,6 +59,88 @@ test "a page, a board, a day, a task, a note on the map and a renamed tag: all o
         keep_now(mut d, [talk.Wrote { path: "Wiki/ui/a.md", from: now - 100, to: now + 100 }])
         assert makers(folder, "Wiki/ui/a.md")? == "before you other ai"
         assert d.s.history.done.len() == 0
+    }
+}
+
+/// A worker writes all pages of it, and says what it did only behind the last one. The history reads in the middle of that.
+test "a tag that gets another name while the history reads the pages is by the person, on every page (#1135)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let d = on_disk(folder, [("Wiki/a.md", "# Shop #login\n"), ("Wiki/b.md", "# Boxes #login\n")])?
+        keep_now(mut d)
+        let env = vcs.env_of(std.sys.Env.vars_bytes())
+        let around = Around { env: vcs.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let jobs = std.sync.Channel.new<Job>(0)
+        d.s.jobs.push(.Rename { folder: folder.clone(), what: Named.Tag, old: "#login", new: "#auth" })
+        d.s.hand_out(around) { move job => let _ = jobs.try_send(move job) }
+        let acts: Vec<files.Act> = []
+        assert rename_all(folder, .Tag, "#login", "#auth", mut acts).len() == 0
+        d.s.history.last = 0
+        d.s.history.looked = 0
+        d.s.history.look(std.sys.Clock.wall().ns / 1_000_000)
+        for j in move std.mem.replace(mut d.s.history.jobs, []) { d.send(.History(history.do_job(move j, history.Git { env: env.all.clone() }, |_| [], |at| local_time(at)))) }
+        while d.s.work(0) {}
+        // It waits: one more flag goes behind everything, though nothing else has to be saved.
+        assert d.s.held.any(|x| x.then is .Enter) && d.s.history.jobs.len() == 0
+        d.s.hand_out(around) { move job => let _ = jobs.try_send(move job) }
+        while jobs.try_recv() is .Ok(job) {
+            match move job {
+                .Rename { what, old, new, .. } => d.send(.Renamed { what, old, new, said: [], acts: acts.clone() })
+                .Flag { nr } => d.send(.Through { nr })
+                _ => {}
+            }
+            while d.s.work(0) {}
+        }
+        std.sync.Channel.release(move jobs)
+        assert d.s.history.jobs.len() == 1 && d.s.held.len() == 0
+        for j in move std.mem.replace(mut d.s.history.jobs, []) { d.send(.History(history.do_job(move j, history.Git { env: env.all.clone() }, |_| [], |at| local_time(at)))) }
+        assert d.s.history.trouble == "" && d.s.history.done.len() == 0
+        for path in ["Wiki/a.md", "Wiki/b.md"] { std.test.assert_eq_str(path, makers(folder, path)?, "before you") }
+    }
+}
+
+/// Such a change is not owed (`tasks.Job.is_owed`), so nobody else puts a flag behind it.
+test "a task that an AI changes while the history reads the pages is by the AI (#1135)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let d = on_disk(folder, [("Tasks/20240101-090000.md", "# Count the parcels\n")])?
+        keep_now(mut d)
+        let env = vcs.env_of(std.sys.Env.vars_bytes())
+        let around = Around { env: vcs.env_of(std.sys.Env.vars_bytes()), out: opencode.Outside {} }
+        let (jobs, k, now) = (std.sync.Channel.new<Job>(0), Keepers {}, std.sys.Clock.wall().ns / 1_000_000)
+        let version = ""
+        d.s.tasks.ask_version(1, "Tasks/20240101-090000.md")
+        for j in move std.mem.replace(mut d.s.tasks.jobs, []) {
+            let m = tasks.do_job(move j, now, mut k.tasks)
+            if m is .Done(r) && r.answer is .Some((_, .Seen(.Found { version: v, .. }))) { version = v.clone() }
+            d.send(.Tasks(move m))
+        }
+        while d.s.work(0) {}
+        d.s.hand_out(around) { move _ => {} }
+        d.s.tasks.ask_change(2, .Edit { at: tasks.Observed { task: "Tasks/20240101-090000.md", version }, before: "parcels", text: "boxes" })
+        d.s.hand_out(around) { move job => let _ = jobs.try_send(move job) }
+        // The worker writes it, and its answer is still on the way.
+        let told: Vec<Msg> = []
+        while jobs.try_recv() is .Ok(job) { match move job { .Tasks(j) => told.push(.Tasks(tasks.do_job(move j, now, mut k.tasks))), .Flag { nr } => told.push(.Through { nr }), _ => {} } }
+        assert (std.sys.Fs.read_text("${folder}/Tasks/20240101-090000.md") ?? "") == "# Count the boxes\n"
+        d.s.history.last = 0
+        d.s.history.looked = 0
+        d.s.history.look(std.sys.Clock.wall().ns / 1_000_000)
+        for j in move std.mem.replace(mut d.s.history.jobs, []) { d.send(.History(history.do_job(move j, history.Git { env: env.all.clone() }, |_| [], |at| local_time(at)))) }
+        while d.s.work(0) {}
+        assert d.s.held.any(|x| x.then is .Enter) && d.s.history.jobs.len() == 0
+        d.s.hand_out(around) { move job => let _ = jobs.try_send(move job) }
+        while jobs.try_recv() is .Ok(job) { match move job { .Tasks(j) => told.push(.Tasks(tasks.do_job(move j, now, mut k.tasks))), .Flag { nr } => told.push(.Through { nr }), _ => {} } }
+        for m in told { d.send(m); while d.s.work(0) {} }
+        std.sync.Channel.release(move jobs)
+        assert d.s.history.jobs.len() == 1 && d.s.held.len() == 0
+        for j in move std.mem.replace(mut d.s.history.jobs, []) { d.send(.History(history.do_job(move j, history.Git { env: env.all.clone() }, |_| [], |at| local_time(at)))) }
+        assert d.s.history.trouble == "" && d.s.history.done.len() == 0
+        std.test.assert_eq_str("the task", makers(folder, "Tasks/20240101-090000.md")?, "before ai")
     }
 }
 

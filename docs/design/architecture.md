@@ -160,6 +160,7 @@ sequenceDiagram
 | `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. Each answer about changes, that of `ws history ADDRESS` too, says that commits are not in it: a model took them for "nobody changed the code" ([lead.md](lead.md), #1217). No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
 | `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
+| `ws brainstorms`, `brainstorms read` | which brainstorms there are and where each stands, and one of them whole ([brainstorming.md](brainstorming.md)) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
 | `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
@@ -329,7 +330,7 @@ Measured on 18 of GitHub's machines with five kinds of processors on 31 December
 - Refused: how much more a look takes when the workspace is twice as large. It needs no limit for a processor, but it does not tell the two programs apart: 1.4 to 1.95 times now, 2.1 to 2.9 before.
 
 - **Times are shown and have no limit.** The disk alone can take seconds on a busy computer (#938).
-- **Not in it:** the history, which looks once a minute, and typing. The history has a test of its own, with a disk that refuses each page that did not change (`pkg/history/pages_tests.blood`).
+- **Not in it:** the history, which looks once a minute (every five while somebody writes), and typing. The history has a test of its own, with a disk that refuses each page that did not change (`pkg/history/pages_tests.blood`).
 
 ## When words are saved
 
@@ -344,7 +345,7 @@ stateDiagram-v2
 - **A pause with a longest wait** is the usual way ([lodash, `debounce` with `maxWait`](https://lodash.com/docs/#debounce)); Obsidian saves [two seconds after a change](https://docs.obsidian.md/Reference/TypeScript+API/TextFileView/requestSave). Refused: a save with each letter, which would write a page of 10,000 lines five times in a second.
 - **The window does not wait for the disk.** The wiki gives its pages to a worker, and the others follow ([saving.md](saving.md), #938).
 - **A password that is half typed is not saved**, however long it takes. The rest of the page waits with it. One that ends with a sign, `||Zk1a!||`, counts as half typed until the next letter comes or the caret leaves the page or the word (#1201, [secrets.md](secrets.md)). So here a power cut takes more than two seconds: all that was typed on that page since. Taken earlier, a wrong piece of the line could go into Secrets and the password stay in the file.
-- The history has only the first of the two until now, a minute of quiet (`pkg/history/history.blood`): whoever writes without a pause gets no version meanwhile. The longest wait comes with #1135.
+- **The history has the same form with longer times** (`pkg/history/history.blood`, #1135): a minute of quiet, and five minutes at most while somebody writes. Until then whoever wrote without a pause, a person or an AI, had no version of any page. Why five, and how your words keep your name in the middle of the writing: [wiki-history.md](wiki-history.md).
 
 ## Who waits, and for what
 
@@ -352,7 +353,7 @@ Three faults had one look: something waited for a pause, and waited wrongly (#11
 
 | What waits | Rule | Why not the other one |
 |---|---|---|
-| what brings words to safety: the disk, and with #1135 the history | a pause **and** a longest wait; it never asks about the person | without the second one, who never pauses has nothing |
+| what brings words to safety: the disk, and the history | a pause **and** a longest wait; it never asks about the person | without the second one, who never pauses has nothing |
 | what would move the screen because of the date: the page of the new day, "new" in Changes | until nobody is at it. **No longest wait** | after that time it would turn the page under whoever writes, and that is the fault (#1134) |
 | what belongs to a date and is not on the screen: a line from Ctrl+Shift+N, the copy of the day | the calendar, at once | |
 
@@ -590,7 +591,7 @@ flowchart TD
   T --> S
 ```
 
-- **Its own** is a folder with the file `.workspace-folder`. One from before that file is known by what the program had written: `History/HEAD`, `Crashes/start`, `Crashes/last.log` (from 0.6.0 on), or a `chat.json` as `pkg/opencode/setup.blood` writes it (at every start from 0.9.0 on, before that only once opencode was connected). None of them is always there: without git there is no history, and a copy that was unpacked has no `Crashes`. A folder of 0.5.0 or older without git has none of them; it stays as it is, and the line above the page says where it lies. Names of pages say nothing; anybody can have a folder `Today`.
+- **Its own** is a folder with the file `.workspace-folder`. One from before that file is known by what the program had written: `History/HEAD`, `Crashes/start`, `Crashes/last.log` (from 0.6.0 on), or a `chat.json` as `pkg/opencode/setup.blood` writes it (at every start from 0.9.0 on, before that only once opencode was connected). None of them is always there: without git there is no history, and a copy that was unpacked has no `Crashes`. A folder of 0.5.0 or older has none of them when there was no git and opencode was never connected; it stays as it is, and the line above the page says where it lies. Names of pages say nothing; anybody can have a folder `Today`.
 - **Nobody is asked.** "Use it all the same" would be the fault with a yes to it. "Take another folder" would have to be remembered outside of that folder, and when that note is lost the program opens empty. So it takes the next name, says so once above the page, and Settings always says where the pages are, beside their copies. Whoever wants another disk names it in `WORKSPACE_FOLDER`.
 - **No clear answer is no "not there".** The pages can be behind a link to a disk that is away. So the program stops and writes nothing. The home folder is asked first, for Windows says of a share that does not answer that each thing on it is missing, after a wait.
 - **One rule for three programs:** `ws.exe` and `secret.exe` ask the same function and make nothing (`pkg/files/home.blood`).

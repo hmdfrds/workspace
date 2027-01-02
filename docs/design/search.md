@@ -20,7 +20,7 @@ wants to look something up without leaving the page.
 
 | | |
 |---|---|
-| Ctrl+Shift+F, or "Search" on top of the menu | opens it, in every place, also over the small window beside a sentence and over opencode in Agents |
+| Ctrl+Shift+F | opens it, in every place, also over the small window beside a sentence and over opencode in Agents |
 | marked words of one line | stand in the field at once, as in VS Code |
 | without marked words | the last words, the list and the chosen row are there again (#398). The words are marked, so the next letter begins anew |
 | a click on a tag, "Find" in Secrets | opens it with these words |
