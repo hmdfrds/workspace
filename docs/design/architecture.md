@@ -165,9 +165,10 @@ sequenceDiagram
 | `ws brainstorms`, `brainstorms read` | which brainstorms there are and where each stands, and one of them whole ([brainstorming.md](brainstorming.md)) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
 | `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE`, `ws show words ADDRESS SENTENCE WORDS [BEFORE] [AFTER]` | "On the screen: ...", or why not. The sentence stands above the page, and the words are marked on it ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
-| `ws help` | the commands of this build, from `app/commands.blood` |
+| `ws settings`, `settings text-size`, `settings theme` | what is set in this window, and a change of it: "Done. It was Dark." ([acts.md](acts.md)) |
+| `ws help` | the commands of this build, from `app/commands.blood` and `app/acts.blood` |
 
-One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
+One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers, and an area that has acts brings its own ([acts.md](acts.md)). It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
 Only the Show handler gets the controls of the screen. A live block in a page can ask about open tasks or a place on the map. It has no way to send a change through that reader.
 
 | Exit | Outcome | What it means |
@@ -658,7 +659,7 @@ Whoever needs larger letters has told Windows so: Settings, Accessibility, Text 
 - **The window keeps its place.** Blood makes it larger together with its letters, and nobody asked for that. Maximised or snapped to a half of the screen it stays as large as it is, and it does not come in front of the window in which somebody moves the slider. What is in it is laid out anew for the points that fit now. Windows tells a window its size only when it becomes another one, so one that is maximised or fills the screen (F11) is told by the program itself (`desktop.put_back`).
 - **Up to 160 percent.** Blood allows no more, and Windows goes up to 225.
 - **The number is read from the registry** (`pkg/desktop/letters.blood`) at each look, as for "Animation effects". Windows gives it to other programs by WinRT, which reads the same one.
-- Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer.
+- Refused: a size of its own with `Ctrl` and `+` for the window. It would be a second place for what is set once for the whole computer. These keys change something else: the letters of the pages, 16 or 17, as the buttons in Settings do ([acts.md](acts.md)).
 
 **On every pull request**, `app/text-size.ps1` sets Windows to 150, 200 and 100 percent while the built program is open: the window stands where it stood, a click lands on the same letter, and the line at the top is still there. It does so maximised, with F11, snapped and behind another window too. At 150 percent a window 800 pixels wide has room for the menu and the chat and none for the page, for the chat does not give way ([#502](https://github.com/hmdfrds/workspace/issues/502)).
 
