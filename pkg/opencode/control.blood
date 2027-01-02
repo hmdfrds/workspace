@@ -150,21 +150,21 @@ priv fn wait_a_bit(ms: u64) needs { std.tasks.Tasks } fails { NoAnswer } {
 }
 
 /// How far opencode is with our part of it (`CONTROL_FILE`). It loads what lies on the disk for a folder in one go and lists none of it before all is there or has failed
-/// (core/src/plugin.ts:191, v2.6.4), so an empty list means that it is still at it. `Missing`: it has the folder open and does not know our part. `Listed`: it is not this that we wait for.
+/// (core/src/plugin.ts:191, v2.6.4), so an empty list means that it is still at it. `Loaded`: it is not this that we wait for, also when our part is not among them.
 @derive(Eq)
-priv enum Part { Loading, Missing, Listed, Failed(str) }
+priv enum Part { Loading, Loaded, Failed(str) }
 
 priv fn part_of(door: talk.Door) -> Part needs { http.Client } {
-    let text = try { ask(door, .Get, "/api/plugin?location%5Bdirectory%5D=${escaped(door.folder)}", "")? } catch { NoAnswer { .. } => return .Listed }
-    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .Listed }
-    let .Some(list) = doc.root().get("data") else { return .Listed }
-    if !list.is_array() { return .Listed }
+    let text = try { ask(door, .Get, "/api/plugin?location%5Bdirectory%5D=${escaped(door.folder)}", "")? } catch { NoAnswer { .. } => return .Loaded }
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .Loaded }
+    let .Some(list) = doc.root().get("data") else { return .Loaded }
+    if !list.is_array() { return .Loaded }
     let found = Part.Loading
     let it = list.elems()
     while it.next(list) is .Some(one) {
         // One that failed can be without a name, and has its file always.
-        if word_in(one, "source", "path").replace("\\", "/").ends_with(CONTROL_FILE) { return if word_in(one, "state", "status") == "failed" { .Failed(short(word_in(one, "state", "error"))) } else { .Listed } }
-        found = .Missing
+        if word_in(one, "source", "path").replace("\\", "/").ends_with(CONTROL_FILE) { return if word_in(one, "state", "status") == "failed" { .Failed(short(word_in(one, "state", "error"))) } else { .Loaded } }
+        found = .Loaded
     }
     found
 }
@@ -172,27 +172,30 @@ priv fn part_of(door: talk.Door) -> Part needs { http.Client } {
 /// One question to our part. The session can exist before it does. How long that takes is a matter of the computer and of the other plugins that the person has, so nobody waits for it:
 /// it is told when it is there (`greets_again`; #1255: six seconds were too few on a busy computer, and then the chat took no words until somebody pressed Check).
 /// `.None`: no answer yet, and it is a matter of moments.
-priv fn asked_control(door: talk.Door, chat: str) -> Option<talk.Control> needs { http.Client, std.sys.Clock } {
-    try { .Some(controls_for(door, chat, control(door, chat, "read")?)?) } catch {
+/// `action`: "read" takes a new ticket, so that a click from before counts no more. "look" takes none.
+priv fn asked_control(door: talk.Door, chat: str, action: str) -> Option<talk.Control> needs { http.Client, std.sys.Clock } {
+    try { .Some(controls_for(door, chat, control(door, chat, action)?)?) } catch {
         NoAnswer { starting, .. } => {
             if !starting { return .Some(unavailable("Chat controls unavailable")) }
             match part_of(door) {
                 .Loading => .Some(talk.Control { state: .Loading })
-                .Failed(why) => .Some(unavailable("Chat controls unavailable. opencode says: ${why}"))
+                .Failed(why) => .Some(failed_part(why))
                 // It still checks an interrupted order, or opencode has had the folder open for long and only now sees the file that we wrote (it waits 100 ms before it
                 // looks, core/src/plugin/supervisor.ts, v2.6.4).
-                .Listed | .Missing => .None
+                .Loaded => .None
             }
         }
     }
 }
 
+priv fn failed_part(why: str) -> talk.Control { unavailable("Chat controls unavailable. opencode says: ${why}") }
+
 /// What takes moments gets six seconds, and then the person is offered Check.
-priv fn first_control(door: talk.Door, chat: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+priv fn first_control(door: talk.Door, chat: str, action: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
     let until = std.sys.Clock.now() + 6_000_000_000
     let delay = 50u64
     loop {
-        if asked_control(door, chat) is .Some(c) { return c }
+        if asked_control(door, chat, action) is .Some(c) { return c }
         if std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
         try { wait_a_bit(delay)? } catch { NoAnswer { .. } => return unavailable("Check the chat") }
         delay = std.num.min(500, delay * 2)
@@ -210,8 +213,13 @@ priv fn greets_again(door: talk.Door, chat: str, known: talk.Control, event: std
     let mine = word_in(event.root(), "data", "sessionID") == chat
     if kind == "session.revert.committed" { return mine }
     if kind != "plugin.updated" && !(kind == LOADED && mine) { return false }
-    // Without an answer there is something to tell only when the window still waits for our part or believes that it is there.
-    try { control(door, chat, "look")?.instance != known.instance } catch { NoAnswer { .. } => (known.instance != "" || known.state == talk.Run.Loading) && part_of(door) != Part.Loading }
+    try { control(door, chat, "look")?.instance != known.instance } catch { NoAnswer { .. } => match part_of(door) {
+        .Loading => false
+        // The reason, once. It can come after the window was told that there is no control.
+        .Failed(why) => known.why != failed_part(why).why
+        // Only when the window still waits for our part or believes that it is there.
+        .Loaded => known.instance != "" || known.state == talk.Run.Loading
+    } }
 }
 
 /// A lost acknowledgement means Check. Reading the server again cannot issue a second Go on.
@@ -230,7 +238,7 @@ fn apply_control(door: talk.Door, r: talk.Click) -> talk.Control needs { http.Cl
             }
             .Stop => finish_stop(door, chat, control(door, chat, "stop", r.ticket)?.ticket, r.from == talk.Run.Open)?
             .Check => {
-                let current = first_control(door, chat)
+                let current = first_control(door, chat, "read")
                 if current.state == talk.Run.Stopping { finish_stop(door, chat, current.ticket, false)? } else { current }
             }
         }

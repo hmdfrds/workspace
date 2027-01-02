@@ -177,7 +177,7 @@ Our part says too that it is there, each time opencode has set it up (`rpc.works
 
 After both notices the program asks our part who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
 
-The messages are told after one question to our part. What it cannot say at once follows by itself.
+The messages are told after one question to our part. What it cannot say at once follows by itself. Only that first question takes a new ticket. The later ones just look, so a Check that somebody presses in the meantime keeps a ticket that is good.
 
 | What opencode says of our part | What stands under the chat | Buttons |
 |---|---|---|
