@@ -23,7 +23,7 @@ M = [
  ('11a no reason on the page', 'draw.blood', 'look.tell(mut v, "why", x.wrong, look.TEXT, look.soft())', 'let _ = x'),
  ('11b no name for who hears', 'list.blood', 'if x.title == "" { x.name.clone() }', 'if x.title == "" { "" }'),
  ('11c the list does not say it', 'list.blood', 'return "Cannot be read"', 'return ""'),
- ('12 any answer clears the folder', 'given.blood', 'if r.nr == s.looking { s.looking = 0; s.unread = r.wrong.clone() }', 'if r.nr == s.looking { s.looking = 0 }; s.unread = r.wrong.clone()'),
+ ('12 any answer clears the folder', 'given.blood', 'if r.nr == s.looking && !r.more { s.looking = 0; s.unread = r.wrong.clone() }', 'if r.nr == s.looking && !r.more { s.looking = 0 }; s.unread = r.wrong.clone()'),
  ('12b the folder is never told', 'given.blood', 's.looking = 0; s.unread = r.wrong.clone()', 's.looking = 0'),
  ('13 the next question stands scrolled', 'came.blood', 'if other { s.rolls.side = look.Roll {} }', ''),
  ('14 the keys are lost after an answer', 'brainstorm.blood', '{ s.side = .At(id.clone()); cmds.focus(s.keys_beside(ready == "")) }', '{ s.side = .At(id.clone()) }'),
