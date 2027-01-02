@@ -124,6 +124,8 @@ Two menus, first the older version, then the newer one. The answer is a list of 
       migration                not in release-2.4, 0 of 40 lines are there
 ```
 
+The sentence is never cut, for its last number matters as much as its first. It takes as many rows as it needs, and where little room is left beside the button it stands above it, as the words of Lead do above what it shows.
+
 ### A small window
 
 No word in the bar breaks. What has no room goes, one after the other, into a menu "…" at its end ([#1046](https://github.com/hmdfrds/workspace/issues/1046)):
