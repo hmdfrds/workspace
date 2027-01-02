@@ -122,7 +122,8 @@ test "given: the second click of a double click does not answer the next questio
     assert s.sent.len() == 3 && s.asked(false) == .Some("")
 }
 
-test "given: what the disk did not say it has is there once, when it is done once more as the line asks" { provide { std.sys.Host } {
+/// The disk takes what is pressed and does not say so.
+test "given: what the disk did not say it has is given again with the next look, and is there once" { provide { std.sys.Host } {
     let dir = std.test.TempDir.new()?
     defer std.test.TempDir.close_quiet(move dir)
     let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
@@ -130,18 +131,23 @@ test "given: what the disk did not say it has is there once, when it is done onc
     types(mut s, .First, "A problem")
     let _ = tells(mut s, .Give { field: .First })
     provide { refused.Disk("00.json", .Unseen) } { settles(mut s, mut k) }
-    assert s.report().trouble == NOT_SURE && s.opened == "" && s.words_in(.First) == "A problem"
+    assert s.report().trouble == NOT_SURE && s.opened == "" && s.beginning() == .Some("A problem") && s.words_in(.First) == ""
+    // It is asked once for each look and not without a pause, and the window can close.
+    assert !s.work() && s.jobs.len() == 0 && !s.saving()
     // More than a day later.
-    let _ = tells(mut s, .Give { field: .First })
-    settles(mut s, mut k, 100_061_000)
+    s.time = Moment { day: "2027-01-03", name: "20270103-120100" }
+    s.refresh()
+    settles(mut s, mut k)
     let name = s.opened.clone()
     assert name != "" && s.report().trouble == "" && names(dir.path()) == .Some([name.clone()])
     for (field, words) in [(Field.Own, "No new server"), (Field.Say, "show me"), (Field.Problem, " of ours")] {
         types(mut s, field, words)
         let _ = tells(mut s, .Give { field: field.clone() })
-        // The look behind it reads the page, and it is there: nothing is left to do.
         provide { refused.Disk("${name}.json", .Unseen) } { settles(mut s, mut k) }
-        assert s.report().trouble == "" && s.words_in(field) == "" && s.unsure.len() == 0
+        assert s.report().trouble == NOT_SURE && s.words_in(field) == "" && s.sent.len() == 1
+        s.refresh()
+        settles(mut s, mut k)
+        assert s.report().trouble == "" && s.words_in(field) == "" && s.sent.len() == 0
     }
     let r = on_disk(k, name)
     assert r.entries.len() == 1 && r.told.len() == 1
@@ -152,8 +158,44 @@ test "given: what the disk did not say it has is there once, when it is done onc
     assert on_disk(k, name).told.len() == 2
 } }
 
+test "given: what was pressed behind it waits, and comes in its order, so an older answer never goes over a newer one" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+    let name = begun(mut s, mut k, "A problem", ["a", "b"])
+    types(mut s, .Answer { id: "q1" }, "first")
+    let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+    types(mut s, .Say, "show me")
+    let _ = tells(mut s, .Give { field: .Say })
+    let _ = s.work()
+    assert s.sent.len() == 2 && s.jobs.count(|j| j.wish is .Press { .. }) == 1
+    provide { refused.Disk("${name}.json", .Unseen) } { settles(mut s, mut k) }
+    assert s.sent.len() == 2 && on_disk(k, name).told.len() == 0 && s.now is .Some(r) && r.told.len() == 1
+    // The answer is changed meanwhile. Whoever presses has the older ones asked again at once.
+    let _ = tells(mut s, .Change { field: .Change { id: "q1" } })
+    types(mut s, .Change { id: "q1" }, " and second")
+    let _ = tells(mut s, .Give { field: .Change { id: "q1" } })
+    let _ = tells(mut s, .Stop)
+    settles(mut s, mut k)
+    let r = on_disk(k, name)
+    std.test.assert_eq_str("answers", std.text.join([x.words.clone() for x in r.said("q1") ?? []], "|"), "first|first and second")
+    assert r.told.len() == 1 && r.stopped() && !s.saving() && s.report().trouble == ""
+} }
+
+test "given: a press that is given again counts once, also when something else was said there since" {
+    let r = with(start("x", [], ""), [yes_or_no("a")])
+    let first = [Deed.Answer { id: "q1", asked: "a?", words: "one" }, .Problem("one"), .Tell { words: "one", about: "" }, .Leave("q1"), .Stop]
+    let later = [Deed.Answer { id: "q1", asked: "a?", words: "two" }, .Problem("two"), .Stop, .Answer { id: "q1", asked: "a?", words: "two" }, .Tell { words: "go on", about: "" }]
+    for ix in 0..first.len() {
+        let .Done(one) = did(r, r.rev, first[ix], "") else { assert false; return }
+        let .Done(two) = did(one, one.rev, later[ix], "") else { assert false; return }
+        assert pressed(two, r.rev, first[ix], "", true) is .Nothing && pressed(r, r.rev, first[ix], "", true) is .Done(_)
+    }
+}
+
+
 /// Each job of the window, and whether its answer is to be drawn.
-priv fn drawn_by(mut s: State, mut k: Keeper) -> str needs { std.sys.Clock, std.sys.Fs } {
+priv fn drawn_by(mut s: State, mut k: Keeper) -> str needs { std.sys.Fs } {
     let all: Vec<str> = []
     let _ = s.work()
     for j in move std.mem.replace(mut s.jobs, []) {
@@ -199,30 +241,21 @@ test "given: an answer after which the screen is the same is known for one, and 
     assert !s.report().trouble.contains("could not be read")
 } }
 
-test "given: the old number of a press counts only for the same words, and no more when the rules have refused it" {
+test "given: a press that was refused is a new one, with the page that stands there then" {
     let r = with(start("x", [], ""), [yes_or_no("a")])
     let newer = with(r, [yes_or_no("b")])
-    for other_words in [true, false] {
-        let s = State { opened: "a", disk: .Some(r.clone()) }
-        s.show()
-        types(mut s, .Say, "more")
-        let _ = tells(mut s, .Give { field: .Say })
-        let _ = s.work()
-        let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].nr, became: .Unsure { at: 1 } }))
-        // A newer page, before any look has settled it.
-        s.unsure = []
-        let _ = tells(mut s, .Done(Receipt { nr: 99, page: .Some(("a", newer.clone())) }))
-        if other_words { types(mut s, .Say, " of this") } else {
-            let _ = tells(mut s, .Give { field: .Say })
-            let _ = s.work()
-            assert s.sent.len() == 1 && s.sent[0].seen == r.rev
-            let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].nr, became: .Refused { why: "The page went back." }, page: .Some(("a", newer.clone())) }))
-        }
-        let _ = tells(mut s, .Give { field: .Say })
-        let _ = s.work()
-        std.test.assert_eq_str("${other_words}", "${s.sent.len()} ${s.sent[0].seen}", "1 ${newer.rev}")
-    }
+    let s = State { opened: "a", disk: .Some(r.clone()) }
+    s.show()
+    types(mut s, .Say, "more")
+    let _ = tells(mut s, .Give { field: .Say })
+    let _ = s.work()
+    assert s.sent[0].press.seen == r.rev
+    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Refused { why: "The page went back." }, page: .Some(("a", newer.clone())) }))
+    let _ = tells(mut s, .Give { field: .Say })
+    let _ = s.work()
+    std.test.assert_eq_str("", "${s.sent.len()} ${s.sent[0].press.seen}", "1 ${newer.rev}")
 }
+
 
 test "given: the history hears of a press that the disk did not confirm with the next look, and only once" { provide { std.sys.Host } {
     let dir = std.test.TempDir.new()?
@@ -239,54 +272,82 @@ test "given: the history hears of a press that the disk did not confirm with the
     assert s.acts.len() == 1
 } }
 
-/// The press of the sentence or answer in `field` is not confirmed. What the window has then.
-priv fn not_sure(r: Record, field: Field, ready: str = "") -> State {
-    let s = State { opened: "a", disk: .Some(r.clone()) }
-    s.show()
-    let _ = tells(mut s, .Again)
-    rests(mut s)
-    types(mut s, field, "mine")
-    let _ = tells(mut s, .Give { field: field.clone(), ready: ready.clone() })
-    let _ = s.work()
-    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].nr, became: .Unsure { at: 1 } }))
-    // The window gives the keys to the field that asked for them.
-    let _ = tells(mut s, .Type { field: field.clone(), m: .Keys(true) })
-    s
-}
+/// What the window has when the disk does not say whether it has what was pressed.
+priv fn not_sure(mut s: State) { let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Unsure })) }
 
-test "given: an answer that the disk did not confirm goes from its field when its page has it, and is asked for once more when it has not" {
+test "given: an answer that the disk did not confirm is nowhere but on the page, and comes back into its field only when the disk refuses it" {
     let r = with(start("x", [], ""), [yes_or_no("a"), yes_or_no("b")])
-    for ready in ["", "Yes"] {
-        for there in [true, false] {
-            let s = not_sure(r, .Answer { id: "q1" }, ready)
-            assert s.report().trouble == NOT_SURE && s.asked(false) == .Some("q1") && s.words_in(.Answer { id: "q1" }) == "mine"
-            let deed = s.unsure[0].deed ?? { assert false; return }
-            let page = if there { match did(r, r.rev, deed, "") { .Done(n) => n.clone(), _ => { assert false; r.clone() } } } else { r.clone() }
-            let own = ui.Cmds.new<Msg>()
-            assert !s.is_unseen(Receipt { nr: 99, page: .Some(("a", page.clone())) })
-            let _ = s.on(.Done(Receipt { nr: 99, page: .Some(("a", page.clone())) }), mut own)
-            std.test.assert_eq_str("${ready} ${there}", "${s.words_in(.Answer { id: "q1" })}|${s.asked(false) ?? "-"}|${s.report().trouble}|${s.left_over().len()}", if there { "|q2||0" } else { "mine|q1|${NOT_TAKEN}|0" })
-            // Whoever answered goes on with the next one.
-            let keys: Vec<ui.Id> = []
-            own.drain() { move e => match move e { .Focus { key } => keys.push(key), _ => {} } }
-            if there { assert keys.contains(s.field_id(.Answer { id: "q2" })) }
-        }
+    for taken in [true, false] {
+        let s = State { opened: "a", disk: .Some(r.clone()), listed: true, rows: [listed("a", r)] }
+        s.show()
+        types(mut s, .Answer { id: "q1" }, "mine")
+        let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+        let _ = s.work()
+        not_sure(mut s)
+        std.test.assert_eq_str("not sure", "${s.words_in(.Answer { id: "q1" })}|${s.asked(false) ?? "-"}|${s.report().trouble}|${s.left_over().len()}", "|q2|${NOT_SURE}|0")
+        // Somebody writes the next answer meanwhile, and a look cannot read the page.
+        types(mut s, .Say, "two")
+        let _ = tells(mut s, .Done(Receipt { nr: 99 }))
+        s.refresh()
+        let _ = s.work()
+        assert s.report().trouble == NOT_SURE && s.sent[0].again
+        let end = Receipt { nr: s.sent[0].job, became: if taken { .Done } else { .Refused { why: "No." } } }
+        assert !s.is_unseen(end)
+        let _ = tells(mut s, .Done(move end))
+        std.test.assert_eq_str("${taken}", "${s.words_in(.Answer { id: "q1" })}|${s.words_in(.Say)}|${s.report().trouble}", if taken { "|two|" } else { "mine|two|Question 1 waits again. No." })
     }
 }
 
-test "given: words typed while the disk was asked stand alone again when the ones before them have arrived" {
-    let r = start("x", [], "")
-    let s = State { opened: "a", disk: .Some(r.clone()) }
+test "given: two presses of one field that are refused stand there in their order, and what was typed since comes behind them" {
+    let s = State { opened: "a", disk: .Some(start("x", [], "")) }
     s.show()
-    types(mut s, .Say, "one")
+    for w in ["one", "two"] { types(mut s, .Say, w); let _ = tells(mut s, .Give { field: .Say }); let _ = s.work() }
+    for _ in 0..2u64 { let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Refused { why: "No." } })); let _ = s.work() }
+    std.test.assert_eq_str("nothing typed since", s.words_in(.Say), "one\ntwo")
     let _ = tells(mut s, .Give { field: .Say })
     let _ = s.work()
-    types(mut s, .Say, "two")
-    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].nr, became: .Unsure { at: 1 } }))
-    assert s.words_in(.Say) == "one\ntwo"
-    let .Done(page) = did(r, r.rev, .Tell { words: "one", about: "" }, "") else { assert false; return }
-    let _ = tells(mut s, .Done(Receipt { nr: 99, page: .Some(("a", page.clone())) }))
-    assert s.words_in(.Say) == "two" && s.report().trouble == ""
+    types(mut s, .Say, "three")
+    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Refused { why: "No." } }))
+    std.test.assert_eq_str("typed since", s.words_in(.Say), "one\ntwo\nthree")
+}
+
+test "given: words that come back keep what they are about" {
+    let r = with(start("x", [], ""), [.Show(Piece { ask: "x", art: "y" })])
+    let s = State { opened: "a", disk: .Some(r.clone()) }
+    s.show()
+    types(mut s, .Say, "show me")
+    let _ = tells(mut s, .Give { field: .Say })
+    let _ = s.work()
+    let _ = tells(mut s, .About { id: "s1" })
+    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Refused { why: "No." } }))
+    assert s.words_in(.Say) == "show me" && s.typed[0].to == ""
+}
+
+test "given: on a disk that takes nothing the reason for a press stays when the unsent words are refused too" { provide { std.sys.Host } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+    let name = begun(mut s, mut k, "A problem", ["a"])
+    types(mut s, .Answer { id: "q1" }, "mine")
+    let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+    provide { refused.Disk("${name}.json", .Not) } { provide { refused.Disk("/unsent.json", .Not) } { provide { refused.Disk("/unsent-copy.json", .Not) } { settles(mut s, mut k) } } }
+    assert s.unkept && s.report().trouble.contains("refused it") && s.words_in(.Answer { id: "q1" }) == "mine"
+    s.refresh()
+    settles(mut s, mut k)
+    assert !s.unkept && s.report().trouble.contains("refused it")
+    let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+    settles(mut s, mut k)
+    assert s.report().trouble == "" && on_disk(k, name).waits().len() == 0
+} }
+
+test "given: an open page whose file cannot be read any more says so, until it can" {
+    let r = start("The shop", [], "")
+    let s = State { opened: "a", disk: .Some(r.clone()), listed: true, rows: [listed("a", r)] }
+    s.show()
+    let _ = tells(mut s, .Done(Receipt { nr: 9, rows: [Listed { name: "a", wrong: NOT_OURS.clone() }] }))
+    assert s.report().trouble == NOT_OURS && s.now is .Some(_)
+    let _ = tells(mut s, .Done(Receipt { nr: 10, rows: [listed("a", r)], page: .Some(("a", r.clone())) }))
+    assert s.report().trouble == ""
 }
 
 test "given: whoever writes is not taken away by words that come back, and else the keys go to them" {
@@ -301,7 +362,7 @@ test "given: whoever writes is not taken away by words that come back, and else 
             let _ = tells(mut s, .Type { field: .Answer { id: "q2" }, m: .Keys(true) })
             if writes { types(mut s, .Answer { id: "q2" }, "half a") }
             let own = ui.Cmds.new<Msg>()
-            let _ = s.on(.Done(Receipt { nr: s.sent[0].nr, became: .Refused { why: "The disk refused it." } }), mut own)
+            let _ = s.on(.Done(Receipt { nr: s.sent[0].job, became: .Refused { why: "The disk refused it." } }), mut own)
             let keys: Vec<ui.Id> = []
             own.drain() { move e => match move e { .Focus { key } => keys.push(key), _ => {} } }
             let went = keys.contains(s.field_id(field))
@@ -363,28 +424,35 @@ test "given: a press that is on the screen is not drawn again when the disk has 
     defer std.test.TempDir.close_quiet(move dir)
     let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
     let _ = begun(mut s, mut k, "A problem", ["a", "b"])
-    s.said.trouble = NOT_SURE
+    s.said.trouble = "No."
     let _ = tells(mut s, .Leave { id: "q1" })
     assert s.report().trouble == "" && s.rows.contains(listed(s.opened, s.now ?? { assert false; return }))
     std.test.assert_eq_str("left to the AI", drawn_by(mut s, mut k), "same")
 } }
 
-test "given: what comes back says what it is about when something else is open, and nothing more when the disk has it after all" {
+test "given: a reason says what it is about when something else is open, for every kind of press" {
     let r = with(start("The shop", [], ""), [yes_or_no("a"), yes_or_no("b")])
-    for (elsewhere, before) in [(false, "Question 1 waits again. "), (true, "The shop: ")] {
-        for there in [true, false] {
-            let s = State { opened: "a", disk: .Some(r.clone()), rows: [listed("a", r)] }
+    for field in [Option.Some(Field.Answer { id: "q1" }), .None] {
+        for (gone, unsure) in [(false, false), (false, true), (true, false)] {
+            let s = State { opened: "a", disk: .Some(r.clone()), listed: true, rows: [listed("a", r), Listed { name: "b", title: "The bakery" }] }
             s.show()
-            types(mut s, .Answer { id: "q1" }, "mine")
-            let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+            if field is .Some(f) { types(mut s, f, "mine"); let _ = tells(mut s, .Give { field: f.clone() }) } else { rests(mut s); let _ = tells(mut s, .Away { id: "s1", away: true }) }
             let _ = s.work()
-            if elsewhere { let _ = tells(mut s, .Open { name: "b" }) } else { types(mut s, .Answer { id: "q2" }, "half a") }
-            let .Some(deed) = s.sent[0].deed.clone() else { assert false; return }
-            let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].nr, became: .Unsure { at: 1 } }))
-            std.test.assert_eq_str("${elsewhere}", s.report().trouble, "${before}${NOT_SURE}")
-            let page = if there { match did(r, r.rev, deed, "") { .Done(n) => n.clone(), _ => r.clone() } } else { r.clone() }
-            let _ = tells(mut s, .Done(Receipt { nr: 99, page: .Some(("a", page.clone())) }))
-            std.test.assert_eq_str("${elsewhere} ${there}", s.report().trouble, if there { "" } else { "${before}${NOT_TAKEN}" })
+            let _ = tells(mut s, .Open { name: "b" })
+            if gone { let _ = tells(mut s, .Done(Receipt { nr: 99, names: .Some(["b"]) })) }
+            let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: if unsure { .Unsure } else { .Refused { why: "No." } } }))
+            std.test.assert_eq_str("${gone} ${unsure}", s.report().trouble, if unsure { "The shop: ${NOT_SURE}" } else { "The shop: No." })
+            assert s.opened == "b"
         }
     }
+}
+
+test "given: two beginnings, and the first is refused while the second stands there" {
+    let s = State {}
+    for w in ["Problem A", "Problem B"] { let _ = tells(mut s, .New); types(mut s, .First, w); let _ = tells(mut s, .Give { field: .First }); let _ = s.work() }
+    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Refused { why: "No." } }))
+    assert s.report().trouble == "Problem A: No." && s.beginning() == .Some("Problem B") && s.words_in(.First) == "Problem A"
+    let _ = s.work()
+    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].job, became: .Begun { name: "b" } }))
+    assert s.opened == "b" && s.report().trouble == "Problem A: No." && s.sent.len() == 0
 }
