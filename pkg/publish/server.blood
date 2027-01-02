@@ -8,25 +8,24 @@ priv fn held(why: str) -> repo.Delivery { repo.Delivery { outcome: .Refused, why
 /// branch. That fact does not tell us who made the push.
 priv struct Seen { base: str = "", branch: str = "", other: str = "" }
 
-priv fn heads(text: str, base: str, done: repo.Finished) -> Option<Seen> {
-    let tip = done.tip
+priv fn heads(text: str, base: str, done: repo.Finished, own: Own) -> Option<Seen> {
     let seen = Seen {}
     for row in text.lines() {
         let tab = row.find("\trefs/heads/") ?? return .None
         let sha = row[0..tab].clone()
         let name = row[tab + 12..row.len].clone()
-        if !repo.is_full_sha(sha) || sha.len != tip.sha.len || name == "" || name.contains("\t") || name.contains("\u{fffd}") { return .None }
+        if !repo.is_full_sha(sha) || sha.len != own.tip.len || name == "" || name.contains("\t") || name.contains("\u{fffd}") { return .None }
         if name == base {
             if seen.base != "" { return .None }
             seen.base = sha.clone()
         }
-        if name == tip.branch {
+        if name == own.branch {
             if seen.branch != "" { return .None }
             seen.branch = sha.clone()
         } else if done.commits.contains(sha) {
             seen.other = if branch_name(name) { name.clone() } else { "check its name" }
         }
-        if name != tip.branch && name.lower() == tip.branch.lower() { return .None }
+        if name != own.branch && name.lower() == own.branch.lower() { return .None }
     }
     .Some(seen)
 }
@@ -53,14 +52,14 @@ priv fn Client.ask(c: Client, args: [str]) -> Option<str> needs { std.sys.Proces
     .Some(std.text.from_utf8_lossy(out.stdout))
 }
 
-priv fn Client.read(c: Client, base: str, done: repo.Finished) -> Option<Seen> needs { std.sys.Process } {
+priv fn Client.read(c: Client, base: str, done: repo.Finished, own: Own) -> Option<Seen> needs { std.sys.Process } {
     let text = c.ask(["ls-remote", "--refs", "--heads", "--", c.url.clone()]) ?? return .None
-    heads(text, base, done)
+    heads(text, base, done, own)
 }
 
-priv fn Seen.result(s: Seen, start: Start, tip: repo.BranchTip) -> Option<repo.Delivery> {
+priv fn Seen.result(s: Seen, start: Start, tip: str) -> Option<repo.Delivery> {
     if s.other != "" { return .Some(repo.Delivery { outcome: .Wrong, why: s.other.clone() }) }
-    if s.branch == tip.sha {
+    if s.branch == tip {
         if start.choice.how == repo.Finish.Remind {
             return .Some(repo.Delivery { outcome: .Wait, why: if s.base != start.base { "base moved" } else { "merge pending" } })
         }
@@ -72,8 +71,11 @@ priv fn Seen.result(s: Seen, start: Start, tip: repo.BranchTip) -> Option<repo.D
 }
 
 fn deliver(env: Vec<str>, room: str, s: Start, done: repo.Finished, url: str, current: || -> bool) -> repo.Delivery needs { std.sys.Fs, std.sys.Process } {
-    if room == "" || !current() || !still_own(env, s, done) { return held("check the branch") }
+    if room == "" || !current() { return held("check the branch") }
+    let own = own_branch(env, s, done) ?? return held("check the branch")
     let t = s.choice.target
+    let why = own.unfinished(env, t.store)
+    if why != "" { return held(why) }
     if std.sys.Fs.exists("${t.store}/objects/info/alternates") ?? true { return held("check the project") }
     let .Some((tmp, objects)) = client_paths(room, t.store) else { return held("check the project") }
     let helper = if github(url) { login(env, t.store, url) ?? return held("check Git sign-in") } else { "" }
@@ -84,18 +86,18 @@ fn deliver(env: Vec<str>, room: str, s: Start, done: repo.Finished, url: str, cu
     let c = Client { env: env.clone(), url: url.clone(), store, objects, helper }
     let format = if s.base.len == 64 { "sha256" } else { "sha1" }
     if c.ask(["init", "--bare", "--template=", "--quiet", "--initial-branch=main", "--object-format=${format}"]) is .None { return held("could not start git") }
-    let seen = c.read(t.base, done) ?? return held("cannot read server")
-    if seen.result(s, done.tip) is .Some(outcome) { return outcome.clone() }
+    let seen = c.read(t.base, done, own) ?? return held("cannot read server")
+    if seen.result(s, own.tip) is .Some(outcome) { return outcome.clone() }
     // Check the parents without the project's grafts, replacement refs or index.
-    let parents = c.ask(["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", done.tip.sha.clone(), "^${s.base}"]) ?? return held("cannot check commits")
-    if !complete(parents, done, s.base) || !still_own(env, s, done) || !current() { return held("check the branch") }
+    let parents = c.ask(["rev-list", "--parents", "--max-count=${done.commits.len() + 1}", own.tip.clone(), "^${s.base}"]) ?? return held("cannot check commits")
+    if !complete(parents, done, own.tip, s.base) || own_branch(env, s, done) != .Some(own.clone()) || !current() { return held("check the branch") }
     // The name can be taken after the read. Git's empty expected value
     // allows creation only, even when advancing that branch would be easy.
-    let target = "refs/heads/${done.tip.branch}"
-    let _ = c.ask(["push", "--porcelain", "--force-with-lease=${target}:", "--no-follow-tags", "--recurse-submodules=no", "--", c.url.clone(), "${done.tip.sha}:${target}"])
+    let target = "refs/heads/${own.branch}"
+    let _ = c.ask(["push", "--porcelain", "--force-with-lease=${target}:", "--no-follow-tags", "--recurse-submodules=no", "--", c.url.clone(), "${own.tip}:${target}"])
     // A lost reply can follow a successful push. Never retry automatically.
-    let after = c.read(t.base, done) ?? return repo.Delivery { outcome: .Unknown, why: "no reply" }
-    after.result(s, done.tip) ?? held("server did not accept it")
+    let after = c.read(t.base, done, own) ?? return repo.Delivery { outcome: .Unknown, why: "no reply" }
+    after.result(s, own.tip) ?? held("server did not accept it")
 }
 
 /// No URL from a message or job parameter. Only the exact HTTPS destination
