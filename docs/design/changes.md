@@ -158,7 +158,7 @@ This holds down to 355 points, which the middle has in a window of 900 with the 
 |---|---|
 | no project named yet | as now, with the way to Settings |
 | still reading | "Reading ..." in the place of the count, never a number that grows |
-| a project cannot be read | its name and what git says, on top, in as many rows as it needs, four at most, and two where many such lines would take the page its room (#1241) |
+| a project cannot be read | its name and what git says, on top, in as many rows as it needs, four at most, and two where many such lines would take the page its room. Together they take two fifths of the page at most: of more lines the first ones stand there and "and 3 more" (#1241) |
 | nobody could look into a commit | "In 2 of them nobody could look: the clone ends there" behind the count |
 | no AI connected | "Ask" and "Ask the AI to fetch" are not there; all else is the same |
 | Bitbucket, Jenkins (later) | the text of the pull request under "The commit says"; the build as one more word behind the title |

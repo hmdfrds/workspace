@@ -134,7 +134,7 @@ The bottom line names the files of the place that is pointed at. This is the las
 |---|---|
 | no project named | as Changes, with the way to Settings |
 | reading | the names stand as soon as they are read; the head says `Reading shop-api`; lights come when all of a set is read |
-| git fails | the name of the project and what git says; only what would cover more than half of the map loses its middle (#1241) |
+| git fails | the name of the project and what git says; only what would cover more than half of the map loses its middle. Words that the bottom line has no room for stand over the lower edge of the map, or over the upper one where that covers fewer notes. In a small window "Name the parts" and "Explain" are their signs alone (#1241) |
 | no fetch today | nothing here. Changes says it. The frame has the time: `main of Friday 17:35` |
 | lit places outside of the window | bottom line, `Lit further down: Customer, 3 more`; a click goes there |
 | no AI | "Ask" is not there, all else is the same |
