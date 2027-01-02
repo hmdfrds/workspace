@@ -45,12 +45,29 @@ Eight rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `
 |---|---|
 | While words are out, `known` is what was **sent** | Two saves can follow each other without waiting. If the first was refused, the keeper still knows what the file held (`files.Stuck`) |
 | A pause sends nothing while words of this page are out, and neither does a look at the files. Only what reads the file does, as a message to the AI (`pkg/files/why.blood`) | However slow the disk is, one save for each page waits, with the newest words |
-| A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
+| In the wiki, what was touched here since a look was asked for stays as it is here, and the rest of its answer counts (`State.since`). For a day and the tasks the whole answer from before a change is thrown away | There is one line, so whatever stands behind a wish finds it done. An answer that is thrown away as a whole never comes for somebody who writes more often than a look takes (#1158) |
 | An answer that changes nothing on the screen draws nothing (`State.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
 | What a click changed on the cards is told to the menu in the next turn (`State.arrange` in `pkg/tasks/card.blood`), and who wrote a page is noted in every turn (`State.gather_acts`) | Both hung on the answer of the disk before. Now that a quiet answer draws nothing, the menu showed a task that was done until the next look, and the history took a change for one of another program |
 | What needs the words waits for the flag behind them, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn. Only then `State.work` makes the wishes |
 | What the disk refused is said with the reason when it is full, and else with the page as the person knows it, never with the file that is made beside it (`files.reason`, `pkg/files/reason_tests.blood`) | On a full disk the line named a file with a number for a name, and nobody could know what to do (#1062) |
+
+**A look at the wiki gives way.** With 5,000 pages that nobody has read since the computer started, one look takes half a minute, and a save behind it waited so long ([#1158](https://github.com/hmdfrds/workspace/issues/1158)). So a look is no job that runs to its end. The worker holds it open and reads one folder or one file between two jobs (`files.Reading`, `work_behind` in `app/behind.blood`):
+
+```mermaid
+stateDiagram-v2
+  quiet --> open: the window asks
+  open --> open: a job, if one waits. Then the next file
+  open --> quiet: the last file. Only now the answer goes
+  open --> [*]: the window is gone
+```
+
+- A save waits for one file. And as one file follows each job, a line that is never empty cannot keep the look from its end.
+- **Nobody sees the folder in one moment.** So the window keeps a list, `since`: emptied when it asks, filled by each wish, by each file that another job of the line wrote (`files.Act`), and by a page that was read alone. What is in the list stays as it is here: its words, a board, the order, a page that was deleted or is new. The next question reads these files once more.
+- **The answer names only what is different**: pages with other words, and what is gone. The times of the files stay with the keeper. A look in which nothing changed builds no list and goes through no page.
+- Everything that can happen, before each step of a look and with its answer in time or late, is one test: `pkg/wiki/between_tests.blood`.
+
+Zed lets what a person does go before the next folder of its scan (`worktree.rs`:5451), SQLite copies a database in steps between which others write ([Online Backup API](https://www.sqlite.org/backup.html)), and a snapshot of Debezium lets the log win over what was read ([incremental snapshots](https://debezium.io/documentation/reference/stable/connectors/postgresql.html#postgresql-incremental-snapshots)). Days, tasks and Search still read in one go.
 
 **The flag.** Several areas write files, and all of it goes through one line with one worker. So nobody counts receipts for each area. Behind each batch in which somebody did something goes a flag, and when the flag is back, everything before it is over, whether it worked or not (`app/kept.blood`). A PostgreSQL client knows the end of a pipeline in the same way: it counts the answers to its Syncs, and "counting command completion responses is unreliable" ([protocol flow, "Pipelining"](https://www.postgresql.org/docs/18/protocol-flow.html), read on 31 December 2026). What the program only remembers for itself, as who wrote a page and what was seen, gets no flag: nobody has to wait for it. An area that is moved later only says which of its jobs a person waits for.
 
