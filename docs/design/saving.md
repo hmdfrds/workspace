@@ -108,11 +108,13 @@ stateDiagram-v2
 
 **When typing comes first** ([#1102](https://github.com/hmdfrds/workspace/issues/1102)). One worker takes the waiting files and then reads the day that was current at startup. The editor can already take letters. After half a second a line above the page says so; said at once it would push the page down and up again at each start. When the day comes, its words go in front in [one insertion](../../pkg/markdown/page.blood) that moves the caret, the selection, Undo and Redo. A word still being composed or a password that needs a name waits in that editor. The combined page passes the same checks before saving. Undo stops at a step that could expose an earlier password as plain text in the new context. A late reply belongs to the opening day, even past midnight.
 
+Typing and Close answer during that read. All other work waits for it: Tasks, the Wiki, Search, the chat and calls from a terminal get their data afterwards, for recovery has to be through before anybody reads.
+
 The [list of days](../../pkg/today/boxes.blood) waits for that first answer. A list arriving before the first save can still mention the old page. While only the new words are visible, a box cannot make a task and Ctrl+Enter sends nothing. Enter in a quick note leaves it editable and asks you to try again. Esc still closes the note. Once the page is whole, these actions use its actual lines.
 
 | What the keeper knows | What it may write |
 | --- | --- |
-| The first read is still out | Nothing yet for this day. Close waits and offers Keep editing. |
+| The first read is still out | Nothing yet for this day. Close waits. After 1.2 seconds it offers Keep editing and Close anyway, which leaves out what was typed since the start, and says so. |
 | The read failed | Only the new words, marked `after` in the recovery file. Another start can add to them. |
 | The day is missing from the list | Check its exact name before treating it as a new page. If that check fails, keep the new words separate. |
 | The original is now known | Write the original and the complete safe edit to the recovery file first, if it held only new words. Then save the day. |
