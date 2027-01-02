@@ -89,9 +89,10 @@ function Get-Point([IntPtr]$Window, [int]$X, [int]$Y, [double]$Letters = 1.0) {
     ([int]($Y * $scale) -shl 16) -bor [int]($X * $scale)
 }
 
-# A click into the words of the day, which then has the keys.
+# Click the left margin of Today, between the menu and the words. A click
+# among the words can hit a link or a tag while the first page appears.
 function Enter-Page([IntPtr]$Window) {
-    $at = 250 -shl 16 -bor 400
+    $at = Get-Point $Window 216 250
     Send-Message $Window 7 0 0          # WM_SETFOCUS
     Send-Message $Window 0x200 0 $at    # WM_MOUSEMOVE
     Send-Message $Window 0x201 1 $at    # WM_LBUTTONDOWN
