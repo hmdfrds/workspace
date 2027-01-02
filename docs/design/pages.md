@@ -56,6 +56,16 @@ export default {
 
 Lead has the same seven in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
 
+**Whoever wrote a page checks it once more before it is put to use**, and the guide says so. A program that does it for them was tried with 413 faults planted in 46 pages, and is not built ([#1152](https://github.com/hmdfrds/workspace/issues/1152),
+[the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1152-press-trial), 2 January 2027). Each bar was written down first:
+
+| Tried | The bar | What came out |
+|---|---|---|
+| The program presses every act of the old and the new version, and shows what came out differently | 1 fault in 10 more than what the agent tries by itself | 43 of 207 against 96, when the page was changed on purpose beside the fault. The wished change is in the table too |
+| The agent names its tries, and gets a table of what they gave in both versions | 10 more of 32 faults repaired than by checking once more | 30 against 27. None of 20 right pages was spoiled either way |
+
+Not shown: whether an agent sees as much right after writing. There it was asked afresh.
+
 ## What runs is what was put to use
 
 ```mermaid
