@@ -81,6 +81,7 @@ On a daily action line this also adds a box. Ctrl+Z undoes the conversion in one
 | Key | What happens |
 |---|---|
 | Ctrl+N | New task. Enter or Esc returns to where you were. In the Wiki this makes a page. |
+| Ctrl+V in the title | Put the copied picture on the page that Enter makes (Windows only so far). What it asks of the clipboard is done before the next key counts (`State.settle_clipboard`). |
 | Ctrl+F on a page | [Find in this page](find-in-page.md) |
 | Ctrl+L | Add or remove the box on the selected lines. Ticks stay a separate action. |
 | `[]` then Space at the start of a line | Make an empty box |
