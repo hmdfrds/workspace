@@ -71,9 +71,9 @@ test "typed: whoever types on after a press has not given it, and two texts for 
     s.show()
     types(mut s, .Say, "one")
     let _ = tells(mut s, .Give { field: .Say })
-    assert s.typed[0].pressed is .Some(_)
+    assert s.typed[0].pressed
     types(mut s, .Say, " more")
-    assert s.typed[0].pressed is .None && s.words_in(.Say) == "one more"
+    assert !s.typed[0].pressed && s.words_in(.Say) == "one more"
     let t = s.typed.remove(0)?
     types(mut s, .Say, "later")
     s.take_back(move t)
@@ -242,4 +242,96 @@ test "typed: while a save is out no second one goes, and the next has the newest
     assert s.jobs.len() == 1
     settles(mut s, mut k)
     assert !s.saving() && restarted(dir.path()).0.words_in(.First) == "one two three"
+} }
+
+/// A vault that refuses is asked again and again, so a press can wait for as long as somebody goes on elsewhere.
+test "typed: a press that waits for the vault goes into its own brainstorm and counts for the page that stood there, whatever is open by then" { provide { std.sys.Host } {
+    for elsewhere in ["another", "a new one"] {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        let b = begun(mut s, mut k, "Problem B", [])
+        let a = begun(mut s, mut k, "Problem A", [])
+        for field in [Field.Problem, .Own, .Say] {
+            let ix = s.field(field)
+            s.typed[ix].text.keys = true
+            s.paste("log in with ||x1||")
+            s.typed[ix].text.keys = false
+            let _ = tells(mut s, .Give { field: field.clone() })
+        }
+        let seen = on_disk(k, a).rev
+        hands(mut s, mut k, [yes_or_no("meanwhile")])
+        let _ = tells(mut s, if elsewhere == "another" { .Open { name: b.clone() } } else { .New })
+        settles(mut s, mut k)
+        assert s.typed.count(|t| t.pressed) == 3
+        for v in s.values().all { s.named(v, "db") }
+        let _ = s.work()
+        assert s.sent.len() == 3 && s.sent.all(|x| x.name == a && x.seen == seen)
+        settles(mut s, mut k)
+        let r = on_disk(k, a)
+        std.test.assert_eq_str(elsewhere, "${words(newest(r.problem)).contains("db")} ${r.told.len()} ${r.entries.len()} ${on_disk(k, b).rev} ${s.typed.count(|t| t.words() != "")}", "true 1 2 1 0")
+    }
+} }
+
+test "typed: one that was pressed and waits for the vault counts as answered, and comes back to the side when a second password in it has no end" {
+    let s = State { opened: "a", disk: .Some(with(start("x", [], ""), [yes_or_no("a"), yes_or_no("b")])) }
+    s.show()
+    types(mut s, .Answer { id: "q1" }, "log in with ")
+    s.paste("||x1||")
+    let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+    assert s.asked(false) == .Some("q2") && !s.typed[0].text.halfway()
+    s.typed[0].text.now("log in with ||x1|| and ||x")
+    let _ = s.work()
+    assert s.asked(false) == .Some("q1") && s.report().trouble == PASSWORD && !s.typed[0].pressed
+}
+
+test "typed: words that come back in front of a password that somebody types leave it one, and two such texts are not joined" {
+    let s = State { opened: "a", disk: .Some(start("x", [], "")) }
+    s.show()
+    types(mut s, .Say, "one")
+    let _ = tells(mut s, .Give { field: .Say })
+    let _ = s.work()
+    types(mut s, .Say, "pw ")
+    s.paste("||x1||")
+    let _ = s.values()
+    s.typed[0].text.page.caret = 5
+    s.typed[0].text.page.anchor = 5
+    s.paste(" ")
+    let _ = tells(mut s, .Done(Receipt { nr: s.sent[0].nr, became: .Refused { why: "The disk refused it." } }))
+    assert s.words_in(.Say) == "one\npw || x1||" && s.typed[0].has_password() && !s.unsent().any(|u| u.words.contains("x1")) && s.unsent()[0].words.starts_with("one\n")
+    // The same when a text whose field is gone goes into it, from either side.
+    for (left, right, joined_) in [("a ||x1||", "b", "a ||x1||\nb"), ("a", "b ||x1||", "a\nb ||x1||"), ("a ||x1||", "b ||x2||", "")] {
+        let t = State { opened: "a", disk: .Some(start("x", [], "")) }
+        t.show()
+        for (field, text) in [(Field.Answer { id: "q9" }, left), (Field.Say, right)] { let ix = t.field(field); t.typed[ix].text.keys = true; t.paste(text); t.typed[ix].text.keys = false }
+        let _ = tells(mut t, .Reuse { of: "a", field: .Answer { id: "q9" } })
+        if joined_ == "" { assert t.typed.len() == 2 && t.report().trouble == PASSWORD && t.words_in(.Say) == right }
+        else { assert t.typed.len() == 1 && t.words_in(.Say) == joined_ && t.typed[0].has_password() && !t.unsent().any(|u| u.words.contains("x1")) }
+    }
+}
+
+test "typed: the words are in the file before the press that takes them goes, and after a restart its page says whether it arrived" { provide { std.sys.Host } {
+    for arrived in [true, false] {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (s, k) = (State { folder: dir.path().clone() }, Keeper {})
+        let name = begun(mut s, mut k, "A problem", ["a"])
+        types(mut s, .Answer { id: "q1" }, "mine")
+        let _ = tells(mut s, .Give { field: .Answer { id: "q1" } })
+        types(mut s, .Say, "show me")
+        let _ = tells(mut s, .Give { field: .Say })
+        let _ = s.work()
+        assert s.jobs.len() == 3 && s.jobs[0].wish is .Words { .. }
+        // The power is lost behind the words, or behind the presses, and the window hears of neither.
+        for j in std.mem.replace(mut s.jobs, []) { if arrived || j.wish is .Words { .. } { let _ = do_job(j.clone(), 0, mut k) } }
+        let (t, l) = restarted(dir.path())
+        let _ = tells(mut t, .Open { name: name.clone() })
+        settles(mut t, mut l)
+        std.test.assert_eq_str("${arrived}", "${t.words_in(.Answer { id: "q1" })}|${t.words_in(.Say)}|${t.left_over().len()}", if arrived { "||0" } else { "mine|show me|0" })
+        // Done once more it is there once.
+        for f in [Field.Answer { id: "q1" }, .Say] { let _ = tells(mut t, .Give { field: f.clone() }) }
+        settles(mut t, mut l)
+        let r = on_disk(l, name)
+        assert r.told.len() == 1 && words(newest(r.said("q1") ?? [])) == "mine"
+    }
 } }
