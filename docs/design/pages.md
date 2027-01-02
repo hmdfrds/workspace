@@ -70,7 +70,7 @@ stateDiagram-v2
 `use` puts `actions.ts` and everything that it imports into one piece, loads it once and asks what it offers. All of that is **one file**, `used.json`, which is there whole or not at all. So a file that is half
 written changes nothing, a version never has the code of one and the questions of another, and the version before stays in use when something is wrong.
 
-What a page imports from the internet is refused: it would be another thing tomorrow.
+What `actions.ts` imports from the internet is refused: it would be another thing tomorrow, and it would run on this computer with all rights.
 
 **A page with a password in its code is not put to use** (#1171), for everybody and every copy of the day can read `used.json`. The engine hands over the texts that stand in the code, as somebody reads them, and each
 is asked by itself. The rest of the code is asked as it stands there: the engine writes an "or" with a space on both sides, and that is no password.
@@ -82,6 +82,36 @@ is asked by itself. The rest of the code is asked as it stands there: the engine
 | A page that is put to use again unchanged is asked too. It keeps its number, and the reason that is given now takes the place of the old one | What counts as a password can be another rule than on the day when it was put to use. And a password in the old reason could else never be taken out |
 | The texts are found by a walk of our own, sign by sign ([hand.blood](../../pkg/script/hand.blood)) | Neither Bun nor Node offers its parser to a script, and acorn would be 236 KB of somebody else to keep up to date. In the code of those packages, 26 MB without the maps, the walk found [the same texts as acorn](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/970-custom-pages/texts-in-code), each of them. Where it is wrong once about what a `/` does, a text counts as code and is asked all the same |
 | Comments that the engine takes away, and code that the page does not use, are not looked at | They stand in `actions.ts` for everybody to read, and in `used.json` only inside the map back to the lines of the source. A comment that stays in the code, `/*! … */`, is asked |
+
+## What a person sees
+
+`page.html` beside `actions.ts` is what a person sees: plain HTML, CSS and JavaScript or TypeScript, with any number of files and nothing of our own to learn (#1153). **The window does not show it yet**; `use` takes it already, so what
+is seen and what answers it are always of one version. A page with a `page.html` may offer nothing else.
+
+The browser part will run only code that lies in a file of the page, so that words which somebody else wrote, such as the title of an issue, can never become code on it
+([J9](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/round-1.md)). Nobody has to write a page that way. `use` does it ([view.blood](../../pkg/script/view.blood)):
+
+| In `page.html` | In the version |
+|---|---|
+| `<script>…</script>` | a file of its own, with the lines that it had, so a fault says `page.html:12` |
+| a script with an import, or in TypeScript | one piece with all that it imports, as a module. Its map names the lines of the agent's files |
+| `<script src="https://…">`, or an import from there | fetched and kept: what was tried is what runs tomorrow, also without the internet |
+| `<script type="importmap">` | worked in, and gone |
+| `<link rel="stylesheet" href="look.css">` | kept |
+| `onclick="…"`, `href="javascript:…"` | refused, each with its line. The browser would say nothing until somebody presses it |
+| a file that is not there, a part of Node, a fault in the code | refused, with its line |
+| everything else | as it was written, sign by sign |
+
+**Code from the internet may come in here and not in `actions.ts`, for the two run at different places.** In `page.html` it runs in the browser part, where it can do what the page itself can, and no more. While it is put together it lies
+on this computer, and two ways led out of it, both closed and both tried:
+
+| Way | What closes it |
+|---|---|
+| Bun runs an import `with { type: 'macro' }` while it bundles, so a stranger's script could have started any program at `use`. `--no-macros` does not stop `Bun.build` (Bun 1.4.4) | Bun refuses macros for what lies in a `node_modules`, so that is where fetched code seems to lie |
+| `fetch` reads `file:` too, so a stranger's script could have taken a file of this computer into the page | Code from the web can only bring code from the web |
+
+The engine does all of it: `HTMLRewriter` reads HTML as a browser does, and `Bun.build` puts code together. Tried on [249 public pages](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-page-html) of one collection:
+216 went through as they are, and 33 were refused for an `onclick` of their own and went through without it. Half of them took under 23 ms, the slowest 1.1 s. Whether each of them then does in a browser what it did before is not tried.
 
 ## The way of a question
 
@@ -392,13 +422,14 @@ Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/
 | | |
 |---|---|
 | [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
-| [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side |
+| [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side, and `view.blood` makes `page.html` ready |
 | [`app/custom.blood`](../../app/custom.blood) | the worker that owns both, and the way from the door and back. [`page_calls.blood`](../../app/page_calls.blood) is the way of `ws.ask` and `ws.do` |
 
 Like the chat: `talk` is the thing itself as data, `opencode` does the work outside, and the program wires them.
 
 ## Not yet
 
+- The window does not show `page.html`, and so the guide of `ws pages` does not name it (#1153). `@import` and `url(…)` in a style, pictures, workers and the addresses that a page may ask are for the step that shows it.
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.

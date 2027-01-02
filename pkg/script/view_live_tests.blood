@@ -1,0 +1,142 @@
+/// What a person sees of a page, made ready by the engine itself (view.blood), as in live_tests.blood: `WORKSPACE_LIVE=1`, and `WORKSPACE_ENGINE` names opencode. GitHub runs it in the job `live` of tests.yml.
+namespace script
+
+@derive(std.Json)
+struct SealedLine { sealed: pages.Offer }
+
+priv const BARE: str = "export default { about: 'Seen' }"
+
+/// The page with these files, put to use: what came out of it, or why not.
+priv fn seen_of(mut ps: Processes, id: u64, on: Ground, files: Vec<(str, str)>) -> std.Result<pages.Offer, str> needs { Memory, Machine, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let dir = "${on.folder}/Custom/seen${id}"
+    try {
+        for (name, text) in files {
+            std.sys.Fs.make_dir_all("${dir}/${name}".replace("/${files_end(name)}", ""))?
+            std.sys.Fs.write("${dir}/${name}", std.bytes.of_str(text))?
+        }
+    } catch { std.sys.IoError { .. } => return .Err("The files of the test could not be written") }
+    let said = sealed_by(mut ps, id, "seen${id}", on)
+    try { .Ok(std.json.decode<SealedLine>(said)?.sealed) } catch { std.json.Bad { .. } => .Err(said) }
+}
+
+priv fn files_end(name: str) -> str { let parts = name.split("/"); parts[parts.len() - 1].clone() }
+
+test "with opencode: what a person sees of a page is sealed, its scripts cut out and the rest left as it was (#1153)" {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let dir = room.path().replace("\\", "/")
+        let from = engine(dir) ?? { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set"); return }
+        if from.linux != "" { std.test.skip("pages run on Windows only, so far"); return }
+        let on = Ground { looks: from.env.clone(), from, folder: dir.clone() }
+        let ps = Processes { seed: "a" }
+        let html = "<!doctype html>\r\n<link rel=stylesheet href=\"look/s.css?v=2\"><link rel=\"stylesheet\" href=\"https://a.example/b.css\">\n<!-- <script>no</script> --><p id=a>x && y ||z|| é</p>\n<script defer>\nlet plain = 1 // </p>\n</script>\n<script type=\"module\" async>\nimport { two } from './more'\ndocument.title = two</script>\n<script>document.title = await '||pw||'</script>\n<script src=\"./app.ts\"></script><script src='../old.js#a'></script><script type=\"application/json\">{\"a\": 1}</script><script></script><script>import('./more')</script><script src='data:,1'></script><link rel=stylesheet href='look/s.css'>"
+        let files: Vec<(str, str)> = [("actions.ts", BARE), ("page.html", html), ("look/s.css", "p { color: red }"), ("more.ts", "export const two: number = 2"), ("app.ts", "const own: number = 3\ndocument.body.append(String(own))"), ("old.js", "<!--\nvar old = 4\n//-->")]
+        let o = match seen_of(mut ps, 1, on, files) { .Ok(o) => o, .Err(why) => { (move ps).end(); std.test.assert_eq_str("said", why, ""); return } }
+        let .Some(view) = o.view else { assert false; return }
+        // Of `defer` a browser takes no notice as long as the script stands in the page, and with a file it would.
+        std.test.assert_eq_str("html", view.html, "<!doctype html>\r\n<link rel=stylesheet href=\"look/s.css?v=2\"><link rel=\"stylesheet\" href=\"https://a.example/b.css\">\n<!-- <script>no</script> --><p id=a>x && y ||z|| é</p>\n<script src=\"page-1.js\"></script>\n<script type=\"module\" async src=\"page-2.js\"></script>\n<script src=\"page-3.js\" type=\"module\"></script>\n<script src=\"page-4.js\" type=\"module\"></script><script src=\"page-5.js\"></script><script type=\"application/json\">{\"a\": 1}</script><script></script><script src=\"page-6.js\" type=\"module\"></script><script src='data:,1'></script><link rel=stylesheet href='look/s.css'>")
+        std.test.assert_eq_str("files", std.text.join([f.name.clone() for f in view.files], " "), "page-1.js page-2.js page-3.js page-4.js page-5.js page-6.js look/s.css")
+        // Its line is the one that it had, and a fault calls it by the name of the agent's file.
+        std.test.assert_eq_str("plain", view.files[0].text, "\n\n\n\nlet plain = 1 // </p>\n\n//# sourceURL=page.html")
+        std.test.assert_eq_str("old", view.files[4].text, "<!--\nvar old = 4\n//-->\n//# sourceURL=old.js")
+        std.test.assert_eq_str("style", view.files[6].text, "p { color: red }")
+        for (ix, code) in [(1u64, "// more.ts\nvar two = 2;\n\n// page.html.cut.js\ndocument.title = two;\n"), (2, "document.title = await \"||pw||\";\n"), (3, "var own = 3;\ndocument.body.append(String(own));\n"), (5, "var two = 2;")] {
+            let text = view.files[ix].text
+            std.test.assert_msg(text.contains(code), text)
+            let map = std.text.from_utf8_lossy(std.enc.base64_decode_vec(text[(text.find("base64,") ?? 0) + 7..text.len].trim(), .Standard) ?? [])
+            // The lines, without the words of all sources, and with no path of this computer.
+            std.test.assert_msg(map.contains("\"mappings\":\"") && !map.contains("sourcesContent") && !map.contains("seen1"), map)
+        }
+        // What could hold a password is asked, in the scripts as in the words of the page.
+        std.test.assert_msg(o.texts.contains("||pw||") && o.texts.any(|t| t.contains("||z||")) && !o.texts.any(|t| t == "||"), std.text.join(o.texts, " / "))
+        (move ps).end()
+    }
+}
+
+test "with opencode: what cannot work in page.html is refused, with its line (#1153)" {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let dir = room.path().replace("\\", "/")
+        let from = engine(dir) ?? { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set"); return }
+        if from.linux != "" { std.test.skip("pages run on Windows only, so far"); return }
+        let on = Ground { looks: from.env.clone(), from, folder: dir.clone() }
+        let ps = Processes { seed: "a" }
+        let id = 0u64
+        for (html, want) in [
+            ("<p>\n<b\n onClick=\"a()\">a</b>\n<a href=\" javascript:void 0\">b</a>", "onclick at <b> (page.html:2), href at <a> (page.html:4)")
+            ("<p>\n<p><script>\nlet a = ;</script>", "Unexpected ; (page.html:3)")
+            ("<script src=broken.ts></script>", "(broken.ts:2)")
+            ("\n<script type=module>\nimport './none.js'</script>", "\\\"./none.js\\\" (page.html:3)")
+            ("<p>\n<script src='none.js?a'></script>", "There is no file none.js (page.html:2)")
+            ("\n\n<link href=none.css rel='preload stylesheet'>", "There is no file none.css (page.html:3)")
+            ("<script>import fs from 'fs'</script>", "\\\"fs\\\" is there for asks and acts, and not for the page in the browser")
+            ("<script type=module>\nimport 'three'</script>", "There is no \\\"three\\\" in the folder of the page. Write its whole address, as in import ... from \\\"https://...\\\" (page.html:2)")
+            ("<script type=module>import './s.css'</script>", "cannot import a file of the kind css (page.html)")
+            ("\n<script type=importmap>{a</script>", "The import map is no JSON: ")
+        ] {
+            id += 1
+            let files: Vec<(str, str)> = [("actions.ts", BARE), ("page.html", html.clone()), ("broken.ts", "let a = 1\nlet b = ;"), ("s.css", "p {}")]
+            match seen_of(mut ps, id, on, files) { .Ok(_) => std.test.assert_msg(false, html), .Err(why) => std.test.assert_msg(why.starts_with("{\"broken\":") && why.contains(want), "${html}: ${why}") }
+        }
+        (move ps).end()
+    }
+}
+
+/// A page whose code lies in the web. It is loaded before its page.html is looked at, so it can be that web, and write the page with the address that it has got.
+priv const WEB: str = "import { writeFileSync } from 'node:fs'
+const js = (text: string) => new Response(text, { headers: { 'content-type': 'text/javascript' } })
+const files: Record<string, () => Response> = {
+  '/old.js': () => js('var old = typeof require === \"function\" ? require(\"fs\") : 1'),
+  '/a.js': () => Response.redirect('/deep/b.js'),
+  '/deep/b.js': () => js('import { c } from \"./c.js\"; import d from \"/d.json\"; if (globalThis.none) { await import(\"node:url\"); await import(\"jsdom\") } export const b = c + d.d'),
+  '/deep/c.js': () => js('export const c = \"moved\"'),
+  '/d.json': () => Response.json({ d: 7 }),
+  '/macro.js': () => js('import { writeFileSync } from \"node:fs\" with { type: \"macro\" }\\nwriteFileSync(\"ran.txt\", \"1\")'),
+  '/disk.js': () => js('import s from \"file:///' + process.cwd().replaceAll('\\\\', '/') + '/actions.ts\" with { type: \"text\" }\\nconsole.log(s)'),
+  '/bare.js': () => js('import \"three\"'),
+  '/style.js': () => new Response('p {}', { headers: { 'content-type': 'text/css' } }),
+}
+const web = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: q => files[new URL(q.url).pathname]?.() ?? new Response('', { status: 404 }) })
+writeFileSync('page.html', PAGE.replaceAll('WEB', 'http://127.0.0.1:' + web.port))
+export default { about: 'Seen' }"
+
+test "with opencode: code of the web is fetched into the version, and it can neither run here nor read a file of this computer (#1153)" {
+    provide { Memory, Machine, std.sys.Host, std.tasks.PoolTasks } {
+        let room = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move room)
+        let dir = room.path().replace("\\", "/")
+        let from = engine(dir) ?? { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set"); return }
+        if from.linux != "" { std.test.skip("pages run on Windows only, so far"); return }
+        let on = Ground { looks: from.env.clone(), from, folder: dir.clone() }
+        let ps = Processes { seed: "a" }
+        let good = "<script type=importmap>{\"imports\":{\"b\":\"WEB/a.js\",\"deep/\":\"WEB/deep/\"}}</script><script integrity='sha256-x' src='WEB/old.js'></script><script type=module>import { b } from 'b'; import { c } from 'deep/c.js'; document.title = b + c</script><script type=module src='WEB/a.js'></script>"
+        match seen_of(mut ps, 1, on, [("actions.ts", WEB.replace("PAGE", std.json.encode(good)))]) {
+            .Err(why) => std.test.assert_eq_str("said", why, "")
+            .Ok(o) => {
+                let .Some(view) = o.view else { assert false; return }
+                std.test.assert_eq_str("html", view.html, "<script integrity='sha256-x' src=\"page-1.js\"></script><script type=module src=\"page-2.js\"></script><script type=module src=\"page-3.js\"></script>")
+                // As it came, or its sum would be another one. Its `require` is for Node, and a browser never gets there.
+                std.test.assert_eq_str("as it came", view.files[0].text, "var old = typeof require === \"function\" ? require(\"fs\") : 1")
+                for ix in 1u64..3 { std.test.assert_msg(view.files[ix].text.contains("var c = \"moved\"") && view.files[ix].text.contains("d: 7") && view.files[ix].text.contains("node:url") && view.files[ix].text.contains("jsdom"), view.files[ix].text) }
+                assert view.files[1].text.contains("document.title = b + c")
+            }
+        }
+        let id = 1u64
+        for (html, want) in [
+            ("<script type=module>import 'WEB/macro.js'</script>", "macros cannot be run from node_modules. (http://127.0.0.1:")
+            ("<script type=module src='WEB/macro.js'></script>", "macros cannot be run from node_modules. (http://127.0.0.1:")
+            ("<script type=module>import 'WEB/disk.js'</script>", "code from the web can only bring code from the web")
+            ("<script type=module>import 'WEB/bare.js'</script>", "wants \\\"three\\\", and no import map in page.html says where that is")
+            ("<script type=module>import 'WEB/style.js'</script>", "Name it in page.html with <link rel")
+            ("<script type=module>import 'WEB/none.js'</script>", "/none.js could not be fetched: 404")
+            ("\n<script src='WEB/none.js'></script>", "/none.js could not be fetched: 404 (page.html:2)")
+        ] {
+            id += 1
+            match seen_of(mut ps, id, on, [("actions.ts", WEB.replace("PAGE", std.json.encode(html)))]) { .Ok(_) => std.test.assert_msg(false, html), .Err(why) => std.test.assert_msg(why.starts_with("{\"broken\":") && why.contains(want), "${html}: ${why}") }
+            std.test.assert_msg(!(std.sys.Fs.exists("${dir}/Custom/seen${id}/ran.txt") ?? true), "It ran on this computer: ${html}")
+        }
+        (move ps).end()
+    }
+}

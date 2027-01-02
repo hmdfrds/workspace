@@ -1,0 +1,185 @@
+/// `page.html` of a custom page, made ready when the page is put to use (#1153, docs/design/pages.md): what a person sees is sealed with what answers it, so both are of one version. It runs in the process that
+/// seals (`import('./view.mjs')` in hand.blood), and in this text each `$$` stands for one dollar sign.
+///
+/// The browser part will run only code that lies in a file of the page (workspace-evidence, docs/design/rounds/custom-pages/round-1.md, J9). So:
+///
+///     <script>…</script>            cut out into page-1.js, with as many empty lines before it as it had, so a fault names its line
+///     with an import, or TypeScript  put into one piece with what it imports, as a module. Its map names the lines
+///     <script src="https://…">       fetched and kept: what was tried is what runs tomorrow
+///     <script type="importmap">      worked in, and taken out
+///     <link rel="stylesheet" …>      kept when it lies in the folder
+///     onclick="…", javascript:…      refused, each with its line: the browser would say nothing until somebody presses it
+///
+/// A fault says the line of the agent's own file. Tests: view_live_tests.blood, with the engine itself.
+namespace script
+
+const VIEW_JS: str = "import { readFileSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
+import { extname, sep } from 'node:path'
+import vm from 'node:vm'
+
+// What the browser takes for a script without type=module (html.spec.whatwg.org, \"JavaScript MIME type\", without the seven old names that nobody writes).
+const PLAIN = new Set(['', 'text/javascript', 'application/javascript', 'application/x-javascript', 'text/ecmascript', 'application/ecmascript'])
+// So long one address of the web may take [choice].
+const FETCH_MS = 15000
+const isWeb = where => /^(https?:)?\\/\\//i.test(where)
+// Where code of the web seems to lie for the bundler. Bun runs an import with { type: 'macro' } while it bundles, so a script of a stranger could start any program here. It refuses that for what lies in a node_modules (Bun 1.4.4,
+// \"For security reasons, macros cannot be run from node_modules\"), and only when the path is written as the system writes it.
+const STRANGE = (sep === '\\\\' ? 'C:' : '') + [, 'node_modules', 'web', ''].join(sep)
+const addressOf = path => path.startsWith(STRANGE) ? decodeURIComponent(path.slice(STRANGE.length)) : ''
+// The file that an address in page.html names, as the browser finds it: nothing lies above the page.
+const fileOf = address => decodeURIComponent(new URL(address, 'http://x/').pathname.slice(1))
+const lineAt = (text, at) => text.slice(0, at).split('\\n').length
+
+// The file as the browser would read it. Signs in another way of writing would come out wrong, and nobody would know why.
+const text = (folder, name) => {
+  let bytes
+  try { bytes = readFileSync(folder + '/' + name) } catch (e) { if (e.code === 'ENOENT' || e.code === 'EISDIR') return; throw e }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw new Error(`$${name} is not written in UTF-8.`) }
+}
+
+// Each script, style and own handler with its line. HTMLRewriter reads HTML as a browser does and tells no places. So it puts a mark before each one, and everything else stays as it was, byte for byte.
+const look = (html, mark) => {
+  const found = []
+  const marked = new HTMLRewriter().on('*', { element(e) {
+    const has = Object.fromEntries(e.attributes), tag = e.tagName
+    const own = Object.keys(has).find(name => /^on[a-z]/.test(name)) ?? Object.keys(has).find(name => /^(href|action|formaction|src)$$/.test(name) && /^\\s*javascript:/i.test(has[name]))
+    if (tag !== 'script' && !own && !(tag === 'link' && /(^|\\s)stylesheet(\\s|$$)/i.test(has.rel ?? ''))) return
+    e.before(mark, { html: true })
+    found.push({ tag, has, own, text: '', line: 0, body: 0 })
+  } }).on('script', { text(t) { found.at(-1).text += t.text } }).transform(html)
+  let seen = 0
+  marked.split(mark).slice(0, -1).forEach((part, n) => {
+    seen += part.length
+    found[n].line = lineAt(html, seen)
+    if (found[n].tag === 'script') found[n].body = lineAt(html, html.indexOf('>' + found[n].text, seen) + 1)
+  })
+  return found
+}
+
+// A name of a module as an import map has it: the whole name, or the longest beginning that ends with / (html.spec.whatwg.org, \"resolve a module specifier\").
+const mapped = (imports, name) => {
+  if (Object.hasOwn(imports, name)) return imports[name]
+  const begin = Object.keys(imports).filter(k => k.endsWith('/') && name.startsWith(k)).sort((a, b) => b.length - a.length)[0]
+  return begin && imports[begin] + name.slice(begin.length)
+}
+
+// The page that a person sees, as it is put to use: { html, files: [{ name, text }], own: the texts of the agent in it }. undefined: it has none.
+export const view = async folder => {
+  const html = text(folder, 'page.html')
+  if (html === undefined) return
+  const found = look(html, `<!--$${crypto.randomUUID()}-->`), files = [], own = []
+  const at = one => ` (page.html:$${one.line})`
+  const handlers = found.filter(one => one.own)
+  if (handlers.length) throw new Error(`The browser runs only code that stands in a script. Give these a name and write button.onclick = ... in the script: $${handlers.map(one => `$${one.own} at <$${one.tag}>$${at(one)}`).join(', ')}`)
+
+  // What was fetched, by its address: where it really lies, for an address can hand on to another one, and that is where its own imports begin.
+  const web = new Map()
+  const fetched = address => {
+    if (!web.has(address)) web.set(address, (async () => {
+      let r
+      try { r = await fetch(address, { signal: AbortSignal.timeout(FETCH_MS) }) } catch (e) { throw new Error(`$${address} could not be fetched: $${e.message}`) }
+      if (!r.ok) throw new Error(`$${address} could not be fetched: $${r.status}`)
+      return { text: await r.text(), address: r.url || address, kind: r.headers.get('content-type') ?? '' }
+    })())
+    return web.get(address)
+  }
+  const maps = found.filter(one => one.tag === 'script' && kindOf(one) === 'importmap').map(one => {
+    try { return JSON.parse(one.text).imports ?? {} } catch (e) { throw new Error(`The import map is no JSON: $${e.message}$${at(one)}`) }
+  })
+  const imports = Object.assign({}, ...maps.reverse())
+
+  // All that a script imports, in one piece, as a module. `name` is how a fault calls it.
+  const built = async (name, code) => {
+    const entry = folder + '/' + name
+    let no
+    const refuse = why => { no ??= why; throw new Error(why) }
+    const strange = address => ({ path: STRANGE + encodeURIComponent(address), namespace: 'web' })
+    const plugin = { name: 'page', setup(b) {
+      // Not for a script that was cut out: it lies on no disk, and the engine loses it when a plugin is asked where it is (Bun 1.4.4).
+      b.onResolve({ filter: /^(?!.*[\\\\/]page\\.html\\.cut\\.js$$)/ }, async a => {
+        if (a.path === entry) return
+        // Much code of the web asks for a part of Node in a branch that the browser never takes. An import that always runs is another thing.
+        const maybe = a.kind !== 'import-statement'
+        const from = addressOf(a.importer) && (await fetched(addressOf(a.importer))).address
+        const to = mapped(imports, a.path) ?? a.path, named = /^(\\.{0,2}\\/|[a-z][a-z0-9+.-]*:)/i.test(to)
+        if (isWeb(to) || from && named) {
+          const where = new URL(to, from || 'https://x')
+          // `fetch` reads files of this computer too, and a stranger's script must not name one.
+          if (!/^https?:$$/.test(where.protocol)) if (maybe) return { path: a.path, external: true }; else refuse(`$${from} wants \"$${a.path}\", and code from the web can only bring code from the web.`)
+          return strange(where.href)
+        }
+        if (from && maybe) return { path: a.path, external: true }
+        if (from) refuse(`$${from} wants \"$${a.path}\", and no import map in page.html says where that is.`)
+        if ((isBuiltin(to) || /^bun(:|$$)/.test(to)) && !/[\\\\/]node_modules[\\\\/]/.test(a.importer)) refuse(`\"$${a.path}\" is there for asks and acts, and not for the page in the browser. Ask for what you need with ws.ask ($${shown(a.importer)}).`)
+        if (to.startsWith('/')) return { path: folder + to }
+        if (to !== a.path) return { path: Bun.resolveSync(to, folder) }
+      })
+      b.onLoad({ filter: /.*/, namespace: 'web' }, async a => {
+        const got = await fetched(addressOf(a.path)).catch(e => refuse(e.message))
+        if (/css/.test(got.kind)) refuse(`A script cannot import $${got.address}. Name it in page.html with <link rel=\"stylesheet\" href=\"...\">.`)
+        return { contents: got.text, loader: /json/.test(got.kind) ? 'json' : /\\.tsx?$$/.test(new URL(got.address).pathname) ? 'ts' : 'js' }
+      })
+    } }
+    const made = await Bun.build({ entrypoints: [entry], files: { [entry]: code }, target: 'browser', format: 'esm', sourcemap: 'inline', throw: false, plugins: [plugin] })
+    const said = l => l.message.replace(/^Could not resolve: (\"[^\"]*\")\\. Maybe you need to \"bun install\"\\?$$/, 'There is no $$1 in the folder of the page. Write its whole address, as in import ... from \"https://...\"')
+    if (!made.success) throw new Error(no ?? made.logs.map(l => said(l) + (l.position?.line ? ` ($${shown(l.position.file)}:$${l.position.line})` : '')).join('\\n'))
+    const more = made.outputs.slice(1).map(o => extname(o.path).slice(1))
+    if (more.length) throw new Error(`A script cannot import a file of the kind $${more.join(', ')} ($${shown(name)}). Name it in page.html, a style with <link rel=\"stylesheet\" href=\"...\">.`)
+    // The map says which line a fault stands in. The words of all sources would make it three times as long.
+    return (await made.outputs[0].text()).replace(/\\n\\/\\/# debugId=.*\\n(\\/\\/# sourceMappingURL=data:application\\/json;base64,)(.*)\\s*$$/, (_, begin, map) => '\\n' + begin + Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(map, 'base64')), sourcesContent: undefined, debugId: undefined })).toString('base64'))
+  }
+
+  for (const one of found.filter(one => one.tag === 'script')) {
+    const kind = kindOf(one), src = one.has.src?.trim()
+    if (kind === 'importmap') { one.gone = true; continue }
+    if (kind === 'data' || (src === undefined ? !one.text.trim() : /^(data|blob):/i.test(src))) continue
+    let code, name = 'page.html', address
+    if (src === undefined) code = '\\n'.repeat(one.body - 1) + one.text
+    else if (isWeb(src)) { address = new URL(src, 'https://x').href; const got = await fetched(address).catch(e => { throw new Error(e.message + at(one)) }); code = got.text; name = address }
+    else {
+      name = fileOf(src)
+      code = text(folder, name)
+      if (code === undefined) throw new Error(`There is no file $${name}$${at(one)}`)
+    }
+    const typed = /^\\.[cm]?tsx?$$|^\\.jsx$$/.test(extname(name)) && !address
+    // It goes as it is when the browser can take it so: then no line moves. A plain script with an import or an await outside of a function is none for the browser, and meant as a module.
+    // An import() in the middle of plain code of the web is mostly for Node, and what it names at last nobody knows here.
+    const imports = () => new Bun.Transpiler({ loader: 'js' }).scanImports(code).map(i => i.kind)
+    let as = typed ? 'built' : kind
+    if (as === 'plain') {
+      try { new vm.Script(code) } catch { as = 'built' }
+      // What the engine's own reader does not know, such as <!-- in an old script, the browser knows all the same.
+      try { if (!address && imports().includes('dynamic-import')) as = 'built' } catch {}
+    } else if (as === 'module') try { if (imports().some(k => k === 'import-statement' || k === 'dynamic-import')) as = 'built' } catch { as = 'built' }
+    if (as === 'built') code = address ? await built('page.html.cut.js', '\\n'.repeat(one.line - 1) + `import $${JSON.stringify(address)}`) : await built(src === undefined ? 'page.html.cut.js' : name, code)
+    else if (!one.has.integrity) code += `\\n//# sourceURL=$${name}`
+    one.file = `page-$${files.length + 1}.js`
+    one.module = as === 'built'
+    files.push({ name: one.file, text: code })
+    if (!address) try { own.push(new Bun.Transpiler({ loader: 'js' }).transformSync(code)) } catch { own.push(code) }
+  }
+  for (const one of found.filter(one => one.tag === 'link')) {
+    const href = one.has.href?.trim() ?? ''
+    if (!href || /^[a-z][a-z0-9+.-]*:|^\\/\\//i.test(href)) continue
+    const name = fileOf(href), style = text(folder, name)
+    if (style === undefined) throw new Error(`There is no file $${name}$${at(one)}`)
+    if (!files.some(f => f.name === name)) files.push({ name, text: style })
+  }
+  let n = 0
+  const scripts = found.filter(one => one.tag === 'script')
+  const out = new HTMLRewriter().on('script', { element(e) {
+    const one = scripts[n++]
+    if (one.gone) return void e.remove()
+    if (!one.file) return
+    e.setAttribute('src', one.file)
+    // Without src the browser takes no notice of these, and with it the script would run later than it did.
+    if (one.has.src === undefined && kindOf(one) === 'plain') for (const name of ['defer', 'async']) e.removeAttribute(name)
+    if (one.module) { e.setAttribute('type', 'module'); e.removeAttribute('integrity') }
+    e.setInnerContent('')
+  } }).transform(html)
+  return { html: out, files, own }
+}
+const shown = path => addressOf(path) || path.split(/[\\\\/]/).pop().replace(/\\.cut\\.js$$/, '')
+const kindOf = one => { const type = (one.has.type ?? '').split(';')[0].trim().toLowerCase(); return type === 'module' || type === 'importmap' ? type : PLAIN.has(type) ? 'plain' : 'data' }
+"
