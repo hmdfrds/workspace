@@ -120,8 +120,8 @@ The day on the screen is newer than its file, so the file is passed over. But no
 
 Until #1129 there were up to three lines, each cut at the edge of the window: the count, what was no plain text, what could not be read.
 
-**There is no index.** Everything is read when Search opens, behind the window: 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
-29 December 2026), 1.2 seconds the first time after the files were written. An index is a second truth that can be out of date. It is looked at again when
+**There is no index.** Everything is read when Search opens, behind the window, and a save waits for one step of it: a file, a page that is made ready, or once the order of all pages ([saving](saving.md)). With 5,000 pages the answer comes 1.1 s after the last letter before it, and 1.6 s when the program has one core, in the middle of five ([measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1158-search-and-saves/README.md) on 2 January 2027). With a year of days, 300 pages and 40 diagrams it took 79 to 93 ms while all was read in one go (release build,
+29 December 2026), and 1.2 seconds the first time after the files were written. In steps that was not measured again. An index is a second truth that can be out of date. It is looked at again when
 the first letter takes more than 100 ms (`pkg/search/search_tests.blood`, "one year of data").
 
 ## What lies in front
