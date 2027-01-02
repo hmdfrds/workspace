@@ -382,8 +382,8 @@ Each opening of Person asks Git for names in the current projects. Only its own 
 |---|---|
 | Up, Down, Page up, Page down, Home, End | move over rows and over the lines that fold |
 | Enter, or a click | opens the change; on a line with `>` unfolds it, and folds it again |
-| Esc, or Left | from the change back to its row |
-| Ctrl+F | finds changes by file, word, person or branch ([find-in-changes.md](find-in-changes.md)) |
+| Esc, or Left | from the change back to its row. Esc closes the bar of Ctrl+F first |
+| Ctrl+F | finds changes by file, word, person or branch; in an opened change it searches its lines ([find-in-changes.md](find-in-changes.md)) |
 | Ctrl+Enter | Ask, about the chosen row or the opened change. The same key gives a line or a task to the AI (`docs/design/today.md` and `tasks.md`, section 5) |
 | the small sign under the mouse or beside what the keys have chosen, or "Write about it". Tab goes from the list into the chosen change, branch or file, and again Tab to its sign | what the person writes next in the chat is about this (issue #179) |
 | Ctrl+Alt+B, with the left Alt | hides the chat beside Changes, and shows it again |
