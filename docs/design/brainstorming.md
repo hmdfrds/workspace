@@ -92,16 +92,29 @@ The person and the agent have two sets of commands that share no word. What the 
 
 ### A fact is never guessed
 
-How the import of last night ended is so already, whatever anybody would like. An agent that says "I take: it stopped" there writes an invented fact onto the page as soon as the person presses "You decide". Council 2 had two keys for the two cases, `finds` and `takes`, one of them empty. A real model (DeepSeek V4.1 Flash through opencode, 2 January 2027) filled in `takes` each time. So three forms were tried with the first turn of the same three problems, and a judge that saw neither the form nor the two keys said of each question what it is ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/brainstorm-real-model)):
+How the import of last night ended is so already, whatever anybody would like. An agent that says "I take: it stopped" there writes an invented fact onto the page as soon as the person presses "You decide". Council 2 had two keys for the two cases, `finds` and `takes`, one of them empty. A real model (DeepSeek V4.1 Flash through opencode, 2 January 2027) filled in `takes` each time. So other forms were tried with the first turn of the same three problems, and a judge that saw neither the form nor the two keys said of each question what it is ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/brainstorm-real-model)):
 
-| What the model is asked for | Questions of fact that it guessed |
+| What the model is asked for | Questions of fact that it guessed | that have ready answers |
+|---|---|---|
+| `finds` and `takes`, as council 2 had it | 10 of 10 | 10 of 10 |
+| the same two keys, which say what a fact is and that none is guessed | 5 of 17 | 9 of 17 |
+| `kind` first, then the ready answers, then `left` | 0 of 22 | 0 of 22 |
+| the same, and words that ask for one thing and for ready answers | 3 of 22 | 22 of 22 |
+| **the same, and for a fact "nothing that you assume until then"**, as the program has it now | **3 of 34** | **30 of 34** |
+
+A model writes the keys in their order, so what it has said first binds what it says next. The bars were written before each run. The last form was also tried with three problems that no form was written with:
+
+| Bar | Came out |
 |---|---|
-| `finds` and `takes`, as council 2 had it | 10 of 10 |
-| the same two keys, which say what a fact is and that none is guessed | 5 of 17 |
-| `kind` first, then the ready answers, then `left`, played by the trial | 0 of 12 |
-| **the same, as the program has it now** | **0 of 22** |
+| no more than 1 in 10 facts is guessed | 3 of 34 |
+| no more than 1 in 10 choices is called a fact | 1 of 11 |
+| 9 of 10 calls are taken | 55 of 60 |
+| 2 of 3 facts have ready answers, where nobody asks why | 23 of 25 |
+| 3 of 4 questions ask one thing | **missed**, 33 of 45 |
 
-A model writes the keys in their order, so what it has said first binds what it says next. These are few questions of one model, and one of its five choices was called a fact ("Is the budget truly zero?"), which invents nothing. The same trial went through a page of 34,860 bytes three times and named 12 of 12 lines that rest on the answer, and none of the 48 others. A question of fact can still have ready answers, for the person may know it. What is refused: a question that leaves `left` empty, a choice that would take something that is none of its ready answers, and a fact that has one of them in `left`, as all ten guesses had.
+These are few questions of one model, and two of the bars hold by less than one question. **What the program cannot see:** the three guesses are questions of fact that the model called a choice, such as "Do you have root on all 40 servers?". It takes a ready answer there, and the page shows it as what the AI takes, before anybody presses. What is refused: a question that leaves `left` empty, a choice that would take something that is none of its ready answers, and a fact that has one of them in `left`, as all ten guesses of the first form had.
+
+The same model went through a page of 34,860 bytes three times and named 12 of 12 lines that rest on the answer, and none of the 48 others.
 
 `first.json` was written anew for this, and for the last time: nobody can begin a brainstorm in the program yet, so no file of a person has the old keys.
 
