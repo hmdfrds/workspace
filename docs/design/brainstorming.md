@@ -7,18 +7,20 @@ Why it is built this way, with everything that was tried and left out: [council 
 
 **In one sentence:** a brainstorm is one file that holds only what was said and what was handed in, and everything else is worked out from it at each look.
 
-**Built so far: the record, its rules and its keeper.** Nobody sees it yet. [The order](#the-order) says what comes next.
+**Built so far: the record with its rules and its keeper, the tools of its agent, and the page for everybody else.** Nobody sees it in the window yet, and no agent has the tools yet. [The order](#the-order) says what comes next.
 
 ```mermaid
 flowchart TB
   P["the person, in the window"] -->|"what a person can do · person.blood"| K
-  A["the agent of this brainstorm"] -->|"what an agent can hand in · hand_in.blood"| K
+  A["the agent of this brainstorm"] -->|"its tools · tools.blood"| H["what an agent can hand in · hand_in.blood"]
+  H --> K
   K["keeper.blood<br>the only one that writes"] <--> F[("Brainstorms/20270101-101500.json")]
   F --> R["record.blood<br>what was said and handed in"]
   R --> W["rests · table · stand<br>worked out at each look, never kept"]
   W --> S["what the person sees"]
-  W --> T["told.blood<br>the page as the agent reads it"]
-  T --> A
+  W --> T["told.blood<br>the page, for its agent and for others"]
+  T -->|"with what it is asked"| A
+  T -->|"ws brainstorms"| L["Lead, other AIs, a terminal"]
 ```
 
 ## The file
@@ -82,7 +84,8 @@ The person and the agent have two sets of commands that share no word. What the 
 - One call gives one entry. A bad one is refused with a sentence that says what to do, and takes no other one with it.
 - The same call twice is one entry, for a server takes broken work up again by itself. The same press twice is one too, for the disk cannot always say whether it has the first.
 - **Each press of the person says which page stood on the screen.** It counts for that and for nothing that came after it: a way that was written anew meanwhile is not chosen, a reason of the AI that the person has not read is not theirs, and "It stands" settles no line that nobody had seen. What it is about it brings along: an answer the words of its question, for it can take minutes to type, a reason and a task their way, and "Put the answer back" what the warning said.
-- Every answer carries the number of the page, what is still marked, and what the person said meanwhile.
+- Every answer carries the number of the page, what is still marked, and what the person said meanwhile. That is so for a call that cannot be read, too: it goes the same way as the others.
+- **A long page is read on from a place and not from a piece by its number.** What waits together shares one answer, so each piece has another room, and "piece 2" would begin somewhere else each time. The place carries the two numbers that make the page what it is. When either has moved, reading begins anew.
 - After Stop nothing is taken until the person wants something new: a word to the agent, or the last answer to what it had asked before. From then on it works until the next Stop, also while a new question of its own waits.
 - When an old version goes back, no name such as `q3` is ever given to another entry, for a part names the entries of its whole.
 
@@ -139,7 +142,7 @@ flowchart LR
 Each is whole by itself. Each tool of the agent comes with its part of the screen, so an agent cannot lead a brainstorm to a place where the person has nothing to press.
 
 - **2** comes in two pull requests. The first has the tools, what the keeper answers to them, and reading for everybody. The second gives the tools to an agent in opencode, and needs to know whose each conversation is (#1228).
-- **Reading for everybody:** `ws brainstorms` and `ws brainstorms read NAME`, for a terminal, Lead and custom pages. They get every line that the agent gets, and none of what the agent is told to do: behind a Stop its page says "end your turn", and Lead would take that for itself. This is another way than council 2 had, which gave them the page of the agent.
+- **Reading for everybody:** `ws brainstorms` and `ws brainstorms read NAME`, for a terminal, Lead and custom pages. They get every line that the agent gets, and none of what the agent is told to do: behind a Stop its page says "end your turn", and Lead would take that for itself. For the same reason "left to you" is "left to its agent" there, and what nobody has said yet is told as that and not as a reason. This is another way than council 2 had, which gave them the page of the agent.
 - **2** also keeps every password out of the file, for everybody can read it: what an agent hands in with one in it is refused, with the words before it and never the password (council 2, 3.3). What the person types is emptied of them by the window, in 3.
 - **2** has one tool more than council 2 had: `rests`, with which the agent says on which answers its lines rest.
 - **3** is the first that Firda can use. With it come the menu, the history, a link, Search, and deleting as with a task.
