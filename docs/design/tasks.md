@@ -8,7 +8,7 @@ You can also start with a task page. Its first line is its title. Boxes inside a
 
 ## 2. The screen
 
-The title field comes first. Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion. Taking a tick away opens the boxes that this tick closed, whatever happened to its card in between and also where a box has moved on its day or got a date or a reason. A box whose words are others by now, or that several pages share, stays as it is. Was the task ticked elsewhere or before Workspace started, its newest box opens, for an older one with the same words can be older work (#1186).
+The title field comes first. **Ctrl+V** with a picture puts it beside the title ("1 picture ×"), and Enter puts it on the page below. Each part of a request keeps its own. Without a few words there is no task, and the picture waits ([#1286](https://github.com/hmdfrds/workspace/issues/1286)). Filter the cards by tag. Open **Done** for finished work. Tick, delete or give a task to the AI and its card stays grey in place until you leave. **Undo** is there for a tick or deletion. Taking a tick away opens the boxes that this tick closed, whatever happened to its card in between and also where a box has moved on its day or got a date or a reason. A box whose words are others by now, or that several pages share, stays as it is. Was the task ticked elsewhere or before Workspace started, its newest box opens, for an older one with the same words can be older work (#1186).
 
 Cards run left to right. Those you can work on come first, then those with a reason to wait. Each group starts with undated tasks, newest day first. On the same day, pages precede boxes. Boxes follow their order on the day. Future tasks follow, nearest date first.
 
@@ -81,6 +81,7 @@ On a daily action line this also adds a box. Ctrl+Z undoes the conversion in one
 | Key | What happens |
 |---|---|
 | Ctrl+N | New task. Enter or Esc returns to where you were. In the Wiki this makes a page. |
+| Ctrl+V in the title | Put the copied picture on the page that Enter makes (Windows only so far). What it asks of the clipboard is done before the next key counts (`State.settle_clipboard`). |
 | Ctrl+F on a page | [Find in this page](find-in-page.md) |
 | Ctrl+L | Add or remove the box on the selected lines. Ticks stay a separate action. |
 | `[]` then Space at the start of a line | Make an empty box |
@@ -164,7 +165,7 @@ These are separate file saves. You can see one finish before another. The checks
 
 ## 7. What the AI is told
 
-Only you ask for work. Creating a task leaves the work itself for later. Sending a box gives its words. A page goes with its address so that a new title keeps the same conversation.
+Only you ask for work. Creating a task leaves the work itself for later. When you tell the lead in the chat to keep something for later, it makes a task with your own words and your reason, and writes out what "the second one" was. A month later nobody has that chat in mind ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1138-sentences/README.md), #1138). Sending a box gives its words. A page goes with its address so that a new title keeps the same conversation.
 
 **Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
 
