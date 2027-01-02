@@ -20,7 +20,7 @@ Three layers. Each knows only the one below it.
 | `draw`: paint it here | lines, words |
 | does this point lie on it, which letter is under it, what does a second click mean? | a link opens |
 
-And one rule for all: **the text is the truth.** With the caret in it, a block shows its text; without, it is drawn.
+And one rule for all: **the text is the truth.** With the caret in it, a block shows its text; without, it is drawn. It shows its text too while Lead marks words there that it does not draw (#1238, [lead.md](lead.md), "Marks").
 
 **A place** (page, chat, small window) calls `Sheet.of(text, width)`, which says how high a text is, and `show`, which draws the part in sight. It never asks which kind a block is.
 
