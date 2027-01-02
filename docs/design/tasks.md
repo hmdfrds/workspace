@@ -34,7 +34,7 @@ A page warns about its own file or the whole folder. A [save error](https://gith
 
 `pkg/tasks/card.blood` puts each open task in one place.
 
-- A task with the AI appears in **Waiting for you**. An open card that says “not sent” could not leave Workspace. “Delivery unconfirmed” means the chat may have received it. Check the chat before giving a new order.
+- A task with the AI appears in **Waiting for you**. An open card that says “not sent” could not leave Workspace, or OpenCode does not have it. “Delivery unconfirmed” means the chat may have received it. Workspace [asks](conversation.md#an-order) with the next connection. Check the chat before giving a new order.
 - Remove the row with ×, or read its ordinary answer, and the open card returns. **Reply** continues the same request.
 - A tick or a change that Git finds in the main line puts the task under **Done**. Git leaves the box itself untouched. You judge whether the work meets the request.
 - A date brings the task to the menu until you finish it, give it away, move the date or remove it with ×. The earliest reminder comes first.
@@ -216,7 +216,7 @@ Workspace saves the line number and the message ID together before [asking the c
 
 On a retry, only a clear `from:` link can give “Already in”, even after a title change or a tick. A matching title under the [box rule](#one-request-several-parts) is a possible match. Workspace tells you to check Tasks and leaves the files alone. It reports a deletion, a damaged link or a read failure before a possible match (`pkg/tasks/from_day.blood`).
 
-The window takes one request at a time. It writes a complete new file under a free name (`pkg/files/create.blood`). A save it cannot confirm is reported as uncertain. The AI asks before trying again.
+The window takes one request at a time. It writes a complete new file under a free name (`pkg/files/create.blood`). A save it cannot confirm is reported as uncertain. The AI asks before trying again. [History](wiki-history.md#the-rule-that-matters) can still identify a confirmed change as the AI’s without changing that answer.
 
 **Change a task.** Lead and the terminal send the same commands to [Tasks](../../pkg/tasks/act.blood). For an existing task, first ask `tasks inspect Tasks/x.md`. It gives the state, a short title and a version. You keep the keys. A request cannot delete a task you have open or dismiss a reason you are typing.
 
