@@ -280,6 +280,7 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Passwords that are typed between bars | built |
 | Tasks: typing, clicks, new ones, what an AI changes, also reading them | built |
 | Reading the boards in sight | built |
+| Brainstorms: presses, typed words, also reading them ([brainstorming.md](brainstorming.md), "A press, before the disk has answered") | built in `pkg/brainstorm`, and the program does not show them yet |
 | The lines that the AI was given (`conversations.json`), and which of them stand open on Today (`open-today.json`) | built |
 
 So the loop of the window (`run` in `app/main.blood`) has no right to the disk, and nothing that it calls has it. Whoever reads or writes a file there gets no program: the compiler refuses it ("this call needs `std.sys.Fs`, which the enclosing definition does not hold").

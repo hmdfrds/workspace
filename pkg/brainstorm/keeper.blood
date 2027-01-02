@@ -13,15 +13,17 @@ pub fn place_of(folder: str) -> str { "${folder}/Brainstorms" }
 pub struct Keeper { folder: str = "", acts: Vec<files.Act> = [], unsure: files.Unsure = files.Unsure {}, stamps: Vec<files.Stamp> = [], first: Slot = Slot {}, second: Slot = Slot {}, gave: u64 = 0, warned: bool = false }
 
 /// `Said`: what the rules say, and the disk has it. In all other cases nothing is taken: `Touched` and `Other` as in `Read`, `Gone`: there is no such file, so somebody threw it away, `Not`: it cannot be read or written and is as it was,
-/// `Unknown`: the disk did not say whether it has it. To press, hand in or begin the same once more does no harm then, with the same `seen` and the same `time` (`Press` in given.blood).
+/// `Unknown`: the disk did not say whether it has it. To press, begin or hand in the same once more does no harm then (`pressed` in person.blood).
 pub enum Kept<T: std.Storable> { Said(T), Touched, Other, Gone, Not, Unknown }
 
-/// A brainstorm gets its file, named after the moment it was begun, as a task is. `time`: "20270101-101500". A name that somebody has already goes to nobody else: two that begin in the
-/// same second get different ones, and the very same one that is begun once more is the one that is there. `Unknown`: the file may be there, and the disk did not say that it stays.
-pub fn Keeper.begin(mut k: Keeper, time: str, r: Record) -> Kept<str> needs { std.sys.Fs } {
-    try { std.sys.Fs.make_dir_all(place_of(k.folder))? } catch { std.sys.IoError { .. } => return .Not }
+/// A brainstorm gets its file, named after the moment it was begun, as a task is. A name that somebody has already goes to nobody else: two that begin in the same second get different ones, and the
+/// very same one that is begun once more is the one that is there, whatever the agent has written in it since. `Unknown`: the file may be there, and the disk did not say that it stays.
+/// `again`: it was given before, so a disk that says nothing now does not say that it is not there.
+pub fn Keeper.begin(mut k: Keeper, at: Moment, new: Record, again: bool = false) -> Kept<str> needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(place_of(k.folder))? } catch { std.sys.IoError { .. } => return if again { .Unknown } else { .Not } }
+    let r = Record { presses: [Pressed { ms: at.ms, rev: new.rev }], ..new.clone() }
     for nr in 1..MANY {
-        let file = if nr == 1 { "${time}.json" } else { "${time}-${nr}.json" }
+        let file = if nr == 1 { "${at.name}.json" } else { "${at.name}-${nr}.json" }
         let path = "${place_of(k.folder)}/${file}"
         let words = text_of(r)
         let made = files.create(path, words, false, mut k.unsure, mut k.acts)
@@ -33,7 +35,7 @@ pub fn Keeper.begin(mut k: Keeper, time: str, r: Record) -> Kept<str> needs { st
         // A name taken before the try is no new file. If the name was
         // offered but the answer was lost, even a match proves no flush.
         let there = try { k.unsure.read(path, mut k.acts)? } catch { std.sys.IoError { .. } => return .Unknown }
-        let same = there is .Some(bytes) && files.text_in(bytes) == .Some(words)
+        let same = there is .Some(bytes) && read(files.text_in(bytes) ?? "") is .Is(x) && x.presses.any(|p| p.ms == at.ms)
         if made == files.Creation.Taken { if same { return .Said(file) } else { continue } }
         return if same { .Unknown } else { .Not }
     }
@@ -42,30 +44,31 @@ pub fn Keeper.begin(mut k: Keeper, time: str, r: Record) -> Kept<str> needs { st
 /// So many may begin in one second [choice]. A disk that calls every name taken would be asked for ever.
 priv const MANY: u64 = 100
 
-/// `seen`: as in `did`. `again`: as in `pressed`.
-pub fn Keeper.press(mut k: Keeper, file: str, seen: u32, d: Deed, at: str, again: bool = false) -> Kept<Went> needs { std.sys.Fs } {
-    k.change<Went>(file, false, |r: Record| -> Went { pressed(r, seen, d, at, again) }, |w: Went| -> Option<Record> { match w { .Done(n) => .Some(n.clone()), .Nothing | .Refused(_) => .None } })
+/// `again`: as in `begin`.
+pub fn Keeper.press(mut k: Keeper, file: str, p: Press, d: Deed, again: bool = false) -> Kept<Went> needs { std.sys.Fs } {
+    k.change<Went>(file, false, again, |r: Record| -> Went { pressed(r, p, d) }, |w: Went| -> Option<Record> { match w { .Done(n) => .Some(n.clone()), .Nothing | .Refused(_) => .None } })
 }
 
 /// Everything that waits for this brainstorm: one look at the file, one write and one line in the history, however many calls they are.
 pub fn Keeper.hand_in(mut k: Keeper, file: str, calls: Vec<Call>, at: str) -> Kept<Handed> needs { std.sys.Fs } {
-    k.change<Handed>(file, true, |r: Record| -> Handed { let (record, says) = handed(r, calls, at); Handed { record, says } }, |h: Handed| -> Option<Record> { .Some(h.record.clone()) })
+    k.change<Handed>(file, true, false, |r: Record| -> Handed { let (record, says) = handed(r, calls, at); Handed { record, says } }, |h: Handed| -> Option<Record> { .Some(h.record.clone()) })
 }
 pub struct Handed { record: Record, says: Vec<str> }
 
 /// A part hears what the person said in the brainstorm that it is a part of. Asked for each part after its whole was written, and once at the start: when the power went between the two
 /// files, the part hears it then. None: it knows everything.
 pub fn Keeper.follow(mut k: Keeper, part: str, whole: Record, at: str) -> Kept<Option<Record>> needs { std.sys.Fs } {
-    k.change<Option<Record>>(part, false, |r: Record| -> Option<Record> { from_above(r, whole, at) }, |n: Option<Record>| -> Option<Record> { n.clone() })
+    k.change<Option<Record>>(part, false, false, |r: Record| -> Option<Record> { from_above(r, whole, at) }, |n: Option<Record>| -> Option<Record> { n.clone() })
 }
 
 /// So often somebody else may be quicker, one after the other [choice].
 priv const TRIES: u64 = 5
 
-priv fn Keeper.change<T: std.Storable>(mut k: Keeper, file: str, ai: bool, change: |Record| -> T, next: |T| -> Option<Record>) -> Kept<T> needs { std.sys.Fs } {
+/// `again`: nobody knows whether the file has it already, and one that cannot be read does not say it either.
+priv fn Keeper.change<T: std.Storable>(mut k: Keeper, file: str, ai: bool, again: bool, change: |Record| -> T, next: |T| -> Option<Record>) -> Kept<T> needs { std.sys.Fs } {
     let path = "${place_of(k.folder)}/${file}"
     for _ in 0..TRIES {
-        let bytes = try { files.raw(path)? } catch { std.sys.IoError { .. } => return .Not }
+        let bytes = try { files.raw(path)? } catch { std.sys.IoError { .. } => return if again { .Unknown } else { .Not } }
         k.unsure.seen(path, bytes, mut k.acts)
         let text = files.text_in(bytes ?? return .Gone) ?? return .Touched
         let r = match read(text) { .Is(r) => r.clone(), .Touched => return .Touched, .Other => return .Other }
@@ -134,7 +137,7 @@ pub fn do_job(move j: Job, now: i64, mut k: Keeper) -> Msg needs { std.sys.Fs } 
 pub fn moment_at(now: i64) -> Moment needs { std.sys.Clock } {
     let wall = std.time.Timestamp { ns: now * 1_000_000 }
     let local = std.time.local(wall) ?? std.time.utc(wall)
-    Moment { day: std.time.format_civil(local, "%Y-%m-%d"), name: std.time.format_civil(local, "%Y%m%d-%H%M%S") }
+    Moment { ms: std.num.max(now, 0).to_u64(), day: std.time.format_civil(local, "%Y-%m-%d"), name: std.time.format_civil(local, "%Y%m%d-%H%M%S") }
 }
 
 fn Keeper.fulfil(mut k: Keeper, move j: Job, now: i64) -> Receipt needs { std.sys.Fs } {
@@ -143,11 +146,11 @@ fn Keeper.fulfil(mut k: Keeper, move j: Job, now: i64) -> Receipt needs { std.sy
     if k.first.known is .None || k.second.known is .None { k.take_unsent(mut r) }
     match move j.wish {
         .Look { open } => k.look_at_all(open, now, mut r)
-        .Begin { words, given, at } => match k.begin(at.name, start(words, given, at.day)) {
+        .Begin { words, given, at, again } => match k.begin(at, start(words, given, at.day), again) {
             .Said(file) => { let name = file[0..file.len - 5].clone(); r.became = .Begun { name: name.clone() }; k.page_of(name, mut r) }
             no => r.became = no.became()
         }
-        .Press { name, seen, deed, day, again } => match k.press("${name}.json", seen, deed, day, again) {
+        .Press { name, press, deed, again } => match k.press("${name}.json", press, deed, again) {
             .Said(.Done(page)) => r.page = .Some((name.clone(), page.clone()))
             .Said(.Nothing) => k.page_of(name, mut r)
             .Said(.Refused(why)) => { r.became = .Refused { why: "${why}." }; k.page_of(name, mut r) }
