@@ -116,9 +116,27 @@ The fresh name is private during the move and cleanup. A program that finds it a
 
 **A disk that did it and says no.** The server of a Linux stops in the middle, and nobody can look. So each try is remembered, and when the page can be read again it is found there, line by line, also when another program wrote in other lines meanwhile (`Unsaved.known_in` in `pkg/files/unsaved.blood`). Without that a tick that somebody had taken back came again, and nothing was said. The random test found it: 3,000 orders each for the wiki, the days and the tasks, and now no page is put beside another in any of them.
 
-**A write with no answer** ([#1235](https://github.com/hmdfrds/workspace/issues/1235)). A conditional writer keeps the author and the exact bytes on both sides of the edit. When the write reports an error it looks at the file again. If the look also fails, `files.Unsure` keeps that change. On a new file the name must have been offered. A name already taken proves nothing about our work. A successful link gives us the name even if the last flush fails.
+**A write with no answer** ([#1235](https://github.com/hmdfrds/workspace/issues/1235), [#1288](https://github.com/hmdfrds/workspace/issues/1288)). Whoever wrote knows whose the change is, and the disk says later whether it came. So it is told at once and in its place among the others, with the exact bytes on both sides, and marked as not sure (`files.Act.sure`). Nobody keeps it back until somebody can look. The [history](wiki-history.md#the-rule-that-matters) and the news of the wiki settle it with what is read next, by one function (`files.arrived`).
 
-Only a match tells History about the change. A different file or a missing one settles it too: then we claim nothing. Our bytes may have been there and been written over. A failed look settles nothing. When Tasks or Secrets still cannot tell, their receipt passes that decision to [History](wiki-history.md#the-rule-that-matters). No retry of the write follows from that receipt.
+```mermaid
+stateDiagram-v2
+  state "not sure" as open
+  state "came" as came
+  state "never came" as never
+  [*] --> came: the disk took it, or a look finds it
+  [*] --> open: the disk said no after it was asked for the name
+  [*] --> [*]: refused before that
+  open --> open: nobody can look, or the old bytes stand there
+  open --> came: our bytes, or every line that we changed
+  open --> never: anything else, or the next change is made on the old bytes
+```
+
+- **The old bytes prove nothing.** A Linux whose disk stood still for ten seconds said no, showed the old words, and did then what it had been asked for ([measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1288-who-wrote/late.md)).
+- **Only a name that was asked for can still come.** The new page is made and flushed beside the old one before that, and a disk that stands still refuses already there. So at most one change of a page is on its way, and of many tries in an hour one page waits in the memory.
+- **Nothing is made equal before it is compared.** Another mark or other line ends are other bytes, and another program put them there ([why](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1235-next-look/debate.md)). Only the wiki, which has no bytes, compares the texts that it shows.
+- No try is made again because of this. And it is known only while the program runs: what is not sure when it ends stays in the files for refused words, or is lost.
+
+[Two designs, a critic and 115,680 orders of events](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1288-who-wrote/critic.md): a change that is told once it is decided came behind newer ones of other pages in 1,920 of 44,064 orders, one that is told at once in none.
 
 **Tasks.** A task is changed by the person, by an AI, by the box on its day and by other programs. So the keeper alone knows what the files hold, and each receipt brings every file that is another one since the last receipt (`pkg/tasks/keeper.blood`, [tasks.md](tasks.md#who-writes-the-files)).
 
