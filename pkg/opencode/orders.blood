@@ -29,7 +29,7 @@ priv fn where_is(door: talk.Door, chat: str, id: str) -> Where needs { http.Clie
     if is_said(door, chat, id)? { .Stands } else { .Nowhere }
 }
 
-fn Where.told(w: Where, r: talk.Receipt) -> talk.Told { match w { .Waits => .Waits(r.clone()), .Stands => .Begun(r.clone()), .Nowhere => .Gone(r.clone()) } }
+fn Where.told(w: Where, r: talk.Receipt) -> talk.Told { match w { .Waits => .Waits(r.clone()), .Stands => .Begun(r.clone()), .Nowhere => r.unsure("") } }
 
 priv fn receipt(door: talk.Door, chat: str, id: str) -> talk.Receipt { talk.Receipt { id: id.clone(), chat: chat.clone(), linux: door.linux.clone() } }
 
@@ -56,8 +56,8 @@ priv fn send_order(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.
     let refused = try {
         let reply = ask(door, .Post, "/api/session/${chat}/prompt", prompt_of(id, text, files, door.linux, original, parked))?
         if accepted(reply, chat, id, text, door.linux) {
-            tell(.Waits(mine.clone()))
-            if parked { begin(door, chat, id, tell) }
+            // One beside cut work begins with it. When nobody takes that up, the window sees it lie there and asks for a look (pkg/chat/looked.blood).
+            tell(.Waits(mine))
             return
         }
         NoAnswer { why: "", uncertain: true }
@@ -71,10 +71,13 @@ priv fn send_order(door: talk.Door, chat: str, what: talk.Ask, tell: |move talk.
 /// Its last turn has no end, and nobody is at work: opencode died in the middle, and has not yet taken the work up again. An order that begins something now keeps the AI from
 /// being told to go on with it: opencode leaves a conversation out that is at work already (packages/core/src/session/execution/restart.ts, v2.6.4 and v2.7.0;
 /// trials/1226-stop-that-holds, "many later": 0 of 20 went on, and with `resume: false` all of them).
+/// Who is at work is asked first: opencode writes the end of a turn before it takes the conversation off that list (run-coordinator.ts, `settled` before `settle`), so a turn that ends between the
+/// two questions has its end in the second answer.
 priv fn was_cut(door: talk.Door, chat: str) -> bool needs { http.Client } fails { NoAnswer } {
+    if at_work(door, chat)? { return false }
     let doc = try { std.json.Doc.parse(ask(door, .Get, "/api/session/${chat}", "")?)? } catch { std.json.Bad { .. } => fail NoAnswer { why: NOT_UNDERSTOOD.clone() }, _ => ? }
     let .Some(n) = doc.root().get("data") else { return false }
-    (moment(n, "busy") ?? 0) > (moment(n, "idle") ?? 0) && !at_work(door, chat)?
+    (moment(n, "busy") ?? 0) > (moment(n, "idle") ?? 0)
 }
 
 priv fn at_work(door: talk.Door, chat: str) -> bool needs { http.Client } fails { NoAnswer } {
@@ -82,27 +85,17 @@ priv fn at_work(door: talk.Door, chat: str) -> bool needs { http.Client } fails 
     all.contains(chat)
 }
 
-/// How long opencode has for taking up cut work. The latest of the trial began 2 s after the start, and one that runs as a plain `serve` never does.
-priv const TAKEN_UP: u64 = 10_000_000_000
-
-/// An order that was sent with `resume: false` begins with the work that opencode takes up. When nobody does that, it is given again like any other that sleeps.
-priv fn begin(door: talk.Door, chat: str, id: str, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
-    let until = std.sys.Clock.now() + TAKEN_UP
-    try {
-        while std.sys.Clock.now() < until {
-            if where_is(door, chat, id)? != Where.Waits || at_work(door, chat)? { return }
-            wait_a_bit(100)?
-        }
-        // The person can have pressed Stop or Pause in these seconds. Then it waits like any other.
-        let held = control(door, chat, "look")?
-        if held.usage is .Some(_) || (held.state != "open" && held.state != "idle") { return }
-        let all = [x.clone() for x in inbox(door, chat)?.lying if x.id == id]
-        post_again(door, chat, all, tell)?
-    } catch { NoAnswer { .. } => {} }
+/// Whether what lies there may be given again now. Never in a pause, after a Stop, at a usage limit, or beside work that goes on, which takes it along.
+priv fn may_give(door: talk.Door, chat: str, give: talk.Give) -> bool needs { http.Client } fails { NoAnswer } {
+    if give == talk.Give.Nothing { return false }
+    let held = control(door, chat, "look")?
+    // "idle" says more than "open": the last turn has its end, so there is no cut work that this could harm.
+    if held.state == "idle" { return true }
+    give == talk.Give.Cut && held.state == "open" && held.usage is .None && !at_work(door, chat)?
 }
 
-/// What became of these orders, after a connection. Of what sleeps, each is given again, and this is the only place where that happens by itself.
-priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, connection: u64, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+/// What became of these orders. Of what sleeps, each is given again, and nowhere else does that happen by itself.
+priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, give: talk.Give, connection: u64, tell: |move talk.Told| -> ()) needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     let gone: Vec<str> = []
     let source = talk.Source { chat: chat.clone(), linux: door.linux.clone() }
     try {
@@ -112,11 +105,10 @@ priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, connection: u64, tell
             else if is_said(door, chat, id)? { tell(.Begun(receipt(door, chat, id))) }
             else { gone.push(id.clone()) }
         }
-        // At rest, and nobody holds it: not in a pause, not after a Stop, and not beside work that goes on, which takes it along.
         let since = std.sys.Clock.wall().ns / 1_000_000 - FRESH
         let asleep = [x.clone() for x in there.lying if ids.contains(x.id) && x.at >= since]
-        if asleep.len() > 0 && control(door, chat, "look")?.state == "idle" {
-            post_again(door, chat, asleep, tell)?
+        if asleep.len() > 0 && may_give(door, chat, give)? {
+            give_again(door, chat, asleep, tell)
             tell(.Observed { source: source.clone(), control: seen_control(door, chat)? })
         }
     } catch { NoAnswer { .. } => {} }
@@ -124,16 +116,21 @@ priv fn look_up(door: talk.Door, chat: str, ids: Vec<str>, connection: u64, tell
 }
 
 /// All are taken out first and then given in their order. opencode says 204 also for one that has just begun, so only the look after it decides: one that stands is never given again.
-priv fn post_again(door: talk.Door, chat: str, all: Vec<Lying>, tell: |move talk.Told| -> ()) needs { http.Client } fails { NoAnswer } {
-    for x in all { let _ = ask(door, .Delete, "/api/session/${chat}/inbox/${x.id}", "")? }
-    for ix in 0..all.len() {
+priv fn give_again(door: talk.Door, chat: str, all: Vec<Lying>, tell: |move talk.Told| -> ()) needs { http.Client } {
+    let out = 0u64
+    for x in all {
+        // One without an answer can be out as well. It is given like the others: if it still lies there, the same id makes no second one. Those behind it were not touched.
+        out += 1
+        try { let _ = ask(door, .Delete, "/api/session/${chat}/inbox/${x.id}", "")? } catch { NoAnswer { .. } => break }
+    }
+    for ix in 0..out {
         let x = all[ix]
         try {
             if is_said(door, chat, x.id)? { tell(.Begun(receipt(door, chat, x.id))); continue }
             let _ = ask(door, .Post, "/api/session/${chat}/prompt", x.body)?
         } catch { NoAnswer { why, .. } => {
             // Taken out, and perhaps not back. Whoever gave them has to know that.
-            for y in all[ix..all.len()] { tell(receipt(door, chat, y.id).unsure(why)) }
+            for y in all[ix..out] { tell(receipt(door, chat, y.id).unsure(why)) }
             return
         } }
     }

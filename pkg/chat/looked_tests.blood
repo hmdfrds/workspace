@@ -17,8 +17,15 @@ priv fn receipt_of(id: str) -> talk.Receipt { talk.Receipt { id: id.clone(), cha
 priv fn waiting_there(id: str) -> talk.Said { talk.Said { id: id.clone(), who: .Me, echo: true, bits: [.Words { text: "push it" }] } }
 priv fn looked_at(s: State, gone: Vec<str>) -> talk.Told { .Looked { source: s.talk.origin(), connection: s.talk.connection, gone: gone.clone() } }
 
-/// The orders of every look that was asked for.
-priv fn looks(s: State) -> str { std.text.join([std.text.join(ids, " ") for ids in [match j { .Ask { what: .Look { ids, .. }, .. } => ids.clone(), _ => [] } for j in s.jobs] if ids.len() > 0], " | ") }
+/// The orders of every look that was asked for, and what it may do beyond what the first look of a connection may.
+priv fn looks(s: State) -> str {
+    std.text.join([x.clone() for x in [match j { .Ask { what: .Look { ids, give, .. }, .. } => "${std.text.join(ids, " ")}${if give == talk.Give.Sleeping { "" } else { " (${give})" }}", _ => "" } for j in s.jobs] if x != ""], " | ")
+}
+
+/// Between two pictures, at this time.
+priv fn at_time(mut s: State, now: i64, given: Vec<str> = []) { s.now = now; s.look_up(given) }
+
+priv fn round_of(busy: bool) -> talk.Told { .Round { busy, helpers: [], questions: [] } }
 
 /// Where a message stands, and whether that is certain.
 priv fn place_now(s: State, id: str) -> str {
@@ -81,17 +88,80 @@ test "only the end of a look says that an order is gone, and then it can be sent
     s.told(.Waits(receipt_of("m1")))
     anew(mut s, [waiting_there("m1")], .Waiting)
     s.look_up([])
-    // The look takes out what sleeps and gives it again: in between it is nowhere.
-    s.told(.Gone(receipt_of("m1")))
-    std.test.assert_eq_str("in the middle of a look", place_now(s, "m1"), "there")
-    s.told(looked_at(s, ["m1"]))
-    std.test.assert_eq_str("the look has ended", place_now(s, "m1"), "above")
+    // The look takes out what sleeps and gives it again. That it was taken out says nothing, whenever the word of it comes.
+    s.told(.Out(receipt_of("m1")))
+    s.look_up([])
+    std.test.assert_eq_str("in the middle of a look", "${place_now(s, "m1")}; ${looks(s)}", "there; m1")
+    s.told(looked_at(s, []))
+    s.told(.Out(receipt_of("m1")))
+    s.look_up([])
+    std.test.assert_eq_str("one look for both words, which gives nothing", "${place_now(s, "m1")}; ${looks(s)}", "there; m1 | m1 (Give.Nothing)")
     // Somebody took it back in opencode's own screen.
     let s = following()
     s.say("m1", Draft { words: "push it" })
     s.told(.Waits(receipt_of("m1")))
-    s.told(.Gone(receipt_of("m1")))
-    std.test.assert_eq_str("taken back there", place_now(s, "m1"), "above")
+    s.told(.Out(receipt_of("m1")))
+    std.test.assert_eq_str("taken out", place_now(s, "m1"), "there")
+    s.look_up([])
+    s.told(looked_at(s, ["m1"]))
+    std.test.assert_eq_str("and it is nowhere", place_now(s, "m1"), "above")
+}
+
+test "what somebody typed and took back in opencode's own screen goes from the conversation here as well (#1227)" {
+    let s = following()
+    anew(mut s, [waiting_there("x1")])
+    assert s.talk.said.any(|x| x.id == "x1")
+    s.told(.Out(receipt_of("x1")))
+    s.look_up([])
+    std.test.assert_eq_str("it is not ours, and looked up all the same", looks(s), "x1 (Give.Nothing)")
+    s.told(looked_at(s, ["x1"]))
+    assert !s.talk.said.any(|x| x.id == "x1")
+}
+
+test "orders that lie there for ten seconds with nobody at work are given again, all in one look (#1227)" {
+    let s = following()
+    s.say("m1", Draft { words: "do A" })
+    s.told(.Waits(receipt_of("m1")))
+    at_time(mut s, 50_000)
+    s.say("m2", Draft { words: "no, B" })
+    s.told(.Waits(receipt_of("m2")))
+    at_time(mut s, 59_999)
+    std.test.assert_eq_str("opencode still has time", looks(s), "")
+    at_time(mut s, 60_000)
+    std.test.assert_eq_str("both, in their order", looks(s), "m1 m2 (Give.Cut)")
+    at_time(mut s, 90_000)
+    std.test.assert_eq_str("one look at a time", looks(s), "m1 m2 (Give.Cut)")
+    // The next restart of the work failed as well.
+    s.told(looked_at(s, []))
+    at_time(mut s, 91_000)
+    at_time(mut s, 101_000)
+    std.test.assert_eq_str("and again ten seconds later", looks(s), "m1 m2 (Give.Cut) | m1 m2 (Give.Cut)")
+}
+
+test "nothing is given again while somebody is at work, holds the conversation, or still sends (#1227)" {
+    for hold in ["work", "pause", "limit", "way"] {
+        let s = following()
+        s.say("m1", Draft { words: "do A" })
+        if hold != "way" { s.told(.Waits(receipt_of("m1"))) }
+        at_time(mut s, 50_000)
+        match hold {
+            "work" => s.told(round_of(true))
+            "pause" => s.talk.control.state = .Paused
+            "limit" => s.talk.control.usage = .Some(talk.Usage { at: 1 })
+            _ => {}
+        }
+        at_time(mut s, 59_000)
+        at_time(mut s, 65_000)
+        std.test.assert_eq_str(hold, looks(s), "")
+        // The ten seconds begin anew when it ends.
+        if hold == "work" {
+            s.told(round_of(false))
+            at_time(mut s, 66_000)
+            std.test.assert_eq_str("just ended", looks(s), "")
+            at_time(mut s, 76_000)
+            std.test.assert_eq_str("ten seconds later", looks(s), "m1 (Give.Cut)")
+        }
+    }
 }
 
 test "a look of an earlier connection, or of another conversation, says nothing (#1227)" {

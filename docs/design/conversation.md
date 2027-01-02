@@ -27,15 +27,24 @@ stateDiagram-v2
 ```
 
 1. **Only the message itself takes the order away from us.** Until then its words stay in `draft.json`, or its line in `conversations.json` (`pkg/chat/posted.blood`, `pkg/sent/delivery.blood`). In the reports of the plugin the two are different things: `Waits` and `Begun` (`pkg/talk/receipts.blood`).
-2. **After every connection each open order is looked up, once** (`pkg/chat/looked.blood`). First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing.
-3. **What sleeps is taken out and given again under the same id** (`pkg/opencode/orders.blood`): all that is ours is taken out, each is looked up once more, and then they go in their order. This happens in the look and nowhere else, so nothing can go round in a circle.
+2. **After every connection each open order is looked up** (`pkg/chat/looked.blood`), one look at a time. First the inbox is asked and then the message, because an order goes from the one to the other in one step. A look that gets no answer proves nothing.
+3. **What sleeps is taken out and given again under the same id** (`pkg/opencode/orders.blood`): all that is ours is taken out, each is looked up once more, and then they go in their order. This happens in a look and nowhere else. If a request in the middle gets no answer, what may be out is given all the same, for the same id makes no second one; if that fails too, the order says "Not confirmed".
 4. **Nothing is given again** in a pause, after a Stop, beside work that goes on, or when it is older than three days. That one waits for "Go on".
-5. **While our own request is under way nobody asks where the order is.** It could still arrive behind the answer.
-6. **opencode does not have it**: the words are above the field again, and the line in Sent says "not sent". Sending it again makes no second one.
+5. **That an order was taken out says nothing by itself.** We do it, and so can you in opencode's own screen. opencode's word for it only asks for one more look, and only a look says that an order is gone. That look gives nothing again, so nothing goes round in a circle.
+6. **While our own request is under way nobody asks where the order is.** It could still arrive behind the answer.
+7. **opencode does not have it**: the words are above the field again, and the line in Sent says "not sent". Sending it again makes no second one.
 
 ### Right after opencode has died at work
 
-opencode takes cut work up again by itself, but leaves out a conversation in which something has already begun. With thirty conversations an order that left at that moment cost the cut work, 20 of 20. So when the last turn has no end and nobody is at work, the order goes with `resume: false`: it waits, and the work that is taken up carries it along. If nobody takes the work up within ten seconds, the order is taken out and given again, unless you stopped or paused meanwhile (`begin` in `pkg/opencode/orders.blood`).
+opencode takes cut work up again by itself, but leaves out a conversation in which something has already begun. With thirty conversations an order that left at that moment cost the cut work, 20 of 20. So when nobody is at work and the last turn has no end, the order goes with `resume: false`: it waits, and the work that is taken up carries it along.
+
+opencode has ten seconds for that. Then the window asks for a look, which takes out all orders that lie there and gives them again in their order, unless you stopped or paused meanwhile, or somebody is at work after all. No worker waits meanwhile, so Stop and everything else goes its way. The same rule holds for every order that lies there with nobody at work, whatever the reason: opencode as a plain `serve`, which never takes work up again, or one that gave up after ten tries.
+
+| A look | because | gives again |
+|---|---|---|
+| `Sleeping` | of a new connection | what sleeps behind a turn with an end |
+| `Nothing` | an order was taken out | nothing |
+| `Cut` | orders lie there for ten seconds, and nobody is at work | also beside cut work |
 
 | An order right after a start | Cut work with one conversation | With thirty, one second or more after the start |
 |---|---|---|
@@ -52,15 +61,17 @@ opencode takes cut work up again by itself, but leaves out a conversation in whi
 
 ### What is left
 
-- opencode as a plain `serve`, which the program never starts itself, takes no work up again. An order that already lay beside cut work there waits until the next one comes. "Cut off" in [#1228](https://github.com/hmdfrds/workspace/issues/1228) says so.
+- Cut work that nobody takes up again stays cut, and the next order begins a new turn after it. "Cut off" in [#1228](https://github.com/hmdfrds/workspace/issues/1228) will say so.
+- An order that you send in the few milliseconds in which earlier ones are taken out and given again stands before them.
+- An order older than three days beside cut work is not given again, and nothing offers "Go on" for it there.
 - An order typed into opencode's own screen is not ours, and stays where it is.
 
 ### Tests
 
 | | |
 |---|---|
-| `pkg/opencode/orders_tests.blood` | every step against an opencode that is played: lost answers, an order that begins in the very moment, Stop meanwhile |
-| `pkg/chat/looked_tests.blood`, `app/orders_tests.blood` | what the window keeps, asks and says |
+| `pkg/opencode/orders_tests.blood` | every step against an opencode that is played: lost answers, an order that begins in the very moment, two orders, a turn that ends while we ask |
+| `pkg/chat/looked_tests.blood`, `app/orders_tests.blood` | when the window asks and what it may give, what it keeps and what it says |
 | `app/orders_live_tests.blood` | the whole window with a real opencode, 2.6.4 and 2.7.0, that is killed: twelve times around an order, six times at work, three times together with the program |
 | `pkg/opencode/live_tests.blood`, "killing opencode: " | an order right after a start, new or waiting there, while opencode still loads nine other folders with cut work |
 
