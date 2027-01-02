@@ -31,7 +31,7 @@ flowchart TB
 - **Eight kinds of entries:** a question, a word from a larger brainstorm, a cause, a way, a line of the table, an advice, a shown piece, a part. Each line of the AI names in `on` the words of the person that it rests on, and in `free` those that it does not.
 - **Each entry has two numbers:** the change that gave it its words (`made`), and the last change that its author had read (`seen`). Every change of the file has the next number, and a number is never used twice.
 - **The first line is a seal over the text below it.** So a file that another program wrote in, a damaged one and one of a later version are each known for what they are. Nothing is taken from them as the person's word, and nothing is written over them.
-- **A file from last month is always read.** Every key that comes later has a default. `first.json` is never written again, and every later version has to read it.
+- **A file from last month is always read.** From the day on which a person can begin one in the program, every key that comes later has a default, `first.json` is never written again, and every later version has to read it.
 
 ## What has to be looked at again
 
@@ -84,10 +84,39 @@ The person and the agent have two sets of commands that share no word. What the 
 - One call gives one entry. A bad one is refused with a sentence that says what to do, and takes no other one with it.
 - The same call twice is one entry, for a server takes broken work up again by itself. The same press twice is one too, for the disk cannot always say whether it has the first.
 - **Each press of the person says which page stood on the screen.** It counts for that and for nothing that came after it: a way that was written anew meanwhile is not chosen, a reason of the AI that the person has not read is not theirs, and "It stands" settles no line that nobody had seen. What it is about it brings along: an answer the words of its question, for it can take minutes to type, a reason and a task their way, and "Put the answer back" what the warning said.
+- **A question says first whether it is one of fact or a choice** (`kind`), and only then what happens when the person leaves it to the agent (`left`): for a fact what would show the answer, for a choice what the agent takes. See "A fact is never guessed".
 - Every answer carries the number of the page, what is still marked, and what the person said meanwhile. That is so for a call that cannot be read, too: it goes the same way as the others.
 - **The agent gets the page whole,** as Lead gets a long answer (#1181, [architecture.md](architecture.md), "The door"). Above 32,000 bytes the plugin puts it into a file, which the agent reads with the tools that it has for the projects, and shows the end of the page beside its beginning: what the agent has to do stands there. The files of the ten problems have at most 13.7 KB (council 2, 3.1), so a page above the limit is tried by itself. Council 2 cut it into pieces, for an answer of the door had 8,192 bytes then. That limit is gone, and to find one fact in a page of 200 KB parts cost 35 times as much as a file. What it costs to go through every line was not measured, in neither way. Such a file is as old as the page in a conversation is: what the person says meanwhile comes back with the next hand-in, for each names the number of the page that was read.
 - After Stop nothing is taken until the person wants something new: a word to the agent, or the last answer to what it had asked before. From then on it works until the next Stop, also while a new question of its own waits.
 - When an old version goes back, no name such as `q3` is ever given to another entry, for a part names the entries of its whole.
+
+### A fact is never guessed
+
+How the import of last night ended is so already, whatever anybody would like. An agent that says "I take: it stopped" there writes an invented fact onto the page as soon as the person presses "You decide". Council 2 had two keys for the two cases, `finds` and `takes`, one of them empty. A real model (DeepSeek V4.1 Flash through opencode, 2 January 2027) filled in `takes` each time. So other forms were tried with the first turn of the same three problems, and a judge that saw neither the form nor the two keys said of each question what it is ([the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/brainstorm-real-model)):
+
+| What the model is asked for | Questions of fact that it guessed | that have ready answers |
+|---|---|---|
+| `finds` and `takes`, as council 2 had it | 10 of 10 | 10 of 10 |
+| the same two keys, which say what a fact is and that none is guessed | 5 of 17 | 9 of 17 |
+| `kind` first, then the ready answers, then `left` | 0 of 22 | 0 of 22 |
+| the same, and words that ask for one thing and for ready answers | 3 of 22 | 22 of 22 |
+| **the same, and for a fact "nothing that you assume until then"**, as the program has it now | **3 of 34** | **30 of 34** |
+
+A model writes the keys in their order, so what it has said first binds what it says next. The bars were written before each run. The last form was also tried with three problems that no form was written with:
+
+| Bar | Came out |
+|---|---|
+| no more than 1 in 10 facts is guessed | 3 of 34 |
+| no more than 1 in 10 choices is called a fact | 1 of 11 |
+| 9 of 10 calls are taken | 55 of 60 |
+| 2 of 3 facts have ready answers, where nobody asks why | 23 of 25 |
+| 3 of 4 questions ask one thing | **missed**, 33 of 45 |
+
+These are few questions of one model, and two of the bars hold by less than one question. **What the program cannot see:** the three guesses are questions of fact that the model called a choice, such as "Do you have root on all 40 servers?". It takes a ready answer there, and the page shows it as what the AI takes, before anybody presses. What is refused: a question that leaves `left` empty, a choice that would take something that is none of its ready answers, and a fact that has one of them in `left`, as all ten guesses of the first form had.
+
+The same model went through a page of 34,860 bytes three times and named 12 of 12 lines that rest on the answer, and none of the 48 others.
+
+`first.json` was written anew for this, and for the last time: nobody can begin a brainstorm in the program yet, so no file of a person has the old keys.
 
 ## Who writes
 
