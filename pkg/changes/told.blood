@@ -18,15 +18,19 @@ priv const PIECE: u64 = 10
 pub enum Tell { Came, Branches }
 
 /// `tried`: what git was asked about already, so that one without an answer is not asked for ever.
-pub struct Teller { in: State, tell: Tell, tried: std.Map<str, bool> = std.Map.new<str, bool>() }
+pub struct Teller { in: State, tell: Tell, since: repo.Since = repo.Since.Looked, tried: std.Map<str, bool> = std.Map.new<str, bool>() }
 
 /// What the page of the person knows already is not asked again.
-pub fn State.teller(s: State, tell: Tell) -> Teller {
-    Teller { tell, in: State { wanted: .Here, facts: s.facts.before_git() } }
+pub fn State.teller(s: State, tell: Tell, since: repo.Since = repo.Since.Looked) -> Teller {
+    Teller { tell, since, in: State { wanted: .Here, facts: s.facts.before_git() } }
 }
 
-/// Begins to look. `now` in seconds.
-pub fn Teller.look(mut t: Teller, now: i64) { t.in.look(now) }
+/// Begins to look. `now` in seconds, `today`: the same where the person is.
+pub fn Teller.look(mut t: Teller, now: i64, today: Option<repo.Moment>) {
+    // From another time on: as if the person had looked then and nothing of it were known, so that all that came after it is new (`History.fresh`, pkg/repo/tree.blood). This is a copy, and the page keeps its own.
+    if t.since != .Looked { t.in.facts.looked = repo.Seen { at: if t.since == .All { now - repo.REACH } else { t.since.begins(now, today) } } }
+    t.in.look(now)
+}
 
 /// The next questions for git. None: everything that belongs into the answer is known.
 pub fn Teller.next(mut t: Teller) -> Vec<repo.Job> {
@@ -66,8 +70,14 @@ priv fn State.news_unknown(c: State, all: Vec<News>, tried: std.Map<str, bool>) 
 }
 
 /// "When did the rates change last?" can mean the page about them. The history says the same of commits (pkg/history/story.blood), for whoever asks at the wrong one of the two hears nothing and
-/// tells the person that nobody did it (#1217). A sentence about older changes helped nobody who asked for one that is not in the list: it has to be asked for a day (#1146).
+/// tells the person that nobody did it (#1217). A line that sends to `about` for older changes drew questions about a page to the code, twice (#1217, #1146).
 priv const NOT_HERE: str = "Changes of pages, tasks and days are not in it: ws history all."
+
+/// Git knows when a commit was made and not when it came here. What is new needs no time, for the tips that the person saw are known (`History.fresh`).
+const BY_COMMIT: str = "A change stands here by the time it was made. One that was made before that time and came later is not in this list."
+
+/// Behind a change that an AI made in this program. Nothing there is no answer to "did the tests run?".
+const TESTS_SEEN: str = "Tests are named only where this program saw them run for the same commit."
 
 /// What is told so far. `partial`: something is missing. `calm`: the projects with nothing to tell. `lacks`: what nobody knows, of each change and branch.
 struct Telling { lines: Vec<str> = [], partial: bool = false, calm: Vec<str> = [], lacks: Vec<Lack> = [] }
@@ -82,8 +92,8 @@ pub fn Teller.told(t: Teller) -> (repo.Coverage, str) {
     if c.facts.now is .Some(m) { r.lines.push("The program read this from git at ${clock(m)} today. Nothing was fetched for it. When a branch stands elsewhere by now, ask git.") }
     let (missing, trees) = t.read()
     for m in missing { r.partial = true; r.lines.push(m.clone()) }
-    if t.tell == Tell.Came { r.lines.push(NOT_HERE.clone()) }
-    match t.tell { .Came => c.tell_came(trees, mut r), .Branches => c.tell_unlanded(trees, mut r) }
+    if t.tell == Tell.Came { r.lines.push(NOT_HERE.clone()); if t.since != .Looked { r.lines.push(BY_COMMIT.clone()) } }
+    match t.tell { .Came => c.tell_came(trees, mut r, if t.since == .Looked { "came" } else { "was made" }), .Branches => c.tell_unlanded(trees, mut r) }
     let coverage: repo.Coverage = if r.partial && c.first_projects().len() == 0 { .Unavailable } else if r.partial { .Partial } else { .Complete }
     for s in missing_of(r.lacks) { r.lines.push(s.clone()); if coverage == .Complete { coverage = .Partial } }
     (coverage, std.text.join(r.lines, "\n"))
@@ -113,7 +123,8 @@ fn Telling.begin(mut r: Telling, tree: repo.Tree) {
     r.lines.push("Project ${tree.name} in ${tree.path}: ${stands}.")
 }
 
-priv fn State.tell_came(c: State, trees: Vec<repo.Tree>, mut r: Telling) {
+/// `came`: what is known of the time of a change, that it came then or only that it was made then.
+priv fn State.tell_came(c: State, trees: Vec<repo.Tree>, mut r: Telling, came: str) {
     let (all, _) = c.came()
     let (some, missed) = c.worth_naming(all)
     let seen = [c.change_seen(n) for n in all]
@@ -125,14 +136,33 @@ priv fn State.tell_came(c: State, trees: Vec<repo.Tree>, mut r: Telling) {
         for ix in 0..all.len() { if all[ix].path == tree.path { r.lacks.push(seen[ix].lacks()) } }
         if own.len() + hidden + robots == 0 { r.calm.push(tree.name.clone()); continue }
         r.begin(tree)
-        r.lines.push("What came ${c.since_when()}, the newest first:")
-        for ix in own { let x = seen[ix].row; r.tell_one(x.title, x.address, x.who, x.what(), x.found, seen[ix].gaps) }
-        if hidden > 0 { r.partial = true; r.lines.push("- ${repo.count(hidden, "change")}${if own.len() > 0 { " more" } else { "" }}, not named here: `git log` has ${if hidden == 1 { "it" } else { "them" }}") }
-        if robots > 0 { r.lines.push("- ${repo.count(robots, "update")} by robots") }
+        r.lines.push("What ${came} ${c.since_when()}, the newest first:")
+        // The open branches stand behind what has landed, and can be newer.
+        own.sort_by(|a, b| time_told(all[b]).cmp(time_told(all[a])))
+        let day = ""
+        for ix in own {
+            let here = heading_of(all[ix].entry.when, c.facts.now)
+            if here != day { r.lines.push("${here}:"); day = here }
+            let x = seen[ix].row
+            r.tell_one(x.title, x.address, x.who, "${if all[ix].entry.when is .Some(m) { ", ${clock(m)}" } else { "" }}${x.what()}", x.found, x.tests, seen[ix].gaps)
+        }
+        // Sentences and no rows, for they belong to no day.
+        if hidden > 0 { r.partial = true; r.lines.push("Not named here: ${repo.count(hidden, "change")}${if own.len() > 0 { " more" } else { "" }}. `git log` has ${if hidden == 1 { "it" } else { "them" }}.") }
+        if robots > 0 { r.lines.push("Of robots: ${repo.count(robots, "update")}.") }
     }
-    if r.calm.len() > 0 { r.lines.push("Nothing came ${c.since_when()} in ${std.text.join(r.calm, ", ")}.") }
+    if r.calm.len() > 0 { r.lines.push("Nothing ${came} ${c.since_when()} in ${std.text.join(r.calm, ", ")}.") }
     if missed > 0 { r.lines.push("Of those not named here ${repo.thousands(missed)} have something that fixed rules found.") }
-    if some.len() > 0 { r.lines.push("What fixed rules found stands behind a change. They miss most things: read the change itself.") }
+    if some.len() > 0 { r.lines.push("What fixed rules found stands behind a change. They miss most things: read the change itself. ${TESTS_SEEN}") }
+}
+
+/// By the clock that stands in the row. Without one it is the last.
+priv fn time_told(n: News) -> i64 { match n.entry.when { .Some(m) => std.time.days_from_civil(m.day) * 1_440 + m.hour.to_i64() * 60 + m.minute.to_i64(), .None => i64.MIN } }
+
+/// "Yesterday, Wed 30 Dec". Each day has its heading: with the day only in the row a small model called what came today yesterday's (trials/1146-since-when, rounds 1 and 2).
+priv fn heading_of(at: Option<repo.Moment>, now: Option<repo.Moment>) -> str {
+    let .Some(m) = at else { return "On a day that nobody knows" }
+    let back = match now { .Some(n) => std.time.days_from_civil(n.day) - std.time.days_from_civil(m.day), .None => -1 }
+    "${if back == 0 { "Today, " } else if back == 1 { "Yesterday, " } else { "" }}${day_words(m)}"
 }
 
 /// What a change that came is, behind the names of the people.
@@ -144,12 +174,12 @@ priv fn ChangeRow.what(x: ChangeRow) -> str {
 }
 
 /// "- [Keep drafts](Changes/backend/74c0e88c1a2b), Ana. Fixed rules found: A test was switched off"
-fn Telling.tell_one(mut r: Telling, title: str, address: str, who: Vec<str>, what: str, found: Vec<str>, gaps: Vec<Gap>) {
+fn Telling.tell_one(mut r: Telling, title: str, address: str, who: Vec<str>, what: str, found: Vec<str>, tests: Vec<str>, gaps: Vec<Gap>) {
     let blind = ""
     for g in gaps {
         if g is .Blind { why } { blind.push(". The rules could not look into it: ${why}") }
         if g is .Unruled { what } { blind.push(" (${what})") }
     }
     let plain = title.replace("[", "(").replace("]", ")")
-    r.lines.push("- [${plain}](${address})${if who.len() == 0 { "" } else { ", ${repo.names(who)}" }}${what}${if found.len() > 0 { ". Fixed rules found: ${std.text.join(found, "; ")}" } else { "" }}${blind}")
+    r.lines.push("- [${plain}](${address})${if who.len() == 0 { "" } else { ", ${repo.names(who)}" }}${what}${if found.len() > 0 { ". Fixed rules found: ${std.text.join(found, "; ")}" } else { "" }}${blind}${if tests.len() > 0 { ". Tests: ${std.text.join(tests, "; ")}" } else { "" }}")
 }

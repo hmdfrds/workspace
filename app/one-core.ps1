@@ -76,7 +76,7 @@ try {
                 if ($clock.Elapsed.TotalSeconds -gt 30) { throw "Start ${start}: nobody answers: $said" }
                 Start-Sleep -Milliseconds 50
             }
-            foreach ($words in @('projects'), @('changes'), @('wiki', 'check'), @('about', 'Map/shop/src')) {
+            foreach ($words in @('projects'), @('changes', 'week'), @('wiki', 'check'), @('about', 'Map/shop/src')) {
                 $clock = [Diagnostics.Stopwatch]::StartNew()
                 $said = & $ws @words
                 $took = $clock.Elapsed.TotalSeconds
