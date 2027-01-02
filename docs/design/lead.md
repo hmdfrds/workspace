@@ -96,7 +96,7 @@ On a day with a dangerous change the smaller model told the person in 7 of 30 ch
 flowchart LR
   Q["who changed it? show me"] --> H["the history: pages, tasks, days"]
   Q --> C["changes: what came into the code"]
-  H -. "Commits of the projects are not in it: ws changes" .-> C
+  H -. "Commits of the projects are not in it: ws changes months" .-> C
   C -. "Changes of pages, tasks and days are not in it: ws history all" .-> H
   H --> S["the page, the task or the change goes on the screen"]
   C --> S
