@@ -108,6 +108,7 @@ One sentence below the field says how it stands (`State.told` in `pkg/search/res
 | nothing was found | "Nothing found". With projects, the last row looks for the words in Changes |
 | one of several words is nowhere | `"timeuot" is in no page, task or note` |
 | a file is not plain text, or could not be read | in yellow "At least 3 found. Not read: Wiki/pay.board (not plain text) and 2 more", and beside nothing "Not read: Wiki/pay.board (not plain text). In the rest: Nothing found", for the word may be in there (#95, #1129). The same for a diagram. All others are found, and the next opening tries again |
+| a task, or the notes of the map, could not be read | the same sentence: "Not read: Tasks/20261224-163012.md (could not be read)", "Not read: Map/Notes.md (could not be read)". Search has both from memory, so the two areas hand on what their last look could not take in. An older text of such a file is still found (#1129) |
 | another program left a second version of a day, `2026-12-31 (2).md` | no page can open it, so it is not searched. Beside nothing it is named: "Not read: Today/2026-12-31 (2).md (another version of that day). In the rest: Nothing found". Beside results the number says "At least 3 found" and no more, for such a file can lie there for weeks |
 | the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
 
