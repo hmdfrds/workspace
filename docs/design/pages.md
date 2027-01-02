@@ -232,7 +232,7 @@ The script reads the file itself, so the data goes through the pipe once. The fi
 | Many rows, or rows to search in | `data.db`, a SQLite file. The engine brings `node:sqlite`, so nothing is installed, and it is a part of Node and not of one engine | With 100,000 rows one is found in 0.4 ms, in a JSON file in 23 ms. A new one takes 7 ms, and 55 ms there |
 | A CSV, pictures, reports | any file in `ws.here` | They are what other programs want |
 
-SQLite needs nothing from us: eight processes that wrote at once lost none of 800 changes, and of 20 that were killed while they wrote each file was whole. SQLite says itself that
+The [copy of the day](backup.md#a-database-while-it-is-written) has it whole, also while it is written, up to 64 MB. One that is never still for a moment, or that a program holds for itself (`locking_mode=exclusive`), is named there and tried again. SQLite needs nothing from us: eight processes that wrote at once lost none of 800 changes, and of 20 that were killed while they wrote each file was whole. SQLite says itself that
 [it is made for this](https://www.sqlite.org/whentouse.html). Measured with opencode 2.6.4 on Windows 11, 1 January 2027: [the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/970-custom-pages/store/README.md).
 
 ## What a page asks of Workspace
@@ -305,7 +305,6 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 ## Not yet
 
 - A page cannot ask another one (#1182).
-- The copy of the day reads a file as it lies there. Of a database of 38 MB that was written all the time 2 of 15 such copies were damaged. It has to ask SQLite for a copy instead (#970).
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
 - Pages run with the opencode of Windows. In a Linux they need something of their own that starts and ends them (#1151); the [open line](linux-line.md) is only for questions that end.
 - The scripts on pages of the wiki ([pages-by-ai.md](pages-by-ai.md)) go when custom pages have a face.

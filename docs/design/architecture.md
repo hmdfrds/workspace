@@ -69,7 +69,7 @@ flowchart LR
   - During a lookup the visit stays on screen. Back or another choice ends that lookup. An independent click on the original page can still finish.
   - A first edit can reach the ordinary page only after it opens. The [tests](../../app/open_visit_tests.blood) also cover a second click before Git answers.
 - **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
-  has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
+  has read, and an AI can write a page and show it at once. Only a day without marks needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
 
 ```mermaid
 stateDiagram-v2
@@ -162,7 +162,7 @@ sequenceDiagram
 | `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws brainstorms`, `brainstorms read` | which brainstorms there are and where each stands, and one of them whole ([brainstorming.md](brainstorming.md)) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
-| `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE` | "On the screen: ...", or why not. The sentence stands above the page ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
+| `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE`, `ws show words ADDRESS SENTENCE WORDS [BEFORE] [AFTER]` | "On the screen: ...", or why not. The sentence stands above the page, and the words are marked on it ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
 | `ws help` | the commands of this build, from `app/commands.blood` |
 
 One table in [commands.blood](../../app/commands.blood) names the commands, arguments and handlers. It supplies `ws help` and the tool that Lead receives. One test goes through the whole table like an AI: each action has to show what it did, and none of them changes the page of the day, however its address is spelled ([whole_list_tests.blood](../../app/whole_list_tests.blood), #19). A new row without a line in that test fails.
@@ -304,6 +304,7 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 - **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
 - **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
 - **A start that took too long is measured once more, and the lower one counts (#1077).** Whatever else runs on the machine only adds time: in 33 runs the start with 1,000 tasks took 0.4 s in the middle and once 2.05 s. The run says when it measured again.
+- **Late is not lost (#1179).** The check waits up to 60 s until exactly the typed letters are in the file (`Wait-Page` in `app/window.ps1`, also used by `app/letters.ps1`) and says after how many seconds at most the last one was there. When it is red, it says how many letters are there and from which one on the page is another. `app/late.ps1` tries this with files made by hand. Before, it slept for two seconds and counted, so on a slow disk nobody could tell a late letter from a lost one. The first letter keeps its limit of 2 s: that is how quick a start is, and a disk that slow is red twice.
 - **Only the thread of the window counts, and each letter has half a second.** That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. With ten letters in a second the old program left pictures out and looked as cheap as the new one.
 
 Measured 108 times on 23 machines on 30 December 2026: all 16 measurements of 0.7.0 were red, and none of the 92 others was over the limit for a letter. That was 13 then. In 106 builds from then to 31 December it took 7.9 to 13.0, with the same steps of the processor on the same kind of machine at the beginning and at the end, so the limit lies in the middle of the gap now: 2 above the dearest good one, 3.6 below the cheapest slow one. A new version of .NET can change the yardstick; then the limit is measured anew.
