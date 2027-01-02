@@ -136,8 +136,9 @@ M = [
  ('78 a long answer below a piece is not cut', 'shown.blood', 'if t.len <= 60 { return t.clone() }', 'if t.len <= 6000 { return t.clone() }'),
  ('79 small letters fill the column', 'draw.blood', 'std.num.min(wide, if size < look.SMALL { TINY_WIDE } else { SMALL_WIDE })', 'wide'),
  ('80 a ready answer does not say its number', 'questions.blood', '"${ix + 1}. ${c.words}$', '"${c.words}$'),
+ ('81 it does not say what it counts as resting on', 'shown.blood', 'for id in r.rests_on(e) if', 'for id in e.on if'),
 ]
-ONLY = ('80',)
+ONLY = ('81',)
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
