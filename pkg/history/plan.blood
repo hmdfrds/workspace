@@ -15,10 +15,11 @@ pub enum Who { You, Ai, Other, Before }
 /// `ai`: the AI asked for it (`files.Act`). `stage`: whether the next edit can belong to this change (`State.end_change`).
 pub struct Done { path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>, at: i64, to: str = "", full: Option<Vec<u8>> = .None, ai: bool = false, stage: Stage = .More }
 
-/// Typing can continue a change. An unanswered write never belongs to
-/// the typing on either side. Once confirmed it is a change of its own.
+/// What may be joined to a change (`put`). Each word says one thing, for a change is put behind others a second time when git refused it.
+/// `More`: what the same writer does next. `Ended`: nothing after it, but it may itself go on with what stands before it (`State.end_change`).
+/// `Unconfirmed`: a write without an answer, and nobody knows yet whether the disk has it. `Alone`: such a write that was seen on the disk after all; it is joined to nothing on either side (#1235).
 @derive(Copy, Eq)
-pub enum Stage { More, Unconfirmed, Ended }
+pub enum Stage { More, Ended, Unconfirmed, Alone }
 
 /// A page as it lies on the disk, with the name of its bytes, and when it was written, in milliseconds. `bytes`: none when it was not read, for the store
 /// holds them (pages.blood).
@@ -50,9 +51,8 @@ fn put(mut all: Vec<Done>, move d: Done) {
         // The next writer read the file after this attempt. Even if the
         // second write is in doubt too, its starting bytes are known.
         if all[ix].stage == .Unconfirmed { decide(mut all, ix, d.was); break }
-        if d.stage == .Unconfirmed { break }
-        // Somebody else wrote in between, or asked for this one, or it was ended: then they are two.
-        if all[ix].now != d.was || all[ix].ai != d.ai || all[ix].stage == .Ended { break }
+        // Somebody else wrote in between, or asked for this one, or one of them stands for itself: then they are two.
+        if all[ix].now != d.was || all[ix].ai != d.ai || all[ix].stage != .More || d.stage == .Unconfirmed || d.stage == .Alone { break }
         // What `d` brings along happened after `was`, but only together they say how much is lost.
         let full = longer(all[ix].full, d.full)
         let lost = if d.now is .None { all[ix].now.clone() } else if long(d.now) * 2 < long(full) { full.clone() } else { Option<Vec<u8>>.None }
@@ -67,6 +67,8 @@ fn put(mut all: Vec<Done>, move d: Done) {
         all[ix].at = d.at
         all[ix].to = d.to.clone()
         all[ix].full = full
+        // What ended `d` ends both: else the version that goes back after it would be joined to the typing (#17).
+        all[ix].stage = d.stage
         return
     }
     all.push(move d)
@@ -88,8 +90,8 @@ fn observed(mut all: Vec<Done>, disk: Vec<Found>, own: Vec<str> = []) {
 }
 
 priv fn decide(mut all: Vec<Done>, ix: u64, now: Option<Vec<u8>>) {
-    if all[ix].now == now { all[ix].stage = .Ended }
-    else { let _ = all.remove(ix) }
+    if all[ix].now == now { all[ix].stage = .Alone; return }
+    let _ = all.remove(ix) catch { std.NotFound { .. } => return }
 }
 
 /// Deleted, or in the folder for that, and so nowhere where a reader looks.
@@ -117,6 +119,9 @@ priv fn whose(marks: Vec<files.Mark>, path: str, was: str, is: str, other: Who) 
     match marks.find_index(|m| m.path == path && m.was == was && m.now == is) { .Some(ix) => if marks[ix].ai { .Ai } else { .You }, .None => other }
 }
 
+/// Who it is when nobody here did it. `first`: the store is new. `known`: what was seen last of this page. Only the first look at a page in a new store finds what was there before (#1235).
+priv fn nobodys(first: bool, known: Option<str>) -> Who { if first && known is .None { .Before } else { .Other } }
+
 /// The changes that `held` (path and name of the bytes, as `store.held`) does not have yet, the oldest first of every page. `first`: the store is
 /// new. `now`: the time for what has none. `marks`: what this program wrote last before it was killed (files/marks.blood). `own`: the pages
 /// that the program wrote since the reading was asked for. What lies there is no longer what was read, or not yet, and `done` has all of it, also what somebody else had put
@@ -124,14 +129,14 @@ priv fn whose(marks: Vec<files.Mark>, path: str, was: str, is: str, other: Who) 
 fn plan(held: std.Map<str, str>, done: Vec<Done>, disk: Vec<Found>, first: bool, now: i64, marks: Vec<files.Mark> = [], own: Vec<str> = []) -> Vec<Entry> {
     let last = held.clone()
     let all: Vec<Entry> = []
-    let theirs = if first { Who.Before } else { Who.Other }
     for d in done {
         // Even an unanswered change began with known words. This is
         // important in a brand new store. Only the end is in doubt.
         let was = files.name_in(d.was)
         let is = if d.stage == .Unconfirmed { was.clone() } else { files.name_in(d.now) }
-        let old = last.lookup(d.path) ?? ""
-        if was != old { all.push(Entry { path: d.path.clone(), now: d.was.clone(), who: whose(marks, d.path, old, was, theirs), at: d.at }) }
+        let known = last.lookup(d.path)
+        let old = known ?? ""
+        if was != old { all.push(Entry { path: d.path.clone(), now: d.was.clone(), who: whose(marks, d.path, old, was, nobodys(first, known)), at: d.at }) }
         if is != was { all.push(Entry { path: d.path.clone(), now: d.now.clone(), who: if d.ai { .Ai } else { .You }, at: d.at, to: if d.now is .None { end_of(done, d.to) } else { "" } }) }
         last.insert(d.path.clone(), is)
     }
@@ -139,8 +144,9 @@ fn plan(held: std.Map<str, str>, done: Vec<Done>, disk: Vec<Found>, first: bool,
     for f in disk {
         there.insert(f.path.clone(), true)
         let is = f.name.clone()
-        let was = last.lookup(f.path) ?? ""
-        if is != was && !own.contains(f.path) { all.push(Entry { path: f.path.clone(), now: f.bytes.clone(), who: whose(marks, f.path, was, is, theirs), at: f.at, written: .Some(f.at) }) }
+        let known = last.lookup(f.path)
+        let was = known ?? ""
+        if is != was && !own.contains(f.path) { all.push(Entry { path: f.path.clone(), now: f.bytes.clone(), who: whose(marks, f.path, was, is, nobodys(first, known)), at: f.at, written: .Some(f.at) }) }
     }
     let gone = [p.clone() for p in last.keys() if there.lookup(p) is .None && (last.lookup(p) ?? "") != "" && !own.contains(p)]
     gone.sort()
@@ -151,7 +157,7 @@ fn plan(held: std.Map<str, str>, done: Vec<Done>, disk: Vec<Found>, first: bool,
         let was = last.lookup(path) ?? ""
         let same = [f.0.clone() for f in came if f.1 == was]
         let to = if same.len() == 1 && gone.count(|p| (last.lookup(p) ?? "") == was) == 1 { same[0].clone() } else { "" }
-        all.push(Entry { path: path.clone(), now: .None, who: whose(marks, path, was, "", theirs), at: now, to })
+        all.push(Entry { path: path.clone(), now: .None, who: whose(marks, path, was, "", .Other), at: now, to })
     }
     // What was there before comes first, also when it was found last.
     if !first { return all }
