@@ -21,11 +21,9 @@ pub struct State {
     disk: Option<Record> = Option<Record>.None
     now: Option<Record> = Option<Record>.None
     side: Side = Side.First
-    /// Which question the side showed after the last message, in a wide and in a narrow window and in which words, how often that changed, and whether it was so short a time ago that a click was
-    /// meant for what stood there before.
+    /// Which question the side showed after the last turn, in a wide and in a narrow window and in which words, and when it came there (`State.is_new`). None: somebody has typed in its field.
     beside: str = ""
-    turns: u64 = 0
-    fresh: bool = false
+    came: Option<u64> = Option<u64>.None
     /// In a narrow window the list lies over the page while this is true.
     over: bool = false
     rolls: Rolls = Rolls {}
@@ -98,8 +96,6 @@ pub enum Msg {
     /// Words whose field is gone (left_over.blood): into a field that is there, or away for good.
     Reuse { of: str, field: Field }
     Drop { of: str, field: Field }
-    /// The question at the side stands there long enough for a click to mean it.
-    Settled { turn: u64 }
     /// The next words to the AI are about this piece, or about nothing.
     About { id: str }
     NoAbout
@@ -121,24 +117,34 @@ pub enum Out {
 /// Answers. Nothing here touches the disk: that is asked for in `jobs`.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out = s.hear(move msg, mut cmds)
-    s.look_beside(mut cmds)
+    s.look_beside()
     out
 }
 
-/// Windows gives a second click as long (learn.microsoft.com, "SetDoubleClickTime": 500 ms by itself).
-priv const SECOND_CLICK: i64 = 500
+/// Windows gives a second click as long, in milliseconds (learn.microsoft.com, "SetDoubleClickTime": 500 by itself).
+priv const SECOND_CLICK: u64 = 500
 
-/// The next question comes under the mouse that has just answered the one before. So it begins at its top, and for as long as a double click takes nothing answers it that needs no word: the second
-/// click would give an answer that nobody has read. Chromium keeps its questions about rights the same way ("to prevent potentially unintentional user interaction with a UI element",
-/// ui/views/input_event_activation_protector.h, for `GetDoubleClickInterval()`), and the menu of this program lets no row move up under the mouse (#152).
-priv fn State.look_beside(mut s: State, mut cmds: ui.Cmds<Msg>) {
+/// The next question comes under the mouse that has just answered the one before, and its field gets the keys. So it begins at its top, and for as long as a double click takes nothing answers it: the
+/// second click or the second Enter would give an answer to what nobody has read, also with words that stood in its field before. It is worked out after each message and each `work`, for both can
+/// bring another question there, and by the time of the turn: a timer got lost with an answer for which nothing is drawn (#1274).
+priv fn State.look_beside(mut s: State) -> bool {
     let now = s.in_sight()
-    if now == s.beside { return }
+    if now == s.beside { return false }
     s.beside = now
     s.rolls.side = look.Roll {}
-    s.turns += 1
-    s.fresh = true
-    cmds.after(std.time.millis(SECOND_CLICK), .Settled { turn: s.turns })
+    s.came = .Some(s.time.ms)
+    true
+}
+
+/// A press that comes so soon is not meant for this question, and one that comes soon after such a one is not either: somebody clicks on, or holds Enter. Chromium keeps its questions about rights in
+/// the same way ("Unintended if the user has been interacting with short intervals", ui/views/input_protection/default_input_protection_policy.cc, read on 2 January 2027), and the menu of this
+/// program lets no row move up under the mouse (#152).
+priv fn State.is_new(mut s: State) -> bool {
+    let at = s.came ?? return false
+    // A clock that was set back holds nobody up.
+    if s.time.ms < at || s.time.ms - at >= SECOND_CLICK { return false }
+    s.came = .Some(s.time.ms)
+    true
 }
 
 /// How much room there is only the picture knows, so a question counts as another one when it is one in either of the two windows. New words under the same number are another one too.
@@ -154,15 +160,14 @@ priv fn State.hear(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         .Read(m) => { let text = editor.State {}; return match text.on(move m, mut cmds) { .Some(o) => .Some(.Page(move o)), .None => .None } }
         .Rolled { part, to } => s.rolls.take(part, to, mut cmds)
         .Keep { stroke } => if s.pace.due(stroke, s.strokes) { s.due = true }
-        .Give { field, ready } => if ready == "" || !s.fresh { s.press(field, ready, mut cmds) }
-        .Leave { id } => if !s.fresh {
+        .Give { field, ready } => s.press(field, ready, mut cmds)
+        .Leave { id } => if !s.is_new() {
             s.side = .At(id.clone())
             // The question is done, so nobody presses its words once more.
             if s.typed_at(s.opened, .Answer { id: id.clone() }) is .Some(ix) { s.typed[ix].why = [] }
             s.give(.Leave(id))
             cmds.focus(s.keys_beside())
         }
-        .Settled { turn } => if turn == s.turns { s.fresh = false }
         .Ask { id } => { s.side = .At(id.clone()); cmds.focus(s.field_id(.Answer { id })) }
         .Shut => { s.side = .Shut; cmds.focus(s.page_id()) }
         .Change { field } => {
@@ -213,9 +218,6 @@ priv fn State.type_in(mut s: State, field: Field, move m: editor.Msg, mut cmds: 
     let out = s.typed[ix].text.on(move m, mut cmds)
     if s.typed[ix].text.page.changes != before {
         s.typed_on(ix)
-        // It stays, whatever comes back from the disk meanwhile.
-        // Whoever types in it has it before their eyes, so it is not a new one.
-        if field is .Answer { id } { s.side = .At(id.clone()); s.beside = s.in_sight() }
         s.pace.typed(mut cmds, s.strokes, |stroke| .Keep { stroke })
     }
     match move out {
@@ -232,8 +234,9 @@ pub fn State.paste(mut s: State, move text: str) {
 
 /// It goes into the line with the next `work`, when no password is in it any more. Nothing typed and no ready answer is no press. From here on it is a press in this brainstorm and about the page
 /// that stands there now, however long the vault takes for a name.
-/// The next question is there at once and its field has the keys, so whoever answers with the keyboard goes on, and Enter pressed twice meets an empty field.
+/// The next question is there at once and its field has the keys, so whoever answers with the keyboard goes on.
 fn State.press(mut s: State, field: Field, ready: str, mut cmds: ui.Cmds<Msg>) {
+    if field is .Answer { .. } && s.is_new() { return }
     let seen = match s.disk { .Some(r) => r.rev, .None => if field is .First { 0 } else { return } }
     let ix = s.field(field)
     s.typed[ix].text.rest()
@@ -270,7 +273,7 @@ priv fn State.reuse(mut s: State, of: str, field: Field, mut cmds: ui.Cmds<Msg>)
     let to = if s.opened == "" { Field.First } else { Field.Say }
     let there = s.typed_at(s.opened, to)
     let (left, right) = (s.typed[from].has_password(), match there { .Some(ix) => s.typed[ix].has_password(), .None => false })
-    if left && right { if there is .Some(ix) { s.typed[ix].why = [Reason { why: PASSWORD.clone(), password: true }] }; cmds.focus(s.field_id(to)); return }
+    if left && right { if there is .Some(ix) { s.typed[ix].why.retain(|x| !x.password); s.typed[ix].why.push(Reason { why: PASSWORD.clone(), password: true }) }; cmds.focus(s.field_id(to)); return }
     let t = s.typed.remove(from) ?? return
     let one = Typed { of: s.opened.clone(), field: to.clone(), text: t.text.clone(), safe: t.safe.clone() }
     if left && s.typed_at(s.opened, to) is .Some(ix) && s.typed[ix].words() != "" {
@@ -298,7 +301,8 @@ pub fn State.work(mut s: State) -> bool {
     // One save at a time, but what goes now is in the file of what is not given before it goes: when the power is lost on the way, every letter of it is there.
     if going || s.due && s.keeping == 0 { s.due = false; s.keep() }
     s.go_on()
-    std.mem.replace(mut s.landed, false) || some || going
+    let other = s.look_beside()
+    std.mem.replace(mut s.landed, false) || some || going || other
 }
 
 /// The words leave their field with the press. They come back when it is refused.
