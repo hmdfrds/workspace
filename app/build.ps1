@@ -12,7 +12,12 @@ $to = Join-Path $target 'Workspace'
 New-Item -ItemType Directory -Force $to | Out-Null
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    blood build workspace.main --release -o target/workspace.exe
+    # The first line of a crash report says it (pkg/desktop/crash.blood). The commit and not the last tag: a release gets its tag after it was built. Asked before the long work, for
+    # what is changed meanwhile is not in the program.
+    $commit = git describe --always --dirty --exclude '*'
+    if ($LASTEXITCODE -ne 0) { throw 'Git does not say which commit this is.' }
+    $version = "$commit, $(git show -s --format=%cs)"
+    blood build workspace.main --release --symbols -o target/workspace.exe
     if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
     # The command with which the AI uses a secret (pkg/command). It stays a console program, so that a shell waits for it.
     blood build command.main --release -o target/Workspace/secret.exe
@@ -21,6 +26,9 @@ try {
     blood build ws.main --release -o target/Workspace/ws.exe
     if ($LASTEXITCODE -ne 0) { throw 'The build of ws.exe failed.' }
 } finally { Pop-Location }
+$version | Out-File -Encoding ascii (Join-Path $to 'version.txt')
+# The names of its functions. Blood looks for them in the folder of the program when that dies, and writes them into the report (compiler/llvm/llvm_crash_unwind.blood:936 of v0.0.28).
+Copy-Item -Force (Join-Path $target 'workspace.pdb') $to
 $tool = (Get-Command rust-objcopy, llvm-objcopy -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 # A window program. Without this, Windows opens a black console window next to it; the package file of Blood 0.0.21
 # refuses linker flags (docs/guide/ffi.md), so the finished file is changed.
