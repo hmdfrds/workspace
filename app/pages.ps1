@@ -15,7 +15,7 @@ $null = New-Item -ItemType Directory $page, "$folder/Custom/desk", $shop, "$fold
 [IO.File]::WriteAllText("$shop/orders.js", "export const VAT = 0.2`n")
 # A server as Maven and npm start one: a script of cmd.exe, and below it the process that listens.
 [IO.File]::WriteAllText("$shop/server.js", "require('http').createServer((_, to) => { to.setHeader('Content-Type', 'text/plain'); to.end('from the shop') }).listen(+process.argv[2], '127.0.0.1', () => console.log('listens'))`n")
-[IO.File]::WriteAllText("$shop/serve.cmd", "@ping -n 26 127.0.0.1 >nul`r`n@node server.js %1`r`n")
+[IO.File]::WriteAllText("$shop/serve.cmd", "@node server.js %1`r`n")
 git -C $shop init -q -b main
 git -C $shop add -A
 git -C $shop -c user.name=Ana -c user.email=ana@example.org commit -qm 'The tax'
