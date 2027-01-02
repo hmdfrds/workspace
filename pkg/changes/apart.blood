@@ -8,6 +8,10 @@ namespace changes
 /// So many rows are asked for in one question [measured on the largest of our projects: the first ones are there after 0.4 to 1.6 s, and all in one go held 1.7 GB].
 priv const ROWS_AT_ONCE: u64 = 50
 
+/// How git is left alone in a project in which it said nothing for some rows. A pause, then all of these rows are asked, one portion after the other, and where some are silent still a longer pause
+/// follows (`reading.Hush`). `heard`: the commits that were answered since the pause ended. It lives as long as a row of the project is silent, and no longer (`State.hush`).
+pub struct Quiet { hush: reading.Hush = reading.Hush {}, heard: std.Map<str, bool> = std.Map.new<str, bool>() }
+
 /// How many rows a comparison has of each kind. `open`: nobody has looked yet. `lines`: what they brought stands there, and no commit is known that brought it. That is less than there
 /// (`repo.Is.Lines`), so they stand with what is missing.
 @derive(Copy, Eq)
@@ -59,15 +63,22 @@ fn State.settle(mut s: State) {
         s.ask_arrived(x, places)
         return
     }
-    // Nobody is without an answer, so now those that may get a better one.
-    while s.again.len() > 0 {
-        let store = s.again[0].0.clone()
-        let some = std.Map.new<str, bool>()
-        for (of, sha) in s.again { if of == store && some.len() < ROWS_AT_ONCE { some.insert(sha.clone(), true) } }
-        s.again.retain(|a| a.0 != store || !some.contains(a.1))
-        let .Some(x) = s.stories.find_index(|t| t.store == store) else { continue }
-        let places = [n for n in 0..s.stories[x].arrived.len() if some.contains(s.stories[x].entries[n].sha)]
-        if places.len() > 0 { s.ask_arrived(x, places); return }
+    // Nobody is without an answer, so now those that may get a better one: what something moved for, and then what git was silent about, when it was left alone long enough.
+    for x in 0..s.stories.len() {
+        let t = s.stories[x]
+        let moved = s.once_more.lookup(t.store) ?? std.Map.new<str, bool>()
+        let quiet = s.hushed.lookup(t.store)
+        let places: Vec<u64> = []
+        for n in 0..t.arrived.len() {
+            if places.len() == ROWS_AT_ONCE { break }
+            let silent = t.arrived[n] is .Some(a) && a.is_silent()
+            if moved.contains(t.entries[n].sha) || silent && quiet is .Some(q) && q.hush.over() && !q.heard.contains(t.entries[n].sha) { places.push(n) }
+        }
+        if places.len() == 0 { continue }
+        for n in places { let _ = moved.remove(t.entries[n].sha) }
+        s.once_more.insert(t.store.clone(), moved)
+        s.ask_arrived(x, places)
+        return
     }
 }
 
@@ -86,29 +97,37 @@ fn State.take_arrived(mut s: State, store: str, line: str, end: str, found: Vec<
         let places = std.Map.new<str, u64>()
         for n in 0..found.len() { places.insert(found[n].change(), n) }
         for n in 0..s.stories[x].arrived.len() { if places.lookup(s.stories[x].entries[n].sha) is .Some(nth) { s.stories[x].arrived[n] = .Some(found[nth].clone()) } }
-        if found.any(|a| a.is_silent()) { s.hushed.insert(store.clone(), (s.hushed.lookup(store) ?? reading.Hush {}).again()) } else { let _ = s.hushed.remove(store) }
+        if s.hushed.lookup(store) is .Some(q) && q.hush.over() { for a in found { q.heard.insert(a.change(), true) }; s.hushed.insert(store.clone(), q) }
+        s.hush(x)
         s.weave()
     }
     s.settle()
 }
 
-/// Every look at the projects asks once more where git said nothing, and then less and less often.
+/// What the rows of a project say about its git. The first silence begins a pause, and so does one that is left when every silent row was asked since the last.
+priv fn State.hush(mut s: State, x: u64) {
+    let t = s.stories[x]
+    let silent = [t.entries[n].sha.clone() for n in 0..t.arrived.len() if t.arrived[n] is .Some(a) && a.is_silent()]
+    if silent.len() == 0 { let _ = s.hushed.remove(t.store); return }
+    let q = s.hushed.lookup(t.store) ?? Quiet {}
+    let first = !s.hushed.contains(t.store)
+    if first || q.hush.over() && silent.all(|sha| q.heard.contains(sha)) { s.hushed.insert(t.store.clone(), Quiet { hush: q.hush.again() }) }
+}
+
+/// Somebody looked at the projects again, so a pause is one look shorter.
 fn State.look_again(mut s: State) {
-    for store in s.hushed.keys() {
-        let h = (s.hushed.lookup(store) ?? reading.Hush {}).passed()
-        s.hushed.insert(store.clone(), h)
-        if h.over() { s.ask_once_more(store, |a| a.is_silent()) }
-    }
+    for store in s.hushed.keys() { if s.hushed.lookup(store) is .Some(q) { s.hushed.insert(store.clone(), Quiet { hush: q.hush.passed(), ..q }) } }
     s.settle()
 }
 
-/// Something moved in this project, so what was not on this computer can be here now.
-fn State.ask_unread(mut s: State, store: str) { s.ask_once_more(store, |a| a.is_unread()) }
-
-priv fn State.ask_once_more(mut s: State, store: str, which: |repo.Arrival| -> bool) {
-    let waits = std.Map.new<str, bool>()
-    for (of, sha) in s.again { if of == store { waits.insert(sha.clone(), true) } }
-    for t in s.stories { if t.store == store { for n in 0..t.arrived.len() { if t.arrived[n] is .Some(a) && which(a) && !waits.contains(t.entries[n].sha) { s.again.push((store.clone(), t.entries[n].sha.clone())) } } } }
+/// The history of this project was read anew, because something moved there. What was not on this computer can be here now, and a row that git was silent about can be gone.
+fn State.something_moved(mut s: State, store: str) {
+    let .Some(x) = s.stories.find_index(|t| t.store == store) else { return }
+    let t = s.stories[x]
+    let all = std.Map.new<str, bool>()
+    for n in 0..t.arrived.len() { if t.arrived[n] is .Some(a) && a.is_absent() { all.insert(t.entries[n].sha.clone(), true) } }
+    s.once_more.insert(store.clone(), all)
+    s.hush(x)
 }
 
 /// While the older version stands where it stood, what was found of a commit holds, whatever came or went around it. An answer that comes with the history is the newer one.
@@ -200,6 +219,9 @@ priv fn halves_said(mut v: ui.View<Msg>, c: State, wide: f32) -> Said {
     let high = rows.len().to_f32() * SAID_ROW + 12.0 + (if below { TURN } else { 0.0 })
     Said { rows, below, high: std.num.max(high, c.count_height()) }
 }
+
+/// So much higher it is than `count_height` says, which is less room for the list.
+fn said_over(mut v: ui.View<Msg>, c: State, wide: f32) -> f32 { halves_said(mut v, c, wide).high - c.count_height() }
 
 /// The number above the list, and the way to the other half.
 priv fn halves_line(mut v: ui.View<Msg>, c: State, said: Said) needs { look.Theme } {

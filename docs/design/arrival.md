@@ -42,7 +42,7 @@ flowchart TD
 
 7. **What could not be read is never a no**, and it takes nothing away from what was read.
    - Three things can be missing, and each costs only what hangs on it: the change itself, the commit that may have brought it, or what the line has today. When the second is missing and all lines stand there, they are there.
-   - Some of it stays away: a commit with more than 500 files, or contents that a clone never fetched. Something else is only silent: a git that took too long. The answer says which of the two it is, and only the second is asked again by itself.
+   - Each answer says when the same question can bring more (`repo.Again`): **soon**, when git only took too long; **when something moved**, for contents that a clone never fetched; **never**, for a commit with more than 500 files or where the history that was read ends. The last needs another question, as after `git fetch --unshallow`.
    - **"Not there" needs the whole history of the line since the change was written.** Where the reading ends later than that, in a shallow clone or behind the newest 200,000 commits, a copy could lie behind the end. So it is not known.
 
 **A row with several commits** is asked commit by commit. All there: there, and only as sure as the least sure of them. Else all that it brought is asked as one.
@@ -56,7 +56,7 @@ Code: [known.blood](../../pkg/repo/known.blood) (names), [arrival.blood](../../p
 - The list shows what the older version lacks. What it has already is one click away, each row with its commit there.
 - **Lines without a commit stay with what is missing**, and the line above counts them by themselves ("28 by their lines alone"). They finish no work: 14 of 1,317 commits looked so before they had landed.
 - **An answer belongs to a commit and to the place where the older version stood**, never to a place in the list. So whatever comes to the newer version, nobody asks twice. When the older one moves, everything is asked anew.
-- **Where git said nothing it is asked again** at the next look, then after two, four and at most 64 of them, as on the Map (`reading.Hush`). What is not on this computer is asked again when something moved in the project. Until then the old answer stays.
+- **Where git said nothing it is asked again** after a pause: one look at the projects, then two, four and at most 64, as on the Map (`reading.Hush`). When the pause is over, every silent row of the project is asked once, and the next pause begins after the last of them. The project is left alone as long as one of its rows is silent, and that is read from the rows, never kept beside them. What is not on this computer is asked again when something moved in the project. Until then the old answer stays.
 - A list that is empty says "every change" or "no change" only when all of it was read ([nothing.md](nothing.md)).
 - "Ask" gives the AI both halves with the same words.
 
