@@ -61,6 +61,7 @@ extern struct Workspace_views {
     uint64_t presses, press;        // all presses, and the last one that gave our window the keys
     BOOL down;                      // it is still held
     uint32_t last_wait;
+    BOOL away;                      // our window is small or hidden
     BOOL pulled; SIZE size;         // the edge of the window is pulled, and the size from before
 } workspace_views;
 #define g workspace_views
