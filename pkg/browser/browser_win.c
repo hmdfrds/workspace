@@ -354,6 +354,6 @@ void workspace_view_end(void) {
     RemoveWindowSubclass(g.window, heard, OURS);
     workspace_view_empty();
     // The three texts stay: the thread that goes ahead may still read two of them, and the program ends.
-    g.window = NULL; g.keys = 0; g.pulled = g.down = g.warming = FALSE;
+    g.window = NULL; g.keys = 0; g.pulled = g.down = g.warming = g.hidden = g.away = FALSE;
     CoUninitialize();
 }
