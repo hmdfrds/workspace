@@ -13,12 +13,14 @@ foreach ($n in 1..4) { New-Task "20260601-10000$n" "Task $n" }
 @{ window = Get-Place } | ConvertTo-Json | Set-Content "$folder/settings.json"
 $env:WORKSPACE_FOLDER = $folder
 
-# `$Meanwhile` is done while the button is down.
+# `$Meanwhile` is done while the button is down. The window looks at the files when it gets the focus, so that comes last: the look finds what `$Meanwhile` wrote, and its answer comes
+# before the button is up. Windows gives the focus first. Then the answer can be there before the press whenever this script is held up between the two, the row has moved already, the
+# one above is opened rightly, and the build is red (#1244).
 function Send-Click([IntPtr]$Window, [int]$At, [int]$Held, [scriptblock]$Meanwhile = {}) {
     Send-Message $Window 0x200 0 $At    # WM_MOUSEMOVE
-    Send-Message $Window 7 0 0          # WM_SETFOCUS
     Send-Message $Window 0x201 1 $At    # WM_LBUTTONDOWN
     & $Meanwhile
+    Send-Message $Window 7 0 0          # WM_SETFOCUS
     Start-Sleep -Milliseconds $Held
     Send-Message $Window 0x202 0 $At    # WM_LBUTTONUP
 }
@@ -76,8 +78,6 @@ try {
         Send-Message $window 8 0 0      # WM_KILLFOCUS
         # The window looks at the files when it comes back, but not twice within two seconds. The list has to stand there again by then too.
         Start-Sleep -Milliseconds 2200
-        # The press comes first and the new task after it. The other way round this script can be held up between the two, mostly by its own garbage collection in round 4:
-        # then the row has moved before the press, the one above is opened rightly, and the build is red (#1244).
         Send-Click $window $second 100 { New-Task "2026070$round-100000" "New one $round" }
         $typed = "typed$([char](96 + $round))"
         $clock = [Diagnostics.Stopwatch]::StartNew()
