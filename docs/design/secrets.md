@@ -100,7 +100,7 @@ Undo of a change needs the entry exactly as that change left it. Only a confirme
 
 ## When an agent needs a new secret
 
-An agent can ask for one in [Secrets](../../pkg/secrets/request.blood) ([#1173](https://github.com/hmdfrds/workspace/issues/1173)). Only a person presses **Save** or **Generate and save**. A request leaves the page and the keys where they were. The menu says **Secrets (1)**. A page with a script cannot make or read a request.
+An agent can ask for one in [Secrets](../../pkg/secrets/request.blood) ([#1173](https://github.com/hmdfrds/workspace/issues/1173)). Only a person presses **Save** or **Generate and save**. A request leaves the page and the keys where they were. The menu says **Secrets (1)**. A page with a script cannot make or read a request ([why](pages.md#what-a-page-asks-of-workspace)).
 
 ```text
 ws secrets request parcels enter host=shop.example user=desk
