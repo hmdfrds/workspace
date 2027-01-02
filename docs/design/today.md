@@ -215,6 +215,7 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
 
 - **Allow for new lines** applies to new assignments from this window. The lead and its helpers gain no
   permission. **Stop for this project** works even with the drive unplugged.
+- The tick stands at what is allowed for the server and branch that are shown, the bar at what is only looked at (#969).
   Stop, Leave out and Remove take permission away, even on the last click before closing.
   A push already in progress may still arrive. A server can keep uploaded commits even if it refuses the name.
 - Only the window holding `open.lock` can use the choice. Windows protects `branches.allowed` for the
