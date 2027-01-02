@@ -98,6 +98,61 @@ A later reading for the screen cannot change what a click meant. Add still needs
 
 Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. A form opened again before an answer takes the new rows only if nobody has changed them. Otherwise the second edit still compares with the details it showed. A name typed in that second form stays. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
 
+## When an agent needs a new secret
+
+An agent can ask for one in [Secrets](../../pkg/secrets/request.blood) ([#1173](https://github.com/hmdfrds/workspace/issues/1173)). Only a person presses **Save** or **Generate and save**. A request leaves the page and the keys where they were. The menu says **Secrets (1)**. **Review request** stands in the title row: beside the field for a new name it looked like the button of that field, and it made the field shorter. In a narrow window it takes the place of the title, and in the narrowest it only says **Review**. There the button beside it says **Old passwords** from the start, so nothing moves when a request comes. It takes no keys: a space that somebody types would press it. It stands above the list of old passwords too. A page with a script cannot make or read a request ([why](pages.md#what-a-page-asks-of-workspace)).
+
+```text
+ws secrets request parcels enter host=shop.example user=desk
+ws secrets request parcels generate
+ws secrets status TICKET
+```
+
+The first two lines are alternatives. `enter` leaves the password to the person. `generate` makes it on this computer from 24 random bytes at approval. No value goes into the command or its answer. The name and details are visible. Keep passwords out of both. A password already given to an agent in ordinary text cannot be taken back.
+
+| What the caller hears | What it knows |
+| --- | --- |
+| Running | One request is waiting for the person, or is being saved, with its ticket. Ask for this ticket again. |
+| Done | The requested name was saved. This says nothing about a later change. |
+| Refused | Nothing was saved, and why: the person refused it, the name is taken, another request waits, or what does not fit. |
+| Unknown | Check Secrets. A missing receipt does not mean that the write failed. |
+
+**Whether a name is free** is asked of the file each time. Until Secrets is opened for the first time the window knows no names. The agent would hear that the name is free, and the person would type a password for nothing (`State.asked`).
+
+Each answer is a sentence, because whoever asks in a shell sees no status. A reason repeats nothing of the call: what does not fit can be a password.
+
+**What an AI is told.** To look at the names first, then to ask for `generate` or `enter`, to tell the person that it waits in Secrets, and never to let the person write a password to it. Until #1173 it was told that they may write one in the chat between two `||`. That is true only of the chat in the window. An AI in a terminal passed it on, and it reads what is written to it. With the new words 81 of 81 answers were right, with Claude Haiku and Sonnet, and no command had a password in it ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1173-new-secret/agent.md)).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Waiting: an agent asks
+  Waiting --> Open: Review
+  [*] --> Open: Type a password
+  Open --> Saving: Save, Enter, or Generate and save
+  Open --> Waiting: another place, without the letters, or with those that the disk refused
+  Open --> [*]: Cancel or Esc. One's own ends in another place too
+  Saving --> Waiting: the disk says no, with the letters and the reason
+  Saving --> [*]: saved, not certain, or the name is taken
+```
+
+**Save takes the form away**, as in Edit. A slow disk holds nobody: the page is there again, says what is being saved, and its list has the keys, after **Cancel** too. In the field for a new name a second Enter, or one that is still held down, would save the clipboard under the name that stands there. When the disk says no, what was typed is kept in the window: the page says why, and **Review request** (or **Review password**) opens the form with it, also after a look at another place. It does not open by itself, for by then somebody may be writing elsewhere. The other pages say above their words that it is not saved, until somebody has read that.
+
+**Only other words take the decision back** (`State.input`): a letter, a deletion, a paste, **Clear**. A click, an arrow or a paste that fails leaves the words as they were decided, and the window goes on holding them. Before, each of these took the reason away, and then a close lost the password without a word. After a paste that failed there is no **Save** before the words are others: Enter would save those that the person wanted to replace.
+
+**Esc refuses a request only from inside of its form**, and not from the chat or the menu. Blood gives a key to what has the keys and never to what lies around it, so the field, each button and the form have their own (`refuses` in `pkg/secrets/private.blood`), and a test walks through every stop of Tab. Where there is no field to type in, the form itself has the keys: on **Cancel** a second Enter on **Review request** would refuse it.
+
+When somebody else took the name meanwhile, the request of an agent ends, and the agent chooses another one. A password that one types oneself stays, as after any refusal, for it may stand nowhere else: **Cancel** gives it up, and then it can have another name.
+
+**At the close** a decision counts like a password in a page (#1095, [saving.md](saving.md)): the window waits until the vault has it. Refused, before the cross or after it, it says so with the reason, tries the same words again every two seconds, and has no "Close anyway". **Keep editing** leads back, and **Cancel** in Secrets gives it up. Words that were typed and never decided go with the window, as with Cancel. Tests: "Close in the same frame …" and "a password decided in Secrets …" in `app/leaving_tests.blood`.
+
+One pending request. While it waits, a person cannot begin one of their own: the page says so, and **Cancel** makes room. Asking again with the same name, method and details returns its ticket. A different offer is refused while this one waits. The last 200 answers belong to this window only. Cancel or Esc discards the entry before Save and is the refusal that the agent hears about. Going to another place decides nothing: the letters are gone, and the request waits in the menu as before. A late press or clipboard answer for it has no say in a later decision. A lost answer, restart or unknown ticket is no reason to try again automatically.
+
+**Type a password** uses the same [private field](../../pkg/look/masked.blood) without an agent. Type or paste one line. Keep spaces as entered. Only what ends the line behind a pasted password is left out, for a terminal copies it along. Enter saves. For a value with several lines use **Add from the clipboard** as before. The field draws dots. Its accessible description says whether it is filled. Blood 0.0.28 has no way to call it a password field, so a screen reader calls it a group; this was read in its code and not tried with one. It has no Copy, Cut or Undo, and takes no word from an input method. For those letters paste one line. Other fields keep their usual input. Paste and Save each check the request and edit they came from. Moving the selection and moving it back counts as a change.
+
+The [worker](../../pkg/secrets/keeper.blood) writes the value and visible details together by the chosen name. An existing name or former name refuses the whole addition. It never turns into Replace. An uncertain write stays unknown even after a successful reading of the list.
+
+[Two proposals and their objections](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1173-new-secret/design.md) · [Selection and delayed paste](https://github.com/hmdfrds/workspace-evidence/blob/f966da7bef0bd4afd3317c0b009824130f49a5b7/docs/design/trials/1173-new-secret/input.md) · [Windows password fields](https://learn.microsoft.com/en-us/dotnet/api/system.windows.forms.textbox.passwordchar?view=windowsdesktop-10.0#remarks) · [Why a password stays out of arguments](https://www.1password.dev/cli/reference/management-commands/item)
+
 ## What has to hold
 
 | | Test |
@@ -108,6 +163,16 @@ Undo of a change needs the entry exactly as that change left it. Only a confirme
 | A refused save and a lost answer after saving are told apart | `pkg/secrets/keeper_tests.blood` |
 | In a small window nothing in the form is cut: "Cancel" and "Save" have a row of their own, the other buttons go on in the next one, and the name of a detail takes at most 30 % of its row (#1060) | `pkg/secrets/edit_tests.blood` |
 | Nothing is written before Save, and nothing at all by Escape or by going elsewhere | `pkg/secrets/edit_tests.blood` |
+| A request that comes, or waits, moves nothing and takes no key, above the old passwords too | `pkg/secrets/request_tests.blood` |
+| A password that the disk refused is there again after Save, with the reason, also after going elsewhere | `pkg/secrets/request_tests.blood` |
+| A click, an arrow and a paste that fails leave a refused password decided, and a close tries it again | `pkg/secrets/request_tests.blood` and `app/leaving_tests.blood` |
+| A taken name is refused right after a start, and when the file got it since the last look | `app/secret_request_tests.blood` |
+| Esc outside of the form, and a second Enter on the button that opens it, decide nothing | `app/secret_request_tests.blood` and `pkg/secrets/request_tests.blood` |
+| What the disk refused is said above the other pages until it is read | `app/secret_request_tests.blood` |
+| While a slow disk saves one, the page can be used and the agent hears that it is being saved | `pkg/secrets/request_tests.blood` and `app/secret_request_tests.blood` |
+| Only a press on the form that is open now saves something, and an old clipboard answer changes nothing | `pkg/secrets/request_tests.blood` and `pkg/look/masked_tests.blood` |
+| The password being typed is in no picture, and in nothing that a screen reader is told | `pkg/secrets/request_tests.blood` |
+| A letter for the chat leaves the page that Lead shows on the screen, in Secrets too | `app/hands_tests.blood` |
 | Undo brings back what the file held, also after the secret got another name | `pkg/secrets/edit_tests.blood` |
 | Another name takes the details along | `pkg/secrets/edit_tests.blood` |
 | What a command prints of a detail is not made dots: `5432` or `localhost` would vanish from every answer | `pkg/command/command_tests.blood` |
