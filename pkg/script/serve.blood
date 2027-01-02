@@ -1,0 +1,140 @@
+/// The programs of custom pages that stay up, as processes (#1195, docs/design/pages.md, "A program that stays up"). It starts them, looks whether they are up, and ends them. What is to be done says the book
+/// (pkg/pages/servers.blood), which also knows what each of them means.
+///
+/// - **Up** is somebody who listens at its port and was not there before it, a text in what it prints, or that it has run for a second. The port is asked of the system (serve_win.c). Whose it is tells the time at which
+///   a process began, and not whether it is a child of ours: a daemon from before, as Gradle has one, starts the server for us (workspace-evidence, docs/design/rounds/page-servers/critic.md, part 1).
+/// - **What it prints goes into a file of its own**, and not through a pipe: one that nobody empties holds the program up. A server wrote 1.5 MB in 0.1 s into a file, and half of it in 12 s into a pipe that was read once
+///   a second (the same place, part 2). How it is read and kept short: printed.blood. The file lies in the room of the program, which is cleared when Workspace ends, or at the next start (pkg/files/room.blood), for a password can stand in it.
+/// - **Its end is over when its port is free.** That was 2 to 4 ms after all its processes were gone, and whoever starts it again at once would hear that the port is taken.
+///
+/// Nothing here waits for a process, as in process.blood.
+/// Tests: serve_tests.blood, and page_live_tests.blood with the engine itself.
+namespace script
+
+/// What only the system knows about programs (serve_win.c).
+pub shareable extern service Machine {
+    @target(os = "windows")
+    priv fn listens(port: u32, born: u64) -> u64 = "workspace_port_listens";
+    @target(os = "windows")
+    priv fn born(pid: u32) -> u64 = "workspace_process_born";
+    @target(os = "windows")
+    priv fn name(pid: u32, @ptr mut into: [u8], room: u32) -> u32 = "workspace_process_name";
+}
+
+/// So often it is looked at until it is up, and afterwards [choice]. A look took 0.15 ms.
+priv const SOON: u64 = 100_000_000
+priv const LATER: u64 = 1_000_000_000
+/// One without a sign is up when it has run so long [choice]: what is missing or has a wrong word ends before.
+priv const RUNS: u64 = 1_000_000_000
+/// So long its port may be taken after its end. Then it is somebody else's [choice].
+priv const FREE: u64 = 1_000_000_000
+/// `child`: one, and none when it is being ended. `born`: when its first process began, in the time of Windows. `from`, `looked` and `ends` by the clock that never goes back; `ends` is 0 as long as nobody ends it.
+/// `up`: what the book knows. `was`: it was up once.
+struct Served { n: u64, what: pages.Serve, child: Vec<std.sys.IoChild>, said: Printed, born: u64, from: u64, looked: u64 = 0, up: bool = false, was: bool = false, ends: u64 = 0, how: str = "" }
+
+priv fn said_file(room: str, n: u64) -> str { "${room}/${n}.log" }
+
+fn Processes.serve(mut ps: Processes, n: u64, what: pages.Serve, room: str, tell: |move pages.Heard| -> ()) needs { Machine, std.sys.Clock, std.sys.Process } {
+    let (taken, _) = who_listens(what.port, 0)
+    if taken != 0 { tell(.Fell { n, how: "Port ${what.port} belongs to ${named(taken)}. Nothing was started.", began: false, printed: "", left: "" }); return }
+    let cmd = std.sys.command(what.program)
+    for a in what.args { std.sys.arg(mut cmd, a) }
+    if what.line != "" { cmd.raw_win_args = .Some(what.line.clone()) }
+    cmd.cwd = what.cwd.clone()
+    cmd.env = .Some(what.env.clone())
+    // It stays. The book ends it (pkg/pages/servers.blood).
+    cmd.timeout_ns = 0
+    let said = said_file(room, n)
+    let into = std.sys.Stream.File { path: said.clone(), append: true }
+    try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: into.clone(), stderr: into, own_group: true, reset_sigpipe: false })?
+        let born = when_born(child.pid())
+        ps.served.push(Served { n, what: what.clone(), child: [move child], said: Printed { file: said, text: if what.port == 0 { what.text.clone() } else { "" }, rest: std.bytes.Bytes.new() }, born, from: std.sys.Clock.now() })
+    } catch { std.sys.IoError { kind, .. } => tell(.Fell { n, how: "It could not be started: ${kind}. Nothing was started.", began: false, printed: "", left: "" }) }
+}
+
+/// With all that it has started, at once.
+fn Processes.halt(mut ps: Processes, n: u64) needs { std.sys.Clock, std.sys.Process } {
+    let ix = ps.served.find_index(|s| s.n == n) ?? return
+    ps.served[ix].end()
+}
+
+priv fn Served.end(mut s: Served) needs { std.sys.Clock, std.sys.Process } {
+    if s.ends != 0 { return }
+    for c in move std.mem.replace(mut s.child, []) { (move c).abort() }
+    s.ends = std.sys.Clock.now()
+}
+
+/// What each of them is now. True when there was something to tell.
+fn Processes.look(mut ps: Processes, tell: |move pages.Heard| -> ()) -> bool needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let some = false
+    let stay: Vec<Served> = []
+    for one in move std.mem.replace(mut ps.served, []) {
+        let s = move one
+        let now = std.sys.Clock.now()
+        if s.ends == 0 {
+            if s.ended_by_itself() is .Some(how) { s.how = how.clone(); s.end() }
+            else if now - s.looked >= (if s.up { LATER } else { SOON }) { s.looked = now; if s.state(now, tell) { some = true } }
+        }
+        if s.ends != 0 {
+            let (left, _) = who_listens(s.what.port, 0)
+            if left == 0 || now - s.ends >= FREE {
+                some = true
+                tell(.Fell { n: s.n, how: s.how.clone(), began: true, printed: last_said(s.said.file), left: if left == 0 { "" } else { named(left) } })
+                let Served { child, .. } = move s
+                for c in move child { (move c).abort() }
+                continue
+            }
+        }
+        stay.push(move s)
+    }
+    for s in move stay { ps.served.push(move s) }
+    some
+}
+
+/// Is it up? Tells it when that has changed.
+priv fn Served.state(mut s: Served, now: u64, tell: |move pages.Heard| -> ()) -> bool needs { Machine, std.sys.Fs } {
+    let up = if s.what.port != 0 {
+        let (own, older) = who_listens(s.what.port, s.born)
+        // Once it was up, one that is older and comes beside it does not end it: this one listens still.
+        if older != 0 && !s.was { tell(.Taken { n: s.n, who: named(older) }); return true }
+        own != 0
+    } else if s.what.text != "" { s.said.has_come() } else { now - s.from >= RUNS }
+    s.said.shorten()
+    if up == s.up { return false }
+    s.up = up
+    if up { s.was = true }
+    tell(.Seen { n: s.n, up })
+    true
+}
+
+priv fn Served.ended_by_itself(mut s: Served) -> Option<str> {
+    if s.child.len() == 0 { return .None }
+    match try { s.child[0].try_wait()? } catch { std.sys.IoError { .. } => return .Some("Nobody knows how it ended.") } {
+        .None => .None
+        // One that goes into the background ends well, and nobody can see or end what it has left there.
+        .Some(.Code(0)) => .Some("It ended by itself with 0.${if s.was { "" } else { " Use the command that stays." }}")
+        .Some(.Code(n)) => .Some("It ended by itself with ${n}.")
+        .Some(exit) => .Some("${end_of(exit)}.")
+    }
+}
+
+fn printed_by(room: str, n: u64, from: u64) -> pages.Heard needs { std.sys.Fs } { .Printed { n, from, text: last_said(said_file(room, n)) } }
+
+/// What is still held goes with the whole room.
+fn forget_said(room: str, n: u64) needs { std.sys.Fs } { std.sys.Fs.remove(said_file(room, n)) ?? () }
+
+/// Of those that listen at this port one that came after `born`, and one that was there before. 0: nobody, also for port 0, which is none.
+priv fn who_listens(port: u64, born: u64) -> (u64, u64) needs { Machine } {
+    let both = if port != 0 && std.os.target_os() == 2 { Machine.listens(port.to_u32(), born) } else { 0u64 }
+    (both % 4_294_967_296, both / 4_294_967_296)
+}
+priv fn when_born(pid: u32) -> u64 needs { Machine } { if std.os.target_os() == 2 { Machine.born(pid) } else { 0 } }
+
+/// "java.exe, process 4711"
+priv fn named(pid: u64) -> str needs { Machine } {
+    if pid == 4 { return "Windows itself, process 4" }
+    let into = Vec.filled(1_024, 0u8)
+    let n = if std.os.target_os() == 2 { Machine.name(pid.to_u32(), mut into, 1_024).to_u64() } else { 0 }
+    "${if n == 0 { "" } else { "${std.text.from_utf8_lossy(into[0..n])}, " }}process ${pid}"
+}
