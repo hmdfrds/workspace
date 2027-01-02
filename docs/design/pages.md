@@ -62,8 +62,8 @@ Lead has the same seven in its tool, with the values as names and values. All of
 | Tried | The bar | What came out |
 |---|---|---|
 | The program presses every act of the old and the new version, and shows what came out differently | 1 fault in 10 more than what the agent tries by itself | The same page with and without a fault: 290 of 413 against 215. In use, with a wished change beside the fault: 43 of 207 against 96, for most faults sit in what the change has added, and no old version has that |
-| The agent names its tries, and gets a table of what they gave in both versions | 10 more of 40 faults repaired than by checking once more | 36 against 34 |
-| The program presses, and only for a rule that was lost with the change, such as "never delete a branch that is not merged". There it shows more than the agent's tries, 13 of 26 against 7 | 3 of the 26 that it shows and an agent that checks once more does not repair | 0. Checking once more repaired 25 of 26 |
+| The agent names its tries, and gets a table of what they gave in both versions | 10 more of 40 faults repaired than by checking once more | 36 against 34. Only 6 were left to gain |
+| The program presses, and only for a rule that was lost with the change, such as "never delete a branch that is not merged". There it shows more than the agent's tries, 13 of 26 against 7 | 3 of the 26 that it shows and an agent that checks once more does not repair | 0. Checking once more repaired 25 of 26. 17 more faults in old lines, such as a wrong number, were not asked. The program shows 11 of them |
 
 The numbers in use were measured when the first ones were known already, and the last row after the review of this answer. Not shown: the faults were planted, one at a time. The agent was asked afresh, with the world of the page beside it. Neither the line in the guide was tried, nor an agent that has just written the page.
 
