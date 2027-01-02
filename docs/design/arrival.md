@@ -41,7 +41,7 @@ flowchart TD
 6. **Taken back**: a revert names it by number, or quotes its title. Then the lines have the last word, and where a change has no lines to compare the message has it (#132). A revert that was itself taken back counts for nothing.
 
 7. **What could not be read is never a no**, and it takes nothing away from what was read.
-   - Three things can be missing, and each costs only what hangs on it: the change itself, the commit that may have brought it, or what the line has today. When the second is missing and all lines stand there, they are there.
+   - Three things can be missing, and each costs only what hangs on it: the change itself, the commit that may have brought it, or what the line has today. When the second is missing and all lines stand there, they are there. Each of several commits that may have brought it has its own gap: what one of them proved stands, whatever another one hides.
    - Each answer says when the same question can bring more (`repo.Again`): **soon**, when git only took too long; **when something moved**, for contents that a clone never fetched; **never**, for a commit with more than 500 files or where the history that was read ends. The last needs another question, as after `git fetch --unshallow`.
    - **"Not there" needs the whole history of the line since the change was written.** Where the reading ends later than that, in a shallow clone or behind the newest 200,000 commits, a copy could lie behind the end. So it is not known.
 
