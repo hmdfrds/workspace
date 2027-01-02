@@ -38,5 +38,6 @@ flowchart TB
 **Left open**
 - The reason why something is off is heard and not seen at the control: Blood reports no mouse over what takes no click. The area says it in words beside the control, until the offers of the council bring one line for it.
 - What is at work is a group and no button for a screen reader, for Blood calls only what takes a click a button. It keeps its name and says "working". The same goes for what is off in a row or under somebody's fingers: it says "unavailable" and why.
+- `look.password` (#1173) is a field that draws only dots, and Secrets alone has it. It is on no page of samples, for no field is there yet: each area still draws Blood's own one with colours of its own. It comes there with the first field of the set.
 - The words in a chosen row keep their colour. A contrast theme of Windows needs another one there (#1047).
 - A screen reader was not tried.

@@ -169,7 +169,7 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 
 - The value for "Show" and for the clipboard comes with the answer. Whoever pressed "Hide", went to another place or asked for another one meanwhile does not get to see it.
 - A new name goes into the vault first, and only then into the notes. When the vault refuses it, no note is changed.
-- What was typed into the form of a secret is there again when the disk refuses it.
+- What was typed into the form of a secret is there again when the disk refuses it. For a new password the form opens with a click and not by itself ([why](secrets.md#when-an-agent-needs-a-new-secret)).
 - Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
 
 **A password still being written** ([#1110](https://github.com/hmdfrds/workspace/issues/1110)) holds the whole edit in memory. Enter, leaving the page and closing the window all keep it there. Only the affected page waits. A different day can save while this one is off screen. No new version of the held edit reaches History, a recovery file or a message.

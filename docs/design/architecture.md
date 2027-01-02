@@ -53,6 +53,7 @@ flowchart LR
 - **It comes by itself, and takes no letter from anybody** (#929). Nobody is asked first: whoever asked Lead has said yes already (30 December 2026). [The hands](../../app/hands.blood) decide when.
   - While somebody writes on the page, holds the mouse, or has Search or a quick note open, what was found waits. It comes after one second without a letter. After twenty seconds the call ends and Lead gives the link in its answer.
   - The first key that writes brings the own page back, and then the same key is handed on. So it stands where the caret was. Keys that only look (PageDown, Ctrl+C) stay with Lead's page.
+  - In Secrets the window takes one key at a time even when nothing covers it, so that a word from an input method is never taken for letters of a password (#1173).
   - Whoever writes to the AI is not on the page, so it comes at once and the field keeps the keys.
   - [The test](../../app/hands_tests.blood) writes a sentence without a pause in each kind of field and lets the page come in between.
   - An input method (Japanese, Chinese, Korean) is on over Lead's page too, for the field below it. So the first letter that goes home is part of the word ([how](page-blocks.md#a-word-that-is-not-finished), #949).
