@@ -69,7 +69,7 @@ flowchart LR
   - During a lookup the visit stays on screen. Back or another choice ends that lookup. An independent click on the original page can still finish.
   - A first edit can reach the ordinary page only after it opens. The [tests](../../app/open_visit_tests.blood) also cover a second click before Git answers.
 - **Everything is asked for first and opened then** (#670). A worker looks for this one page, commit or file after the question was put, so it does not matter what the page below
-  has read, and an AI can write a page and show it at once. Only a day needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
+  has read, and an AI can write a page and show it at once. Only a day without marks needs no question: it is there from the first letter on. Nothing is covered before it is found, and the end is always one of these (`app/reach.blood`):
 
 ```mermaid
 stateDiagram-v2
