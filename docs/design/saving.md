@@ -223,8 +223,8 @@ stateDiagram-v2
 
 **What the program only remembers** is what somebody saw last of each page (`seen.json`, `pkg/wiki/seen.blood`) and who wrote the last words (`written.json`, `pkg/files/marks.blood`). Nobody waits for these.
 
-- The worker reads both together with the pages, the first time. So the answer that brings the pages also says what is new in them, and the window has read nothing.
-- What is done to the pages before that answer is laid aside, and taken in with it.
+- The worker reads both before the pages, the first time, and they come as an answer of their own. So the answer that brings the pages says what is new in them, the window has read nothing, and one that closes meanwhile loses nothing of it.
+- What is done to the pages before that is laid aside, and taken in with it.
 - Nothing goes over `written.json` before it was read: it says whose the words of a killed program are.
 - Each of the two is whole every time, and one of it is on its way at a time. The next one has everything that came meanwhile. Before, each look sent one more, and a slow disk still wrote them when the window was long closed. The notes on the map that the disk refused are tried again by the same rule.
 
