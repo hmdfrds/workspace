@@ -19,7 +19,8 @@ export default {
     // Says that there is something new to read about this conversation, once the window can hear it.
     let tell = async () => {}
 
-    // ---- Whose a session is. Ours carries the name of our file, and so does a copy of it: only the id in that file proves anything.
+    // ---- Whose a session is. Ours carries the name of our file, and so does a copy of it: only the id in that file proves anything. It also carries the place in which the window found this opencode:
+    // before #1229 a chat had the same id in Windows and in each Linux, and each of them has its own line in the file.
     const places = new Map()
     const whose = async id => {
       if (places.has(id)) return places.get(id)
@@ -33,10 +34,10 @@ export default {
       const me = await up(id)
       let top = me, via = id
       while (top.parentID) { via = top.id; top = await up(top.parentID) }
-      const file = top.metadata?.workspace?.file
+      const {file, linux = ''} = top.metadata?.workspace ?? {}
       // `via`: the helper below the top that it works for.
       if (typeof file !== 'string' || !/^[\w-]+$/.test(file)) return   // not kept: the word can come later
-      const place = {id, top:top.id, file, parent:me.parentID, via}
+      const place = {id, top:top.id, file, linux, parent:me.parentID, via}
       places.set(id, place)
       return place
     }
@@ -44,7 +45,7 @@ export default {
     const parsed = async (p, end) => {
       try {
         const all = JSON.parse(await fs.readFile(`${ctx.location.directory}/Chats/${p.file}${end}`, 'utf8'))
-        return {place:(all.next ?? all).at?.find(x => x.chat === p.top)}
+        return {place:(all.next ?? all).at?.find(x => x.chat === p.top && (x.linux ?? '') === p.linux)}
       } catch (e) { return {why:e?.code === 'ENOENT' ? 'gone' : 'unreadable'} }
     }
     const written = async p => {
@@ -123,14 +124,14 @@ export default {
     }
     const work = async id => turnOf(await history(id))
     // The orders that a Stop ended. `open`: those whose work was interrupted and never came to its end, by a pause or by a Stop that a correction followed. They go on together, under the number of the
-    // newest of them, so a higher one ends them all: that of an order which is no correction, or of the last Stop.
+    // newest of them, so a higher one ends them all: that of an order which is no correction, or of the last Stop. It can come into the very turn that was stopped, and ends what stands there too.
     const number = m => count(m.metadata?.workspaceStop)
     const ended = (rows, stop) => {
       const all = new Set()
       let open = [], turn = [], last = 0
       for (const m of rows) {
         if (m.type === 'user') {
-          if (number(m) > last && !m.metadata?.workspaceCorrects) { for (const id of open) all.add(id); open = [] }
+          if (number(m) > last && !m.metadata?.workspaceCorrects) { for (const id of [...open, ...turn]) all.add(id); open = []; turn = [] }
           last = Math.max(last, number(m))
           turn.push(m.id)
         }
