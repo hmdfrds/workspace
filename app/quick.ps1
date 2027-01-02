@@ -69,45 +69,6 @@ function Measure-Twice([int]$Lines, [int]$Tasks, [switch]$Typing) {
     if ($two.Written -lt $one.Written) { $two } else { $one }
 }
 
-# Only on the draft for #1102. No timings are taken here.
-function Test-FirstLetter([string]$Choice) {
-    $folder = New-Folder 100 0
-    $env:WORKSPACE_FOLDER = $folder
-    $env:WORKSPACE_TRIAL_1102 = $Choice
-    $file = "$folder/Today/$(Get-Day).md"
-    if ($Choice -eq 'plain') { [IO.File]::WriteAllText($file, ("ordinary words on the page`n" * 100)) }
-    $process = Start-Process $Program -PassThru
-    try {
-        $window = Wait-Window $process
-        if ($Choice -eq 'late') { Start-Sleep -Milliseconds 700 }
-        if ($Choice -eq 'key') {
-            Send-Message $window 7 0 0
-        } elseif ($Choice -eq 'edge') {
-            $at = Get-Point $window 248 250
-            Send-Message $window 7 0 0
-            Send-Message $window 0x200 0 $at
-            Send-Message $window 0x201 1 $at
-            Send-Message $window 0x202 0 $at
-        } else { Enter-Page $window }
-        Send-Letter $window 'q'
-        $dpi = [Workspace.Screen]::GetDpiForWindow($window)
-        $rect = [Workspace.Screen]::Client($window)
-        Start-Sleep -Milliseconds 2300
-        $end = [Workspace.Screen]::Client($window)
-        $seen = [IO.File]::ReadAllText($file).IndexOf('q')
-        Send-Message $window 0x10 0 0
-        if (-not $process.WaitForExit(15000)) { throw "Trial $Choice failed to finish" }
-        $saved = [IO.File]::ReadAllText($file).IndexOf('q')
-        Write-Host "Trial $Choice dpi $dpi client $rect to $end byte $seen after close $saved bits $($process.ExitCode)"
-    } finally {
-        Stop-Program $process
-        Remove-Trial $folder
-        Remove-Item Env:WORKSPACE_TRIAL_1102
-    }
-}
-
-foreach ($choice in 'sample','top','late','edge','plain','sample','top','edge','top','sample') { Test-FirstLetter $choice }
-
 $page = New-Page 10000
 $before = [Workspace.Work]::Yardstick($page)
 # The first start of a new file does not count: Windows loads and scans it then, which took 2.7 s once in 15 (#837).

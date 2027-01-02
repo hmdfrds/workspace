@@ -301,6 +301,7 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 | what 10,000 lines add to the work of a letter, in yardsticks | 15 | **18.6 to 25.8** | 7.6 to 13.0 |
 
 - **The yardstick** is a fixed piece of work that the same machine does just before and after: to walk through 10,000 lines and their words. GitHub gives six kinds of processors, on which the same program needs up to twice as long. In milliseconds a slow program on a quick machine looked like a quick one on a slow machine, and about once in 70 builds a program without a fault was called too slow (#837).
+- **The first click goes to the left margin of Today** (#1102). `Enter-Page` in `app/window.ps1` uses the scale of the window. A fixed pixel can land in chat at 150%, and among the words a link or a tag can take the click. The first letter follows at once.
 - **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
 - **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
 - **A start that took too long is measured once more, and the lower one counts (#1077).** Whatever else runs on the machine only adds time: in 33 runs the start with 1,000 tasks took 0.4 s in the middle and once 2.05 s. The run says when it measured again.
