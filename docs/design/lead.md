@@ -128,7 +128,9 @@ Then three requests whose repair had not been asked about, or that had become wo
 
 Three requests that no words were tried with were named right in 24 of 24 and on the screen in 23 (round 8). One sentence in the long text that sends Lead to both lists, and to the other one when the first has nothing, was tried there too: 83 of 88 named instead of 88 of 88, so it is not in.
 
-**What came before the day on which you looked last is not in `changes`.** What came today stays in it until tomorrow, also after a look (#1136). But "who changed it on Monday?" can ask for a change that the list no longer has. Then the smaller model told the person in 18 of 18 chats that it found nothing, with the words before and with the new ones, and the larger one found it in 4 of 6, by asking about the file (`about`). The requests said "today", so this shows what happens when the list has nothing, and not how often that is. A sentence about older changes was tried and helped nobody, and with it two of six could not say when the rates were changed. So it is not in the program. The list has to be asked for a day, and that is [#1146](https://github.com/hmdfrds/workspace/issues/1146).
+**An older change is asked for with its time (#1146).** What came today stays in the list until tomorrow, also after a look (#1136). What came before the day on which you looked last is not new, so "who changed it on Monday?" found nothing in it. `changes` now always takes a time: `new`, `yesterday`, `week` or `months` ([changes.md](changes.md), section 8). Asked for something older, both models named the right change in 48 of 48 chats, before in 12 ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1146-since-when/README.md)).
+
+A sentence that sends Lead to `about` for older changes is not in the program. It was tried twice. In round 7 two of six could not say when the rates were changed. In #1146 it made the last change of an old file known in 16 of 16 and not 11, and it drew "when did the rates change?" from the page to the code in 15 of 16 and not 7.
 
 What falls short, and what is not proven:
 

@@ -400,6 +400,7 @@ Fixed rules found: migration (V42__draft_age.sql). They miss most things.
 Check this change with `checker`:
 - Export for the order list: commit 5d1c... in C:/work/backend
 The person asked for it with this line, word for word: export as CSV too, both repos
+The page: Tasks/20261224-163012.md
 Fixed rules found: endpoint changed or gone (OrderController.java). They miss most things.
 ```
 
@@ -407,7 +408,7 @@ Fixed rules found: endpoint changed or gone (OrderController.java). They miss mo
 
 **What changed since your message is in no commit**, and `git diff HEAD` also shows the lines that were there before. So the program writes the exact difference, the one it shows, into `.changed/<sha>.diff` in the folder of the chat and names that file (#110, 28 December 2026, `pkg/vcs/exact.blood`): "what was changed since 14:05 in C:/work/ui, committed or not; exactly the lines in `.changed/5d1c0e88c1a2.diff`". Files like `.env` keep only their names in it. A short path, because the chat stands in that folder on Windows and in a Linux alike.
 
-A second AI only here, because only here is there a wish to hold the work against. The line with the wish stands there only when there is one.
+A second AI only here, because only here is there a wish to hold the work against. The line with the wish stands there only when there is one, and below it what was given with it: the page of the task in the same words as then, or that something is set in below the line on the page of its day (`rest_of`, `app/told.blood`, #1146). The program keeps no copy of those words, so the AI reads them where they stand now.
 
 **What it may call "not as asked".** Only a wish that is not met, not what nobody promised. Before it says what an edit does, it follows the value through the code around it. On 17 real changes of an open source project it told 20 of 20 hidden edits, and 41 of 48 answers about a change without a fault had nothing there, before 31 ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/64-checker/README.md), one small model, #64).
 
@@ -430,11 +431,11 @@ Fetch these projects, with `git fetch` in each folder and nothing else: no pull,
 - C:/work/ui
 ```
 
-**Typed instead of clicked: "What came in, and why?"** (#202). Then the AI has nothing of the above and asks the open window, `ws changes`:
+**Typed instead of clicked: "What came in, and why?"** (#202). Then the AI has nothing of the above and asks the open window, `ws changes new`:
 
 ```mermaid
 flowchart LR
-  Q["What came in, and why?"] --> L[the leading AI] -->|changes| W[the open window]
+  Q["What came in, and why?"] --> L[the leading AI] -->|changes new| W[the open window]
   W --> G[git: which projects, their history, merged as one commit?]
   G --> R[the rules, the newest changes first]
   R -->|all known, or its 24 seconds are over| A[the answer]
@@ -447,19 +448,25 @@ Changes of pages, tasks and days are not in it: ws history all.
 
 Project backend in C:/work/backend: `main` at 5d1c0e2f77aa, `release-2.4` at 90be11c2d3e4.
 What came since Fri 18 Dec 17:30, the newest first:
-- [Keep drafts for 30 days](Changes/backend/74c0e88c1a2b), Ana. Fixed rules found: A migration came (V42__draft_age.sql)
-- [Wider order table](Changes/backend/09ab3f5e6d7c), Ben
+Today, Mon 21 Dec:
+- [Keep drafts for 30 days](Changes/backend/74c0e88c1a2b), Ana, 09:12. Fixed rules found: A migration came (V42__draft_age.sql). Tests: 2 of 14 tests failed (./mvnw test)
+Yesterday, Sun 20 Dec:
+- [Wider order table](Changes/backend/09ab3f5e6d7c), Ben, 16:40
 Nothing came since Fri 18 Dec 17:30 in ui.
-What fixed rules found stands behind a change. They miss most things: read the change itself.
+What fixed rules found stands behind a change. They miss most things: read the change itself. Tests are named only where this program saw them run for the same commit.
 In backend the rules have not looked at these yet: 09ab3f5e6d7c.
 ```
 
 - Only the program knows what the person has seen. In the trial an AI without this asked back in 4 of 8 orders, and with it in none; it then named 49 of 164 things that one must know, and 16 without
   ([what-came-in](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/what-came-in/README.md)). It does not make a sentence truer: 21 were false with it and 6 without. So every line keeps its link.
+- **From when is always said** (#1146): `new` is what the person had not seen before today (section 3), `yesterday` begins at midnight, `week` is seven days and `months` is 90, all that the picture has. Without the word an AI that was asked about last week got what is new, and told the person the wrong change or none: 12 of 48 right, and 48 of 48 with it. As a second command for older changes it was 37: where no time is in the question ("who changed the login last?") nobody thought of it. A word that may be left out was not tried, for a model fills it in (#1178).
+- **Each change stands under its day.** With the day only in its row a small model called today's changes yesterday's in 3 of 24 answers, and in 1 with the headings ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1146-since-when/README.md), two small models, a made-up shop).
+- **The tests that the program saw** stand behind a change and behind a branch, in the words of the opened change, also "No test seen since the last change" (#1146). They are known for the exact commit of a helper. Of a merge that brought it, and of what somebody else made, nothing is said, and the last sentence says that.
+- **Not solved:** who changed a file last that nobody touched in 90 days. `about` knows it, and the smaller model does not think of it in 5 of 12 chats ([why no sentence says so](lead.md#who-changed-it-1217-built)).
 - The question is a page of its own that nobody sees: nothing on the screen moves, and nothing counts as seen.
 - "Nothing came" is said only of a project where nothing came. With more than 100 changes the rest stands there as a number.
 - What is not known yet is named and never left out. What was measured stays in the window, so the next question goes on from there. On three real projects with 7 to 12 changes it took 0.4 to 1.3 seconds
-  the first time and 0.12 to 0.17 the second. Claude Haiku, given only the question, asked `ws changes` first in 3 of 3 orders.
+  the first time and 0.12 to 0.17 the second. Claude Haiku, given only the question, asked `ws changes` first in 3 of 3 orders (before it took a time).
 - An answer when it is asked for, and no file: a file is old exactly when it is needed, seconds after a pull.
 
 **"Which branches are open, whose are they, and is any of them risky?"** (#908). The same way, with `ws branches`: the open work of the picture, however old it is.
