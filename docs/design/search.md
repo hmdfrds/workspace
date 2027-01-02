@@ -25,7 +25,7 @@ wants to look something up without leaving the page.
 | without marked words | the last words, the list and the chosen row are there again (#398). The words are marked, so the next letter begins anew |
 | a click on a tag, "Find" in Secrets | opens it with these words |
 | Enter, or a click on a result | closes it and opens the result at its line. Alt+Left leads back |
-| the last row, `Look for "paid" in Changes` | looks for the same words in the changes of the projects ([find-in-changes.md](find-in-changes.md)). It is not counted, and Enter takes it by itself only when nothing was found |
+| the last row, `Look for "paid" in Changes` | looks for the same words in the changes of the projects ([find-in-changes.md](find-in-changes.md)). It is not counted, and Enter takes it by itself only when nothing was found. Changes looks for the words as they stand, so one phrase goes there without its quotes, and `key="12"` with them (#1129) |
 | Esc, or a click beside it | closes it. Below nothing has moved: words, caret, marked words, scrolling and keys |
 | Ctrl+K | nothing. Ctrl+F alone is for the open page |
 
@@ -38,6 +38,10 @@ first heading among the lines with the most of the words, and without one the fi
 "Session timeout" does not take the page there (#95). It decides within a page only: in the list an old page with a fitting heading does not stand
 above the day of this week.
 
+- On the right stands where the page is: "Shop", or "Shop / Api" for the topmost page and the nearest one, for "Api" alone can be of two projects (#397, #1129). It is cut when
+  it is too long, in the middle, for its end says the most, and the title keeps its room. Two results with the same title could
+  be the same when it is cut or has no room at all. Then it stands below the title, in the whole width, in place of the words that were found.
+  When that is too little room as well, the near page that another one of them has too goes first: "Library backend / …", "Library frontend / …".
 - A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
   looked for as it is written.
 - When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
@@ -97,16 +101,24 @@ Refused: *searching the text of the file.* It finds the page for every name of a
 
 ## Empty, reading, and what could not be read
 
-One line below the field says how it stands (`above` in `pkg/search/results.blood`). It never claims more than was read.
+One sentence below the field says how it stands (`State.told` in `pkg/search/results.blood`). It never claims more than was read, by the rule of [nothing.md](nothing.md).
 
 | When | It says |
 |---|---|
 | nothing is typed | "Type to find daily pages, tasks, wiki pages, and notes on the map. # lists all tags." |
 | the disk is still being read | what is in memory is found at once, with "3 found. Still reading your pages." What arrives later does not take the chosen row away |
-| nothing was found | "Nothing found." With projects, the last row looks for the words in Changes |
-| one of several words is nowhere | `"timeuot" is in no page, task or note.` When a file was left out, "that could be read" stands behind it: the word may be in there (#95) |
-| a file is not plain text, or could not be read | a yellow line with its name, "Could not be read: Wiki/pay.board and 2 more". The same for a diagram. All others are found, and the next opening tries again |
+| nothing was found | "Nothing found". With projects, the last row looks for the words in Changes |
+| one of several words is nowhere | `"timeuot" is in no page, task or note` |
+| a file is not plain text, or could not be read | in yellow "At least 3 found. Not read: Wiki/pay.board (not plain text) and 2 more", and beside nothing "Not read: Wiki/pay.board (not plain text). In the rest: Nothing found", for the word may be in there (#95, #1129). The same for a diagram. All others are found, and the next opening tries again |
+| a task, or the notes of the map, could not be read | the same sentence: "Not read: Tasks/20261224-163012.md (could not be read)", "Not read: Map/Notes.md (could not be read)". Notes that are not plain text are shown damaged on the map, so they are named too. Search has both from memory, so the two areas hand on what their last look could not take in. An older text of such a file is still found (#1129) |
+| another program left a second version of a day, `2026-12-31 (2).md` | no page can open it, so it is not searched. The same for the notes of the map, `Notes (2).md`. Beside nothing it is named: "Not read: Today/2026-12-31 (2).md (another version of that day). In the rest: Nothing found". Beside results the number says "At least 3 found" and no more, for such a file can lie there for weeks |
 | the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
+
+The sentence takes as many rows as it needs, four at most (then its middle goes), and the results get the room that is left. Its room follows from the results and the gaps, and not from which sentence stands there at the moment: "Enter shows result 1 of 30." is shorter than the number, and with a room of its own the results moved under a button that was going down. They move by a row when the reading ends and what was not read needs one more, or when "Results changed" comes before it, and a click on its way is refused then. What was not read stays behind such a word too.
+
+The day on the screen is newer than its file, so the file is passed over. But not while Today has nothing of that day because it could not read it: then the words come from the file (#1129).
+
+Until #1129 there were up to three lines, each cut at the edge of the window: the count, what was no plain text, what could not be read.
 
 **There is no index.** Everything is read when Search opens, behind the window: 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
 29 December 2026), 1.2 seconds the first time after the files were written. An index is a second truth that can be out of date. It is looked at again when

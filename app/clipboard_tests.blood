@@ -46,13 +46,105 @@ priv shareable extern service Holding {
 
 /// All that needs the one clipboard of the computer is one test, for Blood runs the tests of a package side by side (#871).
 /// On GitHub for every pull request (tests.yml), for nobody sits there; at home only on a window station of its own.
-test "on the clipboard itself: a password goes after 90 seconds (#828), and while another window holds it nothing is called copied or empty (#411)" {
-    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Front, vault.Vault, Holding } {
+test "on the clipboard itself: a password goes after 90 seconds (#828), and while another window holds it nothing is called copied or empty (#411); a picture goes where its key was pressed (#1286)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, desktop.Front, vault.Vault, Holding, Typing } {
         if (std.sys.Env.var("WORKSPACE_OWN_CLIPBOARD") ?? "") == "" { std.test.skip("needs a clipboard that belongs to nobody: WORKSPACE_OWN_CLIPBOARD is not set") }
         password_goes()?
         held_by_another()?
         pasted_before_close()?
+        one_key_after_the_other()?
     }
+}
+
+/// Keys for a window of our own. `SendMessage` hands one over at once, with the Ctrl that this thread has then, and `SetKeyboardState` says that (learn.microsoft.com). So they wait
+/// in the queue of the window as those of a hand that is quicker than a picture, or of a program that types.
+priv shareable extern service Typing {
+    @target(os = "windows")
+    priv fn send(window: u64, message: u32, a: u64, b: u64) -> i64 = "SendMessageW";
+    @target(os = "windows")
+    priv fn state(@ptr keys: [u8]) -> i32 = "SetKeyboardState";
+}
+
+priv const KEY_DOWN: u32 = 256
+priv const ENTER: u64 = 13
+priv const KEY_N: u64 = 78
+priv const KEY_V: u64 = 86
+
+/// All of these keys in one look of the loop at its window.
+priv fn press_together(mut window: ui.Window, number: u64, mut d: desk.Desk<State, Msg>, keys: Vec<(u64, bool)>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, desktop.Clipboard, vault.Vault, Typing } {
+    for (key, ctrl) in keys {
+        let down = Vec.filled(256, 0u8)
+        if ctrl { down[17] = 128 }
+        let _ = Typing.state(down)
+        let _ = Typing.send(number, KEY_DOWN, key, 0)
+    }
+    let _ = Typing.state(Vec.filled(256, 0u8))
+    let kept: Option<ui.Rect> = .None
+    // Once takes them all. Over a page of Lead it ends after each key.
+    for _ in 0..8 {
+        let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+        let _ = take_keys(mut window, 0, mut events, mut d.scene, mut d.s, mut kept)
+        if !events.any(|e| e.kind != 0) { break }
+    }
+    d.scene.invalidate()
+    d.show()
+    finish(mut d)
+    // The loop remembers who has the keys with every picture, and a page that comes gives them back there.
+    looked(mut d)
+}
+
+/// What a key asks of the clipboard comes before the next key (#1286).
+priv fn one_key_after_the_other() needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.test.Asserts, ui.WindowHost, desktop.Clipboard, desktop.Front, vault.Vault, Typing } fails { std.sys.IoError, image.Error } {
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let window = ui.Window.open(1100.0, 700.0, "trial of #1286", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    assert window.is_open()
+    let handle = window.host_handle()
+    let number = desktop.window_named("trial of #1286")
+    assert number != 0
+    let d = on_disk(dir.path(), [])?
+    d.now = ui.WindowHost.now_ns()
+    press_together(mut window, number, mut d, [])
+    // Words are words, also with the line of a picture in them: the field took them, and nothing comes a second time.
+    assert put_words(handle, "Buy milk\n![](../Pictures/none.png)", "it") != NOT_COPIED
+    d.send(.NewTask)
+    press_together(mut window, number, mut d, [(KEY_V, true), (ENTER, false)])
+    assert d.s.tasks.tasks.len() == 1 && d.s.tasks.tasks[0].text.starts_with("# Buy milk") && !d.s.tasks.tasks[0].text.contains("\n\n![")
+    // A picture goes with the title it was pasted into, when Enter comes in the same look.
+    assert put_words(handle, "nothing", "it") != NOT_COPIED && desktop.only_picture(square(8)?, [])
+    d.send(.NewTask)
+    d.type("Call the hall")
+    press_together(mut window, number, mut d, [(KEY_V, true), (ENTER, false)])
+    assert d.s.tasks.tasks.len() == 2 && d.s.tasks.tasks.any(|t| t.text.starts_with("# Call the hall\n\n![](../Pictures/"))
+    // The title that the key before opened has it already, and the key behind it finds it there.
+    d.send(.Go(.Today))
+    press_together(mut window, number, mut d, [(KEY_N, true), (KEY_V, true), (ENTER, false)])
+    assert d.s.place == Place.Tasks && d.words().contains(WORDLESS)
+    d.type("Ask the bank")
+    press_together(mut window, number, mut d, [(ENTER, false)])
+    assert d.s.tasks.tasks.len() == 3 && d.s.tasks.tasks.any(|t| t.text.starts_with("# Ask the bank\n\n![](../Pictures/"))
+    // On a page it is the same.
+    assert d.s.place == Place.Today && !d.s.today.page.page.text.contains("![](")
+    press_together(mut window, number, mut d, [(KEY_V, true), (KEY_N, true)])
+    assert d.s.place == Place.Tasks && d.s.today.page.page.text.contains("![](../Pictures/")
+    // The same key brings the title back from behind a page of Lead (#929), and the picture is not lost on the way.
+    let pictures = d.s.tasks.home.child("new").child("pictures")
+    assert d.says(pictures) == ""
+    d.send(ask_window(7, ["show", "Tasks/${d.s.tasks.tasks[0].file}"]))
+    page_comes(mut d)
+    d.send(.Comes)
+    looked(mut d)
+    assert d.s.middle() == Middle.Shown
+    press_together(mut window, number, mut d, [(KEY_V, true)])
+    assert d.s.middle() == Middle.Page && d.says(pictures).contains("1 picture")
+    // What pasted words show is asked for in the next pass, and not only when they are saved.
+    d.send(.Go(.Today))
+    finish(mut d)
+    assert put_words(handle, "\n![](../Pictures/other.png)\n", "it") != NOT_COPIED
+    d.s.wants = [.Paste { chat: false }]
+    assert d.s.take_edits(handle)
+    d.s.jobs = []
+    assert d.s.work(0) && d.s.jobs.any(|j| j is .Picture { job, .. } && job.path == "Pictures/other.png")
 }
 
 /// The next key can arrive after the paste and before the next trip to the vault.

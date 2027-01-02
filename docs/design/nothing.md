@@ -24,7 +24,7 @@ flowchart LR
 | something **failed** | Not read: shop (git gave no answer). In the rest: Nothing changed since Fri | At least 12 files changed since Fri. Not read: shop (git gave no answer) |
 | a **rule** of ours left something out | Not read: the oldest changes of shop (only the newest are counted). In the rest: Nothing changed since Fri | At least 12 files changed since Fri |
 
-- It stays one line, in the place of the ordinary one. On an ordinary morning nothing is different.
+- It stays one sentence, in the place of the ordinary one. On an ordinary morning nothing is different. Search gives it as many rows as it needs, up to four (#1129), elsewhere it is one line.
 - Below the map the last answer stays for the first second of a look that the clock begins (rule 14 of the Map).
 - What failed is always named. What a rule leaves out is named only beside "nothing", where it could make the sentence false.
 - The gap comes first, for a narrow window cuts the end.
@@ -70,4 +70,6 @@ With the mouse on a box its own text takes the place of the line, so its number 
 
 ## The other pages
 
-Each changes in a pull request of its own, and its old way goes with it: Search ([#1129](https://github.com/hmdfrds/workspace/issues/1129)), Settings ([#1128](https://github.com/hmdfrds/workspace/issues/1128)), "Used by" ([#1130](https://github.com/hmdfrds/workspace/issues/1130)), Changes, and then whatever is touched. What they need besides, one reader for folders and one word for the AI, is in the round.
+Each changes in a pull request of its own, and its old way goes with it. Search has it since [#1129](https://github.com/hmdfrds/workspace/issues/1129) ([search.md](search.md), "Empty, reading, and what could not be read"). To come: Settings ([#1128](https://github.com/hmdfrds/workspace/issues/1128)), "Used by" ([#1130](https://github.com/hmdfrds/workspace/issues/1130)), Changes, and then whatever is touched. What they need besides, one word for the AI, is in the round.
+
+**One reader for folders** was to come together with Search. It is `files.Reading`, and [#1158](https://github.com/hmdfrds/workspace/issues/1158) builds it: it lists a folder, reads one file a step and tells what is no text, what could not be read and what could not be listed. Days and wiki pages are read for Search with it in the step of #1158 behind #1129. With that step the reader of days (`today.read_all`) goes, and the test comes that no new place lists a folder by hand. Until then #1129 would have built a second one for a few days. Of the notes of the map only names are looked for and nothing is read, so the map lists its folder itself, and a folder that cannot be listed is a gap.
