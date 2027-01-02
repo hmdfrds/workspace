@@ -135,8 +135,9 @@ M = [
  ('77b today is a date', 'list.blood', 'if day == now { "today" } else {', 'if false { "today" } else {'),
  ('78 a long answer below a piece is not cut', 'shown.blood', 'if t.len <= 60 { return t.clone() }', 'if t.len <= 6000 { return t.clone() }'),
  ('79 small letters fill the column', 'draw.blood', 'std.num.min(wide, if size < look.SMALL { TINY_WIDE } else { SMALL_WIDE })', 'wide'),
+ ('80 a ready answer does not say its number', 'questions.blood', '"${ix + 1}. ${c.words}$', '"${c.words}$'),
 ]
-ONLY = ('27',)
+ONLY = ('27', '80')
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
