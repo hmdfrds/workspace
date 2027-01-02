@@ -73,6 +73,6 @@ opencode has ten seconds for that. Then the window asks for a look, which takes 
 | `pkg/opencode/orders_tests.blood` | every step against an opencode that is played: lost answers, an order that begins in the very moment, two orders, a turn that ends while we ask |
 | `pkg/chat/looked_tests.blood`, `app/orders_tests.blood` | when the window asks and what it may give, what it keeps and what it says |
 | `app/orders_live_tests.blood` | the whole window with a real opencode, 2.6.4 and 2.7.0, that is killed: twelve times around an order, six times at work, three times together with the program |
-| `pkg/opencode/live_tests.blood`, "killing opencode: " | an order right after a start, new or waiting there, while opencode still loads nine other folders with cut work |
+| `pkg/opencode/live_tests.blood`, "killing at work: " | an order right after a start, new or waiting there, while opencode still loads nine other folders with cut work |
 
 With one folder the cut work is taken up before the window is connected, so a wake that comes too early does no harm there, and the six deaths do not notice it. Ten folders are needed for that.
