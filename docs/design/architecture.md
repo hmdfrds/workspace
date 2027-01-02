@@ -203,9 +203,9 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
 - What takes long (`about`, `branches`, `changes`, `projects` and `wiki check` read all projects) has two workers for itself, so nobody at the screen waits for it.
 - **Such a question knows its end when it comes in** (`app/inquiry.blood`, #912): 24 seconds, for whoever asks waits 30. The end travels with it to every git that is started for it, as a deadline
-  does in [gRPC](https://grpc.io/docs/guides/deadlines/) and in Go. A project gets at most half of what is left, and after the end no git is started. So a project that hangs is named as the one that
+  does in [gRPC](https://grpc.io/docs/guides/deadlines/) and in Go. A project or a step gets half of what the question has left while others wait behind it, and all of it when it is the last (`repo.Env.step`, #1245). It is half of the whole and not of the step around it, so steps within steps make no quarters. And a project that used up its half costs it once: the survey of the pages asks in pieces, and the pieces behind leave that one out (`repo.Silent`), for a later share is never longer. That list ends with the question. What nobody knows before the answer counts as waiting: whether another round of `ws changes` follows. After the end no git is started. So a project that hangs is named as the one that
   gave no answer, and the others are told. Before, it took the answer away for all, every time. Refused: to cancel the work. In Blood a git that runs goes on then, and one that is fed answers with
-  nothing and calls it well (tried with 0.0.25).
+  nothing and calls it well (tried with 0.0.25). **The price:** the only project, when it hangs, holds one of the two workers for 24 seconds and not for 6, and of three such questions at once the third hears that its time was up. Why: a project that is only slow gets its answer.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
