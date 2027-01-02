@@ -101,7 +101,7 @@ M = [
  ('61b the same sentence twice', 'given.blood', 'if why != "" && !each.contains(why)', 'if why != ""'),
  ('62 short words hide in longer ones', 'typed.blood', '"\\n${s.typed[ix].words()}\\n".contains("\\n${u.words.trim()}\\n")', 's.typed[ix].words().contains(u.words)'),
 ]
-ONLY = ()
+ONLY = ('60', '60b', '60c')
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
