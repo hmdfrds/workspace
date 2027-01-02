@@ -109,9 +109,9 @@ static void make(View *v) {
 //
 //     NOBODY ──a view opens──▶ ASKING ──▶ THERE ──the last view closes, or it breaks down──▶ NOBODY
 //                                 └── it fails, or the last view closes ──▶ NOBODY
-// A view that has failed counts as closed here.
+// A view that has failed is closed at the next message. One that opens before the last of them is, is made with the environment whose browser broke down, and that starts another browser.
 // So whoever closes the page and opens it again asks anew, also when an answer never came.
-void workspace_view_forget(void) { if (g.env) { ICoreWebView2Environment_Release(g.env); g.env = NULL; } g.browser = NOBODY; }
+static void forget(void) { if (g.env) { ICoreWebView2Environment_Release(g.env); g.env = NULL; } g.browser = NOBODY; }
 
 static void nobody(HRESULT how) { g.browser = NOBODY; for (View *v = g.views; v; v = v->next) if (!v->env) workspace_view_fail(v, how); }
 
@@ -255,17 +255,8 @@ void workspace_view_answer(uint32_t n, int64_t wait, int32_t status, const wchar
     }
 }
 
-// Its page is gone, and with the last one the browser and all that it holds in memory. A view that has failed stays in the list until the window closes it, and holds nothing any more.
-static void end_page(View *v) {
-    if (g.keys == v->n || has_keys(v)) workspace_view_to_window();
-    if (v->controller) { ICoreWebView2Controller_Close(v->controller); ICoreWebView2Controller_Release(v->controller); v->controller = NULL; }
-    while (v->waits) { Wait *one = v->waits; v->waits = one->next; workspace_view_reply(v, one->args, 503, L"", NULL, 0); end_wait(one); }
-    if (v->page) { ICoreWebView2_Release(v->page); v->page = NULL; }
-    if (v->host) { DestroyWindow(v->host); v->host = NULL; }
-    for (v = g.views; v; v = v->next) if (!v->failed) return;
-    workspace_view_forget();
-}
-
+// The one way in which a page ends, also one that has failed. With the last one go the browser and all that it holds in memory, and the next one gets a new environment: after a failure Microsoft
+// recommends it, for the files of the old one may be gone after an update (learn.microsoft.com, ICoreWebView2Environment, CreateCoreWebView2Controller, 29 December 2026).
 void workspace_view_close(uint32_t n) {
     View **at = &g.views;
     while (*at && (*at)->n != n) at = &(*at)->next;
@@ -273,7 +264,12 @@ void workspace_view_close(uint32_t n) {
     if (!v) return;
     *at = v->next;
     v->closed = TRUE;
-    end_page(v);
+    if (g.keys == v->n || has_keys(v)) workspace_view_to_window();
+    if (v->controller) { ICoreWebView2Controller_Close(v->controller); ICoreWebView2Controller_Release(v->controller); v->controller = NULL; }
+    while (v->waits) { Wait *one = v->waits; v->waits = one->next; workspace_view_reply(v, one->args, 503, L"", NULL, 0); end_wait(one); }
+    if (v->page) { ICoreWebView2_Release(v->page); v->page = NULL; }
+    if (v->host) { DestroyWindow(v->host); v->host = NULL; }
+    if (!g.views) forget();
     workspace_view_let(&v->ears[MADE]);
 }
 
@@ -302,7 +298,7 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
             if (v && g.keys == w && v->controller) ICoreWebView2Controller_MoveFocus(v->controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
             return 0;
         }
-        case FAILS: { View *v = view_of((uint32_t)w); if (v) end_page(v); return 0; }
+        case FAILS: workspace_view_close((uint32_t)w); return 0;
         case WARMED: g.warming = FALSE; if (g.browser == ASKING) ask(); return 0;
         // Small windows of the browser, such as a list, stand where the window was before without this.
         case WM_MOVE: for (View *v = g.views; v; v = v->next) if (v->controller) ICoreWebView2Controller_NotifyParentWindowPositionChanged(v->controller); break;

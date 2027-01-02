@@ -13,7 +13,7 @@ stateDiagram-v2
   Ready --> Failed: its process is gone, or too much of it waits
   Opening --> [*]: close
   Ready --> [*]: close
-  Failed --> [*]: close
+  Failed --> [*]: by itself, at the next message of Windows
 ```
 
 **A view holds nothing that somebody would miss.** So there is one cure for everything: close it and open it again.

@@ -170,8 +170,6 @@ static HRESULT STDMETHODCALLTYPE broke(Ear *me, ICoreWebView2 *from, ICoreWebVie
     (void)from;
     COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;
     ICoreWebView2ProcessFailedEventArgs_get_ProcessFailedKind(args, &kind);
-    // An environment whose browser is gone makes no views any more, and another view that has failed with it may still stand there.
-    if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED && me->view->env == g.env) workspace_view_forget();
     // The others come back by themselves, or only a frame inside of the page is gone (WebView2.idl, the words beside each kind). One that does not answer may be at work.
     if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) workspace_view_fail(me->view, kind);
     return S_OK;
