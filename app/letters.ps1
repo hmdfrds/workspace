@@ -1,5 +1,7 @@
 # Not one letter is lost when Lead shows a page over the one that somebody writes on (#929; app/hands.blood). The tests of the window play its loop; here it is the real one,
 # with the queue of Windows. The page of the day has the keys, `ws show` covers it, and then many keys come in one go. All of them have to stand in the file, in their order.
+# Before that the chat has the keys, and a button of the mouse that is down on the page holds Lead's page back. When it goes up, the click gives the page the keys and Lead's page
+# comes in the same moment: the letters after it belong to the page too (#1306).
 # Red when one is missing, when they stand in another order, or when nothing was covered. It opens a real window, so GitHub runs it.
 param([string]$Program = "$PSScriptRoot/../target/Workspace/workspace.exe", [int]$Rounds = 10)
 $ErrorActionPreference = 'Stop'
@@ -19,7 +21,17 @@ try {
     $window = Wait-Window $process
     Start-Sleep 3
     Enter-Page $window
-    $written = ''
+    Send-Key $window 0x75   # F6, to the chat
+    Start-Sleep -Milliseconds 500
+    Send-Message $window 0x201 1 $inPage    # WM_LBUTTONDOWN
+    $show = Start-ThreadJob { & $using:ws show 'Tasks/20260601-120000.md' }
+    Start-Sleep -Milliseconds 2000
+    if ($show.State -ne 'Running') { throw "The button that is down did not hold Lead's page back, so this proves nothing: $(Receive-Job $show)" }
+    Send-Message $window 0x202 0 $inPage    # WM_LBUTTONUP
+    $said = Receive-Job $show -Wait
+    if ("$said" -notlike 'On the screen:*') { throw "Nothing covered the page after the click, so this proves nothing: $said" }
+    $written = 'after the click '
+    foreach ($letter in $written.ToCharArray()) { Send-Letter $window $letter }
     foreach ($round in 1..$Rounds) {
         # Longer than the pause that the program waits for.
         Start-Sleep -Milliseconds 1500
