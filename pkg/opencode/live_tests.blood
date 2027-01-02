@@ -164,10 +164,11 @@ priv fn speaks(s: talk.State) -> bool {
 /// Stopped, and the line that says so is there: the two come by different ways, and either can be the first.
 priv fn stands(s: talk.State) -> bool { !s.busy && s.said.len() > 0 && s.said[s.said.len() - 1].bits.any(|b| b is .Words { text } && text == "Stopped.") }
 
-/// Nothing comes for two seconds, or what it was.
+/// Nothing is said for two seconds and nobody is at work then, or what it was. `busy` alone says nothing on the way: the window reads a quick answer before it has looked who is at work, and that look
+/// tells of the turn which wrote it (#1307, one run in 24).
 priv fn still_quiet(mut s: talk.State, told: std.sync.Channel<talk.Told>, word: str) -> str needs { std.sys.Clock, std.tasks.Tasks } {
     let before = s.said.len()
-    if !until_for(mut s, told, 2, |s| s.busy || s.said.len() != before) { return word.clone() }
+    if !until_for(mut s, told, 2, |s| s.said.len() != before) && !s.busy { return word.clone() }
     let came = if s.busy { "then came work" } else { "then came" }
     for x in s.said[before..s.said.len()] { for b in x.bits { came = "${came} | ${if b is .Words { text } { text.clone() } else { "a tool" }}" } }
     came
@@ -525,6 +526,7 @@ test "with opencode: one retry at the usage limit even after Pause and Go on (#1
         scope {
             let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
             if until(mut s, told, |s| s.can_send()) { passed.push("ready") }
+            // The wait has to last until the steps below are through: one of four seconds was over before that in 6 of 56 runs on GitHub (workspace-evidence, trials/1307-greetings).
             let id = new_id("msg")
             does(s, .Say { id: id.clone(), text: "LIMIT ${id}" }, out, tell)
             // A page can already show the retry when the server's control notice is still on its way.
@@ -535,13 +537,13 @@ test "with opencode: one retry at the usage limit even after Pause and Go on (#1
                 push_button(mut s, .Go, out, tell)
                 if until(mut s, told, |s| s.pending is .None && s.control.state == talk.Run.Open) && !s.can_send() { passed.push("same wait") }
             }
-            if until_for(mut s, told, 10, |s| s.can_send() && !s.busy && says(s, "Request 2 on time")) { passed.push("answered") }
+            if until_for(mut s, told, 40, |s| s.can_send() && !s.busy && says(s, "Request 2 on time")) { passed.push("answered") }
             if !until_for(mut s, told, 1, |s| says(s, "Request 3") || says(s, "instructions and the reports first")) { passed.push("quiet") }
             // Another client ends the next wait. A shutdown would leave it open for recovery.
             if s.can_send() && s.door.clone() is .Some(door) {
                 let next = new_id("msg")
                 does(s, .Say { id: next.clone(), text: "LIMIT ${next}" }, out, tell)
-                if until_for(mut s, told, 5, |s| s.busy && s.control.usage is .Some(u) && u.messages == [next.clone()]) {
+                if until(mut s, told, |s| s.busy && s.control.usage is .Some(u) && u.messages == [next.clone()]) {
                     try { let _ = ask(door, .Post, "/api/session/${chat}/interrupt", r#"{"resume":false}"#)? } catch { NoAnswer { why, .. } => passed.push(why) }
                     if until_for(mut s, told, 6, |s| s.can_send() && !s.busy) { passed.push("interrupted") }
                 }
@@ -659,27 +661,55 @@ test "with opencode: our part written anew is known by itself, its buttons work,
         let chat = set_up(folder, [Paper { path: "AGENTS.md", text: "A folder for a test." }, Paper { path: ".opencode/agents/lead.md", text: LEAD }])?.chat
         let told = std.sync.Channel.new<talk.Told>(0)
         let tell = told.sink()
+        // What the window is told of our part, in order: "NAME" greets, "none" greets while opencode still loads it, "told NAME" comes behind such a greeting, and "lost" is the end of a connection. The
+        // window takes several words at once, so it cannot be asked for each of them afterwards.
+        let greeted = std.sync.Channel.new<str>(0)
+        let note = greeted.sink()
         let s = talk.State { chat: chat.clone() }
         scope {
-            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| { let _ = tell.try_send(move t) }) }
+            let one = fork { do_job(.Follow { folder: folder.clone(), chat: chat.clone(), host: .Auto, near: "" }, out, |move t: talk.Told| {
+                match t {
+                    .Of { what: .Ready { control, .. }, .. } => { let _ = note.try_send(if control.instance == "" { "none" } else { control.instance.clone() }) }
+                    .Of { what: .Observed(control), .. } if control.instance != "" => { let _ = note.try_send("told ${control.instance}") }
+                    .Line(.Down { .. }) => { let _ = note.try_send("lost") }
+                    _ => {}
+                }
+                let _ = tell.try_send(move t)
+            }) }
             let there = until_for(mut s, told, 60, |s| s.can_send())
             std.test.assert_msg(there, "control ${s.control.state}: ${s.why} ${s.control.why}")
-            let (before, connection) = (s.control.instance.clone(), s.connection)
+            let before = s.control.instance.clone()
             let door = s.door.clone() ?? talk.Door { url: "", password: "" }
             std.test.assert_eq_str("what our part says when its file is written anew", says_loaded(door, chat, "${folder}/${CONTROL_FILE}", before), "")
             let anew = until_for(mut s, told, 60, |s| s.can_send() && s.control.instance != before)
             std.test.assert_msg(anew, "the same control ${s.control.instance == before}, ${s.control.state}: ${s.why} ${s.control.why}")
-            // The page was told once for it. A folder that is opened elsewhere is told by opencode to everybody, and is nothing new here.
+            // A folder that is opened elsewhere is told by opencode to everybody, and is nothing new here. How often our part is set up after one writing is a matter of opencode, and each new part
+            // has to be told (#1307). Never the same one twice.
             let opened = try { let _ = ask(door, .Post, "/api/session", "{\"id\":\"${new_id("ses")}\",\"title\":\"Elsewhere\",\"location\":{\"directory\":${std.json.encode(elsewhere)}}}")?; true } catch { NoAnswer { .. } => false }
             let loaded = opened && plugins_of(door, elsewhere)
             let _ = until_for(mut s, told, 2, |_| false)
-            std.test.assert_msg(loaded && s.connection == connection + 1, "opened ${opened}, loaded ${loaded}, told ${s.connection - connection} times")
+            let parts: Vec<str> = []
+            let (known, open, twice) = ("", false, false)
+            while greeted.try_recv() is .Ok(part) {
+                // After a lost connection everybody is greeted anew.
+                if part == "lost" { known = ""; open = false } else if part == "none" { open = true } else {
+                    // "told" without a greeting before it is only a later look at the same part.
+                    let name = part.replace("told ", "")
+                    if name == known && (open || part == name) { twice = true }
+                    known = name
+                    open = false
+                }
+                parts.push(move part)
+            }
+            std.test.assert_msg(loaded && parts.len() > 1 && !twice, "opened ${opened}, loaded ${loaded}, greeted by ${std.text.join(parts, ", ")}")
             let paused = apply_control(door, chat, talk.Click { act: .Pause, from: .Open, connection: s.connection, turn: s.turn, ticket: s.control.ticket.clone() })
             std.test.assert_msg(paused.state == talk.Run.Paused, paused.why)
             std.tasks.scope_token().cancel()
             std.tasks.Task.join_ok(move one)
         }
         std.sync.Sink.release(move tell)
+        std.sync.Sink.release(move note)
+        std.sync.Channel.release(move greeted)
         std.sync.Channel.release(move told)
     }
 }
