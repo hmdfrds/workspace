@@ -10,8 +10,12 @@ M = [
  ('6 saves pile up', 'brainstorm.blood', 'if going || s.due && s.keeping == 0 {', 'if going || s.due {'),
  ('7a the question of the brainstorm that is open', 'given.blood', 'if name == x.name && page.question(id) is .Some(q) { t.to = q.words.clone() }', 'if name == x.name { t.to = s.question_words(id) } else { let _ = page }'),
  ('7b an empty field keeps the old question', 'typed.blood', '    s.typed[ix].to = to\n', '    let _ = to\n'),
- ('8 the second click answers', 'brainstorm.blood', '    s.fresh = true\n', '    s.fresh = false\n'),
- ('8b an old clock ends the wait of a new question', 'brainstorm.blood', 'if turn == s.turns { s.fresh = false }', '{ let _ = turn; s.fresh = false }'),
+ ('8 the second click answers', 'brainstorm.blood', '    s.came = .Some(s.time.ms)\n    true\n}\n\n/// A press', '    s.came = .None\n    true\n}\n\n/// A press'),
+ ('8b words that stood there before answer a new question', 'brainstorm.blood', 'if field is .Answer { .. } && s.is_new() { return }', 'if field is .Answer { .. } && ready != "" && s.is_new() { return }'),
+ ('8c whoever clicks on answers it after half a second', 'brainstorm.blood', '{ return false }\n    s.came = .Some(s.time.ms)\n    true', '{ return false }\n    true'),
+ ('8d a clock that was set back holds everybody up', 'brainstorm.blood', 'if s.time.ms < at || s.time.ms - at >= SECOND_CLICK { return false }', 'if s.time.ms >= at && s.time.ms - at >= SECOND_CLICK { return false }'),
+ ('8e a question that comes back between two messages is not new', 'brainstorm.blood', 'let other = s.look_beside()', 'let other = false'),
+ ('8f whoever types has not read it', 'typed.blood', 's.beside = s.in_sight(); s.came = .None }', 's.beside = s.in_sight() }'),
  ('9a a beginning once more is another one', 'given.blood', 'given: [], at: x.press.at.clone()', 'given: [], at: s.time.clone()'),
  ('9b a press once more is another one', 'person.blood', 'if before.presses.any(|x| x.ms == p.at.ms) { return .Nothing }', 'if false { return .Nothing }'),
  ('9c whoever types on has pressed it still', 'typed.blood', '    s.typed[ix].press = .None\n    s.typed[ix].back = false\n', '    s.typed[ix].back = false\n'),
@@ -51,7 +55,7 @@ M = [
  ('34b an answer that waits for the vault is asked again', 'brainstorm.blood', 'if !s.typed.any(|t| t.press is .Some(_) && t.of', 'if !s.typed.any(|t| false && t.press is .Some(_) && t.of'),
  ('35 a narrow window takes the second click', 'brainstorm.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.question_words(wide)}"'),
  ('35b new words under a number take the second click', 'brainstorm.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.asked(false) ?? ""}"'),
- ('35c the first letter makes it a new question', 'brainstorm.blood', '; s.beside = s.in_sight() }', ' }'),
+ ('35c the first letter makes it a new question', 'typed.blood', '; s.beside = s.in_sight(); s.came = .None }', '; s.came = .None }'),
  ('35d the row waits for the disk', 'given.blood', '{ s.rows[ix] = listed(s.opened, r) }', '{ let _ = ix }'),
  ('36 two halves of a password are joined', 'brainstorm.blood', 'if left && right {', 'if left && right && false {'),
  ('36b the text that knows of it does not stay', 'typed.blood', '    t.text.now(below(below(before, t.text.page.text), after))\n', '    t.text = editor.State { field: true, ..editor.State.of("", below(below(before, t.text.page.text), after)) }\n'),
@@ -100,8 +104,10 @@ M = [
  ('61 a reason hides in another one', 'given.blood', '!each.contains(why)', '!each.any(|x| x.contains(why))'),
  ('61b the same sentence twice', 'given.blood', 'if why != "" && !each.contains(why)', 'if why != ""'),
  ('62 short words hide in longer ones', 'typed.blood', '"\\n${s.typed[ix].words()}\\n".contains("\\n${u.words.trim()}\\n")', 's.typed[ix].words().contains(u.words)'),
+ ('63 a change in which nobody typed is left over', 'left_over.blood', '|| t.is_same() ||', '|| false && t.is_same() ||'),
+ ('64 the reason about a password takes the place of the others', 'brainstorm.blood', 's.typed[ix].why.retain(|x| !x.password); s', 's.typed[ix].why = []; s'),
 ]
-ONLY = ('60', '60b', '60c')
+ONLY = ()
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
