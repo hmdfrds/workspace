@@ -19,8 +19,15 @@ try {
     $version = "Workspace $((Get-Content (Join-Path (Split-Path $Program) 'version.txt')).Trim())"
     if ($report[0] -cne $version) { throw "The report does not begin with '$version'" }
     if (-not ($report -match '^blood crash: exception 0xc0000005')) { throw 'The report does not name the fault' }
-    # Blood's own function that writes the report is in every one.
-    if (-not ($report -match '__blood_win_unhandled_exception')) { throw 'The report has numbers in place of names' }
+    # When Windows loads a library in the moment of the fault, Blood gets no names, and the report has numbers (#1327). That is no fault of ours, and names.ps1 finds the names from them.
+    # So that this way is tried with each build, the second line is made a number again when it has its name: it is Blood's own function that writes the report, in every one. The first line has
+    # a place both ways, in the program and in memory.
+    if ($report[3] -notmatch '^  #0 workspace\.exe\+0x([0-9a-f]+) \(0x([0-9a-f]+)\)$') { throw 'The report does not say where the program was' }
+    $begin = [Convert]::ToInt64($Matches[2], 16) - [Convert]::ToInt64($Matches[1], 16)
+    if ($report[4] -match '^  #1 __blood_win_unhandled_exception \+ 0x[0-9a-f]+ \(0x([0-9a-f]+)\)$') { $report[4] = '  #1 workspace.exe+0x{0:x} (0x{1})' -f ([Convert]::ToInt64($Matches[1], 16) - $begin), $Matches[1] }
+    Set-Content "$folder/numbers.log" $report
+    $named = @(& "$PSScriptRoot/names.ps1" -Report "$folder/numbers.log" -Program $Program)
+    if ($report[4] -notmatch '^  #1 workspace\.exe\+0x' -or $named[4] -notmatch '^  #1 __blood_win_unhandled_exception \+ 0x') { throw "The report has neither names nor numbers that lead to them: '$($report[4])', '$($named[4])'" }
 } finally {
     Stop-Program $process
     Remove-Trial $folder
