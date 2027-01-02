@@ -31,6 +31,22 @@ It stands on the page "Changed since you last saw it" ([wiki.md](wiki.md), secti
 - **"Put back" is for the whole board**: one file, one old text. One box alone would leave arrows that lead nowhere.
 - **It belongs to the pages that show it.** The chat names the page, not the board.
 
+## What comes first
+
+An arrow shows what leads where, and not what comes first. **Only numbers show an order**, as the first thing in the words of each arrow:
+
+```mermaid
+flowchart LR
+  web[Browser] -->|1. card number| api[Shop]
+  api -->|2. asks for the money| bank[Bank]
+  api -->|3. mail| person[Customer]
+```
+
+- The program draws the number as it stands in the text. It counts nothing by itself, so whoever puts a step in between counts anew.
+- One single chain without a fork needs no numbers. It can be read in one way only.
+- The AI is told so, because it does not do it by itself: without the sentence 5 of 20 drawings of steps showed their order, with it 19 of 20, also after a step was added ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1138-sentences/README.md), #1138).
+- `sequence_diagram` is not drawn, so it does not help here.
+
 ## A picture in an answer
 
 You ask "what if a cache came in between?", and see it before anything is built.

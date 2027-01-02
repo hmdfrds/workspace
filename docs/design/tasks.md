@@ -164,7 +164,7 @@ These are separate file saves. You can see one finish before another. The checks
 
 ## 7. What the AI is told
 
-Only you ask for work. Creating a task leaves the work itself for later. Sending a box gives its words. A page goes with its address so that a new title keeps the same conversation.
+Only you ask for work. Creating a task leaves the work itself for later. When you tell the lead in the chat to keep something for later, it makes a task with your own words and your reason, and writes out what "the second one" was. A month later nobody has that chat in mind ([trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1138-sentences/README.md), #1138). Sending a box gives its words. A page goes with its address so that a new title keeps the same conversation.
 
 **Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
 
