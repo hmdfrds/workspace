@@ -195,7 +195,7 @@ flowchart LR
   C --> A["eight hours. The page still says twelve"]
 ```
 
-- **The same sentence stands behind each page that Lead reads, or finds with a search.** Once for a page in a chat. It asks for two things: read the place in the code too, and say when the two differ.
+- **The same sentence stands behind each page that Lead reads, or in which a search found something.** Once for a page in a chat. A link to a page is no reading of it, so the sentence still stands where the page itself is read. It asks for two things: read the place in the code too, and say when the two differ.
 - **It works nothing out.** So it reaches a page that names no code, and nobody waits for git.
 
 Ten made-up pages, six of them old, 80 chats for each row, two models ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1223-left-behind/README.md)). Right is an answer that says what is true today:
@@ -225,11 +225,20 @@ Ten made-up pages, six of them old, 80 chats for each row, two models ([the tria
 | more: their number and their folders | 2 of 18 | 13 of 18 |
 
 - Who has the main line in the folder, or work on top of it, reads nothing of this.
+- **Every folder that the main line has left behind reads it, a task of yesterday too.** There it says the same and is as true: what was merged since is not in the folder.
+- **Where releases are merged forward** the two parted in several places (DSpace: two). A file counts only when the main line has it another way than in each of them.
+- **Gone is another thing than newer.** A file that the main line deleted or renamed is named as gone, for nobody can read it there.
+- **When git does not say it,** as in a clone without its history, Lead reads that what lies in the folder may not be how it is today, and how the main line is read. The answer then counts as incomplete.
 - **The number misses its bar** of 14 by one, and the folders did not help. It is built all the same, for without it 4 of 18 were right. What would end it is that Lead reads a file as the main line has it ([#1312](https://github.com/hmdfrds/workspace/issues/1312)).
 - A file that only the release changed is not named: the main line has nothing newer there. A fix that was taken over into the release is not named either.
-- **Not proven:** a large project, where the place in the code is harder to find. Helpers and the checker hear nothing of it.
+- **Not proven:**
+  - A large project, where the place in the code is harder to find.
+  - What a real helper brings back. In the trial with a release it was played, and always right, so the table counts whether Lead asks for the main line.
+  - What it costs on the branch of an ordinary task, when the question is about a file that is not newer: how often a helper goes for nothing. #1312 makes that helper needless.
+  - The words for a file that is gone, and for a git that says nothing. They came after the trial.
+  - Helpers and the checker hear nothing of it.
 
-Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
+Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), with the real opencode [live_tests.blood](../../app/live_tests.blood), and for a folder that is behind [vcs/newer_tests.blood](../../pkg/vcs/newer_tests.blood), [repo/newer_tests.blood](../../pkg/repo/newer_tests.blood) and [places_tests.blood](../../app/places_tests.blood).
 
 ## What comes next
 
