@@ -37,7 +37,7 @@ It writes into the chat and never sends. What a button says can be another thing
 
 ## The menu
 
-Under "Pages the AI made", below the places. In the strip of icons it is the sign of a page, and its name stands beside it under the mouse. Eight at most, fewer in a low window; the others are in the wiki. Delete the page and the entry is gone; bring it back and it is there again.
+Under "Pages the AI made", below the places. In the strip of icons it is the sign of a page, and its name stands beside it under the mouse. Eight at most together with the custom pages, which come first ([pages.md](pages.md#its-entry-in-the-menu)), and fewer in a low window; the others are in the wiki. Delete the page and the entry is gone; bring it back and it is there again.
 
 ## Scripts
 

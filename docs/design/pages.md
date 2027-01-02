@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089), **what a page asks of Workspace and of other pages** (#1182), **programs that stay up** (#1195) **and the page in the window** (#1153). An agent calls a page through `ws pages`, and a person opens it in the menu.
+**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089), **what a page asks of Workspace and of other pages** (#1182), **programs that stay up** (#1195), **the page in the window** (#1153) **and its entry in the menu** (#1352). An agent calls a page through `ws pages`, and a person opens it in the menu.
 
 ## A page
 
@@ -14,6 +14,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 import { rows } from './rows'
 export default {
   about: 'Which branches can go',
+  icon: 'branch',
   asks: {
     merged: {
       about: 'Branches that are in the main line already',
@@ -53,8 +54,9 @@ export default {
 | `ws pages use branches "list what can go"` | puts it to use as its files are now |
 | `ws pages run 482113` | the answer of a run that took longer |
 | `ws pages stop 482113` | ends it |
+| `ws pages menu branches no` | takes its entry out of the menu, and `yes` brings it back |
 
-Lead has the same seven in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
+Lead has the same eight in its tool, with the values as names and values. All of it comes from one table ([commands.blood](../../app/commands.blood)).
 
 **Whoever wrote a page checks it once more before it is put to use**, and the guide says so. A program that does it for them was tried with 413 faults planted in 46 pages, and is not built ([#1152](https://github.com/hmdfrds/workspace/issues/1152),
 [the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1152-press-trial), 2 January 2027):
@@ -176,6 +178,24 @@ stateDiagram-v2
 | Its look | Elements that the page gives no look of its own have the colours and letters of the window. Each rule of the page is stronger | A page of ten lines looks as if it belonged here |
 
 What an AI shows is a second window without a place for a page, so there is none in it.
+
+## Its entry in the menu
+
+Each page that is in use and has a `page.html` has an entry of its own, with its icon, below the places (#1352). One press opens it, and "Pages" always leads to the list.
+
+| | Why |
+|---|---|
+| Nobody has to ask for the entry. Kept is only that somebody took it out: `Custom/NAME/menu-entry.json`, `{"shown":false}`. Missing or damaged means shown | Who builds a page wants to use it. The file stays over new versions and goes with its folder. One list of all pages would have left out those that are in use already, and two windows would write into one file |
+| By name, eight at most, and as many as the window has room for. All of them are in "Pages" | What waits for you and Settings keep their places. With an order of their own somebody would have to keep it |
+| A button in the list and `ws pages menu NAME no` do the same thing: one job of the worker of the files. It is no act of the page, and the book knows nothing of it | Nothing is started for it, and nothing that runs depends on it. When the disk refuses it, whoever wanted it is told |
+| `icon: 'chart'` stands beside `about`, one of 51 plain words ([icons.blood](../../pkg/pages/icons.blood)). Without one it is a small window | They are signs of the toolkit that the icon fonts of Windows 10 and 11 both have, and four of our own, so they have the style and the colours of the window |
+| Only `use` asks whether the word is there, and its no lists them all | A version is checked at each read. A word that goes from the list one day would make the old ones unreadable. They get the small window |
+| The list is asked for after each change in the folder of the workspace, and a version is read again only when the time or the size of its file is another one (`files.Stamp`) | The menu is there in every place, and a version holds all its code. TIMES |
+| When the folder `Custom` cannot be read the entries stay as they were | A disk that does not answer for a moment takes no page away |
+
+VS Code shares the work the same way: who makes an extension gives its view ["an identifier, title, and an icon"](https://code.visualstudio.com/api/references/contribution-points), and who uses it can ["show or hide views by right-clicking the Activity Bar"](https://code.visualstudio.com/docs/getstarted/userinterface) (read on 3 January 2027).
+
+Left out: an order of one's own, a number at each page ("Pages (1)" has it), and a picture of one's own as icon.
 
 ## The way of a question
 
@@ -526,7 +546,7 @@ Decided in [the round on servers](https://github.com/hmdfrds/workspace-evidence/
 
 | | |
 |---|---|
-| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `sight.blood` what a page on the screen asks, `servers.blood` the programs that stay up. Only `keeper.blood` has a right to the disk |
+| [`pkg/pages`](../../pkg/pages/pages.blood) | what a page is, and every rule about questions and acts. `acts.blood` is the list, `data.blood` the turns, `calls.blood` what a script wants of Workspace and of other pages, `sight.blood` what a page on the screen asks, `servers.blood` the programs that stay up, `icons.blood` the icons. Only `keeper.blood` has a right to the disk |
 | [`pkg/script`](../../pkg/script/process.blood) | `process.blood` starts, feeds and ends the processes; `serve.blood` does it for the programs that stay up; `hand.blood` is the script's side, and `view.blood` makes `page.html` ready |
 | [`pkg/custom`](../../pkg/custom/custom.blood) | what a person sees: the list, the page that is open as states, the words that were typed, and our script inside of each page. It touches no disk but in `shelf.blood`, and knows no browser |
 | [`pkg/browser`](../../pkg/browser/browser.blood) | Microsoft's browser part. It knows no pages |
@@ -537,7 +557,7 @@ Like the chat: `talk` is the thing itself as data, `opencode` does the work outs
 
 ## Not yet
 
-- What was typed ends with the program. It comes onto the disk with the next step (#1153), and so do a place of its own in the menu, an icon, and links to a page.
+- What was typed ends with the program. It comes onto the disk with the next step (#1153). Links to a page come after it.
 - An AI cannot see or press in an open page (#1153).
 - `@import` in a style and an `import()` whose address is only known while it runs were not tried in the window.
 - A page knows the name of a secret and has no short way yet to run a program with it, as `secret.exe` does for an AI (#970).
