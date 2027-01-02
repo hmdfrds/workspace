@@ -45,12 +45,31 @@ Eight rules hold it together. Each has a test in `pkg/wiki/given_tests.blood`, `
 |---|---|
 | While words are out, `known` is what was **sent** | Two saves can follow each other without waiting. If the first was refused, the keeper still knows what the file held (`files.Stuck`) |
 | A pause sends nothing while words of this page are out, and neither does a look at the files. Only what reads the file does, as a message to the AI (`pkg/files/why.blood`) | However slow the disk is, one save for each page waits, with the newest words |
-| A reading from before a change is thrown away, one from after it is right | There is one line, so whatever stands behind a wish finds it done |
+| In the wiki, what was touched here since a look was asked for stays as it is here, and the rest of its answer counts (`State.since`). For a day and the tasks the whole answer from before a change is thrown away | There is one line, so whatever stands behind a wish finds it done. An answer that is thrown away as a whole never comes for somebody who writes more often than a look takes (#1158) |
 | An answer that changes nothing on the screen draws nothing (`State.unseen` in `app/front.blood`) | Each message lays the whole page out again, and one comes after every save: a letter on a long page cost a quarter more |
 | What a click changed on the cards is told to the menu in the next turn (`State.arrange` in `pkg/tasks/card.blood`), and who wrote a page is noted in every turn (`State.gather_acts`) | Both hung on the answer of the disk before. Now that a quiet answer draws nothing, the menu showed a task that was done until the next look, and the history took a change for one of another program |
 | What needs the words waits for the flag behind them, never for a clean page | Somebody who types on would hold it up for ever (`app/kept.blood`) |
 | Words leave the window only after the passwords are out of them | What a message wants is noted (`Want`), then the program puts passwords into the vault (`State.seal`), those on the open page and those on every page that is still to be saved: it can have been left in the same turn. Only then `State.work` makes the wishes |
 | What the disk refused is said with the reason when it is full, and else with the page as the person knows it, never with the file that is made beside it (`files.reason`, `pkg/files/reason_tests.blood`) | On a full disk the line named a file with a number for a name, and nobody could know what to do (#1062) |
+
+**A look at the wiki gives way.** With 5,000 pages that nobody has read since the computer started, one look takes half a minute, and a save behind it waited so long ([#1158](https://github.com/hmdfrds/workspace/issues/1158)). So a look is no job that runs to its end. The worker holds it open and reads one folder or one file between two jobs (`files.Reading`, `work_behind` in `app/behind.blood`):
+
+```mermaid
+stateDiagram-v2
+  quiet --> open: the window asks
+  open --> open: a job, if one waits. Then the next file
+  open --> quiet: the last file. Only now the answer goes
+  open --> [*]: the window is gone
+```
+
+- A save waits for one file, or for one of two jobs of the wiki that are no row of files and stay whole: `seen.json`, and a change of the order. With 5,000 pages each takes about 45 ms, at most 53 ([measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1158-search-and-saves/README.md)); over 100 ms they would be cut too. And as one file follows each job, a line that is never empty cannot keep the look from its end.
+- **Nobody sees the folder in one moment.** So the window keeps a list, `since`: filled by each wish, by each file that another job of the line wrote (`files.Act`), and by a page that was read alone. Each entry has a number that counts up, and each question keeps the number at which it was asked. What was touched after the question stays as it is here: its words, a board, the order, a page that was deleted or is new. A page that the window does not have yet is taken all the same, unless it was deleted here: from the click on, whatever the window hears about it in between. The next question reads these files once more. A page that Lead shows is read alone, in another line than the saves, and its answer follows the same rule with its own question (`State.take_page`).
+- **The news waits for the same look.** Whether a file on the list is another one than you saw last is judged with the next look, and until then nothing is told about it. The window can hold words that the answer does not know, or the other way round. So leaving a page takes as seen what the last look noted as news of it, word for word (`Told`, `pkg/wiki/seen.blood`), and not what stands there by then.
+- **The answer names only what is different**: pages with other words, and what is gone. The times of the files stay with the keeper. A look in which nothing changed builds no list and goes through no page. Behind something that was done here the next look goes through all pages in the window, for a save can have taken words of somebody else in; what that costs with 5,000 pages is not measured (`app/years.ps1` measures a program at rest).
+- **What was seen the last time comes first, as an answer of its own** (`wiki.Msg.Past`). A window that closes before the first look is over has it then, and waits for no reading of all pages. Otherwise the own words of the last minute would be told as somebody else's at the next start.
+- Everything that can happen, before each step of a look and with its answer in time or late, is one test: `pkg/wiki/between_tests.blood`.
+
+Zed lets what a person does go before the next folder of its scan (`worktree.rs`:5451), SQLite copies a database in steps between which others write ([Online Backup API](https://www.sqlite.org/backup.html)), and a snapshot of Debezium lets the log win over what was read ([incremental snapshots](https://debezium.io/documentation/reference/stable/connectors/postgresql.html#postgresql-incremental-snapshots)). Days, tasks and Search still read in one go.
 
 **The flag.** Several areas write files, and all of it goes through one line with one worker. So nobody counts receipts for each area. Behind each batch in which somebody did something goes a flag, and when the flag is back, everything before it is over, whether it worked or not (`app/kept.blood`). A PostgreSQL client knows the end of a pipeline in the same way: it counts the answers to its Syncs, and "counting command completion responses is unreliable" ([protocol flow, "Pipelining"](https://www.postgresql.org/docs/18/protocol-flow.html), read on 31 December 2026). What the program only remembers for itself, as who wrote a page and what was seen, gets no flag: nobody has to wait for it. An area that is moved later only says which of its jobs a person waits for.
 
@@ -106,6 +125,21 @@ stateDiagram-v2
 
 **A picture** has no lock and gives out no address. After [the scene is set](../../app/scenes.blood) the window only draws. It [ends](../../app/main.blood) when the renderer finishes, without saving or waiting for someone to finish the entry shown in the picture. The [Windows test](../../app/picture-exit.ps1) draws a page with unsaved words, one with an unfinished password and the prompt at Close. Its [file worker](../../app/picture_files.blood) can read the pages and answer every request, including the reads that usually put a damaged file aside. It cannot repair a draft, save a visit or publish a list of lines. History and backup stay off. This is a rule for the file worker. A program started by a demo script has its own access.
 
+**When typing comes first** ([#1102](https://github.com/hmdfrds/workspace/issues/1102)). One worker takes the waiting files and then reads the day that was current at startup. The editor can already take letters. After half a second a line above the page says so; said at once it would push the page down and up again at each start. When the day comes, its words go in front in [one insertion](../../pkg/markdown/page.blood) that moves the caret, the selection, Undo and Redo. A word still being composed or a password that needs a name waits in that editor. The combined page passes the same checks before saving. Undo stops at a step that could expose an earlier password as plain text in the new context. A late reply belongs to the opening day, even past midnight.
+
+Typing and Close answer during that read. All other work waits for it: Tasks, the Wiki, Search, the chat and calls from a terminal get their data afterwards, for recovery has to be through before anybody reads.
+
+The [list of days](../../pkg/today/boxes.blood) waits for that first answer. A list arriving before the first save can still mention the old page. While only the new words are visible, a box cannot make a task and Ctrl+Enter sends nothing. Enter in a quick note leaves it editable and asks you to try again. Esc still closes the note. Once the page is whole, these actions use its actual lines.
+
+| What the keeper knows | What it may write |
+| --- | --- |
+| The first read is still out | Nothing yet for this day. Close waits. After 1.2 seconds it offers Keep editing and Close anyway, which leaves out what was typed since the start, and says so. |
+| The read failed | Only the new words, marked `after` in the recovery file. Another start can add to them. |
+| The day is missing from the list | Check its exact name before treating it as a new page. If that check fails, keep the new words separate. |
+| The original is now known | Write the original and the complete safe edit to the recovery file first, if it held only new words. Then save the day. |
+
+An [example and comparison](https://github.com/hmdfrds/workspace-evidence/blob/44fe3c969069e63d4b3276ac683dbc2e9ba1935b/docs/design/trials/1102-first-day/debate.md) show why the order matters. Five letters already there and five equal ones typed at startup must make ten. [The earlier program](https://github.com/hmdfrds/workspace-evidence/blob/926b8745b665f7578b8febc351fc296782c7393c/docs/design/trials/1102-first-day/refused.md) recovered five in all three trials. If the program stops after saving the day, recovery must keep ten. [Tests](../../pkg/today/first_tests.blood) stop it between writes.
+
 **Who takes the file** ([#1101](https://github.com/hmdfrds/workspace/issues/1101)). Only the window holding `open.lock` recovers pages and linked boxes at startup. A [second start](today.md#6-where-each-fact-comes-from) waits before reading any of them. Even a [later click](https://github.com/hmdfrds/workspace/issues/1197) on an unrelated task could otherwise take a waiting box. If the folder cannot be read at startup, the window says to reopen it. A later look cannot safely replay recovery over an open editor. Each time a keeper changes or retires a recovery file, and before startup reads the first page, [one move](../../pkg/files/unsaved.blood) takes the file under a fresh name beside it. Another writer can use the old name immediately. Even a second file with the same bytes must stay. Reading again just before removal [lost all five replacements](https://github.com/hmdfrds/workspace-evidence/blob/506d2b68d199a7cf6e1a629d67c249c1a39b7659/docs/design/trials/1101-recovery/comparison.md).
 
 The keeper remembers the bytes it published and the last attempt the disk may have taken. It leaves other bytes for the next start. A cut can leave an empty reservation. A taken file still has a recovery name, so a later start finds it. A list with several pages keeps the rows that failed, including every earlier attempt. A linked box waits when the list of files moves or cannot be read.
@@ -130,12 +164,12 @@ Only a match tells History about the change. A different file or a missing one s
 
 **A note on the map** is one line of a page in which an AI writes too. So the window gives away the changed line and not the page (`pkg/map/keeper.blood`), and the answer is the page as it is by then. Changes that are still on their way are laid over it, or a note that was just written would be gone for a moment. A look asks the same keeper in the same line, with no change. A note that the disk refuses can wait in `unsaved-…-Map.json` for the next start.
 
-**The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). One draft waits for a slow disk, the newest.
+**The draft of the chat** goes away as a whole, with everything that was sent and is not confirmed (`pkg/chat/keeper.blood`). [Each conversation has a keeper and a file of its own](conversation.md#one-file-for-each). One draft waits for a slow disk, the newest.
 
 - What the last time left comes back with a receipt. Only the window can put it together with what was typed meanwhile, so until it has heard of these words nothing goes over the file. A draft that was given before that says so itself (`Keep.heard`).
-- When the disk refuses, the keeper puts the draft into `draft-recovery.json`, as before ([agents.md](agents.md#2-chat)).
+- When the disk refuses, the keeper puts the draft into the file beside it, `Chats/lead.recovery.json` ([agents.md](agents.md#2-chat)).
 
-**A message to the AI** must be in `draft.json` with its ID before anybody sends it, or it could be lost or go twice. So Enter puts it into the same line, behind the pages, and the flag behind it says that both are through (`pkg/chat/sending.blood`):
+**A message to the AI** must be in the file of its conversation with its ID before anybody sends it, or it could be lost or go twice. So Enter puts it into the same line, behind the pages, and the flag behind it says that both are through (`pkg/chat/sending.blood`):
 
 ```mermaid
 sequenceDiagram
@@ -146,7 +180,7 @@ sequenceDiagram
   P->>W: Enter
   W->>P: the message stands in the conversation, the field is empty
   W->>K: the pages, the draft with the message, a flag
-  K->>W: receipt: draft.json has it
+  K->>W: receipt: the file has it
   K->>W: the flag
   W->>O: the message
 ```
@@ -196,7 +230,7 @@ stateDiagram-v2
 - **Copy** checks the places the editor still knows before it takes a copy of a wiki page, also on a card the AI showed. If one still needs a name, the person can copy again once it has one. Waiting with the old text would send the value.
 - The positions stay with unsaved pages even after the editor forgets their undo steps. Leaving a task and deleting it both retire the previous editor, even if it had the same words. The positions stay with the file through Delete and Undo, including between two replies. Each queued save has its own positions after the task header. In a Map note, Enter waits for the names before the words can become a single line.
 - A [draft](../../pkg/chat/posted.blood) keeps its own number in memory as it moves from the field to the queue and back. A name goes only to that draft. A table heading with the same letters in another draft stays as it was. Nothing changes the words of a post that may already have reached the host.
-- **Keep editing** takes back the close while the vault is busy or has refused the value. The connection and the terminals stay open. The button has the keys. Enter or Esc returns to the editor at the same place. The [timers for saving](../../app/front.blood) still run while the panel is up. If the vault accepts all the passwords while the window is still closing, the last saves go out. Only then can **Close anyway** appear.
+- **Keep editing** takes back the close while the vault is busy or has refused the value. The connection and the terminals stay open. The button has the keys wherever it stands. Enter or Esc returns to the editor at the same place. Only Tab or the mouse reaches "Close anyway" beside it. While the panel is up, the hands reach only the panel. What the program [planned by itself](../../app/front.blood) goes on, the timers for saving too: everything it plans is marked where it leaves `on`, so no list has to know it. If the vault accepts all the passwords while the window is still closing, the last saves go out. Only then can **Close anyway** appear here. During the first read of the day it appears earlier (“When typing comes first”, above), for nothing may be written yet.
 - Until the vault accepts the value the newest words can be in memory alone. A crash or a forced shutdown can lose them.
 
 [Tests of the editor](../../app/secrets_tests.blood) · [closing and cancelling](../../app/leaving_tests.blood) · [the second draft](../../pkg/chat/kept_tests.blood).
@@ -209,8 +243,8 @@ stateDiagram-v2
 
 **What the program only remembers** is what somebody saw last of each page (`seen.json`, `pkg/wiki/seen.blood`) and who wrote the last words (`written.json`, `pkg/files/marks.blood`). Nobody waits for these.
 
-- The worker reads both together with the pages, the first time. So the answer that brings the pages also says what is new in them, and the window has read nothing.
-- What is done to the pages before that answer is laid aside, and taken in with it.
+- The worker reads both before the pages, the first time, and they come as an answer of their own. So the answer that brings the pages says what is new in them, the window has read nothing, and one that closes meanwhile loses nothing of it.
+- What is done to the pages before that is laid aside, and taken in with it.
 - Nothing goes over `written.json` before it was read: it says whose the words of a killed program are.
 - Each of the two is whole every time, and one of it is on its way at a time. The next one has everything that came meanwhile. Before, each look sent one more, and a slow disk still wrote them when the window was long closed. The notes on the map that the disk refused are tried again by the same rule.
 
@@ -267,7 +301,7 @@ Others do it like this too: VS Code runs one save of a file at a time and keeps 
 | Boards that a hand changes, old passwords that go out of the notes | built |
 | What was seen last and who wrote the last words (`seen.json`, `written.json`), also reading them | built |
 | Today: typing, clicks, lines from other places | built |
-| Reading the days | built. Only the open one is read by the window, once before the first picture: whoever types at once types behind the words that are there |
+| Reading the days | [One worker](../../pkg/today/first.blood) reads the opening day too. The window takes letters while it waits. |
 | Notes on the map, also reading them | built |
 | The last comparison of Changes (`round.json`), also reading it | built |
 | An old version of a day, a task or the map that goes back | built |
