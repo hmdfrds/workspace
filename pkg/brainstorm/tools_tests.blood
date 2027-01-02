@@ -1,0 +1,118 @@
+/// What the tools of the agent take, with everything that a model can get wrong in a call.
+namespace brainstorm
+
+priv fn args<T: std.Json + std.Clone>(seen: u32, id: str, it: T) -> str { std.json.encode<Hand<T>>(Hand<T> { seen, id: id.clone(), it: it.clone() }) }
+
+/// How the agent would give this entry: the tool and its text. None: the person's, or a kind whose part of the screen comes later.
+priv fn asked_of(e: Entry, seen: u32) -> Option<(str, str)> {
+    match e.body {
+        .Asked { ask: .Some(q), .. } => .Some(("ask", args<Question>(seen, "", q)))
+        .Shown { it } => .Some(("show", args<Piece>(seen, "", it)))
+        .Asked { .. } | .Taken { .. } | .Cause { .. } | .Way { .. } | .Row { .. } | .Advice { .. } | .Part { .. } => .None
+    }
+}
+
+/// Every call that the ten problems of the decided drawing can have with these tools, and one of each other tool.
+priv fn calls() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let all: Vec<(str, str)> = [
+        ("found", std.json.encode(FoundArgs { seen: 1, id: "q1", words: "two weeks", source: "a file" })), ("holds", std.json.encode(HoldsArgs { seen: 1, ids: ["s1"] }))
+        ("rests", std.json.encode(RestsArgs { seen: 1, answers: [Touches { id: "q1", lines: ["s1"] }] })), ("gone", std.json.encode(GoneArgs { seen: 1, id: "s1", why: "no need" }))
+        ("page", std.json.encode(PageArgs { seen: 1, title: "A title" })), ("read", std.json.encode(ReadArgs {}))
+    ]
+    for (_, r) in cases()? { for e in r.entries { if asked_of(e, 1) is .Some((tool, text)) { all.push((tool.clone(), text.clone())) } } }
+    all
+}
+
+priv fn free(_: str) -> str { "" }
+priv fn with_hunter(text: str) -> str { if text.contains("hunter2") { "a password stands in it" } else { "" } }
+/// What the plugin sends.
+priv fn request(calls: Vec<Vec<str>>) -> str { std.json.encode(calls) }
+/// Why it cannot be read.
+priv fn wrong(w: Wants) -> Option<str> { if w is .Change(c) && c.give is .Wrong(why) { .Some(why.clone()) } else { .None } }
+/// What one call wants.
+priv fn of(tool: str, text: str) -> Wants { let all = wanted(request([[tool.clone(), text.clone()]]), free) ?? { assert false; return .Read }; assert all.len() == 1; all[0].clone() }
+
+/// The names of opencode's own tools that stand there without a namespace (v2.6.4, packages/core/src/tool/plugin/*.ts).
+priv const OWN: str = "artifact_create artifact_read artifact_update artifact_delete cancel cd classify edit request_secret glob grep generate_image list_mcp_events list_mcp_resources read_mcp_resource patch question read shell skill subagent todowrite generate_video wait webfetch websearch"
+
+test "no tool has a word for an answer, a decision or a number of the program" {
+    for t in tools() {
+        // `reason`, `how`, `said` and so on are keys of the record that only the person or the program writes.
+        for no in ["said", "how", "decided", "reason", "told", "rev", "made", "free", "away", "looked", "heard", "halted", "task", "kept"] { std.test.assert_msg(!t.schema.contains("\"${no}\":"), "${t.name} asks for ${no}") }
+        // Nothing that a provider might not know.
+        for no in ["oneOf", "anyOf", "allOf", "$$ref", "null", "default"] { std.test.assert_msg(!t.schema.contains("\"${no}\""), "${t.name} has ${no}") }
+        assert t.says != "" && !OWN.split(" ").contains("${SPACE}_${t.name}")
+    }
+}
+
+/// Every copy of this value with one key less, and the way to that key.
+fn one_key_less(v: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let all: Vec<(str, std.json.Value)> = []
+    match v {
+        .Object { keys, values } => {
+            for ix in 0..keys.len() {
+                let (k, x) = (std.buf.new<str>(), std.buf.new<std.json.Value>())
+                for at in 0..keys.len() { if at != ix { k.push(keys.get(at).clone()); x.push(values.get(at).clone()) } }
+                all.push((keys.get(ix).clone(), .Object { keys: k, values: x }))
+                for (way_, one) in one_key_less(values.get(ix)) { let y = values.clone(); y.set(ix, one.clone()); all.push(("${keys.get(ix)}.${way_}", .Object { keys: keys.clone(), values: y })) }
+            }
+        }
+        .List { items } => { for ix in 0..items.len() { for (way_, one) in one_key_less(items.get(ix)) { let y = items.clone(); y.set(ix, one.clone()); all.push(("${ix}.${way_}", .List { items: y })) } } }
+        _ => {}
+    }
+    all
+}
+
+test "a key that a model forgets or misspells is never taken in silence, and the answer names it" { provide { std.sys.Host } {
+    let (tried, silent, unnamed) = (0u64, 0u64, 0u64)
+    for (tool, text) in calls()? {
+        assert wrong(of(tool, text)) is .None
+        for (way_, less) in one_key_less(std.json.Value.parse(text)?) {
+            tried += 1
+            let names = way_.split(".")
+            let key = names[names.len() - 1].clone()
+            match wrong(of(tool, less.encode())) { .Some(why) => if !why.contains(key) { unnamed += 1; let _ = dbg("${tool} without ${way_}: ${why}") }, .None => { silent += 1; let _ = dbg("${tool} without ${way_} is taken") } }
+        }
+    }
+    let _ = dbg("TOOLS ${tried} calls with one key less, taken all the same ${silent}, refused without its name ${unnamed}")
+    assert silent == 0 && unnamed == 0 && tried > 100
+} }
+
+test "a damaged call ends nothing and touches no word of the person" { provide { std.sys.Host } {
+    let rng = std.rand.seeded(9)
+    let (tried, taken) = (0u64, 0u64)
+    for (_, r) in cases()? {
+        let mine = persons(r)
+        for e in r.entries {
+            let .Some((tool, text)) = asked_of(e, r.rev) else { continue }
+            let bytes = std.bytes.of_str(text)
+            for round in 0..60u64 {
+                let out = bytes.clone()
+                if round % 3 == 0 { out[rng.below(out.len())] = (32 + rng.below(95)).to_u8() }
+                else if round % 3 == 1 { out = [out[ix] for ix in 0..rng.below(out.len())] }
+                else { let at = rng.below(out.len()); let to = at + rng.below(out.len() - at); for ix in at..to { out.push(out[ix]) } }
+                tried += 1
+                let .Change(call) = of(tool, std.text.from_utf8_lossy(out)) else { continue }
+                if take(r, call, "today") is .Done { record, .. } { taken += 1; assert persons(record) == mine && read(text_of(record)) is .Is(_) }
+            }
+        }
+    }
+    let _ = dbg("TOOLS ${tried} damaged calls, ${taken} of them still a call that is taken")
+    assert taken > 0 && tried > 1000
+} }
+
+test "what one request brings is taken apart in its order, and what is no such thing is said" {
+    for no in ["", "{}", "[]", "[[]]", "[[\"ask\"]]", "[[\"ask\", \"{}\", \"x\"]]", "[[1, 2]]"] { std.test.assert_msg(wanted(no, free) is .None, no) }
+    let three: Vec<Vec<str>> = [["page", "{\"seen\":1,\"title\":\"A\"}"], ["answer", "{}"], ["read", "{}"]]
+    let all = wanted(request(three), free) ?? []
+    assert all.len() == 3 && all[0] is .Change(c) && c.seen == 1 && wrong(all[1]) is .Some(why) && why == "There is no such tool" && all[2] is .Read
+    // A key that no tool has is a mistake too, for opencode would take it away without a word.
+    assert of("page", "{\"seen\":1,\"title\":\"A\",\"answer\":\"yes\"}") is .Change(odd_) && odd_.give is .Wrong(why_) && why_.contains("answer")
+}
+
+test "a call with a password in it is not taken, whatever tool it is for, and nobody hears the password" {
+    for tool in [t.name.clone() for t in tools()] {
+        let all = wanted(request([[tool.clone(), "{\"seen\":1,\"title\":\"hunter2\"}"]]), with_hunter) ?? []
+        assert all.len() == 1 && wrong(all[0]) is .Some(why) && why == "a password stands in it"
+    }
+}
