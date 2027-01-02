@@ -226,7 +226,7 @@ Ten made-up pages, six of them old, 80 chats for each row, two models ([the tria
 
 - Who has the main line in the folder, or work on top of it, reads nothing of this.
 - **Every folder that the main line has left behind reads it, a task of yesterday too.** There it says the same and is as true: what was merged since is not in the folder.
-- **Where releases are merged forward** the two parted in several places (DSpace: two and three). A file counts when the main line has it another way than in each of them, or when the folder still has it as it was in one of them. What only the release changed again stays out.
+- **Where releases are merged forward** the two parted in several places (DSpace: two and three). A file counts when the main line has it another way than in each of them, or when the folder still has it as it was in one of them. What only the release changed again stays out, with one exception: a release that takes back what an older release brought looks as if the main line had gone on. Then a file is told too much, which costs one reading.
 - **Gone is another thing than newer.** A file that the main line deleted or renamed is named as gone, for nobody can read it there.
 - **When git does not say it,** as in a clone without its history, Lead reads that what lies in the folder may not be how it is today, and how the main line is read. The answer then counts as incomplete.
 - **The number misses its bar** of 14 by one, and the folders did not help. It is built all the same, for without it 4 of 18 were right. What would end it is that Lead reads a file as the main line has it ([#1312](https://github.com/hmdfrds/workspace/issues/1312)).
