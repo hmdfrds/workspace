@@ -97,7 +97,7 @@ function watch(messages, reply) {
 }
 
 // A distinct order per run. Count the provider requests even when a second message wakes the chat.
-// Longer than GitHub's computers stand still (#1307).
+// Long enough for the steps of the live test. Four seconds were not, in 6 of 56 runs on GitHub (#1307).
 const LIMIT = 20
 const limits = new Map()
 function limited(messages, reply) {
