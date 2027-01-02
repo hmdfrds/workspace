@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 function New-Folder([int]$Lines, [int]$Tasks) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) "quick-$PID-$Lines-$Tasks"
     $null = New-Item -ItemType Directory "$folder/Today", "$folder/Wiki", "$folder/Tasks"
-    # With the line ends that the program writes, so that the file grows by the letters alone.
+    # With the line ends that the program writes, so that the first new length of the file is that of the letter.
     [IO.File]::WriteAllText("$folder/Today/$(Get-Day).md", (New-Page $Lines))
     for ($n = 0; $n -lt $Tasks; $n++) {
         [IO.File]::WriteAllText("$folder/Tasks/$([datetime]::new(2026, 6, 1).AddMinutes($n).ToString('yyyyMMdd-HHmmss')).md", "# Task $n`n`nwhat has to be done`n")
@@ -39,20 +39,24 @@ function Measure-Program([int]$Lines, [int]$Tasks, [switch]$Typing) {
         }
         $written = $watch.Elapsed.TotalSeconds
         $letter = 0.0
+        $last = 0.0
         if ($Typing) {
             $thread = Open-WindowThread $process
             Start-Sleep 8
-            $all = for ($n = 0; $n -lt $Letters; $n++) {
+            # The letters come behind the first one. No word of the page has a q.
+            $page = Read-Page $file
+            $typed = -join (0..($Letters - 1) | ForEach-Object { [char](97 + $_ % 26) })
+            $all = foreach ($one in $typed.ToCharArray()) {
                 $from = [Workspace.Work]::Of($thread)
-                Send-Letter $window ([char](97 + $n % 26))
+                Send-Letter $window $one
                 Start-Sleep -Milliseconds 500
                 [Workspace.Work]::Of($thread) - $from
             }
             $letter = ($all | Sort-Object)[[Math]::Floor($Letters / 2)]
-            Start-Sleep 2
-            if ((Get-Item $file).Length -ne $before + 1 + $Letters) { throw 'Not every letter came into the file' }
+            # The last letter has had its half second before.
+            $last = 0.5 + (Wait-Page $file $page.Insert($page.IndexOf('q') + 1, $typed))
         }
-        [pscustomobject]@{ Shown = $shown; Written = $written; Letter = $letter }
+        [pscustomobject]@{ Shown = $shown; Written = $written; Letter = $letter; Last = $last }
     } finally {
         Stop-Program $process
         Remove-Trial $folder
@@ -66,6 +70,8 @@ function Measure-Twice([int]$Lines, [int]$Tasks, [switch]$Typing) {
     if ($one.Written -le $MostStart) { return $one }
     Write-Host ('{0:n0} lines and {1:n0} tasks: a letter in the file after {2:n2} s, so once more' -f $Lines, $Tasks, $one.Written)
     $two = Measure-Program $Lines $Tasks -Typing:$Typing
+    # A late last letter is told from whichever try it was in: it has no limit, and a slow disk is to be seen (#1179).
+    $one.Last = $two.Last = [Math]::Max($one.Last, $two.Last)
     if ($two.Written -lt $one.Written) { $two } else { $one }
 }
 
@@ -84,5 +90,6 @@ foreach ($one in @('100 lines', $short), @('1,000 tasks', $tasks), @('10,000 lin
     '{0,-13} window after {1:n2} s, a letter in the file after {2:n2} s, at most {3}' -f $one[0], $one[1].Shown, $one[1].Written, $MostStart
 }
 'A letter      {0:n1} times the yardstick more on 10,000 lines than on 100, at most {1} ({2:n0} and {3:n0} million steps of the processor, the yardstick {4:n1})' -f $more, $MostLetter, ($long.Letter / 1e6), ($short.Letter / 1e6), ($yard / 1e6)
+'The last letter was in the file at most {0:n2} s after it was typed on 100 lines, and {1:n2} s on 10,000 (no limit: a slow disk is not the program)' -f $short.Last, $long.Last
 $slowest = ($short, $tasks, $long | Measure-Object Written -Maximum).Maximum
 if ($slowest -gt $MostStart -or $more -gt $MostLetter) { throw 'The program is slower than it may be' }

@@ -140,7 +140,7 @@ test "two assignments in the same turn are independent and a double click does n
         d.s.give(Assignment { day: "2026-12-24", words: "Bring a box" })
         std.sys.Fs.remove("${dir.path()}/Tasks/${WEIGH_FILE}")?
         settled_by(mut d, mut k)
-        assert outgoing(d).len() == 1 && outgoing(d)[0].1 == "Bring a box\n\n(line 1)"
+        assert outgoing(d).len() == 1 && outgoing(d)[0].1 == "Bring a box\nThe line: Today/2026-12-24.md\n\n(line 1)"
         assert d.s.sent.here.lines.len() == 0 && d.s.sent.here.pending.len() == 1 && d.s.sent.here.pending[0].number == 1
         std.sys.Fs.write("${dir.path()}/Tasks/${WEIGH_FILE}", std.bytes.of_str(WEIGH))?
         // It is on the board again after a look, and only then somebody can press there.
@@ -210,5 +210,80 @@ test "the same task address and title cannot resend an earlier order after a bod
         same.send(.Tasks(.Give { key: WEIGH_FILE.clone() }))
         settled(mut same)
         assert outgoing(same).len() == 1 && outgoing(same)[0].0 == order.0
+    }
+}
+
+test "whoever checks a change is told what was given below its line, and not the words themselves (#1146)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let d = handoff(dir.path())?
+        let (day, cmds) = (d.s.today.day, ui.Cmds.new<Msg>())
+        for (words, more) in [("Weigh a parcel", "    - with care"), ("Call the bank", "    - before noon"), ("Order paper", "")] {
+            d.s.give_line(day, words, more, mut cmds)
+            assert said_to_ai(mut d).starts_with(words)
+        }
+        for ix in 0..3u64 { d.s.sent.here.lines[ix].made = [repo.Made { number: ix + 1, helper: "", sha: "sha${ix}", name: "shop", path: "C:/shop", title: "Done" }] }
+        d.s.tell_made()
+        let told = ["${w.words}: ${w.rest}" for w in d.s.changes.facts.wishes]
+        std.test.assert_eq_str("told", std.text.join(told, "\n"), "Weigh a parcel: It stands in `Today/2026-12-24.md`. What is set in below it there belongs to the wish.
+The page: Tasks/${WEIGH_FILE}
+Call the bank: It stands in `Today/2026-12-24.md`. What is set in below it there belongs to the wish.
+Order paper: It stands in `Today/2026-12-24.md`. What is set in below it there belongs to the wish.")
+        // With a page Lead is sent to that one and not to the day, unless something was sent along.
+        std.test.assert_eq_str("a page and nothing more", rest_of(sent.Wished { sha: "a", page: "Today/2026-12-24.md", words: "Weigh", file: WEIGH_FILE.clone() }), "The page: Tasks/${WEIGH_FILE}")
+        // A task is its own page.
+        std.test.assert_eq_str("a task", rest_of(sent.Wished { sha: "a", page: "Tasks/${WEIGH_FILE}", words: "Weigh", file: WEIGH_FILE.clone() }), "The page: Tasks/${WEIGH_FILE}")
+        // What was given stands on the disk as a fact and not as a copy.
+        let kept = std.sys.Fs.read_text("${d.s.sent.folder}/conversations.json")?
+        std.test.assert_msg(kept.contains("\"more\":true") && !kept.contains("before noon"), kept)
+    }
+}
+
+test "a line of a day goes with the place where it stands, and not while that day cannot be read by the AI as it stands here (#1250)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let (day, file) = (std.time.Date { year: 2026, month: 12, day: 24 }, "${dir.path()}/Today/2026-12-24.md")
+        let line = Assignment { day: "2026-12-24", words: "Bring a box", more: "A blue one" }
+        let d = handoff(dir.path())?
+        let k = keepers_of(d.s)
+        // One keeper all the time, as in the program. The points below the line are typed, and the disk does not take them.
+        d.s.today.page.page.text = "- [ ] Bring a box\n  - A blue one\n  - And tape"
+        d.s.today.page.page.changes += 1
+        d.s.give(line.clone())
+        provide { refused.Disk("/2026-12-24.md", .Not) } { settled_by(mut d, mut k) }
+        assert outgoing(d).len() == 0 && d.s.sent.here.pending.len() == 0 && d.s.today.refused() == .Some(day)
+        std.test.assert_eq_str("refused", d.s.note, "Not sent. Today/2026-12-24.md could not be saved.")
+        // The disk takes them. The tape was not selected, so only the place tells of it.
+        d.s.give(line)
+        settled_by(mut d, mut k)
+        assert std.sys.Fs.read_text(file)?.contains("And tape")
+        let all = outgoing(d)
+        assert all.len() == 1
+        std.test.assert_eq_str("message", all[0].1, "Bring a box\nA blue one\nThe line: Today/2026-12-24.md\n\n(line 1)")
+    }
+}
+
+test "a password in any line of the day stops a line of it, also when another program has just written it there (#1250)" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let file = "${dir.path()}/Today/2026-12-24.md"
+        for (held, sent) in [("db ||hunter2||", 0u64), ("db ${markdown.sign_of("db")}", 1)] {
+            let d = handoff(dir.path())?
+            let k = keepers_of(d.s)
+            // This window has not looked at the files since.
+            std.sys.Fs.write(file, std.bytes.of_str("- [ ] Weigh a parcel\n- [ ] Bring a box\n${held}"))?
+            assert !d.s.today.page.page.text.contains("db")
+            // A reading that is on its way can have begun before.
+            d.s.today.refresh()
+            d.s.give(Assignment { day: "2026-12-24", words: "Bring a box" })
+            settled_by(mut d, mut k)
+            assert outgoing(d).len() == sent
+            if sent == 0 { std.test.assert_eq_str("said", d.s.note, "Not sent. There is a password in Today/2026-12-24.md.") }
+            // A day that is not that one says nothing about it.
+            std.test.assert_eq_str("the day before", d.s.today.ready_for_ai(std.time.Date { year: 2026, month: 12, day: 23 }), "")
+        }
     }
 }

@@ -159,7 +159,7 @@ sequenceDiagram
 | `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
 | `ws history all`, `ws history deleted` | the last changes of all pages, and what is gone, each with its address. Each answer about changes, that of `ws history ADDRESS` too, says that commits are not in it: a model took them for "nobody changed the code" ([lead.md](lead.md), #1217). No AI is told to read `History/` with git any more: git shows a password that was taken off a page since |
 | `ws branches` | every branch that has not landed, in all projects: whose it is, for which line, how old, and what fixed rules found; and which ones have landed, also as one commit ([changes.md](changes.md), section 8) |
-| `ws changes` | what came in since the last day on which the person looked, in all projects, each change with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
+| `ws changes new`, `yesterday`, `week` or `months` | `new`: what came into the projects since the last day on which the person looked. Else what was made since that time (`months` is 90 days), for git does not know when it came. Each change under its day with its address and what fixed rules found; and what no rule has looked at yet ([changes.md](changes.md), section 8) |
 | `ws brainstorms`, `brainstorms read` | which brainstorms there are and where each stands, and one of them whole ([brainstorming.md](brainstorming.md)) |
 | `ws pages`, `pages about`, `ask`, `use`, `run`, `stop` | the small tools that agents write: what each answers, its answer, and the number of a run that takes longer than twenty seconds ([pages.md](pages.md)). Two at most wait at the door for them, so that a slow page never shuts out the other callers. What a page itself wants of Workspace goes through the same table of commands |
 | `ws show ADDRESS`, `ws show answer ADDRESS SENTENCE`, `ws show words ADDRESS SENTENCE WORDS [BEFORE] [AFTER]` | "On the screen: ...", or why not. The sentence stands above the page, and the words are marked on it ([lead.md](lead.md)). The whole visit has twenty seconds, including the read and the draw |
@@ -304,6 +304,7 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 - **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
 - **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
 - **A start that took too long is measured once more, and the lower one counts (#1077).** Whatever else runs on the machine only adds time: in 33 runs the start with 1,000 tasks took 0.4 s in the middle and once 2.05 s. The run says when it measured again.
+- **Late is not lost (#1179).** The check waits up to 60 s until exactly the typed letters are in the file (`Wait-Page` in `app/window.ps1`, also used by `app/letters.ps1`) and says after how many seconds at most the last one was there. When it is red, it says how many letters are there and from which one on the page is another. `app/late.ps1` tries this with files made by hand. Before, it slept for two seconds and counted, so on a slow disk nobody could tell a late letter from a lost one. The first letter keeps its limit of 2 s: that is how quick a start is, and a disk that slow is red twice.
 - **Only the thread of the window counts, and each letter has half a second.** That machine has no graphics chip and needs about 0.2 s of its processor to draw one picture. With ten letters in a second the old program left pictures out and looked as cheap as the new one.
 
 Measured 108 times on 23 machines on 30 December 2026: all 16 measurements of 0.7.0 were red, and none of the 92 others was over the limit for a letter. That was 13 then. In 106 builds from then to 31 December it took 7.9 to 13.0, with the same steps of the processor on the same kind of machine at the beginning and at the end, so the limit lies in the middle of the gap now: 2 above the dearest good one, 3.6 below the cheapest slow one. A new version of .NET can change the yardstick; then the limit is measured anew.
@@ -573,6 +574,25 @@ stateDiagram-v2
 - **What it does not help against:** a page that ends the program at every start. The question then says that a page did it, and shows the report. The page has to be mended or moved away by hand.
 
 The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
+
+### What a killed one leaves behind
+
+While it runs the program has a folder of its own in the temporary folder of the computer: work that is not committed, as git keeps it, and what the scripts of pages run from and print. It goes when the program ends, or all but what a worker still has open. Whoever is killed cannot clear anything, and a password can stand in what a script printed. So the next start does it (#1195, [`room.blood`](../../pkg/files/room.blood)).
+
+```mermaid
+stateDiagram-v2
+  [*] --> held: the program starts, and locks a file in it
+  held --> [*]: the program ends
+  held --> left: it is killed, or a worker still has a file open there. Nobody has the lock
+  left --> [*]: a next start gets the lock, and clears it
+```
+
+| | Why |
+|---|---|
+| A lock says who lives | Two programs can run at once. A number of a process is given to another one later, and an age says nothing of a program that runs for weeks. The Rust compiler clears its own folders [in this way](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_incremental/persist/fs/index.html) |
+| The lock goes last, and while it is held | What could not be cleared is found again at the next start. Whoever had just made the folder and gets the lock too late sees that the file is gone, and takes a new one |
+| A worker does it, beside all others | Much can be left, and no start waits for it |
+| Where the disk has no locks nothing is cleared | Nobody knows there who lives |
 
 ## Whose folder it is
 
