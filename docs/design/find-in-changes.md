@@ -25,12 +25,45 @@
 
 | Key | |
 |---|---|
-| Ctrl+F | opens the bar, with the last words marked |
+| Ctrl+F while nothing is open | opens the bar, with the last words marked |
+| Ctrl+F in an opened change | searches its lines and closes nothing, see below |
 | Up, Down, Page up, Page down, the arrows of the bar | choose. The keys stay in the bar, so one can type on |
 | Enter, or a click | opens the change beside the list |
 | Esc | from the change to the list, and from the list to the picture |
 
 The last row of Search (Ctrl+Shift+F) leads here with its words: `Look for "timeout" in Changes`. It is no result, so it is not counted, and Enter takes it by itself only when nothing was found. Esc closes the bar, and then Alt+Left goes back.
+
+## In the lines of an opened change
+
+Issue #1132. Ctrl+F in an opened change opens the same bar above its lines, and in an open file of the Map too: "Find in these lines", "2 of 7". Before, it closed the file and searched the history of all projects.
+
+```
+  Wait longer for the bank                                   backend   Budi   Tue 14:10
+                                                       [ timeout        2 of 7   ^  v  x ]
+   30  30    bank:
+   31      −   timeout: 30
+       31  +   timeout: 60
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: Ctrl+F, with the words of the last time, or those of the search over all changes
+    Open --> Open: a letter, Enter, Shift+Enter, the arrows
+    Open --> Closed: Esc, from the bar or from the lines
+    Closed --> [*]: Esc leaves the change, as before
+```
+
+- **All code that is unfolded is searched, also lines that went.** What is folded is not seen, and counts again when it is unfolded. A file that is folded opens by its own row and not by the search.
+- **Side by side a line that stayed is one place**, with a mark on both sides.
+- Opening the bar moves nothing: until the first step it says "? of 7". Enter goes to the first place from there, and after the last one comes the first.
+- A place that is in sight moves nothing either. Any other comes into the upper third.
+- Esc closes the bar, and what was found stays where it is, with the keys in the lines.
+- Which letters are the same is the rule of every search ([search.md](search.md)).
+
+`pkg/changes/within.blood`, once for the two places that show code. As on a page ([find-in-page.md](find-in-page.md)) only the words are held, and the place one is at: line and bytes. Where the words stand is found anew for every picture, so a file that is unfolded, lines that arrive or two columns correct nothing.
+
+GitHub Desktop 4.0.1 does it so: one bar above the lines, both sides searched, "Result 2 of 7" for a screen reader, round after the last one, Esc closes it (`app/src/ui/diff/side-by-side-diff.tsx:1630-1706`, `diff-search-input.tsx:60-67`). It begins anew with other words, and here a letter more stays at its place.
 
 ## How it works
 
