@@ -443,6 +443,7 @@ flowchart LR
 
 ```
 The program read this from git at 12:04 today. Nothing was fetched for it. When a branch stands elsewhere by now, ask git.
+Changes of pages, tasks and days are not in it: ws history all.
 
 Project backend in C:/work/backend: `main` at 5d1c0e2f77aa, `release-2.4` at 90be11c2d3e4.
 What came since Fri 18 Dec 17:30, the newest first:

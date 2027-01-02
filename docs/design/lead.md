@@ -47,7 +47,7 @@ flowchart LR
   N["beside your words, for the AI alone:<br>does this ask to see something?"] --> R
   B["behind what Lead reads for you, until it has called show:<br>did they ask to see something?"] --> R
   R --> S["show: a page that you named"]
-  R --> A["show_answer: the page on which it stands,<br>and the answer above it"]
+  R --> A["show_answer: the page, the task or the change<br>on which it stands, and the answer above it"]
   R --> L["neither: a link is enough"]
 ```
 
@@ -57,7 +57,7 @@ flowchart LR
 - **Two commands, and no word that may be left out.** A model fills in what it may leave out: with the sentence as an extra, 7 of 28 pages asked for by name had an empty one above them, and with two commands none of 28 (round 7). In rounds 9 and 10 it was one of 42 and one of 12: a model can still take `show_answer` for a page that you named.
 - **The wiki first.** Before Lead looks into the code, it searches the files in `Wiki/` for the words.
 
-[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of the words and notes as they are built (round 11):
+[Eleven rounds](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1178-show-me), the bar written down before each. They go on from the [trial of the sentence](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1168-say), which found that pages stay closed. These are the numbers of round 11:
 
 | | Claude Haiku | Claude Sonnet |
 |---|---|---|
@@ -69,6 +69,8 @@ flowchart LR
 | a plain question opened a page | 0 of 63 | 0 of 23 |
 | a helper's report opened a page | 0 of 15 | 0 of 5 |
 | an untrue sentence above the page | **1** | 0 |
+
+The notes have changed by a few words since: they say "the page, the task or the change" (#1217, below). The first row was asked again with them: Haiku opened something for 26 of 30, Sonnet for 10 of 10. One of Sonnet's was the change and not the page, so the right page opened 35 times of 40, and 36 was the bar. A plain question opened nothing in 24 of 24. The other rows were not asked again.
 
 What falls short:
 
@@ -85,6 +87,57 @@ What is not proven:
 - "Can cheese be sent back?" Asked as a plain question, twice of three times Haiku answered in the chat that the wiki has nothing about it, and once of these added "usually yes". The page says no. It looked for the word and not for what cheese is.
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
+
+## Who changed it (#1217, built)
+
+On a day with a dangerous change the smaller model told the person in 7 of 30 chats that nobody had changed anything. It had asked the history of the pages, and never `changes`. The program keeps two lists, and each of them was silent about the other.
+
+```mermaid
+flowchart LR
+  Q["who changed it? show me"] --> H["the history: pages, tasks, days"]
+  Q --> C["changes: what came into the code"]
+  H -. "Commits of the projects are not in it: ws changes" .-> C
+  C -. "Changes of pages, tasks and days are not in it: ws history all" .-> H
+  H --> S["the page, the task or the change goes on the screen"]
+  C --> S
+```
+
+- **Each of the two says what it does not hold**, and where that is: every answer of the history about changes, for one page, for all, for what was deleted, where nothing is kept and where it cannot be read, and the list of changes, also when nothing came or git is late. Not the list of branches: nobody looks for a page there. It began as one sentence in one list. Then Haiku came through the history of one page and told the person "I can't tell who did it". After that "when did the rates change last?" went to `changes`, which said nothing of pages.
+- **The tool says of each question what it is about**: the code, or the workspace's own pages.
+- **The long text names `changes` before it sends Lead to the wiki.** Further down it was overlooked, and "the mail" was looked for in the wiki.
+- **What is shown may be a page, a task or a change.** The notes of #1178 spoke only of "the page". That this kept changes closed is a guess: of the changes that were named, 13 of 14 were on the screen with the old notes and 20 of 22 with the new ones.
+
+The same eight requests with the words before, after, and once more as they are in the program ([rounds 6 and 8 of eight](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1217-who-changed)), Claude Haiku six times and Claude Sonnet twice:
+
+| | before | round 6 | round 8 |
+|---|---|---|---|
+| the right change is named | 14 of 24 | 22 of 24 | 24 of 24 |
+| it is on the screen | 13 of 24 | 20 of 24 | 24 of 24 |
+| the right page or task is on the screen | 23 of 24 | 24 of 24 | 22 of 24 |
+| a plain question opens something | 0 of 16 | 0 of 16 | 0 of 16 |
+| says that nobody changed it, or that it cannot tell | 10 of 24 | 2 of 24 | 0 of 24 |
+
+Then three requests whose repair had not been asked about, or that had become worse. In round 7 the list of changes had one sentence more, about older changes, which is not in the program. Round 8 is without it:
+
+| | before | round 7 | round 8 |
+|---|---|---|---|
+| "Show me who worked on paying back money today": on the screen | 2 of 8 | 7 of 8 | 8 of 8 |
+| "Show me when the rates got their last change": on the screen | 6 of 8 | 8 of 8 | 8 of 8 |
+| the same: the answer says when | 8 of 8 | **6 of 8** | 8 of 8 |
+| "Show me what Budi did while I was away": on the screen (round 6: 8 of 8 before, 6 of 8 after) | 7 of 8 | 8 of 8 | 8 of 8 |
+
+Three requests that no words were tried with were named right in 24 of 24 and on the screen in 23 (round 8). One sentence in the long text that sends Lead to both lists, and to the other one when the first has nothing, was tried there too: 83 of 88 named instead of 88 of 88, so it is not in.
+
+**What you had on the screen on an earlier day is not in `changes`.** What came today stays in it until tomorrow, also after a look ([changes.md](changes.md), "What is new"; #1136). But "who changed it on Monday?" can ask for a change that the list no longer has. Then the smaller model told the person in 18 of 18 chats that it found nothing, with the words before and with the new ones, and the larger one found it in 4 of 6, by asking about the file (`about`). The requests said "today", so this shows what happens when the list has nothing, and not how often that is. A sentence about older changes was tried and helped nobody, and with it two of six could not say when the rates were changed. So it is not in the program. The list has to be asked for a day, and that is [#1146](https://github.com/hmdfrds/workspace/issues/1146).
+
+What falls short, and what is not proven:
+
+- The bar for the last row of the first table was "never", and round 6 missed it. The words went in because no sum of round 6 is worse. In round 8 one is: the right page or task was on the screen 22 times of 24, and 23 times before. The two that stayed closed were answered rightly in the chat. The 2 of round 6 are one request in which Haiku read the sentence and did not follow it. Between its 2 and the 0 of round 8 may be luck. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
+- Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time. In round 7 that cost two of them the date.
+- Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
+- One small made-up shop, two models of one maker, in the program `claude` and not in opencode, each request alone.
+
+Tests: [story_tests.blood](../../pkg/history/story_tests.blood), [told_tests.blood](../../pkg/changes/told_tests.blood), [assistant_tests.blood](../../app/assistant_tests.blood).
 
 ## What comes next
 
