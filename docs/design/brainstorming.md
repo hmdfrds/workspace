@@ -100,19 +100,21 @@ How the import of last night ended is so already, whatever anybody would like. A
 | the same two keys, which say what a fact is and that none is guessed | 5 of 17 | 9 of 17 |
 | `kind` first, then the ready answers, then `left` | 0 of 22 | 0 of 22 |
 | the same, and words that ask for one thing and for ready answers | 3 of 22 | 22 of 22 |
-| **the same, and for a fact "nothing that you assume until then"**, as the program has it now | **3 of 34** | **30 of 34** |
+| the same, and for a fact "nothing that you assume until then" | 3 of 34 | 30 of 34 |
+| **the same, and no ready answers while nobody knows why**, as the program has it now | **1 of 31** | **25 of 31** |
 
-A model writes the keys in their order, so what it has said first binds what it says next. The bars were written before each run. The last form was also tried with three problems that no form was written with:
+A model writes the keys in their order, so what it has said first binds what it says next. The bars were written before each run. The last two forms were also tried with three problems that no form was written with. For the last one:
 
 | Bar | Came out |
 |---|---|
-| no more than 1 in 10 facts is guessed | 3 of 34 |
-| no more than 1 in 10 choices is called a fact | 1 of 11 |
-| 9 of 10 calls are taken | 55 of 60 |
-| 2 of 3 facts have ready answers, where nobody asks why | 23 of 25 |
-| 3 of 4 questions ask one thing | **missed**, 33 of 45 |
+| no more than 1 in 10 facts is guessed | 1 of 31 |
+| no more than 1 in 10 choices is called a fact | 1 of 12 |
+| 9 of 10 calls are taken | 67 of 68 |
+| 2 of 3 facts have ready answers, where the cause is not the question | 16 of 17 |
+| 3 of 4 questions ask one thing | **missed**, 30 of 44 |
+| 2 of 3 facts have no ready answers while nobody knows why | **missed**, 5 of 14 |
 
-These are few questions of one model, and two of the bars hold by less than one question. **What the program cannot see:** the three guesses are questions of fact that the model called a choice, such as "Do you have root on all 40 servers?". It takes a ready answer there, and the page shows it as what the AI takes, before anybody presses. What is refused: a question that leaves `left` empty, a choice that would take something that is none of its ready answers, and a fact that has one of them in `left`, as all ten guesses of the first form had.
+These are few questions of one model. **The two misses are about how to ask well**, and words at a key do not carry that: they go into the file of the agent, with these two bars for its trial ("The order", 2). **What the program cannot see:** a question of fact that the model calls a choice. It takes a ready answer there, and the page shows it as what the AI takes, before anybody presses. Two of the guesses before came after a refusal that named only ready answers; now it also says that the question may be one of fact. What is refused: a question that leaves `left` empty, a choice that would take something that is none of its ready answers, and a fact that has one of them in `left`, as all ten guesses of the first form had.
 
 The same model went through a page of 34,860 bytes three times and named 12 of 12 lines that rest on the answer, and none of the 48 others.
 
@@ -170,7 +172,7 @@ flowchart LR
 
 Each is whole by itself. Each tool of the agent comes with its part of the screen, so an agent cannot lead a brainstorm to a place where the person has nothing to press.
 
-- **2** comes in two pull requests. The first has the tools, what the keeper answers to them, and reading for everybody. The second gives the tools to an agent in opencode, and needs to know whose each conversation is (#1228).
+- **2** comes in two pull requests. The first has the tools, what the keeper answers to them, and reading for everybody. The second gives the tools to an agent in opencode, and needs to know whose each conversation is (#1228). The file of that agent says how to ask, and the two bars that the words at the keys missed are tried again with it ("Fact or choice").
 - **Reading for everybody:** `ws brainstorms` and `ws brainstorms read NAME`, for a terminal, Lead and custom pages. They get every line that the agent gets, and none of what the agent is told to do: behind a Stop its page says "end your turn", and Lead would take that for itself. For the same reason "left to you" is "left to its agent" there, and what nobody has said yet is told as that and not as a reason. This is another way than council 2 had, which gave them the page of the agent.
 - **2** also keeps every password out of the file, for everybody can read it: what an agent hands in with one in it is refused, with the words before it and never the password (council 2, 3.3). What the person types is emptied of them by the window, in 3.
 - **2** has one tool more than council 2 had: `rests`, with which the agent says on which answers its lines rest.
