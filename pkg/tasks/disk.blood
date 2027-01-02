@@ -1,60 +1,149 @@
 /// The tasks with a page on the disk: `Tasks/20261224-163012.md` in the folder of the workspace, one file for each, named after the moment it was made. All of this is done by the
 /// worker for files (keeper.blood), one wish after the other. So nothing that is read here can be older than what was written here.
-/// Tests: disk_tests.blood, deleted_tests.blood.
+/// Tests: disk_tests.blood, deleted_tests.blood, between_tests.blood.
 namespace tasks
 
-/// Holds the tasks against what the files say. False: the folder itself could not be read.
-fn Keeper.look(mut k: Keeper, now: i64 = 0) -> bool needs { std.sys.Fs } {
-    let seen = k.unsure.changed("${k.folder}/Tasks", k.stamps, now, mut k.acts)
-    k.learn(seen)
-    !seen.wrong
+/// A look at the folder that goes on (docs/design/saving.md, "A look gives way"). Each file is taken in when it is read, by the same hands that write, so nobody has to know what was done here
+/// meanwhile.
+///
+///     asked ──the names──▶ cards without a file are gone ──a file a step──▶ over: what could not be read, and that all of them are known
+///
+/// `nr`: the wish that began it. `tell`: as in `Wish.Look`.
+struct Looking { nr: u64, tell: Vec<str>, reading: files.Reading, named: bool = false, odd: Vec<str> = [], bad: Vec<str> = [] }
+
+/// Begins a look. There is one at a time: one that goes on is over with this one, which finds all that it would have found.
+fn Keeper.begin(mut k: Keeper, tell: Vec<str>) {
+    let also = tell.clone()
+    let known = match move std.mem.replace(mut k.looking, .None) {
+        .Some(l) => {
+            let Looking { tell: before, reading, .. } = move l
+            for file in before { also.push(file.clone()) }
+            files.Reading.broken_off(move reading)
+        }
+        .None => std.mem.replace(mut k.known, std.Map.new<str, files.Stamp>())
+    }
+    let dir = "${k.folder}/Tasks"
+    // What waits for its answer is read whatever its time says.
+    for a in k.unsure.acts { if files.folder_of(a.path) == dir { files.forget(mut known, a.path[dir.len + 1..a.path.len].clone()) } }
+    k.looking = .Some(Looking { nr: k.nr, tell: also, reading: files.Reading.of(dir, move known) })
 }
 
-/// Takes in what the files say.
-fn Keeper.learn(mut k: Keeper, seen: files.Seen) {
-    k.observed(seen)
-    if seen.wrong || seen.bad.len() > 0 { k.unread = look.Notice { trouble: "The tasks could not be read: ${k.folder}/Tasks${if seen.wrong { "" } else { "/${seen.bad[0]}" }}" } }
-    else { k.unread = look.Notice { note: if seen.odd.len() == 0 { "" } else { "This task is not plain text and is left out: ${seen.odd[0]}" } } }
+/// Goes on for the names, or for one file. True when the look is over.
+fn Keeper.look_on(mut k: Keeper, now: i64) -> bool needs { std.sys.Fs } {
+    let .Some(l) = move std.mem.replace(mut k.looking, .None) else { return true }
+    let looked = l.reading.step(now, |_: str| false, |name: str| name.ends_with(".md"))
+    if !l.named && l.reading.wrong == "" {
+        l.named = true
+        k.named(l.reading.names)
+    }
+    match looked {
+        .On => {}
+        .Read { path, text } => {
+            k.settled(path, l.reading.raw)
+            // Words that are only here stay, and their file is read again.
+            if !k.reads_in(path, text) { l.reading.forget(path) }
+        }
+        .Odd { path } => { k.settled(path, l.reading.raw); k.left_out(path); l.odd.push(path.clone()) }
+        .Bad { path } => { k.forget(path); l.bad.push(path.clone()) }
+        .Over => { k.looked_at(move l); return true }
+    }
+    k.looking = .Some(move l)
+    false
+}
+
+/// The whole folder in one go, for whoever needs all of it as it is now. False: the folder itself could not be read.
+fn Keeper.look(mut k: Keeper, now: i64 = 0) -> bool needs { std.sys.Fs } {
+    k.begin([])
+    while !k.look_on(now) {}
+    k.found
+}
+
+/// A wish can name a task that no look has found yet, for a page is also read alone (one.blood). Then its file is read now. Else a task that is deleted would count as gone, and its file would
+/// stay. Why it cannot be read, or "".
+fn Keeper.meet(mut k: Keeper, file: str) -> str needs { std.sys.Fs } {
+    if k.task_at(file) is .Some(_) { return "" }
+    match one("${k.folder}/Tasks", file) {
+        .Ok(live) => { if live.is_some() { k.holds(file, live) }; "" }
+        .Err(why) => why.clone()
+    }
+}
+
+/// A file was read, so it says whether a write that got no answer is in it (files/unsure.blood).
+priv fn Keeper.settled(mut k: Keeper, file: str, raw: Vec<u8>) { k.unsure.seen("${k.folder}/Tasks/${file}", .Some(raw.clone()), mut k.acts) }
+
+/// These files are in the folder.
+fn Keeper.named(mut k: Keeper, all: Vec<str>) {
+    // A set, for each task is held against each name at every look (#921).
+    let names = std.Set.new<str>()
+    for name in all { let _ = names.insert(name.clone()) }
+    for t in k.tasks { if !t.unsaved && !names.contains(t.file) { k.news.push(t.file.clone()) } }
+    k.tasks.retain(|t| t.unsaved || names.contains(t.file))
+    // A worker may see a removal or a change between two commands, even if the same words later come back.
+    k.versions.retain(|v| names.contains(v.file) == v.mark.live.is_some())
+    // One that is not in the folder any more: there is nothing to tell.
+    let dir = "${k.folder}/Tasks"
+    k.unsure.acts.retain(|a| files.folder_of(a.path) != dir || names.contains(a.path[dir.len + 1..a.path.len]))
+}
+
+/// This file holds this. False when the task has words that are only here.
+fn Keeper.reads_in(mut k: Keeper, file: str, raw: str) -> bool {
+    if k.versions.find_index(|v| v.file == file) is .Some(ix) && k.versions[ix].mark.live != .Some(fingerprint(raw)) { k.forget(file) }
+    let at = std.slice.partition_point(k.tasks, |t| t.file < file)
+    if at < k.tasks.len() && k.tasks[at].file == file {
+        if k.tasks[at].unsaved { return false }
+        if k.tasks[at].known != raw { k.tasks[at] = Task.of(file, raw); k.tells(file) }
+        return true
+    }
+    k.tasks.push(Task.of(file, raw))
+    let ix = k.tasks.len() - 1
+    while ix > at { k.tasks.swap(ix, ix - 1); ix -= 1 }
+    k.tells(file)
+    true
+}
+
+/// It is no plain text.
+fn Keeper.left_out(mut k: Keeper, file: str) {
+    k.forget(file)
+    if k.tasks.any(|t| t.file == file && !t.unsaved) { k.tasks.retain(|t| t.file != file); k.tells(file) }
+}
+
+priv fn Keeper.looked_at(mut k: Keeper, move l: Looking) {
+    let Looking { nr, tell, reading, odd, bad, .. } = move l
+    k.looked = nr
+    k.over(reading.wrong != "", bad, odd)
+    let (known, _) = files.Reading.rest(move reading)
+    k.known = move known
+    for file in tell { k.tells(file) }
+}
+
+/// The look is over, and only now it is known that no task is missing. `wrong`: the folder itself could not be read, and everything stays as it was known.
+fn Keeper.over(mut k: Keeper, wrong: bool, bad: Vec<str>, odd: Vec<str>) {
+    k.found = !wrong
+    if wrong || bad.len() > 0 { k.unread = look.Notice { trouble: "The tasks could not be read: ${k.folder}/Tasks${if wrong { "" } else { "/${bad[0]}" }}" } }
+    else { k.unread = look.Notice { note: if odd.len() == 0 { "" } else { "This task is not plain text and is left out: ${odd[0]}" } } }
     k.listed = !k.unread.any()
     // A folder error leaves all known pages in doubt. A file error belongs only to that file.
-    k.unread_pages = if seen.wrong { [t.file.clone() for t in k.tasks] } else { seen.bad.clone() }
+    k.unread_pages = if wrong { [t.file.clone() for t in k.tasks] } else { bad.clone() }
     k.gaps = []
-    if seen.wrong { k.gaps.push(reading.failed("Tasks", reading.UNREAD)); return }
-    for name in seen.bad { k.gaps.push(reading.failed("Tasks/${name}", reading.UNREAD)) }
-    for name in seen.odd { k.gaps.push(reading.failed("Tasks/${name}", reading.NO_TEXT)) }
-    // Sets, for each task is held against each name at every look (#921).
-    let (names, odd, bad) = (set_of(seen.names), set_of(seen.odd), set_of(seen.bad))
-    for t in k.tasks { if !t.unsaved && (!names.contains(t.file) || odd.contains(t.file)) { k.news.push(t.file.clone()) } }
-    k.tasks.retain(|t| t.unsaved || names.contains(t.file) && !odd.contains(t.file))
-    let (taken, fresh, at) = (std.Set.new<str>(), Vec<files.Stamp>.new(), std.Map.new<str, u64>())
-    for ix in 0..k.tasks.len() { at.insert(k.tasks[ix].file.clone(), ix) }
-    for (stamp, raw) in seen.read {
-        if at.lookup(stamp.name) is .Some(ix) {
-            if k.tasks[ix].unsaved { continue }
-            if k.tasks[ix].known != raw { k.tasks[ix] = Task.of(stamp.name, raw); k.tells(stamp.name) }
-        } else { k.tasks.push(Task.of(stamp.name, raw)); k.tells(stamp.name) }
-        let _ = taken.insert(stamp.name.clone())
-        fresh.push(stamp.clone())
-    }
-    k.tasks.sort_by(|a, b| a.file.cmp(b.file))
-    // A failed read must be retried even if the next stamp matches the old one.
-    k.stamps.retain(|x| names.contains(x.name) && !bad.contains(x.name) && !taken.contains(x.name))
-    for x in fresh { k.stamps.push(x.clone()) }
-}
-
-priv fn set_of(all: Vec<str>) -> std.Set<str> {
-    let s = std.Set.new<str>()
-    for x in all { let _ = s.insert(x.clone()) }
-    s
+    if wrong { k.versions = []; k.gaps.push(reading.failed("Tasks", reading.UNREAD)); return }
+    for name in bad { k.gaps.push(reading.failed("Tasks/${name}", reading.UNREAD)) }
+    for name in odd { k.gaps.push(reading.failed("Tasks/${name}", reading.NO_TEXT)) }
 }
 
 /// The file of this task holds this now, or is gone.
 fn Keeper.holds(mut k: Keeper, file: str, live: Option<str>) {
     k.tells(file)
-    // A file that somebody puts there again is read, also when it looks the same.
-    k.stamps.retain(|x| x.name != file)
+    k.reads_again(file)
     k.tasks.retain(|t| t.file != file)
     if live is .Some(raw) { k.tasks.push(Task.of(file, raw)); k.tasks.sort_by(|a, b| a.file.cmp(b.file)) }
+}
+
+/// The next look reads this file, also when it looks the same.
+fn Keeper.reads_again(mut k: Keeper, file: str) {
+    let _ = k.known.remove(file)
+    let .Some(l) = move std.mem.replace(mut k.looking, .None) else { return }
+    l.reading.forget(file)
+    k.looking = .Some(move l)
 }
 
 /// The words of a task that the disk refused.
@@ -63,6 +152,7 @@ priv fn Keeper.refused(k: Keeper, file: str) -> Option<str> { match k.task_at(fi
 /// Saves one task. With boxes these are written down first: if the program stops between the two, the next start knows what the day still owes (linked.blood).
 fn Keeper.save(mut k: Keeper, file: str, known: str, raw: str, all: Vec<OnDay>) -> Became needs { std.sys.Fs } {
     k.tells(file)
+    let _ = k.meet(file)
     try { k.before_boxes(file, raw, .Kept, all)? } catch { NoList { why } => { k.trouble = why; return .Undone { file: file.clone(), refused: k.refused(file) } } }
     if all.len() == 0 { k.before_typing(file, raw) }
     let tick = k.tick_on(file)
@@ -84,6 +174,8 @@ fn Keeper.save(mut k: Keeper, file: str, known: str, raw: str, all: Vec<OnDay>) 
 /// A deleted task goes into `Tasks/Deleted` and can come back from there. Nothing is ever erased by this program. Gives back why it is still there, or "".
 fn Keeper.drop(mut k: Keeper, file: str, known: str, all: Vec<OnDay> = []) -> str needs { std.sys.Fs } {
     k.tells(file)
+    let unread = k.meet(file)
+    if unread != "" { return unread }
     let ix = k.task_at(file) ?? return ""
     // Words that are only here must not go away with an older file.
     if k.tasks[ix].unsaved { return k.stuck.say() }
@@ -117,7 +209,7 @@ fn Keeper.bring_back(mut k: Keeper, file: str, known: str, all: Vec<OnDay> = [])
     } catch { std.sys.IoError { kind, path } => "This task could not come back: ${files.reason(kind, path)}" }
     if why != "" { return why }
     k.forget(file)
-    k.stamps.retain(|x| x.name != file)
+    k.reads_again(file)
     // Somebody can have changed the file while it was deleted (issue #639).
     let _ = k.look()
     ""
