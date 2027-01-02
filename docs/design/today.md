@@ -42,7 +42,7 @@ If the match went away, the answer stays in sight. If you have started typing or
 | not merged | A project without a server still has work outside its main line. |
 | pushed | The known commits reached the server, with some still outside the main lines. |
 | conflicts with develop | The pushed branch no longer fits. Reply to ask for an update. |
-| pushed · tests failed | The last tests that Workspace saw for the newest commit failed. It stands beside "not pushed", "not merged", "pushed" and "conflicts with …". Without it, they passed or nobody saw any. |
+| pushed · tests failed | Workspace saw tests fail on the newest commit of a project that has not landed yet. Each command counts as it went the last time, so a small run that passed does not hide a whole one that failed. A merge counts when tests ran on it. It stands beside "not pushed", "not merged", "pushed" and "conflicts with …". Without it, they passed or nobody saw any. |
 | taken back | A revert removed work that had landed. |
 | in develop | The work landed. The label names the main lines. |
 
