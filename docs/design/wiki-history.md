@@ -8,7 +8,7 @@
 
 A wiki page offers **Put this version back**. A task offers **Put words back** and keeps its current header. Either makes one edit by you. Ctrl+Z undoes it.
 
-While the next version loads, the last difference stays visible. The restore button waits. A click must still match the file, the chosen older version and the edit offered when the button was drawn (`pkg/history/view.blood`, #699).
+While the next version loads, the last difference stays visible. The restore button is there for every version, and where it can do nothing it says why, and the same words stand under it, over the text: it is how the page is now, it has no words, it is not deleted, it came back, it was deleted later, or the history does not work now (#969). What lasts is asked first, so such a reason does not go away while something is read. That a version is still being read is over in a moment, so it is only said to a screen reader: on the screen it would flicker with every arrow. They stand there and not beside the button, for in a window of 1200 the line above has no room for them (tried on 2 January 2027: the buttons fell into a second row and the path of the page went). Before, it came and went, and took the keys from whoever went through the list with the arrows. A click must still match the file, the chosen older version and the edit offered when the button was drawn (`pkg/history/view.blood`, #699).
 
 ### Old versions
 
@@ -21,7 +21,7 @@ While the next version loads, the last difference stays visible. The restore but
 - The newest 200 are listed. **Show older ones** below the last row brings 200 more, here and in the history of one file.
 - Measured on 2026-12-30 in a made-up store with 20,000 changes of 4,800 files: git needs 0.2 s for the list and 1.7 s for "Deleted only", which looks through all of them. A worker does it, so the window stays free.
 
-**Putting back works for every file** (`app/past.blood`). What is typed anywhere and not saved is kept first, as a version of its own by your name: nothing is joined to it (`State.end_change`). A wiki page that is open gets one edit, and Ctrl+Z undoes it. Any other file is written like every other change and kept as one more version, so the way back is the list itself. The list then stands on that change. The order of the wiki keeps pages that were made since, at the end (`Order.whole`).
+**Putting back works for every file** (`app/past.blood`). What is typed anywhere and not saved is kept first, as a version of its own by your name: nothing is joined to it (`State.end_change`). A wiki page that is open gets one edit, and Ctrl+Z undoes it. Any other file is written like every other change and kept as one more version, so the way back is the list itself. The list then stands on that change. Until git has answered no row is chosen, and "Put it back" is not there: this is the one time that it goes away, on purpose. A button that kept the keys would stand at the next deleted page, and the next Enter would put that one back too (#969). The order of the wiki keeps pages that were made since, at the end (`Order.whole`).
 
 **Why one list, and not a button in five places:** the map and the order of the wiki have no place for a button, and often nobody knows which file the AI wrote. JetBrains shows a folder in the same view as a file ([Local History](https://www.jetbrains.com/help/idea/local-history.html)).
 
