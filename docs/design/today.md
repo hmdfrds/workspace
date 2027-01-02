@@ -42,6 +42,7 @@ If the match went away, the answer stays in sight. If you have started typing or
 | not merged | A project without a server still has work outside its main line. |
 | pushed | The known commits reached the server, with some still outside the main lines. |
 | conflicts with develop | The pushed branch no longer fits. Reply to ask for an update. |
+| pushed · tests failed | The last tests that Workspace saw for the newest commit failed. It stands beside "not pushed", "not merged", "pushed" and "conflicts with …". Without it, they passed or nobody saw any. |
 | taken back | A revert removed work that had landed. |
 | in develop | The work landed. The label names the main lines. |
 
