@@ -1,0 +1,134 @@
+/// What a program that stays up has printed (#1195, docs/design/pages.md, "A program that stays up"). It writes into a file by itself, as long as it lives, and nobody can give it another one. So the file is emptied in its place when it
+/// is full, as logrotate does it with `copytruncate` (github.com/logrotate/logrotate, logrotate.8, 2027-01-02), and its last piece is put back:
+///
+///     what came meanwhile  MARK  "(What it printed before this is gone …)"  the last piece  MARK  what comes from then on
+///
+/// The program goes on while that is done, so what it prints in between stands before the piece. **Whoever reads the file puts it in order** (`in_order`, and `printed` in hand.blood): first the piece, then what came meanwhile, then the
+/// rest. So the first line says what is gone, and no line is torn. Lost is only what comes in the microseconds between the last reading and the emptying.
+///
+/// **What is searched for a text is never thrown away before it was searched**, as long as the program prints no more than LOOK_MOST in each look. One look takes no more than that of what is new, for the one worker has others to hear (app/custom.blood).
+/// Only when the file was emptied what is left of it is read once more.
+/// Tests: printed_tests.blood, and with a real program serve_tests.blood.
+namespace script
+
+/// So much is kept [choice]. Then it is emptied.
+const SAID_MOST: u64 = 10_485_760
+/// So much stays then. Enough for the last lines (`LINES`).
+const SAID_LAST: u64 = 65_536
+/// So much that is new is read at most in one look, ten times a second until it is up [choice].
+const LOOK_MOST: u64 = 4_194_304
+/// A program that prints faster than that is emptied here at the latest, searched or not: the disk is worth more [choice].
+const SAID_FAR: u64 = 67_108_864
+/// The first line of what was put back. A page gives it on with all others.
+const SAID_GONE: str = "(What it printed before this is gone: 10 MB are kept at most.)\n"
+/// No program that somebody reads prints this.
+const MARK: str = "\u{1}\u{2}\u{1}"
+
+/// `text`: what is searched. "": nothing. `read`: so much of the file was searched, and `rest` is the last line of that. `came`: it is there, and is not searched again.
+struct Printed { file: str, text: str, read: u64 = 0, rest: std.bytes.Bytes, came: bool = false }
+
+/// In which order it was printed.
+fn in_order(all: str) -> str {
+    let at = try { std.text.find_from(all, "${MARK}${SAID_GONE}", 0)? } catch { std.NotFound { .. } => return all.clone() }
+    let from = at + MARK.len
+    let to = try { std.text.find_from(all, MARK, from)? } catch { std.NotFound { .. } => all.len }
+    "${all[from..to]}${all[0..at]}${if to < all.len { all[to + MARK.len..all.len].clone() } else { "" }}"
+}
+
+/// Has the text come? It stands in one line, without the signs for colours.
+fn Printed.has_come(mut p: Printed) -> bool needs { std.sys.Fs } {
+    if p.came || p.text == "" { return p.came }
+    let fd = try { std.sys.Fs.open(p.file, .Read)? } catch { std.sys.IoError { .. } => return false }
+    for _ in 0..4 {
+        let got = try { std.sys.Fs.read_at(fd, p.read, LOOK_MOST / 4, mut p.rest)? } catch { std.sys.IoError { .. } => 0 }
+        if got == 0 { break }
+        p.read += got
+        p.search()
+        if p.came { break }
+    }
+    std.sys.Fs.close(move fd) ?? ()
+    p.came
+}
+
+/// All of `rest`. Its last line stays, for it may go on.
+priv fn Printed.search(mut p: Printed) {
+    let plain = std.bytes.Bytes.new()
+    let pending = ansi.Pending.None
+    ansi.strip_into(p.rest.view_of(), mut pending, .All, mut plain)
+    if std.text.from_utf8_lossy(plain.view_of()).contains(p.text) { p.came = true; p.rest.clear(); return }
+    let (all, end) = (p.rest.len(), p.rest.len())
+    while end > 0 && all - end < SAID_LAST && p.rest.view_of()[end - 1] != '\n' { end -= 1 }
+    p.rest.consume(end)
+}
+
+/// Empties it when it is full. What cannot be read or written just now waits for the next look, and nothing is lost by that.
+fn Printed.shorten(mut p: Printed) needs { std.sys.Fs } {
+    let searches = p.text != "" && !p.came
+    try {
+        let fd = std.sys.Fs.open(p.file, .ReadWrite)?
+        let size = std.sys.Fs.size(fd) ?? 0
+        let near = size - std.num.min(p.read, size) <= LOOK_MOST
+        if size <= SAID_MOST || (searches && !near && size <= SAID_FAR) { std.sys.Fs.close(move fd)?; return }
+        // With what was not searched yet.
+        let from = if searches && near { std.num.min(p.read, size) } else { size }
+        from -= std.num.min(from, SAID_LAST)
+        let last = last_of(fd, size, size - from)
+        // Nothing could be read, so nothing is thrown away.
+        let cut = last.len() > 0 && (try { std.sys.Fs.truncate(fd, 0)?; true } catch { std.sys.IoError { .. } => false })
+        std.sys.Fs.close(move fd)?
+        if !cut { return }
+        // Most likely it begins in the middle of a line.
+        let whole = if last.view_of().find_index(|b| b == '\n') is .Some(at) { at + 1 } else { 0u64 }
+        // In one write, so nothing of the program comes in between.
+        let back = std.bytes.Bytes.new()
+        back.push_str("${MARK}${SAID_GONE}${std.text.from_utf8_lossy(last.view_range(whole, last.len()))}${MARK}")
+        let more = std.sys.Fs.open(p.file, .Append)?
+        std.sys.Fs.write_all(more, back.view_of()) ?? ()
+        std.sys.Fs.close(move more)?
+    } catch { std.sys.IoError { .. } => {} }
+    if !searches { return }
+    // What came meanwhile is searched too, in the right order: then a line that the cut went through is whole again.
+    let now = read_all(p.file)
+    p.read = now.len()
+    p.rest.clear()
+    p.rest.push_str(in_order(std.text.from_utf8_lossy(now.view_of())))
+    p.search()
+}
+
+/// To its end. One that prints for ever is not followed for ever.
+priv fn read_from(fd: std.os.Fd, from: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let (got, at) = (std.bytes.Bytes.new(), from)
+    for _ in 0..SAID_FAR / LOOK_MOST {
+        let n = try { std.sys.Fs.read_at(fd, at, LOOK_MOST, mut got)? } catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { break }
+        at += n
+    }
+    got
+}
+
+priv fn read_all(file: str) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let fd = try { std.sys.Fs.open(file, .Read)? } catch { std.sys.IoError { .. } => return std.bytes.Bytes.new() }
+    let got = read_from(fd, 0)
+    std.sys.Fs.close(move fd) ?? ()
+    got
+}
+
+/// What was printed last, `most` of it, in the order in which it was printed. Where no MARK stands at the end of the file, all of that came after the file was emptied, and is in order.
+priv fn last_of(fd: std.os.Fd, size: u64, most: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let end = read_from(fd, size - std.num.min(size, most))
+    if !std.text.from_utf8_lossy(end.view_of()).contains(MARK) { return end }
+    let all = in_order(std.text.from_utf8_lossy(read_from(fd, 0).view_of()))
+    let of = std.bytes.of_str(all)
+    let last = std.bytes.Bytes.new()
+    last.push_bytes(of[of.len() - std.num.min(of.len(), most)..of.len()])
+    last
+}
+
+/// Its last lines, as somebody reads them.
+fn last_said(file: str) -> str needs { std.sys.Fs } {
+    let fd = try { std.sys.Fs.open(file, .Read)? } catch { std.sys.IoError { .. } => return "" }
+    let size = std.sys.Fs.size(fd) ?? 0
+    let last = last_of(fd, size, SAID_LAST)
+    std.sys.Fs.close(move fd) ?? ()
+    std.text.join(last_lines(last), "\n")
+}
