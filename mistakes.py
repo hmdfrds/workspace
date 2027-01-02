@@ -53,8 +53,8 @@ M = [
  ('33b words bring the keys with them', 'typed.blood', '    t.press = .None\n    t.text.keys = false\n', '    t.press = .None\n'),
  ('34 the side is not worked out', 'brainstorm.blood', '            for x in waits { if number_in(x) > number_in(id) { return .Some(x.clone()) } }\n            .Some(if waits.len() > 0 { waits[0].clone() } else { "" })', '            for x in waits { if number_in(x) > number_in(id) { return .Some(x.clone()) } }\n            .Some("")'),
  ('34b an answer that waits for the vault is asked again', 'brainstorm.blood', 'if !s.typed.any(|t| t.press is .Some(_) && t.of', 'if !s.typed.any(|t| false && t.press is .Some(_) && t.of'),
- ('35 a narrow window takes the second click', 'came.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.question_words(wide)}"'),
- ('35b new words under a number take the second click', 'came.blood', '"${wide} ${s.asked(false) ?? ""} ${s.question_words(wide)}"', '"${wide} ${s.asked(false) ?? ""}"'),
+ ('35 a narrow window takes the second click', 'came.blood', '"${wide} ${s.asked(false) ?? ""} ${if', '"${wide} ${if'),
+ ('35b new words under a number take the second click', 'came.blood', '{ std.json.encode(q) } else', '{ let _ = q; "" } else'),
  ('35c the first letter makes it a new question', 'came.blood', 'fn Came.seen(mut c: Came, what: str) { c.what = what.clone(); c.at', 'fn Came.seen(mut c: Came, what: str) { let _ = what; c.at'),
  ('35d the row waits for the disk', 'given.blood', '{ s.rows[ix] = listed(s.opened, r) }', '{ let _ = ix }'),
  ('36 two halves of a password are joined', 'brainstorm.blood', 'if left && right {', 'if left && right && false {'),
@@ -96,7 +96,7 @@ M = [
  ('58 all wait for the one that rests', 'given.blood', 'if met.contains(x.name) { continue }', 'if met.len() > 0 { continue }'),
  ('59 a reason outlives its words', 'typed.blood', '    if s.typed[ix].words() == "" { s.typed[ix].why = [] }\n', ''),
  ('59b a reason outlives its question', 'brainstorm.blood', 'is .Some(ix) { s.typed[ix].why = [] }', 'is .Some(ix) { let _ = ix }'),
- ('59c the reason for a ready answer lies with words that are not there', 'given.blood', 'if t.words() == "" { if here', 'if t.words() == "never" { if here'),
+ ('59c the reason for a ready answer lies with words that are not there', 'given.blood', 'if !typed { if here', 'if t.words() == "never" { if here'),
  ('60 a button that wakes is not drawn', 'given.blood', 'if !s.has_number(e.id)]', 'if !s.has_number(e.id) && false]'),
  ('60b an answer that changes the list is not drawn', 'given.blood', 'rows: s.rows.clone(), typed', 'rows: [], typed'),
  ('60c a reason is not drawn', 'given.blood', 'trouble: n.trouble.clone(), note: n', 'trouble: "", note: n'),
@@ -142,8 +142,20 @@ M = [
  ('82d the open page waits for all others', 'keeper.blood', 'r.more = true; if open != "" { k.page_of(open, mut r) }', 'r.more = true; let _ = open'),
  ('83 the first answer ends the look', 'given.blood', 'if r.nr == s.looking && !r.more {', 'if r.nr == s.looking {'),
  ('83b a late list takes back what was heard', 'given.blood', 's.heard = std.num.max(s.heard, r.nr)', 's.heard = r.nr'),
+ ('84 a held key presses again and again', 'brainstorm.blood', '    if s.held && msg.is_press() { return .None }\n', ''),
+ ('84b a held key types nothing', 'brainstorm.blood', 'if s.held && msg.is_press() {', 'if s.held {'),
+ ('84c a held Esc closes one thing after the other', 'brainstorm.blood', '| .Stop | .Back | .List => true\n        .Board', '| .Stop | .List => true\n        .Back | .Board'),
+ ('85 the field that went keeps the keys', 'draw.blood', '    if gone { s.leave_others(writes) }\n', '    let _ = writes\n'),
+ ('85b the field that has the keys loses them', 'draw.blood', '{ writes = .Some(ix) } else { gone = true }', '{ gone = true } else { gone = true }'),
+ ('86 after a refused digit the field has the keys', 'given.blood', 'else if !typed && field is .Answer { .. } {', 'else if false && !typed {'),
+ ('86b typed words that were refused leave the keys at the side', 'given.blood', 'else if !typed && field is .Answer { .. } {', 'else if field is .Answer { .. } {'),
+ ('87 the list stays over a wide page', 'draw.blood', '{ s.over = false }\n    let writes', '{ let _ = r }\n    let writes'),
+ ('88 other ready answers are not new', 'came.blood', '{ std.json.encode(q) } else', '{ q.words.clone() } else'),
+ ('89 Save does not say its key', 'page.blood', '{ "Save, Ctrl+Enter" }', '{ "" }'),
+ ('89b Save says it where Enter does it', 'page.blood', 'if f.blank("").lines { "Save', 'if true || f.blank("").lines { "Save'),
+ ('90 another page waits for the whole look', 'brainstorm.blood', 'if s.looking != 0 { let _ = s.wish(.Page', 'if false { let _ = s.wish(.Page'),
 ]
-ONLY = ('82', '82b', '82c', '82d')
+ONLY = ()
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
@@ -158,7 +170,7 @@ if sys.argv[1] == 'check':
     print(len(M), 'mistakes,', bad, 'without a place'); sys.exit(bad > 0)
 part, parts = int(sys.argv[2]), int(sys.argv[3])
 def tests():
-    r = subprocess.run('blood test pkg/brainstorm pkg/editor -k "a field is sent by Enter" -k "in a field for several lines" -k "keeper: one that was no text" -k "area:" -k "parts:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a look reads" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
+    r = subprocess.run('blood test pkg/brainstorm pkg/editor -k "a field is sent by Enter" -k "in a field for several lines" -k "keys:" -k "keeper: one that was no text" -k "area:" -k "parts:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a look reads" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
     o = r.stdout + r.stderr; n = re.search(r'picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=\d+ refused=(\d+)', o)
     return o, n.groups() if n else None, sorted({(x, 'seen') for x in re.findall(r"rerun: blood test '(?:brainstorm\.|editor\.)?(.*?)' --engine", o)})
 o, n, _ = tests(); print('RIGHT CODE', n, flush=True)
