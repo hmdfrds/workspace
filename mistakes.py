@@ -143,7 +143,7 @@ M = [
  ('83 the first answer ends the look', 'given.blood', 'if r.nr == s.looking && !r.more {', 'if r.nr == s.looking {'),
  ('83b a late list takes back what was heard', 'given.blood', 's.heard = std.num.max(s.heard, r.nr)', 's.heard = r.nr'),
 ]
-ONLY = ()
+ONLY = ('82', '82b', '82c', '82d')
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
