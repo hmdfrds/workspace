@@ -574,11 +574,9 @@ stateDiagram-v2
 
 The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the window is `app/opening.blood`. Firefox asks in the same way after faults soon after a start ([nsAppStartup.cpp](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/startup/nsAppStartup.cpp), read 30 December 2026).
 
-**The report says which version it was, and its numbers can become names** (#1159). The build writes its commit and the day of it into `version.txt` beside the program, and each start writes that as the first line of `Crashes/last.log`. A fault of memory leaves only numbers, `workspace.exe+0x33b7`. Their names lie in `workspace.pdb`, which the build makes too: for each release it is kept on the page of the release, as `names.zip`. With `workspace.exe` of that release and the unpacked file in one folder, [LLVM](https://llvm.org/docs/CommandGuide/llvm-symbolizer.html) says in which function each of them lies. Blood 0.0.28 writes no lines into that file:
+**The report says which version it was, and where the fault lay** (#1159). The build writes its commit and the day of it into `version.txt` beside the program, and each start writes that as the first line of `Crashes/last.log`. `git tag --contains <commit>` names the releases that have it. A fault of memory leaves addresses, and Blood writes the names of the functions instead when `workspace.pdb` lies beside the program, so it goes with every copy. Lines of the code are not in it: Blood 0.0.28 writes none. `app/fault.ps1` makes the finished program die on each build of GitHub and reads the report.
 
-```sh
-grep -o 'workspace.exe+0x[0-9a-f]*' "2026-12-28 09-10-11.log" | cut -d+ -f2 | llvm-symbolizer --relative-address --obj=workspace.exe
-```
+Kept apart, the names would need the right file for each old report, and a program to put both together. In the folder they are 6 MB, which nothing reads before a fault.
 
 ## Whose folder it is
 
