@@ -65,8 +65,9 @@ function Wait-Sign([IntPtr]$Window, [string]$Sign, [bool]$There) {
     $place
 }
 
-function Send-Press([IntPtr]$Window, [int]$At) {
-    Send-Message $Window 7 0 0          # WM_SETFOCUS
+# `Behind`: the window does not hear that it has the keys, for another one is in front.
+function Send-Press([IntPtr]$Window, [int]$At, [switch]$Behind) {
+    if (-not $Behind) { Send-Message $Window 7 0 0 }   # WM_SETFOCUS
     Send-Message $Window 0x200 0 $At    # WM_MOUSEMOVE
     Send-Message $Window 0x201 1 $At    # WM_LBUTTONDOWN
     Send-Message $Window 0x202 0 $At    # WM_LBUTTONUP
@@ -74,8 +75,8 @@ function Send-Press([IntPtr]$Window, [int]$At) {
 }
 
 # Clicks a place as the program counts it, types a sign there, and tells where in the page it came.
-function Find-Click([IntPtr]$Window, [string]$Sign, [double]$Letters, [int]$Down = 260) {
-    Send-Press $Window (Get-Point $Window 245 $Down $Letters)    # in the page, which is narrow between the menu and the chat
+function Find-Click([IntPtr]$Window, [string]$Sign, [double]$Letters, [int]$Down = 260, [switch]$Behind) {
+    Send-Press $Window (Get-Point $Window 245 $Down $Letters) -Behind:$Behind    # in the page, which is narrow between the menu and the chat
     Send-Letter $Window $Sign
     $place = Wait-Sign $Window $Sign $true
     Send-Key $Window 8                  # Backspace
@@ -122,6 +123,25 @@ try {
         Save-Picture $window "$percent"
         "$percent percent: the same place is the same letter, $found"
     }
+    # Mostly somebody moves the slider in the settings of Windows, and this window stands behind them.
+    $other = Start-Process notepad.exe -PassThru
+    $front = Wait-Window $other
+    $null = [Workspace.Sides]::SetForegroundWindow($front)
+    Start-Sleep 1
+    if ([Workspace.Sides]::GetForegroundWindow() -ne $front) { throw 'The other window did not come to the front' }
+    Set-TextSize 150
+    Start-Sleep 2
+    Save-Picture $window 'behind another window'
+    $null = [Workspace.Sides]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, $room[0] * 1.5 + $room[2], $room[1] * 1.5 + $room[3], 22)   # SWP_NOACTIVATE too
+    Start-Sleep 2
+    if (($found = Find-Click $window '~' 1.5 -Behind) -ne $want) { throw "Behind another window the click came to letter $found of the page at 150 percent, and at 100 to $want" }
+    if ([Workspace.Sides]::GetForegroundWindow() -ne $front) { throw 'The other window was not in front any more' }
+    "behind another window the same place is the same letter at 150 percent, $found"
+    Stop-Program $other
+    $other = $null
+    Set-TextSize 100
+    Send-Message $window 7 0 0
+    Start-Sleep 2
     # Far down in the page, the uppermost line is still there when the letters grow. Those below it need more rows by then. As large as GitHub's screen allows, or there is no room for a page at 150.
     $null = [Workspace.Sides]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1000, 700, 6)
     Start-Sleep 1
@@ -162,22 +182,7 @@ try {
             "$how at $percent percent: $now, arranged $([Workspace.Sides]::IsWindowArranged($window))"
         }
     }
-    Send-Key $window 0x7A
-    Start-Sleep 1
-    # Somebody moves the slider in another window, and this one hears of it behind that.
-    $null = [Workspace.Screen]::ShowWindow($window, 9)
-    $other = Start-Process notepad.exe -PassThru
-    $front = Wait-Window $other
-    $null = [Workspace.Sides]::SetForegroundWindow($front)
-    Start-Sleep 1
-    if ([Workspace.Sides]::GetForegroundWindow() -ne $front) { throw 'The other window did not come to the front' }
     Set-TextSize 150
-    Start-Sleep 2
-    Save-Picture $window 'behind another window'
-    Stop-Program $other
-    $other = $null
-    $null = Find-Click $window '~' 1.5
-    'behind another window it gets larger letters'
     Stop-Program $process
     # Started with larger letters, it stands where it stood.
     @{ window = [pscustomobject]@{ left = 10; top = 10; right = 810; bottom = 560; maximised = $false } } | ConvertTo-Json | Set-Content "$folder/settings.json"
