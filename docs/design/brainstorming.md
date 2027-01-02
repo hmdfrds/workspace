@@ -141,7 +141,7 @@ flowchart LR
 
 Each is whole by itself. Each tool of the agent comes with its part of the screen, so an agent cannot lead a brainstorm to a place where the person has nothing to press.
 
-- **2** comes in two pull requests. The first has the tools, what the keeper answers to them, and reading for everybody. The second gives the tools to an agent in opencode, and needs to know whose each conversation is (#1228).
+- **2** comes in two pull requests. The first has the tools, what the keeper answers to them, and reading for everybody. The second gives the tools to an agent in opencode, and needs to know whose each conversation is (#1228). Its trial with a real model counts also how often a model goes on reading from a place that it copied wrongly, for no rule here can see that.
 - **Reading for everybody:** `ws brainstorms` and `ws brainstorms read NAME`, for a terminal, Lead and custom pages. They get every line that the agent gets, and none of what the agent is told to do: behind a Stop its page says "end your turn", and Lead would take that for itself. For the same reason "left to you" is "left to its agent" there, and what nobody has said yet is told as that and not as a reason. This is another way than council 2 had, which gave them the page of the agent.
 - **2** also keeps every password out of the file, for everybody can read it: what an agent hands in with one in it is refused, with the words before it and never the password (council 2, 3.3). What the person types is emptied of them by the window, in 3.
 - **2** has one tool more than council 2 had: `rests`, with which the agent says on which answers its lines rest.
