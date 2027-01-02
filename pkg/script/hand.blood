@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readSync, writeFileSync, writeSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
+import { relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [WORD, MODE, FILE, FOLDER] = process.argv.slice(2)
@@ -220,13 +221,39 @@ const settled = async run => {
   if (bad) throw bad.reason
 }
 
+// A program and its words as `spawn` takes them: the one place that finds and quotes (#1195, docs/design/pages.md, \"How a page starts a program\"; page_live_tests.blood). \"./mvnw\" lies in the folder. A name alone
+// is only looked for in PATH, so a node.cmd in a project is not taken for Node. A script of Windows is started by cmd.exe, which reads some signs as its own, also between quotes when the script unpacks a word. So every
+// word arrives as it was, or nothing is started. The engine refuses the same signs and lets ! through, which a script can give a meaning too (EnableDelayedExpansion).
+const command = (words, cwd) => {
+  if (!Array.isArray(words) || !words.length || !words.every(w => typeof w === 'string' || typeof w === 'number')) throw new Error(`A program and its words are a list of texts, as in ws.run(['git', 'status']).`)
+  const [name, ...rest] = words.map(String)
+  // Without PATH it would look where the process was started with, and not see what the page has changed.
+  const at = Bun.which(name, { cwd, PATH: process.env.PATH ?? '' })
+  const script = /\\.(cmd|bat)$$/i.test(at ?? '')
+  // cmd.exe would go to the folder of Windows, do its work there and end with 0.
+  if (script && /^[\\\\/]{2}/.test(cwd)) throw new Error(`\"$${name}\" is a script of cmd.exe, which cannot work in $${cwd}. Nothing was started.`)
+  if (!existsSync(cwd)) throw new Error(`The folder $${cwd} is not there. Nothing was started.`)
+  if (!at) throw new Error(`There is no program \"$${name}\".` + (/[\\\\/]/.test(name) ? '' : ` One that lies in the folder of the project is written as ./$${name}.`))
+  if (!script) return [at, rest, {}]
+  // A project can lie in a folder with a % in its name, and from there the way has none. With .\\ before it, for cmd.exe can be told not to look in the folder where it stands.
+  const file = at.includes('%') ? '.\\\\' + relative(cwd, at) : at
+  if (file.includes('%')) throw new Error(`\"$${name}\" is $${at}, and cmd.exe would read the % in that as its own. Nothing was started.`)
+  const odd = rest.find(w => /[\"%!&|<>^\\r\\n]/.test(w))
+  if (odd !== undefined) throw new Error(`\"$${name}\" is a script of cmd.exe, which would read a sign in \"$${odd}\" as its own. Nothing was started. Put it into a file that the program reads.`)
+  // The line is as Node makes it for a shell of its own. A \\ before the last quote would take that away.
+  const line = [file, ...rest].map(w => '\"' + w.replace(/\\\\+$$/, all => all + all) + '\"').join(' ')
+  return [process.env.ComSpec ?? 'cmd.exe', [`/d /s /c \"$${line}\"`], { windowsVerbatimArguments: true }]
+}
+
 const tools = (folders, number, act) => {
   const folder = name => {
     if (!Object.hasOwn(folders, name)) throw new Error(`There is no project \"$${name}\". There are: $${Object.keys(folders).join(', ') || 'none'}.`)
     return folders[name]
   }
   const run = (words, how = {}) => new Promise((ok, no) => {
-    const child = spawn(words[0], words.slice(1), { cwd: how.in === undefined ? FOLDER : folder(how.in), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const cwd = how.in === undefined ? FOLDER : folder(how.in)
+    const [program, rest, quoted] = command(words, cwd)
+    const child = spawn(program, rest, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...quoted })
     const text = [], errors = []
     child.stdout.on('data', d => text.push(d))
     child.stderr.on('data', d => errors.push(d))
