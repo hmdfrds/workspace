@@ -15,7 +15,7 @@ opencode tells everything on one stream: of Lead, its helpers, each brainstorm, 
 ```mermaid
 flowchart LR
   O["opencode, one stream"] --> R["one reader<br/>(pkg/opencode)"]
-  F["whose child is it, and did we make it?<br/>(family.blood)"] --- R
+  F["whose child is it?<br/>(family.blood)"] --- R
   R -->|"the line: up, down, all rows"| A["everybody"]
   R -->|"words, with their name"| L["each conversation on the screen<br/>(today one: Lead)"]
 ```
@@ -30,7 +30,7 @@ flowchart LR
 
 One session that opencode cannot read is enough for an error instead of the whole list, and it can be an old one. Then the newest hundred are asked for at once. **An error about one session takes nobody else away.** Only when nothing comes back at all, the connection begins anew.
 
-**The lists on the screen show the newest hundred, and each other one at work,** as before. How an old one ended is no news, and its title can be that of a newer one (`State.beside`, `pkg/talk/rows.blood`).
+**The lists on the screen show the newest hundred, as before, and each other one at work.** How an old one ended is no news, and its title can be that of a newer one (`State.beside`, `pkg/talk/rows.blood`).
 
 **What somebody asks is read once, and again after an event about it.** Before, it was two requests for each session at work, at every look. Round 1 wanted one list for each folder. But that list leaves out who works in an environment, and opencode tells nobody who does (`PublicRef`, `packages/schema/src/location.ts:14`, v2.6.4): such a question would be lost without a word.
 
@@ -59,7 +59,7 @@ One session that opencode cannot read is enough for an error instead of the whol
 | The state of Lead itself | The chat still says it in its own words (`pkg/chat/doing.blood`), for half of them are about Stop, Pause and the limit. They move to `stand` with the numbers (#1229). Nothing on the screen says "Starting" or "Cut" yet |
 | Which opencode a line leads to | There is one line at a time. With "Auto" nobody knows the Linux before the door is found. A second line will bring it |
 
-**What is different now, besides the names.** One whose last turn was cut, or whose helper was, no longer shows the end before that as news. When opencode refuses to say what is asked, the page says so.
+**What is different now, besides the names.** A session of yours that works is in the list on the page also when it is archived or older than the newest hundred. One whose last turn was cut, or whose helper was, no longer shows the end before that as news. When opencode refuses to say what is asked, the page says so.
 
 Tests: `pkg/talk/rows_tests.blood` (the table, each line with its neighbours), `pkg/opencode/sessions_tests.blood` (two conversations on one stream, who gets a yes, belongs asked once, the whole list only once, questions read once, an error about one session, a helper that was cut), `pkg/talk/receipts_tests.blood` (what of another conversation is not believed).
 

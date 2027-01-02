@@ -131,7 +131,7 @@ Settings and Secrets measure content that wraps as it is drawn (`pkg/look/roll.b
 
 ## 3. Sessions in the menu
 
-`pkg/opencode/sessions.blood` reads up to 100 unarchived top-level sessions on the server, newest changes first, and each other one that is at work ([whose it is](conversation.md#whose-it-is)). It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
+The list has the 100 unarchived top-level sessions of the server that changed last, and each other one that is at work (`State.beside`, `pkg/talk/rows.blood`; [whose it is](conversation.md#whose-it-is)). It excludes the Workspace chat. An active descendant counts as activity on its parent. A session without a title is **New session**.
 
 | Label | Meaning |
 |---|---|
