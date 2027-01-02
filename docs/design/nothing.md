@@ -10,7 +10,7 @@ flowchart LR
   L --> S["reading.say"]
   O --> S
   G --> S
-  S --> P["one line on the screen"]
+  S --> P["one sentence on the screen"]
 ```
 
 ## The rule
@@ -24,7 +24,7 @@ flowchart LR
 | something **failed** | Not read: shop (git gave no answer). In the rest: Nothing changed since Fri | At least 12 files changed since Fri. Not read: shop (git gave no answer) |
 | a **rule** of ours left something out | Not read: the oldest changes of shop (only the newest are counted). In the rest: Nothing changed since Fri | At least 12 files changed since Fri |
 
-- It stands in the place of the ordinary line. On an ordinary morning nothing is different. Below the map it takes two rows when one is too short, and with more it stands whole above the line, over the edge of the map. So nothing of it is cut, and the map keeps its size while the words change with each box under the mouse (`Foot`, `pkg/map/draw.blood`, #1241).
+- It stands in the place of the ordinary line. On an ordinary morning nothing is different. Below the map it takes two rows when one is too short, and with more it stands above the line, over the edge of the map, or over its upper edge while somebody writes a note below. It takes half of the map at most; what is longer loses its middle, never its end. The map keeps its size while the words change with each box under the mouse (`Foot`, `pkg/map/draw.blood`, #1241).
 - Below the map the last answer stays for the first second of a look that the clock begins (rule 14 of the Map).
 - What failed is always named. What a rule leaves out is named only beside "nothing", where it could make the sentence false.
 - The gap comes first, for it decides what the rest means.
