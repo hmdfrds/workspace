@@ -10,12 +10,7 @@ Add-Type -Namespace Workspace -Name Sides -MemberDefinition @'
 [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect rect);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint how);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr to, uint how);
-[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
 [DllImport("user32.dll")] public static extern bool IsWindowArranged(IntPtr window);
-[DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint how, UIntPtr more);
-// The key of Windows and the arrow to the left, which snap the window in front to the left half.
-public static void Snap() { foreach (var k in new[] { new[] { 0x5B, 1 }, new[] { 0x25, 1 }, new[] { 0x25, 3 }, new[] { 0x5B, 3 } }) { keybd_event((byte)k[0], 0, (uint)k[1], UIntPtr.Zero); System.Threading.Thread.Sleep(50); } }
 public static string Of(IntPtr window) { Rect r; GetWindowRect(window, out r); return r.Left + " " + r.Top + " " + r.Right + " " + r.Bottom; }
 public static int[] Inside(IntPtr window) { Rect r, i; GetWindowRect(window, out r); GetClientRect(window, out i); return new int[] { i.Right, i.Bottom, r.Right - r.Left - i.Right, r.Bottom - r.Top - i.Bottom }; }
 '@
@@ -126,16 +121,14 @@ try {
     # Mostly somebody moves the slider in the settings of Windows, and this window stands behind them.
     $other = Start-Process notepad.exe -PassThru
     $front = Wait-Window $other
-    $null = [Workspace.Sides]::SetForegroundWindow($front)
-    Start-Sleep 1
-    if ([Workspace.Sides]::GetForegroundWindow() -ne $front) { throw 'The other window did not come to the front' }
+    Set-Front $front
     Set-TextSize 150
     Start-Sleep 2
     Save-Picture $window 'behind another window'
     $null = [Workspace.Sides]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, $room[0] * 1.5 + $room[2], $room[1] * 1.5 + $room[3], 22)   # SWP_NOACTIVATE too
     Start-Sleep 2
     if (($found = Find-Click $window '~' 1.5 -Behind) -ne $want) { throw "Behind another window the click came to letter $found of the page at 150 percent, and at 100 to $want" }
-    if ([Workspace.Sides]::GetForegroundWindow() -ne $front) { throw 'The other window was not in front any more' }
+    if ([Workspace.Screen]::GetForegroundWindow() -ne $front) { throw 'The other window was not in front any more' }
     "behind another window the same place is the same letter at 150 percent, $found"
     Stop-Program $other
     $other = $null
@@ -163,9 +156,8 @@ try {
     # Maximised, filling the screen by F11, and snapped to the left half, it stays as it is, and the page is laid out for the points that it has now. There and back.
     foreach ($how in 'snapped', 'maximised', 'full screen') {
         if ($how -eq 'maximised') { $null = [Workspace.Screen]::ShowWindow($window, 3) } elseif ($how -eq 'full screen') { Send-Key $window 0x7A } else {
-            $null = [Workspace.Sides]::SetForegroundWindow($window)
-            Start-Sleep 1
-            [Workspace.Sides]::Snap()
+            Set-Front $window
+            [Workspace.Screen]::Press(0x5B, 0x25)   # the key of Windows and the arrow to the left: to the left half
             Start-Sleep 2
             if (-not [Workspace.Sides]::IsWindowArranged($window)) { throw 'The window could not be snapped' }
         }
