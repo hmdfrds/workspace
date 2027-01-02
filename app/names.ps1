@@ -90,10 +90,11 @@ $lines = @(Get-Content -LiteralPath $Report)
 $version = "Workspace $((Get-Content -LiteralPath (Join-Path $folder 'version.txt')).Trim())"
 if ($lines[0] -cne $version) { throw "The report is of '$($lines[0])', and the program is '$version'" }
 $numbered = '^(\s*#\d+ )workspace\.exe\+0x([0-9a-f]+)( \(0x([0-9a-f]+)\))$'
-# The second line says where the program failed: `pc=0x…`.
-$fault = if ($lines[1] -match ' pc=0x([0-9a-f]+)$') { $Matches[1] }
 $places = [Collections.Generic.List[uint64]]::new(); $faults = [Collections.Generic.List[uint64]]::new()
+$fault = ''
 foreach ($line in $lines) {
+    # Where the program failed. An older crash can stand before this one (pkg/desktop/crash.blood), and each has such a line above its places.
+    if ($line -match '^blood crash: .* pc=0x([0-9a-f]+)\b') { $fault = $Matches[1] }
     if ($line -match $numbered) {
         $place = [Convert]::ToUInt64($Matches[2], 16)
         $places.Add($place)

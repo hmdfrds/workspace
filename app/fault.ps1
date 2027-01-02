@@ -32,7 +32,7 @@ $folder = Join-Path ([IO.Path]::GetTempPath()) "fault-$PID"
 $null = New-Item -ItemType Directory $folder
 $own = '^(  #\d+ )__blood_win_unhandled_exception \+ 0x[0-9a-f]+ \(0x[0-9a-f]+\)$'   # Blood's function that writes the report stands in every one
 
-# One death: the lines of its report, and where the program lay in memory.
+# One death: the lines of its report, and where the program lay in memory. Each report has to say all but the names.
 function Get-Death([int]$Time) {
     $env:WORKSPACE_FOLDER = Join-Path $folder $Time
     $null = New-Item -ItemType Directory $env:WORKSPACE_FOLDER
@@ -43,22 +43,23 @@ function Get-Death([int]$Time) {
         $id = 0
         if ([Workspace.Fault]::CreateRemoteThread($process.Handle, 0, 0, 1, 0, 0, [ref]$id) -eq [IntPtr]::Zero) { throw 'Windows starts no thread in the program' }
         if (-not $process.WaitForExit(30000)) { throw 'The program lives on after a fault in its memory' }
-        @{ Report = @(Get-Content "$env:WORKSPACE_FOLDER/Crashes/last.log"); Begin = $module.BaseAddress.ToInt64(); Size = $module.ModuleMemorySize }
+        $report = @(Get-Content "$env:WORKSPACE_FOLDER/Crashes/last.log")
+        $report | Out-Host
+        if ($report[0] -cne $version) { throw "The report does not begin with '$version'" }
+        if (-not ($report -match '^blood crash: exception 0xc0000005')) { throw 'The report does not name the fault' }
+        if (-not ($report -match '^  #\d+ ')) { throw 'The report does not say where the program was' }
+        @{ Report = $report; Begin = $module.BaseAddress.ToInt64(); Size = $module.ModuleMemorySize }
     } finally { Stop-Program $process }
 }
 
 try {
     $death = Get-Death 1
-    $death.Report
     # Now and then Windows gives Blood no names (#1327), and that is no fault of ours. Twice in a row is no chance any more: after the window was there, 1 of 960 reports had only numbers.
     if (-not ($death.Report -match $own)) {
         'This report has only numbers, so the program dies once more:'
         $death = Get-Death 2
-        $death.Report
     }
     $report = $death.Report
-    if ($report[0] -cne $version) { throw "The report does not begin with '$version'" }
-    if (-not ($report -match '^blood crash: exception 0xc0000005')) { throw 'The report does not name the fault' }
     if (-not ($report -match $own)) { throw 'The report does not name our functions, twice in a row' }
 
     # Each name in the program is made a number again, and names.ps1 has to find the very names that Blood wrote, and no other.
@@ -74,10 +75,11 @@ try {
     $begins = [Workspace.Fault]::Begins($Program, 'look')
     if ($begins.Count -lt 100) { throw "The program has only $($begins.Count) functions of pkg/look" }
     # Two lines more hold where a function begins: once as the place that failed, and once as a place to come back to, which belongs to the call before it and not to that function.
+    # An older crash stands before it, as in a file that could not be put away (pkg/desktop/crash.blood).
     $places = @($begins[0], $begins[1]) + @($begins | ForEach-Object { $_ + 1 })
     $n = 0
-    Set-Content "$folder/made.log" (@($version, ('blood crash: exception 0xc0000005 pc=0x{0:x}' -f ($death.Begin + $begins[0]))) + @($places | ForEach-Object { '  #{0} workspace.exe+0x{1:x} (0x{2:x})' -f $n++, $_, ($death.Begin + $_) }))
-    $null, $null, $failed, $back, $made = & "$PSScriptRoot/names.ps1" -Report "$folder/made.log" -Program $Program
+    Set-Content "$folder/made.log" (@($version, 'blood crash: exception 0xc0000005 pc=0x1', ('blood crash: exception 0xc0000005 pc=0x{0:x}' -f ($death.Begin + $begins[0]))) + @($places | ForEach-Object { '  #{0} workspace.exe+0x{1:x} (0x{2:x})' -f $n++, $_, ($death.Begin + $_) }))
+    $null, $null, $null, $failed, $back, $made = & "$PSScriptRoot/names.ps1" -Report "$folder/made.log" -Program $Program
     if ($failed -cnotmatch '^  #0 look[^$+]+ \+ 0x0 \(') { throw "names.ps1 does not name the function that failed at its beginning: '$failed'" }
     if ($back -cmatch ' \+ 0x0 \(') { throw "names.ps1 takes the function behind a call for the one that called: '$back'" }
     $wrong = @($made -cnotmatch '^  #\d+ [^$+]+ \+ 0x1 \(0x[0-9a-f]+\)$')
