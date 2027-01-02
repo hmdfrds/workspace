@@ -100,7 +100,7 @@ Undo of a change needs the entry exactly as that change left it. Only a confirme
 
 ## When an agent needs a new secret
 
-An agent can ask for one in [Secrets](../../pkg/secrets/request.blood) ([#1173](https://github.com/hmdfrds/workspace/issues/1173)). Only a person presses **Save** or **Generate and save**. A request leaves the page and the keys where they were. The menu says **Secrets (1)**. **Review request** stands in the title row: beside the field for a new name it looked like the button of that field, and it made the field shorter. In a narrow window it takes the place of the title, and in the narrowest it only says **Review**. It takes no keys: a space that somebody types would press it. It stands above the list of old passwords too. A page with a script cannot make or read a request ([why](pages.md#what-a-page-asks-of-workspace)).
+An agent can ask for one in [Secrets](../../pkg/secrets/request.blood) ([#1173](https://github.com/hmdfrds/workspace/issues/1173)). Only a person presses **Save** or **Generate and save**. A request leaves the page and the keys where they were. The menu says **Secrets (1)**. **Review request** stands in the title row: beside the field for a new name it looked like the button of that field, and it made the field shorter. In a narrow window it takes the place of the title, and in the narrowest it only says **Review**. There the button beside it says **Old passwords** from the start, so nothing moves when a request comes. It takes no keys: a space that somebody types would press it. It stands above the list of old passwords too. A page with a script cannot make or read a request ([why](pages.md#what-a-page-asks-of-workspace)).
 
 ```text
 ws secrets request parcels enter host=shop.example user=desk
