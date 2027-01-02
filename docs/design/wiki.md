@@ -318,6 +318,8 @@ stateDiagram-v2
 
 A click never moves the caret into the chat; only "Ask the AI" does (`today.md`, section 5).
 
+**While a page comes back.** Undo restores the deleted page on disk. It opens that page only if the person has stayed put since the click. The same rule applies when the disk refuses a deletion. Writing, choosing a page, following a link, a heading, a search result or **Go to line** takes precedence, even when the caret stays put. Scrolling alone leaves the choice in place. [Saving](saving.md) describes what happens when the disk takes time.
+
 ### Two who write in one page at the same time
 
 You type in a page, and in the same moment an AI writes its file. When both wrote in different lines, both are kept in the page. The same holds for a day and for a task.
