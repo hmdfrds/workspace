@@ -24,11 +24,15 @@ flowchart LR
 2. **A helper belongs to the conversation at the top of its parents.** opencode says the parent when a session is made, and it never changes. So it is asked once for each session, and not at every look (`pkg/opencode/family.blood`).
 3. **Each conversation has one row** (`talk.Row`): who works in it, what they ask, when its last turn began and ended. All rows come together, after each event that can change one.
 4. **Words come only for what is on the screen.** Of every other conversation the row comes, also of one that this program made: 87 % of all events are pieces of words, and opencode throws a reader out that falls 4,096 events behind (round 1, tests n3 and e13). Whoever opens one reads its newest page, which takes 3 to 16 ms.
-5. **The program says yes only in the chat and in what it made.** Your own sessions are answered by you. Ours carry a word in their metadata. Helpers inherit it. A copy that you make of one inherits it too, and is yours, so a session with a `fork` does not count.
+5. **The program says yes only in the chat and its helpers.** Your own sessions are answered by you. Brainstorms and agents that this program makes come with their files ([#1229](https://github.com/hmdfrds/workspace/issues/1229)): one is ours when its id stands in such a file, for a word in the metadata proves nothing.
 
-**Everything is read once, and then the newest hundred.** A brainstorm can rest for weeks, and behind a hundred newer sessions it had no row (council 2 on brainstorming, E14). So the first look of each connection reads the whole list: 500 take 23 to 32 ms. Later looks would pay that again with every event, and opencode does nothing else meanwhile. They read the newest hundred, for whatever works or changes is among them, and the other rows stay as they were. Looking at an old one, or taking it out of the archive, does not make it new, so an event about such a one reads that one alone (`Family.read_tops`, `pkg/opencode/sessions.blood`). What this costs the program itself, measured on 2 January 2027 against answers from memory: with 5,000 conversations 11 ms for the first look, 3.3 ms for each later one, and 1.3 ms in the window.
+**Everything is read once, and then the newest hundred.** A brainstorm can rest for weeks, and behind a hundred newer sessions it had no row (council 2 on brainstorming, E14). So the first look of each connection reads the whole list: 500 take 23 to 32 ms. Later looks would pay that again with every event, and opencode does nothing else meanwhile. They read the newest hundred, for whatever works or changes is among them, and the other rows stay as they were. Looking at an old one, or taking it out of the archive, does not make it new, so an event about such a one reads that one alone (`Family.read_tops`, `pkg/opencode/sessions.blood`). What this costs the program itself is [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1228-rows).
 
-**What they ask is read by folder.** opencode keeps questions for each folder, so there are two requests for each folder in which somebody is at work. Before, there were two for each session at work.
+One session that opencode cannot read is enough for an error instead of the whole list, and it can be an old one. Then the newest hundred are asked for at once. **An error about one session takes nobody else away.** Only when nothing comes back at all, the connection begins anew.
+
+**The lists on the screen show the newest hundred, and each other one at work,** as before. How an old one ended is no news, and its title can be that of a newer one (`State.beside`, `pkg/talk/rows.blood`).
+
+**What somebody asks is read once, and again after an event about it.** Before, it was two requests for each session at work, at every look. Round 1 wanted one list for each folder. But that list leaves out who works in an environment, and opencode tells nobody who does (`PublicRef`, `packages/schema/src/location.ts:14`, v2.6.4): such a question would be lost without a word.
 
 ### How one stands
 
@@ -52,11 +56,12 @@ flowchart LR
 |---|---|
 | Gone, new, paused, stopped, a usage limit | They need the file of the conversation and the guard ([#1229](https://github.com/hmdfrds/workspace/issues/1229)) |
 | The name of a conversation beside its session (`Who` in the round) | Nothing uses it before there is a file |
+| The state of Lead itself | The chat still says it in its own words (`pkg/chat/doing.blood`), for half of them are about Stop, Pause and the limit. They move to `stand` with the numbers (#1229). Nothing on the screen says "Starting" or "Cut" yet |
 | Which opencode a line leads to | There is one line at a time. With "Auto" nobody knows the Linux before the door is found. A second line will bring it |
 
-**What is different now, besides the names.** A session of yours that works is in the list on the page also when it is archived or older than the newest hundred. One whose last turn was cut, or whose helper was, no longer shows the end before that as news. When opencode refuses to say what is asked, the page says so, and when it does not answer at all, the connection begins anew.
+**What is different now, besides the names.** One whose last turn was cut, or whose helper was, no longer shows the end before that as news. When opencode refuses to say what is asked, the page says so.
 
-Tests: `pkg/talk/rows_tests.blood` (the table, each line with its neighbours), `pkg/opencode/sessions_tests.blood` (two conversations on one stream, who gets a yes, belongs asked once, the whole list only once, a helper that was cut), `pkg/talk/receipts_tests.blood` (what of another conversation is not believed).
+Tests: `pkg/talk/rows_tests.blood` (the table, each line with its neighbours), `pkg/opencode/sessions_tests.blood` (two conversations on one stream, who gets a yes, belongs asked once, the whole list only once, questions read once, an error about one session, a helper that was cut), `pkg/talk/receipts_tests.blood` (what of another conversation is not believed).
 
 ## An order
 
