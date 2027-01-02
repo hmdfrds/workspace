@@ -58,7 +58,7 @@ Rule for the AI: the page must be understood without opening a window.
 
 In one year 3 of 55 chosen proofs were gone ([wiki.md](wiki.md), "Why a linked sentence gets no mark"). With three places behind a sentence, and any of them counting, that is about 16 % of the sentences in a year instead of 5 % [calculated, as if they changed independently]. And of 11 proofs that were gone, none stood behind a false sentence. More colour would mostly be false alarm. So the window says "These words are gone", never "wrong".
 
-When git is asked: [wiki.md](wiki.md), section 6. Then `git ls-tree` gives the numbers of the files, and one `git show` all of them.
+When git is asked: [wiki.md](wiki.md), section 6. Then `git ls-tree` gives the numbers of the files, and one `git cat-file --batch` all of them.
 
 ## A decided value
 
