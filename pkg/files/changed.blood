@@ -18,23 +18,102 @@ pub fn Stamp.settled(s: Stamp, now: i64) -> bool { s.at / 1_000_000 < now - FRES
 /// be read. `wrong`: the folder itself could not.
 pub struct Seen { names: Vec<str> = [], read: Vec<(Stamp, str)> = [], odd: Vec<str> = [], bad: Vec<str> = [], wrong: bool = false }
 
-/// Reads the pages of `dir` that are not as in `known`. A folder that is not there is empty. `now`: milliseconds, or 0 from somebody who does not know the
+/// A look at a folder that goes a step at a time, so that whoever does it can do something else between two steps: a save does not wait until 5,000 pages are read (#1158,
+/// docs/design/saving.md). Nobody sees the folder in one moment; what is written here meanwhile is for whoever takes the result in.
+///
+///     folders ──one folder a step──▶ files ──one file a step──▶ over ──`rest`──▶ what is known now, and what is gone
+///        └──one cannot be listed──▶ over, `wrong` says which one, and everything stays as it was known
+pub struct Reading {
+    root: str
+    /// Folders below it that are still to be listed, and files that are still to be looked at.
+    left: Vec<str>
+    names: Vec<str> = []
+    /// Files that are looked at behind all others by exactly this name, for the disk knows best whether `SUMMARY.md` and `Summary.md` are one.
+    last: Vec<str> = []
+    at: u64 = 0
+    /// What was known of each file and is not found again yet, and what is known now.
+    known: std.Map<str, Stamp>
+    now: std.Map<str, Stamp> = std.Map.new<str, Stamp>()
+    wrong: str = ""
+}
+
+/// What one step found out. `On`: nothing that somebody has to know, like a file that is as it was. `Odd`: no plain text. `Bad`: it is there and could not be read.
+pub enum Looked { On, Read { path: str, text: str }, Odd { path: str }, Bad { path: str }, Over }
+
+/// `known`: what was known at the last look, by the path below `root`. Whoever knows less of a file than that `forget`s it first.
+pub fn Reading.of(root: str, move known: std.Map<str, Stamp>, last: Vec<str> = []) -> Reading { Reading { root: root.clone(), left: [""], known, last: last.clone() } }
+
+/// It is read at the next look, whatever its time says. Also a file that no look has seen: if it is not there, that is told as gone.
+pub fn forget(mut known: std.Map<str, Stamp>, path: str) { known.insert(path.clone(), Stamp { name: path.clone(), at: 0, long: 0, young: true }) }
+
+/// Takes the next step. `opens`: whether this folder below `root` belongs to it, and `wants`: whether this file does. `now`: as for `changed`.
+pub fn Reading.step(mut r: Reading, now: i64, opens: |str| -> bool, wants: |str| -> bool) -> Looked needs { std.sys.Fs } {
+    if r.wrong != "" { return .Over }
+    if r.left.len() > 0 {
+        let below = r.left.remove(0) ?? return .Over
+        let dir = if below == "" { r.root.clone() } else { "${r.root}/${below}" }
+        try {
+            // One that is not there is empty.
+            if std.sys.Fs.exists(dir)? {
+                for e in std.sys.Fs.list(dir)? {
+                    let path = if below == "" { e.name.clone() } else { "${below}/${e.name}" }
+                    if e.kind is .Dir { if opens(path) { r.left.push(path) } } else if wants(path) { r.names.push(path) }
+                }
+            }
+        } catch { std.sys.IoError { .. } => r.wrong = dir }
+        if r.left.len() == 0 { r.names.sort(); for path in r.last { r.names.push(path.clone()) } }
+        return .On
+    }
+    if r.at >= r.names.len() { return .Over }
+    let path = r.names[r.at].clone()
+    r.at += 1
+    let file = "${r.root}/${path}"
+    try {
+        // The time first: a change between the two is found at the next look.
+        let there = std.sys.Fs.stat(file)?
+        let stamp = Stamp { name: path.clone(), at: there.modified.ns, long: there.len }
+        if r.known.lookup(path) is .Some(k) && k == stamp { r.knows(stamp); return .On }
+        let text = text_in(std.sys.Fs.read(file)?)
+        if text is .Some(raw) { r.knows(Stamp { young: !stamp.settled(now), ..stamp }); return .Read { path, text: raw.clone() } }
+        r.knows(Stamp { young: true, ..stamp })
+        .Odd { path }
+    } catch { std.sys.IoError { kind, .. } => {
+        // Somebody took it away since its folder was listed, so it is gone and not unreadable.
+        if kind == std.sys.IoKind.NotFound { return .On }
+        r.knows(Stamp { name: path.clone(), at: 0, long: 0, young: true })
+        .Bad { path }
+    } }
+}
+
+priv fn Reading.knows(mut r: Reading, s: Stamp) { let _ = r.known.remove(s.name); r.now.insert(s.name.clone(), s.clone()) }
+
+/// After the last step: what the next look has to know, and which files are gone since the last one.
+pub fn Reading.rest(move r: Reading) -> (std.Map<str, Stamp>, Vec<str>) {
+    let Reading { known, now, wrong, .. } = move r
+    if wrong != "" { return (known, []) }
+    let gone = known.keys()
+    gone.sort()
+    (now, gone)
+}
+
+/// Reads the pages of `dir` that are not as in `known`, all of them in one go. A folder that is not there is empty. `now`: milliseconds, or 0 from somebody who does not know the
 /// time. A page whose stamp says nothing yet (`Stamp.young`) is read once more at the next look (#951).
 pub fn changed(dir: str, known: Vec<Stamp>, now: i64) -> Seen needs { std.sys.Fs } {
     let seen = Seen {}
-    let all = try { if std.sys.Fs.exists(dir)? { std.sys.Fs.list(dir)? } else { [] } } catch { std.sys.IoError { .. } => { seen.wrong = true; return seen } }
-    // By name: to go through all of them for each file takes the square of their number.
     let before = std.Map.new<str, Stamp>()
     for k in known { before.insert(k.name.clone(), k.clone()) }
-    for e in all {
-        if !e.name.ends_with(".md") || e.kind is .Dir { continue }
-        seen.names.push(e.name.clone())
-        // The time first: a change between the two is found at the next look.
-        let stamp = try { let there = std.sys.Fs.stat("${dir}/${e.name}")?; Stamp { name: e.name.clone(), at: there.modified.ns, long: there.len } } catch { std.sys.IoError { .. } => { seen.bad.push(e.name.clone()); continue } }
-        if before.lookup(stamp.name) is .Some(k) && k == stamp { continue }
-        let bytes = try { std.sys.Fs.read("${dir}/${e.name}")? } catch { std.sys.IoError { .. } => { seen.bad.push(e.name.clone()); continue } }
-        let text = text_in(bytes)
-        match text { .Some(raw) => seen.read.push((Stamp { young: !stamp.settled(now), ..stamp }, raw.clone())), .None => seen.odd.push(e.name.clone()) }
+    let r = Reading.of(dir, move before)
+    loop {
+        match r.step(now, |_: str| false, |name: str| name.ends_with(".md")) {
+            .On => {}
+            .Read { path, text } => if r.now.lookup(path) is .Some(stamp) { seen.read.push((stamp.clone(), text.clone())) }
+            .Odd { path } => seen.odd.push(path.clone())
+            .Bad { path } => seen.bad.push(path.clone())
+            .Over => break
+        }
     }
+    seen.wrong = r.wrong != ""
+    seen.names = r.now.keys()
+    seen.names.sort()
     seen
 }
