@@ -1,57 +1,118 @@
-/// Play interrupted families and malformed answers. The two real releases run in live_tests.blood.
+/// The guard is played (orders_tests.blood), or only its answers are. The two real releases run in live_tests.blood.
 namespace opencode
 
-priv const CHILDREN: str = "/api/experimental/job?sessionID=ses_1&descendants=true&status=running&kind=subagent"
+priv const LOOK: str = "/api/rpc/workspaceChat/look?location%5Bdirectory%5D=shop"
 
-priv const SWITCH: str = "/api/rpc/workspaceChat/control?location%5Bdirectory%5D=shop"
-
-priv const HELD: str = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"second","state":"stopped","usage":null,"stopped":{"messages":["m1"],"helpers":[]}}}"#
+priv const SEEN: str = r#"{"output":{"ok":true,"version":5,"instance":"run","serial":4,"all":[{"chat":"ses_1","ours":true,"file":"","stop":9,"pause":7,"go":8,"due":9,"works":6,"usage":null,"stopped":{"messages":["m1"],"helpers":["h"]}}]}}"#
 priv const STEER: str = r#"{"data":[{"sessionID":"ses_1","id":"m2","type":"user","delivery":"steer","payload":{"text":"Use production again. SLOW"}}]}"#
 
-/// The second prompt opens the same chat without rotating its ticket.
-/// Its inbox entry is visible before the first word of the new answer.
-test "a new question during an interruption check still lets the person correct it and Stop (#839)" {
-    provide { std.sys.Host, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        let later = HELD.replace(r#""state":"stopped""#, r#""state":"open""#).replace(r#""serial":4"#, r#""serial":5"#)
-        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, STEER)
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, later)
-        let s = talk.State { chat: "ses_1", link: .Ready, door: .Some(door.clone()) }
-        s.control = talk.Control { instance: "run", serial: 3, ticket: "second" }
-        let note = controls_for(door, "ses_1", proof(HELD, "ses_1", "")?)?
-        let source = s.origin()
-        s.hear(.Of { at: source, what: .Observed(note) })
-        s.hear(.Of { at: s.origin(), what: .One(talk.Said { id: "m2", who: .Me, bits: [.Words { text: "Use production again. SLOW" }] }) })
-        s.hear(talk.at_work(s.origin(), true))
-        s.hear(.Of { at: s.origin(), what: .More { id: "a2", text: "word 3 " } })
-        assert speaks(s)
-        let sends = s.ask(.Say { id: "m3", text: "no, use staging" }) is .Some(_)
-        let stops = s.press(.Stop) is .Some(_)
-        std.test.assert_eq_str("During the second answer", "Send ${sends}, Stop ${stops}", "Send true, Stop true")
-        assert s.control.serial == 5 && s.control.stopped.messages == ["m1"]
-        let requests = http.ClientStubCtrl.requests()
-        assert requests.len() == 2 && requests[0].method == http.Method.Get
-        let .Json { data } = requests[1].body else { assert false; return }
-        assert word_in(std.json.Doc.parse(data)?.root(), "input", "action") == "look"
+priv fn shop() -> talk.Door { talk.Door { folder: "shop", ..here() } }
+
+/// A chat at rest whose guard gives this answer.
+priv fn it_says(reply: str, waits: str = r#"{"data":[]}"#, active: str = "") needs { http.ClientStubCtrl } {
+    // The first route that fits answers.
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on(.Post, .Target { target: LOOK }, 200, reply)
+    http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, waits)
+    server(active, "")
+    is_there("ses_1", ",\"time\":{\"busy\":1,\"idle\":2}")
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=10&order=desc" }, 200, r#"{"data":[]}"#)
+}
+
+priv fn looks_at(reply: str, waits: str = r#"{"data":[]}"#) -> Option<talk.Guard> needs { std.sys.Clock } {
+    provide { http.Client.Stub(.empty()) } { it_says(reply, waits); try { .Some(guard_of(shop(), "ses_1")?) } catch { NoAnswer { .. } => .None } }
+}
+
+test "what the guard says is taken whole or not at all (#1229)" {
+    provide { std.sys.Host } {
+        let .Some(g) = looks_at(SEEN) else { assert false; return }
+        assert g.here == talk.Here.There && g.instance == "run" && g.serial == 4 && g.file == talk.File.Read && g.pressed == talk.Pressed { stop: 9, pause: 7, go: 8 }
+        assert g.due == 9 && g.works == 6 && !g.lies && g.usage is .None && g.stopped.messages == ["m1"] && g.stopped.helpers == ["h"]
+        for (said, file) in [("gone", talk.File.Gone), ("unreadable", .Unreadable), ("else", .Unreadable)] { assert looks_at(SEEN.replace("\"file\":\"\"", "\"file\":\"${said}\"")) is .Some(x) && x.file == file }
+        // Its name does not stand in the file: our guard lets everything go on, so nothing here may say that a Stop holds.
+        assert looks_at(r#"{"output":{"ok":true,"version":5,"instance":"run","serial":4,"all":[{"chat":"ses_1","ours":false}]}}"#) is .Some(x) && x.file == talk.File.Gone && x.pressed == talk.Pressed {}
+        // An old part that still runs, another conversation, or something missing.
+        for (was, now) in [("\"version\":5", "\"version\":4"), ("\"ok\":true", "\"ok\":false"), ("ses_1", "ses_2"), ("\"run\"", "\"\""), ("\"serial\":4", "\"serial\":0"), ("stopped", "away"), ("\"helpers\"", "\"missing\""), ("[\"m1\"]", "[\"\"]"), ("[\"h\"]", "[false]"), ("\"all\":[", "\"all\":[],\"x\":[")] {
+            std.test.assert_msg(looks_at(SEEN.replace(was, now)) is .None, now)
+        }
+        for bad in ["bad", "{}"] { assert looks_at(bad) is .None }
     }
 }
 
-test "The first control waits for the age check and opens an empty inbox (#125)" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        let checking = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"first","state":"checking","usage":null,"stopped":null}}"#
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, checking)
-        // A stub route keeps answering until the server changes.
-        assert try { let _ = control(door, "ses_1", "read")?; false } catch { NoAnswer { starting, .. } => starting }
-        http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD)
-        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, r#"{"data":[]}"#)
-        let current = first_control(door, "ses_1", "read")
-        assert current.state == talk.Run.Open && current.stopped.messages == ["m1"]
-        assert current.ticket == "second" && current.instance == "run" && current.serial == 4
-        assert http.ClientStubCtrl.requests().len() == 3
+test "A limit needs a usable deadline and an assignment (#124)" {
+    provide { std.sys.Host } {
+        let usage = r#"{"at":177300000,"messages":["m1","m2"],"helpers":["ses_h"]}"#
+        let .Some(g) = looks_at(SEEN.replace("null", usage)) else { assert false; return }
+        let .Some(u) = g.usage else { assert false; return }
+        assert u.at == 177300000 && u.messages == ["m1", "m2"] && u.helpers == ["ses_h"] && u.local is .Some(_)
+        for bad in ["{}", "false", "[]", usage.replace("177300000", "0"), usage.replace("177300000", "9223372036855"), usage.replace("\"m2\"", "2"), usage.replace("ses_h", ""), usage.replace("[\"ses_h\"]", "null"), r#"{"at":1,"messages":[],"helpers":[]}"#] {
+            std.test.assert_msg(looks_at(SEEN.replace("null", bad)) is .None, bad)
+        }
+    }
+}
+
+test "a message lies there when nobody is at work and no cut work will take it along (#1229)" {
+    provide { std.sys.Host } {
+        for (waits, active, more, lies) in [(STEER.clone(), "", ",\"time\":{\"busy\":1,\"idle\":2}", true), (STEER.replace("steer", "queue"), "", ",\"time\":{\"busy\":1,\"idle\":2}", true), (STEER.clone(), "\"ses_1\":{}", "", false),
+            (STEER.clone(), "", ",\"time\":{\"busy\":2,\"idle\":1}", false), (r#"{"data":[{"sessionID":"ses_1","id":"m2","type":"synthetic","delivery":"steer","payload":{"text":"done"}}]}"#, "", ",\"time\":{\"busy\":1,\"idle\":2}", false)] {
+            provide { http.Client.Stub(.empty()) } {
+                http.ClientStubCtrl.on(.Post, .Target { target: LOOK }, 200, SEEN)
+                http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, waits)
+                server(active, "")
+                is_there("ses_1", more)
+                std.test.assert_msg(guard_of(shop(), "ses_1")?.lies == lies, "${waits} ${active} ${more}")
+            }
+        }
+        // An inbox that cannot be read proves nothing.
+        assert looks_at(SEEN, "{}") is .None
+    }
+}
+
+priv fn press_of(place: talk.Place, click: Option<talk.Action>) -> talk.Job { .Press { door: played_door(), place: place.clone(), click, connection: 7 } }
+
+priv fn stop_at(stop: i64, pause: i64 = 0) -> talk.Place { talk.Place { chat: "ses_1", linux: "", stop, pause } }
+
+/// What was told of the guard: its last Stop and whether it is there.
+priv fn guards(all: Vec<talk.Told>) -> str {
+    std.text.join([match t { .Of { what: .Observed(g), .. } => if g.here == talk.Here.There { "there ${g.pressed.stop}" } else { "away" }, .Of { what: .Pressed { place, connection }, .. } => "done ${place.stop} on ${connection}", _ => "?" } for t in all], ", ")
+}
+
+test "Stop tells the guard first, and then ends the helpers before the chat, and never another conversation (#123, #1229)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let busy = Server { working: true, below: [("ses_g", "ses_h"), ("ses_x", ""), ("ses_y", "ses_x")], guard: talk.Guard { instance: "run", works: 3, due: 3 } }
+        busy.below.push(("ses_h", "ses_1"))
+        let (told, did, after) = done_by(busy.clone(), [press_of(stop_at(5), .Some(talk.Action.Stop))])
+        std.test.assert_eq_str("what is asked", did, "want 5 0 0, cut ses_g 5, cut ses_h 5, cut ses_1 5")
+        std.test.assert_eq_str("what is told", guards(told), "there 5, there 5, done 5 on 7")
+        assert !after.working && after.below.len() == 2
+        // Told once more by itself, it still ends what is old.
+        std.test.assert_eq_str("without a click", done_by(busy.clone(), [press_of(stop_at(5), .None)]).1, did)
+        // What has an order from after the Stop goes on, and nobody waits for it.
+        let (_, spared, going) = done_by(Server { newer: ["ses_1"], below: [], ..busy.clone() }, [press_of(stop_at(5), .Some(talk.Action.Stop))])
+        std.test.assert_eq_str("newer work", spared, "want 5 0 0, cut ses_1 5")
+        assert going.working
+        // The order after that Stop stands already, a pause, and a file that the guard cannot read: nobody is ended from here.
+        for (what, server, place) in [("overtaken", Server { guard: talk.Guard { instance: "run", works: 5, due: 5 }, ..busy.clone() }, stop_at(5)), ("a pause", busy.clone(), stop_at(0, 5)), ("no file", Server { guard: talk.Guard { instance: "run", file: .Gone }, ..busy.clone() }, stop_at(5))] {
+            std.test.assert_eq_str(what, done_by(server.clone(), [press_of(place, .Some(talk.Action.Stop))]).1, "want ${place.stop} ${place.pause} 0")
+        }
+    }
+}
+
+test "without the guard a click on Stop ends what runs, and nothing else does (#1229)" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let busy = Server { deaf: "/rpc/", working: true, below: [("ses_h", "ses_1"), ("ses_x", "")] }
+        for (click, place, want) in [(Option<talk.Action>.Some(.Stop), stop_at(5), "end ses_h, end ses_1"), (.None, stop_at(5), ""), (.Some(.Pause), stop_at(0, 5), "")] {
+            let (told, did, _) = done_by(busy.clone(), [press_of(place, click)])
+            std.test.assert_eq_str("what is asked", did, want)
+            std.test.assert_eq_str("what is told", guards(told), "away, done ${place.stop} on 7")
+        }
+        // Of whom nobody knows whose it is, nobody is ended. The guard is there, so the window asks again.
+        for family in [[("ses_h", "?")], [("ses_h", "ses_h")]] {
+            let (_, did, _) = done_by(Server { working: true, below: family.to_vec() }, [press_of(stop_at(5), .Some(.Stop))])
+            std.test.assert_eq_str("unclear", did, "want 5 0 0")
+        }
+        let (_, did, _) = done_by(Server { below: [("ses_h", "?")], ..busy.clone() }, [press_of(stop_at(5), .Some(.Stop))])
+        std.test.assert_eq_str("unclear, and no guard", did, "end ses_1")
     }
 }
 
@@ -60,18 +121,16 @@ priv const NOT_LOADED: str = r#"{"type":"rpc.unavailable","message":"RPC is unav
 
 priv fn parts(list: str) needs { http.ClientStubCtrl } {
     http.ClientStubCtrl.clear_routes()
-    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 400, NOT_LOADED)
+    http.ClientStubCtrl.on(.Post, .Target { target: LOOK }, 400, NOT_LOADED)
     http.ClientStubCtrl.on(.Get, .Target { target: PARTS }, 200, "{\"data\":[${list}]}")
 }
 
 /// Run 53239032215 of 2027-01-02: opencode needed eight seconds to load what belongs to the folder. Nobody waits for it here, and the clock stands still.
 test "while opencode loads, the chat is told of at once and takes no words (#1255)" {
     provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
         parts("")
-        let control = first_control(door, "ses_1", "read")
-        std.test.assert_msg(control.state == talk.Run.Loading && http.ClientStubCtrl.request_count() == 2, "${control.why}, ${http.ClientStubCtrl.request_count()} requests")
+        let guard = first_guard(shop(), "ses_1")
+        std.test.assert_msg(guard.here == talk.Here.Loading && http.ClientStubCtrl.request_count() == 2, "${guard.why}, ${http.ClientStubCtrl.request_count()} requests")
     }
 }
 
@@ -81,8 +140,6 @@ test "a part that opencode could not load is said at once, and one that it does 
     let there = ours.replace(r#""status":"failed","error":"Unexpected token""#, r#""status":"active""#)
     for (list, want, late) in [("${other},${ours}", "Chat controls unavailable. opencode says: Unexpected token", false), (other.clone(), "Chat controls unavailable", true), ("${other},${there}", "Chat controls unavailable", true)] {
         provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-            let door = here()
-            door.folder = "shop"
             parts(list)
             scope {
                 let time = fork {
@@ -91,10 +148,10 @@ test "a part that opencode could not load is said at once, and one that it does 
                         std.sys.Clock.Test.advance(std.time.seconds(7))
                     }
                 }
-                let control = first_control(door, "ses_1", "read")
+                let guard = first_guard(shop(), "ses_1")
                 std.tasks.Task.join_ok(move time)
-                std.test.assert_eq_str("what stands under the chat", control.why, want)
-                assert control.state == talk.Run.Unknown && (http.ClientStubCtrl.request_count() > 2) == late
+                std.test.assert_eq_str("what stands under the chat", guard.why, want)
+                assert guard.here == talk.Here.Away && (http.ClientStubCtrl.request_count() > 2) == late
             }
         }
     }
@@ -102,14 +159,14 @@ test "a part that opencode could not load is said at once, and one that it does 
 
 priv fn one_event(kind: str, chat: str, part: str = "run") -> str { "{\"type\":\"${kind}\",\"data\":{\"sessionID\":\"${chat}\",\"instance\":\"${part}\"}}" }
 
-/// The same question after every loading, so no way into "no control" or "an old control" is left without its way out.
-test "the chat is told once more when something was loaded and the control is not the one that the window knows (#1255)" {
+/// The same question after every loading, so no way into "no guard" or "an old guard" is left without its way out.
+test "the chat is told once more when something was loaded and the guard is not the one that the window knows (#1255)" {
     let other = r#"{"id":"opencode.agent","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}"#
-    let (waits, knows_none) = (talk.Control { state: .Loading }, unavailable("Chat controls unavailable"))
-    let (knows, knows_old) = (talk.Control { instance: "run" }, talk.Control { instance: "before" })
+    let (waits, knows_none) = (talk.Guard { here: .Loading }, away("Chat controls unavailable"))
+    let (knows, knows_old) = (talk.Guard { instance: "run" }, talk.Guard { instance: "before" })
     let broken = r#"{"source":{"type":"local","path":"/shop/.opencode/plugins/workspace-chat.js"},"state":{"status":"failed","error":"Unexpected token"}}"#
     let knows_why = failed_part("Unexpected token")
-    // Who tells it, what the window knows, what our part answers ("run" is the number in HELD), what opencode lists, and whether the chat is told once more.
+    // Who tells it, what the window knows, what our part answers ("run" is the number in SEEN), what opencode lists, and whether the chat is told once more.
     for (what, kind, known, answers, list, told) in [
         ("loaded after the first look", "plugin.updated", waits.clone(), true, "", true),
         ("loaded after it was given up", "plugin.updated", knows_none.clone(), true, "", true),
@@ -124,317 +181,77 @@ test "the chat is told once more when something was loaded and the control is no
         ("the folder was let go and is being loaded: its own notice follows", "plugin.updated", knows.clone(), false, "", false),
         ("our file was written anew, and only our part tells it", LOADED, knows_old.clone(), true, "", true),
         ("our part tells what the window knows already", LOADED, knows.clone(), true, "", false)] {
-        provide { http.Client.Stub(.empty()) } {
-            let door = here()
-            door.folder = "shop"
-            parts(list)
-            if answers { http.ClientStubCtrl.clear_routes(); http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD) }
-            std.test.assert_msg(greets_again(door, "ses_1", known, std.json.Doc.parse(one_event(kind, if kind == LOADED { "ses_1" } else { "" }))?) == told, what)
+        provide { std.sys.Host, http.Client.Stub(.empty()) } {
+            if answers { it_says(SEEN) } else { parts(list) }
+            std.test.assert_msg(greets_again(shop(), "ses_1", known, std.json.Doc.parse(one_event(kind, ""))?) == told, what)
         }
     }
-    provide { http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
+    provide { std.sys.Host, http.Client.Stub(.empty()) } {
+        let door = shop()
         // Messages were taken back: the page is another one, and opencode may have let the folder go before.
         assert greets_again(door, "ses_1", knows, std.json.Doc.parse(one_event("session.revert.committed", "ses_1"))?)
         assert !greets_again(door, "ses_1", knows, std.json.Doc.parse(one_event("session.revert.committed", "ses_2"))?)
         assert !greets_again(door, "ses_1", waits, std.json.Doc.parse(one_event("session.viewed", "ses_1"))?)
-        // The same part in the folder of another chat.
-        assert !greets_again(door, "ses_1", waits, std.json.Doc.parse(one_event(LOADED, "ses_2"))?)
         assert http.ClientStubCtrl.request_count() == 0
-        // No answer at all, and our part that still checks an interrupted order: in both the greeting asks once more.
-        assert greets_again(door, "ses_1", knows_none, std.json.Doc.parse(one_event(LOADED, "ses_1"))?)
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD.replace(r#""state":"stopped""#, r#""state":"checking""#))
-        assert greets_again(door, "ses_1", knows_none, std.json.Doc.parse(one_event(LOADED, "ses_1"))?)
-        http.ClientStubCtrl.clear_routes()
+        // No answer at all: the greeting asks once more.
+        assert greets_again(door, "ses_1", knows_none, std.json.Doc.parse(one_event(LOADED, ""))?)
+        it_says(SEEN)
         // The notice of a part that was replaced since comes late, when the window knows the new one already (#1307).
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD)
-        assert !greets_again(door, "ses_1", knows, std.json.Doc.parse(one_event(LOADED, "ses_1", "before"))?)
+        assert !greets_again(door, "ses_1", knows, std.json.Doc.parse(one_event(LOADED, "", "before"))?)
         // And when the window knows neither, it is told of the one that is there.
-        assert greets_again(door, "ses_1", knows_old, std.json.Doc.parse(one_event(LOADED, "ses_1", "between"))?)
+        assert greets_again(door, "ses_1", knows_old, std.json.Doc.parse(one_event(LOADED, "", "between"))?)
     }
 }
 
-/// The messages do not wait for our part. Here it still checks an interrupted order, and the clock stands still until the chat was told.
+/// The messages do not wait for our part. Here opencode has the folder open and has not seen our file yet, and the clock stands still until the chat was told.
 test "the messages are told before our part answers, and what it says follows by itself (#1255)" {
-    let checking = HELD.replace(r#""state":"stopped""#, r#""state":"checking""#)
     provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, checking)
-        http.ClientStubCtrl.on(.Get, .Target { target: PARTS }, 200, r#"{"data":[{"source":{"type":"local","path":"/shop/.opencode/plugins/workspace-chat.js"},"state":{"status":"active"}}]}"#)
+        parts(r#"{"source":{"type":"local","path":"/shop/.opencode/plugins/workspace-chat.js"},"state":{"status":"active"}}"#)
         http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, r#"{"data":[]}"#)
         http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=${PAGE_OF_TALK}&order=desc" }, 200, r#"{"data":[],"cursor":{}}"#)
         let s = talk.State { chat: "ses_1" }
         let told: Vec<str> = []
         let pieces = Pieces {}
-        let known = greet(door, "ses_1", mut pieces, |move t: talk.Told| {
+        let known = greet(shop(), "ses_1", mut pieces, |move t: talk.Told| {
             s.hear(move t)
-            told.push("${s.link == talk.Link.Ready} ${s.control.state}")
-            http.ClientStubCtrl.clear_routes()
-            http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD)
-            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, r#"{"data":[]}"#)
+            told.push("${s.link == talk.Link.Ready} ${s.run()}")
+            it_says(SEEN)
         })?
         std.test.assert_eq_str("told", std.text.join(told, ", "), "true Run.Loading, true Run.Open")
         assert known.instance == "run" && s.can_send()
-        // A second ticket would use up the one that a Check in the meantime has got.
-        let asked: Vec<str> = []
-        for r in http.ClientStubCtrl.requests() { if r.body is .Json { data } { asked.push(if data.contains("\"action\":\"read\"") { "read" } else { "look" }) } }
-        std.test.assert_eq_str("questions", std.text.join(asked, ", "), "read, look")
     }
 }
 
-test "Check while opencode loads says so and not that something is wrong, and keeps the reason of a part that failed (#1255)" {
-    let broken = r#"{"source":{"type":"local","path":"/shop/.opencode/plugins/workspace-chat.js"},"features":{"server":true},"state":{"status":"failed","error":"Unexpected token"}}"#
-    for (list, state, why) in [("", talk.Run.Loading, ""), (broken, .Unknown, "Chat controls unavailable. opencode says: Unexpected token")] {
-        provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-            let door = here()
-            door.folder = "shop"
-            parts(list)
-            let control = apply_control(door, "ses_1", talk.Click { act: .Check, from: .Unknown, connection: 1, turn: 0, ticket: "" })
-            assert control.state == state
-            std.test.assert_eq_str("what stands under the chat", control.why, why)
-        }
-    }
-}
-
-test "a stopped chat still holds a correction and a quiet parent still holds a queued order (#125, #839)" {
-    let idle = HELD.replace(r#""state":"stopped""#, r#""state":"idle""#).replace(r#"{"messages":["m1"],"helpers":[]}"#, "null")
-    for (reply, people, state) in [(HELD.clone(), STEER.clone(), talk.Run.Waiting), (idle.clone(), STEER.replace("steer", "queue"), .Queued)] {
-        provide { std.sys.Host, http.Client.Stub(.empty()) } {
-            let door = here()
-            door.folder = "shop"
-            let held = proof(reply, "ses_1", "")?
-            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, people)
-            http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply.replace("\"serial\":4", "\"serial\":5"))
-            let current = controls_for(door, "ses_1", held)?
-            assert current.state == state && current.serial == 5
-            assert current.ticket == "second"
-            if state == talk.Run.Waiting { assert current.stopped.messages == ["m1"] }
-            else { assert current.stopped.messages.len() == 0 }
-        }
-    }
-}
-
-test "a check cannot borrow another window's decision or an earlier reading (#839)" {
-    let open = HELD.replace("\"state\":\"stopped\"", "\"state\":\"open\"")
-    let next = open.replace("\"serial\":4", "\"serial\":5")
-    for reply in [next.replace("run", "other"), next.replace("second", "third"), open.clone(), open.replace("\"serial\":4", "\"serial\":3"), "{}"] {
-        provide { std.sys.Host, http.Client.Stub(.empty()) } {
-            let door = here()
-            door.folder = "shop"
-            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, STEER)
-            http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply)
-            assert try { let _ = controls_for(door, "ses_1", proof(HELD, "ses_1", "")?)?; false } catch { NoAnswer { .. } => true }
-            assert http.ClientStubCtrl.request_count() == 2
-        }
-    }
-}
-
-/// A server whose chat is at this point, with one message that waits.
-priv fn stands_at(reply: str) needs { http.ClientStubCtrl } {
-    // The first route that fits answers.
-    http.ClientStubCtrl.clear_routes()
-    server("", "")
-    is_there("ses_1")
-    http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=10&order=desc" }, 200, r#"{"data":[]}"#)
-    http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, STEER)
-    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply)
-}
-
-/// The chat goes on between the reads of one look, as in run 52902613181 of 2026-12-31: Stop had ended, the message that waited was let in, and
-/// the look in between said "Unknown". The Stop that was confirmed afterwards could not take its place.
-test "a look that falls between two steps of Stop is taken again, and the confirmed Stop counts (#939)" {
-    let open = HELD.replace(r#""state":"stopped""#, r#""state":"open""#).replace("second", "third").replace(r#""serial":4"#, r#""serial":7"#)
-    let checking = HELD.replace(r#""state":"stopped""#, r#""state":"checking""#)
-    // The first look, or only its second half, meets the change.
-    for (first, reads) in [(HELD.clone(), 3u64), (checking, 1)] {
-        provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-            let door = here()
-            door.folder = "shop"
-            stands_at(first)
-            let s = talk.State { chat: "ses_1", link: .Ready, busy: true, door: .Some(door.clone()) }
-            s.control = talk.Control { instance: "run", serial: 3, ticket: "first" }
-            let .Some(.Control { request, .. }) = s.press(.Stop) else { assert false; return }
-            let event = std.json.Doc.parse(r#"{"type":"session.execution.interrupted","data":{"sessionID":"ses_1","reason":"user"}}"#)?
-            let pieces = Pieces {}
-            let family = Family {}
-            scope {
-                let goes_on = fork {
-                    while http.ClientStubCtrl.request_count() < reads { try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => break } }
-                    stands_at(open)
-                }
-                let heard_it = try { heard(door, "ses_1", ["ses_1"], 0, event, mut family, mut pieces, |move t: talk.Told| { s.hear(move t) })?; true } catch { NoAnswer { .. } => false }
-                std.tasks.Task.join_ok(move goes_on)
-                assert heard_it
-            }
-            assert s.pending is .Some(_) && s.control.state == talk.Run.Open && s.control.serial == 7
-            s.hear(.Of { at: s.origin(), what: .Controlled { request, control: talk.Control { instance: "run", serial: 6, ticket: "third" } } })
-            std.test.assert_msg(s.can_send(), "${reads}: ${s.control.why}")
-        }
-    }
-}
-
-test "a chat that never comes to rest still ends in Check (#939)" {
+test "Only a notice from this chat asks for the guard (#124)" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        // The number of the answer never grows, so the second read never fits the first.
-        stands_at(HELD)
-        assert seen_control(door, "ses_1")?.state == talk.Run.Unknown
-        assert http.ClientStubCtrl.request_count() > 6
-        // An inbox that cannot be read is no change of the chat, and nobody waits for it.
-        http.ClientStubCtrl.clear_requests()
-        http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 500, "")
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD)
-        assert seen_control(door, "ses_1")?.state == talk.Run.Unknown
-        assert http.ClientStubCtrl.request_count() == 2
-    }
-}
-
-test "a partial account of a stop is never permission for the next message (#125)" {
-    let good = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"second","state":"open","usage":null,"stopped":{"messages":["m1"],"helpers":["h"]}}}"#
-    let held = proof(good, "ses_1", "first")?
-    assert held.stopped.messages == ["m1"] && held.stopped.helpers == ["h"]
-    for bad in [good.replace("instance", "gone"), good.replace(r#""serial":4"#, r#""serial":0"#), good.replace("stopped","missing"), good.replace("helpers", "missing"), good.replace("m1", ""), good.replace(r#""h""#, "false")] {
-        assert try { let _ = proof(bad, "ses_1", "first")?; false } catch { NoAnswer { .. } => true }
-    }
-}
-
-test "a server that can stop but still replays an order cannot accept the next task (#46)" {
-    let good = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"chat":"ses_1","ticket":"old","state":"open","usage":null,"stopped":null}}"#
-    assert proof(good, "ses_1", "")?.state == "open"
-    for bad in [good.replace("\"version\":4", "\"version\":3"), good.replace("\"stopped\"", "\"away\"")] {
-        assert try { let _ = proof(bad, "ses_1", "")?; false } catch { NoAnswer { .. } => true }
-    }
-}
-
-test "A limit needs a usable deadline and an assignment, read in one snapshot (#124)" {
-    let usage = r#"{"at":177300000,"messages":["m1","m2"],"helpers":["ses_h"]}"#
-    let text = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"stopped":null,"chat":"ses_1","ticket":"now","state":"open","usage":VALUE}}"#
-    let good = proof(text.replace("VALUE", usage), "ses_1", "old")?
-    let .Some(u) = good.usage else { assert false; return }
-    assert u.at == 177300000 && u.messages == ["m1", "m2"] && u.helpers == ["ses_h"]
-    assert proof(text.replace("VALUE", "null"), "ses_1", "old")?.usage is .None
-    for bad in ["{}", "false", "[]", usage.replace("177300000", "0"), usage.replace("177300000", "9223372036855"), usage.replace("\"m2\"", "2"), usage.replace("ses_h", ""), usage.replace("[\"ses_h\"]", "null"), r#"{"at":1,"messages":[],"helpers":[]}"#] {
-        assert try { let _ = proof(text.replace("VALUE", bad), "ses_1", "old")?; false } catch { NoAnswer { .. } => true }
-    }
-}
-
-test "Only a notice from this chat asks for the wait, without changing the controls (#124)" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        let reply = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"stopped":null,"chat":"ses_1","ticket":"same","state":"open","usage":{"at":177300000,"messages":[],"helpers":["ses_h"]}}}"#
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, reply)
+        it_says(SEEN.replace("null", r#"{"at":177300000,"messages":[],"helpers":["ses_h"]}"#))
         let all: Vec<talk.Told> = []
         let pieces = Pieces {}
         let family = Family {}
         for session in ["ses_2", "ses_1"] {
             let notice = std.json.Doc.parse("{\"type\":\"rpc.workspaceChat.changed\",\"data\":{\"sessionID\":\"${session}\"}}")?
-            heard(door, "ses_1", ["ses_1"], 0, notice, mut family, mut pieces, |move t: talk.Told| { all.push(move t) })?
+            heard(shop(), "ses_1", ["ses_1"], 0, notice, mut family, mut pieces, |move t: talk.Told| { all.push(move t) })?
         }
         assert all.len() == 1
-        let .Of { at, what: .Observed(control) } = all[0] else { assert false; return }
-        let .Some(u) = control.usage else { assert false; return }
+        let .Of { at, what: .Observed(guard) } = all[0] else { assert false; return }
+        let .Some(u) = guard.usage else { assert false; return }
         assert at.chat == "ses_1" && u.helpers == ["ses_h"] && u.local is .Some(_)
-        let requests = [r.clone() for r in http.ClientStubCtrl.requests() if r.method == http.Method.Post]
-        assert requests.len() == 1
-        let .Json { data } = requests[0].body else { assert false; return }
-        assert word_in(std.json.Doc.parse(data)?.root(), "input", "action") == "look"
-    }
-}
-
-test "An interruption checks for a wait that Check found between events, a shutdown leaves it alone (#124)" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        let s = talk.State { chat: "ses_1", link: .Ready, door: .Some(door.clone()) }
-        s.control.ticket = "same"
-        s.control.usage = .Some(talk.Usage { at: 177_300_000, messages: ["m"] })
-        server("", "")
-        is_there("ses_1")
-        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=10&order=desc" }, 200, r#"{"data":[]}"#)
-        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"stopped":null,"chat":"ses_1","ticket":"same","state":"open","usage":null}}"#)
-        let pieces = Pieces {}
-        let family = Family {}
-        for reason in ["shutdown", "user"] {
-            let event = std.json.Doc.parse("{\"type\":\"session.execution.interrupted\",\"data\":{\"sessionID\":\"ses_1\",\"reason\":\"${reason}\"}}")?
-            heard(door, "ses_1", ["ses_1"], 0, event, mut family, mut pieces, |move t: talk.Told| { s.hear(move t) })?
-            assert s.can_send() == (reason == "user")
-        }
         assert [r.url.clone() for r in http.ClientStubCtrl.requests() if r.method == http.Method.Post].len() == 1
     }
 }
 
-priv fn moved_on(ticket: str) needs { http.ClientStubCtrl } {
-    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, "{\"output\":{\"ok\":true,\"version\":4,\"instance\":\"run\",\"serial\":4,\"stopped\":null,\"usage\":null,\"chat\":\"ses_1\",\"state\":\"stopping\",\"ticket\":${std.json.encode(ticket)}}}")
-}
-
-test "Stop cuts the chat's nested helper first and never the sibling conversation (#123)" {
+test "An interruption in another client asks for the guard, a shutdown leaves it alone (#124)" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-        let door = here()
-        door.folder = "shop"
-        let turn = Stopping { chat: "ses_1", ticket: "start" }
-        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_1":{},"ses_g":{},"ses_x":{},"ses_y":{}}}"#)
-        http.ClientStubCtrl.on_get("/api/session/ses_g", 200, r#"{"data":{"id":"ses_g","parentID":"ses_h"}}"#)
-        http.ClientStubCtrl.on_get("/api/session/ses_h", 200, r#"{"data":{"id":"ses_h","parentID":"ses_1"}}"#)
-        http.ClientStubCtrl.on_get("/api/session/ses_y", 200, r#"{"data":{"id":"ses_y","parentID":"ses_x"}}"#)
-        http.ClientStubCtrl.on_get("/api/session/ses_x", 200, r#"{"data":{"id":"ses_x"}}"#)
-        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
-        moved_on("child")
-        assert !stop_round(door, mut turn)?
-        assert turn.interrupted == ["ses_g"]
-        // The request went through. A second observation still sees it at work.
-        assert !stop_round(door, mut turn)?
-        assert turn.interrupted.len() == 1
-        http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_1":{}}}"#)
-        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[{"id":"job_new"}]}"#)
-        assert !stop_round(door, mut turn)?
-        assert turn.interrupted.len() == 1
-        http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_1":{}}}"#)
-        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
-        moved_on("parent")
-        assert !stop_round(door, mut turn)?
-        http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{}}"#)
-        http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
-        assert stop_round(door, mut turn)?
-        assert turn.interrupted == ["ses_g", "ses_1"]
-        let calls = [r.body.clone() for r in http.ClientStubCtrl.requests() if r.method == http.Method.Post]
-        assert calls.len() == 2 && turn.ticket == "parent"
-        for ix in 0..calls.len() {
-            let .Json { data } = calls[ix] else { assert false; continue }
-            let doc = std.json.Doc.parse(data)?
-            let .Some(input) = doc.root().get("input") else { assert false; continue }
-            assert word(input, "action") == "cut" && word(input, "chat") == "ses_1"
-            assert word(input, "target") == turn.interrupted[ix]
-            assert word(input, "ticket") == (if ix == 0 { "start" } else { "child" })
+        let s = talk.State { chat: "ses_1", link: .Ready, door: .Some(shop()) }
+        s.guard = talk.Guard { instance: "run", serial: 3, usage: .Some(talk.Usage { at: 177_300_000, messages: ["m"] }) }
+        it_says(SEEN)
+        let pieces = Pieces {}
+        let family = Family {}
+        for reason in ["shutdown", "user"] {
+            let event = std.json.Doc.parse("{\"type\":\"session.execution.interrupted\",\"data\":{\"sessionID\":\"ses_1\",\"reason\":\"${reason}\"}}")?
+            heard(shop(), "ses_1", ["ses_1"], 0, event, mut family, mut pieces, |move t: talk.Told| { s.hear(move t) })?
+            assert s.can_send() == (reason == "user")
         }
-    }
-}
-
-test "Unproved ancestry is no reason to interrupt anyone or claim a quiet chat (#123)" {
-    for reply in ["{}", "bad", r#"{"data":{"id":"ses_x","parentID":"ses_1"}}"#, r#"{"data":{"id":"ses_h","parentID":"ses_h"}}"#, r#"{"data":{"id":"ses_h","parentID":8}}"#] {
-        provide { std.sys.Host, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
-            http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{"ses_h":{}}}"#)
-            http.ClientStubCtrl.on_get("/api/session/ses_h", 200, reply)
-            http.ClientStubCtrl.on(.Get, .Target { target: CHILDREN }, 200, r#"{"data":[]}"#)
-            let turn = Stopping { chat: "ses_1", ticket: "now" }
-            let failed = try { let _ = stop_round(here(), mut turn)?; false } catch { NoAnswer { .. } => true }
-            assert failed && turn.interrupted.len() == 0 && !http.ClientStubCtrl.requests().any(|r| r.method == http.Method.Post)
-        }
-    }
-}
-
-test "An old module, a wrong target and an unchanged ticket cannot confirm a decision (#123)" {
-    let good = r#"{"output":{"ok":true,"version":4,"instance":"run","serial":4,"stopped":null,"usage":null,"chat":"ses_1","ticket":"now","state":"paused"}}"#
-    let held = proof(good, "ses_1", "old")?
-    assert held.state == "paused" && held.ticket == "now"
-    for text in ["bad", "{}", good.replace("true", "false"), good.replace("ses_1", "ses_2"), good.replace("now", ""), good.replace("now", "old"), good.replace("paused", "maybe"), good.replace("\"version\":4", "\"version\":2")] {
-        assert try { let _ = proof(text, "ses_1", "old")?; false } catch { NoAnswer { .. } => true }
+        assert [r.url.clone() for r in http.ClientStubCtrl.requests() if r.method == http.Method.Post].len() == 1
     }
 }
