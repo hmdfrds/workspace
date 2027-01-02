@@ -10,7 +10,7 @@ flowchart LR
   L --> S["reading.say"]
   O --> S
   G --> S
-  S --> P["one line on the screen"]
+  S --> P["one sentence on the screen"]
 ```
 
 ## The rule
@@ -24,10 +24,10 @@ flowchart LR
 | something **failed** | Not read: shop (git gave no answer). In the rest: Nothing changed since Fri | At least 12 files changed since Fri. Not read: shop (git gave no answer) |
 | a **rule** of ours left something out | Not read: the oldest changes of shop (only the newest are counted). In the rest: Nothing changed since Fri | At least 12 files changed since Fri |
 
-- It stays one sentence, in the place of the ordinary one. On an ordinary morning nothing is different. Search gives it as many rows as it needs, up to four (#1129), Settings as many as it needs (#1128), and elsewhere it is one line.
+- It stands in the place of the ordinary line. On an ordinary morning nothing is different. Search gives it as many rows as it needs, up to four (#1129), and Settings as many as it needs (#1128). Below the map it takes two rows when one is too short, and with more it stands above the line, over the edge of the map, or over its upper edge while somebody writes a note below. It takes half of the map at most; what is longer loses its middle, never its end. The map keeps its size while the words change with each box under the mouse (`Foot`, `pkg/map/draw.blood`, #1241).
 - Below the map the last answer stays for the first second of a look that the clock begins (rule 14 of the Map).
 - What failed is always named. What a rule leaves out is named only beside "nothing", where it could make the sentence false.
-- The gap comes first, for a narrow window cuts the end.
+- The gap comes first, for it decides what the rest means.
 - What the person took out of the settings is no gap. A limit that always holds is none either: it stands in the words ("The reading is incomplete.").
 
 Elasticsearch (`_shards.failed`), the Language Server Protocol (`isIncomplete`) and GitHub (`incomplete_results`) put such a mark beside the list too. What goes wrong there is that nobody reads the mark, so here the sentence comes from it.

@@ -245,7 +245,11 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   looks into the project's own checkout: it has to stand on the main line that the work began from, with nothing changed and left
   uncommitted, for git takes that along. A checkout that stands on the same commit without a branch keeps the work here. What was
   stashed, or thrown away with a checkout of its own, nobody sees. Firda said yes to that on 2 January 2027
-  ([#1067](https://github.com/hmdfrds/workspace/issues/1067)). TRIAL
+  ([#1067](https://github.com/hmdfrds/workspace/issues/1067)).
+- [Tried](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1067-what-git-printed/README.md) with Claude
+  Haiku and Sonnet in a made-up shop: 44 of 46 pieces of work arrived on the server, each with exactly its commits, and nothing else
+  did. For 32 of them the rule was made afterwards. Of the 14 new ones 12 arrived, one fewer than asked for. Both that stayed were
+  committed with `-q`, for Lead had not handed on that sentence.
 - A command that went on in the background (`git commit … && npm test`) ends in a message of its own, and the line is read there.
   Git's log is searched for the first two minutes of it. A commit that comes later, behind long tests, stays here. So does one
   whose command still runs when Lead gives its numbered answer: by then its end was not there to be read.
