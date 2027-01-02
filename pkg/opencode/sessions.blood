@@ -1,90 +1,86 @@
-/// Which conversations are at work, which of them wait for the person, and how the others ended: the helpers of the chat, and the sessions that
-/// the person has beside it (issue #214). A helper of a session counts as that session: opencode's own tabs do the same
-/// (packages/tui/src/context/session-tabs.tsx:182, v2.6.4). Tests: sessions_tests.blood.
+/// What opencode says of every conversation at once: who is at work in it and with which helpers, what they ask, and how each ended (docs/design/conversation.md, "Whose it is"). A helper counts as the
+/// conversation at the top: opencode's own tabs do the same (packages/tui/src/context/session-tabs.tsx:182, v2.6.4). Where one belongs is known by family.blood. Tests: sessions_tests.blood.
 namespace opencode
 
-/// A conversation at work, the one it belongs to at the top, and itself as a helper when it has one above it.
-priv struct Working { id: str, top: str, helper: Option<talk.Helper>, via: str }
-
-/// Where a conversation belongs. `Unclear`: opencode knows it, and what it says about it was not understood.
-priv enum Place { In(Working), Gone, Unclear }
-
-priv fn climb(door: talk.Door, chat: str, id: str) -> Place needs { http.Client } fails { NoAnswer } {
-    let helper: Option<talk.Helper> = .None
-    let via = ""
-    let at = id.clone()
-    let seen: Vec<str> = []
-    while at != chat {
-        if at == "" || at.starts_with(".") || escaped(at) != at || seen.contains(at) { return .Unclear }
-        seen.push(at.clone())
-        let text = try { ask(door, .Get, "/api/session/${at}", "")? } catch { NoAnswer { gone: true, .. } => return .Gone, _ => ? }
-        let .Some((one, above)) = read_child(text) else { return .Unclear }
-        if one.id != at { return .Unclear }
-        if above == "" { break }
-        if above == chat && at != id { via = at.clone() }
-        if helper is .None { helper = .Some(one) }
-        at = above
-    }
-    .In(Working { id: id.clone(), top: at, helper, via })
-}
+/// One at the top, before anybody knows who is at work in it.
+priv struct Top { row: talk.Row, kin: Kin }
 
 /// What is going on, all of it, as it is now. `since`: what ended before the chat was made is no news.
-fn look_at(door: talk.Door, chat: str, since: i64) -> talk.Told needs { http.Client } fails { NoAnswer } {
+fn look_at(door: talk.Door, chat: str, since: i64, mut family: Family) -> talk.Line needs { http.Client } fails { NoAnswer } {
+    // Who is at work is asked first: opencode writes the end of a turn before it takes the conversation off that list (run-coordinator.ts, `settled` before `settle`, v2.6.4).
     let .Some(active) = active_ids(ask(door, .Get, "/api/session/active", "")?) else { fail NoAnswer { why: NOT_UNDERSTOOD.clone() } }
     // Something was not told, or not understood: then nobody may believe that nothing waits.
     let deaf = false
+    let tops = tops_of(door, mut family, mut deaf)?
     let all: Vec<Working> = []
-    for id in active { match climb(door, chat, id)? { .In(w) => all.push(w), .Gone => {}, .Unclear => deaf = true } }
-    let helpers: Vec<talk.Helper> = []
-    for w in all { if w.top == chat && w.helper is .Some(h) { helpers.push(h.clone()) } }
-    helpers.sort_by(|a, b| b.since.cmp(a.since))
-    let questions: Vec<talk.Question> = []
-    // Only a conversation that is at work can wait for an answer. The chat first, then its newest helper.
-    let own = [h.id.clone() for h in helpers]
-    if active.contains(chat) { own = [chat.clone()]; for h in helpers { own.push(h.id.clone()) } }
-    for id in own { for q in read_each(ask(door, .Get, "/api/session/${id}/permission", "")?, read_question, mut deaf) { questions.push(q.clone()) } }
-    questions = let_pass(door, questions)
-    for id in own { for q in forms_of(door, id, mut deaf) { questions.push(q.clone()) } }
-    // The line knows the chat's own helper. A reply must still go to the session and question that asked.
-    for ix in 0..questions.len() {
-        if all.find_index(|w| w.id == questions[ix].session) is .Some(at) { questions[ix].via = all[at].via.clone() }
+    for id in active { match family.climb(door, chat, id)? { .In(w) => all.push(w), .Gone => {}, .Unclear => deaf = true } }
+    // The chat, and one that works, count also when they are not among the newest.
+    let missing: Vec<str> = [chat.clone()]
+    for w in all { if !missing.contains(w.top) { missing.push(w.top.clone()) } }
+    for id in missing { if !tops.any(|t| t.row.at.chat == id) { tops.push(read_alone(door, id, mut family)?) } }
+    let questions = asked_in(door, [w.id.clone() for w in all], mut family, mut deaf)?
+    let rows: Vec<talk.Row> = []
+    for t in tops {
+        let row = t.row.clone()
+        let mine = row.at.chat == chat
+        let work = [w.clone() for w in all if w.top == row.at.chat]
+        row.works = [w.id.clone() for w in work]
+        for w in work { if w.helper is .Some(h) { row.helpers.push(h.clone()) } }
+        row.helpers.sort_by(|a, b| b.since.cmp(a.since))
+        // Itself first, then its newest helper.
+        let order: Vec<str> = [row.at.chat.clone()]
+        for h in row.helpers { order.push(h.id.clone()) }
+        for words in [false, true] { for id in order { for q in questions { if q.session == id && q.words == words {
+            let one = q.clone()
+            // A line knows the helper that it was given to. A reply must still go to the session and question that asked.
+            if work.find_index(|w| w.id == id) is .Some(ix) { one.via = work[ix].via.clone() }
+            row.asks.push(one)
+        } } } }
+        // Nobody says yes here for the person's own ones: the window with the session does, when it was opened to do so (`--yolo`), and one without that is the person's wish.
+        if mine || t.kin.ours { row.asks = let_pass(door, row.asks) }
+        if !mine && row.idle <= since { row.viewed = std.num.max(row.viewed, row.idle) }
+        rows.push(row)
     }
-    let sessions = sessions_of(door, chat, since, all, mut deaf)
-    .Round { busy: active.contains(chat), helpers, questions, active, sessions, deaf: if deaf { "opencode${version_of(door)} does not say what its sessions ask" } else { "" } }
+    .Rows { all: rows, deaf: if deaf { "opencode${version_of(door)} does not say what its sessions ask" } else { "" } }
 }
 
-/// The sessions of the person. What this needs is not needed by the chat, so another version of opencode that does not answer it breaks only this.
-priv fn sessions_of(door: talk.Door, chat: str, since: i64, all: Vec<Working>, mut deaf: bool) -> Vec<talk.Session> needs { http.Client } {
-    // The last changed come first (core/src/session/store.ts:175).
-    let text = try { ask(door, .Get, "/api/session?parentID=null&archived=false&limit=100", "")? } catch { NoAnswer { .. } => { deaf = true; return [] } }
-    let sessions: Vec<talk.Session> = []
-    for found in read_each(text, read_session, mut deaf) {
-        if found.id == chat { continue }
-        let one = found.clone()
-        if one.idle <= since { one.seen = true }
-        let work = [w.id.clone() for w in all if w.top == one.id]
-        if work.len() > 0 {
-            one.doing = .Works
-            for id in work { if one.ask == "" && asked_by(door, id, mut deaf) is .Some((words, yes)) { one.doing = .Asks; one.ask = words; one.yes = yes } }
-        } else if one.idle == 0 { continue }
-        sessions.push(one)
+/// The newest hundred, the last changed first (core/src/session/store.ts:175). The chat does not need them, so a version of opencode that does not answer this breaks only what stands beside it.
+priv fn tops_of(door: talk.Door, mut family: Family, mut deaf: bool) -> Vec<Top> needs { http.Client } fails { NoAnswer } {
+    let tops = read_each(answer_to(door, "/api/session?parentID=null&archived=false&limit=100")?, |n: std.json.DocNode| -> Option<Top> { read_top(n, door.linux) }, mut deaf)
+    for t in tops { family.kin.insert(t.row.at.chat.clone(), t.kin.clone()) }
+    tops
+}
+
+/// One that is not in the list. Without an answer only its name is known.
+priv fn read_alone(door: talk.Door, id: str, mut family: Family) -> Top needs { http.Client } fails { NoAnswer } {
+    let text = answer_to(door, "/api/session/${id}")?
+    let found: Option<Top> = try { let doc = std.json.Doc.parse(text)?; match doc.root().get("data") { .Some(n) => read_top(n, door.linux), .None => .None } } catch { std.json.Bad { .. } => .None }
+    let top = found ?? Top { row: talk.Row { at: talk.Source { chat: id.clone(), linux: door.linux.clone() } }, kin: Kin {} }
+    if top.row.at.chat == id && top.kin.since > 0 { family.kin.insert(id.clone(), top.kin.clone()) }
+    top
+}
+
+/// An answer that says no is an answer: what it was asked for is not known then. No answer at all ends the connection, and the next one asks again.
+priv fn answer_to(door: talk.Door, path: str) -> str needs { http.Client } fails { NoAnswer } {
+    try { ask(door, .Get, path, "")? } catch { NoAnswer { uncertain: false, .. } => "", _ => ? }
+}
+
+/// What those at work ask. opencode keeps its questions by the folder (packages/protocol/src/groups/permission.ts:29 and form.ts:12, v2.6.4), so two requests are enough for all that work in one.
+/// Only a conversation that is at work can wait for an answer, and its folder is open there already: asking opens none.
+priv fn asked_in(door: talk.Door, working: Vec<str>, mut family: Family, mut deaf: bool) -> Vec<talk.Question> needs { http.Client } fails { NoAnswer } {
+    let folders: Vec<str> = []
+    for id in working {
+        let .Some(one) = family.find(door, id)? else { deaf = true; continue }
+        if one.folder == "" || one.hidden { deaf = true; continue }
+        if !folders.contains(one.folder) { folders.push(one.folder.clone()) }
     }
-    sessions
-}
-
-/// The first thing that a conversation waits for, and whether that is a yes.
-priv fn asked_by(door: talk.Door, id: str, mut deaf: bool) -> Option<(str, bool)> needs { http.Client } {
-    let forms = forms_of(door, id, mut deaf)
-    if forms.len() > 0 { return .Some((forms[0].about.clone(), false)) }
-    // Nobody says yes here: the window with the session does, when it was opened to do so (`--yolo`), and one without that is the person's wish.
-    let text = try { ask(door, .Get, "/api/session/${id}/permission", "")? } catch { NoAnswer { .. } => { deaf = true; return .None } }
-    let all = read_each(text, read_question, mut deaf)
-    if all.len() > 0 { .Some(("${all[0].action} ${all[0].about}", true)) } else { .None }
-}
-
-priv fn forms_of(door: talk.Door, id: str, mut deaf: bool) -> Vec<talk.Question> needs { http.Client } {
-    let text = try { ask(door, .Get, "/api/session/${id}/form", "")? } catch { NoAnswer { .. } => { deaf = true; return [] } }
-    read_each(text, read_form, mut deaf)
+    let all: Vec<talk.Question> = []
+    for folder in folders {
+        let place = "?location%5Bdirectory%5D=${escaped(folder)}"
+        for q in read_each(answer_to(door, "/api/permission/request${place}")?, read_question, mut deaf) { all.push(q.clone()) }
+        for q in read_each(answer_to(door, "/api/form${place}")?, read_form, mut deaf) { all.push(q.clone()) }
+    }
+    all
 }
 
 priv fn version_of(door: talk.Door) -> str needs { http.Client } {
@@ -93,12 +89,13 @@ priv fn version_of(door: talk.Door) -> str needs { http.Client } {
     if version == "" { "" } else { " ${version}" }
 }
 
-/// How it ended last, as if it were not at work. One that never ran has the time 0.
-priv fn read_session(n: std.json.DocNode) -> Option<talk.Session> {
-    let idle = moment(n, "idle") ?? 0
-    let doing = if word(n, "outcome") == "failed" || word(n, "outcome") == "interrupted" { talk.Doing.Failed } else { talk.Doing.Ended }
-    let s = talk.Session { id: word(n, "id"), title: word(n, "title"), doing, idle, seen: (moment(n, "viewed") ?? 0) >= idle }
-    if s.id == "" { .None } else { .Some(s) }
+priv fn read_top(n: std.json.DocNode, linux: str) -> Option<Top> {
+    let id = word(n, "id")
+    let kin = read_kin(n, moment(n, "created") ?? 0) ?? return .None
+    if id == "" { return .None }
+    let outcome = word(n, "outcome")
+    let row = talk.Row { at: talk.Source { chat: id, linux: linux.clone() }, title: kin.title.clone(), began: moment(n, "busy") ?? 0, idle: moment(n, "idle") ?? 0, failed: outcome == "failed" || outcome == "interrupted", viewed: moment(n, "viewed") ?? 0 }
+    .Some(Top { row, kin })
 }
 
 /// The first field of a form is its question (`core/src/tool/plugin/question.ts:124`).
