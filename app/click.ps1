@@ -86,7 +86,7 @@ try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $found = Send-Typed $window $typed 30
         # The list has to stand there again within those 2.2 s. On a machine that stands still for longer the press meets the page that is still open, and "typed" stands right
-        # behind "seen" in it. It looks the same when the program opens the row above. The machine catches up, and such a program does it each time (#990: 8 of 8).
+        # behind "seen" in it. It looks the same when the program opens the row above. The machine catches up; a program with such a fault does it again.
         if ($found -eq $newest.Name -and (Read-Tasks)[$found].Contains("$seen$typed") -and (++$unclear) -lt 3) { $again++; continue }
         if ($found -ne $pressed.Name) { Stop-Round $round "$($pressed.Name) was pressed" $clock $found }
         $unclear = 0
