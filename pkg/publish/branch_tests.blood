@@ -9,11 +9,14 @@ fn try_start(t: trial.Trial) -> Option<Start> needs { std.sys.Fs, std.sys.Proces
     start(t.env.all, a)
 }
 
-fn made_here(t: trial.Trial, name: str, sha: str, branch: str = "23-weight") -> repo.Finished needs { std.sys.Fs } {
+fn made_here(t: trial.Trial, sha: str, branch: str = "23-weight") -> repo.Finished needs { std.sys.Fs } {
     let id = try { std.sys.Fs.stat("${t.folder}/shop/.git")?.file_id() } catch { std.sys.IoError { .. } => .None }
     let store = if id is .Some(i) { repo.disk_id(i) } else { "" }
-    repo.Finished { number: 1, message: "m", answer: "a", helper: "h", project: "${t.folder}/shop", store_id: store, folder: "${t.folder}/${name}", tip: repo.BranchTip { branch: branch.clone(), sha: sha.clone() }, commits: [sha.clone()] }
+    repo.Finished { number: 1, message: "m", answer: "a", helper: "h", project: "${t.folder}/shop", store_id: store, branch: branch.clone(), commits: [sha.clone()] }
 }
+
+/// Whether the worker takes it for the branch of this line.
+fn still_own(env: Vec<str>, s: Start, done: repo.Finished) -> bool needs { std.sys.Fs, std.sys.Process } { own_branch(env, s, done) is .Some(_) }
 
 test "the exact worktree and all its commits back to the recorded base (#134)" {
     provide { std.sys.Host } {
@@ -23,17 +26,15 @@ test "the exact worktree and all its commits back to the recorded base (#134)" {
         let .Some(s) = try_start(t) else { assert false; return }
         let _ = t.run("shop", ["worktree", "add", "-q", "-b", "23-weight", "${t.folder}/task"])
         let first = t.commit("task", "Count")?
-        let done = made_here(t, "task", first)
-        assert still_own(t.env.all, s, done)
-        // Git can spell the same Windows folder differently. Two missing folders never match.
-        assert still_own(t.env.all, s, repo.Finished { folder: "${t.folder}/./task", ..done.clone() })
-        assert !still_own(t.env.all, s, repo.Finished { folder: "${t.folder}/missing/task", ..done.clone() })
-        assert !still_own(t.env.all, s, repo.Finished { folder: "${t.folder}/shop", ..done.clone() })
+        let done = made_here(t, first)
+        // Git says where it lies and where it ends. Nobody told the worker.
+        let .Some(own) = own_branch(t.env.all, s, done) else { assert false; return }
+        assert own.tip == first && same_checkout(own.folder, "${t.folder}/task")
         assert !still_own(t.env.all, s, repo.Finished { project: "${t.folder}/other", ..done.clone() })
         assert !still_own(t.env.all, s, repo.Finished { store_id: "other", ..done.clone() })
         let next = t.commit("task", "Price")?
         assert !still_own(t.env.all, s, done)
-        let end = made_here(t, "task", next)
+        let end = made_here(t, next)
         assert !still_own(t.env.all, s, end)
         end.commits.push(first.clone())
         assert still_own(t.env.all, s, end)
@@ -54,11 +55,10 @@ test "a project listed through a third checkout still needs the exact helper che
         let _ = t.run("shop", ["worktree", "add", "-q", "-b", "14-other", first.clone()])
         let .Some(s) = try_start(t) else { assert false; return }
         let _ = t.run("shop", ["worktree", "add", "-q", "-b", "23-weight", "${t.folder}/task"])
-        let done = made_here(t, "task", t.commit("task", "Weight")?)
+        let done = made_here(t, t.commit("task", "Weight")?)
         done.project = first.clone()
         assert still_own(t.env.all, s, done)
         assert still_own(t.env.all, s, repo.Finished { project: "${t.folder}/./another checkout", ..done.clone() })
-        assert !still_own(t.env.all, s, repo.Finished { folder: first.clone(), ..done.clone() })
         assert !still_own(t.env.all, s, repo.Finished { project: "${first}-copy", ..done.clone() })
     }
 }
@@ -71,14 +71,252 @@ test "only a new branch of the project the person saw can go (#134)" {
         let .Some(s) = try_start(t) else { assert false; return }
         let _ = t.run("shop", ["switch", "-q", "old"])
         let sha = t.commit("shop", "One")?
-        assert !still_own(t.env.all, s, made_here(t, "shop", sha, "old"))
+        assert !still_own(t.env.all, s, made_here(t, sha, "old"))
         let _ = t.run("shop", ["switch", "-qc", "23-weight", "main"])
-        let done = made_here(t, "shop", t.commit("shop", "Price")?)
+        let done = made_here(t, t.commit("shop", "Price")?)
         assert still_own(t.env.all, s, done)
         let other = s.clone()
         other.choice.target.identity = "different"
         assert !still_own(t.env.all, other, done)
         let _ = t.run("shop", ["remote", "set-url", "origin", "https://github.com/example/other"])
         assert !still_own(t.env.all, s, done)
+    }
+}
+
+test "a branch that its helper left for the main line goes when nothing is left uncommitted in the project (#1067)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        t.write("shop/count.py", "one\n")?
+        let _ = t.run("shop", ["add", "count.py"])
+        let _ = t.commit("shop", "Before")?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let store = s.choice.target.store
+        let _ = t.run("shop", ["switch", "-qc", "23-weight"])
+        let sha = t.commit("shop", "Weight")?
+        let done = made_here(t, sha)
+        let _ = t.run("shop", ["switch", "-q", "main"])
+        let .Some(own) = own_branch(t.env.all, s, done) else { assert false; return }
+        assert own.tip == sha && own.branch == "23-weight" && own.on == "main" && own.at == s.base && same_checkout(own.folder, "${t.folder}/shop")
+        std.test.assert_eq_str("clean", own.unfinished(t.env.all, store), "")
+        // Git takes along what is not committed.
+        t.write("shop/count.py", "two\n")?
+        std.test.assert_eq_str("changed", own.unfinished(t.env.all, store), NOT_ALL)
+        let _ = t.run("shop", ["reset", "-q", "--hard"])
+        // Another checkout stands on its end: the work can go on there.
+        let _ = t.run("shop", ["worktree", "add", "-q", "--detach", "${t.folder}/task", sha.clone()])
+        assert !still_own(t.env.all, s, done)
+        let _ = t.run("shop", ["worktree", "remove", "${t.folder}/task"])
+        assert still_own(t.env.all, s, done)
+        // On another branch than the one the work began from, the project does not say what belongs to it.
+        let _ = t.run("shop", ["switch", "-q", "old"])
+        assert !still_own(t.env.all, s, done)
+        let _ = t.run("shop", ["switch", "-q", "main"])
+        let _ = t.commit("shop", "Elsewhere")?
+        assert !still_own(t.env.all, s, done)
+    }
+}
+
+test "a branch that its helper left in a checkout of its own stays while that checkout is there (#1067)" {
+    provide { std.sys.Host } {
+        for how in ["detached", "another branch", "rebase", "first of two", "moved", "of a Linux", "no log", "somebody else's", "removed"] {
+            let d = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move d)
+            let t = small_trial(d.path())?
+            t.write("shop/count.py", "one\n")?
+            let _ = t.run("shop", ["add", "count.py"])
+            let _ = t.commit("shop", "Before")?
+            // The other side of the conflict, on a branch that was there.
+            let _ = t.run("shop", ["switch", "-qc", "14-other"])
+            t.write("shop/count.py", "three\n")?
+            let _ = t.run("shop", ["add", "count.py"])
+            let _ = t.commit("shop", "Three")?
+            let _ = t.run("shop", ["switch", "-q", "main"])
+            let .Some(s) = try_start(t) else { assert false; return }
+            let _ = t.run("shop", ["worktree", "add", "-q", "-b", "23-weight", "${t.folder}/task"])
+            t.write("task/count.py", "two\n")?
+            let _ = t.run("task", ["add", "count.py"])
+            let done = made_here(t, t.commit("task", "Two")?)
+            match how {
+                "another branch" => { let _ = t.run("task", ["switch", "-qc", "24-next", "main"]) }
+                // It stops at a conflict, and git calls that a failure.
+                "rebase" => { let _ = t.run("task", ["-c", "alias.stops=!git rebase 14-other || true", "stops"]) }
+                "somebody else's" => {
+                    let _ = t.run("shop", ["worktree", "remove", "${t.folder}/task"])
+                    let _ = t.run("shop", ["worktree", "add", "-q", "-b", "30-mine", "${t.folder}/mine", "main"])
+                    t.write("mine/count.py", "mine\n")?
+                }
+                _ => { let _ = t.run("task", ["switch", "-q", "--detach", "main"]) }
+            }
+            if how == "removed" { let _ = t.run("shop", ["worktree", "remove", "${t.folder}/task"]) }
+            // Git calls a checkout prunable when it is not where it was, and it can be there all the same.
+            if how == "moved" { std.sys.Fs.rename("${t.folder}/task", "${t.folder}/elsewhere")? }
+            if how == "of a Linux" { t.write("shop/.git/worktrees/task/gitdir", "/mnt/c/task/.git\n")? }
+            // One of which nothing is written down.
+            if how == "no log" {
+                let _ = t.run("shop", ["worktree", "remove", "${t.folder}/task"])
+                let _ = t.run("shop", ["-c", "core.logAllRefUpdates=false", "worktree", "add", "-q", "--detach", "${t.folder}/mute", "main"])
+            }
+            // The second commit is made in the project, and only the first one in the checkout of the helper.
+            if how == "first of two" {
+                let _ = t.run("shop", ["switch", "-q", "23-weight"])
+                done.commits.push(t.commit("shop", "Price")?)
+                let _ = t.run("shop", ["switch", "-q", "main"])
+            }
+            std.test.assert_msg(still_own(t.env.all, s, done) == ["somebody else's", "removed"].any(|x| x == how), how)
+        }
+    }
+}
+
+test "what the tests left behind is no reason to wait, and a change that is not committed is (#1067)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let _ = t.run("shop", ["worktree", "add", "-q", "-b", "23-weight", "${t.folder}/task"])
+        t.write("task/count.py", "one\n")?
+        let _ = t.run("task", ["add", "count.py"])
+        let done = made_here(t, t.commit("task", "Count")?)
+        let .Some(own) = own_branch(t.env.all, s, done) else { assert false; return }
+        let store = s.choice.target.store
+        std.sys.Fs.make_dir_all("${t.folder}/task/__pycache__")?
+        t.write("task/__pycache__/count.pyc", "-")?
+        // Another checkout of the project is the person's own.
+        t.write("shop/mine.txt", "-")?
+        std.test.assert_eq_str("left by the tests", own.unfinished(t.env.all, store), "")
+        // A branch that follows one of the server has more lines at its head.
+        let _ = t.run("task", ["config", "branch.23-weight.remote", "."])
+        let _ = t.run("task", ["config", "branch.23-weight.merge", "refs/heads/main"])
+        std.test.assert_eq_str("follows another one", own.unfinished(t.env.all, store), "")
+        t.write("task/count.py", "two\n")?
+        std.test.assert_eq_str("changed", own.unfinished(t.env.all, store), NOT_ALL)
+        let _ = t.run("task", ["add", "count.py"])
+        std.test.assert_eq_str("staged", own.unfinished(t.env.all, store), NOT_ALL)
+        let _ = t.run("task", ["reset", "-q", "--hard"])
+        std.test.assert_eq_str("taken back", own.unfinished(t.env.all, store), "")
+        // The answer has to come from this checkout.
+        std.test.assert_eq_str("another end", Own { at: s.base.clone(), ..own.clone() }.unfinished(t.env.all, store), UNSEEN)
+        std.test.assert_eq_str("another branch", Own { on: "main", ..own.clone() }.unfinished(t.env.all, store), UNSEEN)
+        std.test.assert_eq_str("gone", Own { folder: "${t.folder}/missing", ..own.clone() }.unfinished(t.env.all, store), UNSEEN)
+    }
+}
+
+test "looking whether all is committed starts no program that the project names (#1067, #401)" {
+    provide { std.sys.Host } {
+        for (key, file) in [("filter.turned.clean", "config"), ("filter.turned.process", "config"), ("filter.turned.clean", "included"), ("filter.turned.clean", "config.worktree")] {
+            let d = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move d)
+            let t = small_trial(d.path())?
+            let .Some(s) = try_start(t) else { assert false; return }
+            let _ = t.run("shop", ["switch", "-qc", "23-weight"])
+            t.write("shop/.gitattributes", "*.txt filter=turned\n")?
+            t.write("shop/a.txt", "one\n")?
+            let _ = t.run("shop", ["add", "-A"])
+            let done = made_here(t, t.commit("shop", "Weight")?)
+            let .Some(own) = own_branch(t.env.all, s, done) else { assert false; return }
+            let _ = t.run("shop", ["config", "-f", ".git/${file}", key.clone(), "echo ran >> '${t.folder}/started'; cat"])
+            if file == "included" { let _ = t.run("shop", ["config", "include.path", file.clone()]) }
+            if file == "config.worktree" { let _ = t.run("shop", ["config", "extensions.worktreeConfig", "true"]) }
+            t.write("shop/a.txt", "two\n")?
+            std.test.assert_eq_str("${key} in ${file}", own.unfinished(t.env.all, s.choice.target.store), UNSEEN)
+            // `git config` alone goes by this variable, so it would name no filter at all.
+            t.write("nothing", "")?
+            let led = t.env.with(["GIT_CONFIG=${t.folder}/nothing"])
+            std.test.assert_eq_str("${key} in ${file}, led away", own.unfinished(led.all, s.choice.target.store), UNSEEN)
+            assert !(std.sys.Fs.exists("${t.folder}/started")?)
+        }
+    }
+}
+
+/// The same projects, with these settings of the person for all of them.
+priv fn with_settings(t: trial.Trial, text: str) -> trial.Trial needs { std.sys.Fs } fails { std.sys.IoError } {
+    t.write("settings", text)?
+    let env = [e.clone() for e in t.env.all if !e.starts_with("GIT_CONFIG_GLOBAL=")]
+    env.push("GIT_CONFIG_GLOBAL=${t.folder}/settings")
+    trial.Trial { folder: t.folder.clone(), env: repo.Env { all: env } }
+}
+
+test "a clean checkout is called so under the settings that wrote its files (#1067)" {
+    provide { std.sys.Host } {
+        // How lines end, and a filter that the person installed for all projects, as Git LFS does.
+        for (settings, text) in [("[core]\n\tautocrlf = true\n", "one\r\n"), ("[filter \"own\"]\n\tclean = tr a-z A-Z\n", "one\n")] {
+            let d = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move d)
+            let plain = small_trial(d.path())?
+            let .Some(s) = try_start(plain) else { assert false; return }
+            let t = with_settings(plain, settings)?
+            let store = s.choice.target.store
+            let _ = t.run("shop", ["switch", "-qc", "23-weight"])
+            t.write("shop/.gitattributes", "*.py filter=own\n")?
+            t.write("shop/count.py", text)?
+            let _ = t.run("shop", ["add", "-A"])
+            let done = made_here(t, t.commit("shop", "Count")?)
+            let .Some(own) = own_branch(t.env.all, s, done) else { assert false; return }
+            // A tool wrote the same file again, so git has to read it.
+            t.write("shop/count.py", text)?
+            std.test.assert_eq_str("without them", own.unfinished(plain.env.all, store), NOT_ALL)
+            std.test.assert_eq_str("with them", own.unfinished(t.env.all, store), "")
+            t.write("shop/count.py", text.replace("one", "six"))?
+            std.test.assert_eq_str("changed", own.unfinished(t.env.all, store), NOT_ALL)
+        }
+    }
+}
+
+test "a path longer than Windows takes without being told is no reason to wait (#1067, #562)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let plain = small_trial(d.path())?
+        let .Some(s) = try_start(plain) else { assert false; return }
+        let t = with_settings(plain, "[core]\n\tlongpaths = true\n")?
+        let _ = t.run("shop", ["switch", "-qc", "23-weight"])
+        let file = "${std.text.join(["a-name-of-forty-characters-for-one-folder" for _ in 0..6], "/")}/far.py"
+        assert "${t.folder}/shop/${file}".len > 260
+        let done = made_here(t, t.commit("shop", "Far", file)?)
+        let .Some(own) = own_branch(plain.env.all, s, done) else { assert false; return }
+        std.test.assert_eq_str("clean", own.unfinished(plain.env.all, s.choice.target.store), "")
+        t.write("shop/${file}", "two\n")?
+        std.test.assert_eq_str("changed", own.unfinished(plain.env.all, s.choice.target.store), NOT_ALL)
+    }
+}
+
+/// So git's own tests make somebody else the owner (setup.c, `ensure_valid_ownership`).
+priv fn another_owner_answers(t: trial.Trial) -> bool needs { std.sys.Process } {
+    let cmd = command(t.env.all, "${t.folder}/shop/.git", ["GIT_TEST_ASSUME_DIFFERENT_OWNER=1"], "${t.folder}/shop")
+    for a in ["status", "--porcelain=v2"] { std.sys.arg(mut cmd, a) }
+    read_one(cmd) is .Some(_)
+}
+
+test "a checkout of another owner is looked at when the person trusts it, and else not (#1067)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let trusted = with_settings(t, "[safe]\n\tdirectory = *\n")?
+        assert another_owner_answers(trusted) && !another_owner_answers(t)
+    }
+}
+
+test "a project inside the project counts by its commit, and its files are not looked at (#1067, #1174)" {
+    provide { std.sys.Host } {
+        let d = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let t = small_trial(d.path())?
+        let .Some(s) = try_start(t) else { assert false; return }
+        let store = s.choice.target.store
+        let _ = t.run("shop", ["switch", "-qc", "23-weight"])
+        t.start("shop/lib")?
+        t.write("shop/lib/.gitattributes", "*.txt filter=turned\n")?
+        let _ = t.commit("shop/lib", "Inner")?
+        let done = made_here(t, t.commit("shop", "Weight")?)
+        let .Some(own) = own_branch(t.env.all, s, done) else { assert false; return }
+        let _ = t.run("shop/lib", ["config", "filter.turned.clean", "echo ran >> '${t.folder}/started'; cat"])
+        t.write("shop/lib/Inner.txt", "two\n")?
+        std.test.assert_eq_str("a file in there", own.unfinished(t.env.all, store), "")
+        assert !(std.sys.Fs.exists("${t.folder}/started")?)
+        let _ = t.commit("shop/lib", "More")?
+        std.test.assert_eq_str("a commit in there", own.unfinished(t.env.all, store), NOT_ALL)
     }
 }
