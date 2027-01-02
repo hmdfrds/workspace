@@ -169,38 +169,49 @@ priv fn part_of(door: talk.Door) -> Part needs { http.Client } {
     found
 }
 
-/// The session can exist before our part of opencode does. How long that takes is a matter of the computer and of the other plugins that the person has, so nobody waits for it here:
-/// opencode tells when it is done (`greets_again`; #1255: six seconds were too few on a busy computer, and then the chat took no words until somebody pressed Check).
-/// An interrupted order that our part still checks gets six seconds, and then the person is offered Check.
+/// One question to our part. The session can exist before it does. How long that takes is a matter of the computer and of the other plugins that the person has, so nobody waits for it:
+/// it is told when it is there (`greets_again`; #1255: six seconds were too few on a busy computer, and then the chat took no words until somebody pressed Check).
+/// `.None`: no answer yet, and it is a matter of moments.
+priv fn asked_control(door: talk.Door, chat: str) -> Option<talk.Control> needs { http.Client, std.sys.Clock } {
+    try { .Some(controls_for(door, chat, control(door, chat, "read")?)?) } catch {
+        NoAnswer { starting, .. } => {
+            if !starting { return .Some(unavailable("Chat controls unavailable")) }
+            match part_of(door) {
+                .Loading => .Some(talk.Control { state: .Loading })
+                .Failed(why) => .Some(unavailable("Chat controls unavailable. opencode says: ${why}"))
+                // It still checks an interrupted order, or opencode has had the folder open for long and only now sees the file that we wrote (it waits 100 ms before it
+                // looks, core/src/plugin/supervisor.ts, v2.6.4).
+                .Listed | .Missing => .None
+            }
+        }
+    }
+}
+
+/// What takes moments gets six seconds, and then the person is offered Check.
 priv fn first_control(door: talk.Door, chat: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
     let until = std.sys.Clock.now() + 6_000_000_000
     let delay = 50u64
     loop {
-        try { return controls_for(door, chat, control(door, chat, "read")?)? } catch {
-            NoAnswer { starting, .. } => {
-                if !starting { return unavailable("Chat controls unavailable") }
-                match part_of(door) {
-                    .Loading => return talk.Control { state: .Loading }
-                    .Missing => return unavailable("Chat controls unavailable")
-                    .Listed => if std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
-                    .Failed(why) => return unavailable("Chat controls unavailable. opencode says: ${why}")
-                }
-            }
-        }
+        if asked_control(door, chat) is .Some(c) { return c }
+        if std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
         try { wait_a_bit(delay)? } catch { NoAnswer { .. } => return unavailable("Check the chat") }
         delay = std.num.min(500, delay * 2)
     }
 }
 
-/// Whether the whole chat is told once more after this event. `known`: the number of the control that the window was told of last, "" when none answered.
+/// Whether the whole chat is told once more after this event. `known`: the control that the window was told of last.
 ///
-/// Each time that opencode has loaded plugins anew, in any folder, it says so, and then our part is asked who it is. So it makes no difference why the window knows no control or an old one:
-/// it was still loading at the first look, opencode had let the folder go (after an hour at rest, core/src/location-activity.ts, v2.6.4), or the file was written anew.
-priv fn greets_again(door: talk.Door, chat: str, known: str, event: std.json.Doc) -> bool needs { http.Client } {
+/// Two notices say that something was loaded, and after both our part is asked who it is, so it makes no difference why the window knows no control or an old one.
+/// - Our part says it itself whenever opencode has set it up (`LOADED`): after a slow start, after an hour at rest (core/src/location-activity.ts, v2.6.4) and when a new Workspace wrote
+///   the file anew. Of the last one opencode tells nothing, for its list of plugins reads as before (core/src/state.ts:142).
+/// - opencode says it when the list of a folder is another one (`plugin.updated`). That alone tells that our part failed or is not there.
+priv fn greets_again(door: talk.Door, chat: str, known: talk.Control, event: std.json.Doc) -> bool needs { http.Client } {
     let kind = word(event.root(), "type")
-    if kind == "session.revert.committed" { return word_in(event.root(), "data", "sessionID") == chat }
-    if kind != "plugin.updated" { return false }
-    try { control(door, chat, "look")?.instance != known } catch { NoAnswer { .. } => part_of(door) != Part.Loading }
+    let mine = word_in(event.root(), "data", "sessionID") == chat
+    if kind == "session.revert.committed" { return mine }
+    if kind != "plugin.updated" && !(kind == LOADED && mine) { return false }
+    // Without an answer there is something to tell only when the window still waits for our part or believes that it is there.
+    try { control(door, chat, "look")?.instance != known.instance } catch { NoAnswer { .. } => (known.instance != "" || known.state == talk.Run.Loading) && part_of(door) != Part.Loading }
 }
 
 /// A lost acknowledgement means Check. Reading the server again cannot issue a second Go on.

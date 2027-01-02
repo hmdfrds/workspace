@@ -75,11 +75,11 @@ test "while opencode loads, the chat is told of at once and takes no words (#125
     }
 }
 
-test "a part that opencode does not know or could not load is said at once, and one that it has and does not answer after six seconds (#1255)" {
+test "a part that opencode could not load is said at once, and one that it does not know yet or that does not answer after six seconds (#1255)" {
     let other = r#"{"id":"opencode.agent","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}"#
     let ours = r#"{"source":{"type":"local","path":"C:\\shop\\.opencode\\plugins\\workspace-chat.js"},"features":{"server":true},"state":{"status":"failed","error":"Unexpected token"}}"#
     let there = ours.replace(r#""status":"failed","error":"Unexpected token""#, r#""status":"active""#)
-    for (list, want, late) in [("${other},${ours}", "Chat controls unavailable. opencode says: Unexpected token", false), (other.clone(), "Chat controls unavailable", false), ("${other},${there}", "Chat controls unavailable", true)] {
+    for (list, want, late) in [("${other},${ours}", "Chat controls unavailable. opencode says: Unexpected token", false), (other.clone(), "Chat controls unavailable", true), ("${other},${there}", "Chat controls unavailable", true)] {
         provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
             let door = here()
             door.folder = "shop"
@@ -103,33 +103,66 @@ test "a part that opencode does not know or could not load is said at once, and 
 priv fn one_event(kind: str, chat: str) -> str { "{\"type\":\"${kind}\",\"data\":{\"sessionID\":\"${chat}\"}}" }
 
 /// The same question after every loading, so no way into "no control" or "an old control" is left without its way out.
-test "the chat is told once more when opencode has loaded anew and the control is not the one that the window knows (#1255)" {
+test "the chat is told once more when something was loaded and the control is not the one that the window knows (#1255)" {
     let other = r#"{"id":"opencode.agent","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}"#
-    // What the window knows, what opencode answers ("run" is the number in HELD), what it lists, and whether the chat is told once more.
-    for (what, known, answers, list, told) in [
-        ("loaded after the first look", "", true, "", true),
-        ("another folder was loaded, and ours stands as it was", "run", true, "", false),
-        ("our part was loaded anew", "before", true, "", true),
-        ("another folder was loaded, and ours is not there yet", "", false, "", false),
-        ("loaded, and our part is not among them: the reason is told", "", false, other.clone(), true),
-        ("loaded, and our part is not among them any more", "run", false, other.clone(), true),
-        ("the folder was let go and is being loaded: its own notice follows", "run", false, "", false)] {
+    let (waits, knows_none) = (talk.Control { state: .Loading }, unavailable("Chat controls unavailable"))
+    let (knows, knows_old) = (talk.Control { instance: "run" }, talk.Control { instance: "before" })
+    // Who tells it, what the window knows, what our part answers ("run" is the number in HELD), what opencode lists, and whether the chat is told once more.
+    for (what, kind, known, answers, list, told) in [
+        ("loaded after the first look", "plugin.updated", waits.clone(), true, "", true),
+        ("loaded after it was given up", "plugin.updated", knows_none.clone(), true, "", true),
+        ("another folder was loaded, and ours stands as it was", "plugin.updated", knows.clone(), true, "", false),
+        ("the folder was let go and loaded anew", "plugin.updated", knows_old.clone(), true, "", true),
+        ("another folder was loaded, and ours is not there yet", "plugin.updated", waits.clone(), false, "", false),
+        ("loaded, and our part is not among them: the reason is told", "plugin.updated", waits.clone(), false, other.clone(), true),
+        ("loaded, and our part is not among them any more", "plugin.updated", knows.clone(), false, other.clone(), true),
+        ("another folder was loaded, and it was said already that ours is not there", "plugin.updated", knows_none.clone(), false, other.clone(), false),
+        ("the folder was let go and is being loaded: its own notice follows", "plugin.updated", knows.clone(), false, "", false),
+        ("our file was written anew, and only our part tells it", LOADED, knows_old.clone(), true, "", true),
+        ("our part tells what the window knows already", LOADED, knows.clone(), true, "", false)] {
         provide { http.Client.Stub(.empty()) } {
             let door = here()
             door.folder = "shop"
             parts(list)
             if answers { http.ClientStubCtrl.clear_routes(); http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD) }
-            std.test.assert_msg(greets_again(door, "ses_1", known, std.json.Doc.parse(one_event("plugin.updated", ""))?) == told, what)
+            std.test.assert_msg(greets_again(door, "ses_1", known, std.json.Doc.parse(one_event(kind, if kind == LOADED { "ses_1" } else { "" }))?) == told, what)
         }
     }
     provide { http.Client.Stub(.empty()) } {
         let door = here()
         door.folder = "shop"
         // Messages were taken back: the page is another one, and opencode may have let the folder go before.
-        assert greets_again(door, "ses_1", "run", std.json.Doc.parse(one_event("session.revert.committed", "ses_1"))?)
-        assert !greets_again(door, "ses_1", "run", std.json.Doc.parse(one_event("session.revert.committed", "ses_2"))?)
-        assert !greets_again(door, "ses_1", "", std.json.Doc.parse(one_event("session.viewed", "ses_1"))?)
+        assert greets_again(door, "ses_1", knows, std.json.Doc.parse(one_event("session.revert.committed", "ses_1"))?)
+        assert !greets_again(door, "ses_1", knows, std.json.Doc.parse(one_event("session.revert.committed", "ses_2"))?)
+        assert !greets_again(door, "ses_1", waits, std.json.Doc.parse(one_event("session.viewed", "ses_1"))?)
+        // The same part in the folder of another chat.
+        assert !greets_again(door, "ses_1", waits, std.json.Doc.parse(one_event(LOADED, "ses_2"))?)
         assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+/// The messages do not wait for our part. Here it still checks an interrupted order, and the clock stands still until the chat was told.
+test "the messages are told before our part answers, and what it says follows by itself (#1255)" {
+    let checking = HELD.replace(r#""state":"stopped""#, r#""state":"checking""#)
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let door = here()
+        door.folder = "shop"
+        http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, checking)
+        http.ClientStubCtrl.on(.Get, .Target { target: PARTS }, 200, r#"{"data":[{"source":{"type":"local","path":"/shop/.opencode/plugins/workspace-chat.js"},"state":{"status":"active"}}]}"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, r#"{"data":[]}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/ses_1/message?limit=${PAGE_OF_TALK}&order=desc" }, 200, r#"{"data":[],"cursor":{}}"#)
+        let s = talk.State { chat: "ses_1" }
+        let told: Vec<str> = []
+        let pieces = Pieces {}
+        let known = greet(door, "ses_1", mut pieces, |move t: talk.Told| {
+            s.hear(move t)
+            told.push("${s.link == talk.Link.Ready} ${s.control.state}")
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD)
+            http.ClientStubCtrl.on_get("/api/session/ses_1/inbox", 200, r#"{"data":[]}"#)
+        })?
+        std.test.assert_eq_str("told", std.text.join(told, ", "), "true Run.Loading, true Run.Open")
+        assert known.instance == "run" && s.can_send()
     }
 }
 

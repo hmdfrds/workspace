@@ -173,14 +173,18 @@ The chat ID lives in `chat.json`. A worker reads it, and until it answers the ch
 
 **The chat can be read before it takes words.** The messages come as soon as opencode answers. Words can go out only when it has loaded our part of it, `.opencode/plugins/workspace-chat.js`, and until then "opencode is still loading" stands under the chat and your words stay in the field. How long that takes is a matter of the computer and of the other plugins that somebody has, so it has no time limit. opencode lists the plugins that lie on the disk (`GET /api/plugin`) only when all of them are there or have failed, and tells it at that moment (`plugin.updated`).
 
-Each time it tells this, the program asks our part who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+Our part says too that it is there, each time opencode has set it up (`rpc.workspaceChat.loaded`, `pkg/opencode/policy.blood`). That is needed because opencode tells of a loading only when its list of plugins reads differently (`core/src/state.ts:142`, v2.6.4 and v2.7.0), and it reads the same when a new Workspace has written our file anew. The window would keep the ticket of the part that is gone, and the first Stop would be refused.
+
+After both notices the program asks our part who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+
+The messages are told after one question to our part. What it cannot say at once follows by itself.
 
 | What opencode says of our part | What stands under the chat | Buttons |
 |---|---|---|
 | it lists nothing yet | opencode is still loading | Check |
-| it lists others, not ours | Chat controls unavailable | Check |
+| it lists others, not ours | opencode is still loading, for up to six seconds: a file that was just written is taken up in that time. Then Chat controls unavailable | Check |
 | ours failed | Chat controls unavailable. opencode says: and its reason | Check |
-| ours is there and still checks an interrupted order | nothing for up to six seconds, then Chat controls unavailable | Check |
+| ours is there and still checks an interrupted order | opencode is still loading, for up to six seconds, then Chat controls unavailable | Check |
 
 Check asks the same questions again. It is there while opencode loads, because a loading that breaks as a whole is only written into the log of opencode (`supervisor.ts`, v2.6.4) and told to nobody. Until #1255 all of this waited for six seconds, and on a busy computer the chat then took no words until somebody pressed Check.
 
