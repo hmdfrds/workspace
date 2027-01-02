@@ -3,16 +3,34 @@
 /// Tests: create_tests.blood, spare_tests.blood, place_tests.blood and pkg/tasks/from_day_tests.blood.
 namespace files
 
-pub fn create(path: str, text: str, mut acts: Vec<Act>) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Only a name actually offered to the disk can await confirmation
+/// (#1235). A refused flush after naming still leaves a known change.
+@derive(Copy, Eq)
+priv enum Naming { Before, Offered, Named }
+
+@derive(Copy, Eq)
+pub enum Creation { Saved, Taken, Unknown, NotFlushed }
+
+pub fn create(path: str, text: str, ai: bool, mut u: Unsure, mut acts: Vec<Act>) -> Creation needs { std.sys.Fs } {
     let bytes = std.bytes.of_str(text)
-    let name = ""
-    defer { created(name, move bytes, mut acts) }
-    publish(path, bytes, mut name)?
+    let step = Naming.Before
+    let flushed = try { give_name(path, bytes, mut step)?; true } catch { e => {
+        if step == .Before { return .Unknown }
+        if step == .Offered {
+            if e.kind is .Exists { return .Taken }
+            u.keep(Act { path: path.clone(), now: .Some(move bytes), ai })
+            return .Unknown
+        }
+        false
+    } }
+    u.told(path)
+    created(path, move bytes, mut acts, ai)
+    if flushed { .Saved } else { .NotFlushed }
 }
 
 /// Only a file that got a name belongs in the history.
-fn created(name: str, move bytes: Vec<u8>, mut acts: Vec<Act>) {
-    if name != "" { acts.push(Act { path: name.clone(), now: .Some(bytes) }) }
+fn created(name: str, move bytes: Vec<u8>, mut acts: Vec<Act>, ai: bool = false) {
+    if name != "" { acts.push(Act { path: name.clone(), now: .Some(bytes), ai }) }
 }
 
 /// A private file beside the page. Keep "/" between folders, also on Windows.
@@ -31,6 +49,12 @@ pub fn stage(path: str) -> (str, std.os.Fd) from {} needs { std.sys.Fs } fails {
 
 /// `named` gets the path as soon as these bytes have the name. A flush can still fail then.
 fn publish(path: str, bytes: Vec<u8>, mut named: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let step = Naming.Before
+    defer { if step == .Named { named = path.clone() } }
+    give_name(path, bytes, mut step)?
+}
+
+priv fn give_name(path: str, bytes: Vec<u8>, mut step: Naming) needs { std.sys.Fs } fails { std.sys.IoError } {
     let (tmp, fd) = stage(path)?
     defer { let _ = try std.sys.Fs.remove(tmp) }
     try {
@@ -38,6 +62,7 @@ fn publish(path: str, bytes: Vec<u8>, mut named: str) needs { std.sys.Fs } fails
         std.sys.Fs.sync(fd, .Stable)?
     } catch { e => { std.sys.close_quiet(move fd); fail e } }
     std.sys.Fs.close(move fd)?
+    step = .Offered
     let linked = try { std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path))?; true } catch { e => {
         // A folder in a Linux seen from Windows has no hard links. Blood can name a copy
         // there without replacing anything. That copy needs a flush of its own.
@@ -45,7 +70,7 @@ fn publish(path: str, bytes: Vec<u8>, mut named: str) needs { std.sys.Fs } fails
         let _ = std.sys.Fs.copy_file_with(tmp, path, std.sys.CopyOptions { overwrite: .FailIfExists, mode: .Default })?
         false
     } }
-    named = path.clone()
+    step = .Named
     if !linked {
         let copy = std.sys.Fs.open(path, .ReadWriteNoFollow)?
         try { std.sys.Fs.sync(copy, .Stable)? } catch { e => { std.sys.close_quiet(move copy); fail e } }
