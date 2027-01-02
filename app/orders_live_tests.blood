@@ -54,8 +54,23 @@ priv layer Drowsy(move file: str): http.Client needs { http.Client, std.sys.Fs }
     ..
 }
 
+/// A plugin beside ours. While `hold` lies in the folder, a turn stops after opencode has begun it and before it takes the order out of the inbox: the hooks of a step run between the two
+/// (packages/core/src/session/runner/llm.ts, `recordStep` before `inbox.promote`, v2.6.4 and v2.7.0), and `held` says that it is there. With `later` this opencode believes that it is four days later.
+priv const GATE: str = r#"import { existsSync, writeFileSync } from 'node:fs'
+const at = name => __FOLDER__ + '/' + name
+const now = Date.now
+if (existsSync(at('later'))) Date.now = () => now() + 4 * 86400000
+export default { id: 'gate', async setup(ctx) {
+  await ctx.session.hook('experimental.step', async () => {
+    if (!existsSync(at('hold'))) return
+    writeFileSync(at('held'), '')
+    while (existsSync(at('hold'))) await new Promise(done => setTimeout(done, 50))
+  })
+} }
+"#
+
 /// What is done in one run of the program.
-priv enum Ending { Deaths, CutWork, Accepted { words: str, drowsy: str }, LastWords(str), After(str) }
+priv enum Ending { Deaths, CutWork, Accepted { words: str, drowsy: str }, Answered(str), LastWords(str), HeldBack { words: str, held: str }, After(str), TooOld(str) }
 
 /// One run of the program in this folder, until this part is done. Gives back what was wrong.
 priv fn run_of(folder: str, part: Ending) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Process, desktop.Bell, desktop.Shell, wsl.Programs, std.test.Asserts } fails { std.sys.IoError } {
@@ -78,6 +93,15 @@ priv fn run_of(folder: str, part: Ending) -> Vec<str> needs { std.sys.Fs, std.sy
             .Deaths => dies_at_any_moment(mut d, around, jobs, talks, told)
             .CutWork => dies_at_work(mut d, around, jobs, talks, told)
             .Accepted { words, drowsy } => dies_before_it_begins(mut d, around, jobs, talks, told, words, drowsy)
+            .Answered(words) => {
+                types_order(mut d, around, jobs, talks, told, words)
+                let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => all_answered(s, [words.clone()]) }
+                let wrong = what_failed(d.s, [words.clone()])
+                if !trial.kill_opencode(around.out.file, std.sys.Env.var("XDG_STATE_HOME")) { wrong.push("${words}: opencode could not be killed") }
+                wrong
+            }
+            .HeldBack { words, held } => held_back(mut d, around, jobs, talks, told, words, held)
+            .TooOld(words) => too_old(mut d, around, jobs, talks, told, words)
             .LastWords(words) => {
                 types_order(mut d, around, jobs, talks, told, words)
                 let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => is_out(s, words) }
@@ -99,6 +123,37 @@ priv fn run_of(folder: str, part: Ending) -> Vec<str> needs { std.sys.Fs, std.sy
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move talks)
     std.sync.Channel.release(move told)
+    wrong
+}
+
+/// The window goes on for so many tenths of a second.
+priv fn runs_on(mut d: desk.Desk<State, Msg>, around: Around, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>, tenths: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+    for _ in 0..tenths {
+        std.sys.Clock.sleep(std.time.millis(100))
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { _, _ => true }
+    }
+}
+
+/// opencode began a turn for this order and did not take it out of the inbox yet (`GATE`). In this moment it dies.
+priv fn held_back(mut d: desk.Desk<State, Msg>, around: Around, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>, words: str, held: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, std.sys.Process } {
+    types_order(mut d, around, jobs, talks, told, words)
+    for _ in 0..60u64 { if !(std.sys.Fs.exists(held) ?? false) { runs_on(mut d, around, jobs, talks, told, 10) } }
+    let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => is_out(s, words) }
+    let wrong: Vec<str> = []
+    if !((std.sys.Fs.exists(held) ?? false) && is_out(d.s, words) && stands_times(d.s, words) == 0) { wrong.push("${words}: its turn was not held before it took the order: ${chat_stands(d.s)}") }
+    if !trial.kill_opencode(around.out.file, std.sys.Env.var("XDG_STATE_HOME")) { wrong.push("${words}: opencode could not be killed") }
+    wrong
+}
+
+/// Nobody begins it by himself, and "Go on" does.
+priv fn too_old(mut d: desk.Desk<State, Msg>, around: Around, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>, words: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, std.sys.Process } {
+    let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => s.chat.ready() && s.chat.talk.control.state == talk.Run.Waiting }
+    runs_on(mut d, around, jobs, talks, told, 120)
+    let wrong: Vec<str> = []
+    if !(stands_times(d.s, words) == 0 && d.s.chat.talk.control.state == talk.Run.Waiting) { wrong.push("${words}: it does not wait for the person: ${chat_stands(d.s)}") }
+    d.send(.Chat(.Control(.Go)))
+    let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => all_answered(s, [words.clone()]) }
+    for w in what_failed(d.s, [words.clone()]) { wrong.push(w.clone()) }
     wrong
 }
 
@@ -217,5 +272,55 @@ test "killing any moment: an order outlives the program and opencode, when both 
             std.test.assert_eq_str("the end", std.text.join(run_of(folder, .LastWords(words.clone()))?, "; "), "")
             std.test.assert_eq_str("the next start", std.text.join(run_of(folder, .After(words.clone()))?, "; "), "")
         }
+    }
+}
+
+/// A folder whose opencode can be held in the middle and can believe that it is four days later.
+priv fn gated(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${folder}/.opencode/plugins")?
+    std.sys.write_text("${folder}/.opencode/plugins/gate.js", GATE.replace("__FOLDER__", std.json.encode(folder)))?
+}
+
+/// After a start opencode takes the turn up again, and our part is asked first whether that work is too old. The order is no message yet. So a new chat looked like one without any age, and the order
+/// waited for a click (#1301).
+test "killing any moment: an order whose turn had just begun goes on after a start, in a new chat and in one that rested for four days (#1301)" {
+    provide { std.sys.Host, wsl.Once, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None || std.sys.Env.var("XDG_STATE_HOME") is .None { std.test.skip("no opencode that may be killed") }
+        for rested in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().replace("\\", "/")
+            gated(folder)?
+            if rested {
+                std.test.assert_eq_str("four days ago", std.text.join(run_of(folder, .Answered("Long ago"))?, "; "), "")
+                std.sys.write_text("${folder}/later", "")?
+            }
+            std.sys.write_text("${folder}/hold", "")?
+            std.test.assert_eq_str("rested ${rested}, its turn begins", std.text.join(run_of(folder, .HeldBack { words: "Just begun", held: "${folder}/held" })?, "; "), "")
+            std.sys.Fs.remove("${folder}/hold")?
+            let after = run_of(folder, .After("Just begun"))?
+            // It believes in another day, and the next one shall not.
+            let ended = trial.kill_opencode(opencode.outside().file, std.sys.Env.var("XDG_STATE_HOME"))
+            std.test.assert_eq_str("rested ${rested}, the next start", std.text.join(after, "; "), "")
+            assert ended
+        }
+    }
+}
+
+test "killing any moment: an order whose turn began four days ago waits for a click (#125, #1301)" {
+    provide { std.sys.Host, wsl.Once, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None || std.sys.Env.var("XDG_STATE_HOME") is .None { std.test.skip("no opencode that may be killed") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        gated(folder)?
+        std.sys.write_text("${folder}/hold", "")?
+        std.test.assert_eq_str("its turn begins", std.text.join(run_of(folder, .HeldBack { words: "Left behind", held: "${folder}/held" })?, "; "), "")
+        std.sys.Fs.remove("${folder}/hold")?
+        std.sys.write_text("${folder}/later", "")?
+        let after = run_of(folder, .TooOld("Left behind"))?
+        let ended = trial.kill_opencode(opencode.outside().file, std.sys.Env.var("XDG_STATE_HOME"))
+        std.test.assert_eq_str("four days later", std.text.join(after, "; "), "")
+        assert ended
     }
 }
