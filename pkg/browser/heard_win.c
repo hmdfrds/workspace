@@ -3,7 +3,7 @@
 // Tests: browser_live_tests.blood, keys_live_tests.blood.
 #include "browser_win.h"
 
-// Of Blood's window (pkg/ui/win/shell_win.c:3487 of v0.0.28): after the messages of Windows it goes to sleep, and would not look into our queue before something else happens.
+// Of Blood's window (pkg/ui/win/shell_win.c:3487 of v0.0.30): after the messages of Windows it goes to sleep, and would not look into our queue before something else happens.
 // Weak: a test has a window of its own and no Blood in it.
 extern void blood_win_wake_ui(void) __attribute__((weak));
 

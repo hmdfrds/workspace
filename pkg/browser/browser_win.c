@@ -4,7 +4,7 @@
 // The call backs stand in heard_win.c.
 // Everything runs on the thread of the window, for WebView2 "must be created on a UI thread that uses a message pump" and answers there (learn.microsoft.com, "Threading model for WebView2 apps").
 //
-// Blood draws above all child windows (its picture is the topmost layer, pkg/ui/win/shell_win.c:3218 of v0.0.28), so it paints over a page that opens, and Lead stays in sight over one. Only
+// Blood draws above all child windows (its picture is the topmost layer, pkg/ui/win/shell_win.c:3218 of v0.0.30), so it paints over a page that opens, and Lead stays in sight over one. Only
 // the mouse does not know that, hence `cut`.
 //
 // What was tried in a real window, with a real mouse, real keys and real input methods: workspace-evidence, docs/design/trials/1153-window ("the trial" below). Tests: browser_live_tests.blood, keys_live_tests.blood.
@@ -307,7 +307,7 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
         case WARMED: g.warming = FALSE; if (g.browser == ASKING) ask(); return 0;
         // Small windows of the browser, such as a list, stand where the window was before without this.
         case WM_MOVE: for (View *v = g.views; v; v = v->next) if (v->controller) ICoreWebView2Controller_NotifyParentWindowPositionChanged(v->controller); break;
-        // Blood tells the program nothing of it (`if (wp == SIZE_MINIMIZED) return 0;`, shell_win.c:2312 of v0.0.28), so nobody else would say it.
+        // Blood tells the program nothing of it (`if (wp == SIZE_MINIMIZED) return 0;`, shell_win.c:2312 of v0.0.30), so nobody else would say it.
         case WM_WINDOWPOSCHANGED: {
             UINT what = ((const WINDOWPOS *)l)->flags;
             if (what & (SWP_HIDEWINDOW | SWP_SHOWWINDOW)) g.hidden = (what & SWP_HIDEWINDOW) != 0;
