@@ -63,6 +63,6 @@ One turn of the window took up to 0.9 s in the second in which a page that flood
 
 No test would notice a fault in these: the button of the mouse is held beside the page, or over the corner that is cut out, while the page asks for the keys; a file that still waits when its page is closed gets its no; the 30 s after which nobody waits for the thread that goes ahead; `left` and `end_word`.
 
-Touch, a browser part that is brought up to date while a page is open, and real keys with this package: the trials had its first form, and its own tests tell the browser of a press as Windows does, in a window that nobody sees.
+Touch, a browser part that is brought up to date while a page is open, and real keys with this package: the trials had its first form, and its own tests tell the browser of a press as Windows does, in a small window that is shown for a moment.
 
 A screen reader that puts the focus into a field of the page makes no press, so by the code it loses the keys again. That needs a way of its own before somebody works that way.
