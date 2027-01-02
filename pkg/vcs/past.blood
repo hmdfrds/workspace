@@ -61,8 +61,8 @@ priv fn WholePast.ask(mut past: WholePast, who: u64, line: u64, sha: str, by: Ve
     PastAsk { who, ix, line, look, said }
 }
 
-/// What the lines have of each of these commits, the main lines first, and the pairs that nobody could prove later.
-fn WholePast.say(mut past: WholePast, env: repo.Env, p: repo.Project, shas: Vec<str>, pairs: Vec<repo.Pair>) -> (Vec<Vec<repo.Arrival>>, Vec<repo.Pair>) needs { std.sys.Clock, wsl.Programs } {
+/// What the lines have of each of these commits, the main lines first, the pairs that nobody could prove later, and the branches that are followed now. `last`: those of the look before.
+fn WholePast.say(mut past: WholePast, env: repo.Env, p: repo.Project, shas: Vec<str>, pairs: Vec<repo.Pair>, last: Vec<repo.Followed>) -> (Vec<Vec<repo.Arrival>>, Vec<repo.Pair>, Vec<repo.Followed>) needs { std.sys.Clock, wsl.Programs } {
     let known = std.Map.new<str, Vec<str>>()
     for x in pairs { if x.store == p.store { known.push_entry(x.change.clone(), x.by.clone()) } }
     let asks: Vec<PastAsk> = []
@@ -79,7 +79,7 @@ fn WholePast.say(mut past: WholePast, env: repo.Env, p: repo.Project, shas: Vec<
             .None => if by.len() > 0 { for n in 0..past.long.lines.len() { let a = past.ask(who, n, shas[who], by); if a.said is .Some(_) { asks.push(a) } } }
         }
     }
-    past.as_one(env, p.path, mut asks)
+    let now = past.as_one(env, p.path, mut asks, last)
     for n in 0..past.long.lines.len() {
         // A merge only brings others together, and its lines are theirs. When it was taken back the lines have the last word.
         let open = [a for a in 0..asks.len() if asks[a].line == n && asks[a].said is .None && (asks[a].look.back || asks[a].ix is .Some(ix) && past.h.commits[ix].parents.len() < 2)]
@@ -98,14 +98,28 @@ fn WholePast.say(mut past: WholePast, env: repo.Env, p: repo.Project, shas: Vec<
         let pair = repo.Pair { store: p.store.clone(), change: said.change(), by }
         if !pairs.contains(pair) && !fresh.contains(pair) { fresh.push(pair) }
     }
-    (all, fresh)
+    (all, fresh, now)
 }
 
 fn WholePast.end_of(past: WholePast, line: u64) -> str { let chain = past.long.lines[line].chain; past.h.commits[chain[chain.len() - 1]].sha.clone() }
 
-/// "Squash and merge" and "Rebase and merge" (landed.blood): then everything that stands in that branch is in the line, though git finds none of it there.
-priv fn WholePast.as_one(past: WholePast, env: repo.Env, path: str, mut asks: Vec<PastAsk>) needs { std.sys.Clock, wsl.Programs } {
-    let ways: Vec<(str, str)> = []
+/// So many commits at the end of a line can be new since the last look [choice]. With more the branches are looked for from the beginning, where git reads only the commits with their files.
+priv const NEW_AT_MOST: u64 = 200
+
+/// Who follows whom, as left.blood has it.
+priv fn WholePast.ancestry(past: WholePast) -> Ancestry {
+    let all = Ancestry { at: past.h.at.clone() }
+    for c in past.h.commits {
+        all.names.push(c.sha.clone())
+        all.up.push([ix for p in c.parents if past.h.at.lookup(p) is .Some(ix)])
+    }
+    all
+}
+
+/// "Squash and merge" and "Rebase and merge" (landed.blood): then everything that stands in that branch is in the line, though git finds none of it there. `last`: the branches that were followed before.
+/// Gives back the ones of now.
+priv fn WholePast.as_one(past: WholePast, env: repo.Env, path: str, mut asks: Vec<PastAsk>, last: Vec<repo.Followed>) -> Vec<repo.Followed> needs { std.sys.Clock, wsl.Programs } {
+    let ends: Vec<(str, u64)> = []
     let at = std.Map.new<str, u64>()
     let own: Vec<(u64, Vec<u64>)> = []
     for a in 0..asks.len() {
@@ -114,16 +128,25 @@ priv fn WholePast.as_one(past: WholePast, env: repo.Env, path: str, mut asks: Ve
         // To ask this of a line would compare years of work.
         if past.long.lines.any(|l| l.reached[ix]) { continue }
         let mine: Vec<u64> = []
-        let line = past.end_of(asks[a].line)
         for end in past.h.ends_of_work(past.h.over(past.children, ix), past.ends, past.long.lines[asks[a].line], ix) {
             let tip = past.h.commits[end].sha.clone()
-            let key = "${tip} ${line}"
-            if at.lookup(key) is .Some(n) { mine.push(n) } else { at.insert(key, ways.len()); mine.push(ways.len()); ways.push((tip, line.clone())) }
+            let key = "${tip} ${asks[a].line}"
+            if at.lookup(key) is .Some(n) { mine.push(n) } else { at.insert(key, ends.len()); mine.push(ends.len()); ends.push((tip, asks[a].line)) }
         }
         own.push((a, mine))
     }
-    if ways.len() == 0 { return }
-    let came = all_landed(env, path, ways)
+    if ends.len() == 0 { return [] }
+    let bases = past.ancestry().bases([(e.0.clone(), past.end_of(e.1)) for e in ends])
+    let ways: Vec<Way> = []
+    for n in 0..ends.len() {
+        let (tip, line) = ends[n].clone()
+        let chain = past.long.lines[line].chain
+        // A line that somebody wrote anew does not have that commit any more.
+        let near = [past.h.commits[chain[ix]].sha.clone() for ix in std.u64.saturating_sub(chain.len(), NEW_AT_MOST)..chain.len()]
+        ways.push(Way { tip: tip.clone(), line: past.end_of(line), base: bases[n].clone(), last: if last.find_index(|f| f.path == path && f.tip == tip && f.base == bases[n] && near.contains(f.upto)) is .Some(ix) { .Some(last[ix].clone()) } else { Option<repo.Followed>.None } })
+    }
+    let now = followed(env, path, ways)
+    let came: Vec<Option<repo.CameAs>> = [if f is .Some(x) { x.came() } else { .None } for f in now]
     for (a, mine) in own {
         let n = asks[a].line
         let .Some(k) = past.names[n] else { continue }
@@ -136,4 +159,5 @@ priv fn WholePast.as_one(past: WholePast, env: repo.Env, path: str, mut asks: Ve
             }
         }
     }
+    [x.clone() for f in now if f is .Some(x)]
 }

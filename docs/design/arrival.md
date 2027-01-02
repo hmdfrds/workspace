@@ -38,7 +38,7 @@ flowchart TD
 3. **The very same patch** (`git patch-id --stable`) is a copy. Else the first hint is held against the change line by line: 85 % and more is a copy.
 4. **Its branch came as one commit**: each row of it is there. Compare asks this for a branch of work, never for a main line or a release.
 5. **The files of the line today**, whole files, or what the named commit wrote, whichever is more. From 85 % on it is there, from 25 % in part. Under that a title was chance. **A number never is**: whoever made the copy wrote it down, so it stays "in part", also with few lines. Else somebody brings a security fix twice because it came without its tests.
-6. **Taken back**: a revert names it by number, or quotes its title. Then the lines have the last word. A revert that was itself taken back counts for nothing.
+6. **Taken back**: a revert names it by number, or quotes its title. Then the lines have the last word, and where a change has no lines to compare the message has it (#132). A revert that was itself taken back counts for nothing.
 
 7. **What could not be read is never a no**, and it takes nothing away from what was read.
    - Three things can be missing, and each costs only what hangs on it: the change itself, the commit that may have brought it, or what the line has today. When the second is missing and all lines stand there, they are there.
@@ -98,6 +98,11 @@ flowchart LR
 - **A pair is no answer.** It counts only while the line has the second commit and nobody took that back.
 - Can the file not be read, then nobody knows, and the old words stay. Refuses the disk to write, the next look proves it again.
 - **After a start the old words stand there until git was asked** (`Made.told`). They are words and no answer: nothing is finished or counted by them. The council wanted "still looking" there. But a list that says so for each line at every start tells less than what was true yesterday.
+
+**In memory only: how far each open branch was followed** (`repo.Followed`). Whether a branch came as one commit is asked of each branch that is still open, whenever its line moves. What a branch brings never changes, and neither does what came on the line up to some commit. So the next look reads only the new commits of the line, in one `git log` for all branches together. Before, each open branch cost six or seven starts of git in each look.
+
+- It goes round with the question and its answer, as the stamps of the projects do. Nobody else holds it, and after a start it is found out again.
+- It counts only while the line still has the commit up to which it was read, among its newest 200. Else the branch is looked for from the beginning, as after a line was written anew.
 
 ## Why no page can go around it
 
