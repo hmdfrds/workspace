@@ -72,12 +72,15 @@ stateDiagram-v2
 
 ### What it costs
 
-Every picture looks for the words anew. The worst case is an opened change of 5,000 lines with the words twice in each, and the wheel in it. One step of the wheel with its picture, on a Windows machine of GitHub, 2027-01-02 ([run](https://github.com/hmdfrds/workspace/actions/runs/53287349984), `blood bench -k bench_scroll_lines pkg/changes`):
+Every picture looks for the words anew. One step of the wheel with its picture, on a Windows machine of GitHub, 2027-01-02 ([run](https://github.com/hmdfrds/workspace/actions/runs/53296393337), `blood bench -k bench_scroll pkg/changes`):
 
 | | median | 95 of 100 below |
 |---|---|---|
-| without the bar | 0.84 ms | 0.89 ms |
-| with the bar and 10,000 places | 2.03 ms | 2.08 ms |
+| 5,000 lines, without the bar | 1.41 ms | 1.51 ms |
+| the same, the words twice in each line: 10,000 places | 3.71 ms | 5.88 ms |
+| the same, one letter that stands everywhere: 25,000 places | 5.51 ms | 5.84 ms |
+| 50 lines of a packed file, 2,000 letters each, without the bar | 0.74 ms | 0.78 ms |
+| the same, one letter that stands everywhere | 7.76 ms | 8.06 ms |
 
 A picture has 16 ms. So nothing is kept between two pictures that could be behind.
 
