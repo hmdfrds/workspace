@@ -52,6 +52,7 @@ flowchart LR
   nothing as seen, and stands in no history. So "Back", or Esc, has nothing to put back: words, caret, scrolling and keys are as they were.
 - **It comes by itself, and takes no letter from anybody** (#929). Nobody is asked first: whoever asked Lead has said yes already (30 December 2026). [The hands](../../app/hands.blood) decide when.
   - While somebody writes on the page, holds the mouse, or has Search or a quick note open, what was found waits. It comes after one second without a letter. After twenty seconds the call ends and Lead gives the link in its answer.
+  - It comes at one place in the loop only, right behind the look at who has the keys (`State.look_at_keys`, #1306). What it waited for moves them: Esc in Search, a click into another field. Before, it could come in that same pass, and the next letters went to the old field or nowhere.
   - The first key that writes brings the own page back, and then the same key is handed on. So it stands where the caret was. Keys that only look (PageDown, Ctrl+C) stay with Lead's page.
   - Whoever writes to the AI is not on the page, so it comes at once and the field keeps the keys.
   - [The test](../../app/hands_tests.blood) writes a sentence without a pause in each kind of field and lets the page come in between.
