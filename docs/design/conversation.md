@@ -28,11 +28,11 @@ flowchart LR
 
 **Everything is read once, and then the newest hundred.** A brainstorm can rest for weeks, and behind a hundred newer sessions it had no row (council 2 on brainstorming, E14). So the first look of each connection reads the whole list: 500 take 23 to 32 ms. Later looks would pay that again with every event, and opencode does nothing else meanwhile. They read the newest hundred, for whatever works or changes is among them, and the other rows stay as they were. Looking at an old one, or taking it out of the archive, does not make it new, so an event about such a one reads that one alone (`Family.read_tops`, `pkg/opencode/sessions.blood`). What this costs the program itself is [measured](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1228-rows).
 
-One session that opencode cannot read is enough for an error instead of the whole list, and it can be an old one. Then the newest hundred are asked for at once. **An error about one session takes nobody else away.** Only when nothing comes back at all, the connection begins anew.
+One session that opencode cannot read is enough for an error instead of the whole list, and it can be an old one. Then the newest hundred are asked for at once, and everything again at the second, fourth, eighth look and so on. So an error that passes costs one look, and one that stays costs few requests. **While it stays, no conversation behind the newest hundred has a row, unless it is at work**, and a helper that was cut is not known. Nothing on today's screen needs those rows. What [#1229](https://github.com/hmdfrds/workspace/issues/1229) needs has its name in a file, and can be read alone. **An error about one session takes nobody else away.** Only when nothing comes back at all, the connection begins anew.
 
 **The lists on the screen show the newest hundred, as before, and each other one at work.** How an old one ended is no news, and its title can be that of a newer one (`State.beside`, `pkg/talk/rows.blood`).
 
-**What somebody asks is read once, and again after an event about it.** Before, it was two requests for each session at work, at every look. Round 1 wanted one list for each folder. But that list leaves out who works in an environment, and opencode tells nobody who does (`PublicRef`, `packages/schema/src/location.ts:14`, v2.6.4): such a question would be lost without a word.
+**Who asks nothing is not asked again before an event about its questions.** Before, it was two requests for each session at work, at every look. Who does ask is still read each time: each new question has an event, but a permission goes without one when the tool that waits for it is interrupted (`packages/core/src/permission.ts:373`, v2.6.4), and then nobody asks any more while the work goes on. Round 1 wanted one list for each folder. But that list leaves out who works in an environment, and opencode tells nobody who does (`PublicRef`, `packages/schema/src/location.ts:14`, v2.6.4): such a question would be lost without a word.
 
 ### How one stands
 
@@ -61,7 +61,7 @@ One session that opencode cannot read is enough for an error instead of the whol
 
 **What is different now, besides the names.** A session of yours that works is in the list on the page also when it is archived or older than the newest hundred. One whose last turn was cut, or whose helper was, no longer shows the end before that as news. When opencode refuses to say what is asked, the page says so.
 
-Tests: `pkg/talk/rows_tests.blood` (the table, each line with its neighbours), `pkg/opencode/sessions_tests.blood` (two conversations on one stream, who gets a yes, belongs asked once, the whole list only once, questions read once, an error about one session, a helper that was cut), `pkg/talk/receipts_tests.blood` (what of another conversation is not believed).
+Tests: `pkg/talk/rows_tests.blood` (the table, each line with its neighbours), `pkg/opencode/sessions_tests.blood` (two conversations on one stream, who gets a yes, belongs asked once, the whole list only once, who asks nothing is asked once, an error about one session, a helper that was cut), `pkg/talk/receipts_tests.blood` (what of another conversation is not believed).
 
 ## An order
 
