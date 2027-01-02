@@ -38,7 +38,7 @@ static void put(uint32_t kind, uint32_t view, int64_t number, const char *text, 
 // Nothing comes of a view any more that is closed or has failed.
 static BOOL speaks(const View *v) { return v && !v->closed && !v->failed; }
 void workspace_view_put(uint32_t kind, const View *v, int64_t number) { if (speaks(v)) put(kind, v->n, number, NULL, 0); }
-// Its page ends at once and not when the window gets to it: what it goes on sending piles up in the processes of the browser. Ours had 155 MB at most, all together more than 2 GB (docs/design/browser.md).
+// Its page ends at once and not when the window gets to it: what it goes on sending piles up in the processes of the browser. Ours had 155 MB at most, all together more than 2 GB (workspace-evidence, trials/1153-flood).
 // Posted, for this is called in the middle of a call of the browser. Windows throws it away when 10,000 messages wait, and then the page ends when the window reads of it (`workspace_view_take`).
 void workspace_view_fail(View *v, int64_t why) {
     if (!speaks(v)) return;
