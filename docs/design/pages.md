@@ -152,7 +152,7 @@ stateDiagram-v2
   [*] --> Reading: open
   Reading --> Opening: its version is there
   Reading --> Bare: nobody has put it to use, or it has no page.html
-  Opening --> Shown: it has drawn
+  Opening --> Shown: it has drawn, or is ready while the window is small
   Opening --> Failed: nothing for 30 s, or no browser part
   Shown --> Failed: its process is gone, it said too much, or it took more than 1 GB
   Failed --> Reading: open again
