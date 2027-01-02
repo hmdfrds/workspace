@@ -9,5 +9,6 @@ mutlib.run([
 (V,'acts: u.acts.clone(), view: u.view.clone()','acts: u.acts.clone()'),
 (A,' && o.view is .None',''),
 (K,' view: .None,',''),
-(K,' source: [],',''),
+(K,'Used { script: "",','Used {'),
+(K,'Used { script: "", view: .None,','Used { script: "", view: .None, source: [],'),
 ],['pkg/pages'])
