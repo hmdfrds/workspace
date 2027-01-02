@@ -23,7 +23,10 @@ Settings has it for the size of the letters and the theme. The other areas follo
 - **An act says how it shall be afterwards**, not what to press: "letters 17", never "larger". Twice the same is once.
 - **Whoever says no says why**, in one sentence that the button, a screen reader and the door share. Something that only the person may do just now has its own "no", for the door alone.
 - **It is asked once more when the wish arrives.** A click from an older picture and a wish from an older look end there.
-- **The person wins.** What they press counts at once. A wish from the door names the value it saw (`was`), and when that is another one by now, nothing is done and the answer says what it is. While a choice of the person is not saved, the door changes nothing.
+- **The person wins.** What they press counts at once, also the value that is shown already and Reset: a wish from the door that still waits ends there, and hears it. While a choice of the person is not saved, the door changes nothing.
+- **`was` is compared twice.** A wish from the door names the value it saw. When that is another one as it arrives, or as it goes to the keeper, nothing is done and the answer says what it is now.
+- **What is out cannot be called back.** A wish that is with the keeper ends as any other: with its answer, "Done. It was Dark. The person chose Slate after it.", and with its line in the history. The choice of the person goes to the disk after it, once the mark says that it was done. Only then does a killed program always leave the line.
+- **A file that cannot be read is no value.** `Already` is said only of what the disk has. Without a readable file the door hears why, and nothing is changed.
 - **Done means the disk has it.** A wish from the door is not shown before, so one that fails leaves nothing behind.
 - **A wish from the door moves nobody:** the page, the keys, the scroll and an open preview stay.
 - **What only the person does has no act.** No command reads a password or allows a script.
@@ -40,7 +43,7 @@ An act stands there with its name and the names of its values, and its area has 
 
 ## Keys
 
-Ctrl+Plus and Ctrl+Minus change the letters in the whole window, and stand in the list of keys in Settings, because the act brings its key along. A key whose act cannot be done now is not bound and goes on to whoever else hears it, as in Windows. In Agents every key belongs to the terminal.
+Ctrl+Plus, Ctrl+Minus and Ctrl+0 change the letters in the whole window, and stand in the list of keys in Settings, because the act brings its key along. A key is the person, so it counts wherever a click does, also while the last choice is being saved. One whose act cannot be done now is not bound and goes on to whoever else hears it, as in Windows. In Agents every key belongs to the terminal.
 
 "Enlarge this day" of Today is gone. It was the same wish for one day, and it took the key away from the window.
 
@@ -48,9 +51,9 @@ Ctrl+Plus and Ctrl+Minus change the letters in the whole window, and stand in th
 
 Firda, 29 December 2026: what the program offers goes through the same doors, "and it stands in the history". A setting has no file there, so the thing itself is the path: `Settings/Theme`, and its words are the value. The list of everything, `ws history`, the daily copy and "Put this version back" work with it as with a page.
 
-- **A mark first.** What was wanted is written down before it is done. When the program is killed, the next start compares the mark with what is set now, and the line is there, or it is not.
+- **A mark first.** What was wanted is written down before it is done. When the program is killed, the next start compares the mark with what the file said before anybody could choose, and the line is there, or it is not. When that file cannot be read at this start, a deed whose mark does not say "done" has no line: nobody can know.
 - **What the person clicks leaves no line.** What they chose in between is entered as it was before, and nobody is named for it.
-- **Putting back is the act of the person**, with its checks. A theme that is gone by then says so.
+- **Putting back is the act of the person**, with its checks. A theme that is gone by then says so. Each value that is not set now is offered, also the newest one: what the person chose after it stands in no version.
 - When the disk does not take the mark, nothing is done, and the answer says it.
 
 ## Decided
@@ -64,7 +67,7 @@ Firda, 29 December 2026: what the program offers goes through the same doors, "a
 | A version in the history, and no copy of `settings.json` | The file would show everything that was clicked, and no one reads a difference in JSON |
 | Settings with the shared buttons at once, though a picture of it takes 14 % longer and the council allowed a tenth | The line was there to find an act that is asked too often, and [asking them is not to be seen in the numbers](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1120-acts-step-1/README.md). The rest, 7 µs, is what three parts in a button cost instead of one |
 
-**What it comes down to.** It is the command object of Windows, Qt and VS Code, as a closed list. The test that would break it first: a theme from a terminal while the person takes another one, and the program is killed a second later. The states are those of a wish: asked, marked, with the keeper, done or refused. A wish belongs to its area until it has its answer.
+**What it comes down to.** It is the command object of Windows, Qt and VS Code, as a closed list. The test that would break it first: a theme from a terminal while the person takes another one, and the program is killed a second later ("what an AI changed has its line when the person chose another one ..." in `app/acts_tests.blood`, at four moments). The states are those of a wish: asked, marked, with the keeper, done or refused. A wish belongs to its area until it has its answer.
 
 The council, with every idea and every test: [round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/acts/round-1.md).
 
