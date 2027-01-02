@@ -1,0 +1,126 @@
+/// What a program that stays up has printed, while its file is read and emptied (#1195). The program is played by a layer that writes at the worst moment. With a real one: serve_tests.blood.
+namespace script
+
+priv const FILE: str = "/said.log"
+
+priv fn adds(text: str) needs { std.sys.Fs } {
+    let fd = try { std.sys.Fs.open(FILE, .Append)? } catch { std.sys.IoError { .. } => { assert false; return } }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text)) ?? ()
+    std.sys.Fs.close(move fd) ?? ()
+}
+priv fn lines(mb: u64) -> str { std.text.repeat("${std.text.repeat("x", 99)}\n", mb * 10_000) }
+/// Each of them says which one it is, so it shows when one is missing.
+priv fn numbered(from: u64, to: u64) -> str {
+    let (all, x) = (std.bytes.Bytes.new(), std.text.repeat("x", 92))
+    for n in from..to { all.push_str("${x}${1_000_000 + n}\n") }
+    std.text.from_utf8_lossy(all.view_of())
+}
+priv fn printed(text: str) -> Printed { Printed { file: FILE, text: text.clone(), rest: std.bytes.Bytes.new() } }
+priv fn size() -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(FILE)?.len } catch { std.sys.IoError { .. } => 0 } }
+
+/// The program goes on in the moment after its file was emptied.
+priv layer GoesOn(text: str): std.sys.Fs needs { std.sys.Fs } {
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        std.sys.Fs.truncate(fd, len)?
+        adds(text)
+    }
+    ..
+}
+
+/// Somebody else has the file just now.
+priv layer Held: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(_fd: std.os.Fd, _at: u64, _len: u64, mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.Denied, FILE) }
+    ..
+}
+
+test "of a full file the last lines stay, the first one says so, and all stand in the order in which they came (#1195)" {
+    provide { std.sys.MemFs } {
+        let p = printed("")
+        adds("one\n")
+        p.shorten()
+        assert size() == 4
+        // The line is cut in the middle: the program ends it only after the file was emptied.
+        adds("${lines(11)}the last wh")
+        provide { GoesOn("ole line\nmeanwhile\n") } { p.shorten() }
+        adds("and on\n")
+        let all = in_order(std.sys.Fs.read_text(FILE)?)
+        std.test.assert_msg(all.starts_with(SAID_GONE) && all.ends_with("x\nthe last whole line\nmeanwhile\nand on\n") && all.len < 2 * SAID_LAST, all[all.len - std.num.min(all.len, 200)..all.len].clone())
+        let whole = std.text.repeat("x", 99)
+        let rest = all[SAID_GONE.len..all.len].clone()
+        for l in rest.split("\n") { assert l == whole || ["the last whole line", "meanwhile", "and on", ""].any(|x| x == l) }
+        std.test.assert_msg(last_said(FILE).ends_with("the last whole line\nmeanwhile\nand on"), last_said(FILE))
+        // And once more: then the line stands there once.
+        adds(lines(11))
+        p.shorten()
+        let again = std.sys.Fs.read_text(FILE)?
+        assert again.split(SAID_GONE).len() == 2 && in_order(again).starts_with(SAID_GONE) && !again.contains("meanwhile")
+    }
+}
+
+test "much that came while the file was emptied is emptied in its turn, and what came last is what stays (#1195)" {
+    provide { std.sys.MemFs } {
+        let p = printed("")
+        let (first, then) = (numbered(0, 110_000), numbered(110_000, 220_000))
+        adds(first)
+        provide { GoesOn(then) } { p.shorten() }
+        adds("the end\n")
+        assert size() > SAID_MOST
+        p.shorten()
+        let raw = std.sys.Fs.read_text(FILE)?
+        let all = in_order(raw)
+        assert raw.split(MARK).len() == 3 && all.split(SAID_GONE).len() == 2 && all.starts_with(SAID_GONE) && !all.contains(MARK)
+        // No line is missing in between, up to the last one.
+        let stays = all[SAID_GONE.len..all.len].clone()
+        std.test.assert_msg(stays.len > SAID_LAST - 200 && "${first}${then}the end\n".ends_with(stays), "${stays.len}: ${stays[0..std.num.min(stays.len, 200)]}")
+        // It was written back in part only, as on a full disk.
+        std.test.assert_eq_str("half of it", in_order("later\n${MARK}${SAID_GONE}piece\n"), "${SAID_GONE}piece\nlater\n")
+    }
+}
+
+test "a file that cannot be read just now keeps everything (#1195)" {
+    provide { std.sys.MemFs } {
+        adds(lines(11))
+        let before = size()
+        // With a text that is not searched yet it would wait in any case.
+        for text in ["", "Started"] {
+            let p = printed(text)
+            provide { Held } { assert !p.has_come(); p.shorten() }
+            assert size() == before && p.read == 0
+        }
+    }
+}
+
+test "a text is found wherever it stands, and one look reads no more than its share (#1195)" {
+    provide { std.sys.MemFs } {
+        let p = printed("Started in")
+        adds(lines(9))
+        assert !p.has_come() && p.read == LOOK_MOST
+        p.shorten()
+        assert !p.has_come() && !p.has_come() && p.read == size()
+        // It comes after the last look and far before the end, and the file is full then.
+        adds("Started in 3 s\n${lines(3)}")
+        p.shorten()
+        assert p.came && size() > SAID_LAST && size() < SAID_MOST
+        // The cut goes through it.
+        let p = printed("All is well")
+        adds(lines(12))
+        while p.read < size() { assert !p.has_come() }
+        adds("\u{1b}[32mAll is")
+        provide { GoesOn(" well\n") } { p.shorten() }
+        assert p.came
+    }
+}
+
+test "what is not searched yet is not thrown away before the file is far too large (#1195)" {
+    provide { std.sys.MemFs } {
+        let p = printed("Started")
+        adds(lines(20))
+        p.shorten()
+        assert size() == 20_000_000
+        for _ in 0..3 { adds(lines(16)) }
+        p.shorten()
+        assert size() < 2 * SAID_LAST && !p.came
+        adds("Started\n")
+        assert p.has_come()
+    }
+}
