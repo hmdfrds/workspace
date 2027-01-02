@@ -47,10 +47,9 @@ Each of these was wrong in the trial without it, but for the second row.
 | The edge of the window is pulled | The page goes along with each step. Windows holds our turns for that time |
 | Esc in an open Japanese word | The input method is closed and opened again (`end_word`), each step answered before the next. Else the word stays open ([WebView2Feedback 5878](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5878)) |
 
-**For the step that wires it:**
+**A key that leads into the page** (`leads`): after every picture the window says which of its keys would give the keys to the page now: Esc, when what lies over the page closes with it and the page had the keys before, and F6 in the chat. At such a key the page is uncovered and has the keys at once, in the procedure of our window, and the window hears the key too. In the next turn it would be too late for a letter that comes together with Esc: 0 of 20 words were whole in [the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window), and 20 of 20 this way. When the key did something else in the window, the next picture covers the page again and takes the keys back. Tab into a page comes a turn later, and a letter typed within that turn is lost.
 
-- At Esc in Search the trial gave the keys back to the page at the key itself: 20 of 20, and 0 of 20 in the next turn when the next letter comes at once (20 of 20 when it comes 10 ms later). Here `keys` is posted and comes a turn later. What ends Search knows only the window, so it is measured and decided there.
-- The browser wakes the window with `blood_win_wake_ui`. Without it all goes on, up to 100 ms late, and nobody would notice. So the step brings a test that fails when a newer Blood has another one, as `app/sleep_tests.blood` does for `pkg/desktop/wake.blood`.
+The browser wakes the window with `blood_win_wake_ui`. Without it all would go on, up to 100 ms late, and nobody would notice. `app/page_live_tests.blood` fails when a newer Blood has another one.
 
 `end_word` is called by the window, one turn after Esc. A letter that is typed within that turn still belongs to the old word. Nobody has measured how often that happens by hand.
 

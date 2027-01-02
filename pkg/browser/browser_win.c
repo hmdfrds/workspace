@@ -7,7 +7,7 @@
 // Blood draws above all child windows (its picture is the topmost layer, pkg/ui/win/shell_win.c:3218 of v0.0.28), so it paints over a page that opens, and Lead stays in sight over one. Only
 // the mouse does not know that, hence `cut`.
 //
-// What was tried in a real window, with a real mouse, real keys and real input methods: workspace-evidence, docs/design/trials/1153-window ("the trial" below). Tests: browser_live_tests.blood.
+// What was tried in a real window, with a real mouse, real keys and real input methods: workspace-evidence, docs/design/trials/1153-window ("the trial" below). Tests: browser_live_tests.blood, keys_live_tests.blood.
 #include "browser_win.h"
 
 // Of our procedure on the window.
@@ -318,8 +318,8 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
     switch (code) {
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: workspace_view_to_window(); g.down = TRUE; break;
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: g.down = FALSE; break;
-        // Before Blood hears of it, which it does all the same.
-        case WM_KEYDOWN: case WM_SYSKEYDOWN: if (g.many_leads) lead(workspace_view_held((uint32_t)w)); break;
+        // Blood hears of it first, and of the keys that are gone after it.
+        case WM_KEYDOWN: case WM_SYSKEYDOWN: if (g.many_leads) { LRESULT how = DefSubclassProc(window, code, w, l); lead(workspace_view_held((uint32_t)w)); return how; } break;
         case KEYS_TO_PAGE: {
             View *v = view_of((uint32_t)w);
             if (v && g.keys == w && v->controller) ICoreWebView2Controller_MoveFocus(v->controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
