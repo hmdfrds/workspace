@@ -108,7 +108,7 @@ One line below the field says how it stands (`above` in `pkg/search/results.bloo
 | a file is not plain text, or could not be read | a yellow line with its name, "Could not be read: Wiki/pay.board and 2 more". The same for a diagram. All others are found, and the next opening tries again |
 | the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
 
-**There is no index.** Everything is read when Search opens, behind the window: 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
+**There is no index.** Everything is read when Search opens, behind the window, and a save never waits for more than one file of it ([saving](saving.md)): 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
 29 December 2026), 1.2 seconds the first time after the files were written. An index is a second truth that can be out of date. It is looked at again when
 the first letter takes more than 100 ms (`pkg/search/search_tests.blood`, "one year of data").
 
