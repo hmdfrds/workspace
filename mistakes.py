@@ -107,7 +107,7 @@ M = [
  ('63 a change in which nobody typed is left over', 'left_over.blood', '|| t.is_same() ||', '|| false && t.is_same() ||'),
  ('64 the reason about a password takes the place of the others', 'brainstorm.blood', 's.typed[ix].why.retain(|x| !x.password); s', 's.typed[ix].why = []; s'),
 ]
-ONLY = ()
+ONLY = ('8e',)
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
