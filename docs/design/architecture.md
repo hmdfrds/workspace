@@ -579,6 +579,25 @@ The state is one line in `Crashes/start` (`pkg/desktop/starts.blood`), the windo
 
 Kept apart, the names would need the right file for each old report, and a program to put both together. In the folder they are 6 MB, which nothing reads before a fault. The file also names the home folder of the account that built it, so only a build of GitHub is given to others.
 
+### What a killed one leaves behind
+
+While it runs the program has a folder of its own in the temporary folder of the computer: work that is not committed, as git keeps it, and what the scripts of pages run from and print. It goes when the program ends, or all but what a worker still has open. Whoever is killed cannot clear anything, and a password can stand in what a script printed. So the next start does it (#1195, [`room.blood`](../../pkg/files/room.blood)).
+
+```mermaid
+stateDiagram-v2
+  [*] --> held: the program starts, and locks a file in it
+  held --> [*]: the program ends
+  held --> left: it is killed, or a worker still has a file open there. Nobody has the lock
+  left --> [*]: a next start gets the lock, and clears it
+```
+
+| | Why |
+|---|---|
+| A lock says who lives | Two programs can run at once. A number of a process is given to another one later, and an age says nothing of a program that runs for weeks. The Rust compiler clears its own folders [in this way](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_incremental/persist/fs/index.html) |
+| The lock goes last, and while it is held | What could not be cleared is found again at the next start. Whoever had just made the folder and gets the lock too late sees that the file is gone, and takes a new one |
+| A worker does it, beside all others | Much can be left, and no start waits for it |
+| Where the disk has no locks nothing is cleared | Nobody knows there who lives |
+
 ## Whose folder it is
 
 The program writes only into a folder that is its own. Before #1133 it took whatever was called `Workspace` in the home folder, put its files between those of a project, and deleted what was called `.changed` there.
