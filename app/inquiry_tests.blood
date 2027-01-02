@@ -52,6 +52,91 @@ test "a page about a project that hangs is named as not known, and the other pag
     }
 }
 
+test "the last project may use all the time that is left, for nobody waits behind it (#1245)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let own = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        own.start("work/stuck")?
+        let _ = own.commit("work/stuck", "Long ago", "a.txt")?
+        let roots = repo.Roots { folders: ["${own.folder}/work"], left_out: [] }
+        own.write("Workspace/Wiki/a.md", "# One\nIt was so[^1].\n\n[^1]: Why\n    1. says it: [here](../Map/stuck/a.txt \"Long ago\")\n")?
+        let env = repo.Env { stuck: "${own.folder}/work/stuck", ..own.env.apart() }
+        // Git hangs there, so what it was given is what it took. With a share of a share it was one second of four.
+        let begun = std.sys.Clock.now()
+        let reply = said_of(Inquiry.Survey(Survey { number: 1, folder: "${own.folder}/Workspace", roots: roots.clone() }).answer(begun + 4_000_000_000, env))
+        let took = (std.sys.Clock.now() - begun) / 1_000_000
+        std.test.assert_msg(took >= 3_500, "${took} ms: ${described(reply)}")
+        // Two gits here: the first says its version and leaves half, and the second, for the main line, is the last one. Another checkout of the same project is nobody who waits.
+        let _ = own.run("work/stuck", ["worktree", "add", "-q", "-b", "two", "${own.folder}/work/two"])
+        begun = std.sys.Clock.now()
+        let places = said_of(Inquiry.Places(Places { number: 1, roots, before: [], mains: [] }).answer(begun + 4_000_000_000, env))
+        took = (std.sys.Clock.now() - begun) / 1_000_000
+        std.test.assert_msg(took >= 3_500, "${took} ms: ${described(places)}")
+    }
+}
+
+test "a main line that does not come leaves time to say what is newer in the other project (#1223)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let own = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        // The one that hangs is the last in the row, and could take all that is left.
+        for name in ["work/shop", "work/stuck"] { own.start(name)?; let _ = own.commit(name, "First", "a.txt")? }
+        let _ = own.run("work/shop", ["branch", "release/1"])
+        let _ = own.commit("work/shop", "Later", "b.txt")?
+        let _ = own.run("work/shop", ["checkout", "-q", "release/1"])
+        let roots = repo.Roots { folders: ["${own.folder}/work"], left_out: [] }
+        let reply = said_of(Inquiry.Places(Places { number: 1, roots, before: [], mains: [] }).answer(std.sys.Clock.now() + 12_000_000_000, repo.Env { stuck: "${own.folder}/work/stuck", ..own.env.apart() }))
+        std.test.assert_msg(reply.status == .Partial && reply.text.contains("1 file is newer there than in this folder: `b.txt`"), described(reply))
+    }
+}
+
+test "a project that hangs takes its share once, however many pieces the pages are asked in (#1245)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let own = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        let roots = three_projects(own, std.sys.Clock.wall().ns / 1_000_000_000)?
+        // They are asked 25 at a time: six pieces, and in each one page about the other project. Asked with every piece, the one that hangs took half of the rest each time, and the last pieces had none.
+        for n in 100..250u64 {
+            let (place, words) = if n % 25 == 24 { ("ui", "words that are not there") } else { ("stuck", "Long ago") }
+            own.write("Workspace/Wiki/a${n}.md", "# One\nIt was so[^1].\n\n[^1]: Why\n    1. says it: [here](../Map/${place}/a.txt \"${words}\")\n")?
+        }
+        let reply = said_of(Inquiry.Survey(Survey { number: 1, folder: "${own.folder}/Workspace", roots }).answer(std.sys.Clock.now() + 12_000_000_000, repo.Env { stuck: "${own.folder}/work/stuck", ..own.env.apart() }))
+        let told = [n for n in 0..6u64 if reply.text.contains("- Wiki/a${124 + n * 25}.md\n  - not in ui/a.txt any more")]
+        std.test.assert_msg(reply.status == .Partial && told.len() == 6 && reply.text.contains("- stuck: git gave no answer in time: Wiki/a100.md") && reply.text.contains("Wiki/a248.md") && !reply.text.contains("the time was up"), "${told}: ${described(reply)}")
+    }
+}
+
+test "a git that does not say what is checked out leaves time for the main lines of the others (#1245)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let own = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        // With tables only git can say it, and it hangs in the last one.
+        for name in ["shop", "stuck"] { let _ = own.run("", ["init", "-q", "-b", "main", "--ref-format=reftable", "${own.folder}/work/${name}"]); let _ = own.commit("work/${name}", "Start")? }
+        let reply = said_of(Inquiry.Places(Places { number: 1, roots: repo.Roots { folders: ["${own.folder}/work"], left_out: [] }, before: [], mains: [] }).answer(std.sys.Clock.now() + 10_000_000_000, repo.Env { stuck: "${own.folder}/work/stuck", ..own.env.apart() }))
+        std.test.assert_msg(reply.text.contains("/shop`, on the branch `main`. Main line: `main`") && reply.text.contains("/stuck`, git did not say what is checked out"), described(reply))
+    }
+}
+
+test "a worktree in which git hangs leaves time to find out who asks for the place (#1245)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let own = trial.at(dir.path(), vcs.env_of(std.sys.Env.vars_bytes()))?
+        own.start("work/shop")?
+        let _ = own.commit("work/shop", "@RequestMapping(\"/api/goods\")\npublic class Goods {\n  @GetMapping(\"\") void m();\n}", "src/Goods.java")?
+        let _ = own.run("work/shop", ["worktree", "add", "-q", "-b", "feature/csv", "${own.folder}/csv"])
+        // As git writes it down: a folder with a short name of Windows has its long one there.
+        let tree = own.run("csv", ["rev-parse", "--show-toplevel"])
+        let place = About { whom: .Door(1), open: card.Open { path: "shop/src", now: std.time.civil_from_days(20_000), pages: [] }, roots: repo.Roots { folders: ["${own.folder}/work"], left_out: [] } }
+        let reply = said_of(Inquiry.About(place).answer(std.sys.Clock.now() + 8_000_000_000, repo.Env { stuck: tree, ..own.env.apart() }))
+        std.test.assert_msg(reply.text.contains("**Asked by**") && !reply.text.contains("Requests of shop") && reply.text.contains("Could not read: "), described(reply))
+    }
+}
+
 test "a question whose time was over before its turn is told so, and nothing is asked (#912)" {
     provide { std.sys.Host, std.tasks.PoolTasks, wsl.Once } {
         let dir = std.test.TempDir.new()?

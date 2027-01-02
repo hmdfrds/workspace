@@ -88,7 +88,7 @@ The [two releases tested](https://github.com/hmdfrds/workspace-evidence/blob/d46
 
 ### Coming back after three days
 
-Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
+Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message, or of the last order, whichever is later: the plugin writes down when each conversation was last given something. An order that had just begun when the computer went off lies in the inbox and is no message yet, so before [#1301](https://github.com/hmdfrds/workspace/issues/1301) it was taken for old work. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
 
 [Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready. If a correction is still waiting, **Go on** releases it. A separate next-turn message stays in OpenCode’s queue. A [usage limit](#a-usage-limit) keeps its own deadline.
 
@@ -175,7 +175,9 @@ The chat ID lives in `chat.json`. A worker reads it, and until it answers the ch
 
 Our part says too that it is there, each time opencode has set it up (`rpc.workspaceChat.loaded`, `pkg/opencode/policy.blood`). That is needed because opencode tells of a loading only when its list of plugins reads differently (`core/src/state.ts:142`, v2.6.4 and v2.7.0), and it reads the same when a new Workspace has written our file anew. The window would keep the ticket of the part that is gone, and the first Stop would be refused.
 
-Our part names itself in its notice, and after the one of opencode it is asked who it is (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+After either notice our part is asked who it is now (`greets_again`, `pkg/opencode/control.blood`). Is it not the one that the window knows, the whole chat is asked for once more, and is open. That is one rule for every way in: a slow first loading, a folder that opencode let go after an hour at rest, our file written anew, and a folder that opencode had open before Workspace put the file there.
+
+Our part names itself in its notice too, which spares the question when the window knows it. But the name alone proves nothing: on a busy computer the notice of a part that was replaced since came behind the greeting by the new one (11 of 84 runs on GitHub, #1307), and the same part was greeted twice ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1307-greetings)).
 
 The messages are told after one question to our part. What it cannot say at once follows by itself. Only that first question takes a new ticket. The later ones just look, so a Check that somebody presses in the meantime keeps a ticket that is good.
 

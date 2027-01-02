@@ -153,7 +153,7 @@ sequenceDiagram
 | `ws tasks append ADDRESS VERSION TEXT` | Add text as given, including line breaks. |
 | `ws tasks join ADDRESS VERSION SOURCE SOURCE_VERSION` | Copy the source body into this task. Keep both pages. |
 | `ws about Map/PROJECT/FILE` | what is known of a place in the code: who works there, what changed last, its wiki pages, whom it asks and who asks it. The same as the small window beside a sentence, with longer lists |
-| `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. Below it the pages of the wiki about it, with the files they speak of and how many decisions stand there ([why](wiki.md#7-what-the-ai-is-told), #1049). An AI inside a Linux gets the paths of that Linux (#734) |
+| `ws projects` | each git repository with its folder, its branch, its main line and its other checkouts, read when it is asked. When the main line went on after the folder left it: which files are newer there, and how they are read there ([why](lead.md#an-old-page-1223-built), #1223). Below it the pages of the wiki about it, with the files they speak of and how many decisions stand there ([why](wiki.md#7-what-the-ai-is-told), #1049). An AI inside a Linux gets the paths of that Linux (#734) |
 | `ws wiki check` | which pages of the wiki say something that the code no longer has, on which only the code has moved on, and what could not be looked at ([wiki.md](wiki.md), section 6) |
 | `ws wiki delete ADDRESS`, `ws wiki undo ADDRESS` | throws a page of the wiki away as the button does, and brings the last one back to its place. The answer names the pages that still link to it (`pkg/wiki/act.blood`, #905) |
 | `ws history ADDRESS`, `ws history read ADDRESS ID` | when a page, a task or a note was changed and by whom, and what stood on it then, also of a deleted one ([wiki-history.md](wiki-history.md)) |
@@ -202,9 +202,9 @@ OpenCode can still cut out the middle after the tool returns. Before a request o
 - A password goes out neither when it is sealed nor when it is half typed (`markdown.before_values`).
 - What takes long (`about`, `branches`, `changes`, `projects` and `wiki check` read all projects) has two workers for itself, so nobody at the screen waits for it.
 - **Such a question knows its end when it comes in** (`app/inquiry.blood`, #912): 24 seconds, for whoever asks waits 30. The end travels with it to every git that is started for it, as a deadline
-  does in [gRPC](https://grpc.io/docs/guides/deadlines/) and in Go. A project gets at most half of what is left, and after the end no git is started. So a project that hangs is named as the one that
+  does in [gRPC](https://grpc.io/docs/guides/deadlines/) and in Go. A project or a step gets half of what the question has left while others wait behind it, and all of it when it is the last (`repo.Env.step`, #1245). It is half of the whole and not of the step around it, so steps within steps make no quarters. And a project that used up its half costs it once: the survey of the pages asks in pieces, and the pieces behind leave that one out (`repo.Silent`), for a later share is never longer. That list ends with the question. What nobody knows before the answer counts as waiting: whether another round of `ws changes` follows. After the end no git is started. So a project that hangs is named as the one that
   gave no answer, and the others are told. Before, it took the answer away for all, every time. Refused: to cancel the work. In Blood a git that runs goes on then, and one that is fed answers with
-  nothing and calls it well (tried with 0.0.25).
+  nothing and calls it well (tried with 0.0.25). **The price:** the only project, when it hangs, holds one of the two workers for 24 seconds and not for 6, and of three such questions at once the third hears that its time was up. Why: a project that is only slow gets its answer.
 - An answer is given after the disk has it. Whoever has gone before the window looks gives no order.
 - Whatever comes through the door is by the AI in the history: a terminal cannot show who sits at it.
 - Refused: a web server (every program and every page in a browser could knock), and a pipe for each question.
@@ -301,6 +301,7 @@ A letter is in the file 0.37 to 0.65 s after the start, also with 1,000 tasks, a
 | what 10,000 lines add to the work of a letter, in yardsticks | 15 | **18.6 to 25.8** | 7.6 to 13.0 |
 
 - **The yardstick** is a fixed piece of work that the same machine does just before and after: to walk through 10,000 lines and their words. GitHub gives six kinds of processors, on which the same program needs up to twice as long. In milliseconds a slow program on a quick machine looked like a quick one on a slow machine, and about once in 70 builds a program without a fault was called too slow (#837).
+- **The first click goes to the left margin of Today** (#1102). `Enter-Page` in `app/window.ps1` uses the scale of the window. A fixed pixel can land in chat at 150%, and among the words a link or a tag can take the click. The first letter follows at once.
 - **The work is counted in steps of the processor** (`QueryThreadCycleTime`). The times that Windows keeps for a thread go in steps of 15.6 ms.
 - **The very first start does not count.** Windows loads and scans a new file then, which took 2.7 s once.
 - **A start that took too long is measured once more, and the lower one counts (#1077).** Whatever else runs on the machine only adds time: in 33 runs the start with 1,000 tasks took 0.4 s in the middle and once 2.05 s. The run says when it measured again.

@@ -87,6 +87,8 @@ The normal quiet checks can show **no answer** before the hour. After two quiet 
 
 ## 4. The page
 
+Today takes the first keys while a worker reads the day (#1102). A long day opens at the top with the caret at the end. Typing brings the caret into view, even when the first letter got there before the day did. Scrolling to read elsewhere stops that. [Saving](saving.md) describes what happens if the day cannot be read.
+
 A day goes from midnight to midnight, local time. Nobody is torn out of a sentence by it: the page stays over midnight, and the new day is open after ten minutes without a touch, or when you choose Today in the menu (#1134; [architecture.md](architecture.md), "Who waits, and for what"). `@tomorrow` counts from the day that the page shows. `Today/2026-12-28.md` holds one page. Typing is saved after a pause of a third of a second, and at the latest two seconds after the first letter that is not saved yet (`pkg/editor/pace.blood`, #729). A failed save keeps the draft and shows the error.
 
 Another version of a day, `2026-12-28 (2).md` from here or `2026-12-28-LAPTOP.md` from a program that syncs the folder, is no page. A line at the top names the file as long as it is there (`is_beside`, `pkg/today/boxes.blood`).
@@ -129,7 +131,7 @@ stateDiagram-v2
 
 - **A day that cannot be saved can be left.** The [keeper](saving.md) also tries to leave its words in an `unsaved-…-Today.json` file for the next start. If even that fails, they are still on screen.
 - **Typed words never give way.** Did another program write in the same line, both versions stay. A click can be made again, and it was meant for the line you saw. So it gives way, and Today says so. In other lines both changes are kept.
-- **A day that was not read, or is no plain text, takes nothing.** It is never treated as an empty one. The open day is read before the first picture, all others by a worker.
+- **A day that cannot be read keeps its words.** You can already type while [Today opens](saving.md). When the page comes, your letters go after the saved words. If the read fails, [the keeper](../../pkg/today/first.blood) tries to keep your new words separately until the day can be read.
 - **A click on a card counts when the disk has it.** Until then the card waits, and nobody clicks twice (`pkg/today/linked.blood`).
 
 The test that holds this together does 3,000 random orders of typing, clicking, going to another day, saving, refusing and another program that writes (`pkg/today/keeper_tests.blood`). It found a case that no one had thought of: the disk takes a tick and says no, another program writes elsewhere on the page, and the person takes the tick back. The tick stayed, for it was taken for one of the other program. Now the page remembers what it tried, line by line (`pkg/files/unsaved.blood`).
