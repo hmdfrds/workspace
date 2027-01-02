@@ -209,6 +209,24 @@ Ten made-up pages, six of them old, 80 chats for each row, two models ([the tria
 - **What it costs:** Lead looked into the code for 62 of the 80 questions, and without the note for 2. The chats cost 44 % more.
 - **With a third model in a real opencode**, ten questions each: 6 of 6 about old pages were right, and 0 of 6 without the sentence. Once it sent a helper by itself to correct the old page, and said so.
 - **Two studies of others do not agree** whether such a sentence helps: in one it turned 4 of 100 right choices into 91, in the other nothing changed. That is why it was measured here.
+
+**When the folder holds a release.** A page speaks about the main line, and Lead reads the files of the folder. So "the code decides" made a right page old in 6 of 18 answers. `projects` therefore says at the project what git knows: which files the main line changed after the folder left it, and that a helper reads them there.
+
+```
+- shop: `C:/projects/shop`, on the branch `release/2026.11`. Main line: `origin/develop`. 2 files are newer there
+  than in this folder: `src/gift.js`, `src/hours.js`. What you read of them in this folder is not how it is today, ...
+```
+
+| The folder holds a release | The page is right, and the answer is wrong | The page is as old as the folder, and the answer is right |
+|---|---:|---:|
+| the sentence alone | 6 of 18 | 4 of 18 |
+| **up to 20 files: their names** (built, tried with 9) | 2 of 18 | 16 of 18 |
+| **more: their number** (built, tried with 412) | 1 of 18 | 13 of 18 |
+| more: their number and their folders | 2 of 18 | 13 of 18 |
+
+- Who has the main line in the folder, or work on top of it, reads nothing of this.
+- **The number misses its bar** of 14 by one, and the folders did not help. It is built all the same, for without it 4 of 18 were right. What would end it is that Lead reads a file as the main line has it ([#1312](https://github.com/hmdfrds/workspace/issues/1312)).
+- A file that only the release changed is not named: the main line has nothing newer there. A fix that was taken over into the release is not named either.
 - **Not proven:** a large project, where the place in the code is harder to find. Helpers and the checker hear nothing of it.
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real opencode [live_tests.blood](../../app/live_tests.blood).
