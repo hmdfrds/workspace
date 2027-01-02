@@ -68,7 +68,7 @@ stateDiagram-v2
 
 `pkg/changes/within.blood`, once for the two places that show code. As on a page ([find-in-page.md](find-in-page.md)) only the words are held, and the place one is at: line and bytes. Where the words stand is found anew for every picture, so a file that is unfolded, lines that arrive or two columns correct nothing.
 
-**Before the table of keys, and not after it** ([council on acts](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/acts/round-1.md), where the table is step 2 and this is step 3). What was missing is the search, and the table needs something that it can name. The key itself is asked what the council asks: is a change open? Each place binds it in one line, as all keys are bound today (`pkg/changes/entry.blood`, `pkg/map/file.blood`), and neither falls through to the search over all changes any more. Step 2 turns these two lines and the one in Settings into rows, with all others.
+**Before the table of keys, and not after it** ([council on acts](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/acts/round-1.md), where the table is step 2 and this is step 3). What was missing is the search, and the table needs something that it can name. The key itself is asked what the council asks: is a change open? Each place binds it in one line, as all keys are bound today (`pkg/changes/entry.blood`, `pkg/map/file.blood`), and neither falls through to the search over all changes any more. Step 2 turns these two lines and the one in Settings into rows, with all others. The chosen row of a list (#1131) has no part in it: this bar has no list.
 
 ### What it costs
 
