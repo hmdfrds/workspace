@@ -92,7 +92,7 @@ M = [
  ('57 the next page stands scrolled', 'brainstorm.blood', '    s.rolls.page = look.Roll {}\n', ''),
  ('58 all wait for the one that rests', 'given.blood', 'if met.contains(x.name) { continue }', 'if met.len() > 0 { continue }'),
 ]
-ONLY = ()
+ONLY = ('39', '57')
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
