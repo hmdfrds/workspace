@@ -115,6 +115,7 @@ stateDiagram-v2
   gone --> [*]: the workers finish without a window
 ```
 
+- A change in Secrets that the vault refused, or has not answered, holds the window too, and only the person can say what becomes of it ([secrets.md](secrets.md#a-change-that-is-not-in-the-file-yet), #1325). The pages are saved meanwhile. What goes to the AI waits, for the close can still be taken back. "Close anyway" there is a sign of its own (`Leaving.without_secrets`): it gives up no page, and an answer that comes later is still heard, so a new name reaches the notes.
 - Once the passwords have names, and the vault has what was decided in Secrets ([secrets.md](secrets.md)), a save still waiting after 1.2 seconds says "Saving 2 pages", with the button "Close anyway". Enter and Esc are not the button: whoever is still typing must not press it. Both are from VS Code (`nativeTextFileService.ts`:64-76, `window.ts`:512-535).
 - **Somebody signs out or switches the computer off.** Windows asks each window first. Workspace says no, with the reason "Saving your pages", and closes as after the cross; Windows then goes on by itself (`pkg/desktop/session.blood`). When it takes about a second or longer, Windows shows the reason with "Sign out anyway" and "Cancel". Before, the window said yes and was ended at once: in a real sign-out 3 of 20 letters were lost on a quick disk and all 20 on a slow one, and now none (workspace-evidence, `docs/design/trials/938-session-end`). To say yes and to hold the next answer until all is saved, as Chromium does (`BrowserProcessImpl::EndSession`), was tried too: the thread of the window stands still meanwhile, and ours is the one that gives the last words away. Whoever ends the session by force still loses what was typed since the last save.
 - It waits for what a person did to the pages, not for all work: a copy for the backup or a project that hangs needs no window. For that the program waits afterwards, and gives up when nothing was finished for 75 seconds (`app/crew.blood`).
@@ -225,7 +226,7 @@ Refused, disconnected, paused or closed before the last arrow: the words are bac
 
 - The value for "Show" and for the clipboard comes with the answer. Whoever pressed "Hide", went to another place or asked for another one meanwhile does not get to see it.
 - A new name goes into the vault first, and only then into the notes. When the vault refuses it, no note is changed.
-- What was typed into the form of a secret is there again when the disk refuses it. For a new password the form opens with a click and not by itself ([why](secrets.md#when-an-agent-needs-a-new-secret)).
+- What was typed into the form of a secret is there again when the disk refuses it, and holds the window at the close. For a new password the form opens with a click and not by itself ([why](secrets.md#when-an-agent-needs-a-new-secret)).
 - Looking through notes for old passwords does not stand in the line: it can take long, and any folder can be typed for it.
 
 **A password still being written** ([#1110](https://github.com/hmdfrds/workspace/issues/1110)) holds the whole edit in memory. Enter, leaving the page and closing the window all keep it there. Only the affected page waits. A different day can save while this one is off screen. No new version of the held edit reaches History, a recovery file or a message.

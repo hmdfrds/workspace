@@ -96,7 +96,7 @@ The person and the command both edit the entry they saw. The comparison includes
 
 A later reading for the screen cannot change what a click meant. Add still needs a free name when the clipboard answers. Replace needs the chosen entry. If only the details changed, the form shows what the file holds and a second Save is a new decision. A rename can go through with those details intact ([#925](https://github.com/hmdfrds/workspace/issues/925)). An address is taken apart only on the entry from which it came.
 
-Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. A form opened again before an answer takes the new rows only if nobody has changed them. Otherwise the second edit still compares with the details it showed. A name typed in that second form stays. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
+Undo of a change needs the entry exactly as that change left it. Only a confirmed local rename can carry the same Undo to a new name. A Save right after a local Replace waits for its answer. Undo of a deletion needs the name to be free and restores each former name that is still free ([#807](https://github.com/hmdfrds/workspace/issues/807)).
 
 ## When an agent needs a new secret
 
@@ -143,7 +143,7 @@ stateDiagram-v2
 
 When somebody else took the name meanwhile, the request of an agent ends, and the agent chooses another one. A password that one types oneself stays, as after any refusal, for it may stand nowhere else: **Cancel** gives it up, and then it can have another name.
 
-**At the close** a decision counts like a password in a page (#1095, [saving.md](saving.md)): the window waits until the vault has it. Refused, before the cross or after it, it says so with the reason, tries the same words again every two seconds, and has no "Close anyway". **Keep editing** leads back, and **Cancel** in Secrets gives it up. Words that were typed and never decided go with the window, as with Cancel. Tests: "Close in the same frame …" and "a password decided in Secrets …" in `app/leaving_tests.blood`.
+**At the close** a new password that was decided here counts like one in a page (#1095, [saving.md](saving.md)): the window waits until the vault has it. Refused, before the cross or after it, it says so with the reason, tries the same words again every two seconds, and has no "Close anyway". **Keep editing** leads back, and **Cancel** in Secrets gives it up. Words that were typed and never decided go with the window, as with Cancel. Tests: "Close in the same frame …" and "a password decided in Secrets …" in `app/leaving_tests.blood`.
 
 One pending request. While it waits, a person cannot begin one of their own: the page says so, and **Cancel** makes room. Asking again with the same name, method and details returns its ticket. A different offer is refused while this one waits. The last 200 answers belong to this window only. Cancel or Esc discards the entry before Save and is the refusal that the agent hears about. Going to another place decides nothing: the letters are gone, and the request waits in the menu as before. A late press or clipboard answer for it has no say in a later decision. A lost answer, restart or unknown ticket is no reason to try again automatically.
 
@@ -153,6 +153,33 @@ The [worker](../../pkg/secrets/keeper.blood) writes the value and visible detail
 
 [Two proposals and their objections](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1173-new-secret/design.md) · [Selection and delayed paste](https://github.com/hmdfrds/workspace-evidence/blob/f966da7bef0bd4afd3317c0b009824130f49a5b7/docs/design/trials/1173-new-secret/input.md) · [Windows password fields](https://learn.microsoft.com/en-us/dotnet/api/system.windows.forms.textbox.passwordchar?view=windowsdesktop-10.0#remarks) · [Why a password stays out of arguments](https://www.1password.dev/cli/reference/management-commands/item)
 
+## A change that is not in the file yet
+
+Details, a new name, a new value, a deletion, its Undo and a new secret from the clipboard ([#1325](https://github.com/hmdfrds/workspace/issues/1325)). A refused one went with the window when somebody closed it, and nobody was told. Now what a person decided, and the vault is not known to have, holds the window ([`going.blood`](../../pkg/secrets/going.blood)):
+
+```mermaid
+stateDiagram-v2
+  [*] --> going: Save, Delete, Undo, or the clipboard answered
+  going --> over: the file has it
+  going --> form: refused, and it has a form
+  going --> said: refused, and it has none
+  form --> going: Save
+  form --> over: Cancel
+  said --> over: it was read, or the window closed with "Close anyway"
+  over --> [*]
+```
+
+- **The program never tries such a change again by itself.** It was decided about an entry as it was seen. Somebody else can have changed it since, and a second try does not know whether the first one landed late. A new password is another thing: nobody else has it, and its name must be free, so that one is tried every two seconds ([#1354](https://github.com/hmdfrds/workspace/issues/1354): it does not know its own late first try yet).
+- **One at a time for each entry,** under its old name and its new one: "db is still being saved." A second change would hear that somebody changed the entry, and that was we ourselves. Only a Save behind a Replace waits for its answer.
+- **A form that comes back takes no keys.** A second Enter, or one that is still held down, would write over what nobody has read. It stands there with the reason until **Save** or **Cancel**, also over another page. When another form is open by then, it waits behind that one. **Edit** and **Delete** of its entry lead to it.
+- **When the entry is another one by now,** the form keeps its words and takes the entry as it stands in the file. The next Save is a new decision. Only a password that was to be taken out of an address has to be pressed again, for it belonged to the old value.
+- **At the close** the window says what was refused and why, and names everything that is not known to be in the vault. **Go to Secrets** puts the refused form in front, and a form or a new password that is being typed stays behind it. **Close anyway** gives up the change and nothing else: words of a page still hold the window. Without an answer it says after 1.2 seconds what it waits for, with **Keep editing** and **Close anyway**.
+- **The pages are saved meanwhile,** once and then every two seconds, for the question can stand there for hours.
+- After "Could not check" nobody says that it is not saved. Nobody knows.
+- Accepted: a refused deletion, new value or Undo has no form. It is said on the page, and when that was one picture before the cross, the window goes. Its value is not kept either: copy it again.
+
+Considered: to try again by itself as for a new password. It wrote over what another program had changed, and a late first try made the second one a conflict with ourselves. To wait for the flags of the pages (`app/kept.blood`): they ask for all files, and behind them the close cannot be taken back. VS Code saves, names what is left and offers to stay or to close anyway; it does not try again either (`workingCopyBackupTracker.ts`:112-187, 238-277, 1.151.1). [Three rounds with a critic](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1325-refused-detail/critic.md).
+
 ## What has to hold
 
 | | Test |
@@ -161,6 +188,9 @@ The [worker](../../pkg/secrets/keeper.blood) writes the value and visible detail
 | An edit, a clipboard answer and Undo still belong to the entry that was chosen | `pkg/secrets/version_tests.blood` and `pkg/command/command_tests.blood` |
 | Read damaged files and keep a complete detail, including unusual letters | `pkg/vault/odd_tests.blood` |
 | A refused save and a lost answer after saving are told apart | `pkg/secrets/keeper_tests.blood` |
+| Each change holds the window from the press to its answer, and a refused one until it was read | `pkg/secrets/going_tests.blood` and `app/leaving_tests.blood` |
+| A form that comes back is saved by no Enter that was meant for another one | `pkg/secrets/going_tests.blood` |
+| Nothing else of an entry begins while a change of it is on its way | `pkg/secrets/going_tests.blood` and `pkg/secrets/version_tests.blood` |
 | In a small window nothing in the form is cut: "Cancel" and "Save" have a row of their own, the other buttons go on in the next one, and the name of a detail takes at most 30 % of its row (#1060) | `pkg/secrets/edit_tests.blood` |
 | Nothing is written before Save, and nothing at all by Escape or by going elsewhere | `pkg/secrets/edit_tests.blood` |
 | A request that comes, or waits, moves nothing and takes no key, above the old passwords too | `pkg/secrets/request_tests.blood` |
