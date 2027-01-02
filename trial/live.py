@@ -17,7 +17,7 @@ ALL = [
     ("d: an order gets its number when it arrives", P, OWN, "const nr = "),
     ("f: our interrupt does not ask whose work it ends", P, SPARED, ""),
     ("g: an order does not wait for our interrupt, which comes 80 ms late", P, STILL, LATE),
-    ("h: a newer order that has arrived is enough", P, "if (n.works < w.stop) { await quit(n, n.due >= w.stop); return }", "if (n.due < w.stop) { await quit(n); return }"),
+    ("h: a newer order that has arrived is enough", P, "if (n.works < w.stop) { await prevent(n, n.due >= w.stop); return }", "if (n.due < w.stop) { await prevent(n); return }"),
 ]
 
 

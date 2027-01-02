@@ -44,7 +44,7 @@ ALL = [
     ("the guard does not read the file", P, "const h = await hold(p.top), f = await written(p), now = later(h, f)\n      return", "const h = await hold(p.top), f = {ours:true}, now = later(h, f)\n      return"),
     ("a file that cannot be read stops nobody", P, "stop:f.why ? Infinity : now.stop", "stop:now.stop"),
     ("a copy of ours counts as ours", P, "{ours:at.some(x => x.chat === p.top), ", "{ours:true, "),
-    ("an order that has only arrived is enough for a request", P, "if (n.works < w.stop) { await quit(n, n.due >= w.stop); return }", "if (n.due < w.stop) { await quit(n); return }"),
+    ("an order that has only arrived is enough for a request", P, "if (n.works < w.stop) { await prevent(n, n.due >= w.stop); return }", "if (n.due < w.stop) { await prevent(n); return }"),
     ("the window ends what is newer", P, "if (n.works >= nr || n.due >= nr && !n.flies) return {ok:true, spared:true}", ""),
     ("an order does not wait for our interrupt", P, "      if (first && !p.parent) await tell(p.top)\n      await still(n)", "      if (first && !p.parent) await tell(p.top)"),
     ("a cancelled helper of before holds an order back", P, " && !turnOf(rows).messages.length)", ")"),

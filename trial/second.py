@@ -7,6 +7,7 @@ U = "pkg/opencode/setup.blood"
 G = "pkg/opencode/policy.blood"
 ALL = [
     ("the guard takes the first line with its id, whatever the place", G, "x.chat === p.top && (x.linux ?? '') === p.linux)", "x.chat === p.top)"),
+    ("an interrupt that opencode did not confirm is enough", G, "?.interrupted !== true) throw", "?.interrupted === null) throw"),
     ("the session does not say its place", O, ",\\\"linux\\\":${std.json.encode(door.linux)}}}\"", "}}\""),
     ("a session of another place keeps its words", O, "== f.name && word_in(m, \"workspace\", \"linux\") == door.linux)", "== f.name)"),
     ("a newer order leaves what stands in its turn", G, "for (const id of [...open, ...turn]) all.add(id); open = []; turn = [] }", "for (const id of open) all.add(id); open = [] }"),
