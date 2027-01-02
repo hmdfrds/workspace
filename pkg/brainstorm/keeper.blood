@@ -1,0 +1,86 @@
+/// The only file of the area that writes. It reads the newest record, applies one deed or everything that one agent handed in, and puts it back only while the file is still the one that
+/// it read. When somebody else was quicker it reads and applies once more, so nothing is written over, and no two texts are ever joined. What changes nothing is not written: the same
+/// record gives the same text, and `files.replace_seen` leaves that alone.
+/// Design: docs/design/brainstorming.md, "Who writes". Tests: keeper_tests.blood.
+namespace brainstorm
+
+/// Where all of them lie. `folder`: that of the workspace.
+pub fn place_of(folder: str) -> str { "${folder}/Brainstorms" }
+
+/// It lives with the worker for files. `folder`: that of the workspace. `acts`: what it did to the files and for whom, which the history takes.
+/// `unsure`: what the history hears later. It hears of each change once: told twice that there was nothing before, it takes the second one for another file (pkg/history/plan.blood, `put`).
+pub struct Keeper { folder: str, acts: Vec<files.Act> = [], unsure: files.Unsure = files.Unsure {} }
+
+/// `Said`: what the rules say, and the disk has it. In all other cases nothing is taken: `Touched` and `Other` as in `Read`, `Not`: it cannot be read or written and is as it was,
+/// `Unknown`: the disk did not say whether it has it. To press, hand in or begin the same once more does no harm then.
+pub enum Kept<T: std.Storable> { Said(T), Touched, Other, Not, Unknown }
+
+/// A brainstorm gets its file, named after the moment it was begun, as a task is. `time`: "20270101-101500". A name that somebody has already goes to nobody else: two that begin in the
+/// same second get different ones, and the very same one that is begun once more is the one that is there. `Unknown`: the file may be there, and the disk did not say that it stays.
+pub fn Keeper.begin(mut k: Keeper, time: str, r: Record) -> Kept<str> needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(place_of(k.folder))? } catch { std.sys.IoError { .. } => return .Not }
+    for nr in 1..MANY {
+        let file = if nr == 1 { "${time}.json" } else { "${time}-${nr}.json" }
+        let (path, from) = ("${place_of(k.folder)}/${file}", k.acts.len())
+        try { files.create(path, text_of(r), mut k.acts)? } catch { std.sys.IoError { kind, .. } => {
+            // It got its name, and only a flush failed after that. `files.create` has told the history.
+            if k.acts.len() > from { k.unsure.told(path); return .Unknown }
+            // The disk can have taken it and say no all the same, so what is there decides. A name that was taken before is no new file, and there is nothing to tell.
+            // Only a server for NFS that dies in just that moment can say so of a name that it has given itself (the manual of link(2), "BUGS"). It is the right one then too, and the history
+            // takes it for that of another program.
+            if !(kind is .Exists) { k.unsure.keep(files.Act { path: path.clone(), now: .Some(std.bytes.of_str(text_of(r))) }) }
+            let there = try { files.raw(path)? } catch { std.sys.IoError { .. } => return .Unknown }
+            k.unsure.seen(path, there, mut k.acts)
+            let is_mine = there is .Some(bytes) && files.text_in(bytes) == .Some(text_of(r))
+            if kind is .Exists { if is_mine { return .Said(file) } else { continue } }
+            return if is_mine { .Unknown } else { .Not }
+        } }
+        k.unsure.told(path)
+        return .Said(file)
+    }
+    .Not
+}
+/// So many may begin in one second [choice]. A disk that calls every name taken would be asked for ever.
+priv const MANY: u64 = 100
+
+/// `seen`: as in `did`.
+pub fn Keeper.press(mut k: Keeper, file: str, seen: u32, d: Deed, at: str) -> Kept<Went> needs { std.sys.Fs } {
+    k.change<Went>(file, false, |r: Record| -> Went { did(r, seen, d, at) }, |w: Went| -> Option<Record> { match w { .Done(n) => .Some(n.clone()), .Nothing | .Refused(_) => .None } })
+}
+
+/// Everything that waits for this brainstorm: one look at the file, one write and one line in the history, however many calls they are. `room`: as in `handed`.
+pub fn Keeper.hand_in(mut k: Keeper, file: str, calls: Vec<Call>, at: str, room: u64) -> Kept<Handed> needs { std.sys.Fs } {
+    k.change<Handed>(file, true, |r: Record| -> Handed { let (record, says) = handed(r, calls, at, room); Handed { record, says } }, |h: Handed| -> Option<Record> { .Some(h.record.clone()) })
+}
+pub struct Handed { record: Record, says: Vec<str> }
+
+/// A part hears what the person said in the brainstorm that it is a part of. Asked for each part after its whole was written, and once at the start: when the power went between the two
+/// files, the part hears it then. None: it knows everything.
+pub fn Keeper.follow(mut k: Keeper, part: str, whole: Record, at: str) -> Kept<Option<Record>> needs { std.sys.Fs } {
+    k.change<Option<Record>>(part, false, |r: Record| -> Option<Record> { from_above(r, whole, at) }, |n: Option<Record>| -> Option<Record> { n.clone() })
+}
+
+/// So often somebody else may be quicker, one after the other [choice].
+priv const TRIES: u64 = 5
+
+priv fn Keeper.change<T: std.Storable>(mut k: Keeper, file: str, ai: bool, change: |Record| -> T, next: |T| -> Option<Record>) -> Kept<T> needs { std.sys.Fs } {
+    let path = "${place_of(k.folder)}/${file}"
+    for _ in 0..TRIES {
+        let bytes = try { files.raw(path)? } catch { std.sys.IoError { .. } => return .Not }
+        k.unsure.seen(path, bytes, mut k.acts)
+        let text = files.text_in(bytes ?? return .Not) ?? return .Touched
+        let r = match read(text) { .Is(r) => r.clone(), .Touched => return .Touched, .Other => return .Other }
+        let said = change(r)
+        let .Some(n) = next(said) else { return .Said(said) }
+        let from = k.acts.len()
+        let wrote = files.replace_seen(path, text, text_of(n), mut k.acts)
+        for ix in from..k.acts.len() { k.acts[ix].ai = ai }
+        match wrote {
+            .Saved => return .Said(said)
+            .Changed => {}
+            .Unreadable | .Refused => return .Not
+            .Unknown => { if k.acts.len() == from { k.unsure.keep(files.Act { path: path.clone(), was: bytes.clone(), now: .Some(std.bytes.of_str(text_of(n))), ai }) }; return .Unknown }
+        }
+    }
+    .Not
+}
