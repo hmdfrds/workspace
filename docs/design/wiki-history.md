@@ -77,7 +77,7 @@ A change can still be [not sure](saving.md#how-it-works-now) when its worker ans
 
 A reading already under way may have seen either version. The [rule for a save during a reading](https://github.com/hmdfrds/workspace/issues/1135) leaves that page for the next look. Once a whole reading can answer, it settles what is not sure before the versions go into Git. A failed read settles nothing. If Git then refuses the versions, keep the answer for the next try. What was written meanwhile is then put behind the refused changes once more, and the borders between them stay: a confirmed write without a receipt is joined to no typing on either side, and typing that was ended, because an old version goes back, is joined to nothing after it, also when Git had it at that moment (`Stage` in `pkg/history/plan.blood`).
 
-[Why this order](https://github.com/hmdfrds/workspace-evidence/blob/49def77e82459d717311b153760199dc034b3f3c/docs/design/trials/1235-next-look/earlier.md). An answer still in memory ends with this run. A version overwritten before we could see it may be lost to History. Identical bytes left by somebody else look the same.
+[Why this order](https://github.com/hmdfrds/workspace-evidence/blob/49def77e82459d717311b153760199dc034b3f3c/docs/design/trials/1235-next-look/earlier.md). When the program ends before the answer, `written.json` still has the names of the bytes before and after, so a page that holds just those is known as ours at the next start (#1288). A version overwritten before we could see it may be lost to History. Identical bytes left by somebody else look the same.
 
 ## Measured
 
