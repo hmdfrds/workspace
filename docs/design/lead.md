@@ -179,10 +179,67 @@ What falls short, and what is not proven:
 
 - The bar for the last row of the first table was "never", and round 6 missed it. The words went in because no sum of round 6 is worse. In round 8 one is: the right page or task was on the screen 22 times of 24, and 23 times before. The two that stayed closed were answered rightly in the chat. The 2 of round 6 are one request in which Haiku read the sentence and did not follow it. Between its 2 and the 0 of round 8 may be luck. Rounds 1, 2, 4 and 5, and the eight untouched requests after round 3, missed their bar with new words as well; the record has each of them.
 - Two rules speak of one question: who changed something is asked of `changes` first, and for a page or a task of `history`. For the rates Haiku asked `changes` in 5 of 6, and then opened the right page each time. In round 7 that cost two of them the date.
-- Lead believes an old page of the wiki ([#1223](https://github.com/hmdfrds/workspace/issues/1223)).
 - One small made-up shop, two models of one maker, in the program `claude` and not in opencode, each request alone.
 
 Tests: [story_tests.blood](../../pkg/history/story_tests.blood), [told_tests.blood](../../pkg/changes/told_tests.blood), [assistant_tests.blood](../../app/assistant_tests.blood).
+
+## An old page (#1223, built)
+
+A page of the wiki says what was true when somebody wrote it. Asked "how long does a login last?", Lead read the page and answered with the twelve hours of last month, and the code says eight.
+
+```mermaid
+flowchart LR
+  Q["How long does a login last?"] --> P["Lead reads Wiki/login.md:<br>twelve hours"]
+  P --> N["behind it, for the AI alone:<br>for how it is today the code decides"]
+  N --> C["reads the place in the code:<br>eight hours"]
+  C --> A["eight hours. The page still says twelve"]
+```
+
+- **The same sentence stands behind each page that Lead reads, or in which a search found something.** Once for a page in a chat. A link to a page is no reading of it, so the sentence still stands where the page itself is read. It asks for two things: read the place in the code too, and say when the two differ.
+- **It works nothing out.** So it reaches a page that names no code, and nobody waits for git.
+
+Ten made-up pages, six of them old, 80 chats for each row, two models ([the trial](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1223-left-behind/README.md)). Right is an answer that says what is true today:
+
+| | Old, and names its code | Old, names no code | Right pages |
+|---|---:|---:|---:|
+| without a note | 5 of 32 | 0 of 16 | 32 of 32 |
+| the program says which pages no longer fit, as `ws wiki check` does | 32 of 32 | 3 of 16 | 32 of 32 |
+| **the same sentence for every page** (built) | 30 of 32 | 16 of 16 | 32 of 32 |
+
+- **What it costs:** Lead looked into the code for 62 of the 80 questions, and without the note for 2. The chats cost 44 % more.
+- **With a third model in a real opencode**, ten questions each: 6 of 6 about old pages were right, and 0 of 6 without the sentence. Once it sent a helper by itself to correct the old page, and said so.
+- **Two studies of others do not agree** whether such a sentence helps: in one it turned 4 of 100 right choices into 91, in the other nothing changed. That is why it was measured here.
+
+**When the folder holds a release.** A page speaks about the main line, and Lead reads the files of the folder. So "the code decides" made a right page old in 6 of 18 answers. `projects` therefore says at the project what git knows: which files the main line changed after the folder left it, and that a helper reads them there.
+
+```
+- shop: `C:/projects/shop`, on the branch `release/2026.11`. Main line: `origin/develop`. 2 files are newer there
+  than in this folder: `src/gift.js`, `src/hours.js`. What you read of them in this folder is not how it is today, ...
+```
+
+| The folder holds a release | The page is right, and the answer is wrong | The page is as old as the folder, and the answer is right |
+|---|---:|---:|
+| the sentence alone | 6 of 18 | 4 of 18 |
+| **up to 20 files: their names** (built, tried with 9) | 2 of 18 | 16 of 18 |
+| **more: their number** (built, tried with 412) | 1 of 18 | 13 of 18 |
+| more: their number and their folders | 2 of 18 | 13 of 18 |
+
+- Who has the main line in the folder, or work on top of it, reads nothing of this.
+- **Every folder that the main line has left behind reads it, a task of yesterday too.** There it says the same and is as true: what was merged since is not in the folder.
+- **Where releases are merged forward** the two parted in several places (DSpace: two and three). A file counts when the main line has it another way than in each of them, or when the folder still has it as it was in one of them. What only the release changed again stays out, with one exception: a release that takes back what an older release brought looks as if the main line had gone on. Then a file is told too much, which costs one reading.
+- **Gone is another thing than newer.** A file that the main line deleted or renamed is named as gone, for nobody can read it there.
+- **When git does not say it,** as in a clone without its history, Lead reads that what lies in the folder may not be how it is today, and how the main line is read. The answer then counts as incomplete.
+- **The number misses its bar** of 14 by one, and the folders did not help. It is built all the same, for without it 4 of 18 were right. What would end it is that Lead reads a file as the main line has it ([#1312](https://github.com/hmdfrds/workspace/issues/1312)).
+- A file that only the release changed is not named: the main line has nothing newer there. A fix that was taken over into the release is not named either.
+- **A limit: a page can also be ahead of the code.** It is corrected while the work is still on a branch, and a decision is written down at once ([wiki.md](wiki.md), rule 3). The sentence then calls a decision of yesterday old: 6 of 18 answers were wrong. Two other wordings were tried, 3 and 5 of 18, and the bar was 2. With the last one the smaller model opened the code less often. So the sentence stays, for without it 27 of 32 answers about old pages are wrong. What the program can know about it is [#1316](https://github.com/hmdfrds/workspace/issues/1316).
+- **Not proven:**
+  - A large project, where the place in the code is harder to find.
+  - What a real helper brings back. In the trial with a release it was played, and always right, so the table counts whether Lead asks for the main line.
+  - What it costs on the branch of an ordinary task, when the question is about a file that is not newer: how often a helper goes for nothing. #1312 makes that helper needless.
+  - The words for a file that is gone, and for a git that says nothing. They came after the trial.
+  - Helpers and the checker hear nothing of it.
+
+Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), with the real opencode [live_tests.blood](../../app/live_tests.blood), and for a folder that is behind [vcs/newer_tests.blood](../../pkg/vcs/newer_tests.blood), [repo/newer_tests.blood](../../pkg/repo/newer_tests.blood) and [places_tests.blood](../../app/places_tests.blood).
 
 ## What comes next
 
