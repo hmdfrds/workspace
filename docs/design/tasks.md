@@ -168,7 +168,7 @@ Only you ask for work. Creating a task leaves the work itself for later. Sending
 
 **Give a page.** From the card, the open page or its line in Today, Workspace [checks the saved words](../../pkg/tasks/give.blood) against the page you chose. A changed, missing or unsaved page stops the request. The same goes for a password still in the text. Check the page and try again. The AI reads the file later, so it can still see an edit made after this check.
 
-**Add to the page while the AI works** (#1137). Just write. When a helper is done, its report asks Lead to read the page again before it answers, and what came in meanwhile belongs to the wish.
+**Add to the page while the AI works** (#1137), or below a line of Today (#1250). Just write. When a helper is done, its report asks Lead to read the page again before it answers, and what came in meanwhile belongs to the wish.
 
 ```mermaid
 sequenceDiagram
@@ -192,8 +192,16 @@ sequenceDiagram
 
 - **Nobody is sent to work for a mended word or a private note**: 0 of 7. In one of them the answer says that the note asks for nothing.
 - **The program reads nothing and keeps nothing for it.** The number in front of the helper's order names the line, and the message of the line names the page ([lead_tool.blood](../../app/lead_tool.blood)). So no words of the page go anywhere because of the note. The window may be closed.
+- **A line of Today without a page goes with its place**, `The line: Today/2026-12-24.md` ([giving.blood](../../app/giving.blood)). Lead reads there what is set in below the line: points that you did not select, and those that you add while it works. The other lines of the day are none of the wish. [Measured](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1250-below-a-line/README.md) in the same shop:
+
+| | added while it works | there already, not selected | works on another line of the day |
+|---|---|---|---|
+| before | 0 of 5 | 0 of 2 | 0 of 11 |
+| **the message names the day, and the report asks for it again** | **20 of 20** | **10 of 10** | **0 of 46** |
+
+- **The price:** Lead reads the whole day for each such line, so the AI provider gets its other lines too. Before, it read a day only when you asked about it. While a password without a name stands anywhere on that day, the line is not sent, as with the page of a task.
 - **You see nothing of it.** It is made anew for each request and not stored in the chat.
-- **Not covered:** what you add after the answer needs "Reply". Words below a line in Today have no page that could be read again. When OpenCode has shortened a long chat and the message of the line is gone, there is no note.
+- **Not covered:** what you add after the answer needs "Reply". When a line of Today has a page, Lead is sent to that page, and not to what stands below the line on the day. When OpenCode has shortened a long chat and the message of the line is gone, there is no note.
 
 Tests: [lead_tool_tests.blood](../../app/lead_tool_tests.blood), and with the real OpenCode [live_tests.blood](../../app/live_tests.blood).
 

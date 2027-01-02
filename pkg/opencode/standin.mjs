@@ -4,7 +4,7 @@
 //
 //   "CALL <tool> {…}"                 -> uses that tool, then "Tool said: …"
 //   "LINES" on a task                -> the line numbers visible in this request
-//   A task adds "The page: Tasks/…" between its title and (line 47).
+//   A task adds "The page: Tasks/…" between its title and (line 47), and a line of a day "The line: Today/…".
 //   lead, "why …" with (line 47)      -> "47: Because …"
 //   lead, "<what> in <folder>" (…)    -> an order "47: <what>" to a helper, then, when that is done, "47: Done."
 //   helper, "WORK 47 <what> in <folder>" -> one commit in that folder
@@ -17,7 +17,7 @@
 import http from 'node:http'
 
 const words = m => typeof m?.content === 'string' ? m.content : (m?.content || []).map(c => c.text || '').join(' ')
-const assigned = text => text.match(/([^\n]*)(?:\nThe page: Tasks\/[^\n]+)?\n\n\(line (\d+)\)/)
+const assigned = text => text.match(/([^\n]*)(?:\nThe (?:page: Tasks|line: Today)\/[^\n]+)?\n\n\(line (\d+)\)/)
 // What the program adds for Lead is no word of anybody: it is counted, and the rest is answered as if it were not there.
 const NOTE = /<note from="the program, not the person">.*?<\/note>/gs
 function without_notes(messages) {
@@ -26,7 +26,7 @@ function without_notes(messages) {
     const text = words(m), found = m.role === 'user' ? text.match(NOTE)?.length ?? 0 : 0
     if (!found) return [m]
     const own = text.replace(NOTE, '').trim()
-    if (text.startsWith('<background-result ')) notes.again.push(...text.match(NOTE).map(n => n.match(/read (Tasks\/.+) again/)?.[1]))
+    if (text.startsWith('<background-result ')) notes.again.push(...text.match(NOTE).map(n => n.match(/read ((?:Tasks|Today)\/.+) again/)?.[1]))
     else notes[own ? 'beside' : 'alone'] += found
     return own ? [{ ...m, content: own }] : []
   })
