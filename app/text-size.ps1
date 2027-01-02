@@ -49,6 +49,16 @@ $page = (1..400 | ForEach-Object { "Line $_ with words that are long enough" }) 
 $env:WORKSPACE_FOLDER = $folder
 $before = (Get-ItemProperty $key -ErrorAction SilentlyContinue).TextScaleFactor
 
+# Where the sign stands in the page, as soon as it does, or -1 when it is gone again. A disk can take seconds to keep it (#1179).
+function Wait-Sign([IntPtr]$Window, [string]$Sign, [bool]$There) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ((($place = (Read-Shared $file).IndexOf($Sign)) -ge 0) -ne $There) {
+        if ($clock.Elapsed.TotalSeconds -gt 60) { Save-Picture $Window 'the sign'; throw "The sign $Sign $(if ($There) { 'never came into' } else { 'never went out of' }) the file" }
+        Start-Sleep -Milliseconds 100
+    }
+    $place
+}
+
 # Clicks a place as the program counts it, types a sign there, and tells where in the page it came.
 function Find-Click([IntPtr]$Window, [string]$Sign, [double]$Letters, [int]$Down = 260) {
     $at = Get-Point $Window 330 $Down $Letters
@@ -58,11 +68,9 @@ function Find-Click([IntPtr]$Window, [string]$Sign, [double]$Letters, [int]$Down
     Send-Message $Window 0x202 0 $at    # WM_LBUTTONUP
     Start-Sleep 1
     Send-Letter $Window $Sign
-    Start-Sleep 2
-    $place = [IO.File]::ReadAllText($file).IndexOf($Sign)
-    if ($place -lt 0) { throw "The sign $Sign, typed at $Letters, is not in the file" }
+    $place = Wait-Sign $Window $Sign $true
     Send-Key $Window 8                  # Backspace
-    Start-Sleep 2
+    $null = Wait-Sign $Window $Sign $false
     $place
 }
 
