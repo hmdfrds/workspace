@@ -149,13 +149,42 @@ priv fn wait_a_bit(ms: u64) needs { std.tasks.Tasks } fails { NoAnswer } {
     try { std.tasks.sleep(std.time.millis(ms.to_i64()))? } catch { std.tasks.Cancelled { .. } => fail NoAnswer { why: "The check was cancelled." } }
 }
 
+/// How far opencode is with our part of it (`CONTROL_FILE`). It loads the parts of a folder in one go and lists none before all are there or have failed (core/src/plugin.ts:191, v2.6.4),
+/// so an empty list means that it is still at it. `Listed`: it is not this that we wait for.
+@derive(Eq)
+priv enum Part { Loading, Listed, Failed(str) }
+
+priv fn part_of(door: talk.Door) -> Part needs { http.Client } {
+    let text = try { ask(door, .Get, "/api/plugin?location%5Bdirectory%5D=${escaped(door.folder)}", "")? } catch { NoAnswer { .. } => return .Listed }
+    let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => return .Listed }
+    let .Some(list) = doc.root().get("data") else { return .Listed }
+    if !list.is_array() { return .Listed }
+    let some = false
+    let it = list.elems()
+    while it.next(list) is .Some(one) {
+        some = true
+        // One that failed can be without a name, and has its file always.
+        if word_in(one, "source", "path").replace("\\", "/").ends_with(CONTROL_FILE) && word_in(one, "state", "status") == "failed" { return .Failed(short(word_in(one, "state", "error"))) }
+    }
+    if some { .Listed } else { .Loading }
+}
+
+/// The session can exist before our part of opencode does. How long that takes is a matter of the computer and of the other plugins that the person has, so no time ends it
+/// (#1255: six seconds were too few on a busy one, and then the chat took no words until somebody pressed Check). Until then the window says that it connects.
+/// What else can be in the way gets six seconds, and then the person is offered Check.
 priv fn first_control(door: talk.Door, chat: str) -> talk.Control needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
-    // The session can exist before its local plugin is ready. Bound the cold start, then offer Check.
     let until = std.sys.Clock.now() + 6_000_000_000
     let delay = 50u64
     loop {
         try { return controls_for(door, chat, control(door, chat, "read")?)? } catch {
-            NoAnswer { starting, .. } => if !starting || std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
+            NoAnswer { starting, .. } => {
+                if !starting { return unavailable("Chat controls unavailable") }
+                match part_of(door) {
+                    .Loading => until = std.sys.Clock.now() + 6_000_000_000
+                    .Listed => if std.sys.Clock.now() >= until { return unavailable("Chat controls unavailable") }
+                    .Failed(why) => return unavailable("Chat controls unavailable. opencode says: ${why}")
+                }
+            }
         }
         try { wait_a_bit(delay)? } catch { NoAnswer { .. } => return unavailable("Check the chat") }
         delay = std.num.min(500, delay * 2)

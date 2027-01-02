@@ -55,6 +55,61 @@ test "The first control waits for the age check and opens an empty inbox (#125)"
     }
 }
 
+priv const PARTS: str = "/api/plugin?location%5Bdirectory%5D=shop"
+priv const NOT_LOADED: str = r#"{"type":"rpc.unavailable","message":"RPC is unavailable: workspaceChat"}"#
+
+priv fn parts(list: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 400, NOT_LOADED)
+    http.ClientStubCtrl.on(.Get, .Target { target: PARTS }, 200, "{\"data\":[${list}]}")
+}
+
+/// Run 53239032215 of 2027-01-02: opencode needed eight seconds to load what belongs to the folder.
+test "the chat waits as long as opencode loads, and takes words then without a click (#1255)" {
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+        let door = here()
+        door.folder = "shop"
+        parts("")
+        scope {
+            let loads = fork {
+                for asked in [4u64, 8] {
+                    while http.ClientStubCtrl.request_count() < asked { try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => break } }
+                    std.sys.Clock.Test.advance(std.time.seconds(3600))
+                }
+                http.ClientStubCtrl.clear_routes()
+                http.ClientStubCtrl.on(.Post, .Target { target: SWITCH }, 200, HELD.replace(r#""state":"stopped""#, r#""state":"open""#))
+            }
+            let control = first_control(door, "ses_1")
+            std.tasks.Task.join_ok(move loads)
+            std.test.assert_msg(control.state == talk.Run.Open && control.ticket == "second", control.why)
+        }
+    }
+}
+
+test "a part that opencode could not load is said at once, and one that it has and does not answer after six seconds (#1255)" {
+    let other = r#"{"id":"opencode.agent","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}"#
+    let ours = r#"{"source":{"type":"local","path":"C:\\shop\\.opencode\\plugins\\workspace-chat.js"},"features":{"server":true},"state":{"status":"failed","error":"Unexpected token"}}"#
+    for (list, want, late) in [("${other},${ours}", "Chat controls unavailable. opencode says: Unexpected token", false), (other.clone(), "Chat controls unavailable", true)] {
+        provide { std.sys.Clock.Test, std.tasks.PoolTasks, http.TlsNone, http.LiteralLookup, http.Client.Stub(.empty()) } {
+            let door = here()
+            door.folder = "shop"
+            parts(list)
+            scope {
+                let time = fork {
+                    if late {
+                        while http.ClientStubCtrl.request_count() < 4 { try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => break } }
+                        std.sys.Clock.Test.advance(std.time.seconds(7))
+                    }
+                }
+                let control = first_control(door, "ses_1")
+                std.tasks.Task.join_ok(move time)
+                std.test.assert_eq_str("what stands under the chat", control.why, want)
+                assert control.state == talk.Run.Unknown && (http.ClientStubCtrl.request_count() > 2) == late
+            }
+        }
+    }
+}
+
 test "a stopped chat still holds a correction and a quiet parent still holds a queued order (#125, #839)" {
     let idle = HELD.replace(r#""state":"stopped""#, r#""state":"idle""#).replace(r#"{"messages":["m1"],"helpers":[]}"#, "null")
     for (reply, people, state) in [(HELD.clone(), STEER.clone(), talk.Run.Waiting), (idle.clone(), STEER.replace("steer", "queue"), .Queued)] {
