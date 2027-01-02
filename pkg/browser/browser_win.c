@@ -65,6 +65,7 @@ struct View {
     HWND host;
     ICoreWebView2Controller *controller;
     ICoreWebView2 *page;
+    uint32_t browser;               // which one it was made by, as `g.run` counts them
     RECT at;
     ULONGLONG pressed;              // when Windows last told of a press inside
     Wait *waits;
@@ -79,6 +80,7 @@ static struct {
     const uint32_t *ours; uint64_t many_ours;
     Browser browser;
     ICoreWebView2Environment *env;
+    uint32_t run;                   // the number of the browser of `env`
     View *views;
     uint32_t keys;                  // the view that shall have the keys, 0: our window
     uint32_t last_wait;
@@ -214,10 +216,15 @@ static HRESULT STDMETHODCALLTYPE tabbed(Ear *me, ICoreWebView2Controller *from, 
 }
 TABLE(tabbed, MoveFocusRequested);
 
+// The next view asks for a browser anew.
+static void forget_browser(void) { if (g.env) { ICoreWebView2Environment_Release(g.env); g.env = NULL; g.browser = NOBODY; } }
+
 static HRESULT STDMETHODCALLTYPE broke(Ear *me, ICoreWebView2 *from, ICoreWebView2ProcessFailedEventArgs *args) {
     (void)from;
     COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;
     ICoreWebView2ProcessFailedEventArgs_get_ProcessFailedKind(args, &kind);
+    // An environment whose browser is gone makes no views any more, and another view that has failed with it may still stand there.
+    if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED && me->view->browser == g.run) forget_browser();
     // The others come back by themselves, or only a frame inside of the page is gone (WebView2.idl, the words beside each kind). One that does not answer may be at work.
     if (!me->view->closed && (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED)) put(FAILED, me->view->n, kind, NULL, 0);
     return S_OK;
@@ -383,6 +390,7 @@ static const Table made_table = { (void *)ear_ask, (void *)ear_add, (void *)ear_
 static const Table *const tables[EARS] = { &made_table, &told_table, &pressed_table, &got_table, &tabbed_table, &broke_table, &wants_table, &starts_table, &window_table, &may_table };
 
 static void make(View *v) {
+    v->browser = g.run;
     HRESULT how = ICoreWebView2Environment_CreateCoreWebView2Controller(g.env, v->host, (void *)&v->ears[MADE]);
     if (FAILED(how)) put(FAILED, v->n, how, NULL, 0);
 }
@@ -397,7 +405,7 @@ static HRESULT STDMETHODCALLTYPE there(Ear *me, HRESULT how, ICoreWebView2Enviro
     (void)me;
     if (FAILED(how) || !env || !g.views) { nobody(how); return S_OK; }
     g.env = env; ICoreWebView2Environment_AddRef(env);
-    g.browser = THERE;
+    g.browser = THERE; g.run++;
     for (View *v = g.views; v; v = v->next) make(v);
     return S_OK;
 }
@@ -542,7 +550,7 @@ void workspace_view_close(uint32_t n) {
     if (v->host) { DestroyWindow(v->host); v->host = NULL; }
     let_view(v);
     // Without it the browser ends, and with it all that it holds in memory.
-    if (!g.views && g.env) { ICoreWebView2Environment_Release(g.env); g.env = NULL; g.browser = NOBODY; }
+    if (!g.views) forget_browser();
 }
 
 // Esc in an open word of a Japanese input method does not end it in a child window (MicrosoftEdge/WebView2Feedback 5878). Closing the method and opening it again does, each step answered before the

@@ -25,7 +25,7 @@ stateDiagram-v2
 | Who calls | Only the thread of the window. Each event of the browser is copied into a queue and wakes the window, which reads it in its next turn with `heard` | WebView2 lets only that thread in. And nothing of ours runs in the middle of a call of the browser |
 | The page's files | Each request for its own address comes as `Asked`, and waits for `answer` | The browser asks nobody else: there is no server, and no port that another program could open |
 | Where it goes | Nowhere. A link, `window.open` and a script that leads elsewhere are stopped and told as `Goes`. Only the page itself may load itself anew | The window decides what a link opens |
-| How long the browser runs | From the first view to the last | With none it holds no memory |
+| How long the browser runs | From the first view to the last. When it breaks down every view says so, and the next one gets another browser | With none it holds no memory. And a browser that is gone makes no more views |
 | The first view after a start of Windows | Another thread asks for the browser part first and throws the answer away | That call took 0.4 to 3.3 s on 9 of 9 machines, and the window would stand still for as long |
 | The window is small | The browser is told that nobody sees the page | Else one that moves goes on working: 750 to 892 million cycles of the processor in a second, and 6 to 16 when it is told ([study 08](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/custom-pages/study/08-browser-cost.md)) |
 | Too much at once | More than 1,000 unread messages of one page, then it has failed `[choice]` | A page that never stops sending would fill our memory |

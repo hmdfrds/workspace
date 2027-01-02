@@ -36,6 +36,8 @@ extern service Trial {
     @target(os = "windows")
     priv fn close(handle: u64) -> i32 = "CloseHandle";
     @target(os = "windows")
+    priv fn kill(handle: u64, how: u32) -> i32 = "TerminateProcess";
+    @target(os = "windows")
     priv fn give_keys(window: u64) -> u64 = "SetFocus";
     @target(os = "windows")
     priv fn has_keys() -> u64 = "GetFocus";
@@ -88,6 +90,13 @@ priv fn turn() -> Vec<Came> needs { Trial, Views } {
 /// What the page is made of. Everything else is answered with 404.
 struct File { name: str, kind: str, body: str }
 
+priv fn serve(files: Vec<File>, view: u32, wait: i64, address: str) needs { Views } {
+    match files.find(|f| address.ends_with(f.name)) {
+        .Some(f) => answer(view, wait, 200, ["Content-Type: ${f.kind}", "Content-Security-Policy: script-src 'self'", "Cache-Control: no-store"], std.bytes.of_str(f.body))
+        .None => answer(view, wait, 404, ["Content-Type: text/plain"], [])
+    }
+}
+
 /// Turns until the page says `word`, and answers what it asks for. Gives back what was heard, each as a line.
 priv fn until(files: Vec<File>, word: str) -> Vec<str> needs { Trial, Views, std.sys.Clock, std.test.Asserts } {
     let log: Vec<str> = []
@@ -101,10 +110,7 @@ priv fn until(files: Vec<File>, word: str) -> Vec<str> needs { Trial, Views, std
                 .Goes { address, hand } => log.push("goes ${c.view}: $address $hand")
                 .Asked { wait, address, method, range } => {
                     log.push("asked ${c.view}: $method $address $range".trim())
-                    match files.find(|f| address.ends_with(f.name)) {
-                        .Some(f) => answer(c.view, wait, 200, ["Content-Type: ${f.kind}", "Content-Security-Policy: script-src 'self'", "Cache-Control: no-store"], std.bytes.of_str(f.body))
-                        .None => answer(c.view, wait, 404, ["Content-Type: text/plain"], [])
-                    }
+                    serve(files, c.view, wait, address)
                 }
                 .Took | .Left { .. } | .Pressed { .. } => log.push("keys ${c.view}")
             }
@@ -210,7 +216,7 @@ test "whoever leaves while a page opens leaves nothing behind, and the browser e
                     assert c.view > 2
                     if c.what is .Ready { process: p } { assert process == 0 || process == p; process = p }
                     if c.what is .Said { text: _ } { here += 1 }
-                    if c.what is .Asked { wait, address, method: _, range: _ } { if files.find(|f| address.ends_with(f.name)) is .Some(f) { answer(c.view, wait, 200, ["Content-Type: ${f.kind}", "Content-Security-Policy: script-src 'self'"], std.bytes.of_str(f.body)) } else { answer(c.view, wait, 404, [], []) } }
+                    if c.what is .Asked { wait, address, method: _, range: _ } { serve(files, c.view, wait, address) }
                 }
             }
             assert here == 2
@@ -223,6 +229,37 @@ test "whoever leaves while a page opens leaves nothing behind, and the browser e
             close(4)
             assert Trial.ends(browser, 20_000) == 0
             let _ = Trial.close(browser)
+            // There is another browser for whoever comes later.
+            open(5, "http://e.localhost", AT)
+            assert until(files, "here").contains("said 5: here")
+        }
+    }
+}
+
+test "when the browser breaks down every page says so, and one that is opened again is there, also beside one that has failed (#1153)" {
+    if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+    provide { std.sys.Host, Views, Trial } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        in_window(dir.path(), loader()) { _ =>
+            let files = page("say('here')")
+            open(1, "http://a.localhost", AT); open(2, "http://b.localhost", AT)
+            let process = 0u32
+            let (since, here, failed) = (std.sys.Clock.now(), 0u64, 0u64)
+            while failed < 2 && std.sys.Clock.now() - since < PATIENCE_NS {
+                for c in turn() {
+                    if c.what is .Ready { process: p } { process = p }
+                    if c.what is .Asked { wait, address, .. } { serve(files, c.view, wait, address) }
+                    if c.what is .Failed { why } { std.test.assert_eq_str("why", why, "The page has ended"); failed += 1 }
+                    if c.what is .Said { text } && text == "here" { here += 1 }
+                }
+                // PROCESS_TERMINATE
+                if here == 2 && failed == 0 && process != 0 { let browser = Trial.process(1, 0, process); assert Trial.kill(browser, 1) != 0; let _ = Trial.close(browser); process = 0 }
+            }
+            assert failed == 2
+            close(1)
+            open(3, "http://a.localhost", AT)
+            assert until(files, "here").contains("said 3: here")
         }
     }
 }
