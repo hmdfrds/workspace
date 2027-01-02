@@ -39,7 +39,8 @@ first heading among the lines with the most of the words, and without one the fi
 above the day of this week.
 
 - On the right stands where the page is: "Shop", or "Shop / Api" for the topmost page and the nearest one, for "Api" alone can be of two projects (#397, #1129). It is cut when
-  it is too long, and the title keeps its room.
+  it is too long, in the middle, for its end says the most, and the title keeps its room. In a window so narrow that nothing of it fits, two results with the same title show it below, in place of the words that
+  were found.
 - A tag is a whole tag. `#login` is not found in `#login-page`, and not in a sample in a block of code (#362). What is no tag on any page, as `#12`, is
   looked for as it is written.
 - When several lines say exactly the same, the one that was shown is opened: its number among them goes along. When the page was changed since and has
@@ -108,11 +109,15 @@ One sentence below the field says how it stands (`State.told` in `pkg/search/res
 | nothing was found | "Nothing found". With projects, the last row looks for the words in Changes |
 | one of several words is nowhere | `"timeuot" is in no page, task or note` |
 | a file is not plain text, or could not be read | in yellow "At least 3 found. Not read: Wiki/pay.board (not plain text) and 2 more", and beside nothing "Not read: Wiki/pay.board (not plain text). In the rest: Nothing found", for the word may be in there (#95, #1129). The same for a diagram. All others are found, and the next opening tries again |
-| a task, or the notes of the map, could not be read | the same sentence: "Not read: Tasks/20261224-163012.md (could not be read)", "Not read: Map/Notes.md (could not be read)". Search has both from memory, so the two areas hand on what their last look could not take in. An older text of such a file is still found (#1129) |
-| another program left a second version of a day, `2026-12-31 (2).md` | no page can open it, so it is not searched. Beside nothing it is named: "Not read: Today/2026-12-31 (2).md (another version of that day). In the rest: Nothing found". Beside results the number says "At least 3 found" and no more, for such a file can lie there for weeks |
+| a task, or the notes of the map, could not be read | the same sentence: "Not read: Tasks/20261224-163012.md (could not be read)", "Not read: Map/Notes.md (could not be read)". Notes that are not plain text are shown damaged on the map, so they are named too. Search has both from memory, so the two areas hand on what their last look could not take in. An older text of such a file is still found (#1129) |
+| another program left a second version of a day, `2026-12-31 (2).md` | no page can open it, so it is not searched. The same for the notes of the map, `Notes (2).md`. Beside nothing it is named: "Not read: Today/2026-12-31 (2).md (another version of that day). In the rest: Nothing found". Beside results the number says "At least 3 found" and no more, for such a file can lie there for weeks |
 | the window is too low for one row | "More space needed to show a result.", and Enter opens nothing that nobody sees |
 
-The sentence takes as many rows as it needs, and the results get the room that is left. Until #1129 there were up to three lines, each cut at the edge of the window: the count, what was no plain text, what could not be read.
+The sentence takes as many rows as it needs, four at most (then its middle goes), and the results get the room that is left. Its room follows from the results and the gaps, and not from which sentence stands there at the moment: "Enter shows result 1 of 30." is shorter than the number, and with a room of its own the results moved under a button that was going down. What was not read stays behind such a word too.
+
+The day on the screen is newer than its file, so the file is passed over. But not while Today has nothing of that day because it could not read it: then the words come from the file (#1129).
+
+Until #1129 there were up to three lines, each cut at the edge of the window: the count, what was no plain text, what could not be read.
 
 **There is no index.** Everything is read when Search opens, behind the window, and a save never waits for more than one file of it ([saving](saving.md)): 79 to 93 ms with a year of days, 300 pages and 40 diagrams (release build,
 29 December 2026), 1.2 seconds the first time after the files were written. An index is a second truth that can be out of date. It is looked at again when
