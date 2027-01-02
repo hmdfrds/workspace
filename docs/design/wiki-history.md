@@ -8,7 +8,7 @@
 
 A wiki page offers **Put this version back**. A task offers **Put words back** and keeps its current header. Either makes one edit by you. Ctrl+Z undoes it.
 
-While the next version loads, the last difference stays visible. The restore button waits. A click must still match the file, the chosen older version and the edit offered when the button was drawn (`pkg/history/view.blood`, #699).
+While the next version loads, the last difference stays visible. The restore button is there for every version, and where it can do nothing it says why: the version is still being read, it is how the page is now, or it has no words (#969). Before, it came and went, and took the keys from whoever went through the list with the arrows. A click must still match the file, the chosen older version and the edit offered when the button was drawn (`pkg/history/view.blood`, #699).
 
 ### Old versions
 
