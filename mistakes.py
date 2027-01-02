@@ -63,7 +63,6 @@ M = [
  ('38 any beginning opens its page', 'given.blood', 'over is .Some(x) && x.nr == s.begins {', 'over is .Some(_) && s.opened == "" {'),
  ('39 the day is not known', 'person.blood', 'match did(before, p.seen, d, p.at.day) {', 'match did(before, p.seen, d, "") {'),
  ('40 the press is not in the file', 'typed.blood', 'words: t.safe.clone(), press: press.clone() }', 'words: t.safe.clone(), press: if false { press.clone() } else { .None } }'),
- ('41 a row stays unread', 'keeper.blood', ' && !seen.bad.contains(x.name) &&', ' &&'),
  ('42 a second password without an end does not say where it is', 'brainstorm.blood', '[Reason { why, password: true }]', '[Reason { why: if why == "" { why } else { PASSWORD.clone() }, password: true }]'),
  ('43 a reason from elsewhere does not say from where', 'given.blood', '{ if here { why.clone() }', '{ if here || true { why.clone() }'),
  ('43b a press without words does not say why', 'given.blood', 'else { s.tells(about(here, x.press, why)); return .None }', 'else { return .None }'),
@@ -115,7 +114,7 @@ M = [
  ('67b a double click uses the next text', 'brainstorm.blood', '.Reuse { of, field } => if !s.gone.is_new(s.time.ms) {', '.Reuse { of, field } => if true {'),
  ('67c a double click puts two pieces away', 'brainstorm.blood', '.Away { id, away } => if !s.pieces.is_new(s.time.ms) {', '.Away { id, away } => if true {'),
  ('68 the place of the text is looked up too soon', 'brainstorm.blood', '    if s.typed_at(of, field) is .None { return }\n    if s.now is .None && s.opened != "" { s.open("") }\n', '    let early = s.typed_at(of, field) ?? return\n    if s.now is .None && s.opened != "" { s.open("") }\n    if early >= s.typed.len() { return }\n'),
- ('69 what was no text is never read again', 'keeper.blood', ' && !seen.odd.contains(x.name))', ')'),
+ ('69 what was no text is never read again', '../files/changed.blood', 'r.knows(Stamp { young: true, ..stamp })', 'r.knows(stamp)'),
  ('70 a word from above has a number', 'decided.blood', 'if ours { "${id[1..id.len]}. ${short}" } else { short.clone() }', '"${id[1..id.len]}. ${short}"'),
  ('70b nobody says which larger one', 'decided.blood', 'let larger = s.whole_of(r)', 'let larger = ""'),
  ('71 a digit in a field presses an answer', 'draw.blood', ' && !s.typed.any(|t| t.text.keys) {\n', ' {\n'),
@@ -137,8 +136,14 @@ M = [
  ('79 small letters fill the column', 'draw.blood', 'std.num.min(wide, if size < look.SMALL { TINY_WIDE } else { SMALL_WIDE })', 'wide'),
  ('80 a ready answer does not say its number', 'questions.blood', '"${ix + 1}. ${c.words}$', '"${c.words}$'),
  ('81 it does not say what it counts as resting on', 'shown.blood', 'for id in r.rests_on(e) if', 'for id in e.on if'),
+ ('82 what was written during a look is forgotten', 'keeper.blood', '{ if k.reads() && !k.written.contains(file) { k.written.push(file.clone()) } }', '{ if k.reads() && file == "" { k.written.push(file.clone()) } }'),
+ ('82b what is gone by then stays in the list', 'keeper.blood', '.Gone => l.gone.push(name)', '.Gone => {}'),
+ ('82c one that began meanwhile is not in the list', 'keeper.blood', 'for x in rows { if !all.contains(x.name) { all.push(x.name.clone()) } }', ''),
+ ('82d the open page waits for all others', 'keeper.blood', 'r.more = true; if open != "" { k.page_of(open, mut r) }', 'r.more = true; let _ = open'),
+ ('83 the first answer ends the look', 'given.blood', 'if r.nr == s.looking && !r.more {', 'if r.nr == s.looking {'),
+ ('83b a late list takes back what was heard', 'given.blood', 's.heard = std.num.max(s.heard, r.nr)', 's.heard = r.nr'),
 ]
-ONLY = ('81',)
+ONLY = ()
 def put(m):
     name, file, a, b = m; p = P / file; t = p.read_text(encoding='utf8')
     if name.startswith('27'):
@@ -153,7 +158,7 @@ if sys.argv[1] == 'check':
     print(len(M), 'mistakes,', bad, 'without a place'); sys.exit(bad > 0)
 part, parts = int(sys.argv[2]), int(sys.argv[3])
 def tests():
-    r = subprocess.run('blood test pkg/brainstorm pkg/editor -k "a field is sent by Enter" -k "in a field for several lines" -k "keeper: one that was no text" -k "area:" -k "parts:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
+    r = subprocess.run('blood test pkg/brainstorm pkg/editor -k "a field is sent by Enter" -k "in a field for several lines" -k "keeper: one that was no text" -k "area:" -k "parts:" -k "draw:" -k "given:" -k "typed:" -k "left over:" -k "keeper: one that could not be read" -k "keeper: a press that" -k "keeper: a look reads" -k "keeper: a new one takes" -k "a press that is given again" -k "what was typed the last time" --timeout 120', shell=True, capture_output=True, text=True, encoding='utf8', errors='replace')
     o = r.stdout + r.stderr; n = re.search(r'picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=\d+ refused=(\d+)', o)
     return o, n.groups() if n else None, sorted({(x, 'seen') for x in re.findall(r"rerun: blood test '(?:brainstorm\.|editor\.)?(.*?)' --engine", o)})
 o, n, _ = tests(); print('RIGHT CODE', n, flush=True)
