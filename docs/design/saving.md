@@ -176,7 +176,7 @@ stateDiagram-v2
 
 [Two designs, a critic and 115,680 orders of events](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1288-who-wrote/critic.md): a change that is told once it is decided came behind newer ones of other pages in 1,920 of 44,064 orders, one that is told at once in none.
 
-**A move with no answer** ([#1328](https://github.com/hmdfrds/workspace/issues/1328)): a page or a task goes into `Deleted` or comes back out of it, and the disk says no. It is told at once like a write, as its two halves, each with the other name (`files.Act.to`, `from`). One name alone proves nothing, for another program can take the page away, or put the same words somewhere. So both are looked at, and both halves are decided by the same look at both names (`files.landed`). Only when one of them was not read, because it was being written, does its half wait for the next look, and it then gets the same answer:
+**A move with no answer** ([#1328](https://github.com/hmdfrds/workspace/issues/1328)): a page or a task goes into `Deleted` or comes back out of it, and the disk says no. It is told at once like a write, as its two halves, each with the other name (`files.Act.to`, `from`). One name alone proves nothing, for another program can take the page away, or put the same words somewhere. So both are looked at, and both halves are decided by the same look at both names (`files.landed`):
 
 | At the old name | At the new name | The move |
 |---|---|---|
@@ -190,6 +190,7 @@ stateDiagram-v2
 - Two moves of one page, there and back, are two moves. Only the step right behind a half is its other half, for both are told at once.
 - The history has both names in its reading. The wiki does not read `Deleted`, so its keeper looks at the two names behind each reading (`Files.moved`).
 - At the next start `written.json` has both names too (`files.Mark.other`), and a step that was not done leads nowhere.
+- **One case decides them apart.** Somebody wrote at one name since, and the other one was just being written, so it was not read. The newer version cannot wait, so the half before it is another program's at once. The other half is decided by the next look and can then be yours. Considered: to close both at once. Then the history would be wrong twice instead of once.
 - **When nobody can tell, it is not ours.** That is so when somebody wrote at the old name while the new one could not be read. The news of the wiki then only say that the page "was taken away, and is back with your words", which is true either way.
 - Considered: one record for the whole move. Then everything that asks for a page by its path (the history, the marks, the news) would have to know of moves, now only what decides does. And: to ask the disk again and tell the move only once it came. Then it stands behind what was written meanwhile, as above.
 - A move that is refused before the disk was asked for the new name tells nothing, for nothing can come. When an older page of the same name lay in `Deleted` and the move lands late, it lies over that one. Its words are in the history, as before.
