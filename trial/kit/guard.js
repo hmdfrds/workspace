@@ -113,6 +113,8 @@ export default {
       n.ending = job
       try { return data(await job) } finally { if (n.ending === job) n.ending = undefined }
     }
+    // Before a step and before a request this turn has to end. When opencode did not confirm that, the old work still reached the AI (measured in #125). So then the turn fails, and nothing goes out.
+    const prevent = async (n, resume) => { if ((await quit(n, resume))?.interrupted !== true) { log({ unconfirmed: n.id }); throw Error('The old work could not be stopped.') } }
     const history = async sessionID => data(await ctx.session.context({sessionID}))
     const turnOf = rows => {
       const turn = rows.slice(rows.findLastIndex(m => m.type === 'idle') + 1), report = m => m.type === 'synthetic' && m.metadata?.source === 'subagent'
@@ -180,15 +182,15 @@ export default {
     }
     const tooOld = async (p, h, n, first = false) => {
       if (n.checked || !p.parent && sleeping(h)) return false
-      if (h.away?.ids.includes(p.id)) { await quit(n); return true }
+      if (h.away?.ids.includes(p.id)) { await prevent(n); return true }
       const rows = await history(p.id).catch(() => [])
-      if (first && wake.get(p.id) === 'cancelled' && !turnOf(rows).messages.length) { await quit(n); return true }
+      if (first && wake.get(p.id) === 'cancelled' && !turnOf(rows).messages.length) { await prevent(n); return true }
       if (recent(rows, n)) { n.checked = true; return false }
       return ordered(h, async () => {
         if (n.checked) return false
         const {messages, helpers} = p.parent ? {messages:[], helpers:[p.via]} : turnOf(rows), add = (k, xs) => [...new Set([...(h.away?.[k] ?? []), ...xs])]
         if (p.parent && !wake.has(p.parent)) wake.set(p.parent, 'cancelled')
-        await quit(n)
+        await prevent(n)
         await change(h, {away:{ids:add('ids', [p.id]), messages:add('messages', messages), helpers:add('helpers', helpers)}})
         return true
       })
@@ -202,13 +204,13 @@ export default {
       if (!w.ours) return
       await still(n)
       // In a pause the helpers finish.
-      if (n.due < w.stop || w.paused && !p.parent) { await quit(n); return }
+      if (n.due < w.stop || w.paused && !p.parent) { await prevent(n); return }
       n.flies = false
       if (await tooOld(p, h, n, e.first) || p.parent || !h.limit) return
       // opencode waits on the running server. Only one that started again has lost that timer.
       if (!h.restored) { if (h.limit.spent) await ordered(h, () => change(h, {limit:null})); return }
       const held = h.limit
-      if (held.spent || held.id !== (await work(p.id)).id) { await quit(n); return }
+      if (held.spent || held.id !== (await work(p.id)).id) { await prevent(n); return }
       const left = held.at - Date.now()
       if (held !== h.limit || left <= 0) return
       await new Promise(done => {
@@ -250,14 +252,14 @@ export default {
       const h = await hold(p.top), n = await note(p.id), w = await settled(p, n)
       if (!w.ours) return
       await still(n)
-      if (w.paused && !p.parent) { await quit(n); return }
-      if (n.works < w.stop) { await quit(n, n.due >= w.stop); return }
+      if (w.paused && !p.parent) { await prevent(n); return }
+      if (n.works < w.stop) { await prevent(n, n.due >= w.stop); return }
       if (await tooOld(p, h, n)) return
       if (e.kind === 'primary') {
         await h.last
         if (h.away) {
           const turn = await work(p.id)
-          if (!turn.messages.length && turn.helpers.length && turn.helpers.every(id => h.away.ids.includes(id))) { await quit(n); return }
+          if (!turn.messages.length && turn.helpers.length && turn.helpers.every(id => h.away.ids.includes(id))) { await prevent(n); return }
         }
         if (!p.parent && h.limit) {
           const order = await work(p.id)
@@ -266,7 +268,7 @@ export default {
             if (!l) return true
             if (l.spent || l.at > Date.now() || l.id !== order.id || e.model.id !== l.model || e.model.providerID !== l.provider || e.agent !== l.agent) {
               if (!l.spent) await change(h, {limit:null})
-              await quit(n)
+              await prevent(n)
               return false
             }
             await change(h, {limit:{...l, spent:true}})
