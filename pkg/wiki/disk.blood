@@ -33,10 +33,10 @@ pub struct Page {
     more: bool = false
 }
 
-/// Everything the worker read. `odd` and `lost`: the boards that are not plain text, and those that could not be read, so that Search can say that it does not
-/// know their words (#95). `trouble` says what else could not be read, `loose` that it was only the order. `print`: the times and lengths of all files;
-/// `same`: they are as they were, so nothing was read. `past`: what lay there from the last time, when that was asked too (seen.blood).
-pub struct Files { order: str = "", pages: Vec<Page> = [], boards: std.Map<str, str> = std.Map.new<str, str>(), odd: Vec<str> = [], lost: Vec<str> = [], trouble: str = "", loose: bool = false, print: str = "", same: bool = false, past: Option<Past> = Option<Past>.None }
+/// What one reading found out. Only what is another one than at the last look: `gone` are the pages and boards that are not there any more, and `order` is none as long as SUMMARY.md is
+/// as it was. `odd` and `lost`: the boards that are not plain text, and those that could not be read, so that Search can say that it does not know their words (#95). `trouble` says
+/// what else could not be read, `loose` that it was only the order. `past`: what lay there from the last time, when that was asked too (seen.blood).
+pub struct Files { order: Option<str> = Option<str>.None, pages: Vec<Page> = [], boards: std.Map<str, str> = std.Map.new<str, str>(), gone: Vec<str> = [], odd: Vec<str> = [], lost: Vec<str> = [], trouble: str = "", loose: bool = false, past: Option<Past> = Option<Past>.None }
 
 pub fn Page.of(path: str, raw: Option<str>) -> Page {
     let p = Page { path: path.clone() }
@@ -93,57 +93,78 @@ fn free_path(dir: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.Io
 }
 
 /// A page that was read alone, for whoever opens exactly this one and does not wait until all files were read (app/reach.blood, #670). What is typed here and is not saved yet stays
-/// as it is. A reading of all files that is on its way can be older than this, so it is asked again (`State.take_in`); only when there is something new, or it would never end.
+/// as it is. A reading of all files that is on its way can be older than this, so it leaves this page alone, and the next one reads it once more (`State.touch`).
 pub fn State.take_page(mut s: State, path: str, raw: Option<str>) {
     let p = Page.of(path, raw)
+    s.touch(path)
     match s.page_at(path) {
         .Some(ix) => {
-            if s.pages[ix].unsaved || s.pages[ix].known == p.known && s.pages[ix].odd == p.odd { return }
+            if s.pages[ix].unsaved || s.pages[ix].same_as(p) { return }
             s.pages[ix] = p
         }
         .None => s.put(p)
     }
-    s.turn += 1
     s.arrange()
     if s.written() is .Some(ix) { s.page.now(s.pages[ix].text.clone()) }
 }
+
+/// Another time on a file with the same words is no change.
+fn Page.same_as(p: Page, other: Page) -> bool { p.known == other.known && p.odd == other.odd && p.shut == other.shut }
 
 fn read_page(folder: str, path: str) -> Page needs { std.sys.Fs } {
     try { Page.of(path, files.held("${folder}/Wiki/${path}")?) } catch { std.sys.IoError { .. } => Page { path: path.clone(), odd: true, shut: true } }
 }
 
-/// Reads all pages and their order. A page that cannot be read is told as odd and does not hold up the others. `known`: the `print` of the last time.
-/// This is asked every 20 seconds, and 1,000 files take 60 ms to read and 2 ms to list with their times (files/changed.blood).
-pub fn read(folder: str, known: str = "") -> Files needs { std.sys.Fs } {
-    let all = Files {}
-    let paths: Vec<str> = []
-    try { scan("${folder}/Wiki", "", mut paths)? } catch { std.sys.IoError { path, .. } => { all.trouble = "The wiki could not be read: ${path}"; return all } }
-    paths.sort()
-    // The times first: a change between the two is found the next time.
-    all.print = try { print_of(folder, paths)? } catch { std.sys.IoError { .. } => "" }
-    if all.print != "" && all.print == known { all.same = true; return all }
-    for path in paths {
-        if is_page(path) { all.pages.push(read_page(folder, path)); continue }
-        try { match files.held("${folder}/Wiki/${path}")? { .Some(text) => { all.boards.insert(path.clone(), text) }, .None => all.odd.push(path.clone()) } } catch { std.sys.IoError { .. } => all.lost.push(path.clone()) }
-    }
-    try { all.order = read_order(folder)? } catch {
-        std.sys.IoError { path, .. } => { all.loose = true; all.trouble = "The order of the pages could not be read: ${path}" }
-        std.Malformed { .. } => { all.loose = true; all.trouble = ODD_ORDER }
-    }
-    // What could not be read is tried again.
-    if all.lost.len() > 0 || all.trouble != "" || all.pages.any(|p| p.shut) { all.print = "" }
-    all
+/// All pages, their order and their boards, a file at a time, with the saves in between (`files.Reading`, #1158). It is asked for every 20 seconds, so a file with its old time is not read.
+/// A page that cannot be read is told as odd and does not hold up the others. `past`: what was seen the last time is read first.
+pub struct Reading { folder: str, past: bool = false, files: files.Reading, found: Files = Files {} }
+
+/// `known`: as in `files.Reading.of`.
+fn Reading.of(folder: str, move known: std.Map<str, files.Stamp>, past: bool = false) -> Reading {
+    Reading { folder: folder.clone(), past, files: files.Reading.of("${folder}/Wiki", move known, [ORDER]) }
 }
 
-priv fn print_of(folder: str, paths: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let all = "\n"
-    for path in paths { let f = std.sys.Fs.stat("${folder}/Wiki/${path}")?; all.push("${path} ${f.modified.ns} ${f.len}\n") }
-    let order = "${folder}/Wiki/SUMMARY.md"
-    if std.sys.Fs.exists(order)? { let f = std.sys.Fs.stat(order)?; all.push("${f.modified.ns} ${f.len}") }
-    all
+/// False: it is over.
+fn Reading.step(mut r: Reading, now: i64) -> bool needs { std.sys.Fs } {
+    if r.past { r.past = false; r.found.past = .Some(read_past(r.folder)); return true }
+    match r.files.step(now, opens, belongs) {
+        .On => return true
+        .Over => return false
+        .Read { path, text } => if path == ORDER { r.found.order = .Some(text.clone()) } else if is_page(path) { r.found.pages.push(Page.of(path, .Some(text))) } else { r.found.boards.insert(path.clone(), text.clone()) }
+        .Odd { path } => if path == ORDER { r.found.no_order(ODD_ORDER) } else if is_page(path) { r.found.pages.push(Page.of(path, .None)) } else { r.found.odd.push(path.clone()) }
+        .Bad { path } => if path == ORDER { r.found.no_order("The order of the pages could not be read: ${r.folder}/Wiki/${path}") } else if is_page(path) { r.found.pages.push(Page { path: path.clone(), odd: true, shut: true }) } else { r.found.lost.push(path.clone()) }
+    }
+    true
 }
 
+priv fn Files.no_order(mut f: Files, why: str) { f.order = .Some(""); f.loose = true; f.trouble = why.clone() }
+
+/// What came out, and what the next reading has to know.
+fn Reading.rest(move r: Reading) -> (Files, std.Map<str, files.Stamp>) {
+    let Reading { folder, files: read, found, .. } = move r
+    let wrong = read.wrong != ""
+    let (known, gone) = files.Reading.rest(move read)
+    if wrong { return (Files { trouble: "The wiki could not be read: ${folder}/Wiki", past: move found.past }, known) }
+    if gone.contains(ORDER) { found.order = .Some("") }
+    found.gone = [path.clone() for path in gone if path != ORDER]
+    (found, known)
+}
+
+/// All files in one go, for Search.
+pub fn read(folder: str) -> Files needs { std.sys.Fs } {
+    let r = Reading.of(folder, std.Map.new<str, files.Stamp>())
+    while r.step(0) {}
+    Reading.rest(move r).0
+}
+
+const ORDER: str = "SUMMARY.md"
 const ODD_ORDER: str = "SUMMARY.md is not plain text, so the order of the pages can be neither shown nor changed."
+
+/// Whether the pages in this folder below `Wiki` belong to the wiki.
+priv fn opens(dir: str) -> bool { !dir.starts_with(".") && !dir.contains("/.") && std.text.ascii_lower_str(dir) != "deleted" }
+
+/// Whether a file below `Wiki` is a page or a board. Nothing that is hidden.
+priv fn belongs(path: str) -> bool { !path.starts_with(".") && !path.contains("/.") && (is_page(path) || holds_board(path)) }
 
 fn scan(root: str, below: str, mut paths: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = "${root}/${below}"
@@ -151,8 +172,8 @@ fn scan(root: str, below: str, mut paths: Vec<str>) needs { std.sys.Fs } fails {
     for e in std.sys.Fs.list(dir)? {
         if e.name.starts_with(".") { continue }
         let path = "${below}${e.name}"
-        if e.kind is .Dir { if std.text.ascii_lower_str(path) != "deleted" { scan(root, "${path}/", mut paths)? } }
-        else if is_page(path) || holds_board(path) { paths.push(path) }
+        if e.kind is .Dir { if opens(path) { scan(root, "${path}/", mut paths)? } }
+        else if belongs(path) { paths.push(path) }
     }
 }
 

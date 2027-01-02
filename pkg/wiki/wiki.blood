@@ -68,15 +68,14 @@ pub struct State {
     over: Option<Step> = .None
     /// The page that was deleted last and can come back, by its path, "" for none.
     dropped: str = ""
-    /// Goes up with everything that is given to the disk. A reading that was asked for before the last change here is thrown away.
-    turn: u64 = 0
+    /// The files that were touched here since the last question for all of them, by their path below `Wiki`: a wish was given for it, something was done to it (`files.Act`), or it
+    /// was read alone. An answer leaves them as they are here, and the next question has them read again (`State.touch`, #1158).
+    since: std.Set<str> = std.Set.new<str>()
     /// All files are read once at a time, however long that takes, and once more when somebody asked meanwhile (`State.ask`, #887).
     asking: bool = false
     again: bool = false
     /// The reading that is under way began before somebody wanted the page `wanted`: it cannot tell that there is none.
     early: bool = false
-    /// The times and lengths of the files that were read last (`read`).
-    print: str = ""
     /// What is wanted and not done yet (given.blood), and work that is waiting for a worker.
     wants: Vec<Want> = []
     jobs: Vec<Job> = []
@@ -108,7 +107,7 @@ pub enum Msg {
     /// "library-ui/login.md". `beside`: the keys stay where the person writes. `changed`: with what is another one since it was seen, if something is.
     Here(bool)
     Open { path: str, beside: bool = false, changed: bool = false }
-    Found { turn: u64, files: Files }
+    Found(Files)
     /// The keeper did what it was given.
     Done(Receipt)
     /// Whether `seen.json` was written.
@@ -191,8 +190,9 @@ pub enum Act {
 }
 
 /// Work for the disk, all of it in one line behind the window. `Do`: a wish for the keeper, with the paths and titles of all pages. `past`: what was seen the last time is not known yet.
+/// `again`: these files are read whatever their time says, for the window did not take in what the keeper read of them last.
 pub enum Job {
-    Read { folder: str, turn: u64, print: str = "", past: bool = false }
+    Read { folder: str, again: Vec<str> = [], past: bool = false }
     Do { folder: str, nr: u64, wish: Wish, pages: Vec<Page> }
     Seen { folder: str, texts: Vec<Text> }
 }
@@ -200,17 +200,12 @@ pub enum Job {
 /// It writes what somebody did, so it is done also after the window is closed.
 pub fn Job.is_owed(j: Job) -> bool { !(j is .Read { .. }) }
 
-pub fn do_job(move job: Job, mut k: Keeper) -> Msg needs { std.sys.Fs } {
+/// None: it began to read, and `Keeper.step` goes on with that.
+pub fn Keeper.take(mut k: Keeper, move job: Job) -> Option<Msg> needs { std.sys.Fs } {
     match move job {
-        .Read { folder, turn, print, past } => {
-            let before = if past { Option<Past>.Some(read_past(folder)) } else { Option<Past>.None }
-            // Now it can be said what is new, and for that all pages are needed.
-            let files = read(folder, if before is .Some(p) && !p.unread { "" } else { print })
-            files.past = before
-            .Found { turn, files }
-        }
-        .Do { folder, nr, wish, pages } => { k.folder = folder; .Done(k.fulfil(nr, move wish, move pages)) }
-        .Seen { folder, texts } => .SeenKept(write_seen(folder, move texts))
+        .Read { folder, again, past } => { k.read_all(folder, again, past); .None }
+        .Do { folder, nr, wish, pages } => { k.folder = folder; .Some(.Done(k.fulfil(nr, move wish, move pages))) }
+        .Seen { folder, texts } => .Some(.SeenKept(write_seen(folder, move texts)))
     }
 }
 
@@ -340,7 +335,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.beside = beside
             s.ask()
         }
-        .Found { turn, files } => s.take_in(turn, move files, mut cmds)
+        .Found(files) => s.take_in(move files, mut cmds)
         .Done(r) => return s.land(move r)
         .SeenKept(kept) => { s.seen.out = false; if !kept { s.seen.changed = true } }
         .Tree { top, act } => {
@@ -432,40 +427,49 @@ fn State.turn_to(mut s: State, id: str) {
 
 /// Sends for all files.
 ///
-///     quiet ──`ask`──▶ asking ──answer──▶ quiet
-///                      asking ──`ask`, or something was written here──▶ asked once more after the answer
+///     quiet ──`ask`, and `since` is emptied──▶ asking ──answer──▶ quiet: all is taken in but what is in `since`
+///                                              asking ──`ask`──▶ asked once more, when the answer was taken in
 pub fn State.ask(mut s: State) {
     if s.asking { s.again = true; return }
     s.asking = true
     s.again = false
-    s.jobs.push(.Read { folder: s.folder.clone(), turn: s.turn, print: s.print.clone(), past: s.seen.file != File.Taken })
+    s.jobs.push(.Read { folder: s.folder.clone(), again: std.mem.replace(mut s.since, std.Set.new<str>()).items(), past: s.seen.file != File.Taken })
 }
 
 /// Another program may have changed a page. Also when the wiki is not on the screen: the chat tells it (seen.blood).
 pub fn State.refresh(mut s: State) { s.ask() }
 
-/// Takes in what the worker read. What was typed here and is not saved yet stays as it is.
-priv fn State.take_in(mut s: State, turn: u64, move files: Files, mut cmds: ui.Cmds<Msg>) {
-    let old = turn != s.turn
+/// What is at this path counts as it is here, until all files are asked for again.
+fn State.touch(mut s: State, path: str) { let _ = s.since.insert(path.clone()) }
+
+/// An answer without the files that were touched here since the question: it can have read them before that. The same for the page of the person and for what Lead shows
+/// (`State.for_visit` in app/shown.blood), for that one asks for nothing itself.
+pub fn State.untouched(s: State, move files: Files) -> Files {
+    for path in s.since.items_view() {
+        files.pages.retain(|p| p.path != path)
+        files.gone.retain(|p| p != path)
+        files.odd.retain(|p| p != path)
+        files.lost.retain(|p| p != path)
+        let _ = files.boards.remove(path)
+        if path == ORDER { files.order = .None }
+    }
+    files
+}
+
+/// Takes in what the worker read. It was read while the program went on, so what was touched here since the question stays as it is, and so does what is typed and not saved yet.
+priv fn State.take_in(mut s: State, move files: Files, mut cmds: ui.Cmds<Msg>) {
     let early = s.early
     s.asking = false
     s.early = false
     if files.past is .Some(past) { s.look_back(past.clone()) }
-    if old || s.again { s.ask() }
-    if old { return }
-    if !files.same {
-        s.unread = files.trouble.clone()
-        s.print = files.print.clone()
-        if files.trouble != "" && !files.loose { return }
-        let typed = [p.clone() for p in s.pages if p.unsaved]
-        let Files { order, pages, boards, lost, .. } = move files
-        s.pages = pages
-        s.boards = boards
-        for p in typed {
-            if s.page_at(p.path) is .Some(ix) { s.pages[ix] = p.clone() } else { s.put(p.clone()) }
-        }
-        s.listed = order
+    s.unread = files.trouble.clone()
+    if files.trouble != "" && !files.loose { if s.again { s.ask() }; return }
+    let files = s.untouched(move files)
+    let lost = files.lost.clone()
+    // With nothing new, a look at 5,000 pages is no work for the window (`app/years.ps1`).
+    if s.join(move files) || s.seen.due {
         s.arrange()
+        s.seen.due = false
         s.find_news(lost)
         if s.compares { s.join_boards() }
     }
@@ -479,6 +483,45 @@ priv fn State.take_in(mut s: State, turn: u64, move files: Files, mut cmds: ui.C
     }
     if s.written() is .Some(ix) { s.page.now(s.pages[ix].text.clone()) }
     if !s.ready { s.ready = true; if s.here && !s.adding && !s.beside { cmds.focus(s.tree_id()) } }
+    // Only now: the next question begins with an empty `since`.
+    if s.again { s.ask() }
+}
+
+/// Puts what was read into the pages, the boards and the order. Whether something is another one now.
+priv fn State.join(mut s: State, move files: Files) -> bool {
+    let Files { order, pages, boards, gone, odd, lost, .. } = move files
+    let some = false
+    // Pages are found by their order, so new ones go in at the end, all at once.
+    let fresh: Vec<Page> = []
+    for path in gone {
+        if s.boards.remove(path) is .Some(_) { some = true }
+        let ix = s.page_at(path) ?? continue
+        // Its words are only here now.
+        if s.pages[ix].unsaved { s.touch(path); continue }
+        let _ = s.pages.remove(ix) ?? continue
+        some = true
+    }
+    for p in move pages {
+        match s.page_at(p.path) {
+            .Some(ix) => {
+                if s.pages[ix].unsaved { s.touch(p.path); continue }
+                if s.pages[ix].same_as(p) { continue }
+                s.pages[ix] = move p
+            }
+            .None => fresh.push(move p)
+        }
+        some = true
+    }
+    if fresh.len() > 0 { for p in move fresh { s.pages.push(move p) }; s.pages.sort_by(|a, b| a.path.cmp(b.path)) }
+    for path in boards.keys() {
+        let text = boards.lookup(path) ?? continue
+        if s.boards.lookup(path) is .Some(was) && was == text { continue }
+        s.boards.insert(path.clone(), text)
+        some = true
+    }
+    for all in [odd, lost] { for path in all { if s.boards.remove(path) is .Some(_) { some = true } } }
+    if order is .Some(text) && s.listed != text { s.listed = text.clone(); some = true }
+    some
 }
 
 /// Changes the open page, and asks to save it (`editor.Pace`).
