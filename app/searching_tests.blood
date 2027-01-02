@@ -1,0 +1,138 @@
+/// The reading for Search gives way to everything that is typed (#1158; finding.blood, behind.blood).
+namespace workspace
+
+/// All its steps in one go.
+fn find_all(folder: str, now: std.time.Date, round: u64, local: |i64| -> Option<std.time.DateTime>) -> search.Msg needs { std.sys.Fs } {
+    let f = SearchReading.of(folder, now, round)
+    loop { if f.step(local) is .Some(m) { return move m } }
+}
+
+/// How many pages are ready to be searched.
+priv fn ready_in(k: Keepers) -> u64 { if k.finding is .Some(f) { f.docs.len() } else { 0 } }
+
+/// What the files were asked for.
+priv layer Tallied(files: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { std.sync.Shared.with_mutex<u64, ()>(files, |mut n: u64| -> () { n += 1 }); std.sys.Fs.read(path)? }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { std.sync.Shared.with_mutex<u64, ()>(files, |mut n: u64| -> () { n += 1_000 }); std.sys.Fs.stat(path)? }
+    ..
+}
+
+test "a step of Search reads one file at most and asks for its time once, or makes one page ready, the look at the wiki goes before it, and when Search is opened again only the new reading is told" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().clone()
+        for path in ["Today/2024-10-01.md", "Today/2024-10-02.md", "Wiki/a.md", "Wiki/b/c.md", "Wiki/pay.board", "Wiki/SUMMARY.md"] {
+            std.sys.Fs.make_dir_all(files.folder_of("${folder}/${path}"))?
+            std.sys.Fs.write("${folder}/${path}", std.bytes.of_str("words"))?
+        }
+        let day = std.time.civil_from_days(20_000)
+        let asked = std.sync.Shared.new_mutex<u64>(0)
+        let k = Keepers {}
+        let said: Vec<str> = []
+        provide { Tallied(asked) } {
+            assert k.do_job(.Find { folder: folder.clone(), now: day, round: 1 }, 0) is .None
+            for _ in 0..3 { assert k.step(0) is .None }
+            assert k.do_job(.Find { folder: folder.clone(), now: day, round: 2 }, 0) is .None
+            assert k.do_job(.Wiki(.Read { folder: folder.clone(), again: [] }), 0) is .None
+            while k.reads() {
+                std.sync.Shared.with_mutex<u64, ()>(asked, |mut n: u64| -> () { n = 0 })
+                let before = ready_in(k)
+                match k.step(0) { .Some(.Wiki(.Found(f))) => said.push("wiki ${f.pages.len()}"), .Some(.Search(.Files { round, docs, .. })) => said.push("search ${round}, ${docs.len()}"), .Some(_) => said.push("something else"), .None => {} }
+                let n = std.sync.Shared.with_mutex<u64, u64>(asked, |mut n: u64| -> u64 { n })
+                std.test.assert_msg(n % 1_000 <= 1 && n / 1_000 <= 1, "one step asked for ${n % 1_000} files and ${n / 1_000} times")
+                // That work holds up a save as well, and asks the disk for nothing.
+                std.test.assert_msg(ready_in(k) <= before + 1, "one step made pages ready: ${before}, and then ${ready_in(k)}")
+            }
+        }
+        std.sync.Shared.release_mutex<u64>(move asked)
+        std.test.assert_eq_str("told", std.text.join(said, "; "), "wiki 2; search 2, 4")
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum Event { Save, SaveOver, PageGoes, DayGoes, PageChanges }
+
+test "whatever happens before any step of the reading, a save is done at once, every other page is told whole, and a page that is written over is told as it was or as it is" {
+    provide { std.sys.Host } {
+        for event in [Event.Save, .SaveOver, .PageGoes, .DayGoes, .PageChanges] {
+            // Before the first step, before the second one, and so on, until one comes behind the last.
+            for before in 0..100u64 {
+                let dir = std.test.TempDir.new()?
+                defer std.test.TempDir.close_quiet(move dir)
+                let folder = dir.path().clone()
+                for path in ["Today/2024-10-01.md", "Today/2024-10-02.md", "Wiki/a.md", "Wiki/b/c.md", "Wiki/b/d.md"] {
+                    std.sys.Fs.make_dir_all(files.folder_of("${folder}/${path}"))?
+                    std.sys.Fs.write("${folder}/${path}", std.bytes.of_str("words of ${path}"))?
+                }
+                let label = "${event} before step ${before}"
+                let k = Keepers {}
+                assert k.do_job(.Find { folder: folder.clone(), now: std.time.civil_from_days(20_000), round: 1 }, 0) is .None
+                let steps = 0u64
+                let (happened, told): (str, Vec<search.Doc>) = ("", [])
+                while k.reads() {
+                    if steps == before {
+                        match event {
+                            // A page that is new, and one that stands on the list of this reading.
+                            .Save | .SaveOver => {
+                                let (path, known): (str, str) = if event == Event.Save { ("typed.md", "") } else { ("b/c.md", "words of Wiki/b/c.md") }
+                                let done = k.do_job(.Wiki(.Do { folder: folder.clone(), nr: 1, wish: .Save { path: path.clone(), known: .Some(known.clone()), text: "typed meanwhile" }, pages: [] }), 0)
+                                std.test.assert_msg(done is .Some(.Wiki(.Done(_))), "${label}: the save waits")
+                                happened = "Wiki/${path}"
+                                std.test.assert_eq_str(label, std.sys.Fs.read_text("${folder}/${happened}")?, "typed meanwhile")
+                            }
+                            .PageGoes => { std.sys.Fs.remove("${folder}/Wiki/b/c.md")?; happened = "Wiki/b/c.md" }
+                            .DayGoes => { std.sys.Fs.remove("${folder}/Today/2024-10-02.md")?; happened = "Today/2024-10-02.md" }
+                            .PageChanges => { std.sys.Fs.write("${folder}/Wiki/b/c.md", std.bytes.of_str("other words"))?; happened = "Wiki/b/c.md" }
+                        }
+                    }
+                    steps += 1
+                    if k.step(0) is .Some(.Search(.Files { docs, gaps, .. })) {
+                        // Who took a file away wanted that, and it is no fault to be told.
+                        std.test.assert_msg(gaps.len() == 0 && told.len() == 0, "${label}: ${gaps.len()} gaps")
+                        told = docs.clone()
+                    }
+                }
+                if happened == "" { assert steps > 8; break }
+                for path in ["Today/2024-10-01.md", "Today/2024-10-02.md", "Wiki/a.md", "Wiki/b/c.md", "Wiki/b/d.md"] {
+                    if path != happened { std.test.assert_msg(told.any(|d| d.address == path && d.text == "words of ${path}"), "${label}: ${path} is not there as it is") }
+                }
+                // What was only written over is still there, so it may not be left out.
+                if event == Event.SaveOver || event == Event.PageChanges { std.test.assert_msg(told.any(|d| d.address == happened), "${label}: ${happened} is not told") }
+                for d in told { if d.address == happened { std.test.assert_msg(d.text == "words of ${happened}" || d.text == "other words" || d.text == "typed meanwhile", "${label}: ${d.address} is ${d.text}") } }
+            }
+        }
+    }
+}
+
+/// Before #1158 it was found only when the pause of the page had gone by. `out`: the words before it are still on their way to the disk.
+test "a word that was typed on a page of the wiki a moment ago is found, also behind a save that is on its way" {
+    provide { std.sys.Host, ui.WindowHost, desktop.Clipboard, vault.Vault } {
+        for out in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let folder = dir.path().clone()
+            let d = with_board(folder)?
+            d.send(.Wiki(.Write))
+            // The one worker of the files, with the jobs in their order.
+            let (k, jobs): (Keepers, Vec<Job>) = (keepers_of(d.s), [])
+            if out {
+                d.type("older ")
+                d.s.keep_all()
+                d.s.collect_jobs() { move j => if Keepers.takes(j) { jobs.push(move j) } }
+                assert jobs.len() > 0
+            }
+            d.type("zebra ")
+            open_search(mut d)
+            let _ = d.s.work(0)
+            assert !std.sys.Fs.read_text("${folder}/Wiki/ui/a.md")?.contains("zebra")
+            d.s.collect_jobs() { move j => if Keepers.takes(j) { jobs.push(move j) } }
+            for j in move jobs {
+                if k.do_job(move j, 0) is .Some(m) { d.send(m) }
+                while k.reads() { if k.step(0) is .Some(m) { d.send(m) } }
+            }
+            d.type("zebra")
+            std.test.assert_msg(d.s.search.hits.any(|ix| d.s.search.docs[ix].address == "Wiki/ui/a.md"), "on its way: ${out}")
+        }
+    }
+}
