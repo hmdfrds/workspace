@@ -28,7 +28,7 @@
 /// marks (files/marks.blood). Tests: seen_tests.blood.
 namespace wiki
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct Text { path: str, text: str }
 
 @derive(std.Json)
@@ -37,6 +37,10 @@ priv struct Kept { pages: Vec<Text> = [] }
 /// What became of `seen.json` at the start.
 @derive(Copy, Eq)
 pub enum File { Waiting, Unread, Taken }
+
+/// A page as it was told: its words, and every board on it that was another one. Leaving the page takes exactly this as seen, whatever came into the window since (`State.saw`).
+@derive(Eq)
+pub struct Told { text: str, boards: Vec<Text> = [] }
 
 pub struct Seen {
     /// Every page and every board as it was seen last, by its path.
@@ -51,8 +55,8 @@ pub struct Seen {
     /// Something here is not in the file yet, and whether the file is being written.
     changed: bool = false
     out: bool = false
-    /// Pages that are another one now, with the text for which that was told, and those that are still to be told.
-    news: std.Map<str, str> = std.Map.new<str, str>()
+    /// Pages that are another one now, as that was told, and those that are still to be told.
+    news: std.Map<str, Told> = std.Map.new<str, Told>()
     untold: Vec<str> = []
     /// Those of them that changed while they were on the screen.
     late: Vec<str> = []
@@ -186,8 +190,7 @@ fn State.find_news(mut s: State, lost: Vec<str>) {
             if seen != p.text && !markdown.differs(seen, p.text) { seen = p.text.clone(); s.seen.put(p.path, p.text) }
             if seen == p.text && boards.len() == 0 { s.seen.forget(p.path); continue }
         }
-        let now = p.text.clone()
-        for path in boards { now.push("\n${path}\n${s.boards.lookup(path) ?? ""}") }
+        let now = Told { text: p.text.clone(), boards: [Text { path: path.clone(), text: s.boards.lookup(path) ?? "" } for path in boards] }
         if s.seen.news.lookup(p.path) is .Some(told) && told == now { continue }
         s.seen.news.insert(p.path.clone(), now)
         if !s.seen.untold.contains(p.path) { s.seen.untold.push(p.path.clone()) }
@@ -259,17 +262,17 @@ pub fn State.tell(mut s: State) -> Vec<News> {
 
 priv fn State.name_of(s: State, ix: u64) -> str { if s.pages[ix].title != "" { s.pages[ix].title.clone() } else { s.pages[ix].path.clone() } }
 
-/// The page that is on the screen is left: now it was seen as it is, but for what came while it was there. Only what was told can have been seen: a save can have brought words of another
-/// program into the page a moment ago, and the next look tells them. Words that the disk does not have yet are taken in with their save (`own`): a password can still stand in them, and
+/// The page that is on the screen is left: now it was seen as it was told, but for what came while it was there. Not as it stands there: a save or an answer can have brought words of another
+/// program into it a moment ago, and the next look tells them (#1158). Words that the disk does not have yet are taken in with their save (`own`): a password can still stand in them, and
 /// `seen.json` keeps every text that was seen (#938).
 fn State.saw(mut s: State) {
     let ix = s.written() ?? return
     if !s.seen.begun { return }
-    if s.seen.late.contains(s.pages[ix].path) { let path = s.pages[ix].path.clone(); s.seen.late.retain(|p| p != path); return }
-    if !s.seen.news.contains(s.pages[ix].path) { return }
-    for path in s.boards_of(ix) { if s.boards.lookup(path) is .Some(now) { s.seen.look_at(path, now) } }
-    let p = s.pages[ix].clone()
-    s.seen.look_at(p.path, p.saved_words())
+    let path = s.pages[ix].path.clone()
+    if s.seen.late.contains(path) { s.seen.late.retain(|p| p != path); return }
+    let told = s.seen.news.lookup(path) ?? return
+    for b in told.boards { if s.boards.contains(b.path) { s.seen.look_at(b.path, b.text) } }
+    s.seen.look_at(path, told.text)
 }
 
 /// The open page was changed since it was seen, and what it was then.
@@ -294,19 +297,39 @@ pub fn State.own(mut s: State, acts: Vec<files.Act>) -> Vec<str> {
         // Another program had taken it away, and what was typed here is all that is left of it.
         if seen is .Some(_) && was is .None && now is .Some(_) && is_page(path) && !s.seen.back.contains(path) { s.seen.back.push(path.clone()) }
         if seen == was || was is .None || now is .None {
-            match now { .Some(text) => s.seen.put(path, text), .None => { let _ = s.seen.texts.remove(path); s.seen.forget(path); s.seen.changed = true } }
+            match now { .Some(text) => s.seen.wrote(path, text), .None => { let _ = s.seen.texts.remove(path); s.seen.forget(path); s.seen.changed = true } }
             clear.push(a.path[s.folder.len + 1..a.path.len].clone())
             continue
         }
-        let .Some(old) = seen else { continue }
         let .Some(before) = was else { continue }
         let .Some(text) = now else { continue }
+        // Also in a page that was told as new and that nobody has seen yet.
+        s.seen.told_with(path, before, text)
+        let .Some(old) = seen else { continue }
         // In one line with the other one's words it cannot be told apart, and the place is shown with both.
         if files.both(before, old, text) is .Some(own) { s.seen.texts.insert(path.clone(), own); s.seen.changed = true }
-        // It was told already, and is not told again for a letter that was typed here.
-        if s.seen.news.lookup(path) is .Some(told) && told.starts_with(before) { s.seen.news.insert(path.clone(), "${text}${told[before.len..told.len]}") }
     }
     clear
+}
+
+/// Nothing in this file is news: it is as it was seen last, and this was written here. A board on the page can be news all the same, and that was told.
+priv fn Seen.wrote(mut n: Seen, path: str, text: str) {
+    let told = n.news.lookup(path) ?? Told { text: "" }
+    if told.boards.len() == 0 { n.put(path, text); return }
+    n.texts.insert(path.clone(), text.clone())
+    n.changed = true
+    n.news.insert(path.clone(), Told { text: text.clone(), ..told.clone() })
+}
+
+/// What was written here goes into what was told, too: so it is not told again for a letter that was typed here, and leaving the page takes that letter as seen, but not what another program
+/// wrote since (`saw`). `before`: what the file held. In one line with words that were not told it cannot be told apart, and the page is told once more.
+priv fn Seen.told_with(mut n: Seen, path: str, before: str, text: str) {
+    for page in n.news.keys() {
+        let told = (n.news.lookup(page) ?? continue).clone()
+        if page == path { told.text = files.both(before, told.text, text) ?? continue }
+        for ix in 0..told.boards.len() { if told.boards[ix].path == path { told.boards[ix].text = files.both(before, told.boards[ix].text, text) ?? continue } }
+        n.news.insert(page.clone(), told)
+    }
 }
 
 /// Somebody types for as long as the file cannot be read, so one unbroken line of saves of a page is one.

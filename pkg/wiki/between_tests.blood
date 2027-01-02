@@ -254,6 +254,127 @@ test "what another program wrote on the page that somebody types on is told afte
     }
 }
 
+test "leaving a page takes as seen what was told of it, and not what another program wrote on it or on its board since (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        // `late`: the second change comes with an answer that does not judge the page yet, for something was done here. Else the save brings it.
+        for late in [false, true] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known_long(dir.path())?
+            p.s.show("b.md")
+            std.sys.Fs.write("${p.s.folder}/Wiki/a.md", std.bytes.of_str("# A\n\nFirst.\n\nTwo.\n"))?
+            p.look()
+            std.test.assert_eq_str("told", told(mut p.s), "A")
+            p.s.show("a.md")
+            std.sys.Fs.write("${p.s.folder}/Wiki/a.md", std.bytes.of_str("# A\n\nFirst.\n\nSecond.\n"))?
+            if late { p.begin(); p.step(); p.does(.Tag, "b.md")?; p.s.type("My "); while p.k.reads() { p.step() }; p.hear() } else { p.s.type("My ") }
+            p.s.wants.push(.Keep { path: "a.md" })
+            p.work()
+            p.hear()
+            let text = p.s.pages[0].text.clone()
+            std.test.assert_eq_str("the page", text, "My # A\n\nFirst.\n\nSecond.\n")
+            p.s.show("b.md")
+            std.test.assert_eq_str("seen", p.s.seen.texts.lookup("a.md") ?? "", "My # A\n\nFirst.\n\nTwo.\n")
+            p.look()
+            std.test.assert_eq_str("told again, late ${late}", told(mut p.s), "A")
+            p.look()
+            assert !p.s.has_news()
+            // The next visit sees that, too.
+            p.s.show("a.md")
+            p.s.show("b.md")
+            assert !p.s.seen.news.contains("a.md") && p.s.seen.texts.lookup("a.md") == .Some(text)
+        }
+    }
+}
+
+test "a board that changes a second time while its page waits for a look is told after the page was left (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let p = known(dir.path())?
+        put_file(p.s.folder, "pay.board", "shop -> bank\nshop -> post")?
+        p.look()
+        std.test.assert_eq_str("told", told(mut p.s), "B")
+        p.s.show("b.md")
+        // The look brings the new board, and judges the page later, for words were typed on it.
+        p.begin()
+        p.does(.Type, "b.md")?
+        put_file(p.s.folder, "pay.board", "shop -> bank\nshop -> post\nshop -> tax")?
+        while p.k.reads() { p.step() }
+        p.hear()
+        assert p.s.boards.lookup("pay.board") is .Some(now) && now.contains("tax") && !p.s.has_news()
+        p.s.show("a.md")
+        p.look()
+        std.test.assert_eq_str("told again", told(mut p.s), "B")
+        p.s.show("b.md")
+        p.s.show("a.md")
+        p.look()
+        assert !p.s.has_news() && !p.s.seen.news.contains("b.md")
+    }
+}
+
+test "what is written here on a page or a board that was told is not told again, and is seen with the page (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        // The board on the page is another one, the page itself is, and it is a new one.
+        for what in [Happens.Board, Happens.Theirs, Happens.TheirsNew] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known(dir.path())?
+            p.s.show("a.md")
+            let path = match what {
+                .Board => { put_file(p.s.folder, "pay.board", "shop -> bank\nshop -> post")?; "b.md" }
+                .Theirs => { put_file(p.s.folder, "b.md", "# B\n![](pay.board)\nTheirs")?; "b.md" }
+                _ => { put_file(p.s.folder, "e.md", "# E\n![](pay.board)\nTheirs")?; "e.md" }
+            }
+            p.look()
+            assert told(mut p.s) != ""
+            p.does(.Type, path)?
+            p.hear()
+            p.look()
+            std.test.assert_msg(!p.s.has_news() && p.s.seen.news.contains(path), "typed on it, ${what}")
+            let known = p.s.boards.lookup("pay.board") ?? ""
+            p.s.wants.push(.Board { path: "pay.board", known: known.clone(), text: "${known}\nshop.label: Our shop" })
+            p.work()
+            p.hear()
+            p.look()
+            std.test.assert_msg(!p.s.has_news() && p.s.seen.news.contains(path), "the board, ${what}")
+            p.s.show("a.md")
+            for _ in 0..2 { p.look() }
+            std.test.assert_msg(!p.s.has_news() && !p.s.seen.news.contains(path), "left, ${what}")
+        }
+    }
+}
+
+test "a page that is deleted while its last words are on their way stays away, whatever answer comes between the two (#1158)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let at = 0u64
+        loop {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let p = known(dir.path())?
+            p.begin()
+            for _ in 0..at { if p.k.reads() { p.step() } }
+            if !p.k.reads() { break }
+            p.waits = true
+            p.does(.Type, "d.md")?
+            p.does(.Drop, "d.md")?
+            assert p.s.jobs.len() == 2
+            // The window hears of the save, then the answer, and of the deletion last.
+            if p.k.take(p.s.jobs.remove(0) ?? continue) is .Some(m) { p.heard.push(.Answer(move m)) }
+            while p.k.reads() { p.step() }
+            p.hear()
+            std.test.assert_msg(p.s.page_at("d.md") is .None, "before step ${at}: ${held(p.s)}")
+            p.waits = false
+            p.work()
+            p.hear()
+            for _ in 0..2 { p.look() }
+            std.test.assert_msg(p.s.page_at("d.md") is .None && !p.s.has_news() && !std.sys.Fs.exists("${p.s.folder}/Wiki/d.md")?, "afterwards, ${at}: ${held(p.s)}")
+            at += 1
+        }
+        assert at > 3
+    }
+}
+
 test "a page that says again what was seen has no mark after the next look, also when it was put back here (#1158)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let dir = std.test.TempDir.new()?

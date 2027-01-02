@@ -217,7 +217,7 @@ A click on that line shows the page with red and green, the signs and colours of
 - **Below "Decided" the raw text is compared,** with addresses and titles. When somebody writes `= 8` into the link, the page still says "twelve hours" and the yellow line would go out. So this change has to be seen.
 - **Above it only what is drawn is compared.** A quote of code that was renewed below an unchanged sentence says nothing to you. Nor does the head.
 - "Put back" brings back the old words of one place, or a whole board. Ctrl+Z takes that back.
-- When you leave the page, it counts as seen, if its change was told to you. Not one that another program changed while it was open and that you did not look at since (#389), and not one that no look has judged yet ([saving.md](saving.md), "A look at the wiki gives way").
+- When you leave the page, what was told to you of it counts as seen, and what you wrote yourself. Not what another program changed while it was open and that you did not look at since (#389), and not what no look has judged yet ([saving.md](saving.md), "A look at the wiki gives way").
 - What was seen last stands in `seen.json` as whole texts: only a text can be shown again and put back. While that file cannot be read, nothing is told and nothing goes over it; a damaged one is put aside and said (#765). Without it every page counts as seen: a new workspace, or a copy. What you write on top of a change of somebody else is joined into it, so your own words are never news to you (`State.own`, `pkg/wiki/seen.blood`).
 - A board in a box of a diagram on the page counts too. It stands below the page, "In a box of the diagram above:".
 
