@@ -307,6 +307,14 @@ One page, one click away. Nothing unfolds in the list itself.
    - Below them stands in yellow in which projects nobody could look, because git gave no answer or the project cannot be read (#900).
    - It is no "Must read": 13 of the 139 found in Artemis and ThingsBoard are still in the UI today, so nobody was hurt by them. In 126 (91 %) the people took the field out of the UI too, 18 times only later.
    - Our own reader of Java stays. Held against the official grammar (tree-sitter-java) in 2,046 files of these two projects it finds the same 14,019 of 14,021 types and methods, and the `tree_sitter` that comes with Blood brings no tables for Java.
+   **What only got a lock** (#1126, 2 January 2027, `new_locks` in `pkg/repo/guards.blood`) stands first among the rest:
+
+   > Access rule of Orders.all: none → @PreAuthorize("hasRole('SHOP')")
+
+   - It is no fact and no alarm, for no rule went. But some people are refused from then on, and the change looked calm. Once more methods of one class than three got one, they are one line with each right once.
+   - Why: [36 first locks of eight public projects](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/trials/1126-new-lock/README.md) were read by hand. 11 could stop a screen. Others closed a hole: until then anybody signed in could take any role, or have money paid back. In six of the 11 the lock, the button and the table of rights did not have the same name for the right, so the name has to stand in the line.
+   - In Java the line would have been right in 30 of 31. Of the five routes of Angular it was right in one: the guard had stood in the page before, or in the file that the route loads, or it only leads elsewhere. So routes get no line.
+   - Where the class had a rule already, that one stands on the left: "@Secured("A") of Loans → @Secured("B")". The new one takes its place, and it can let more people in.
    **"Words on the screen"** (#204, 29 December 2026, `pkg/changes/screen.blood`) stands above it: up to three texts of the base language that were reworded, came or went, the old one above the new one, then "and 6 more". A click opens the line.
 
    - It is compared key by key (`pkg/repo/screen.blood`), in English, for JSON and `.properties`. A text that only moved to another key is no change. When the old words still stand under another key, the line says so. A long pair begins shortly before the first word that is another one, for three rows can be the same on both sides.
@@ -538,7 +546,7 @@ Kept: for each project the last commit of every branch, by its name, on the last
 ## 11. What is not known
 
 - The rules know Spring, Jakarta, Angular and common folders of migrations. Code in another language is named: "No rule reads .py files. In the rest the rules found nothing." (`pkg/repo/unruled.blood`, #916). It stands in the opened change, in `ws changes` and `ws branches`, and in what the AI and a colleague get. Before, such a change looked like one that was read and found calm. In a project of such a language it stands behind every change; that is so [choice: true before quiet].
-- A lock on an endpoint that comes anew, without an old one going, is not told: the words of `Rule` such as `@PreAuthorize` count when they go (`Counts.Gone`, `pkg/repo/must.blood`). It can answer the UI with a 403.
+- A guard on a route of Angular that comes anew is not told, and the same goes for a lock in Kotlin, which nobody reads here. A method that gets another name or other parameters in the same change looks like a new one, so its new lock is not told either.
 - Seven titles, 800 points, 28 points, one day in five and five minutes are choices.
 - When the person has changed `lead.md`, the new part is missing there (`pkg/opencode/setup.blood`), and the program has to say so once, as for the lines of Today.
 - What an older git lacks stands in [architecture.md](architecture.md#what-git-is-told): below 2.38 no conflicts and nothing written by hand in a merge, and the program does not say so.
