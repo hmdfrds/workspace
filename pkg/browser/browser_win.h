@@ -77,6 +77,7 @@ void workspace_view_no(uint32_t n, int64_t why);
 void workspace_view_empty(void);
 void workspace_view_to_window(void);
 void workspace_view_reply(View *v, ICoreWebView2WebResourceRequestedEventArgs *args, int status, const wchar_t *heads, const uint8_t *body, uint64_t size);
-uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address);   // here for its test, browser_tests.blood
+uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address);   // both here for their tests, browser_tests.blood
+uint32_t workspace_view_key(uint32_t code);
 // browser_win.c
 void workspace_view_forget(void);

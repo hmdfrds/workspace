@@ -324,7 +324,7 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
 }
 
 // Once, on the thread of the window. `store`: a folder for what the browser keeps. `loader`: the full path of Microsoft's small library that finds the browser part.
-// `ours`: keys of our window, each the number of Windows with Ctrl, Shift and Alt as the bits 16, 17 and 18. 0: it did not work.
+// `ours`: keys of our window, each as `workspace_view_key` says it, with Ctrl, Shift and Alt as the bits 16, 17 and 18. 0: it did not work.
 uint32_t workspace_view_begin(uint64_t window, const wchar_t *store, const wchar_t *loader, const uint32_t *ours, uint64_t many) {
     HWND to = (HWND)(uintptr_t)window;
     if (g.window || !to) return 0;

@@ -120,6 +120,15 @@ static HRESULT STDMETHODCALLTYPE told(Ear *me, ICoreWebView2 *from, ICoreWebView
 TABLE(told, WebMessageReceivedEvent);
 
 // The keys that belong to our window also while the page has them. Of the browser's own only the search in the page stays (`AreBrowserAcceleratorKeysEnabled` is off): F5 would throw typed words away.
+// A key as Blood's window names it: by the sign that it gives alone on the keyboard of now (`win_vk_base_scalar` in Blood's shell_win.c), also on the number pad. Without a sign: its number, and bit 19.
+// By the number alone, Ctrl and the plus of the number pad would do nothing in a page, and on a German keyboard Ctrl and a letter would be Ctrl+`.
+uint32_t workspace_view_key(uint32_t code) {
+    enum { DEAD = 0x80000000u, BARE = 1u << 19 };
+    uint32_t sign = (code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9') ? code : MapVirtualKeyW(code, MAPVK_VK_TO_CHAR);
+    if (sign & DEAD || (sign &= 0xFFFF) < ' ') return code | BARE;
+    return sign >= 'A' && sign <= 'Z' ? sign + ('a' - 'A') : sign;
+}
+
 static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from, ICoreWebView2AcceleratorKeyPressedEventArgs *args) {
     (void)from;
     UINT key = 0; COREWEBVIEW2_KEY_EVENT_KIND kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP; COREWEBVIEW2_PHYSICAL_KEY_STATUS state = { 0 };
@@ -127,7 +136,7 @@ static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from,
     ICoreWebView2AcceleratorKeyPressedEventArgs_get_KeyEventKind(args, &kind);
     ICoreWebView2AcceleratorKeyPressedEventArgs_get_PhysicalKeyStatus(args, &state);
     if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) return S_OK;
-    uint32_t held = key | (GetKeyState(VK_CONTROL) < 0 ? 1u << 16 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 1u << 17 : 0) | (GetKeyState(VK_MENU) < 0 ? 1u << 18 : 0);
+    uint32_t held = workspace_view_key(key) | (GetKeyState(VK_CONTROL) < 0 ? 1u << 16 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 1u << 17 : 0) | (GetKeyState(VK_MENU) < 0 ? 1u << 18 : 0);
     for (uint64_t ix = 0; ix < g.many_ours; ix++) if (g.ours[ix] == held) {
         ICoreWebView2AcceleratorKeyPressedEventArgs_put_Handled(args, TRUE);
         // At the press, and not again and again while it is held.
@@ -135,7 +144,7 @@ static HRESULT STDMETHODCALLTYPE pressed(Ear *me, ICoreWebView2Controller *from,
         return S_OK;
     }
     ICoreWebView2AcceleratorKeyPressedEventArgs2 *more = NULL;
-    if (held == ('F' | 1u << 16) && SUCCEEDED(ICoreWebView2AcceleratorKeyPressedEventArgs_QueryInterface(args, &IID_ICoreWebView2AcceleratorKeyPressedEventArgs2, (void **)&more))) {
+    if (held == ('f' | 1u << 16) && SUCCEEDED(ICoreWebView2AcceleratorKeyPressedEventArgs_QueryInterface(args, &IID_ICoreWebView2AcceleratorKeyPressedEventArgs2, (void **)&more))) {
         ICoreWebView2AcceleratorKeyPressedEventArgs2_put_IsBrowserAcceleratorKeyEnabled(more, TRUE);
         ICoreWebView2AcceleratorKeyPressedEventArgs2_Release(more);
     }

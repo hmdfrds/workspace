@@ -171,7 +171,7 @@ stateDiagram-v2
 | Whose hand it was | A call in the task of a real press is by "You", any other one "by itself", and the list of acts says which | 20 of 20 cases in [the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window) |
 | The line above the page | What goes on, with a button that stops it, and what did not work, until it works or somebody has read it | A page that forgets to show an error would say nothing. Nobody has to build this |
 | A link | to a place of Workspace opens there, one to the web opens in the browser of Windows, both only after a press | No page sends anybody anywhere by itself |
-| The keys | The page has them exactly while its place in our picture has them. Seven keys that work everywhere stay with the window (`OURS` in [page_view.blood](../../app/page_view.blood)) | One truth. Whatever gives the keys back after Search gives them back to the page too, and knows nothing of it |
+| The keys | The page has them exactly while its place in our picture has them. The keys that work everywhere stay with the window (`OURS` in [page_view.blood](../../app/page_view.blood)): a test walks all places and compares, so a new one is not forgotten | One truth. Whatever gives the keys back after Search gives them back to the page too, and knows nothing of it |
 | Memory | The process of the page is ended when it takes more than 1 GB, as a script is | One script had 20 GB within a minute. A strange page in a frame has a process of its own, and nobody looks at that one |
 | Its look | Elements that the page gives no look of its own have the colours and letters of the window. Each rule of the page is stronger | A page of ten lines looks as if it belonged here |
 
