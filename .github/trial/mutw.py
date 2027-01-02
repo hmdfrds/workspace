@@ -32,7 +32,7 @@ mutlib.run([
 (H,"? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY","? COREWEBVIEW2_PERMISSION_STATE_DENY : COREWEBVIEW2_PERMISSION_STATE_ALLOW"),
 (C,"workspace_view_put(READY, v, pid);","workspace_view_put(READY, v, 0 * pid);"),
 (H,"kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED || kind ==","kind =="),
-(C,"    if (!g.views) forget();\n",""),
+(C,"if (!g.views) forget();","if (!v) forget();"),
 (C,"if (!g.views) forget();","forget();"),
 (C,"case FAILS: workspace_view_close((uint32_t)w); return 0;","case FAILS: return 0;"),
 (H,"    PostMessageW(g.window, FAILS, v->n, 0);\n",""),
