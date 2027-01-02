@@ -409,9 +409,15 @@ stateDiagram-v2
 
 `ws pages` and `ws pages about` list what is up with a number, `ws pages run NUMBER` shows what it printed last, and `ws pages stop NUMBER` ends it. So an AI or a person can do what the page can.
 
+```
+482120  shop api: up for 12 minutes at port 8080, started by Lead. 1.0 cores over a minute and 412 MB, counted 20 seconds ago.
+```
+
+What it takes is counted once a minute with all that it has started, and there is no limit: a build may take what it needs. A job object of Windows around it, which is there only for that, does the counting ([`count_win.c`](../../pkg/script/count_win.c)). The memory is what it has asked for, also what lies on the disk just now. In its first minute, and where not all of it can be counted, the line ends before that.
+
 The list says "up for 12 minutes" and no time of day, for the book knows only how long something takes. `since` of `ws.up` is a time, which the script makes out of that.
 
-**Where it ends.** What a daemon from before has started goes on when the program ends, and the answer says who still listens. A program that goes into the background by itself counts as ended: take the command that stays. One in a Linux is refused until #1151.
+**Where it ends.** What a daemon from before has started goes on when the program ends, and the answer says who still listens. What such a daemon takes is not counted either, nor a process whose parent ended in the first milliseconds. A program that goes into the background by itself counts as ended: take the command that stays. One in a Linux is refused until #1151.
 A program that prints more than 10 MB can lose the lines of some microseconds when its file is shortened, and one that prints more than 40 MB in a second can lose its text.
 Somebody else who starts after our program and takes its port counts as ours. So does every server that leaves its port to Windows itself (http.sys, as `HttpListener` of .NET does): there Windows listens for all of them. The port was free before the start, so it is nearly always right.
 
