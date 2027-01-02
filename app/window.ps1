@@ -1,5 +1,5 @@
 # What the scripts that measure the built program share: its window, the place they give it, and the page it opens with, and how much a thread has worked
-# (quiet.ps1, quick.ps1, letters.ps1, click.ps1, folder.ps1, first.ps1, one-core.ps1, pages.ps1, years.ps1).
+# (quiet.ps1, quick.ps1, letters.ps1, click.ps1, folder.ps1, first.ps1, one-core.ps1, pages.ps1, years.ps1, late.ps1).
 # The input indicator can be a visible window of this process too (#692).
 # Exactly one visible, unminimised window must have a maximise button.
 Add-Type -Namespace Workspace -Name Screen -MemberDefinition @'
@@ -96,6 +96,47 @@ function Enter-Page([IntPtr]$Window) {
     Send-Message $Window 0x200 0 $at    # WM_MOUSEMOVE
     Send-Message $Window 0x201 1 $at    # WM_LBUTTONDOWN
     Send-Message $Window 0x202 0 $at    # WM_LBUTTONUP
+}
+
+# A file as it is now, read so that the program can put a new one in its place meanwhile: an ordinary reading refuses that, and is refused itself while the program does it.
+function Open-Shared([string]$File) { [IO.StreamReader]::new([IO.FileStream]::new($File, 'Open', 'Read', 'ReadWrite, Delete')) }
+function Read-Shared([string]$File) {
+    $reader = Open-Shared $File
+    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
+# A page without the way that its lines end.
+function Read-Page([string]$File) { (Read-Shared $File).Replace("`r", '').TrimEnd("`n") }
+
+# Waits until exactly these words are in the file, and gives back after how many seconds they were. After 60 s it is a fault, and it says from which letter on the file is another one:
+# a slow disk is late, and only a letter that never comes is lost (#1179). The page is read only when its file is a new one, for the long one has 10,000 lines. Tried by late.ps1.
+function Wait-Page([string]$File, [string]$Typed, [double]$Most = 60) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $last = $null
+    $there = ''
+    while ($true) {
+        $state = Get-Item -LiteralPath $File
+        $now = "$($state.Length) $($state.LastWriteTimeUtc.Ticks)"
+        if ($now -ne $last) {
+            $there = Read-Page $File
+            $last = $now
+            if ($there -ceq $Typed) { return $clock.Elapsed.TotalSeconds }
+        }
+        if ($clock.Elapsed.TotalSeconds -gt $Most) { break }
+        Start-Sleep -Milliseconds 20
+    }
+    # What both begin and end with says nothing. With more than one loss all between the first and the last one is left, so only its beginning is told.
+    $both = [Math]::Min($there.Length, $Typed.Length)
+    $a = 0
+    while ($a -lt $both -and $there[$a] -ceq $Typed[$a]) { $a++ }
+    $z = 0
+    while ($z -lt $both - $a -and $there[$there.Length - 1 - $z] -ceq $Typed[$Typed.Length - 1 - $z]) { $z++ }
+    $parts = foreach ($text in $Typed, $there) {
+        $part = $text.Substring($a, $text.Length - $a - $z)
+        if ($part.Length -gt 20) { $part.Substring(0, 20) + '...' } else { $part }
+    }
+    throw ("After {0} s the page has other letters than were typed: {1} of {2}. The first other one is number {3}. Typed from there: '{4}'. In the file: '{5}'." -f $Most, $there.Length,
+        $Typed.Length, ($a + 1), $parts[0], $parts[1])
 }
 
 # What a thread has worked, exactly: the times of Windows go in steps of 15.6 ms. And a fixed piece of work, the yardstick: GitHub gives six kinds of processors, on which
