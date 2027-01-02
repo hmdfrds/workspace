@@ -1,0 +1,86 @@
+/// What a worker reads for this area: which pages there are, the one that is opened, and a picture or another file that lies beside page.html. Nothing is written here.
+/// Tests: shelf_tests.blood and odd_tests.blood.
+namespace custom
+
+/// A page in the list. `version`: 0 when nobody has put it to use. `seen`: it has a page.html. `wrong`: why it cannot be read.
+@derive(Eq)
+pub struct Shelf { name: str, about: str = "", version: u64 = 0, seen: bool = false, wrong: str = "" }
+
+pub enum Job {
+    Look { folder: str }
+    Read { folder: str, page: str, view: u32 }
+    /// `range`: which part the browser wants, "bytes=0-", or "".
+    File { folder: str, page: str, view: u32, wait: i64, name: str, kind: str, range: str }
+}
+
+/// What came of it.
+pub enum Found {
+    Shelf { all: Vec<Shelf>, why: str }
+    Page { view: u32, page: pages.Page }
+    File { view: u32, wait: i64, status: i32, heads: Vec<str>, body: Vec<u8> }
+}
+
+/// A film is asked for in parts, and each is so large at most: the browser asks for the next one by itself. A file that is wanted whole may have `WHOLE` [choice].
+priv const PART: u64 = 4_194_304
+priv const WHOLE: u64 = 67_108_864
+
+pub fn do_job(job: Job) -> Found needs { std.sys.Fs } {
+    match job {
+        .Look { folder } => .Shelf { all: [shelf_of(p) for p in pages.Want.List.look(folder)], why: "" }
+        .Read { folder, page, view } => {
+            let all = pages.Want.Use { page: page.clone(), why: "" }.look(folder)
+            .Page { view, page: if all.len() > 0 { all[0].clone() } else { pages.Page { name: page.clone(), wrong: "There is no page ${page} any more." } } }
+        }
+        .File { folder, page, view, wait, name, kind, range } => {
+            let gone = Found.File { view, wait, status: 404, heads: heads("text/plain"), body: std.bytes.of_str("There is no ${name} beside page.html.") }
+            try { part_of("${pages.place_of(folder, page)}/${name}", view, wait, kind, range)? } catch { std.sys.IoError { .. } => gone }
+        }
+    }
+}
+
+priv fn shelf_of(p: pages.Page) -> Shelf {
+    match p.used { .Some(u) => Shelf { name: p.name.clone(), about: u.about.clone(), version: u.number, seen: u.view is .Some(_), wrong: p.wrong.clone() }, .None => Shelf { name: p.name.clone(), wrong: p.wrong.clone() } }
+}
+
+priv fn part_of(path: str, view: u32, wait: i64, kind: str, range: str) -> Found needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = std.sys.Fs.stat(path)?.len
+    let (from, many, status) = match range_in(range, size) {
+        .Some((from, many)) => (from, std.num.min(many, PART), 206i32)
+        .None => if range != "" && size > 0 && is_beyond(range, size) {
+            let all = heads("text/plain")
+            all.push("Content-Range: bytes */$size")
+            return .File { view, wait, status: 416, heads: all, body: [] }
+        } else { (0u64, size, 200i32) }
+    }
+    if many > WHOLE { return .File { view, wait, status: 413, heads: heads("text/plain"), body: std.bytes.of_str("This file is larger than ${WHOLE / 1048576} MB.") } }
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let body = std.sys.Fs.read_exact_at(fd, from, many)?
+    let all = heads(kind)
+    all.push("Accept-Ranges: bytes")
+    if status == 206 { all.push("Content-Range: bytes $from-${from + many - 1}/$size") }
+    .File { view, wait, status, heads: all, body }
+}
+
+/// "bytes=0-", "bytes=10-19" and "bytes=-5", the last five: where it begins and how many. None: another way to write it, which counts as if nothing stood there (RFC 9110, 14.2), or none of it is in the file.
+fn range_in(text: str, size: u64) -> Option<(u64, u64)> {
+    if !text.starts_with("bytes=") || size == 0 { return .None }
+    let rest = text[6..text.len()]
+    let at = rest.find("-") ?? return .None
+    if at == 0 {
+        let many = std.num.parse_u64(rest[1..rest.len()]) ?? return .None
+        if many == 0 { return .None }
+        let most = std.num.min(many, size)
+        return .Some((size - most, most))
+    }
+    let from = std.num.parse_u64(rest[0..at]) ?? return .None
+    let last = if at + 1 == rest.len() { size - 1 } else { std.num.min(std.num.parse_u64(rest[at + 1..rest.len()]) ?? return .None, size - 1) }
+    if from > last { .None } else { .Some((from, last - from + 1)) }
+}
+/// It asks for what lies behind the end of the file.
+fn is_beyond(text: str, size: u64) -> bool {
+    if !text.starts_with("bytes=") { return false }
+    let rest = text[6..text.len()]
+    let from = std.num.parse_u64(rest[0..rest.find("-") ?? return false]) ?? return false
+    from >= size
+}

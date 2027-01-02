@@ -6,6 +6,7 @@ pkg/
   today/        the page of the day                         \
   tasks/        open boxes of all days as cards, their pages |
   wiki/         pages as a tree                              |
+  custom/       the custom pages: their list, and the open one |
   search/       a window: one field over all pages and tags  |  areas: what a person sees
   changes/      what happened in all projects                |
   map/          all projects from above                      |

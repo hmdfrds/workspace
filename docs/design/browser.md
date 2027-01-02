@@ -41,16 +41,15 @@ Each of these was wrong in the trial without it, but for the second row.
 |---|---|
 | You press beside the page | The keys come back at the press itself, and what the page says later of an older press counts no more. In our next turn only 6 to 18 of 20 words arrived whole, this way 200 of 200 |
 | The page wants the keys by itself (`autofocus`, a timer) | It does not get them: who writes to Lead goes on writing to Lead. No page tried it with this browser (158), with or without the guard, so it has shown its use in our own test only |
-| Our own keys, such as Ctrl+Shift+F, while you are in the page | They come as `Pressed`, and the page does not see them. **Not in an open word of an input method**: there the browser says nothing, and our script in the page has to tell when the key is let go ([change 7](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window)) |
+| Our own keys, such as Ctrl+Shift+F, while you are in the page | They come as `Pressed`, and the page does not see them. A key is named by its sign on the keyboard of now, as Blood's window does it, so Ctrl and the plus of the number pad is Ctrl+Plus here too. **Not in an open word of an input method**: there the browser says nothing, and our script in the page has to tell when the key is let go ([change 7](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window)) |
 | Something of ours covers a corner | The corner is cut out of the page (`cut`), so a press there reaches Blood |
 | Search or a question lies over all of it | The page is deaf (`cover`), and the keys go back before that. So they do when it is not seen. Whoever gives them to it then gives them to the window. Without that the browser, which hands the keys on to a window of its own a moment later, left them in the covered page in 3 of 4 runs of the test |
 | The edge of the window is pulled | The page goes along with each step. Windows holds our turns for that time |
 | Esc in an open Japanese word | The input method is closed and opened again (`end_word`), each step answered before the next. Else the word stays open ([WebView2Feedback 5878](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5878)) |
 
-**For the step that wires it:**
+**A key that leads into the page** (`leads`): after every picture the window says which of its keys would give the keys to the page now: Esc, when what lies over the page closes with it and the page had the keys before, and F6 in the chat. At such a key the page is uncovered and has the keys at once, in the procedure of our window, and the window hears the key too. In the next turn it would be too late for a letter that comes together with Esc: 0 of 20 words were whole in [the trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1153-window), and 20 of 20 this way. When the key did something else in the window, the next picture covers the page again and takes the keys back. Tab into a page comes a turn later, and a letter typed within that turn is lost.
 
-- At Esc in Search the trial gave the keys back to the page at the key itself: 20 of 20, and 0 of 20 in the next turn when the next letter comes at once (20 of 20 when it comes 10 ms later). Here `keys` is posted and comes a turn later. What ends Search knows only the window, so it is measured and decided there.
-- The browser wakes the window with `blood_win_wake_ui`. Without it all goes on, up to 100 ms late, and nobody would notice. So the step brings a test that fails when a newer Blood has another one, as `app/sleep_tests.blood` does for `pkg/desktop/wake.blood`.
+The browser wakes the window with `blood_win_wake_ui`. Without it all would go on, up to 100 ms late, and nobody would notice. `app/page_live_tests.blood` fails when a newer Blood has another one.
 
 `end_word` is called by the window, one turn after Esc. A letter that is typed within that turn still belongs to the old word. Nobody has measured how often that happens by hand.
 
@@ -62,7 +61,7 @@ Each of these was wrong in the trial without it, but for the second row.
 
 One turn of the window took up to 0.9 s in the second in which a page that floods it fails, more than the 100 ms that the trial asked for. One single text of hundreds of MB was not tried.
 
-No test would notice a fault in these: the button of the mouse is held beside the page, or over the corner that is cut out, while the page asks for the keys; a file that still waits when its page is closed gets its no; the process of one page ends and the browser goes on; the 30 s after which nobody waits for the thread that goes ahead; `left` and `end_word`.
+No test would notice a fault in these: the button of the mouse is held beside the page, or over the corner that is cut out, while the page asks for the keys; a file that still waits when its page is closed gets its no; the 30 s after which nobody waits for the thread that goes ahead; `left` and `end_word`.
 
 Touch, a browser part that is brought up to date while a page is open, and real keys with this package: the trials had its first form, and its own tests tell the browser of a press as Windows does, in a small window that is shown for a moment.
 

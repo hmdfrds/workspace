@@ -1,0 +1,212 @@
+/// The custom pages on the screen (#1153, docs/design/pages.md): their list, and the one that is open. Read this file first. Nothing here touches the disk or waits: what the browser part, the book of the pages and the workers shall do stands in
+/// `wants` and `jobs`, and what came of it comes back as a `Msg`. So a test can play all of it without a browser.
+///
+///     the list ──Open──▶ the page is read from the disk ──▶ view.blood: Opening ──▶ Shown ──▶ Failed ──▶ …
+///     its script says something (speech.blood) ──▶ a call of the book, a word that was typed (typed.blood), a key
+///     the book answers ──▶ the page hears it, and the line above it says what did not work (line.blood)
+///
+/// A page that is on the screen holds nothing that somebody would miss. So there is one cure for everything: close it and open it again.
+/// shelf.blood reads the disk, answers.blood says which file has an address, in_page.blood is our script inside of each page.
+/// Tests: custom_tests.blood, and those that each file names.
+namespace custom
+
+pub struct State {
+    folder: str = ""
+    /// The pages that there are, by their names, and why they cannot be read.
+    shelf: Vec<Shelf> = []
+    wrong: str = ""
+    /// The page that is open. "": the list. It stays when one goes to another place, and its view goes.
+    here: str = ""
+    view: Option<View> = .None
+    /// This area is on the screen.
+    on: bool = false
+    /// The number of the last view. None is used twice, so whatever comes too late belongs to nobody.
+    last: u32 = 0
+    /// What was asked of the book and is not over. An act stays here when its page is closed, for its words.
+    calls: Vec<Call> = []
+    /// Acts that were not done, or are done with something to say, the oldest first, and of each act only the last. They outlive the view: whoever pressed something and went elsewhere would else hear of it from nobody.
+    undone: Vec<Undone> = []
+    /// What goes on in all pages, as the book says (`pages.Going`).
+    runs: Vec<pages.Going> = []
+    /// The clock of the book, for how long each goes on. It goes by itself only while something does (`State.second`).
+    now: i64 = 0
+    ticks: bool = false
+    words: Vec<Words> = []
+    /// The keys of the window that a page must not keep, as numbers (`browser.number`). From the program.
+    keys: Vec<u64> = []
+    /// The style that each page begins with (look_of). From the program, for it knows the theme.
+    style: str = ""
+    roll: look.Roll = look.Roll {}
+    jobs: Vec<Job> = []
+    wants: Vec<Want> = []
+}
+
+/// One call of a page on the screen. `took`: the words that an act has taken along.
+struct Call { view: u32, id: u64, page: str, name: str, act: bool, took: Vec<Word> = [] }
+
+/// `why`: a sentence of the book. `done`: it is done all the same.
+struct Undone { page: str, act: str, done: bool, why: str }
+/// How many of them nobody has read. For the menu.
+pub fn State.unread(s: State) -> u64 { s.undone.len() }
+
+pub enum Msg {
+    // Somebody pressed.
+    Open { page: str }
+    List
+    Again
+    Stop { run: u64 }
+    /// What did not work is read: what the page said itself, and one of its acts.
+    Seen
+    Read { page: str, act: str }
+    Rolled(look.Rolled)
+    /// A worker has looked.
+    Found(Found)
+    /// The browser part. `view`: one that is closed already says nothing any more.
+    Ready { view: u32 }
+    Failed { view: u32, why: str }
+    Said { view: u32, text: str }
+    Asked { view: u32, wait: i64, address: str, method: str, range: str }
+    Goes { view: u32, address: str, hand: bool }
+    /// The book of the pages.
+    Showed { view: u32, call: u64, what: pages.Shown }
+    Runs { all: Vec<pages.Going>, now: i64 }
+    /// Another second of it is over.
+    Second
+    /// So long has it been opening.
+    Late { view: u32, over: bool }
+}
+
+/// What only the program can do, in this order.
+pub enum Want {
+    Open { view: u32, origin: str }
+    /// The view goes, and the book hears that nobody waits for its asks any more.
+    Close { view: u32 }
+    Tell { view: u32, text: str }
+    Answer { view: u32, wait: i64, status: i32, heads: Vec<str>, body: Vec<u8> }
+    /// For the book. `by`: who did it, as the list of acts says it.
+    Ask { sight: pages.Sight, by: str, want: pages.Want }
+    Stop { run: u64 }
+    /// A link of the page to something in Workspace, as it is written there, such as "Tasks/12%20login.md", and one to the web.
+    Follow { address: str }
+    Web { address: str }
+    /// A key of the window, by its number, as if it had been pressed there.
+    Key { number: u64 }
+    EndWord
+}
+
+/// This area is on the screen now, or is not any more. The program says it after every change of the place, so no way out of it can be forgotten.
+pub fn State.stands(mut s: State, on: bool) {
+    if s.on == on { return }
+    s.on = on
+    if on { s.jobs.push(.Look { folder: s.folder.clone() }); if s.here != "" { s.opens() } } else { s.shuts() }
+}
+
+/// Something in the folder has changed.
+pub fn State.look(mut s: State) { if s.on { s.jobs.push(.Look { folder: s.folder.clone() }) } }
+
+/// Another look of the program: a page takes its colours when it opens.
+pub fn State.wears(mut s: State, style: str) {
+    if s.style == style { return }
+    let first = s.style == ""
+    s.style = style.clone()
+    if !first && s.view is .Some(_) { s.opens() }
+}
+
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open { page } => { s.here = page; s.opens() }
+        .List => { s.shuts(); s.here = "" }
+        .Again => if s.here != "" { s.opens() }
+        .Stop { run } => s.wants.push(.Stop { run })
+        .Seen => s.turns { mut v => v.no = .None }
+        .Read { page, act } => s.undone.retain { u => u.page != page || u.act != act }
+        .Rolled(e) => s.roll.take(e, mut cmds)
+        .Found(f) => s.found(move f, mut cmds)
+        .Ready { .. } => {}
+        .Failed { view, why } => s.fails(view, why)
+        .Said { view, text } => if s.shows(view) { if speech_in(text) is .Some(what) { s.hears(view, move what) } }
+        .Asked { view, wait, address, method, range } => s.gives_file(view, wait, address, method, range)
+        .Goes { view, address, hand } => if s.shows(view) { s.goes(address, hand) }
+        .Showed { view, call, what } => s.showed(view, call, move what)
+        .Runs { all, now } => { s.now = now; s.goes_on(move all); s.clock(mut cmds) }
+        .Second => { s.ticks = false; s.now += SECOND; s.clock(mut cmds) }
+        .Late { view, over } => s.late(view, over)
+    }
+}
+
+/// Its script says something.
+priv fn State.hears(mut s: State, view: u32, move what: Speech) {
+    match move what {
+        .Here => s.wants.push(.Tell { view, text: hello(s.words_of(s.here), s.keys) })
+        .Drawn => s.drawn()
+        .Call { id, act, name, words, hand, from } => {
+            let page = s.here.clone()
+            let v = s.view ?? return
+            let kept = s.words_of(page)
+            s.calls.push(Call { view, id, page: page.clone(), name: name.clone(), act, took: if act { [w.clone() for w in kept if from.contains(w.field)] } else { [] } })
+            let want: pages.Want = if act { .Do { page: page.clone(), number: v.version, act: name, values: words } } else { .Ask { page: page.clone(), ask: name, values: words } }
+            s.wants.push(.Ask { sight: pages.Sight { view, call: id, version: v.version, sum: v.sum.clone() }, by: if hand { "You" } else { "the page ${page}, by itself" }, want })
+        }
+        .Typed { field, value } => { let page = s.here.clone(); s.typed(page, field, value) }
+        .Key { number } => if s.keys.contains(number) { s.wants.push(.Key { number }) }
+        .Esc => s.wants.push(.EndWord)
+        .Fault { text } => s.does_not(No { what: "The page has a fault", why: text })
+    }
+}
+
+/// The book says what became of a call.
+priv fn State.showed(mut s: State, view: u32, call: u64, move what: pages.Shown) {
+    // What can be stopped is told by `Runs`, with its number.
+    if what is .Numbered { .. } { return }
+    let c = (s.calls.find(|c| c.view == view && c.id == call) ?? return).clone()
+    s.calls.retain { o => o.view != view || o.id != call }
+    match move what {
+        .Numbered { .. } => {}
+        .Gave { json, also } => {
+            // Before the answer: whoever draws after it shall not find the words there once more.
+            let left = s.sent(c.page, c.took)
+            if left.len() > 0 && s.here == c.page && s.view is .Some(v) && v.is_there() { s.wants.push(.Tell { view: v.n, text: gone(left) }) }
+            if s.shows(view) { s.wants.push(.Tell { view, text: gives(call, json) }) }
+            s.became(c, true, also)
+        }
+        .No { status, why, .. } => {
+            if s.shows(view) { s.wants.push(.Tell { view, text: says_no(call, why, "${status}".replace("Status.", "")) }) }
+            s.became(c, false, why)
+        }
+    }
+}
+
+/// `why`: "" when there is nothing to say of it. An ask is here only as long as its view is (`State.shuts`, `State.fails`), so the line above that one says it.
+priv fn State.became(mut s: State, c: Call, done: bool, why: str) {
+    if c.act {
+        s.undone.retain { u => u.page != c.page || u.act != c.name }
+        if why != "" { s.undone.push(Undone { page: c.page.clone(), act: c.name.clone(), done, why: why.clone() }) }
+        return
+    }
+    if done { s.works(c.name) }
+    if why != "" { s.does_not(No { what: if done { "${c.name} is there" } else { c.name.clone() }, why: why.clone() }) }
+}
+
+/// An act has ended or a server changed, also one that an AI began: the page that is open shall draw anew.
+priv fn State.goes_on(mut s: State, move all: Vec<pages.Going>) {
+    let was = std.mem.replace(mut s.runs, move all)
+    let changed = was.any(|w: pages.Going| w.page == s.here && !s.runs.contains(w)) || s.runs.any(|r: pages.Going| r.page == s.here && r.server && !was.contains(r))
+    if changed && s.view is .Some(v) && v.is_there() { s.wants.push(.Tell { view: v.n, text: CHANGED.clone() }) }
+}
+
+/// What is told at the next news of the book is right again, so the little that a timer comes late does not add up.
+priv const SECOND: i64 = 1_000
+priv fn State.clock(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.ticks || !s.runs.any(|r| r.page == s.here) { return }
+    s.ticks = true
+    cmds.after(std.time.millis(SECOND), .Second)
+}
+
+/// Where a link leads. What begins like a place of Workspace goes there, and the web opens in the browser of Windows, but only after a press: no page sends anybody anywhere by itself.
+priv fn State.goes(mut s: State, address: str, hand: bool) {
+    if !hand { s.does_not(No { what: "The page wanted to go to ${address} by itself", why: "A link works when somebody presses it." }); return }
+    let own = "${origin_of(s.here)}/"
+    if address.starts_with(own) { s.wants.push(.Follow { address: address[own.len()..address.len()].clone() }); return }
+    // Another kind of address starts a program of this computer, and that is an act, which stands in the list.
+    if ["https://", "http://", "mailto:"].any(|w| address.starts_with(w)) { s.wants.push(.Web { address: address.clone() }) } else { s.does_not(No { what: address.clone(), why: "A link opens something in Workspace, on the web or a letter. Everything else is an act." }) }
+}
