@@ -122,7 +122,7 @@ The same model went through a page of 34,860 bytes three times and named 12 of 1
 
 ## Who writes
 
-One keeper. It reads the newest file, applies one deed of the person or everything that waits from the agent, and writes only while the file is still the one it read (`files.replace_seen`). When somebody was quicker it reads and applies again. No two texts are ever joined. What was handed in together is one write and one line in the history, which hears whether the person or the AI did it. It hears of each change once, also when the disk would not say whether it has it: then the change is kept aside until the next look at the file says it (`files.Unsure`).
+One keeper. It reads the newest file, applies one deed of the person or everything that waits from the agent, and writes only while the file is still the one it read (`files.replace_seen`). When somebody was quicker it reads and applies again. No two texts are ever joined. What was handed in together is one write and one line in the history, which hears whether the person or the AI did it. It hears of each change once, also when the disk would not say whether it has it: that one is told as not sure, and the next look at the file settles it ([saving.md](saving.md#how-it-works-now)).
 
 A part is a file of its own and holds a copy of each word of the person that it is said to rest on. Of a word of which nobody has said it yet it hears nothing: the part is marked in the whole meanwhile. A word that the whole takes back, also because an old version of it went back, is taken back in the part. The keeper compares them after each write of the whole and once at the start, so a loss of power between two files only makes a word arrive later.
 
