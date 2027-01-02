@@ -49,9 +49,10 @@ Issue #1132. Ctrl+F in an opened change opens the same bar above its lines, and 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Ctrl+F, with the words of the last time, or those of the search over all changes
+    Closed --> Open: Ctrl+F, with the words of the last time in this change, or those of the search over all changes
     Open --> Open: a letter, Enter, Shift+Enter, the arrows
     Open --> Closed: Esc, from the bar or from the lines
+    Open --> [*]: the button with the way back
     Closed --> [*]: Esc leaves the change, as before
 ```
 
@@ -59,7 +60,10 @@ stateDiagram-v2
 - **Side by side a line that stayed is one place**, with a mark on both sides.
 - Opening the bar moves nothing: until the first step it says "? of 7". Enter goes to the first place from there, and after the last one comes the first.
 - A place that is in sight moves nothing either. Any other comes into the upper third.
-- Esc closes the bar, and what was found stays where it is, with the keys in the lines.
+- Esc closes the bar, and what was found stays where it is, with the keys in the lines. The button above the lines goes where it says at once: "Back to timeline" is no word for closing a bar.
+- Beside the picture too the key belongs to the opened change, also while the list of the search over all changes stands there. That one has the key again when the change is closed.
+- In what Lead shows it is the same, and the chat below keeps its draft.
+- A letter more stays at its place while that still fits, side by side on its own side. Another file begins without a place.
 - Which letters are the same is the rule of every search ([search.md](search.md)).
 
 `pkg/changes/within.blood`, once for the two places that show code. As on a page ([find-in-page.md](find-in-page.md)) only the words are held, and the place one is at: line and bytes. Where the words stand is found anew for every picture, so a file that is unfolded, lines that arrive or two columns correct nothing.
