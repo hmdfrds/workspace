@@ -30,15 +30,15 @@ $version | Out-File -Encoding ascii (Join-Path $to 'version.txt')
 # The names of its functions. Blood looks for them in the folder of the program when that dies, and writes them into the report (compiler/llvm/llvm_crash_unwind.blood:938 of v0.0.30).
 Copy-Item -Force (Join-Path $target 'workspace.pdb') $to
 $tool = (Get-Command rust-objcopy, llvm-objcopy -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-# A window program. Without this, Windows opens a black console window next to it; the package file of Blood 0.0.21
-# refuses linker flags (docs/guide/ffi.md), so the finished file is changed.
+# A window program. Without this, Windows opens a black console window next to it. The finished file is changed for it, for the package file of Blood 0.0.21
+# refused linker flags. That of 0.0.30 takes this one (`-Wl,/SUBSYSTEM:WINDOWS`, docs/guide/ffi.md:5); it is not tried yet (#1347).
 & $tool --subsystem=windows (Join-Path $target 'workspace.exe') (Join-Path $to 'workspace.exe')
 if ($LASTEXITCODE -ne 0) { throw 'The finished file could not be written.' }
 # The logo (`windows` in app/package.blood) is asked for in the finished file, as Windows does it: a missing icon stops nothing and nobody would hear of it.
 $shell = Add-Type -PassThru -Namespace Workspace -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconExW(string file, int index, IntPtr large, IntPtr small, uint count);'
 if ($shell::ExtractIconExW((Join-Path $to 'workspace.exe'), -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) { throw 'The finished program has no icon.' }
 # The one library that is no part of Windows: Blood links the C runtime of Visual Studio as a DLL (`-lvcruntime`,
-# compiler/drive_core/link_policy.blood:1287). Next to the program it is found on every computer (learn.microsoft.com,
+# compiler/drive_core/link_policy.blood:1794, 0.0.30). Next to the program it is found on every computer (learn.microsoft.com,
 # "Deployment in Visual C++", "Local deployment"). The newest one is taken, for it has to be at least as new as the linker
 # (same place, "Determine which DLLs to redistribute"); the machines of GitHub have several (issue #149).
 $runtime = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT\vcruntime140.dll" |
