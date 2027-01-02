@@ -219,12 +219,27 @@ keeps a dot until the work lands or you dismiss it. Merges stay in [pull request
   If saving fails, all projects wait in this window. Check the choice on restart.
 - Workspace records the starting commit before handing over the request, and the names of the branches here
   and of those last fetched from `origin`. It does not ask the server at that moment. The
-  full message including selected text, a numbered order to one helper, its commands and the numbered answer must agree.
+  full message including selected text, a numbered order to one helper, its commits and the numbered answer must agree.
   A retry, a time in Git's log or an unnumbered answer cannot give permission.
-- The helper stages the intended files, uses `git -c core.abbrev=no commit -m 'Subject'` with the project's
-  message, and finishes with a separate `git status --porcelain=v2 --branch` in the same checkout.
-  Without an empty line below the title git takes the next lines for a part of it; Workspace compares the title in the same way and knows the commit.
-  Workspace checks Git's full commit IDs and the clean checkout. Extra commits leave the work here.
+- Workspace knows the work by what git says, and no command has to be typed in one exact way
+  ([#1067](https://github.com/hmdfrds/workspace/issues/1067)):
+
+  ```mermaid
+  flowchart LR
+    P["git printed it:<br>[branch id] title"] --> S{"the same commits?"}
+    L["git's own log<br>of these seconds"] --> S
+    S -- yes --> W["the worker asks git: where the branch ends,<br>where it is checked out, is all committed?"]
+    S -- no --> H["stays here"]
+    W -- "exactly these commits on the start" --> G["pushed"]
+    W -- no --> H
+  ```
+
+- So the work stays here when one commit was made quietly (`-q`), amended, or made on a second branch or on none.
+  Lead tells its helpers to commit without `-q`.
+- A changed file that is not committed keeps the work here too: “not all of it is committed”. Files that git does not know are
+  no reason, for every run of tests leaves some behind. When the project's settings name a program to compare files
+  (a `filter`), Workspace does not start it, and the line says “cannot check its files”.
+- Any program can print such a line. So a helper that only prints one, for a branch that fits everything else, would count as its maker.
 - The worker checks the saved choice, the repository, the branch, its checkout and every parent again.
   Only the named branch can be created. [Git's empty lease](https://git-scm.com/docs/git-push)
   (`--force-with-lease=refs/heads/<name>:`) prevents an update if somebody has taken the name.
