@@ -61,7 +61,7 @@ function Wait-Sign([IntPtr]$Window, [string]$Sign, [bool]$There) {
 
 # Clicks a place as the program counts it, types a sign there, and tells where in the page it came.
 function Find-Click([IntPtr]$Window, [string]$Sign, [double]$Letters, [int]$Down = 260) {
-    $at = Get-Point $Window 330 $Down $Letters
+    $at = Get-Point $Window 245 $Down $Letters    # in the page, which is narrow between the menu and the chat
     Send-Message $Window 7 0 0          # WM_SETFOCUS
     Send-Message $Window 0x200 0 $at    # WM_MOUSEMOVE
     Send-Message $Window 0x201 1 $at    # WM_LBUTTONDOWN
@@ -101,7 +101,9 @@ try {
         Save-Picture $window "$percent"
         "$percent percent: the same place is the same letter, $found"
     }
-    # Far down in the page, the line at the top is still there when the letters grow.
+    # Far down in the page, the line at the top is still there when the letters grow. As large as GitHub's screen allows, or there is no room for a page at 150.
+    $null = [Workspace.Sides]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 1000, 700, 6)
+    Start-Sleep 1
     foreach ($n in 1..6) { Send-Key $window 0x22; Start-Sleep -Milliseconds 200 }   # Page Down
     Start-Sleep 1
     function Get-Line([int]$Place) { $page.Substring(0, $Place).Split("`n").Count }
