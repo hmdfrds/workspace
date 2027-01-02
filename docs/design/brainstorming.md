@@ -31,7 +31,7 @@ flowchart TB
 - **Eight kinds of entries:** a question, a word from a larger brainstorm, a cause, a way, a line of the table, an advice, a shown piece, a part. Each line of the AI names in `on` the words of the person that it rests on, and in `free` those that it does not.
 - **Each entry has two numbers:** the change that gave it its words (`made`), and the last change that its author had read (`seen`). Every change of the file has the next number, and a number is never used twice.
 - **The first line is a seal over the text below it.** So a file that another program wrote in, a damaged one and one of a later version are each known for what they are. Nothing is taken from them as the person's word, and nothing is written over them.
-- **A file from last month is always read.** Every key that comes later has a default. `first.json` is never written again, and every later version has to read it.
+- **A file from last month is always read.** From the day on which a person can begin one in the program, every key that comes later has a default, `first.json` is never written again, and every later version has to read it.
 
 ## What has to be looked at again
 
@@ -101,7 +101,7 @@ How the import of last night ended is so already, whatever anybody would like. A
 | `kind` first, then the ready answers, then `left`, played by the trial | 0 of 12 |
 | **the same, as the program has it now** | **0 of 22** |
 
-A model writes the keys in their order, so what it has said first binds what it says next. These are few questions of one model, and one of its five choices was called a fact ("Is the budget truly zero?"), which invents nothing. The same trial went through a page of 34,860 bytes three times and named 12 of 12 lines that rest on the answer, and none of the 48 others. A question of fact can still have ready answers, for the person may know it. What is refused: a question that leaves `left` empty, and a choice that would take something that is none of its ready answers.
+A model writes the keys in their order, so what it has said first binds what it says next. These are few questions of one model, and one of its five choices was called a fact ("Is the budget truly zero?"), which invents nothing. The same trial went through a page of 34,860 bytes three times and named 12 of 12 lines that rest on the answer, and none of the 48 others. A question of fact can still have ready answers, for the person may know it. What is refused: a question that leaves `left` empty, a choice that would take something that is none of its ready answers, and a fact that has one of them in `left`, as all ten guesses had.
 
 `first.json` was written anew for this, and for the last time: nobody can begin a brainstorm in the program yet, so no file of a person has the old keys.
 
