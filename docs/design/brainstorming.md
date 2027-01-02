@@ -241,7 +241,7 @@ Arrows go downwards only: the area stands on the core, and the keeper does what 
 | something the person can do | case in `Deed` | the compiler |
 | a way to show something | block in `pkg/editor/blocks.blood` | nothing changes here, for a shown piece is Markdown |
 | a field to write in | case in `Field` | the compiler: what a press of it gives (`Typed.deed`), and where it lies (`State.field_id`) |
-| a part of the page | a file with one function, and a line in `page` of `page.blood` | nobody: `draw_tests.blood` goes through the ten brainstorms of the drawing and looks for its words |
+| a part of the page | a file with one function, and a line in `page` of `page.blood` | nobody: `draw_tests.blood` goes through the ten brainstorms of the drawing and looks for its words, and `parts_tests.blood` with Tab through everything that can be pressed (`desk.walked`) |
 
 ## The order
 
