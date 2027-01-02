@@ -10,7 +10,7 @@ A conversation is a name, one small file, and what opencode says of it. That is 
 
 ## One file for each
 
-What the program keeps of a conversation lies in one file, and its name follows from whose conversation it is (`talk.Whose`). Nothing else names it.
+The unsent words of a conversation and its orders lie in one file, and its name follows from whose conversation it is (`talk.Whose`). Nothing else names it.
 
 ```mermaid
 flowchart LR
@@ -20,14 +20,14 @@ flowchart LR
   K -.->|"the disk says no"| R["the same name, .recovery.json"]
 ```
 
-- **They do not wait for each other.** When the disk refuses the file of one, the others are saved. Each answer says whose it is, and only that conversation takes it.
-- **It holds** the field with its subject, and the orders that have not begun. Which session it is and the numbers of Stop come into it with #1229.
+- **A disk that refuses the file of one does not touch the others.** One worker saves them all, one after the other, so a slow save does hold up the next. Each answer says whose it is, and only that conversation takes it.
+- **It holds** the field with its subject, and the orders that have not begun. Which session it is, the numbers of Stop and the word of the owner (`given`) come into it with #1229. Until then `chat.json` names the session.
 - **It is no page.** The history of the pages leaves `Chats` out, as it left out `draft.json`, and so does the search for old passwords, which reads notes. An unfinished password never gets into such a file ([saving.md](saving.md)). Once the words of whole conversations are kept there too, the search has to read them ([round 1](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/conversation/round-1.md), section 8, "Passwords").
 - **No screen opens a second conversation yet.** The brainstorming page (#1083) is the first that will.
 
-**The two files from before.** Lead's words lay in `draft.json` and `draft-recovery.json`. Each is moved, not copied, just before it is read for the first time, so it lies in one place whenever the power goes. It goes over nothing: when its new name is taken, it stays where it is. While another program holds one, the chat names that file and asks for it again, and what you type meanwhile is kept as with any file that cannot be read ([agents.md](agents.md#2-chat)). Nobody but Lead takes them.
+**The two files from before.** Lead's words lay in `draft.json` and `draft-recovery.json`. Each is moved, not copied, just before it is read for the first time, so it lies in one place whenever the power goes (tried on Blood's simulated disk). A file of today counts for more: then the one from before goes aside as `draft (2).json`, and the chat says so. Left where it was, it would come back long after, when the draft is empty and its file gone. While another program holds one, the chat names that file and asks for it again. Until then nothing is sent, and what you type is kept as with any file that cannot be read ([agents.md](agents.md#2-chat)). Nobody but Lead takes them.
 
-Tests: `pkg/chat/apart_tests.blood` (two at the same time, the move with the power cut before and after every step, a file that is held, a name that is taken), `pkg/talk/whose_tests.blood`.
+Tests: `pkg/chat/apart_tests.blood` (two at the same time, the move with the power cut before and after every step, a file that cannot be read or not be moved, a newer draft), `app/confirmed_reply_tests.blood` (a whole start with a file from before), `pkg/talk/whose_tests.blood`.
 
 ## An order
 
