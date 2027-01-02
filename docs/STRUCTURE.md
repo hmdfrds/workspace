@@ -15,7 +15,7 @@ pkg/
   sent/         the lines the AI was given, in the menu      |
   aside/        the small window beside a sentence           |
   card/         what is known of a place in the code         |
-  brainstorm/   a problem and its solution, worked out with an agent: so far its record, rules and tools /
+  brainstorm/   a problem and its solution, worked out with an agent: so far all but the agent, and no way to it /
   vcs/          asks the installed git about projects       \
   publish/      sends a new branch with permission for one project |
   calls/        who asks which server for what, from the code |

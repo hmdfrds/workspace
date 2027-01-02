@@ -128,7 +128,7 @@ A part is a file of its own and holds a copy of each word of the person that it 
 
 ## A press, before the disk has answered
 
-One flush can take seconds ([saving.md](saving.md)), and the window never waits for one. So a press stands on the screen at once: the window applies it with the same function as the keeper (`did` in `person.blood`), to the page as it has it. Then the keeper applies it to the newest file, and what the file says counts.
+One flush can take seconds ([saving.md](saving.md)), and the window never waits for one. So a press on a brainstorm stands on the screen at once: the window applies it with the same function as the keeper (`did` in `person.blood`), to the page as it has it. Then the keeper applies it to the newest file, and what the file says counts.
 
 ```mermaid
 sequenceDiagram
@@ -145,6 +145,10 @@ sequenceDiagram
 
 - **Each press says which page the person saw**, and that is always the last one from the disk. A number that the window makes up for its own page can belong to a change of the agent.
 - **A press that is refused gives its words back** into their field, with the reason. When the question reads otherwise by now, the person sees the new words first and presses once more.
+- **Only the beginning of a brainstorm waits.** Its name is the time, and the keeper gives it. Until then the button is busy, and the sentence stays in its field.
+- **When the disk cannot say whether it has a press,** the words stay in their field with that reason. Pressed once more they are the same press, with the same page and the same time (`Tried` in `typed.blood`). So there is one of it, and not two, also a day later. Words that were typed on are a new one.
+- **A question takes a ready answer half a second after it came,** and not sooner. The next one stands where the last one stood, so the second click of a double click would answer it unread. Chromium holds its own questions back in the same way, "to prevent potentially unintentional user interaction with a UI element", for as long as a double click may take ([input_event_activation_protector.h](https://chromium.googlesource.com/chromium/src/+/main/ui/views/input_event_activation_protector.h)). Typed words are meant, so they go at once.
+- **Why something was not done stands above every part of the screen.** With little room only one part is there, and the reason belongs to whichever it is.
 - Figma shows a change before its server has it in the same way: "Property changes on the client are always applied immediately instead of waiting for acknowledgement from the server" ([figma.com, "How Figma's multiplayer technology works", 16 October 2019](https://www.figma.com/blog/how-figmas-multiplayer-technology-works/)).
 
 ## Typed, and not given yet
@@ -152,6 +156,9 @@ sequenceDiagram
 Every field of every brainstorm can hold half a sentence, and all of them are there after a restart. They lie in `unsent.json` in the folder of the workspace. Not in `Brainstorms`: nobody gave these words yet, so the history and other programs hear nothing of them, as with `draft.json` of the chat.
 
 - **One file for all fields.** A page has up to six kinds of them, and the last of them, "Tell the AI", is no other than the rest. The conversation (#516, its council, section 7) gives each conversation a file for its field. A brainstorm leaves that one empty, for two places would be two sets of rules for the fields of one page. What the council learnt about such a file holds here too:
+- **One save is on its way at a time,** and the next one has the newest words. So a slow disk never has a row of old ones to write. A press leaves its words in the file until the disk has it.
+- **Words whose field is gone stay** (`left_over.blood`). Somebody writes half an answer and then lets the AI decide, or the AI takes the question back, or the whole brainstorm is thrown away by another program. They stand under "Typed and not sent", and go on into "Tell the AI" or begin a brainstorm, or are thrown away by a press. Slack keeps each message that was begun in such a list ("Drafts & sent", [Send, schedule, and draft messages](https://slack.com/help/articles/201457107)).
+- **Esc closes what is open and never drops a word.** A problem or an answer that somebody began to change is open again after a restart. Only "Cancel" there takes the words away.
 - **What the disk refuses goes into a second file** beside it, `unsent-copy.json` (#831). Both say when they were written, and the newer one counts. When the first could not even be read, the second says that too, and the next start puts both together.
 - **Words that were not read yet are never written over.** The keeper writes nothing until the window has heard of them. What was typed meanwhile comes behind them.
 - **What another program wrote there** goes beside (#864), and so does a damaged file.
@@ -175,8 +182,8 @@ pkg/brainstorm/
   given.blood      what goes to the keeper and comes back, and the page meanwhile  |
   typed.blood      every text that is typed and not given                          |  the area, as every other one
   draw.blood       what stands where by how much room there is                     |  (docs/STRUCTURE.md)
-  list.blood, page.blood, questions.blood, decided.blood, shown.blood              /
-                   one part of the screen each
+  list.blood, page.blood, questions.blood, decided.blood, shown.blood, left_over.blood
+                   one part of the screen each                                     /
   keeper.blood     the only file with a right: it reads and writes the files, and knows the time
 ```
 
