@@ -5,7 +5,7 @@ An agent writes a small tool, and whoever works here uses it: you, Lead, another
 
 **In one sentence:** everything that a page does is a call with a name, so whatever you can do on it, an agent can do too.
 
-**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace and of other pages** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window and the trial of each button come next, in this order (#970).
+**Built so far: questions** (#1057), **acts** (#1076), **data that stays** (#1089) **and what a page asks of Workspace and of other pages** (#1182). A page is code without a face, and everybody calls it through `ws pages`. The face in a window comes next (#1153).
 
 ## A page
 
