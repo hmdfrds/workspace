@@ -101,6 +101,15 @@ priv fn pump() needs { Trial } {
     while Trial.next(mut message, 0, 0, 0, 1) != 0 { let _ = Trial.translate(message); let _ = Trial.dispatch(message) }
 }
 
+/// The next message of Windows. False: none waits.
+priv fn one_message() -> bool needs { Trial } {
+    let message = Vec.filled(6, 0u64)
+    if Trial.next(mut message, 0, 0, 0, 1) == 0 { return false }
+    let _ = Trial.translate(message)
+    let _ = Trial.dispatch(message)
+    true
+}
+
 /// One turn of the window: the messages of Windows, and then what the browser said.
 priv fn turn() -> Vec<Came> needs { Trial, Views } {
     pump()
@@ -219,7 +228,9 @@ test "a page is read out of the window, talks with it, and goes nowhere else (#1
                 "goes 1: http://retro.localhost/?q=a false", "goes 1: http://retro.localhost/ false"
                 "said 1: end"
             ], "\n"))
-            // The new window was told and not opened.
+            // The new window was told and not opened. One that opens is there a moment later.
+            let since = std.sys.Clock.now()
+            while std.sys.Clock.now() - since < 2_000_000_000 { let _ = turn() }
             std.test.assert_eq_str("windows beside ours", "${windows_beside(window)}", "0")
         }
     }
@@ -237,7 +248,7 @@ test "a page that loads itself anew is the same page, and one that says too much
             let files = page("if (location.search) { say('anew'); setInterval(() => { for (let n = 0; n < 10; n++) say('n'.repeat(1 << 20)) }, 20) } else { history.replaceState(null, '', '?tab=2'); location.reload() }")
             files.push(File { name: "localhost/?tab=2", kind: "text/html", body: files[0].body.clone() })
             let first = until(files, "anew")
-            std.test.assert_msg(first.contains("asked 7: GET http://retro.localhost/?tab=2"), std.text.join(first, "\n"))
+            std.test.assert_eq_str("until it is there again", std.text.join(first, "\n"), "asked 7: GET http://retro.localhost/\nasked 7: GET http://retro.localhost/main.js\nasked 7: GET http://retro.localhost/?tab=2\nasked 7: GET http://retro.localhost/main.js\nsaid 7: anew")
             // A window that has other things to do for a while: what the page says waits.
             since = std.sys.Clock.now()
             let last: Vec<Came> = []
@@ -303,6 +314,27 @@ test "whoever leaves while a page opens leaves nothing behind, and the browser e
     }
 }
 
+test "a page that is closed and opened again asks for the browser anew, also when Windows never answered the first time (#1153)" {
+    if std.os.target_os() != 2 { std.test.skip("only on Windows") }
+    provide { std.sys.Host, Views, Trial } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        in_window(dir.path(), loader()) { _ =>
+            open(1, "http://a.localhost", AT)
+            // Every message is thrown away, and the answer with them. Only the one that says that the thread which goes ahead is over counts: with it the question is asked. WM_APP + 202
+            let (since, message) = (std.sys.Clock.now(), Vec.filled(6, 0u64))
+            while std.sys.Clock.now() - since < 5_000_000_000 {
+                if Trial.next(mut message, 0, 0, 0, 1) == 0 { let _ = Trial.sleep(0, 0, 50, 0x4FF, 4); continue }
+                if message[1] & 0xFFFF_FFFF == 0x8000 + 202 { let _ = Trial.dispatch(message) }
+            }
+            assert heard().len() == 0
+            close(1)
+            open(2, "http://b.localhost", AT)
+            assert until(page("say('here')"), "here").contains("said 2: here")
+        }
+    }
+}
+
 test "when the browser breaks down every page says so, and one that is opened again is there, also beside one that has failed (#1153)" {
     if std.os.target_os() != 2 { std.test.skip("only on Windows") }
     provide { std.sys.Host, Views, Trial } {
@@ -312,21 +344,21 @@ test "when the browser breaks down every page says so, and one that is opened ag
             let files = page("say('here')")
             open(1, "http://a.localhost", AT); open(2, "http://b.localhost", AT)
             let process = 0u32
-            let (since, here, failed) = (std.sys.Clock.now(), 0u64, 0u64)
-            while failed < 2 && std.sys.Clock.now() - since < PATIENCE_NS {
-                for c in turn() {
-                    if c.what is .Ready { process: p } { process = p }
+            let (since, here, failed, again) = (std.sys.Clock.now(), 0u64, 0u64, false)
+            while !(failed == 2 && again) && std.sys.Clock.now() - since < PATIENCE_NS {
+                // One message of Windows at a time: the window can open the page anew before it has heard that the other one is gone too.
+                let all = heard()
+                if all.len() == 0 && !one_message() { let _ = Trial.sleep(0, 0, 50, 0x4FF, 4) }
+                for c in all {
+                    if c.what is .Ready { process: p } && c.view < 3 { process = p }
                     if c.what is .Asked { wait, address, .. } { serve(files, c.view, wait, address) }
-                    if c.what is .Failed { why } { std.test.assert_eq_str("why", why, "The page has ended"); failed += 1 }
-                    if c.what is .Said { text } && text == "here" { here += 1 }
+                    if c.what is .Failed { why } { std.test.assert_eq_str("why ${c.view}", why, "The page has ended"); if failed == 0 { open(3, "http://a.localhost", AT) }; failed += 1 }
+                    if c.what is .Said { text } && text == "here" { here += 1; if c.view == 3 { again = true } }
                 }
                 // PROCESS_TERMINATE
                 if here == 2 && failed == 0 && process != 0 { let browser = Trial.process(1, 0, process); assert Trial.kill(browser, 1) != 0; let _ = Trial.close(browser); process = 0 }
             }
-            assert failed == 2
-            close(1)
-            open(3, "http://a.localhost", AT)
-            assert until(files, "here").contains("said 3: here")
+            std.test.assert_eq_str("both said it, and the new one is there", "${failed} ${again}", "2 true")
         }
     }
 }
@@ -372,7 +404,14 @@ test "the keys go to the page with a press in it or with `keys`, and come back w
             // One that is not seen, or lies under Search, has no keys and gets none.
             place(1, AT, false)
             assert Trial.has_keys() == window
-            place(1, AT, true)
+            // Seen again it has to get them anew, also when they were on their way to it.
+            for asked in [false, true] {
+                if asked { keys(1); place(1, AT, false) }
+                place(1, AT, true)
+                for _ in 0..3 { let _ = turn() }
+                let _ = Trial.give_keys(inner)
+                std.test.assert_eq_str("seen again", std.text.join(home(files, window), "\n"), "")
+            }
             cover(1, true)
             keys(1)
             for _ in 0..5 { let _ = turn() }
@@ -406,6 +445,8 @@ test "the place of a page follows the window, also while its edge is pulled, and
             // The picture of our next turn has it where it was before the pull.
             place(1, Place { x: 50, y: 60, w: 200, h: 100 }, true)
             std.test.assert_eq_str("its true place", stands(child), "50 60 200 100")
+            place(1, AT, true)
+            std.test.assert_eq_str("where it was opened", stands(child), "10 20 300 200")
 
             let hole = Vec.filled(4, 0i32)
             assert Trial.holes(child, mut hole) == 0

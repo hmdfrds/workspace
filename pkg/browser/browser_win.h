@@ -79,3 +79,4 @@ void workspace_view_to_window(void);
 void workspace_view_reply(View *v, ICoreWebView2WebResourceRequestedEventArgs *args, int status, const wchar_t *heads, const uint8_t *body, uint64_t size);
 // browser_win.c
 void workspace_view_forget(void);
+uint32_t workspace_view_of_page(const wchar_t *origin, const wchar_t *address);   // here for its test, browser_tests.blood
