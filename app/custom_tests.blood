@@ -217,12 +217,25 @@ test "with opencode: an agent writes a page, puts it to use and gets its answers
 priv const TODO: str = "export default { about: 'What is next', asks: {
   next: { about: 'The first task', run: async (_, ws) => { const { tasks, missing } = await ws.ask('tasks'); return tasks.length + ': ' + tasks[0]?.title + ' / ' + missing.join() } },
   wrong: { about: 'Asks what is not there', run: async (_, ws) => { try { await ws.ask('tasks sing') } catch (e) { return e.status + ': ' + e.message } } },
+  lines: { about: 'A long list', takes: { most: 'number' }, run: ({ most }) => Array.from({ length: most }, (_, n) => ({ n, text: 'x'.repeat(1000) })) },
+  round: { about: 'Asks somebody who asks it', run: (_, ws) => ws.ask('reader/round') },
 }, acts: {
   finish: { about: 'Ticks it', takes: { address: 'text' }, async run({ address }, ws) { const { version } = await ws.ask('tasks inspect', { address }); return (await ws.do('tasks tick', { address, version })).text } },
   both: { about: 'Writes two', async run(_, ws) { ws.do('tasks create', { address: 'Tasks/20241001-090000.md', text: '# One of two' }); await ws.do('tasks create', { address: 'Tasks/20241001-090001.md', text: '# Two of two' }); return 'both' } },
 } }"
 
-test "with opencode: a page reads the tasks as rows and ticks one, as an AI at the door does (#1182)" {
+/// Asks the page above, and does its act. The list has 1 MB.
+priv const READER: str = "export default { about: 'Reads another page', asks: {
+  count: { about: 'How long it is', async run(_, ws) { const all = await ws.ask('todo/lines', { most: 1000 }); return all.length + ' ' + all.at(-1).n + ' ' + all.reduce((sum, one) => sum + one.text.length, 0) } },
+  next: { about: 'The first task, through the other page', run: (_, ws) => ws.ask('todo/next') },
+  wrong: { about: 'Asks for too little', run: async (_, ws) => { try { await ws.ask('todo/lines') } catch (e) { return e.status } } },
+  round: { about: 'Asks who asks it', run: async (_, ws) => { try { await ws.ask('todo/round') } catch (e) { return e.status + ': ' + e.message } } },
+}, acts: {
+  finish: { about: 'Ticks it, through the other page', takes: { address: 'text' }, run: ({ address }, ws) => ws.do('todo/finish@1', { address }) },
+  old: { about: 'Has read another version', run: async (_, ws) => { try { await ws.do('todo/finish@9', { address: 'Tasks/a.md' }) } catch (e) { return e.status + ': ' + e.message.split('\\n')[0] } } },
+} }"
+
+test "with opencode: a page reads the tasks as rows and ticks one, as an AI at the door does, and another page does it through that one (#1182)" {
     provide { std.sys.Host, desktop.Bell, script.Memory, http.Client.Stub(.empty()), http.TlsNone, http.LiteralLookup, desktop.Shell, vault.Vault, std.tasks.PoolTasks, ui.WindowHost, desktop.Clipboard, wsl.Once } {
         if std.sys.Env.var("WORKSPACE_LIVE") is .None { std.test.skip("no opencode for tests: WORKSPACE_LIVE is not set") }
         let engine = (std.sys.Env.var("WORKSPACE_ENGINE") ?? "").replace("\\", "/")
@@ -231,7 +244,7 @@ test "with opencode: a page reads the tasks as rows and ticks one, as an AI at t
         let folder = dir.path().replace("\\", "/")
         let own = ["${std.text.from_utf8_lossy(e.key.view_of())}=${std.text.from_utf8_lossy(e.value.view_of())}" for e in std.sys.Env.vars_bytes()]
         let around = Around { env: repo.Env {}, out: opencode.Outside { places: [("PATH", std.path.parent(engine) ?? "")] }, own, room: "${folder}/room", seed: "seed" }
-        for (name, text) in [("Custom/todo/actions.ts", TODO), ("Tasks/a.md", "# Call \"the\" bank\n\nBefore noon")] {
+        for (name, text) in [("Custom/todo/actions.ts", TODO), ("Custom/reader/actions.ts", READER), ("Tasks/a.md", "# Call \"the\" bank\n\nBefore noon")] {
             std.sys.Fs.make_dir_all("${folder}/${std.path.parent(name) ?? ""}")?
             std.sys.Fs.write("${folder}/${name}", std.bytes.of_str(text))?
         }
@@ -245,8 +258,16 @@ test "with opencode: a page reads the tasks as rows and ticks one, as an AI at t
             let used = heard_back(mut d, ["pages", "use", "todo", "What is next"], queues, told, around)
             std.test.assert_msg(used.starts_with("Status.Done todo is in use as version 1."), used)
             std.test.assert_eq_str("rows", heard_back(mut d, ["pages", "ask", "todo", "next"], queues, told, around), "Status.Read 1: Call \"the\" bank / ")
-            std.test.assert_eq_str("no", heard_back(mut d, ["pages", "ask", "todo", "wrong"], queues, told, around), "Status.Read Refused: Workspace has no \"tasks sing\". Take a name from ws help, without the ws.")
-            std.test.assert_eq_str("ticked", heard_back(mut d, ["pages", "do", "todo", "1", "finish", "address=Tasks/a.md"], queues, told, around), "Status.Done Done.")
+            // Another page gets a list as a list, whole, and a text as a text.
+            assert heard_back(mut d, ["pages", "use", "reader", "Reads the other"], queues, told, around).starts_with("Status.Done reader is in use as version 1.")
+            for (ask, want) in [("count", "1000 999 1000000"), ("next", "1: Call \"the\" bank / "), ("wrong", "Refused"), ("round", "Unavailable: todo could not answer: They would ask each other without end: reader/round → todo/round → reader/round. Nothing was asked.")] { std.test.assert_eq_str(ask, heard_back(mut d, ["pages", "ask", "reader", ask.clone()], queues, told, around), "Status.Read ${want}") }
+            std.test.assert_eq_str("no", heard_back(mut d, ["pages", "ask", "todo", "wrong"], queues, told, around), "Status.Read Refused: Workspace has no \"tasks sing\". Take a name from ws help, without the ws. Another page is asked by its name: ws.ask('PAGE/ASK', { ... }).")
+            // Its act through the other page: the version has to be the one in use, and the list of the page that did it says through whom.
+            std.test.assert_eq_str("old", heard_back(mut d, ["pages", "do", "reader", "1", "old"], queues, told, around), "Status.Done Refused: Nothing was done: todo is version 1 now, and not 9. Read what it does now:")
+            assert !(std.sys.Fs.read_text("${folder}/Tasks/a.md") ?? "").contains("done")
+            std.test.assert_eq_str("ticked", heard_back(mut d, ["pages", "do", "reader", "1", "finish", "address=Tasks/a.md"], queues, told, around), "Status.Done Done.")
+            let list = heard_back(mut d, ["pages", "about", "todo"], queues, told, around)
+            std.test.assert_msg(list.contains("  todo 1 finish address=Tasks/a.md, by somebody, through reader finish"), list)
             std.test.assert_eq_str("on the disk", std.sys.Fs.read_text("${folder}/Tasks/a.md") ?? "", "---\ndone: yes (AI)\n---\n# Call \"the\" bank\n\nBefore noon")
             std.test.assert_eq_str("none left", heard_back(mut d, ["pages", "ask", "todo", "next"], queues, told, around), "Status.Read 0: undefined / ")
             // The act is over when both are on the disk, also the one that nobody awaited.
