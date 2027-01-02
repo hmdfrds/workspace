@@ -27,6 +27,7 @@
 |---|---|
 | Ctrl+F while nothing is open | opens the bar, with the last words marked |
 | Ctrl+F in an opened change | searches its lines and closes nothing, see below |
+| Ctrl+F in the list of two compared versions, while nothing is open | nothing yet. The one table of keys gives it an answer (#1121) |
 | Up, Down, Page up, Page down, the arrows of the bar | choose. The keys stay in the bar, so one can type on |
 | Enter, or a click | opens the change beside the list |
 | Esc | from the change to the list, and from the list to the picture |
@@ -62,6 +63,8 @@ stateDiagram-v2
 - Which letters are the same is the rule of every search ([search.md](search.md)).
 
 `pkg/changes/within.blood`, once for the two places that show code. As on a page ([find-in-page.md](find-in-page.md)) only the words are held, and the place one is at: line and bytes. Where the words stand is found anew for every picture, so a file that is unfolded, lines that arrive or two columns correct nothing.
+
+**Before the table of keys, and not after it** ([council on acts](https://github.com/hmdfrds/workspace-evidence/blob/main/docs/design/rounds/acts/round-1.md), where the table is step 2 and this is step 3). What was missing is the search, and the table needs something that it can name. The key itself is asked what the council asks: is a change open? Each place binds it in one line, as all keys are bound today (`pkg/changes/entry.blood`, `pkg/map/file.blood`), and neither falls through to the search over all changes any more. Step 2 turns these two lines and the one in Settings into rows, with all others.
 
 GitHub Desktop 4.0.1 does it so: one bar above the lines, both sides searched, "Result 2 of 7" for a screen reader, round after the last one, Esc closes it (`app/src/ui/diff/side-by-side-diff.tsx:1630-1706`, `diff-search-input.tsx:60-67`). It begins anew with other words, and here a letter more stays at its place.
 
