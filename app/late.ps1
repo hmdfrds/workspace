@@ -26,21 +26,29 @@ try {
     $soon = Wait-Page $file "$typed`nthe end" 5
     if ($soon -gt 1) { throw "Letters that were there already took $soon s" }
 
-    # Late ones: somebody else puts new files in the place of the page for two seconds, as the program does, and only the last one has all letters.
+    # The program holds the page while it puts a new one in its place, with the right to delete it, and the page can be read all the same.
+    $held = [IO.FileStream]::new($file, 'Open', 'Read', 'ReadWrite, Delete', 4096, 'DeleteOnClose')
+    try { if ((Read-Page $file) -cne "$typed`nthe end") { throw 'A page that the program holds was read as another one' } } finally { $held.Dispose() }
+
+    # Late ones: somebody writes into the page for two seconds, and only the last time it has all letters. Nobody keeps the other from the file.
     [IO.File]::WriteAllText($file, 'one')
     $writer = Start-ThreadJob -ArgumentList $file, $typed {
         param($file, $typed)
         $ErrorActionPreference = 'Stop'
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $times = 0
-        while ($clock.Elapsed.TotalSeconds -lt 2) { [IO.File]::WriteAllText("$file.new", "one $times"); [IO.File]::Move("$file.new", $file, $true); $times++ }
-        [IO.File]::WriteAllText("$file.new", $typed); [IO.File]::Move("$file.new", $file, $true)
+        do {
+            $last = $clock.Elapsed.TotalSeconds -gt 2
+            $to = [IO.StreamWriter]::new([IO.FileStream]::new($file, 'Create', 'Write', 'ReadWrite, Delete'))
+            try { $to.Write($(if ($last) { $typed } else { "one $times" })) } finally { $to.Dispose() }
+            $times++
+        } until ($last)
         $times
     }
     $late = Wait-Page $file $typed 20
     $times = Receive-Job $writer -Wait -AutoRemoveJob
     if ($late -lt 1) { throw "Letters that came after two seconds were told after $late s" }
-    'Late letters are only late: after {0:n2} s, while {1:n0} new files came in the place of the page' -f $late, $times
+    'Late letters are only late: after {0:n2} s, and the page was written {1:n0} times meanwhile' -f $late, $times
 } finally {
-    Remove-Item -LiteralPath $file, "$file.new" -ErrorAction Ignore
+    Remove-Item -LiteralPath $file -ErrorAction Ignore
 }
