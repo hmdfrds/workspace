@@ -90,7 +90,7 @@ None of this can undo what a tool has done, or protect against another program t
 
 Yesterday’s interrupted work can go on. After more than 72 hours the [server control](../../pkg/opencode/policy.blood) stops the old turn before a model request. It uses the time of the last user or assistant message, or of the last order, whichever is later: the plugin writes down when each conversation was last given something. An order that had just begun when the computer went off lies in the inbox and is no message yet, so before [#1301](https://github.com/hmdfrds/workspace/issues/1301) it was taken for old work. It checks the Lead and each helper separately. A cancelled helper alone cannot wake the Lead to send a waiting correction. Another helper can still finish and report.
 
-[Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready. If a correction is still waiting, **Go on** releases it. A [usage limit](#a-usage-limit) keeps its own deadline.
+[Today](today.md#coming-back-after-three-days) shows **stopped**. Write a new instruction when you are ready, or press **Go on**: the chat offers it for all work that was interrupted without a Stop. A [usage limit](#a-usage-limit) keeps its own deadline.
 
 The plugin checks before the first step takes words from the inbox and at a model request, including compaction. A server already running without this plugin may have started work before Workspace connects. The plugin cannot cancel a command that has already run or prevent a script restored separately by the server.
 
@@ -180,16 +180,16 @@ After either notice our part is asked who it is now (`greets_again`, `pkg/openco
 
 Our part names itself in its notice too, which spares the question when the window knows it. But the name alone proves nothing: on a busy computer the notice of a part that was replaced since came behind the greeting by the new one (11 of 84 runs on GitHub, #1307), and the same part was greeted twice ([trial](https://github.com/hmdfrds/workspace-evidence/tree/main/docs/design/trials/1307-greetings)).
 
-The messages are told after one question to our part. What it cannot say at once follows by itself. Only that first question takes a new ticket. The later ones just look, so a Check that somebody presses in the meantime keeps a ticket that is good.
+The messages are told after one question to our part. What it cannot say at once follows by itself.
 
-| What opencode says of our part | What stands under the chat | Buttons |
-|---|---|---|
-| it lists nothing yet | opencode is still loading | Check |
-| it lists others, not ours | opencode is still loading, for up to six seconds: a file that was just written is taken up in that time. Then Chat controls unavailable | Check |
-| ours failed | Chat controls unavailable. opencode says: and its reason | Check |
-| ours is there and still checks an interrupted order | opencode is still loading, for up to six seconds, then Chat controls unavailable | Check |
+| What opencode says of our part | What stands under the chat |
+|---|---|
+| it lists nothing yet | opencode is still loading |
+| it lists others, not ours | opencode is still loading, for up to six seconds: a file that was just written is taken up in that time. Then Chat controls unavailable |
+| ours failed | Chat controls unavailable. opencode says: and its reason |
+| ours is there, and its answer cannot be used | Chat controls unavailable, and why: what opencode answered, or that the answer was not as expected |
 
-Check asks the same questions again. It is there while opencode loads, because a loading that breaks as a whole is only written into the log of opencode (`supervisor.ts`, v2.6.4) and told to nobody. Until #1255 all of this waited for six seconds, and on a busy computer the chat then took no words until somebody pressed Check.
+Nobody has to press anything for it. While opencode loads, its own word and that of our part say when it is there. When it is unavailable the window asks again every ten seconds. A loading that breaks as a whole is only written into the log of opencode (`supervisor.ts`, v2.6.4) and told to nobody, so then "still loading" stays until opencode starts again. Until #1229 a button "Check" stood there; it asked the same question and got the same answer.
 
 `app/terminal.blood` owns a single terminal. It starts OpenCode against that server, in the first project folder or the workspace folder if none is set. `pkg/opencode/screen.blood` supplies the platform, server, `--yolo` and any requested session. Windows and WSL use their own programs.
 

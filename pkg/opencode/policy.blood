@@ -51,25 +51,31 @@ export default {
       places.set(id, place)
       return place
     }
-    // What our file says. One that is gone, or cannot be read at a second try, counts as a Stop.
+    // What our file says, and the copy beside it, which has the newest when the disk refused the file (pkg/chat/recovery.blood). `why`: what is missing, at a second try too.
+    const parsed = async (p, end) => {
+      try {
+        const all = JSON.parse(await fs.readFile(`${ctx.location.directory}/Chats/${p.file}${end}`, 'utf8'))
+        return {place:(all.next ?? all).at?.find(x => x.chat === p.top)}
+      } catch (e) { return {why:e?.code === 'ENOENT' ? 'gone' : 'unreadable'} }
+    }
     const written = async p => {
-      let why
-      for (let n = 0; n < 2; n++) {
-        try {
-          const at = JSON.parse(await fs.readFile(`${ctx.location.directory}/Chats/${p.file}.json`, 'utf8')).at
-          return {ours:at.some(x => x.chat === p.top), ...later(at.find(x => x.chat === p.top))}
-        } catch (e) { why = e?.code === 'ENOENT' ? 'gone' : 'unreadable'; await nap(20) }
+      for (let again = false; ; again = true) {
+        const file = await parsed(p, '.json'), copy = await parsed(p, '.recovery.json')
+        const why = copy.place ? undefined : copy.why === 'unreadable' ? copy.why : file.why
+        if (!why || again) return {names:!!(file.place ?? copy.place), why, ...later(file.place, copy.place)}
+        await nap(20)
       }
-      return {ours:true, why, ...later()}
     }
 
-    // ---- What is kept here. Of a conversation: what was pressed, a usage limit, and what was too old to go on. Of each session: `due`, the highest number that arrived, `works`, the highest that stands,
+    // ---- What is kept here. Of a conversation: what was pressed, whether its file named it once (`named`), a usage limit, and what was too old to go on. Of each session: `due`, the highest number that arrived, `works`, the highest that stands,
     // and `asked`, when it was last given something. `flies` (a request was let go, or its tools can still be at work), `ending` (our interrupt, until opencode took it) and `checked` live only in memory.
     const kept = new Map(), once = (key, make) => kept.get(key) ?? kept.set(key, make()).get(key)
     const read = key => ctx.storage.get(key).catch(() => undefined)
     const hold = top => once('hold/' + top, async () => {
       const was = await read('hold/' + top), limit = was?.limit, away = was?.away
-      const h = {top, ...later(was), limit:null, away:null, restored:false, last:Promise.resolve()}
+      // What was pressed before #1229 had no number yet.
+      const pressed = {paused:{pause:1}, stopping:{stop:1}, stopped:{stop:1}}[was?.state]
+      const h = {top, ...later(was, pressed), named:was?.named === true, limit:null, away:null, restored:false, last:Promise.resolve()}
       if (lines(limit) && limit.id && count(limit.at) && typeof limit.spent === 'boolean' && limit.model && limit.provider && limit.agent) { h.limit = limit; h.restored = true }
       if (lines(away) && ids(away.ids) && away.ids.length) h.away = away
       return h
@@ -79,7 +85,7 @@ export default {
       return {id, due:count(was?.due), works:count(was?.works), asked:count(was?.asked), flies:false, ending:undefined, checked:false}
     })
     const keep = n => ctx.storage.set('work/' + n.id, {due:n.due, works:n.works, asked:n.asked})
-    const save = h => ctx.storage.set('hold/' + h.top, {stop:h.stop, pause:h.pause, go:h.go, limit:h.limit, away:h.away})
+    const save = h => ctx.storage.set('hold/' + h.top, {stop:h.stop, pause:h.pause, go:h.go, named:h.named, limit:h.limit, away:h.away})
     // One after the other for each conversation: two of them may wait for the same save.
     const ordered = (h, f) => { const job = h.last.then(f); h.last = job.catch(() => {}); return job }
     const change = async (h, next) => {
@@ -88,10 +94,22 @@ export default {
       try { await save(h) } finally { await tell(h.top) }
     }
 
-    // ---- What counts now. Of what was told here and what the file says the later one: either can be out of reach.
+    // ---- What counts now. Of what was told here and what the file says the later one: either can be out of reach. A conversation is ours from the moment that its file names it or the window presses
+    // something in it. After that a file that is missing counts as a Stop. Before that nothing is missing: the window of a new version has yet to write it, while work of before goes on.
     const wants = async p => {
       const h = await hold(p.top), f = await written(p), now = later(h, f)
-      return {...now, ours:f.ours, known:now.stop, stop:f.why ? Infinity : now.stop, paused:now.pause > Math.max(now.stop, now.go)}
+      // Not waited for: whoever asks can be in that line himself.
+      if (f.names && !h.named) { h.named = true; ordered(h, () => save(h)).catch(() => {}) }
+      const why = h.named ? f.why : undefined
+      return {...now, why, ours:h.named || PRESSED.some(k => now[k]), known:now.stop, stop:why ? Infinity : now.stop, paused:now.pause > Math.max(now.stop, now.go)}
+    }
+    // Another program can hold the file for a moment, and what is ended for that nobody begins again. So work waits for it here, five seconds [choice], or until somebody presses Stop.
+    const settled = async (p, n) => {
+      for (let tries = 50; ; tries--) {
+        const w = await wants(p)
+        if (!w.why || !tries || n.due < w.known) return w
+        await nap(100)
+      }
     }
     // Nothing moves in a session while our interrupt is on its way: an order that is let in now would lose its bell to it.
     const still = async n => { while (n.ending) await n.ending.catch(() => {}) }
@@ -111,18 +129,21 @@ export default {
       }
     }
     const work = async id => turnOf(await history(id))
-    // The orders that a Stop ended: their turn was interrupted, and a higher number came after it, that of the next order or of the last Stop. One that corrects goes on with them.
+    // The orders that a Stop ended. `open`: those whose work was interrupted and never came to its end, by a pause or by a Stop that a correction followed. They go on together, under the number of the
+    // newest of them, so a higher one ends them all: that of an order which is no correction, or of the last Stop.
     const number = m => count(m.metadata?.workspaceStop)
     const ended = (rows, stop) => {
       const all = new Set()
-      let turn = []
-      for (const [ix, m] of rows.entries()) {
-        if (m.type === 'user') turn.push(m)
-        if (m.type !== 'idle') continue
-        const next = rows.slice(ix).find(x => x.type === 'user')
-        if (m.outcome === 'interrupted' && !next?.metadata?.workspaceCorrects) for (const x of turn) if (number(x) < (next ? number(next) : stop)) all.add(x.id)
-        turn = []
+      let open = [], turn = [], last = 0
+      for (const m of rows) {
+        if (m.type === 'user') {
+          if (number(m) > last && !m.metadata?.workspaceCorrects) { for (const id of open) all.add(id); open = [] }
+          last = Math.max(last, number(m))
+          turn.push(m.id)
+        }
+        if (m.type === 'idle') { open = m.outcome === 'interrupted' ? open.concat(turn) : []; turn = [] }
       }
+      if (stop > last) for (const id of open) all.add(id)
       return all
     }
 
@@ -183,9 +204,8 @@ export default {
     await ctx.session.hook('experimental.step', async e => {
       const p = await whose(e.sessionID)
       if (!p) return
-      const w = await wants(p)
+      const h = await hold(p.top), n = await note(p.id), w = await settled(p, n)
       if (!w.ours) return
-      const h = await hold(p.top), n = await note(p.id)
       await still(n)
       // In a pause the helpers finish.
       if (n.due < w.stop || w.paused && !p.parent) { await quit(n); return }
@@ -233,9 +253,8 @@ export default {
       if (e.kind !== 'primary' && e.kind !== 'compaction') return   // a title is no work of the conversation
       const p = await whose(e.sessionID)
       if (!p) return
-      const w = await wants(p)
+      const h = await hold(p.top), n = await note(p.id), w = await settled(p, n)
       if (!w.ours) return
-      const h = await hold(p.top), n = await note(p.id)
       await still(n)
       if (w.paused && !p.parent) { await quit(n); return }
       if (n.works < w.stop) { await quit(n, n.due >= w.stop); return }
@@ -331,10 +350,10 @@ export default {
       for (const chat of ids(chats) ? chats : []) {
         const p = await whose(chat).catch(() => undefined)
         if (!p || p.top !== chat) { all.push({chat, ours:false}); continue }
-        const h = await hold(chat), n = await note(chat), f = await written(p), now = later(h, f)
+        const h = await hold(chat), n = await note(chat), w = await wants(p)
         await ordered(h, () => reconcile(h)).catch(() => {})
-        const over = now.stop ? [...ended(await history(chat).catch(() => []), now.stop)] : []
-        all.push({chat, ours:f.ours, file:f.why ?? '', ...now, due:n.due, works:n.works, left:h.away?.ids.includes(chat) ?? false,
+        const over = w.known ? [...ended(await history(chat).catch(() => []), w.known)] : []
+        all.push({chat, ours:w.ours, file:w.why ?? '', stop:w.known, pause:w.pause, go:w.go, due:n.due, works:n.works, left:h.away?.ids.includes(chat) ?? false,
           usage:sleeping(h) ? {at:h.limit.at, messages:h.limit.messages, helpers:h.limit.helpers} : null,
           stopped:{messages:[...new Set([...over, ...h.away?.messages ?? []])], helpers:h.away?.helpers ?? []}})
       }

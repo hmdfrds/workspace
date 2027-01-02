@@ -168,9 +168,10 @@ fn rest_after(failed: u64) -> i64 { if failed <= 6 { 5 } else { 60 } }
 /// How many tries failed one behind the other, after one more came to its end. One that stood begins the count anew.
 fn failed_after(failed: u64, stood: bool) -> u64 { if stood { 1 } else { failed + 1 } }
 
-/// Tells what happens in the conversation until its scope is cancelled, or until opencode does not have the conversation any more.
-struct Following { folder: str, name: str, places: Vec<talk.Source>, old: str, anew: str, host: talk.Host, near: str }
+/// What a connection goes by, over all its tries. `fresh`: the id for a session that is made, the same in every try, for an answer can be lost after opencode made it.
+struct Following { folder: str, name: str, places: Vec<talk.Source>, old: str, anew: str, host: talk.Host, near: str, fresh: str = "" }
 
+/// Tells what happens in the conversation until its scope is cancelled, or until opencode does not have the conversation any more.
 priv fn follow(out: Outside, move what: Following, tell: |move talk.Told| -> ()) needs { http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     tell(.Line(.Joining))
     let failed = 0u64
@@ -224,12 +225,14 @@ priv fn stay(out: Outside, mut what: Following, tell: |move talk.Told| -> ()) ->
 
 /// The session of this conversation in the opencode that was found, and when it was made. Each opencode has one of its own. Without one it is made now, and the window writes it into the file.
 /// That is done only when opencode has confirmed it, so one that stands there and that opencode does not know was deleted: without a moment. It is made again only after a click (`anew`), for
-/// whoever finds an empty chat under the old name cannot know that the earlier one is gone (#1229).
+/// whoever finds an empty chat under the old name cannot know that the earlier one is gone (#1229). Where the file names none, opencode is asked before one is made (`found`).
 /// The word in its metadata names that file for the guard (policy.blood). It proves nothing: a copy of the session carries it as well.
 fn Following.session(mut f: Following, door: talk.Door) -> (str, Option<i64>) needs { http.Client, std.sys.Clock, std.sys.Random } fails { NoAnswer } {
     let known = match f.places.find_index(|p| p.linux == door.linux) { .Some(ix) => f.places[ix].chat.clone(), .None => if f.places.len() == 0 { f.old.clone() } else { "" } }
+    if known == "" { known = f.found(door)? }
     let begins = known == "" || known == f.anew
-    let chat = if begins { new_id("ses") } else { known }
+    if begins && f.fresh == "" { f.fresh = new_id("ses") }
+    let chat = if begins { f.fresh.clone() } else { known }
     let word_of_ours = "\"metadata\":{\"workspace\":{\"file\":${std.json.encode(f.name)}}}"
     let text = if begins { ask(door, .Post, "/api/session", "{\"id\":\"${chat}\",\"title\":\"Workspace\",\"agent\":\"lead\",\"location\":{\"directory\":${std.json.encode(door.folder)}},${word_of_ours}}")? }
         else { try { ask(door, .Get, "/api/session/${chat}", "")? } catch { NoAnswer { gone: true, .. } => return (chat, .None), _ => ? } }
@@ -243,6 +246,29 @@ fn Following.session(mut f: Following, door: talk.Door) -> (str, Option<i64>) ne
     f.places.retain(|p| p.linux != door.linux)
     f.places.push(talk.Source { chat: chat.clone(), linux: door.linux.clone() })
     (chat, .Some(since))
+}
+
+/// The session of this conversation that this opencode has already, though our file does not say so: the file was damaged, the program ended before it was written, or it is the first connection to
+/// this opencode since #1229, before which one id stood for all of them. Its copies carry our word too, and opencode says of each that it is one. Of several the first is ours.
+priv fn Following.found(f: Following, door: talk.Door) -> str needs { http.Client } fails { NoAnswer } {
+    for p in f.places { try { let _ = ask(door, .Get, "/api/session/${p.chat}", "")?; return p.chat.clone() } catch { NoAnswer { gone: true, .. } => {}, _ => ? } }
+    let first = ("", 0i64)
+    // One that opencode cannot read is enough for an error instead of the whole list (`Family.read_tops`). Then it is looked for among the newest.
+    for which in ["/api/session?parentID=null&limit=1000000", "/api/session?parentID=null&limit=100"] {
+        let text = answer_to(door, which)?
+        if text == "" { continue }
+        let odd = false
+        for (id, made) in read_each(text, |n: std.json.DocNode| -> Option<(str, i64)> { f.is_ours(door, n) }, mut odd) { if id != "" && (first.0 == "" || made < first.1) { first = (id.clone(), made) } }
+        break
+    }
+    first.0.clone()
+}
+
+/// Its id and when it was made. Without an id: another one. Two workspaces can share an opencode, so the folder counts as well.
+priv fn Following.is_ours(f: Following, door: talk.Door, n: std.json.DocNode) -> Option<(str, i64)> {
+    let named = n.get("metadata") is .Some(m) && word_in(m, "workspace", "file") == f.name
+    let here = std.text.lower(files.typed_folder(word_in(n, "location", "directory"))) == std.text.lower(files.typed_folder(door.folder))
+    .Some((if named && here && !has(n, "fork", "sessionID") { word(n, "id") } else { "" }, moment(n, "created") ?? 0))
 }
 
 /// The newest messages, and behind them what waits, which is none of them yet: without it a word of the person or the report of a helper would vanish from the screen. What waits is read first (orders.blood).
@@ -279,7 +305,7 @@ fn heard(door: talk.Door, chat: str, shown: [str], since: i64, doc: std.json.Doc
     let message = word_in(doc.root(), "data", "assistantMessageID")
     if shown.any(|s| s == session) {
         // An interruption in a different client can end a wait without another model request.
-        // Only the server knows the current turn, including a wait discovered through Check.
+        // Only the server knows the current turn, and a wait that it found after its own start.
         let notice = kind == "rpc.workspaceChat.changed"
         if notice || (kind == "session.execution.interrupted" && word_in(doc.root(), "data", "reason") != "shutdown") {
             // Without an answer the chat can be read all the same. The guard says it itself when it is there again.
