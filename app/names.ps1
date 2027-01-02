@@ -1,5 +1,5 @@
 # Gives a report from `Crashes` the names of our functions where it has only numbers (#1327). Blood asks Windows for the names while the program dies, and gets none when a library is loaded in
-# that very moment: `SymRefreshModuleList` answers 0xc0000004, the list changed while it was read. It was so in 7 of 1,440 deaths while the program started (run 53294394058 of this repository).
+# that very moment: `SymRefreshModuleList` answers 0xc0000004, the list changed while it was read. It was so in 7 of 1,920 deaths while the program started (run 53294394058 of this repository).
 # So this asks later and from outside, as Breakpad and Windows' own reports of errors do it: the numbers are places in the file, and `workspace.pdb` beside the program knows them.
 # `-Program` has to be the version that the first line of the report names, for another one has other places: that of a release, or the one that GitHub built. The names of Windows' own parts stay numbers.
 # fault.ps1 tries it with each build.
