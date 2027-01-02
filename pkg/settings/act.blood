@@ -1,0 +1,171 @@
+/// What one can do with the settings, for a person, a terminal, Lead and a custom page alike (#1120). Each act says how it shall be afterwards. A button and a key are an offer of it (look/offer.blood), and at the
+/// door `cli` reads it from words: its name, its values and their help are this list, and there is no second one (app/acts.blood).
+///
+/// A click counts at once, and the file follows. A wish from the door is only shown when the disk has it, so one that fails leaves nothing behind for the person, and whoever asked may ask again:
+///
+///     asked ──its mark is on the disk (`deeds`)──▶ out ──the keeper compared it with the file──▶ done  /  refused and told why
+///       └──────────the person chose the same thing meanwhile: it gives way, and its number hears that at once─────────┘
+///
+/// Of each thing one wish from the door is there at a time. Design: docs/design/acts.md. Tests: act_tests.blood, and app/acts_tests.blood through every door.
+namespace settings
+
+/// The letters and the theme.
+@derive(Eq, std.Show, cli.Command)
+pub enum Change {
+    /// The size of the letters of a page.
+    TextSize {
+        /// 16 or 17.
+        to: u64
+    }
+    /// The colours of the window.
+    Theme {
+        /// The name of a theme, from `settings`.
+        name: str
+        /// The one that is used now, from `settings`. When it is another one by then, nothing is done: tell the person, and never ask again with the new one on your own.
+        was: str
+    }
+}
+
+/// What it changes, as the history calls it, and what it makes of it.
+fn Change.thing(c: Change) -> str { match c { .TextSize { .. } => "Text size", .Theme { .. } => "Theme" } }
+fn Change.word(c: Change) -> str { match c { .TextSize { to } => "${to}", .Theme { name, .. } => name.clone() } }
+
+/// For the history, which keeps what came from outside (app/acts.blood). `Begins`: it is given to the keeper when this lies on the disk, so a program that is killed still knows whose it was.
+pub enum Deed { Begins { thing: str, was: str, now: str }, Done { thing: str, was: str, now: str }, Dropped { thing: str } }
+
+/// A wish from the door. `number`: who waits for the answer, or 0 when they had one already. `was`: the value before. `out`: with this number it went to the keeper, or 0.
+struct Wish { number: u64, change: Change, was: str, out: u64 = 0 }
+
+impl look.Acts<Change, Msg> for State {
+    fn words(_s: State, c: Change) -> str { match c { .TextSize { to } => "Letters ${to}", .Theme { name, .. } => name.clone() } }
+
+    /// From memory, never from the disk: asked for each picture, and once more when the wish arrives.
+    fn can(s: State, c: Change) -> look.Can {
+        match c {
+            .TextSize { to } => {
+                if to < SMALLER { return .No("${SMALLER} is the smallest.") }
+                if to > LARGER { return .No("${LARGER} is the largest.") }
+                let own = s.letters.changes.text is .Some(_)
+                if to == s.reading.text && own && !s.letters.failed { return .Busy }
+                if to == s.reading.text && own && s.letters.conflict { return .No("Reading preferences changed elsewhere. Use saved, then choose again.") }
+                if to == s.reading.text && !own && !s.letters.invalid { return .Already }
+                if (s.letters.changes != TypeEdits {}) || s.letters.out is .Some(_) { return .NotFromOutside("What the person chose for the letters is not saved yet. Nothing was changed.") }
+            }
+            .Theme { name, was } => {
+                // `was` can be a name that somebody typed, and so it is not repeated.
+                if !s.available(name) { return .No("There is no such theme. There are: ${std.text.join(s.theme_names(), ", ")}.") }
+                if name == s.theme && s.saving is .Pending { return .Busy }
+                if name == s.theme && s.saving is .Unsaved && s.theme_conflict { return .No("The theme was changed elsewhere. Save this one instead, or use the saved one.") }
+                if name == s.theme && s.saved == Saved.Name(name.clone()) { return .Already }
+                if s.saving is .Pending || s.saving is .Unsaved { return .NotFromOutside("The person chose ${s.theme}, and it is not saved yet. Nothing was changed.") }
+                if was != s.theme { return .NotFromOutside("It is ${s.theme} now. Nothing was changed.") }
+            }
+        }
+        if s.outside.any(|w| w.change.thing() == c.thing()) { return .NotFromOutside("Another change of this is being saved. Nothing was changed.") }
+        .Yes
+    }
+
+    fn wish(_s: State, c: Change) -> Msg { .Do(c.clone()) }
+}
+
+/// The only way in, for a click, a key and the door. `asked`: the number of the question at the door, none for the person. No answer: it comes later, to the number in `told`, and to the person in the page.
+pub fn State.act(mut s: State, c: Change, asked: Option<u64>) -> Option<look.Answer> {
+    match look.Acts.can(s, c) {
+        .Yes => {}
+        // The person looks at the screen, so what they press counts. Whoever asks at the door looked earlier.
+        .NotFromOutside(why) => if asked is .Some(_) { return .Some(.No(why)) }
+        .Already => return .Some(.Already("It is so already."))
+        .Busy => return .Some(.Unavailable("This is being saved."))
+        .No(why) => return .Some(.No(why))
+    }
+    match asked { .Some(number) => s.ask_for(number, c), .None => s.choose_this(c) }
+    .None
+}
+
+priv fn State.ask_for(mut s: State, number: u64, c: Change) {
+    let was = match c { .TextSize { .. } => "${s.reading.text}", .Theme { .. } => s.theme.clone() }
+    s.deeds.push(.Begins { thing: c.thing(), was: was.clone(), now: c.word() })
+    s.outside.push(Wish { number, change: c.clone(), was })
+}
+
+priv fn State.choose_this(mut s: State, c: Change) {
+    // What waits has not begun. What is out comes back, and until then this choice waits (`State.work`).
+    for ix in 0..s.outside.len() {
+        if s.outside[ix].change.thing() != c.thing() || s.outside[ix].number == 0 { continue }
+        s.told.push((s.outside[ix].number, .No("The person chose ${c.word()} meanwhile.")))
+        s.deeds.push(.Dropped { thing: c.thing() })
+        s.outside[ix].number = 0
+    }
+    s.outside.retain(|w| w.number != 0 || w.out != 0)
+    match c {
+        .TextSize { to } => s.choose_type(TypeEdits { text: .Some(to), ..s.letters.changes })
+        // The same once more compares with what was there when it was chosen first.
+        .Theme { name, .. } => s.choose(name, if name == s.theme && s.saving is .Unsaved { s.theme_before.clone() } else { s.saved.clone() })
+    }
+}
+
+/// Whether a wish from the door for this thing is with the keeper. A choice of the person goes after it, or it would take it for the writing of somebody else.
+fn State.out_for(s: State, thing: str) -> bool { s.outside.any(|w| w.out != 0 && w.change.thing() == thing) }
+
+/// What goes to the keeper now.
+fn State.send_outside(mut s: State, mut k: Keep) {
+    for ix in 0..s.outside.len() {
+        if s.outside[ix].out != 0 { continue }
+        s.outside[ix].out = k.nr
+        let c = s.outside[ix].change.clone()
+        k.outside.push(Asked { change: c.clone(), wish: match c {
+            .TextSize { to } => .Letters(TypeWish { changes: TypeEdits { text: .Some(to) }, before: s.letters.observed.clone(), had_file: s.file != "" })
+            .Theme { name, .. } => .Theme(ThemeWish { name: name.clone(), before: s.saved.clone() })
+        } })
+    }
+}
+
+/// What became of them. The file was taken in before (`State.land`), so the window shows it already where nobody chose something else.
+fn State.land_outside(mut s: State, r: Noted) {
+    for (c, why) in r.outside {
+        let .Some(ix) = s.outside.find_index(|w| w.out == r.nr && w.change == c) else { continue }
+        let w = s.outside.remove(ix) ?? continue
+        // Whoever chose the same thing meanwhile chose it over this one.
+        if why == "" { match c { .Theme { .. } => if s.saving is .Pending { s.theme_before = s.saved.clone() }, .TextSize { .. } => s.letters.chosen_over(s.file != "") } }
+        if w.number == 0 { continue }
+        if why == "" {
+            s.told.push((w.number, .Done("Done. It was ${w.was}.")))
+            s.deeds.push(.Done { thing: c.thing(), was: w.was.clone(), now: c.word() })
+            continue
+        }
+        let now = match c { .TextSize { .. } => "${s.reading.text}", .Theme { .. } => s.theme.clone() }
+        s.told.push((w.number, if now != w.was { .No("It is ${now} now. Nothing was changed.") } else { .Unavailable("${why} Nothing was changed.") }))
+        s.deeds.push(.Dropped { thing: c.thing() })
+    }
+}
+
+/// The act that gives a thing of the history this value again. None: it is none of these.
+pub fn State.back_to(s: State, thing: str, word: str) -> Option<Change> {
+    if thing == "Theme" { return .Some(.Theme { name: word.clone(), was: s.theme.clone() }) }
+    if thing == "Text size" { return .Some(.TextSize { to: std.num.parse_u64(word) ?? return .None }) }
+    .None
+}
+
+/// What this thing is now, in the word of the history.
+pub fn State.word_of(s: State, thing: str) -> str { if thing == "Theme" { s.theme.clone() } else if thing == "Text size" { "${s.reading.text}" } else { "" } }
+
+/// What is set, and which acts change it, for whoever asks at the door.
+pub fn State.told_all(s: State) -> str {
+    let wait = if (s.letters.changes != TypeEdits {}) || s.saving is .Pending || s.saving is .Unsaved { "\nWhat the person chose is not saved yet, and until then it cannot be changed from here." } else { "" }
+    "Text size: ${s.reading.text}, of ${SMALLER} and ${LARGER}. To change it: settings text-size, with to.\nTheme: ${s.theme}, of ${std.text.join(s.theme_names(), ", ")}. To change it: settings theme, with name, and with was: the one of now.${wait}"
+}
+
+fn State.theme_names(s: State) -> Vec<str> { [c.name.clone() for c in s.themes if c.wrong == ""] }
+
+/// "Larger" is a step and no act: the act names the size. Where the steps end only `can` knows.
+pub fn State.larger(s: State) -> look.Offer<Msg> {
+    look.does(s, Change.TextSize { to: s.reading.text + 1 }).called("Larger letters")
+        .at("Ctrl+Plus", [(.Char { ch: '=' }, ui.Mods { cmd: true }), (.Char { ch: '=' }, ui.Mods { cmd: true, shift: true }), (.Char { ch: '+' }, ui.Mods { cmd: true }), (.Char { ch: '+' }, ui.Mods { cmd: true, shift: true })])
+}
+pub fn State.smaller(s: State) -> look.Offer<Msg> {
+    look.does(s, Change.TextSize { to: s.reading.text - 1 }).called("Smaller letters")
+        .at("Ctrl+Minus", [(.Char { ch: '-' }, ui.Mods { cmd: true }), (.Char { ch: '0' }, ui.Mods { cmd: true })])
+}
+
+/// The keys of this area that count in the whole window.
+pub fn State.everywhere(s: State) -> Vec<look.Offer<Msg>> { [s.larger(), s.smaller()] }
