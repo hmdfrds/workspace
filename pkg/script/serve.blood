@@ -7,11 +7,13 @@
 ///   a second (the same place, part 2). How it is read and kept short: printed.blood. The file lies in the room of the program, which is cleared when Workspace ends, or at the next start (pkg/files/room.blood), for a password can stand in it.
 /// - **Its end is over when its port is free.** That was 2 to 4 ms after all its processes were gone, and whoever starts it again at once would hear that the port is taken.
 ///
+/// - **What it takes is counted once a minute**, with all that it has started (count_win.c). There is no limit, for a build may take what it needs. Whoever looks at the list sees a server that burns a core.
+///
 /// Nothing here waits for a process, as in process.blood.
 /// Tests: serve_tests.blood, and page_live_tests.blood with the engine itself.
 namespace script
 
-/// What only the system knows about programs (serve_win.c).
+/// What only the system knows about programs (serve_win.c, count_win.c).
 pub shareable extern service Machine {
     @target(os = "windows")
     priv fn listens(port: u32, born: u64) -> u64 = "workspace_port_listens";
@@ -19,6 +21,14 @@ pub shareable extern service Machine {
     priv fn born(pid: u32) -> u64 = "workspace_process_born";
     @target(os = "windows")
     priv fn name(pid: u32, @ptr mut into: [u8], room: u32) -> u32 = "workspace_process_name";
+    @target(os = "windows")
+    priv fn around(pid: u32) -> u64 = "workspace_job_around";
+    @target(os = "windows")
+    priv fn leave(job: u64) = "workspace_job_leave";
+    @target(os = "windows")
+    priv fn time(job: u64) -> u64 = "workspace_job_time";
+    @target(os = "windows")
+    priv fn memory(job: u64) -> u64 = "workspace_job_memory";
 }
 
 /// So often it is looked at until it is up, and afterwards [choice]. A look took 0.15 ms.
@@ -28,9 +38,14 @@ priv const LATER: u64 = 1_000_000_000
 priv const RUNS: u64 = 1_000_000_000
 /// So long its port may be taken after its end. Then it is somebody else's [choice].
 priv const FREE: u64 = 1_000_000_000
+/// So often it is counted what it takes [choice]: one burst of a second says little, and nobody looks at the list more often.
+priv const COUNTS: u64 = 60_000_000_000
+/// As in count_win.c: no number.
+priv const UNKNOWN: u64 = 0xFFFF_FFFF_FFFF_FFFF
+/// `job`: what is counted (count_win.c), 0 when it cannot be. `counted` and `spent`: when it was counted last, and the time of the processor until then.
 /// `child`: one, and none when it is being ended. `born`: when its first process began, in the time of Windows. `from`, `looked` and `ends` by the clock that never goes back; `ends` is 0 as long as nobody ends it.
 /// `up`: what the book knows. `was`: it was up once.
-struct Served { n: u64, what: pages.Serve, child: Vec<std.sys.IoChild>, said: Printed, born: u64, from: u64, looked: u64 = 0, up: bool = false, was: bool = false, ends: u64 = 0, how: str = "" }
+struct Served { n: u64, what: pages.Serve, child: Vec<std.sys.IoChild>, said: Printed, born: u64, from: u64, looked: u64 = 0, up: bool = false, was: bool = false, ends: u64 = 0, how: str = "", job: u64 = 0, counted: u64, spent: u64 = 0 }
 
 priv fn said_file(room: str, n: u64) -> str { "${room}/${n}.log" }
 
@@ -48,22 +63,46 @@ fn Processes.serve(mut ps: Processes, n: u64, what: pages.Serve, room: str, tell
     let into = std.sys.Stream.File { path: said.clone(), append: true }
     try {
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: into.clone(), stderr: into, own_group: true, reset_sigpipe: false })?
-        let born = when_born(child.pid())
-        ps.served.push(Served { n, what: what.clone(), child: [move child], said: Printed { file: said, text: if what.port == 0 { what.text.clone() } else { "" }, rest: std.bytes.Bytes.new() }, born, from: std.sys.Clock.now() })
+        let job = job_around(child.pid())
+        let (born, from) = (when_born(child.pid()), std.sys.Clock.now())
+        ps.served.push(Served { n, what: what.clone(), child: [move child], said: Printed { file: said, text: if what.port == 0 { what.text.clone() } else { "" }, rest: std.bytes.Bytes.new() }, born, from, job, counted: from })
     } catch { std.sys.IoError { kind, .. } => tell(.Fell { n, how: "It could not be started: ${kind}. Nothing was started.", began: false, printed: "", left: "" }) }
 }
 
 /// With all that it has started, at once.
-fn Processes.halt(mut ps: Processes, n: u64) needs { std.sys.Clock, std.sys.Process } {
+fn Processes.halt(mut ps: Processes, n: u64) needs { Machine, std.sys.Clock, std.sys.Process } {
     let ix = ps.served.find_index(|s| s.n == n) ?? return
     ps.served[ix].end()
 }
 
-priv fn Served.end(mut s: Served) needs { std.sys.Clock, std.sys.Process } {
+priv fn Served.end(mut s: Served) needs { Machine, std.sys.Clock, std.sys.Process } {
     if s.ends != 0 { return }
     for c in move std.mem.replace(mut s.child, []) { (move c).abort() }
+    if s.job != 0 && std.os.target_os() == 2 { Machine.leave(s.job) }
+    s.job = 0
     s.ends = std.sys.Clock.now()
 }
+
+/// What is counted from now on: this process and all that it starts. 0: nothing, as in a Linux.
+fn job_around(pid: u32) -> u64 needs { Machine } { if std.os.target_os() == 2 { Machine.around(pid) } else { 0 } }
+
+/// All that is in it: the time of the processor since the start, in units of 100 ns, and the memory now, in bytes. None: Windows does not say.
+fn taken_in(job: u64) -> Option<(u64, u64)> needs { Machine } {
+    let (spent, memory) = if std.os.target_os() == 2 { (Machine.time(job), Machine.memory(job)) } else { (UNKNOWN, UNKNOWN) }
+    if spent == UNKNOWN || memory == UNKNOWN { .None } else { .Some((spent, memory)) }
+}
+
+/// What it took since the last time. None: nobody can say, and the next look asks again.
+fn Served.takes(mut s: Served, now: u64) -> Option<pages.Heard> needs { Machine } {
+    let (spent, memory) = taken_in(s.job)?
+    let cores = hundredths(spent - std.num.min(s.spent, spent), now - s.counted)
+    s.spent = spent
+    s.counted = now
+    .Some(.Takes { n: s.n, cores, memory })
+}
+
+/// Hundredths of a core. `spent` in units of 100 ns, `ns` in one.
+fn hundredths(spent: u64, ns: u64) -> u64 { spent * 10_000 / std.num.max(ns, 1) }
 
 /// What each of them is now. True when there was something to tell.
 fn Processes.look(mut ps: Processes, tell: |move pages.Heard| -> ()) -> bool needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
@@ -75,6 +114,7 @@ fn Processes.look(mut ps: Processes, tell: |move pages.Heard| -> ()) -> bool nee
         if s.ends == 0 {
             if s.ended_by_itself() is .Some(how) { s.how = how.clone(); s.end() }
             else if now - s.looked >= (if s.up { LATER } else { SOON }) { s.looked = now; if s.state(now, tell) { some = true } }
+            if s.ends == 0 && s.job != 0 && now - s.counted >= COUNTS { if s.takes(now) is .Some(h) { tell(move h) } }
         }
         if s.ends != 0 {
             let (left, _) = who_listens(s.what.port, 0)
