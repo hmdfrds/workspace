@@ -22,7 +22,7 @@
 - The words count as one piece, as they stand. Capital and small letters are the same.
 - A file that got another name is found by each of its names.
 - The row that Enter takes has a bar at its side. The one below the mouse has a weaker ground and no bar, and takes a click. The grounds alone would not do: in Porcelain they are nearly the same. The rows are the shared ones ([parts.md](parts.md)), here and in the menus of Changes and the Map (#1131).
-- One row at a time is chosen: when Tab brings the keys to another one, the bar goes along, and an arrow goes on from there with the keys back in the field. Search does the same.
+- One row at a time is chosen: when Tab brings the keys to another one, the bar goes along, and an arrow goes on from there with the keys back in the field. Search does the same. What is found later takes neither the bar nor the keys from it, nor its place on the screen.
 - It looks as far back as the picture goes, 90 days, and says so. "Further back" goes to 12 months, and then to everything.
 
 | Key | |
