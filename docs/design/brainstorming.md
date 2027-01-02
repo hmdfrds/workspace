@@ -137,22 +137,25 @@ sequenceDiagram
   participant K as the keeper
   P->>W: answers question 1, and then question 2
   W->>W: shows the page with both
-  W->>K: answer 1, answer 2, each with the page that the person saw
+  W->>K: answer 1, with the page that the person saw
   Note over K: the agent has handed in meanwhile
-  K->>W: the page as the file holds it, twice
+  K->>W: the page as the file holds it
+  W->>K: answer 2, and the same again
   W->>W: shows it, with every press that still has no answer
 ```
 
-- **Each press says which page the person saw**, and that is always the last one from the disk. A number that the window makes up for its own page can belong to a change of the agent. The words carry that number from the moment of the press (`Mark` in `typed.blood`), and so does the name of their brainstorm. So a press that waits for the vault goes where it was made, whichever brainstorm is open by then.
-- **The words are saved before the press goes.** The mark stands beside them in `unsent.json`, so the same press is the same one after a restart too.
+- **Each press says which page the person saw**, and that is always the last one from the disk. A number that the window makes up for its own page can belong to a change of the agent. The words carry it from the moment of the press (`Press` in `given.blood`), and so does the name of their brainstorm. So a press that waits for the vault goes where it was made, whichever brainstorm is open by then.
+- **The presses of a brainstorm stand in one line, and one is out at a time** (`State.sent`). The next one goes when the disk has answered. So they come to the file in the order in which they were made, and an older answer never goes over a newer one.
+- **The words are saved before the press goes,** and the press stands beside them in `unsent.json`. What nobody heard of before the power was lost goes into the line again at the next start. "You decide", "Put away" and Stop have no words and are not kept: when they did not arrive, the page shows it.
 - **A press that is refused gives its words back** into their field, with the reason. When the question reads otherwise by now, the person sees the new words first and presses once more.
-- **Only the beginning of a brainstorm waits.** Its name is the time, and the keeper gives it. Until then the button is busy, and the sentence stands there to be read. One is on its way at a time.
-- **When the disk cannot say whether it has a press,** the next look at the file says it. `did` applied to that page finds nothing left to do: the press is there, and its words leave the field. Else the words wait in their field with "The disk did not take it. Do it once more.", and pressed again they are the same press with the same page. So there is one of it, and not two, also a day later. Words that were typed on are a new one.
-- **One case is left open:** the power goes exactly while a new brainstorm is on its way to the disk. Then nobody knows its name after the restart, the sentence is in its field again, and begun once more it can be a second one. The person sees both in the list. To close it, a name would have to be written down before each beginning, one more flush for everybody.
+- **Only the beginning of a brainstorm waits.** Until the file is there the button is busy, and the sentence stands there to be read. Its name is the moment of the press and not of the disk, so the same beginning once more is the same brainstorm.
+- **When the disk cannot say whether it has a press,** the very same press is given again with the next look, by itself, and everything behind it waits. Its words stay on the page and do not go back into their field, and a line says that the disk is asked again. The file says whether it has it already: the page that was seen and the words are its key (`pressed` in `person.blood`). Stripe asks its clients for the same: "if a connection error occurs, you can safely repeat the request without risk of creating a second object or performing the update twice" ([Idempotent requests](https://docs.stripe.com/api/idempotent_requests), read on 2 January 2027).
+  Before this the words went back into the field at once, and the person was asked to press once more. That put one press into two places, the field and a list of what was not sure, and two reviews of #1274 found words that were lost or stood there twice between them. It also asked the person for something that the program can do.
+- **One case is left open:** a new brainstorm is there, the agent has already written in it, and the power goes before the next save of `unsent.json`. Then the file is no longer the one that was begun, and the next start makes a second one. The person sees both in the list.
 - **A question takes a ready answer half a second after it came,** and not sooner. The next one stands where the last one stood, so the second click of a double click would answer it unread. Chromium holds its own questions back in the same way, "to prevent potentially unintentional user interaction with a UI element", for as long as a double click may take ([input_event_activation_protector.h](https://chromium.googlesource.com/chromium/src/+/main/ui/views/input_event_activation_protector.h)). Typed words are meant, so they go at once. The half second counts for each question that comes into sight: the next one, one that somebody opened with little room, and one whose words the agent changed.
 - **Which question stands at the side is worked out at each look** and kept nowhere (`asked` in `brainstorm.blood`). Only what the person did is kept: opened this one, or closed the side. So the side never says that nothing is open while new questions wait.
 - **Words that come back never take the keys from somebody who is typing.** They are in their field again, and the reason says for which question they are.
-- **Why something was not done stands above every part of the screen.** With little room only one part is there, and the reason belongs to whichever it is.
+- **Why something was not done stands above every part of the screen.** With little room only one part is there, and the reason belongs to whichever it is. Each reason is kept where it comes from and worked out into that one line (`State.report`), so none writes over another. When it is about something that is not on the screen, it says what.
 - Figma shows a change before its server has it in the same way: "Property changes on the client are always applied immediately instead of waiting for acknowledgement from the server" ([figma.com, "How Figma's multiplayer technology works", 16 October 2019](https://www.figma.com/blog/how-figmas-multiplayer-technology-works/)).
 
 ## Typed, and not given yet
@@ -212,7 +215,7 @@ Arrows go downwards only: the area stands on the core, and the keeper does what 
 | a key in a kind | the key, **with a default** | `first.json`, and the test that takes each key away |
 | something the person can do | case in `Deed` | the compiler |
 | a way to show something | block in `pkg/editor/blocks.blood` | nothing changes here, for a shown piece is Markdown |
-| a field to write in | case in `Field` | the compiler: what a press of it gives (`State.send`), and where it lies (`State.field_id`) |
+| a field to write in | case in `Field` | the compiler: what a press of it gives (`Typed.deed`), and where it lies (`State.field_id`) |
 | a part of the page | a file with one function, and a line in `page` of `page.blood` | nobody: `draw_tests.blood` goes through the ten brainstorms of the drawing and looks for its words |
 
 ## The order
