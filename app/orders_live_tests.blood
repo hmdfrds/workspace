@@ -31,8 +31,26 @@ priv fn what_failed(s: State, orders: Vec<str>) -> Vec<str> {
 /// How often the AI was told to go on with cut work: the stand-in repeats the end of what it hears (packages/core/src/session/execution/restart.ts, v2.6.4).
 priv fn told_to_go_on(s: State) -> u64 { [1u64 for m in s.chat.talk.said if m.who == talk.Who.Ai && !m.open && m.words().contains("without repeating completed work.")].len() }
 
+/// `{.., "resume":false}`, as the window itself writes it beside cut work (`prompt_of`, pkg/opencode/opencode.blood).
+priv fn put_to_sleep(body: http.ClientBody) -> http.ClientBody {
+    let .Json { data } = body else { return body.clone() }
+    if !data.ends_with("}") || data.contains("\"resume\":") { body.clone() } else { .Json { data: "${data[0..data.len() - 1]},\"resume\":false}" } }
+}
+
+/// While `file` is there, opencode takes an order and does not begin it. `resume: false` leaves out only the wake in its memory (`if (input.resume !== false) yield* execution.wake(sessionID)`,
+/// packages/core/src/session/session.ts:207, v2.6.4). On its disk everything is as when it dies between the two, which no test can hit: its death takes a tenth of a second here, and by then it has
+/// begun. Twelve deaths at any moment stayed green although nobody looked after the orders (run 53255443207, mistake "a").
+priv layer Drowsy(move file: str): http.Client needs { http.Client, std.sys.Fs } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if !req.url.ends_with("/prompt") || !(std.sys.Fs.exists(file) ?? false) { return http.Client.open(req)? }
+        let asleep = http.ClientRequest { method: req.method, url: req.url.clone(), headers: req.headers.clone(), body: put_to_sleep(req.body), timeout: req.timeout, max_response_bytes: req.max_response_bytes }
+        http.Client.open(asleep)?
+    }
+    ..
+}
+
 /// What is done in one run of the program.
-priv enum Ending { Deaths, CutWork, LastWords(str), After(str) }
+priv enum Ending { Deaths, CutWork, Accepted { words: str, drowsy: str }, LastWords(str), After(str) }
 
 /// One run of the program in this folder, until this part is done. Gives back what was wrong.
 priv fn run_of(folder: str, part: Ending) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Process, desktop.Bell, desktop.Shell, wsl.Programs, std.test.Asserts } fails { std.sys.IoError } {
@@ -53,6 +71,7 @@ priv fn run_of(folder: str, part: Ending) -> Vec<str> needs { std.sys.Fs, std.sy
         wrong = match part {
             .Deaths => dies_at_any_moment(mut d, around, jobs, talks, told)
             .CutWork => dies_at_work(mut d, around, jobs, talks, told)
+            .Accepted { words, drowsy } => dies_before_it_begins(mut d, around, jobs, talks, told, words, drowsy)
             .LastWords(words) => {
                 types_order(mut d, words)
                 let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => is_out(s, words) }
@@ -110,6 +129,22 @@ priv fn dies_at_any_moment(mut d: desk.Desk<State, Msg>, around: Around, jobs: s
     wrong
 }
 
+/// The answer 200 is there, the order lies in the inbox, and nothing has begun it.
+priv fn dies_before_it_begins(mut d: desk.Desk<State, Msg>, around: Around, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>, words: str, drowsy: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Process, desktop.Bell, desktop.Shell, wsl.Programs, std.test.Asserts } {
+    try { std.sys.write_text(drowsy, "")? } catch { std.sys.IoError { .. } => return ["${words}: the sign for opencode could not be written"] }
+    types_order(mut d, words)
+    let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => is_out(s, words) }
+    // The premise of this test: it sleeps.
+    std.sys.Clock.sleep(std.time.seconds(1))
+    let _ = go_until(mut d, around, jobs, talks, told, 1) { _, _ => true }
+    if !is_out(d.s, words) || stands_times(d.s, words) > 0 || d.s.chat.talk.working() { return ["${words}: opencode did not leave it lying: ${std.text.join(what_failed(d.s, [words.clone()]), ", ")}"] }
+    if !trial.kill_opencode(around.out.file, std.sys.Env.var("XDG_STATE_HOME")) { return ["${words}: opencode could not be killed"] }
+    try { std.sys.Fs.remove(drowsy)? } catch { std.sys.IoError { .. } => return ["${words}: the sign for opencode could not be taken away"] }
+    let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => !s.chat.ready() }
+    let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => all_answered(s, [words.clone()]) }
+    what_failed(d.s, [words.clone()])
+}
+
 /// Each time a long answer is cut. In every second one an order waits beside it. The new one leaves in the moment in which the window is connected again.
 priv fn dies_at_work(mut d: desk.Desk<State, Msg>, around: Around, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Process, desktop.Bell, desktop.Shell, wsl.Programs, std.test.Asserts } {
     let wrong: Vec<str> = []
@@ -151,6 +186,17 @@ test "killing at work: cut work goes on beside an order that waited and one that
         defer std.test.TempDir.close_quiet(move dir)
         let folder = dir.path().replace("\\", "/")
         std.test.assert_eq_str("six deaths in the middle of work", std.text.join(run_of(folder, .CutWork)?, "; "), "")
+    }
+}
+
+test "killing any moment: an order that opencode took and did not begin is given again after its death (row D, #1227)" {
+    provide { std.sys.Host, wsl.Once, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None || std.sys.Env.var("XDG_STATE_HOME") is .None { std.test.skip("no opencode that may be killed") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        let drowsy = "${folder}/drowsy"
+        provide { Drowsy(drowsy.clone()) } { std.test.assert_eq_str("taken, and not begun", std.text.join(run_of(folder, .Accepted { words: "Taken and left", drowsy })?, "; "), "") }
     }
 }
 
