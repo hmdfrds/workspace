@@ -1,0 +1,169 @@
+/// Rows D and E of the first design of conversations (docs/design/conversation.md, "An order"), with the whole window and a real opencode that is killed in the middle.
+/// Right is: each order stands once in the conversation and the AI answered after it, nothing sleeps, and cut work goes on.
+///
+/// The name "killing opencode: " has a step of its own on GitHub, behind "with opencode: ", whose tests share one server (.github/workflows/tests.yml). Here the program starts its own.
+namespace workspace
+
+/// Never the one of the person: only where a home was made for the test.
+priv fn kill_opencode() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.test.Asserts } {
+    assert std.sys.Env.var("XDG_STATE_HOME") is .Some(_)
+    let file = opencode.outside().file
+    let pid = try { let doc = std.json.Doc.parse(std.sys.Fs.read_text(file)?)?; match doc.root().get("pid") { .Some(n) => n.as_i64() ?? 0, .None => 0 } } catch { _ => 0 }
+    if pid <= 0 { return false }
+    let command = if std.os.target() is .Windows { std.sys.command("taskkill") } else { std.sys.command("kill") }
+    for a in if std.os.target() is .Windows { ["/F", "/PID", "${pid}"] } else { ["-9", "${pid}", ""] } { if a != "" { std.sys.arg(mut command, a) } }
+    try { std.sys.Process.run_status(command)?.status is std.sys.Exit.Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn types_order(mut d: desk.Desk<State, Msg>, words: str) { d.s.wants.push(.Say { draft: chat.Draft { words: words.clone() }, source: d.s.chat.talk.origin() }) }
+
+/// Our own line is no proof, only what opencode told.
+priv fn stands_times(s: State, words: str) -> u64 { [1u64 for m in s.chat.talk.said if m.who == talk.Who.Me && !m.echo && m.words() == words].len() }
+
+priv fn answered_after(s: State, words: str) -> bool {
+    let .Some(at) = s.chat.talk.said.find_index(|m| m.who == talk.Who.Me && !m.echo && m.words() == words) else { return false }
+    for ix in at + 1..s.chat.talk.said.len() { if s.chat.talk.said[ix].who == talk.Who.Ai && !s.chat.talk.said[ix].open { return true } }
+    false
+}
+
+priv fn all_answered(s: State, orders: Vec<str>) -> bool {
+    s.chat.ready() && !s.chat.talk.working() && s.chat.posted.len() == 0 && orders.all(|w| stands_times(s, w) == 1 && answered_after(s, w))
+}
+
+/// What is wrong with these orders, in words. Empty: nothing.
+priv fn what_failed(s: State, orders: Vec<str>) -> Vec<str> {
+    let all = ["${w}: stands ${stands_times(s, w)} times${if answered_after(s, w) { "" } else { ", no answer" }}" for w in orders if stands_times(s, w) != 1 || !answered_after(s, w)]
+    for p in s.chat.posted { all.push("${p.draft.words}: still here") }
+    if s.chat.talk.working() { all.push("still at work") }
+    all
+}
+
+/// How often the AI was told to go on with cut work: the stand-in repeats the end of what it hears (packages/core/src/session/execution/restart.ts, v2.6.4).
+priv fn told_to_go_on(s: State) -> u64 { [1u64 for m in s.chat.talk.said if m.who == talk.Who.Ai && !m.open && m.words().contains("without repeating completed work.")].len() }
+
+/// What is done in one run of the program.
+priv enum Ending { Deaths, CutWork, LastWords(str), After(str) }
+
+/// One run of the program in this folder, until this part is done. Gives back what was wrong.
+priv fn run_of(folder: str, part: Ending) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Process, desktop.Bell, desktop.Shell, wsl.Programs, std.test.Asserts } fails { std.sys.IoError } {
+    let d: desk.Desk<State, Msg> = desk.of(State.of(folder, today.day_at(std.sys.Clock.wall())?))
+    d.send(.Start)
+    d.s.wants.push(.Connect)
+    let jobs = std.sync.Channel.new<Job>(0)
+    let talks = std.sync.Channel.new<Job>(0)
+    let told = std.sync.Channel.new<Msg>(0)
+    let tell = told.sink()
+    let around = Around { env: vcs.env_of(std.sys.Env.vars_bytes(), ""), out: opencode.outside() }
+    let wrong: Vec<str> = []
+    scope {
+        let one = fork { work_behind(jobs, around, tell) }
+        let two = fork { work_behind(talks, around, tell) }
+        let three = fork { work_behind(talks, around, tell) }
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => s.chat.ready() }
+        wrong = match part {
+            .Deaths => dies_at_any_moment(mut d, around, jobs, talks, told)
+            .CutWork => dies_at_work(mut d, around, jobs, talks, told)
+            .LastWords(words) => {
+                types_order(mut d, words)
+                let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => is_out(s, words) }
+                if kill_opencode() { [] } else { ["${words}: opencode could not be killed"] }
+            }
+            .After(words) => {
+                let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => all_answered(s, [words.clone()]) }
+                what_failed(d.s, [words.clone()])
+            }
+        }
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.close(talks)
+        std.tasks.scope_token().cancel()
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+    }
+    std.sync.Sink.release(move tell)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move talks)
+    std.sync.Channel.release(move told)
+    wrong
+}
+
+priv fn is_out(s: State, words: str) -> bool { s.chat.posted.any(|p| p.draft.words == words && p.stand == chat.Post.There) || stands_times(s, words) > 0 }
+
+/// Two of three die after the answer 200, which alone says nothing. The third one at any moment after Enter.
+priv fn dies_at_any_moment(mut d: desk.Desk<State, Msg>, around: Around, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Process, desktop.Bell, desktop.Shell, wsl.Programs, std.test.Asserts } {
+    let wrong: Vec<str> = []
+    let orders: Vec<str> = []
+    for n in 0..12u64 {
+        let words = "Order number ${n}"
+        orders.push(words.clone())
+        types_order(mut d, words)
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => if n % 3 == 2 { s.chat.posted.any(|p| p.draft.words == words) } else { is_out(s, words) } }
+        std.sys.Clock.sleep(std.time.millis((n * 37 % 400).to_i64()))
+        if !kill_opencode() { wrong.push("${words}: opencode could not be killed") }
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => !s.chat.ready() }
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => all_answered(s, [words.clone()]) || s.chat.ready() && s.chat.unsent().any(|p| !p.unsure) }
+        // It never got there, which the window says. One click sends it again.
+        if d.s.chat.unsent().len() == 1 { d.send(.Chat(.Unsent { act: .Again, post: d.s.chat.unsent()[0].clone() })) }
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => all_answered(s, [words.clone()]) }
+    }
+    for w in what_failed(d.s, orders) { wrong.push(w.clone()) }
+    wrong
+}
+
+/// Each time a long answer is cut. In every second one an order waits beside it. The new one leaves in the moment in which the window is connected again.
+priv fn dies_at_work(mut d: desk.Desk<State, Msg>, around: Around, jobs: std.sync.Channel<Job>, talks: std.sync.Channel<Job>, told: std.sync.Channel<Msg>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, ui.WindowHost, desktop.Clipboard, vault.Vault, std.sys.Env, http.Client, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Process, desktop.Bell, desktop.Shell, wsl.Programs, std.test.Asserts } {
+    let wrong: Vec<str> = []
+    for n in 0..6u64 {
+        let orders = ["Brand-new ${n}"].to_vec()
+        types_order(mut d, "Long work ${n} SLOW")
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => s.chat.talk.said.any(|m| m.who == talk.Who.Ai && m.open && m.words().contains("word 3 ")) }
+        if n % 2 == 1 {
+            let waits = "A correction ${n}"
+            types_order(mut d, waits)
+            let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => is_out(s, waits) }
+            orders.push(waits)
+        }
+        if !kill_opencode() { wrong.push("${n}: opencode could not be killed") }
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => !s.chat.ready() }
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => s.chat.ready() }
+        types_order(mut d, orders[0])
+        let _ = go_until(mut d, around, jobs, talks, told, 1) { s, _ => all_answered(s, orders) && told_to_go_on(s) == n + 1 }
+        for w in what_failed(d.s, orders) { wrong.push(w.clone()) }
+        if told_to_go_on(d.s) != n + 1 { wrong.push("${n}: the AI was told to go on ${told_to_go_on(d.s)} times") }
+    }
+    wrong
+}
+
+test "killing opencode: every order is answered once, whenever it dies, and none sleeps (row D, #1227)" {
+    provide { std.sys.Host, wsl.Once, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None || std.sys.Env.var("XDG_STATE_HOME") is .None { std.test.skip("no opencode that may be killed") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        std.test.assert_eq_str("twelve orders", std.text.join(run_of(folder, .Deaths)?, "; "), "")
+    }
+}
+
+test "killing opencode: cut work goes on beside an order that waited and one that is new (row E, #1227)" {
+    provide { std.sys.Host, wsl.Once, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None || std.sys.Env.var("XDG_STATE_HOME") is .None { std.test.skip("no opencode that may be killed") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        std.test.assert_eq_str("six deaths in the middle of work", std.text.join(run_of(folder, .CutWork)?, "; "), "")
+    }
+}
+
+test "killing opencode: an order outlives the program and opencode, when both die (#1227)" {
+    provide { std.sys.Host, wsl.Once, ui.WindowHost, desktop.Clipboard, vault.Vault, desktop.Shell, desktop.Bell, std.tasks.PoolTasks, tls.Disabled, http.TlsNone, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if std.sys.Env.var("WORKSPACE_LIVE") is .None || std.sys.Env.var("XDG_STATE_HOME") is .None { std.test.skip("no opencode that may be killed") }
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = dir.path().replace("\\", "/")
+        for n in 0..3u64 {
+            let words = "Last words ${n}"
+            std.test.assert_eq_str("the end", std.text.join(run_of(folder, .LastWords(words.clone()))?, "; "), "")
+            std.test.assert_eq_str("the next start", std.text.join(run_of(folder, .After(words.clone()))?, "; "), "")
+        }
+    }
+}
