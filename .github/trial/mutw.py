@@ -16,8 +16,11 @@ mutlib.run([
 # 1: where it goes, and what it may
 (C,"workspace_view_tell(uint32_t n, const wchar_t *text) { View *v = view_of(n); if (v && v->page)","workspace_view_tell(uint32_t n, const wchar_t *text) { View *v = view_of(n); if (v && !v->page)"),
 (H,"status, status < 300 ? L\"OK\" : L\"No\", heads,","0 * status + 200, L\"OK\", heads,"),
-(C,"if (v->controller) ICoreWebView2Controller_put_IsVisible(v->controller, FALSE); ",""),
-(C," ICoreWebView2Controller_put_IsVisible(v->controller, TRUE);",""),
+(C,"!v->hidden && !g.away","!g.away"),
+(C,"!v->hidden && !g.away","!v->hidden"),
+(C,"!IsWindowVisible(window) || IsIconic(window)","IsIconic(window)"),
+(C,"!IsWindowVisible(window) || IsIconic(window)","!IsWindowVisible(window)"),
+(C,"v = v->next) tell_seen(v); }","v = v->next) break; }"),
 (H,"if (sent || !(first || anew)) {","if (!(first || anew)) {"),
 (H,"if (sent || !(first || anew)) {","if (sent || (!(first || anew) && !path)) {"),
 (H,"if (sent || !(first || anew)) {","if (sent || !(first || (0 && anew))) {"),

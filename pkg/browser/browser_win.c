@@ -19,15 +19,18 @@ struct Workspace_views g;
 static View *view_of(uint32_t n) { View *v = g.views; while (v && v->n != n) v = v->next; return v; }
 
 // --- A view opens ---
+// The browser has to be told, or a page that moves goes on with it: 750 to 892 million cycles of the processor in a second, and 6 to 16 when it knows
+// (workspace-evidence, rounds/custom-pages/study/08).
+static void tell_seen(View *v) { if (v->controller) ICoreWebView2Controller_put_IsVisible(v->controller, !v->hidden && !g.away); }
+
 static void lay(View *v, RECT to) {
     v->laid = to;
     if (!v->host) return;
-    // The browser has to be told too, or a page that moves goes on with it: 750 to 892 million cycles of the processor in a second, and 6 to 16 when it knows
-    // (workspace-evidence, rounds/custom-pages/study/08).
-    if (v->hidden) { if (v->controller) ICoreWebView2Controller_put_IsVisible(v->controller, FALSE); ShowWindow(v->host, SW_HIDE); return; }
+    if (v->hidden) { tell_seen(v); ShowWindow(v->host, SW_HIDE); return; }
     int w = to.right - to.left, h = to.bottom - to.top;
     SetWindowPos(v->host, NULL, to.left, to.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (v->controller) { ICoreWebView2Controller_put_Bounds(v->controller, ((RECT){ 0, 0, w, h })); ICoreWebView2Controller_put_IsVisible(v->controller, TRUE); }
+    if (v->controller) ICoreWebView2Controller_put_Bounds(v->controller, ((RECT){ 0, 0, w, h }));
+    tell_seen(v);
 }
 
 static HRESULT settings(ICoreWebView2 *page) {
@@ -302,6 +305,13 @@ static LRESULT CALLBACK heard(HWND window, UINT code, WPARAM w, LPARAM l, UINT_P
         case WARMED: g.warming = FALSE; if (g.browser == ASKING) ask(); return 0;
         // Small windows of the browser, such as a list, stand where the window was before without this.
         case WM_MOVE: for (View *v = g.views; v; v = v->next) if (v->controller) ICoreWebView2Controller_NotifyParentWindowPositionChanged(v->controller); break;
+        // Small or hidden, Blood draws no picture any more (shell_win.c:4344 of v0.0.28), so nobody else would say it. Only a change counts: a page opens in a picture, so the window is seen then.
+        case WM_WINDOWPOSCHANGED: {
+            LRESULT how = DefSubclassProc(window, code, w, l);
+            BOOL away = !IsWindowVisible(window) || IsIconic(window);
+            if (away != g.away) { g.away = away; for (View *v = g.views; v; v = v->next) tell_seen(v); }
+            return how;
+        }
         // While the edge is pulled Windows has a loop of its own, and our turns stand still: the page stood in its corner in 7 of 60 looks, and in 60 of 60 with this (the trial).
         // The next turn puts it to its true place.
         case WM_ENTERSIZEMOVE: GetClientRect(window, &is); g.size = (SIZE){ is.right, is.bottom }; g.pulled = TRUE; break;
