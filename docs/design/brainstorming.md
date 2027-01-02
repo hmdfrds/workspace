@@ -125,7 +125,7 @@ Every field of every brainstorm can hold half a sentence, and all of them are th
 - **Words that were not read yet are never written over.** The keeper writes nothing until the window has heard of them. What was typed meanwhile comes behind them.
 - **What another program wrote there** goes beside (#864), and so does a damaged file.
 - **No part of a password is in it** (#387): a half typed one leaves the words before it there. A press with one waits until the vault has given it a name.
-- Pictures cannot be put into these fields yet. Council 2 (3.4, point 6) wants them, and they come with the screen.
+- Pictures cannot be put into these fields yet. Council 2 (3.4, point 6) wants them. They come with the second half of step 3 ("The order"), for the window is who reads a picture from the clipboard.
 
 ## Files
 
@@ -143,11 +143,13 @@ pkg/brainstorm/
   brainstorm.blood what the window holds of it, and what each press and key does   \
   given.blood      what goes to the keeper and comes back, and the page meanwhile  |
   typed.blood      every text that is typed and not given                          |  the area, as every other one
-  draw.blood       what stands where by how much room there is, and the fields     |  (docs/STRUCTURE.md)
+  draw.blood       what stands where by how much room there is                     |  (docs/STRUCTURE.md)
   list.blood, page.blood, questions.blood, decided.blood, shown.blood              /
                    one part of the screen each
   keeper.blood     the only file with a right: it reads and writes the files, and knows the time
 ```
+
+No part of the screen is built here: the button, the row and the card are those of `pkg/look/control.blood` ([parts.md](parts.md)), and the field with several lines is that of `pkg/editor/boxed.blood`, for every area (#969).
 
 Arrows go downwards only: the area stands on the core, and the keeper does what its jobs say. In the core `told` and `tools` stand on the two doors, which do not know each other; these on `stand`, `table`, `rests`; and all on `record`.
 
@@ -186,7 +188,7 @@ Each is whole by itself. Each tool of the agent comes with its part of the scree
 - **Reading for everybody:** `ws brainstorms` and `ws brainstorms read NAME`, for a terminal, Lead and custom pages. They get every line that the agent gets, and none of what the agent is told to do: behind a Stop its page says "end your turn", and Lead would take that for itself. For the same reason "left to you" is "left to its agent" there, and what nobody has said yet is told as that and not as a reason. This is another way than council 2 had, which gave them the page of the agent.
 - **2** also keeps every password out of the file, for everybody can read it: what an agent hands in with one in it is refused, with the words before it and never the password (council 2, 3.3). What the person types is emptied of them by the window, in 3.
 - **2** has one tool more than council 2 had: `rests`, with which the agent says on which answers its lines rest.
-- **3** is the first that Firda can use. With it come the menu, the history, a link, Search, and deleting as with a task.
+- **3** comes in two pull requests. The first has the whole screen with its presses and typed words, tried by a hand and the keyboard in its tests, and nobody can come to it yet. The second brings it into the program and is the first that Firda can use. With it come files at the start, pictures in the fields, the menu, the history, a link, Search, and deleting as with a task.
 - **4** brings the warning, and beside it the sentence that other lines may be wrong too ("What has to be looked at again").
 - **The conversation** with the agent is the one of #516. There is no second form of it here.
 - **6** also lets a line rest on an answer in another brainstorm: the entry `taken` then names the address of that answer. What a whole no longer says is taken back in its part (`from_above`), and a word from a third one is not the whole's to take back.
