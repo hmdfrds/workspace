@@ -2,8 +2,8 @@
 /// (#94, #17). The design: docs/design/wiki-history.md. Here is what it remembers and how a worker keeps it;
 /// plan.blood decides what is kept in which order and by whom, store.blood is the git store; versions.blood reads it for view.blood, which shows it.
 ///
-///     nothing to keep ──note──▶ waiting ──a minute of quiet, or the end of the program──▶ a worker keeps it ──▶ nothing to keep
-///                                  ▲────────────── it did not work: everything waits for the next minute ─────────┘
+///     nothing to keep ──note──▶ waiting ──a minute of quiet, five minutes without one, or the end of the program──▶ a worker keeps it ──▶ nothing to keep
+///                                  ▲──────────────────────── it did not work: everything waits for the next look ────────────────────────┘
 ///
 /// Writing a page never waits for any of this, and never fails because of it. A program that is killed loses nothing: what it did in its last minute is
 /// found at the next start, and files/marks.blood says that it was written here.
@@ -26,6 +26,8 @@ pub struct State {
     looked: i64 = 0
     /// Every page as the last worker found it, so that the next one reads only those that changed. It goes along with the job and comes back.
     known: Vec<Look> = []
+    /// The pages that the last worker missed and did not enter yet (`plan`). They go along and come back like `known`.
+    missing: Vec<str> = []
     /// A worker is at it. Only one at a time, for they would write the same.
     busy: bool = false
     /// Why nothing was kept the last time; since when that is so, in milliseconds and as the hour, or 0; and whether it was said (`failed`).
@@ -47,7 +49,7 @@ pub struct State {
 
 pub enum Msg {
     /// `left`: what could not be kept. `hour`: `at` as the clock shows it where the person is.
-    Kept { at: i64, trouble: str, left: Vec<Done>, some: bool = false, hour: str = "", known: Vec<Look> = [] }
+    Kept { at: i64, trouble: str, left: Vec<Done>, some: bool = false, hour: str = "", known: Vec<Look> = [], missing: Vec<str> = [] }
     /// The newest changes, or what was deleted.
     Found { deleted: bool, all: Vec<Change>, today: Option<std.time.Date>, trouble: str }
     /// The versions of a page, and the day it is; and one of them: `text` is what was different (`in_block`), `then` the page after it.
@@ -77,7 +79,8 @@ pub enum Msg {
 
 pub enum Job {
     /// `since`: when a worker looked last, or 0. `now`: the time, in milliseconds. `marks`: none when nobody read them yet, and then they still lie on the disk.
-    Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Option<Vec<files.Mark>> = Option<Vec<files.Mark>>.None, known: Vec<Look> = [] }
+    /// `hurry`: somebody is writing, and `missing` is what the last look missed (`plan`).
+    Keep { folder: str, done: Vec<Done>, since: i64, now: i64, marks: Option<Vec<files.Mark>> = Option<Vec<files.Mark>>.None, known: Vec<Look> = [], hurry: bool = false, missing: Vec<str> = [] }
     Every { folder: str, deleted: bool, now: i64, most: u64 = MOST }
     List { folder: str, path: str, now: i64, most: u64 = MOST }
     Show { folder: str, path: str, version: Version }
@@ -85,6 +88,10 @@ pub enum Job {
 
 /// So long nobody may have changed anything here, and so often all pages are looked at [choice]: a version for each thought, not for each word.
 priv const QUIET: i64 = 60_000
+
+/// So long it waits for that minute at most (#1135), or whoever never pauses, a person or an AI, has no version of any page. Five minutes [choice], as SilverBullet
+/// has it beside a pause of its own: one goes back five minutes at most, and a working day makes 96 versions of a page.
+priv const LATEST: i64 = 300_000
 
 /// So long it may fail before it is said [choice]: a git of another window, or one that hangs once, is over by then.
 priv const PATIENCE: i64 = 600_000
@@ -118,20 +125,23 @@ pub fn State.new_marks(mut s: State) -> Option<Vec<files.Mark>> {
     .Some(s.marks.clone())
 }
 
-/// Gives a worker something to do when it is time for that. The clock of the computer can be set back.
+/// Gives a worker something to do when it is time for that: a minute after the last look, and when nobody wrote for a minute or that look is five minutes ago.
+/// The clock of the computer can be set back.
 pub fn State.look(mut s: State, now: i64) {
     if std.mem.replace(mut s.again, false) { s.marked = true }
-    if s.busy || (now >= s.last && now < s.last + QUIET) || (now >= s.looked && now < s.looked + QUIET) { return }
-    s.ask(now)
+    let hurry = now >= s.last && now < s.last + QUIET
+    if s.busy || (now >= s.looked && now < s.looked + (if hurry { LATEST } else { QUIET })) { return }
+    s.ask(now, hurry)
 }
 
 /// The program ends: a job for what waits, without a minute of quiet.
 pub fn State.close(mut s: State, now: i64) { if s.done.len() > 0 { s.ask(now) } }
 
-fn State.ask(mut s: State, now: i64) {
+/// `hurry`: somebody is writing, so a page can be on its way to the disk right now.
+fn State.ask(mut s: State, now: i64, hurry: bool = false) {
     if s.off { return }
     s.busy = true
-    s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now, marks: s.found.clone(), known: std.mem.replace(mut s.known, []) })
+    s.jobs.push(.Keep { folder: s.folder.clone(), done: std.mem.replace(mut s.done, []), since: s.looked, now, marks: s.found.clone(), known: std.mem.replace(mut s.known, []), hurry, missing: std.mem.replace(mut s.missing, []) })
 }
 
 /// Hears whether the last try worked. When none did for some time the person is told, once for each start: else only somebody who opens a history
@@ -148,11 +158,12 @@ fn State.failed(mut s: State, at: i64, hour: str) -> Option<Out> {
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
     if s.view is .None && s.every is .Some(e) && (msg is .Choose { .. } || msg is .Step { .. } || msg is .PutBack(_) || msg is .Close || msg is .Only { .. } || msg is .Versions || msg is .Older) { return s.on_every(e.clone(), msg) }
     match move msg {
-        .Kept { at, trouble, left, some, hour, known } => {
+        .Kept { at, trouble, left, some, hour, known, missing } => {
             s.known = known
+            s.missing = missing
             s.some = s.some || some
             s.busy = false
-            // Also when it did not work: the next time is in a minute, not at once.
+            // Also when it did not work: the next time is in a minute at the earliest, not at once.
             s.looked = at
             s.trouble = trouble.clone()
             let later = std.mem.replace(mut s.done, left)
@@ -207,12 +218,13 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> {
 /// `local`: seconds as the day and hour where the person is.
 pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i64| -> Option<std.time.DateTime>) -> Msg needs { std.sys.Fs, std.sys.Process } {
     match move job {
-        .Keep { folder, done, since, now, marks, known } => {
+        .Keep { folder, done, since, now, marks, known, hurry, missing } => {
             let some = false
             let looks = known
-            let trouble = try { some = keep(git, folder, done, since, now, marks, mut looks, who)?; "" } catch { NoStore { why } => why }
+            let gone = missing
+            let trouble = try { some = keep(git, folder, done, since, now, marks, mut looks, hurry, mut gone, who)?; "" } catch { NoStore { why } => why }
             let hour = match local(now / 1000) { .Some(t) => on_clock(t), .None => "" }
-            .Kept { at: now, trouble: trouble.clone(), some, left: if trouble == "" { [] } else { done }, hour, known: looks }
+            .Kept { at: now, trouble: trouble.clone(), some, left: if trouble == "" { [] } else { done }, hour, known: looks, missing: gone }
         }
         .Every { folder, deleted: only, now, most } => {
             let trouble = ""
@@ -235,7 +247,7 @@ pub fn do_job(move job: Job, git: Git, who: |i64| -> Vec<talk.Wrote>, local: |i6
 priv const BEFORE: i64 = 600_000
 
 /// Keeps what is new. Says whether the store holds anything now.
-priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Option<Vec<files.Mark>>, mut looks: Vec<Look>, who: |i64| -> Vec<talk.Wrote>) -> bool needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
+priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks: Option<Vec<files.Mark>>, mut looks: Vec<Look>, hurry: bool, mut missing: Vec<str>, who: |i64| -> Vec<talk.Wrote>) -> bool needs { std.sys.Fs, std.sys.Process } fails { NoStore } {
     begin(git, folder)?
     unlock(folder, now)
     let tip = newest(git, folder)?
@@ -245,7 +257,9 @@ priv fn keep(git: Git, folder: str, done: Vec<Done>, since: i64, now: i64, marks
     let there = files.marks_in(folder)
     let marks = marks ?? there.clone()
     let fresh = [m.clone() for m in there if !marks.any(|o| o.path == m.path && o.was == m.was && o.now == m.now)]
-    let all = plan(store, done, disk, tip == "", now, marks, fresh)
+    let found = plan(store, done, disk, tip == "", now, marks, fresh, if hurry { .Some(missing.clone()) } else { .None })
+    let all = [e.clone() for e in found if !e.later]
+    missing = [e.path.clone() for e in found if e.later && e.now is .None]
     // Packs the many small files of the store when there are too many of them, once for each start; mostly it finds nothing to do (14 ms, 2026-12-25).
     if since == 0 { let _ = try { asked(git, folder, ["gc", "--auto", "--quiet"])? } catch { NoStore { .. } => [] } }
     if all.len() == 0 { return tip != "" }
