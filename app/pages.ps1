@@ -134,7 +134,7 @@ try {
     $null = Ask @('pages', 'ask', 'desk', 'next') 0 'The shop says: 1 Call the bank 0'
     $null = Ask @('pages', 'do', 'desk', '1', 'finish', 'address=Tasks/bank.md') 0 'The shop says: Done.'
     $null = Ask @('pages', 'about', 'shop') 0 'shop 1 finish address=Tasks/bank.md, by a terminal, through desk finish: done.'
-    if (-not [IO.File]::ReadAllText("$folder/Tasks/bank.md").Contains('done: yes')) { throw 'The page says that it is done, and the file does not' }
+    if (-not [IO.File]::ReadAllText("$folder/Tasks/bank.md").Contains('done: yes (AI)')) { throw 'The page says that it is done, and the file does not' }
     $null = Ask @('pages', 'ask', 'shop', 'next') 0 '0 nothing 0'
 
     # A server stays when its act is over, whoever asks for the list sees it, and its number ends it with all that it has started.
@@ -180,9 +180,9 @@ try {
     $stop = Ask @('pages', 'stop', $runs[0]) 0 'was stopped'
     if ($stop.took -gt $Most) { throw "To stop a run took $($stop.took) s" }
     $null = Ask @('pages', 'ask', 'shop', 'newest', 'project=shop') 1 'waits for its turn behind run'
-    # The process of the other page rests for 30 s and may still be there.
-    $four = @(Get-Hands | Where-Object { $_.CommandLine -like '*Custom?shop*' }).Count
-    if ($four -ne 4) { throw "There are $four processes of the page and not four" }
+    # What answered before rests for 30 s and then goes: the process of the other page, and the one that the shop had for it (IDLE_MS, pkg/pages/turns.blood). What hangs stays.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (($count = (Get-Hands).Count) -ne 4) { if ($clock.Elapsed.TotalSeconds -gt 35) { throw "After 35 s there are $count processes of the pages and not four" }; Start-Sleep -Milliseconds 500 }
 
     # Closed as a person closes it, with questions that hang: nothing of the page stays.
     Send-Message $window 0x10 0 0    # WM_CLOSE
