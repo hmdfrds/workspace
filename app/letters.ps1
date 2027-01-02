@@ -27,11 +27,11 @@ try {
     # They stay in the find bar. In the file they would say that nothing but the page ever had the keys.
     foreach ($letter in 'found'.ToCharArray()) { Send-Letter $window $letter }
     Start-Sleep -Milliseconds 500
-    Send-Message $window 0x201 1 $inPage    # WM_LBUTTONDOWN
+    Send-Message $window 0x201 1 (Get-Margin $window)    # WM_LBUTTONDOWN
     $show = Start-ThreadJob { & $using:ws show 'Tasks/20260601-120000.md' }
     Start-Sleep -Milliseconds 2000
     if ($show.State -ne 'Running') { throw "The button that is down did not hold Lead's page back, so this proves nothing: $(Receive-Job $show)" }
-    Send-Message $window 0x202 0 $inPage    # WM_LBUTTONUP
+    Send-Message $window 0x202 0 (Get-Margin $window)    # WM_LBUTTONUP
     $said = Receive-Job $show -Wait
     if ("$said" -notlike 'On the screen:*') { throw "Nothing covered the page after the click, so this proves nothing: $said" }
     $written = 'after the click '
